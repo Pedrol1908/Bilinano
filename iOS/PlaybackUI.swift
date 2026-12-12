@@ -1,0 +1,432 @@
+// GPL-3.0 · SwiftUI adaptation of VideoDetailScreen, VideoPlayer UI and ListenVideoScreen.
+import SwiftUI
+import AVKit
+
+private struct BulletOverlay: View {
+    let entries: [Bullet]
+    let time: Double
+    @AppStorage("opacity") private var opacity = 0.9
+    var body: some View {
+        Canvas { context, size in
+            let lanes = max(1, min(10, Int(size.height / 25) - 1))
+            var occupied = Array(repeating: -1.0, count: lanes)
+            var fixed = [4: -1.0, 5: -1.0]
+            context.addFilter(.shadow(color: .black.opacity(0.9), radius: 1, x: 1, y: 1))
+            for row in entries {
+                let t = time - row.start
+                if t < 0 { break }
+                if t > 7 { continue }
+                let text = Text(row.text).font(.system(size: CGFloat(row.size) * 0.63, weight: .semibold)).foregroundColor(Color(pai: row.color))
+                if row.mode == 4 || row.mode == 5 {
+                    guard t < 4, (fixed[row.mode] ?? -1) < row.start else { continue }
+                    fixed[row.mode] = row.start + 4
+                    context.draw(text, at: CGPoint(x: size.width / 2, y: row.mode == 4 ? size.height - 32 : 16))
+                    continue
+                }
+                guard let lane = occupied.firstIndex(where: { $0 <= row.start }) else { continue }
+                let resolved = context.resolve(text)
+                let width = resolved.measure(in: CGSize(width: 6000, height: 25)).width
+                let distance = size.width + width
+                occupied[lane] = row.start + 7 * (width + 24) / max(1, distance)
+                let x = size.width - distance * t / 7
+                context.draw(resolved, at: CGPoint(x: x, y: CGFloat(lane+1) * 23), anchor: .leading)
+            }
+        }.opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+private struct TimerAction: View {
+    let engine: Transport
+    var body: some View {
+        Menu {
+            ForEach(Pai.timers, id: \.self) { minutes in
+                Button(minutes == 0 ? "关闭定时" : "\(minutes) 分钟") { engine.setTimer(minutes) }
+            }
+            if !engine.live { Button("播完当前内容") { engine.setTimer(-1) } }
+        } label: {
+            if let date = engine.countdown {
+                Text(date, style: .timer).monospacedDigit().fixedSize()
+            } else {
+                Label(engine.afterCurrent ? "播完暂停" : "定时", systemImage: "moon.zzz")
+            }
+        }.accessibilityLabel("定时关闭")
+    }
+}
+
+private struct RateAction: View {
+    let engine: Transport
+    var body: some View {
+        Menu {
+            ForEach(Pai.speeds, id: \.self) { value in
+                Button {
+                    engine.speed(value)
+                } label: {
+                    if engine.rate == value { Label(String(format: "%g×", value), systemImage: "checkmark") }
+                    else { Text(String(format: "%g×", value)) }
+                }
+            }
+        } label: {
+            Text(String(format: "%g×", engine.rate)).monospacedDigit().fontWeight(.semibold)
+        }.accessibilityLabel("播放倍速")
+    }
+}
+
+private struct NativePlayer: UIViewControllerRepresentable {
+    let player: AVPlayer
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let native = AVPlayerViewController()
+        native.player = player
+        native.allowsPictureInPicturePlayback = true
+        native.canStartPictureInPictureAutomaticallyFromInline = true
+        native.videoGravity = .resizeAspect
+        return native
+    }
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if controller.player !== player { controller.player = player }
+    }
+}
+
+struct Detail: View {
+    let item: Media
+    var jump: Int? = nil
+    @Environment(Library.self) private var library
+    @State private var engine = Transport()
+    @State private var area = 0
+    @State private var related: [Media] = []
+    @State private var relatedError: String?
+    @State private var memoText = ""
+    @State private var noteMoment: Int?
+    @State private var liked = false
+    @State private var liking = false
+    @State private var chooseFolder = false
+    @State private var folders: [CollectionFolder] = []
+    @State private var listening = false
+    @State private var showSummary = false
+    @AppStorage("danmaku") private var danmaku = true
+    @Environment(\.dismiss) private var close
+    private var entry: Media { engine.source ?? item }
+    var body: some View {
+        @Bindable var model = engine
+        GeometryReader { geo in
+            let sideways = geo.size.width > geo.size.height * 1.35
+            VStack(spacing: 0) {
+                ZStack {
+                    Color.black
+                    NativePlayer(player: engine.player)
+                    if danmaku && !engine.bullets.isEmpty { BulletOverlay(entries: engine.bullets, time: engine.clock) }
+                    if let text = engine.caption {
+                        Text(text).font(.subheadline.bold()).foregroundStyle(.white).padding(4).background(.black.opacity(0.65))
+                            .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 32).allowsHitTesting(false)
+                    }
+                    if engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
+                    if let error = engine.error {
+                        VStack(spacing: 12) {
+                            Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
+                            Button("重新播放") { start() }.buttonStyle(.bordered)
+                            if let link = entry.link { Link("打开官方页面", destination: link) }
+                        }.padding().foregroundStyle(.white).background(.black.opacity(0.88))
+                    }
+                }.frame(height: sideways ? geo.size.height : min(geo.size.height * 0.48, geo.size.width * 9 / 16))
+                if !sideways {
+                    controlBar
+                    ScrollView {
+                        if area == 1 && entry.aid > 0 { Replies(aid: entry.aid) }
+                        else if area == 2 { noteList }
+                        else {
+                            VStack(alignment: .leading, spacing: 14) {
+                                summary
+                                if !engine.live && !engine.offline {
+                                    if entry.episode == 0 { actionBar }
+                                    partList
+                                    if !related.isEmpty {
+                                        Text("相关推荐").font(.headline)
+                                        LazyVStack(spacing: 8) {
+                                            ForEach(related) { VideoCard(item: $0, compact: true) }
+                                        }
+                                    } else if let relatedError {
+                                        Text(relatedError).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }.padding(14)
+                        }
+                    }
+                }
+            }
+        }
+        .background(Color.canvas)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            if let url = entry.link {
+                ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
+            }
+        }
+        .onAppear { if engine.original == nil { start() } }
+        .onDisappear { engine.stop() }
+        .task(id: entry.aid) {
+            guard entry.aid > 0, !engine.live, !engine.offline else { return }
+            if library.account != nil {
+                liked = (try? await Service.shared.request(.hasLiked, ["aid":"\(entry.aid)"]).int) == 1
+            }
+            do { related = try await Service.shared.related(entry.bv) }
+            catch { if !Task.isCancelled { relatedError = "相关推荐暂不可用" } }
+        }
+        .problem($model.notice)
+        .confirmationDialog("选择收藏夹", isPresented: $chooseFolder) {
+            ForEach(folders) { folder in
+                Button(folder.name) {
+                    Task { await interact(.dealFavorite, ["rid":"\(entry.aid)","type":"2","add_media_ids":"\(folder.id)"], "已收藏到「\(folder.name)」") }
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { noteMoment != nil }, set: { if !$0 { noteMoment = nil } })) {
+            NavigationStack {
+                Form {
+                    Section(Format.clock(noteMoment ?? 0)) {
+                        TextField("记录此刻的想法", text: $memoText, axis: .vertical).lineLimit(4...12)
+                    }
+                }.navigationTitle("本机笔记").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { noteMoment = nil } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") {
+                            library.addNote(memoText, to: entry, at: noteMoment ?? 0)
+                            noteMoment = nil; memoText = ""; area = 2
+                        }.disabled(memoText.trimmed.isEmpty)
+                    }
+                }
+            }.presentationDetents([.medium])
+        }
+    }
+    private func start() { engine.start(item, library: library, jump: jump) }
+    private var controlBar: some View {
+        HStack(spacing: 12) {
+            if !engine.live {
+                Picker("内容", selection: $area) {
+                    Text("简介").tag(0)
+                    if !engine.offline && entry.aid > 0 { Text("评论").tag(1) }
+                    Text("笔记").tag(2)
+                }.pickerStyle(.segmented).frame(maxWidth: 190)
+            }
+            Spacer(minLength: 0)
+            if !engine.live && !engine.offline {
+                Button { danmaku.toggle() } label: {
+                    Text("弹").font(.footnote.bold()).padding(4)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(lineWidth: 1))
+                }.foregroundStyle(danmaku ? Color.accentColor : Color.secondary).accessibilityLabel(danmaku ? "关闭弹幕" : "开启弹幕")
+            }
+            if !engine.live { RateAction(engine: engine) }
+            Menu {
+                if !engine.qualities.isEmpty {
+                    Section("清晰度") {
+                        ForEach(engine.qualities, id: \.self) { code in
+                            Button { engine.changeQuality(code) } label: {
+                                let label = Pai.quality[code] ?? "\(code)"
+                                if engine.quality == code { Label(label, systemImage: "checkmark") } else { Text(label) }
+                            }
+                        }
+                    }
+                }
+                if !engine.live {
+                    Button { library.enqueue(entry) } label: { Label("加入听视频", systemImage: "headphones") }
+                    Button {
+                        let input = entry
+                        engine.stop()
+                        close()
+                        library.enqueue(input, play: true)
+                    } label: { Label("转到听视频", systemImage: "play.circle") }
+                    if !engine.offline {
+                        Button(engine.captions ? "关闭字幕" : "开启字幕") { Task { await engine.toggleCaptions() } }
+                    }
+                }
+                TimerAction(engine: engine)
+                if let url = entry.link { Link("在哔哩哔哩打开", destination: url) }
+            } label: { Image(systemName: "slider.horizontal.3").frame(width: 32,height: 40) }.accessibilityLabel("播放设置")
+        }.padding(.horizontal, 12).padding(.vertical, 4).font(.subheadline)
+    }
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Cover(entry.avatar, symbol: "person.fill").frame(width: 38,height: 38).clipShape(Circle())
+                Text(entry.name.or("BiliPai")).font(.subheadline.bold()).foregroundStyle(.tint)
+                Spacer()
+                if engine.offline { Label("离线", systemImage: "arrow.down.circle").font(.caption) }
+                if engine.countdown != nil || engine.afterCurrent { TimerAction(engine: engine).font(.caption) }
+            }
+            Text(entry.title).font(.headline).textSelection(.enabled)
+            HStack(spacing: 15) {
+                Label(Format.count(entry.views), systemImage: "play.circle")
+                Label(Format.count(entry.danmaku), systemImage: "text.bubble")
+                Text(Format.age(entry.date))
+            }.font(.caption).foregroundStyle(.secondary)
+            if !entry.details.isEmpty {
+                DisclosureGroup("简介", isExpanded: $showSummary) {
+                    Text(entry.details).frame(maxWidth: .infinity,alignment: .leading).textSelection(.enabled)
+                }.font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+    private var actionBar: some View {
+        let later = library.later.contains { $0.id == entry.id }
+        let saved = library.stored.contains { $0.id == entry.key }
+        let fetching = library.downloading.contains(entry.key)
+        return HStack(spacing: 6) {
+            action(liked ? "已赞" : "点赞", liked ? "hand.thumbsup.fill" : "hand.thumbsup") {
+                guard library.account != nil else { library.showLogin = true; return }
+                liking = true
+                Task {
+                    defer { liking = false }
+                    if await interact(.likeVideo, ["aid":"\(entry.aid)","like":liked ? "2" : "1"], nil) { liked.toggle() }
+                }
+            }.disabled(liking)
+            action("收藏", "star") {
+                guard let user = library.account else { library.showLogin = true; return }
+                Task {
+                    do {
+                        folders = try await Service.shared.folders(mid: user.id)
+                        if folders.isEmpty { engine.notice = "暂无收藏夹" } else { chooseFolder = true }
+                    } catch { engine.notice = error.localizedDescription }
+                }
+            }
+            action(later ? "已添加" : "稍后看", later ? "clock.fill" : "clock") {
+                Task { await library.setLater(entry, add: !later) }
+            }.disabled(library.changing.contains(entry.id))
+            action("笔记", "square.and.pencil") { noteMoment = Int(engine.clock) }
+            action(saved ? "已缓存" : fetching ? "缓存中" : "缓存", saved ? "checkmark.circle" : "arrow.down.to.line") {
+                Task { await library.download(entry) }
+            }.disabled(fetching || saved)
+        }.disabled(entry.aid <= 0 || !engine.ready)
+    }
+    private func action(_ title: String, _ icon: String, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(spacing: 7) {
+                Image(systemName: icon).font(.title3)
+                Text(title).font(.caption2).lineLimit(1)
+            }.frame(maxWidth: .infinity, minHeight: 50)
+        }.buttonStyle(.plain)
+    }
+    @discardableResult
+    private func interact(_ api: Endpoint, _ fields: [String:String], _ success: String?) async -> Bool {
+        do {
+            _ = try await Service.shared.request(api, fields)
+            engine.notice = success
+            return true
+        } catch { engine.notice = error.localizedDescription; return false }
+    }
+    @ViewBuilder private var partList: some View {
+        if let resume = engine.suggestion, let index = engine.parts.firstIndex(where: { $0.id == resume.cid }) {
+            Button("继续观看 P\(index + 1) · \(Format.clock(resume.position))") {
+                engine.start(item, library: library, jump: resume.position, part: resume.cid)
+            }.buttonStyle(.bordered)
+        }
+        if engine.parts.count > 1 {
+            ScrollView(.horizontal) {
+                LazyHStack {
+                    ForEach(engine.parts) { part in
+                        Button(part.title) { engine.start(item, library: library, part: part.id) }
+                            .buttonStyle(.bordered).tint(part.id == entry.cid ? Color.accentColor : .secondary)
+                            .lineLimit(1).font(.footnote).frame(maxWidth: 240)
+                    }
+                }
+            }.scrollIndicators(.hidden)
+        }
+    }
+    private var noteList: some View {
+        let notes = library.notes.filter { $0.item.key == entry.key }
+        return VStack(alignment: .leading, spacing: 16) {
+            Button { noteMoment = Int(engine.clock) } label: {
+                Label("记下 \(Format.clock(Int(engine.clock)))", systemImage: "square.and.pencil")
+            }.buttonStyle(.bordered).disabled(!engine.ready)
+            ForEach(notes) { note in
+                HStack {
+                    Button(Format.clock(note.second)) { engine.seek(Double(note.second)) }.monospacedDigit()
+                    Text(note.text).frame(maxWidth: .infinity, alignment: .leading)
+                    Button(role: .destructive) { library.deleteNote(note) } label: { Image(systemName: "trash") }
+                }
+            }
+        }.padding().frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct Replies: View {
+    let aid: Int
+    @State private var comments: [Wire]?
+    @State private var error: String?
+    @State private var attempt = 0
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            if let comments {
+                if comments.isEmpty { Empty("暂无评论", "text.bubble") }
+                ForEach(comments.indices, id: \.self) { i in
+                    let row = comments[i]
+                    HStack(alignment: .top) {
+                        Cover(row["member"]["avatar"].text).frame(width: 32,height: 32).clipShape(Circle())
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(row["member"]["uname"].text).font(.caption.bold()).foregroundStyle(.secondary)
+                            Text(row["content"]["message"].text).textSelection(.enabled).font(.subheadline)
+                            Label(Format.count(row["like"].int), systemImage: "hand.thumbsup").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Divider()
+                }
+            } else if let error { Empty(error) { attempt += 1 } }
+            else { ProgressView().frame(maxWidth: .infinity) }
+        }.padding(14)
+        .task(id: attempt) {
+            error = nil
+            do {
+                comments = try await Service.shared.request(.getReplyListLegacy, ["oid":String(aid),"type":"1","pn":"1","ps":"20","sort":"1"])["replies"].list
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+struct Listen: View {
+    @Environment(Library.self) private var library
+    private var engine: Transport { library.listener }
+    var body: some View {
+        NavigationStack {
+            List {
+                if let entry = engine.source {
+                    Section {
+                        VStack(spacing: 14) {
+                            Cover(entry.cover).aspectRatio(1.7, contentMode: .fit).clipShape(.rect(cornerRadius: 16))
+                            Text(entry.title).font(.headline).lineLimit(2)
+                            Text(entry.name).font(.subheadline).foregroundStyle(.secondary)
+                            if engine.busy || engine.buffering { ProgressView() }
+                            if let error = engine.error { Text(error).foregroundStyle(.secondary).font(.footnote) }
+                            Slider(value: Binding(get: { min(engine.clock, max(1,engine.duration)) }, set: engine.seek), in: 0...max(1,engine.duration))
+                            HStack {
+                                Text(Format.clock(Int(engine.clock))); Spacer(); Text(Format.clock(Int(engine.duration)))
+                            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            HStack(spacing: 24) {
+                                RateAction(engine: engine)
+                                Button { library.next(-1) } label: { Image(systemName: "backward.end.fill") }.accessibilityLabel("上一首")
+                                Button { engine.toggle() } label: { Image(systemName: engine.playing ? "pause.circle.fill" : "play.circle.fill").font(.largeTitle) }
+                                    .accessibilityLabel(engine.playing ? "暂停" : "播放")
+                                Button { library.next(1) } label: { Image(systemName: "forward.end.fill") }.accessibilityLabel("下一首")
+                                TimerAction(engine: engine).labelStyle(.iconOnly)
+                            }.buttonStyle(.borderless).font(.body)
+                        }.padding(.vertical, 10)
+                    }
+                }
+                Section("播放队列") {
+                    if library.queue.isEmpty { Empty("长按视频卡片，选择「加入听视频」", "headphones") }
+                    ForEach(library.queue, id: \.key) { item in
+                        Button { library.listen(item) } label: {
+                            HStack {
+                                Cover(item.cover).frame(width: 70,height: 45).clipShape(.rect(cornerRadius: 6))
+                                Text(item.title).font(.subheadline).lineLimit(2)
+                                Spacer()
+                                if item.key == engine.original?.key { Image(systemName: "waveform").foregroundStyle(.tint) }
+                            }
+                        }.buttonStyle(.plain).swipeActions { Button("移除", role: .destructive) { library.removeQueued(item) } }
+                    }
+                }
+            }
+            .navigationTitle("听视频")
+            .toolbar { if engine.original != nil { Button("停止") { engine.stop() } } }
+        }
+    }
+}

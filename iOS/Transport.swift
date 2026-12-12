@@ -1,0 +1,350 @@
+// GPL-3.0 · port of playback/session, ResumePlaybackPolicy, SleepTimerFadePolicy,
+// AudioStreamSelectionPolicy, OfflineVideoRoutingPolicy and ListenVideoScreen.
+import SwiftUI
+import AVKit
+import MediaPlayer
+
+@MainActor @Observable final class Transport {
+    let player = AVPlayer()
+    private let sound = AVPlayer()
+    private weak var library: Library?
+    private var streams: Streams?
+    private(set) var source: Media?
+    private(set) var original: Media?
+    private(set) var parts: [Part] = []
+    private(set) var busy = false
+    private(set) var buffering = false
+    private(set) var playing = false
+    private(set) var ready = false
+    private(set) var offline = false
+    private(set) var clock = 0.0
+    private(set) var duration = 0.0
+    private(set) var quality = 0
+    private(set) var rate: Float = 1
+    private(set) var countdown: Date?
+    private(set) var afterCurrent = false
+    private(set) var captionRows: [Subtitle] = []
+    private(set) var bullets: [Bullet] = []
+    private(set) var suggestion: (cid: Int, position: Int)?
+    var error: String?
+    var notice: String?
+    var captions = false
+    var audioOnly = false
+    @ObservationIgnored private var runner: Task<Void,Never>?
+    @ObservationIgnored private var monitor: Task<Void,Never>?
+    @ObservationIgnored private var comments: Task<Void,Never>?
+    @ObservationIgnored private var currentSegment = 0
+    @ObservationIgnored private var lastSaved = 0
+    @ObservationIgnored private var hasPlayed = false
+    @ObservationIgnored private var lastCorrection = Date.distantPast
+    @ObservationIgnored private var finishToken: NSObjectProtocol?
+    @ObservationIgnored private var commands: [(MPRemoteCommand,Any)] = []
+    @ObservationIgnored private var iteration = UUID()
+    var qualities: [Int] { streams?.choices.map(\.id).filter { $0 > 0 } ?? [] }
+    var live: Bool { source?.kind == .live }
+    var label: String { source?.title ?? "" }
+    var caption: String? {
+        guard captions else { return nil }
+        return captionRows.first { $0.start <= clock && clock < $0.end }?.text
+    }
+
+    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil) {
+        if !audioOnly { library.listener.pause() }
+        let deadline = countdown
+        let stopAtEnd = afterCurrent
+        stop()
+        self.library = library
+        self.audioOnly = audioOnly
+        original = input
+        var chosen = input
+        if let part { chosen.cid = part; chosen.progress = 0; chosen.viewedAt = 0 }
+        source = chosen
+        busy = true
+        error = nil
+        countdown = deadline
+        afterCurrent = stopAtEnd
+        let token = iteration
+        runner = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.resolve(chosen, jump: jump, explicitPart: part != nil)
+                try Task.checkCancellation()
+            } catch {
+                if token == self.iteration && !Task.isCancelled { self.error = error.localizedDescription }
+            }
+            if self.iteration == token { self.busy = false }
+        }
+    }
+
+    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool) async throws {
+        guard let library else { return }
+        if input.kind == .live {
+            let url = try await Service.shared.liveURL(room: input.room)
+            try Task.checkCancellation()
+            install(video: url, audio: nil, jump: 0, autoplay: true)
+            return
+        }
+        let defaults = UserDefaults.standard
+        let preferred = defaults.integer(forKey: "quality")
+        let target = preferred > 0 ? preferred : 80
+        let autoplay = audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true)
+        let remember = defaults.object(forKey: "remember") as? Bool ?? true
+        if let copy = library.stored.first(where: { $0.id == input.key }),
+           FileManager.default.fileExists(atPath: copy.video.path) {
+            offline = true
+            source = copy.item
+            duration = Double(copy.item.duration)
+            let position = jump ?? (remember ? max(0,library.savedPosition(copy.item)) : 0)
+            install(video: copy.video, audio: copy.audio, jump: Double(position), autoplay: autoplay)
+            return
+        }
+        var item = input
+        if item.episode == 0 {
+            let detail = try await Service.shared.request(.getVideoInfo, ["bvid":input.bv])
+            try Task.checkCancellation()
+            guard var full = Media(detail) else { throw Failure("视频信息不可用") }
+            parts = detail["pages"].list.filter { $0["cid"].int > 0 }.map {
+                Part(id: $0["cid"].int, title: "P\($0["page"].int)  \($0["part"].text)", duration: $0["duration"].int)
+            }
+            if let part = parts.first(where: { $0.id == input.cid }) ?? parts.first {
+                full.cid = part.id
+                full.duration = part.duration
+            }
+            full.progress = input.progress
+            full.viewedAt = input.viewedAt
+            if remember && !explicitPart && jump == nil {
+                let positions = parts.map { p -> (Int, Int) in
+                    var entry = full
+                    entry.cid = p.id
+                    entry.duration = p.duration
+                    if entry.cid != full.cid { entry.progress = 0; entry.viewedAt = 0 }
+                    return (p.id, max(0,library.savedPosition(entry)))
+                }
+                suggestion = ProgressPolicy.suggestion(positions, current: full.cid)
+            }
+            item = full
+        }
+        source = item
+        guard item.cid > 0 else { throw Failure("分集编号不可用") }
+        let result = try await Service.shared.streams(for: item, quality: target)
+        try Task.checkCancellation()
+        streams = result
+        let track = result.select(target)
+        quality = track.id
+        duration = Double(result.duration > 0 ? result.duration : item.duration)
+        let saved = remember ? max(0, library.savedPosition(item)) : 0
+        install(video: track.url, audio: result.audio, jump: Double(jump ?? saved), autoplay: autoplay)
+    }
+
+    private func asset(_ url: URL) -> AVPlayerItem {
+        if url.isFileURL { return AVPlayerItem(url: url) }
+        let options: [String:Any] = [
+            AVURLAssetHTTPUserAgentKey: Service.ua,
+            "AVURLAssetHTTPHeaderFieldsKey": ["Referer": Service.site]
+        ]
+        return AVPlayerItem(asset: AVURLAsset(url: url, options: options))
+    }
+
+    private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: audioOnly ? .default : .moviePlayback)
+        try? session.setActive(true)
+        monitor?.cancel()
+        if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
+        player.pause()
+        sound.pause()
+        let separate = !audioOnly && audio != nil
+        let main = asset(audioOnly ? audio ?? video : video)
+        player.replaceCurrentItem(with: main)
+        player.isMuted = separate
+        sound.replaceCurrentItem(with: separate ? audio.map(asset) : nil)
+        let token = iteration
+        finishToken = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: main, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.iteration == token, self.player.currentItem === main else { return }
+                self.ended()
+            }
+        }
+        ready = true
+        clock = 0
+        if jump > 0 { seek(jump) }
+        if autoplay { play() }
+        if audioOnly { configureRemote() }
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                guard self?.tick() == true else { return }
+                try? await Task.sleep(for: .milliseconds(160))
+            }
+        }
+    }
+
+    private func tick() -> Bool {
+        guard let main = player.currentItem else { return false }
+        if main.status == .failed || sound.currentItem?.status == .failed {
+            error = main.error?.localizedDescription ?? sound.currentItem?.error?.localizedDescription ?? "媒体加载失败"
+            pause()
+            ready = false
+            return false
+        }
+        let elapsed = player.currentTime().seconds
+        if elapsed.isFinite && elapsed >= 0 { clock = elapsed }
+        let total = main.duration.seconds
+        if !live && total.isFinite && total > 0 { duration = total }
+        playing = player.rate > 0
+        buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        if player.timeControlStatus == .playing {
+            hasPlayed = true
+            if player.rate > 0 && player.rate != rate { rate = player.rate }
+        }
+        if sound.currentItem != nil {
+            if player.timeControlStatus != .playing { sound.pause() }
+            else {
+                let delta = sound.currentTime().seconds - clock
+                if abs(delta) > 0.32 && Date.now.timeIntervalSince(lastCorrection) > 1 {
+                    lastCorrection = .now
+                    sound.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+                if sound.rate != rate { sound.playImmediately(atRate: rate) }
+            }
+        }
+        if let countdown {
+            let left = countdown.timeIntervalSinceNow
+            let scale = ProgressPolicy.fade(remaining: left)
+            player.volume = scale
+            sound.volume = scale
+            if left <= 0 { pause(); setTimer(0) }
+        }
+        if hasPlayed && abs(Int(clock) - lastSaved) >= 10 {
+            save()
+            if audioOnly { updateNowPlaying() }
+        }
+        if !audioOnly && !live && !offline && UserDefaults.standard.object(forKey: "danmaku") as? Bool != false {
+            fetchBullets()
+        }
+        return true
+    }
+
+    private func fetchBullets() {
+        guard let item = source, item.cid > 0 else { return }
+        let segment = Int(clock / 360) + 1
+        if currentSegment == segment { return }
+        currentSegment = segment
+        comments?.cancel()
+        bullets = []
+        comments = Task { [weak self] in
+            let rows = try? await Danmaku.load(cid: item.cid, segment: segment)
+            if !Task.isCancelled { self?.bullets = rows ?? [] }
+        }
+    }
+    func toggleCaptions() async {
+        if captions { captions = false; return }
+        guard let item = source else { return }
+        do {
+            if captionRows.isEmpty {
+                let lines = try await Service.shared.subtitles(item)
+                guard item.key == source?.key else { return }
+                captionRows = lines
+            }
+            guard !captionRows.isEmpty else { throw Failure("暂无可用字幕") }
+            captions = true
+        } catch { notice = error.localizedDescription }
+    }
+    func changeQuality(_ q: Int) {
+        guard let streams, q != quality else { return }
+        let track = streams.select(q)
+        quality = track.id
+        install(video: track.url, audio: streams.audio, jump: clock, autoplay: playing)
+    }
+    func speed(_ value: Float) {
+        rate = value
+        player.defaultRate = rate
+        if playing { play() }
+    }
+    func setTimer(_ minutes: Int) {
+        countdown = minutes > 0 ? Date.now.addingTimeInterval(Double(minutes * 60)) : nil
+        afterCurrent = minutes == -1
+        player.volume = 1
+        sound.volume = 1
+    }
+    func play() {
+        guard ready else { return }
+        if !live && duration > 0 && clock >= duration - 0.2 { seek(0) }
+        player.defaultRate = rate
+        player.playImmediately(atRate: rate)
+        playing = true
+        if audioOnly { updateNowPlaying() }
+    }
+    func pause() {
+        player.pause()
+        sound.pause()
+        playing = false
+        if audioOnly && ready { updateNowPlaying() }
+        save()
+    }
+    func toggle() { if playing { pause() } else { play() } }
+    func seek(_ value: Double) {
+        guard !live, value.isFinite else { return }
+        clock = max(0, duration > 0 ? min(duration, value) : value)
+        let position = CMTime(seconds: clock, preferredTimescale: 600)
+        player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
+        if sound.currentItem != nil { sound.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero) }
+    }
+    private func save() {
+        guard hasPlayed, let source, !live, UserDefaults.standard.object(forKey: "remember") as? Bool != false else { return }
+        library?.record(source, position: clock, duration: duration)
+        lastSaved = Int(clock)
+    }
+    private func ended() {
+        clock = duration
+        pause()
+        if afterCurrent { setTimer(0); return }
+        if audioOnly && (library?.queue.count ?? 0) > 1 { library?.next(1) }
+    }
+    func stop() {
+        iteration = UUID()
+        runner?.cancel()
+        runner = nil
+        comments?.cancel()
+        monitor?.cancel()
+        if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
+        finishToken = nil
+        pause()
+        player.replaceCurrentItem(with: nil)
+        sound.replaceCurrentItem(with: nil)
+        if audioOnly {
+            for (command,target) in commands { command.removeTarget(target) }
+            commands = []
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        }
+        source = nil; original = nil; streams = nil; suggestion = nil
+        parts = []; captionRows = []; bullets = []; captions = false
+        clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
+        ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
+        setTimer(0)
+    }
+    private func updateNowPlaying() {
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle: label,
+            MPMediaItemPropertyArtist: source?.name ?? "",
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: clock,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? rate : 0
+        ]
+    }
+    private func configureRemote() {
+        guard commands.isEmpty else { return }
+        let remote = MPRemoteCommandCenter.shared()
+        let bindings: [(MPRemoteCommand, @MainActor (Transport) -> Void)] = [
+            (remote.playCommand, { $0.play() }), (remote.pauseCommand, { $0.pause() }),
+            (remote.nextTrackCommand, { $0.library?.next(1) }), (remote.previousTrackCommand, { $0.library?.next(-1) })
+        ]
+        for (command,handler) in bindings {
+            let target = command.addTarget { [weak self] _ in
+                Task { @MainActor in if let self { handler(self) } }
+                return .success
+            }
+            commands.append((command,target))
+        }
+        updateNowPlaying()
+    }
+}
