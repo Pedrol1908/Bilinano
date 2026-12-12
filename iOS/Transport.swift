@@ -48,12 +48,16 @@ import MediaPlayer
         return captionRows.first { $0.start <= clock && clock < $0.end }?.text
     }
 
+    private var startedAt = 0
+    private var owner: Int?
     func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil) {
         if !audioOnly { library.listener.pause() }
         let deadline = countdown
         let stopAtEnd = afterCurrent
         stop()
         self.library = library
+        startedAt = Int(Date.now.timeIntervalSince1970)
+        owner = library.account?.id
         self.audioOnly = audioOnly
         original = input
         var chosen = input
@@ -291,7 +295,17 @@ import MediaPlayer
     }
     private func save() {
         guard hasPlayed, let source, !live, UserDefaults.standard.object(forKey: "remember") as? Bool != false else { return }
-        library?.record(source, position: clock, duration: duration)
+        guard let library, owner == library.account?.id else { return }
+        library.record(source, position: clock, duration: duration)
+        let settings = UserDefaults.standard
+        if !offline, let owner, settings.bool(forKey:"syncHistory"), !settings.bool(forKey:"privateMode"),
+           let fields = VideoReport.parameters(source, position:clock, duration:duration, start:startedAt) {
+            Task {
+                guard owner == library.account?.id, !settings.bool(forKey:"privateMode"), settings.bool(forKey:"syncHistory") else { return }
+                do { _ = try await Service.shared.owned(.reportHistory, fields, user:owner) }
+                catch { if owner == library.account?.id { library.syncFailure = error.localizedDescription } }
+            }
+        }
         lastSaved = Int(clock)
     }
     private func ended() {

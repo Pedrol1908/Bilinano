@@ -1,4 +1,17 @@
 {
+  "History.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/list/PersonalRecapScreen.kt"
+  ],
+  "Watch.swift PlayerTools.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/VideoHistoryReportFields.kt",
+    "app/src/main/java/com/android/purebilibili/feature/list/HistoryDeletePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/list/HistoryPaginationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/list/PersonalRecapPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuSettingsPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt"
+  ],
   "Space.swift": [
     "app/src/main/java/com/android/purebilibili/feature/space/SpaceScreen.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SpaceModels.kt",
@@ -75,9 +88,9 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/FavoriteModels.kt"
   ],
   "Network.swift Account.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginViewModel.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/LoginModels.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt"
   ],
   "Catalog.swift Explore.swift": [

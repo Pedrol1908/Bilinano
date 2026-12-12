@@ -31,7 +31,7 @@ jobs:
       - name: Run policy and model tests
         run: |
           mkdir -p build
-          xcrun swiftc -swift-version 5 iOS/{Generated,Models,Policies,Network,Catalog,Danmaku,Passport,Mail,Social,Browse}.swift Tests/main.swift -o build/checks
+          xcrun swiftc -swift-version 5 iOS/{Generated,Models,Policies,Network,Catalog,Danmaku,Passport,Mail,Social,Browse,Watch}.swift Tests/main.swift -o build/checks
           build/checks
       - name: Build and inspect unsigned device IPA
         run: |

@@ -95,4 +95,17 @@ check(seasonList?.series == 15 && seasonList?.total == 6, "season list")
 check(Media.author(89, "UP")?.id == "up89" && Media.author(0,"") == nil, "author identity")
 check(Media(Wire(["uid":94,"roomid":"63","room_cover":"pic"]),kind:.live)?.mid == 94, "live host")
 
+var historyItem = video!
+historyItem.cid = 23
+historyItem.progress = 118
+historyItem.name = "test"
+historyItem.viewedAt = 100
+check(VideoReport.parameters(historyItem,position:115,duration:120,start:50)?["progress"] == "-1", "last 5s finish")
+check(VideoReport.parameters(historyItem,position:114,duration:120,start:50)?["progress"] == "114", "history progress")
+check(VideoReport.parameters(historyItem,position:15,duration:0,start:50) == nil, "unknown duration")
+check(VideoReport.page(Wire(["list":[],"cursor":["max":1]])).next == nil, "history empty page")
+check(WatchRecap([historyItem],days:7,now:101).completed == 1, "watch recap")
+let filterDM = BulletFilter("a,剧透",top:true,bottom:false,scroll:false,color:false)
+check(!filterDM.allows(Bullet(mode:5,text:"顶部")) && !filterDM.allows(Bullet(text:"剧透")) && filterDM.allows(Bullet(text:"弹幕")), "danmaku filters")
+check(LiveLine(Wire(["user":["base":["name":"tester"]],"text":"test"]))?.username == "tester", "live danmaku author")
 print("Passed \(checks) BiliPai policy and model checks.")

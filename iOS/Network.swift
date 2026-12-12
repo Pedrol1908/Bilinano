@@ -97,7 +97,7 @@ actor Service {
         if api.post && !login {
             guard let csrf = session["bili_jct"], !csrf.isEmpty else { throw Failure("请先登录", -101) }
             fields["csrf"] = csrf
-            if api.url.contains("api.vc.bilibili.com/") || api.url == Endpoint.likeDynamic.url { fields["csrf_token"] = csrf }
+            if api.url.contains("api.vc.bilibili.com/") || api.url == Endpoint.likeDynamic.url || api.url == Endpoint.sendLiveDanmaku.url { fields["csrf_token"] = csrf }
             if let uid = fields["msg[sender_uid]"], uid != session["DedeUserID"] { throw Failure("账号已切换") }
         }
         let body = WBI.form(fields)
@@ -178,6 +178,10 @@ actor Service {
         }
     }
 
+    func owned(_ api: Endpoint, _ fields: [String:String], user: Int) async throws -> Wire {
+        guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
+        return try await request(api, fields)
+    }
     func sendJSON(_ api: Endpoint, params: [String:String], json: Data, user: Int) async throws -> Wire {
         guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
         let raw = try await exchange(api, params, json: json)

@@ -73,6 +73,7 @@ getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs
 getReplyReply addReply likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList
+reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory sendLiveDanmaku getLiveRoomInit getVideoTags
 """.split()
 routes = []
 for name in names:
@@ -132,6 +133,8 @@ out("LICENSE", original("LICENSE"))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "History.swift": "HistoryRepository PersonalRecapScreen",
+    "Watch.swift PlayerTools.swift": "VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
     "Space.swift": "SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",
     "Browse.swift Discovery.swift": "PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "Social.swift Discussion.swift Activity.swift": "CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",

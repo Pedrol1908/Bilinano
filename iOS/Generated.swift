@@ -106,6 +106,18 @@ struct Endpoint: Sendable {
     static let getPgcRanking = Endpoint(url: "https://api.bilibili.com/pgc/web/rank/list", post: false)
     static let getPgcSeasonRanking = Endpoint(url: "https://api.bilibili.com/pgc/season/rank/web/list", post: false)
     static let getFavoriteSeasonList = Endpoint(url: "https://api.bilibili.com/x/space/fav/season/list", post: false)
+    static let reportHistory = Endpoint(url: "https://api.bilibili.com/x/v2/history/report", post: true)
+    static let deleteHistoryItem = Endpoint(url: "https://api.bilibili.com/x/v2/history/delete", post: true)
+    static let getHistoryShadow = Endpoint(url: "https://api.bilibili.com/x/v2/history/shadow", post: false)
+    static let setHistoryShadow = Endpoint(url: "https://api.bilibili.com/x/v2/history/shadow/set", post: true)
+    static let getVideoRelation = Endpoint(url: "https://api.bilibili.com/x/web-interface/archive/relation", post: false)
+    static let coinVideo = Endpoint(url: "https://api.bilibili.com/x/web-interface/coin/add", post: true)
+    static let getAiConclusion = Endpoint(url: "https://api.bilibili.com/x/web-interface/view/conclusion/get", post: false)
+    static let sendDanmaku = Endpoint(url: "https://api.bilibili.com/x/v2/dm/post", post: true)
+    static let getLiveDanmakuHistory = Endpoint(url: "https://api.live.bilibili.com/xlive/web-room/v1/dM/gethistory", post: false)
+    static let sendLiveDanmaku = Endpoint(url: "https://api.live.bilibili.com/msg/send", post: true)
+    static let getLiveRoomInit = Endpoint(url: "https://api.live.bilibili.com/room/v1/Room/room_init", post: false)
+    static let getVideoTags = Endpoint(url: "https://api.bilibili.com/x/tag/archive/tags", post: false)
 }
 
 enum Pai {

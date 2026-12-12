@@ -50,6 +50,7 @@ private struct Shelf: Codable {
     var terms: [String] { shelf.terms }
     var tab = 0
     var showLogin = false
+    var syncFailure: String?
     var message: String?
     var stored = LibraryFiles.read([SavedVideo].self, name: "offline.json") ?? []
     private(set) var downloading = Set<String>()
@@ -66,6 +67,7 @@ private struct Shelf: Codable {
     func select(_ user: Account?) {
         listener.stop()
         account = user
+        syncFailure = nil
         ready = true
         shelf = LibraryFiles.read(Shelf.self, name: shelfName) ?? Shelf()
         later = []
@@ -81,6 +83,7 @@ private struct Shelf: Codable {
         catch { message = "保存本机记录失败 · \(error.localizedDescription)" }
     }
     func remember(_ term: String) {
+        guard !UserDefaults.standard.bool(forKey:"privateMode") else { return }
         shelf.terms = [term] + shelf.terms.filter { $0 != term }.prefix(39)
         save()
     }

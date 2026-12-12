@@ -2,58 +2,6 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 
-struct History: View {
-    @Environment(Library.self) private var library
-    @State private var online = false
-    @State private var items: [Media] = []
-    @State private var message: String?
-    @State private var loading = false
-    @State private var filter = ""
-    private var rows: [Media] {
-        (online ? items : library.history).filter { filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) || $0.name.localizedCaseInsensitiveContains(filter) }
-    }
-    var body: some View {
-        NavigationStack {
-            List {
-                Picker("历史记录来源", selection: $online) {
-                    Text("本机").tag(false)
-                    Text("云端").tag(true)
-                }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowSeparator(.hidden)
-                if online && library.account == nil { LoginPrompt() }
-                else if loading { ProgressView().frame(maxWidth: .infinity) }
-                else if online, let message { Empty(message) { Task { await refresh() } } }
-                else if rows.isEmpty { Empty("暂无观看记录", "clock") }
-                else {
-                    ForEach(rows, id: \.key) { item in
-                        VideoCard(item: item, compact: true)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                            .swipeActions {
-                                if !online { Button("移除", role: .destructive) { library.removeHistory(item) } }
-                            }
-                    }
-                }
-            }
-            .listStyle(.plain).background(Color.canvas)
-            .navigationTitle("历史").destinations()
-            .searchable(text: $filter, prompt: "搜索标题和 UP 主")
-            .refreshable { await refresh() }
-            .task(id: "\(online)-\(library.account?.id ?? 0)") { items = []; await refresh() }
-        }
-    }
-    private func refresh() async {
-        guard online, library.account != nil else { return }
-        loading = true
-        defer { loading = false }
-        do {
-            let rows = try await Service.shared.history()
-            try Task.checkCancellation()
-            items = rows
-            message = nil
-        } catch { if !Task.isCancelled { message = error.localizedDescription } }
-    }
-}
-
 struct Profile: View {
     @Environment(Library.self) private var library
     @State private var settings = false
@@ -205,6 +153,7 @@ struct SettingsPage: View {
     @AppStorage("remember") private var remember = true
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("opacity") private var opacity = 0.9
+    @AppStorage("syncHistory") private var syncHistory = false
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage("compactColumns") private var compact = 0
     @AppStorage("wideColumns") private var wide = 0
@@ -239,13 +188,16 @@ struct SettingsPage: View {
                     Toggle("自动播放", isOn: $autoplay)
                     Toggle("记忆播放进度", isOn: $remember)
                     Toggle("显示弹幕", isOn: $danmaku)
-                    if danmaku { HStack { Text("不透明度"); Slider(value: $opacity, in: 0.2...1) } }
+                    NavigationLink("弹幕样式与屏蔽") { BulletPreferences() }
                 }
                 Section("隐私") {
                     if let user = library.account {
                         NavigationLink("黑名单") { BrowsePage(source: .people(user.id, .blocked)) }
                     }
-                    Toggle("暂停记录本机历史和搜索", isOn: $privateMode)
+                    Toggle("隐私模式 · 暂停记录和上报", isOn: $privateMode)
+                    Toggle("同步播放进度到哔哩哔哩", isOn: $syncHistory).disabled(privateMode || !remember)
+                    if let error = library.syncFailure, syncHistory { Text("最近同步失败 · " + error).font(.caption) }
+                    if library.account != nil { CloudPause() }
                     Button("清空本机历史和搜索", role: .destructive) { clear = true }
                         .confirmationDialog("清空当前账号的本机历史和搜索？", isPresented: $clear) {
                             Button("清空", role: .destructive) { library.clearHistory(); library.forget() }

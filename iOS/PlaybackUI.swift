@@ -6,17 +6,28 @@ private struct BulletOverlay: View {
     let entries: [Bullet]
     let time: Double
     @AppStorage("opacity") private var opacity = 0.9
+    @AppStorage("dmWords") private var words = ""
+    @AppStorage("dmTop") private var top = false
+    @AppStorage("dmBottom") private var bottom = false
+    @AppStorage("dmScroll") private var scroll = false
+    @AppStorage("dmColor") private var color = false
+    @AppStorage("dmScale") private var scale = 1.0
+    @AppStorage("dmDuration") private var duration = 7.0
+    @AppStorage("dmArea") private var area = 1.0
     var body: some View {
+        let filter = BulletFilter(words,top:top,bottom:bottom,scroll:scroll,color:color)
+        let speed = max(3.0, min(duration, 14.0))
+        let fontScale = max(0.6, min(scale, 2.0))
         Canvas { context, size in
-            let lanes = max(1, min(10, Int(size.height / 25) - 1))
+            let lanes = max(1, min(10, Int(size.height * max(0.2,min(area,1.0)) / (25 * fontScale)) - 1))
             var occupied = Array(repeating: -1.0, count: lanes)
             var fixed = [4: -1.0, 5: -1.0]
             context.addFilter(.shadow(color: .black.opacity(0.9), radius: 1, x: 1, y: 1))
             for row in entries {
                 let t = time - row.start
                 if t < 0 { break }
-                if t > 7 { continue }
-                let text = Text(row.text).font(.system(size: CGFloat(row.size) * 0.63, weight: .semibold)).foregroundColor(Color(pai: row.color))
+                if t > speed || !filter.allows(row) { continue }
+                let text = Text(row.text).font(.system(size: CGFloat(row.size) * 0.63 * fontScale, weight: .semibold)).foregroundColor(Color(pai: row.color))
                 if row.mode == 4 || row.mode == 5 {
                     guard t < 4, (fixed[row.mode] ?? -1) < row.start else { continue }
                     fixed[row.mode] = row.start + 4
@@ -27,9 +38,9 @@ private struct BulletOverlay: View {
                 let resolved = context.resolve(text)
                 let width = resolved.measure(in: CGSize(width: 6000, height: 25)).width
                 let distance = size.width + width
-                occupied[lane] = row.start + 7 * (width + 24) / max(1, distance)
-                let x = size.width - distance * t / 7
-                context.draw(resolved, at: CGPoint(x: x, y: CGFloat(lane+1) * 23), anchor: .leading)
+                occupied[lane] = row.start + speed * (width + 24) / max(1, distance)
+                let x = size.width - distance * t / speed
+                context.draw(resolved, at: CGPoint(x: x, y: CGFloat(lane+1) * 23 * fontScale), anchor: .leading)
             }
         }.opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -101,6 +112,10 @@ struct Detail: View {
     @State private var chooseFolder = false
     @State private var folders: [CollectionFolder] = []
     @State private var showSummary = false
+    @State private var showCoin = false
+    @State private var tools = false
+    @State private var showingSummary = false
+    @State private var sendingDM = false
     @AppStorage("danmaku") private var danmaku = true
     @Environment(\.dismiss) private var close
     private var entry: Media { engine.source ?? item }
@@ -134,6 +149,7 @@ struct Detail: View {
                         else {
                             VStack(alignment: .leading, spacing: 14) {
                                 summary
+                                if engine.live { LiveMessages(room:entry.room) }
                                 if !engine.live && !engine.offline {
                                     if entry.episode == 0 { actionBar }
                                     partList
@@ -172,6 +188,12 @@ struct Detail: View {
             catch { if !Task.isCancelled { relatedError = "相关推荐暂不可用" } }
         }
         .problem($model.notice)
+        .sheet(isPresented:$showCoin) { CoinSheet(item:entry) }
+        .sheet(isPresented:$tools) {
+            NavigationStack { BulletPreferences().toolbar { Button("完成") { tools = false } } }
+        }
+        .sheet(isPresented:$showingSummary) { VideoSummary(item:entry, engine:engine) }
+        .sheet(isPresented:$sendingDM) { SendBullet(item:entry,time:engine.clock) }
         .confirmationDialog("选择收藏夹", isPresented: $chooseFolder) {
             ForEach(folders) { folder in
                 Button(folder.name) {
@@ -236,6 +258,11 @@ struct Detail: View {
                         library.enqueue(input, play: true)
                     } label: { Label("转到听视频", systemImage: "play.circle") }
                     if !engine.offline {
+                        Button("发送弹幕") {
+                            if library.account == nil { library.showLogin = true } else { sendingDM = true }
+                        }
+                        Button("弹幕样式与屏蔽") { tools = true }
+                        if entry.episode == 0 { Button("AI 视频总结") { showingSummary = true } }
                         Button(engine.captions ? "关闭字幕" : "开启字幕") { Task { await engine.toggleCaptions() } }
                     }
                 }
@@ -281,6 +308,9 @@ struct Detail: View {
                     if await interact(.likeVideo, ["aid":"\(entry.aid)","like":liked ? "2" : "1"], nil) { liked.toggle() }
                 }
             }.disabled(liking)
+            action("投币","bitcoinsign.circle") {
+                if library.account == nil { library.showLogin = true } else { showCoin = true }
+            }
             action("收藏", "star") {
                 guard let user = library.account else { library.showLogin = true; return }
                 Task {
