@@ -24,11 +24,11 @@ enum PrivacyFields {
 enum ConfigProfile {
     static let sections = [
         "appearance":["glass","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
-        "playback":["quality","autoplay","remember","keyboardControls","gamepad"],
+        "playback":["quality","autoplay","remember","keyboardControls","gamepad","jumpSeconds"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
     static let allowed = Set(sections.values.flatMap { $0 })
-    private static let ranges: [String:ClosedRange<Double>] = ["style":0...2,"compactColumns":0...4,
+    private static let ranges: [String:ClosedRange<Double>] = ["style":0...2,"jumpSeconds":5...60,"compactColumns":0...4,
         "wideColumns":0...7,"tallColumns":0...6,"opacity":0.2...1,"dmScale":0.6...2,"dmDuration":3...14,"dmArea":0.2...1]
     static func make(_ defaults: UserDefaults = .standard) throws -> Data {
         var groups: [String:[String:Any]] = [:]

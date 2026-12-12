@@ -76,6 +76,7 @@ getFavoriteSeasonList
 reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory sendLiveDanmaku getLiveRoomInit getVideoTags
 searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
+getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
 """.split()
 routes = []
 for name in names:
@@ -86,7 +87,7 @@ for name in names:
     path = expr.strip('"') if expr.startswith('"') else extract(api, rf'const val {expr} = "([^"]+)"')
     if not path.startswith("https://"):
         domain = "passport" if path.startswith(("x/passport-", "web/generic/country/")) else "api"
-        if path.startswith(("session_svr/", "svr_sync/", "web_im/")):
+        if path.startswith(("session_svr/", "svr_sync/", "web_im/", "link_setting/")):
             domain = extract(api, r'val messageApi: MessageApi.*?baseUrl\("https://([a-z.]+)\.bilibili.com/')
         if path.startswith("audio/music-service-c/"):
             domain = extract(api, r'val audioApi: AudioApi.*?baseUrl\("https://([a-z.]+)\.bilibili.com/')
@@ -142,6 +143,7 @@ out("LICENSE", original("LICENSE"))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "Controls.swift Management.swift": "PlayerKeyboardPolicy GamepadControlEngine KeyboardShortcutsSettingsScreen FavoriteManagementPolicy FavoriteFolderEditorDialog MessageNotificationSettingsScreen ForegroundMessageSync CommentFraudRepository",
     "Preferences.swift SettingsTools.swift": "SpacePrivacyPolicy SpacePrivacyRepository WebDavBackupPolicy WebDavBackupService SettingsShareModels SettingsSharePolicy SettingsShareService BottomBarSettingsScreen OnboardingScreen AnimationSettingsScreen",
     "Reading.swift Audio.swift ShortVideo.swift": "ArticleModels ArticleRepository ArticleCollectionScreen ArticleDetailScreen TopicDetailScreen StoryModels StoryRepository StoryFeedPolicy StoryScreen PlayerInfoResponse AudioModels AudioRepository MusicDetailScreen BgmDetailScreen ExternalMediaPlayerScreen",
     "Transfer.swift Scanner.swift": "BiliPaiTransferCrypto BiliPaiTransferChunks BiliPaiTransferSession QrTransferModels BiliPaiSessionBundle BiliPaiTransferScanner OfficialQrAuthorizationContent",

@@ -178,6 +178,10 @@ actor Service {
         }
     }
 
+    func guestComment(_ fields:[String:String]) async throws -> Wire {
+        let data = try await exchange(.getReplyDetail,fields,override:[:])
+        return try decode(data.0)
+    }
     func owned(_ api: Endpoint, _ fields: [String:String], user: Int) async throws -> Wire {
         guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
         return try await request(api, fields)

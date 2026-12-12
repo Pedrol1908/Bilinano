@@ -1,4 +1,14 @@
 {
+  "Controls.swift Management.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlayerKeyboardPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/input/gamepad/GamepadControlEngine.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/KeyboardShortcutsSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/list/FavoriteManagementPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/list/FavoriteFolderEditorDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/MessageNotificationSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/ForegroundMessageSync.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/CommentFraudRepository.kt"
+  ],
   "Preferences.swift SettingsTools.swift": [
     "app/src/main/java/com/android/purebilibili/feature/settings/SpacePrivacyPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/SpacePrivacyRepository.kt",

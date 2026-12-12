@@ -22,7 +22,7 @@ struct Profile: View {
                 }
                 Section {
                     NavigationLink { Discovery() } label: { Label("分区与发现", systemImage: "square.grid.2x2") }
-                    NavigationLink { Inbox() } label: { Label("消息中心", systemImage: "envelope") }
+                    NavigationLink { Inbox() } label: { Label("消息中心", systemImage: "envelope").badge(library.unread) }
                     NavigationLink { SavedList(mode: .later) } label: { Label("稍后再看", systemImage: "clock") }
                     NavigationLink { SavedList(mode: .favorites) } label: { Label("我的收藏", systemImage: "star") }
                     if let user = library.account {
@@ -83,6 +83,8 @@ struct SavedList: View {
     let mode: Mode
     @Environment(Library.self) private var library
     @State private var folders: [CollectionFolder] = []
+    @State private var editor: CollectionFolder?
+    @State private var removing: CollectionFolder?
     @State private var busy = false
     @State private var message: String?
     var body: some View {
@@ -101,10 +103,14 @@ struct SavedList: View {
                             }
                     }
                 case .favorites:
+                    Button { editor = CollectionFolder(id:0,name:"",count:0,hidden:true) } label: { Label("新建收藏夹",systemImage:"folder.badge.plus") }
                     if folders.isEmpty { Empty("暂无收藏夹", "star") }
                     ForEach(folders) { folder in
                         NavigationLink { CatalogPage(folder: folder) } label: {
                             LabeledContent(folder.name, value: String(folder.count))
+                        }.swipeActions(allowsFullSwipe:false) {
+                            Button("编辑") { editor = folder }.tint(.blue)
+                            Button("删除",role:.destructive) { removing = folder }
                         }
                     }
                 case .offline:
@@ -132,6 +138,18 @@ struct SavedList: View {
             }
         }
         .navigationTitle(mode.rawValue)
+        .sheet(item:$editor) { entry in FolderEditor(folder:entry) { Task { await load() } } }
+        .confirmationDialog("删除此收藏夹及夹内全部收藏？此操作无法撤销。",isPresented:Binding(get:{ removing != nil },set:{ if !$0 { removing = nil } }),presenting:removing) { folder in
+            Button("删除「\(folder.name)」",role:.destructive) {
+                guard let me = library.account else { return }
+                Task {
+                    do {
+                        _ = try await Service.shared.owned(.deleteFavFolders,["media_ids":String(folder.id),"platform":"web"],user:me.id)
+                        await load()
+                    } catch { library.message = error.localizedDescription }
+                }
+            }
+        }
         .task(id: library.account?.id) { await load() }.refreshable { await load() }
     }
     private func load() async {
@@ -193,6 +211,7 @@ struct SettingsPage: View {
                     Toggle("自动播放", isOn: $autoplay)
                     Toggle("记忆播放进度", isOn: $remember)
                     Toggle("显示弹幕", isOn: $danmaku)
+                    NavigationLink("键盘和手柄") { PlayerInputSettings() }
                     NavigationLink("弹幕样式与屏蔽") { BulletPreferences() }
                 }
                 Section("隐私") {
@@ -210,6 +229,8 @@ struct SettingsPage: View {
                         }
                 }
                 Section("工具") {
+                    NavigationLink("消息提醒") { NotificationOptions() }
+                    if library.account != nil { NavigationLink("评论可见性记录") { CommentLog() } }
                     NavigationLink("配置导入与分享") { SettingsArchive() }
                     NavigationLink("WebDAV 备份与恢复") { CloudArchive() }
                     NavigationLink("权限与系统设置") { PermissionPage() }
@@ -225,6 +246,7 @@ struct SettingsPage: View {
             }
             .navigationTitle("设置")
             .toolbar { Button("完成") { close() } }
+            .destinations()
             .sheet(isPresented: $license) {
                 ScrollView {
                     ForEach(["NOTICE.md", "LICENSE"], id: \.self) { file in

@@ -40,10 +40,11 @@ private struct Root: View {
             if activity { Tab("动态", systemImage: "bell", value: 1) { ActivityFeed() } }
             if history { Tab("历史", systemImage: "clock.arrow.circlepath", value: 2) { History() } }
             if listen { Tab("听视频", systemImage: "music.note.square.stack", value: 3) { Listen() } }
-            Tab("我的", systemImage: "person.fill", value: 4) { Profile() }
+            Tab("我的", systemImage: "person.fill", value: 4) { Profile() }.badge(library.unread)
             Tab(value: 5, role: .search) { Search() }
         }
         .id(library.account?.id ?? 0)
+        .modifier(FeedBadges())
         .tabBarMinimizeBehavior(shrink ? .onScrollDown : .never)
         .onChange(of: activity) { if !activity && library.tab == 1 { library.tab = 0 } }
         .onChange(of: history) { if !history && library.tab == 2 { library.tab = 0 } }

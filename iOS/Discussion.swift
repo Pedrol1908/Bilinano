@@ -161,6 +161,10 @@ struct Discussion: View {
             if draft == message { draft = "" }
             editing = false; target = nil
             if let fresh = Remark(data["reply"]) {
+                if fresh.mid == library.account?.id && UserDefaults.standard.bool(forKey:"logComments") {
+                    library.saveReceipt(PostReceipt(id:fresh.id,oid:subject.id,type:subject.type,root:root?.id ?? fresh.id,
+                                                    text:fresh.text,when:Int(Date.now.timeIntervalSince1970)))
+                }
                 page.items.removeAll { $0.id == fresh.id }; page.items.insert(fresh, at: 0)
             } else { await load(true) }
         } catch { failure = error.localizedDescription }

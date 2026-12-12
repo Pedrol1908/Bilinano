@@ -48,6 +48,9 @@ struct CollectionFolder: Identifiable {
     let name: String
     let count: Int
     var season = false
+    var intro = ""
+    var cover = ""
+    var hidden = false
 }
 
 extension Service {
@@ -133,7 +136,7 @@ extension Service {
     }
     func folders(mid: Int) async throws -> [CollectionFolder] {
         let data = try await request(.getFavFolders, ["up_mid":"\(mid)"])
-        return data["list"].list.map { CollectionFolder(id: $0["id"].int, name: $0["title"].text, count: $0["media_count"].int) }
+        return data["list"].list.map { CollectionFolder(id: $0["id"].int, name: $0["title"].text, count: $0["media_count"].int, intro:$0["intro"].text,cover:$0["cover"].text,hidden:($0["attr"].int & 1) != 0) }
     }
     func favorites(id: Int, page: Int, season: Bool = false) async throws -> [Media] {
         if season {

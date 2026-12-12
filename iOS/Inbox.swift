@@ -147,6 +147,7 @@ struct Chat: View {
         }
         .navigationTitle(chat.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            NavigationLink { SessionSettings(chat:chat) } label: { Label("会话设置",systemImage:"gearshape") }
             if chat.unread > 0 && chat.seq > 0 {
                 Button("标为已读") {
                     Task {

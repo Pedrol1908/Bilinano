@@ -79,11 +79,13 @@ struct Conversation: Identifiable {
     var id: String { "\(type):\(peer)" }
     let peer, type, unread, timestamp, seq: Int
     let name, face, summary: String
+    let pinned: Bool
     init?(_ row: Wire) {
         let info = row["account_info"]
         peer = row["talker_id"].int
         type = row["session_type"].int
         guard peer > 0, type == 1 || type == 2 else { return nil }
+        pinned = row["top_ts"].int > 0
         unread = row["unread_count"].int
         name = row["group_name"].text.or(info["name"].text).or("UID \(peer)")
         face = row["group_cover"].text.or(info.first("face","pic_url"))

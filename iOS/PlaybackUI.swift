@@ -178,6 +178,7 @@ struct Detail: View {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
         }
+        .modifier(PlaybackInputs(engine:engine,enabled:area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
         .onAppear { if engine.original == nil { start() } }
         .onDisappear { engine.stop() }
         .task(id: entry.aid) {

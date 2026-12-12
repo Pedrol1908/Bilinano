@@ -141,6 +141,12 @@ struct Endpoint: Sendable {
     static let editFavFolder = Endpoint(url: "https://api.bilibili.com/x/v3/fav/folder/edit", post: true)
     static let deleteFavFolders = Endpoint(url: "https://api.bilibili.com/x/v3/fav/folder/del", post: true)
     static let getFavFolderInfo = Endpoint(url: "https://api.bilibili.com/x/v3/fav/folder/info", post: false)
+    static let getMsgDnd = Endpoint(url: "https://api.vc.bilibili.com/link_setting/v1/link_setting/get_msg_dnd", post: false)
+    static let getSessionPushSetting = Endpoint(url: "https://api.vc.bilibili.com/link_setting/v1/link_setting/get_session_ss", post: false)
+    static let setMsgDnd = Endpoint(url: "https://api.vc.bilibili.com/link_setting/v1/link_setting/set_msg_dnd", post: true)
+    static let setPushSetting = Endpoint(url: "https://api.vc.bilibili.com/link_setting/v1/link_setting/set_push_ss", post: true)
+    static let setTop = Endpoint(url: "https://api.vc.bilibili.com/session_svr/v1/session_svr/set_top", post: true)
+    static let getReplyDetail = Endpoint(url: "https://api.bilibili.com/x/v2/reply/detail", post: false)
 }
 
 enum Pai {

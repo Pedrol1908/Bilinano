@@ -51,6 +51,18 @@ private struct Shelf: Codable {
     var tab = 0
     var showLogin = false
     var syncFailure: String?
+    var unread = 0
+    var posted: [PostReceipt] = []
+    func saveReceipt(_ receipt:PostReceipt) {
+        guard let me = account, !UserDefaults.standard.bool(forKey:"privateMode") else { return }
+        posted = [receipt] + posted.filter { $0.id != receipt.id }.prefix(149)
+        try? LibraryFiles.write(posted,name:"comments-\(me.id).json")
+    }
+    func clearReceipts() {
+        guard let me = account else { return }
+        posted = []
+        try? LibraryFiles.write(posted,name:"comments-\(me.id).json")
+    }
     var message: String?
     var stored = LibraryFiles.read([SavedVideo].self, name: "offline.json") ?? []
     private(set) var downloading = Set<String>()
@@ -68,6 +80,8 @@ private struct Shelf: Codable {
         listener.stop()
         account = user
         syncFailure = nil
+        unread = 0
+        posted = user.map { LibraryFiles.read([PostReceipt].self,name:"comments-\($0.id).json") ?? [] } ?? []
         ready = true
         shelf = LibraryFiles.read(Shelf.self, name: shelfName) ?? Shelf()
         later = []
