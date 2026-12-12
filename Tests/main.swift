@@ -29,4 +29,14 @@ check(video?.cover.secureURL?.scheme == "https", "protocol-relative URL")
 check(Media(Wire(["bvid":"BV1234567890","ad_info":["id":1]])) == nil, "sponsored row")
 check(Media(Wire(["bvid":"../../file"])) == nil, "invalid identifier")
 check(Set(Pai.mixin).count == 64 && Endpoint.getBangumiPlayUrl.url.hasSuffix("/v2/playurl"), "generated bindings")
+let dash = try Streams(Wire(["dash": ["video": [
+    ["id":80, "codecs":"av01", "baseUrl":"https://example.org/v1"],
+    ["id":64, "codecs":"avc1", "base_url":"https://example.org/v2"],
+    ["id":80, "codecs":"hev1", "baseUrl":"https://example.org/v3"]],
+    "audio":[["bandwidth":50, "baseUrl":"https://example.org/a1"],["bandwidth":90, "base_url":"https://example.org/a2"]]]]))
+check(dash.choices.count == 2 && dash.select(64).id == 64 && dash.select(80).url.lastPathComponent == "v3", "DASH quality")
+check(dash.audio?.lastPathComponent == "a2", "best standard audio")
+check((try? Streams(Wire())) == nil, "empty stream")
+let params = WBI.signed(["keyword": "B站! a"], secret: String(repeating: "x", count: 64), time: 100)
+check(params["keyword"] == "B站 a" && params["w_rid"] == "6a2dfb8eeaab6ee2e5a2db0634b1a748", "WbiUtils")
 print("Passed \(checks) BiliPai policy and model checks.")

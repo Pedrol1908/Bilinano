@@ -1,0 +1,235 @@
+// GPL-3.0 · VideoRepository, VideoCatalogRepository, WatchLaterRepository,
+// SearchRepository, HistoryRepository, BangumiRepository and LiveRepository.
+import Foundation
+
+struct Update: Identifiable, Sendable {
+    let id: String
+    let name: String
+    let avatar: String
+    let text: String
+    let image: String
+    let date: Int
+    let video: Media?
+    init?(_ raw: Wire) {
+        let author = raw["modules"]["module_author"]
+        let body = raw["modules"]["module_dynamic"]
+        let major = body["major"]
+        id = raw["id_str"].text
+        name = author["name"].text
+        avatar = author["face"].text
+        date = author["pub_ts"].int
+        text = body["desc"]["text"].text.or(major["opus"]["summary"]["text"].text)
+        image = (major["opus"]["pics"].list.first?["url"].text ?? "").or(major["draw"]["items"].list.first?["src"].text ?? "")
+        if var item = Media(major["archive"]) {
+            item.name = name
+            item.avatar = avatar
+            item.date = date
+            video = item
+        } else { video = nil }
+        if id.isEmpty || (text.isEmpty && image.isEmpty && video == nil) { return nil }
+    }
+}
+
+struct CollectionFolder: Identifiable {
+    let id: Int
+    let name: String
+    let count: Int
+}
+
+extension Service {
+    func channel(_ section: HomeSection, index: Int) async throws -> [Media] {
+        let page = String(index + 1)
+        switch section {
+        case .recommend:
+            var query = Pai.desktop
+            query["fresh_idx"] = String(index)
+            query["fresh_type"] = index == 0 ? "0" : "4"
+            let response = try await request(.getRecommendParams, query, signed: true)
+            return response["item"].list.filter { ["","av"].contains($0["goto"].text) }.compactMap { Media($0) }
+        case .follow:
+            return try await updates(videoOnly: true).compactMap(\.video)
+        case .popular:
+            return try await request(.getPopularVideos, ["ps":"20","pn":page])["list"].list.compactMap { Media($0) }
+        case .game, .knowledge, .tech:
+            let rid = section == .game ? "4" : (section == .knowledge ? "36" : "188")
+            let data = try await request(.getRegionVideos, ["rid":rid,"pn":page,"ps":"30"])
+            let rows = data["archives"].list.compactMap { Media($0) }
+            if rows.isEmpty && index == 0 {
+                return try await request(.getRankingVideos, ["rid":rid,"type":"all"])["list"].list.compactMap { Media($0) }
+            }
+            return rows
+        case .live:
+            if index == 0, let recommended = try? await request(.getLiveRecommendList, ["platform":"web","web_location":"333.1007"]) {
+                let entries = recommended["recommend_room_list"].list.compactMap { Media($0, kind: .live) }
+                if !entries.isEmpty { return entries }
+            }
+            let rooms = try await request(.getLiveList, ["parent_area_id":"0","area_id":"0","page":page,"page_size":"30","sort_type":"online"])
+            return rooms["list"].list.compactMap { Media($0, kind: .live) }
+        case .anime:
+            let data = try await request(.getBangumiIndex, [
+                "season_type":"1", "st":"1", "page":page, "pagesize":"20", "order":"3",
+                "season_version":"-1", "spoken_language_type":"-1", "area":"-1", "is_finish":"-1",
+                "copyright":"-1", "season_status":"-1", "season_month":"-1","sort":"0","type":"1"
+            ])
+            return data["list"].list.compactMap { Media($0, kind: .season) }
+        }
+    }
+
+    func updates(videoOnly: Bool = false) async throws -> [Update] {
+        let data = try await request(.getDynamicFeed, [
+            "type": videoOnly ? "video" : "all", "offset":"", "features":Pai.features, "timezone_offset":"-480","platform":"web"
+        ])
+        return data["items"].list.compactMap(Update.init)
+    }
+
+    func search(_ text: String, kind: SearchKind, order: String, page: Int) async throws -> [Media] {
+        var fields = ["keyword":text, "search_type":kind.rawValue,"page":"\(page)","page_size":"30"]
+        if kind == .video { fields["order"] = order }
+        let root = try await request(.search, fields, signed: true)
+        let list = root["result"]
+        let rows = list["live_room"].exists ? list["live_room"].list : list.list
+        return rows.compactMap { Media($0, kind: kind.kind) }
+    }
+
+    func entries(for parent: Media, page: Int = 1) async throws -> [Media] {
+        if parent.kind == .user {
+            let data = try await request(.getSpaceVideos, ["mid":"\(parent.mid)","pn":"\(page)","ps":"30","order":"pubdate"], signed: true)
+            return data["list"]["vlist"].list.compactMap { row in
+                guard var item = Media(row) else { return nil }
+                item.duration = Format.seconds(row["length"].text)
+                return item
+            }
+        }
+        let data = try await request(.getSeasonDetail, ["season_id":"\(parent.season)"])
+        return data["episodes"].list.compactMap { row in
+            guard var item = Media(row) else { return nil }
+            item.episode = row["id"].int
+            item.season = parent.season
+            item.title = row.first("show_title","share_copy").or("第\(row["title"].text)集 " + row["long_title"].text)
+            item.name = parent.title
+            item.duration = row["duration"].int / 1000
+            item.details = data["evaluate"].text
+            return item
+        }
+    }
+
+    func history() async throws -> [Media] {
+        let data = try await request(.getHistoryList, ["ps":"30","type":"archive"])
+        return data["list"].list.compactMap { Media($0) }.distinct()
+    }
+    func folders(mid: Int) async throws -> [CollectionFolder] {
+        let data = try await request(.getFavFolders, ["up_mid":"\(mid)"])
+        return data["list"].list.map { CollectionFolder(id: $0["id"].int, name: $0["title"].text, count: $0["media_count"].int) }
+    }
+    func favorites(id: Int, page: Int) async throws -> [Media] {
+        let data = try await request(.getFavoriteList, ["media_id":"\(id)", "pn":"\(page)", "ps":"20","type":"0","order":"mtime"])
+        return data["medias"].list.compactMap { Media($0) }
+    }
+    func later() async throws -> [Media] {
+        try await request(.getWatchLaterList)["list"].list.compactMap { Media($0) }.distinct()
+    }
+    func setLater(_ item: Media, add: Bool) async throws {
+        var aid = item.aid
+        if aid <= 0 { aid = try await request(.getVideoInfo, ["bvid":item.bv])["aid"].int }
+        guard aid > 0 else { throw Failure("视频编号不可用") }
+        _ = try await request(add ? .addToWatchLater : .deleteFromWatchLater, ["aid":"\(aid)"])
+    }
+    func related(_ bv: String) async throws -> [Media] {
+        let data = try await request(.getRelatedVideos, ["bvid":bv])
+        return data.list.compactMap { Media($0) }.filter { $0.bv != bv }.distinct()
+    }
+}
+
+struct Streams: Sendable {
+    struct Track: Identifiable, Sendable {
+        let id: Int
+        let url: URL
+        let bandwidth: Int
+        let codec: String
+        init?(_ raw: Wire) {
+            guard let url = raw.first("baseUrl","base_url","url").secureURL else { return nil }
+            self.url = url
+            id = raw["id"].int
+            bandwidth = raw["bandwidth"].int
+            codec = raw["codecs"].text.lowercased()
+        }
+    }
+    let choices: [Track]
+    let audio: URL?
+    let duration: Int
+
+    init(_ root: Wire) throws {
+        let info = root["video_info"].exists ? root["video_info"] : root
+        let dash = info["dash"]
+        let video = dash["video"].list.compactMap(Track.init).filter {
+            $0.codec.isEmpty || ["avc1", "hvc1", "hev1"].contains(where: $0.codec.hasPrefix)
+        }.sorted {
+            if $0.id != $1.id { return $0.id > $1.id }
+            if $0.codec.hasPrefix("avc1") != $1.codec.hasPrefix("avc1") { return $0.codec.hasPrefix("avc1") }
+            return $0.bandwidth > $1.bandwidth
+        }
+        var seen = Set<Int>()
+        if !video.isEmpty {
+            choices = video.filter { seen.insert($0.id).inserted }
+            audio = dash["audio"].list.compactMap(Track.init).max { $0.bandwidth < $1.bandwidth }?.url
+            duration = dash["duration"].int
+        } else if let raw = info["durl"].list.first, let single = Track(raw) {
+            guard info["durl"].list.count == 1 else { throw Failure("暂不支持多段 FLV，请在官方页面打开") }
+            choices = [single]
+            audio = nil
+            duration = raw["length"].int / 1000
+        } else { throw Failure("未取得可用视频流，请检查账号权限或使用官方页面") }
+    }
+
+    func select(_ quality: Int) -> Track {
+        choices.first { $0.id <= quality } ?? choices[choices.count-1]
+    }
+}
+
+extension Service {
+    func streams(for media: Media, quality: Int) async throws -> Streams {
+        var params = ["cid":String(media.cid), "qn":String(quality),"fnver":"0","fnval":"4048","fourk":"1"]
+        if media.episode > 0 {
+            params["ep_id"] = String(media.episode)
+            params["fnval"] = "12240"
+            let primary = try await request(.getBangumiPlayUrl, params)
+            if let playable = try? Streams(primary) { return playable }
+            return try await Streams(request(.getBangumiPlayUrlLegacy, params))
+        }
+        params["bvid"] = media.bv
+        let primary = try await request(.getPlayUrl, params, signed: true)
+        if let playable = try? Streams(primary) { return playable }
+        params["platform"] = "html5"
+        params["fnval"] = "16"
+        params["high_quality"] = "1"
+        return try await Streams(request(.getPlayUrlLegacy, params))
+    }
+
+    func liveURL(room: Int) async throws -> URL {
+        let data = try await request(.getLivePlayUrl, [
+            "room_id":"\(room)","protocol":"0,1","format":"0,1,2","codec":"0,1","platform":"web","qn":"10000","ptype":"8"
+        ])
+        for stream in data["playurl_info"]["playurl"]["stream"].list where stream["protocol_name"].text.contains("hls") {
+            for format in stream["format"].list {
+                for codec in format["codec"].list {
+                    for line in codec["url_info"].list {
+                        let path = line["host"].text + codec["base_url"].text + line["extra"].text
+                        if let url = path.secureURL { return url }
+                    }
+                }
+            }
+        }
+        throw Failure("该直播间未提供 HLS 播放地址")
+    }
+
+    func subtitles(_ item: Media) async throws -> [Subtitle] {
+        let data = try await request(.getPlayerInfo, ["bvid":item.bv,"cid":"\(item.cid)"], signed: true)
+        let options = data["subtitle"]["subtitles"].list
+        guard let row = options.first(where: { $0["lan"].text.contains("zh") }) ?? options.first,
+              let url = row["subtitle_url"].text.secureURL, let host = url.host,
+              host.hasSuffix(".bilibili.com") || host.hasSuffix(".hdslb.com") || host.hasSuffix(".bilivideo.com")
+        else { throw Failure("该分集没有可用字幕") }
+        let (raw, _) = try await URLSession.shared.data(from: url)
+        return try Wire(data: raw)["body"].list.map { Subtitle(start: $0["from"].real, end: $0["to"].real, text: $0["content"].text) }
+    }
+}
