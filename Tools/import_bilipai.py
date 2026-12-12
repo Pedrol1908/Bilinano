@@ -133,6 +133,7 @@ out("LICENSE", original("LICENSE"))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "Transfer.swift Scanner.swift": "BiliPaiTransferCrypto BiliPaiTransferChunks BiliPaiTransferSession QrTransferModels BiliPaiSessionBundle BiliPaiTransferScanner OfficialQrAuthorizationContent",
     "History.swift": "HistoryRepository PersonalRecapScreen",
     "Watch.swift PlayerTools.swift": "VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
     "Space.swift": "SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",

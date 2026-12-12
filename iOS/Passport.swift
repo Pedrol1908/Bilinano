@@ -113,9 +113,8 @@ enum Passport {
         let pem = publicKey["key"].text
         let base = pem.components(separatedBy: .newlines).filter { !$0.contains("-----") }.joined()
         let salt = publicKey["hash"].text
-        let options: [CFString:Any] = [kSecAttrKeyClass:kSecAttrKeyClassPublic, kSecAttrKeyType:kSecAttrKeyTypeRSA]
         guard !password.isEmpty, !salt.isEmpty, let bytes = Data(base64Encoded: base),
-              let key = SecKeyCreateWithData(bytes as CFData, options as CFDictionary, nil),
+              let key = Transfer.rsa(bytes),
               let cipher = SecKeyCreateEncryptedData(key, .rsaEncryptionPKCS1, Data((salt+password).utf8) as CFData, nil)
         else { throw Failure("密码加密失败，请重新获取公钥") }
         return (cipher as Data).base64EncodedString()

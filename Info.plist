@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSCameraUsageDescription</key>
+    <string>扫描本人设备的 BiliPai 传输码或哔哩哔哩官方登录二维码。</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>授权将当前登录会话加密传输至你确认的另一台设备。</string>
     <key>UIBackgroundModes</key>
     <array><string>audio</string></array>
     <key>NSAppTransportSecurity</key>

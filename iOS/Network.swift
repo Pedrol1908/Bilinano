@@ -197,6 +197,13 @@ actor Service {
         cookies = saved.current
         return try await accept(cookies, expected: saved.active)
     }
+    func encryptedTransfer(_ request: TransferRequest, owner: Int) throws -> [String] {
+        guard let session = cookies["SESSDATA"], cookies["DedeUserID"] == String(owner) else {
+            throw Failure("不是当前登录账号")
+        }
+        let account = TransferAccount(mid: owner,sessData:session,csrf:cookies["bili_jct"] ?? "",buvid3:cookies["buvid3"] ?? "")
+        return try Transfer().send(account,to:request)
+    }
     func accounts() throws -> [Account] {
         try SessionVault.read().entries.map(\.user)
     }

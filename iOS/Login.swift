@@ -68,6 +68,7 @@ struct LoginPage: View {
                 if busy { ProgressView().frame(maxWidth: .infinity) }
                 if let error { Text(error).font(.callout).foregroundStyle(.red) }
                 Section {
+                    NavigationLink { TransferScreen(sending:false) } label: { Label("从另一台 BiliPai 接收登录",systemImage:"iphone.gen3.radiowaves.left.and.right") }.disabled(busy)
                     Button("使用哔哩哔哩官方网页登录") { web = true }.disabled(busy)
                 } footer: {
                     Text("仅登录自己的账号。登录成功后，会话保存在本机钥匙串中。额外身份验证可在官方网页完成。")

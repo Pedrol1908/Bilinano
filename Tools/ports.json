@@ -1,4 +1,13 @@
 {
+  "Transfer.swift Scanner.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferCrypto.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferChunks.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/QrTransferModels.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/session/BiliPaiSessionBundle.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferScanner.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/OfficialQrAuthorizationContent.kt"
+  ],
   "History.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/PersonalRecapScreen.kt"

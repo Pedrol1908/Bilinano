@@ -40,6 +40,10 @@ struct Profile: View {
                     if library.account != nil {
                         NavigationLink { LedgerPage() } label: { Label("硬币、经验与登录记录", systemImage: "list.bullet.rectangle") }
                     }
+                    if library.account != nil {
+                        NavigationLink { TransferScreen(sending:true) } label: { Label("传输登录到本人设备", systemImage:"iphone.gen3.radiowaves.left.and.right") }
+                        NavigationLink { AuthorizeScanner() } label: { Label("扫码打开官方授权页", systemImage:"qrcode.viewfinder") }
+                    }
                     NavigationLink { AccountPicker() } label: { Label("切换或添加账号", systemImage: "person.2") }
                     if library.account != nil {
                         Button("退出登录", role: .destructive) { signOut = true }
