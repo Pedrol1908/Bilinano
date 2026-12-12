@@ -7,6 +7,7 @@ struct Wire: @unchecked Sendable {
     init(_ value: Any = NSNull()) { self.value = value }
     init(data: Data) throws { value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) }
     subscript(_ key: String) -> Wire { Wire((value as? [String: Any])?[key] ?? NSNull()) }
+    var valueMap: [String:Any]? { value as? [String:Any] }
     var exists: Bool { !(value is NSNull) }
     var list: [Wire] { (value as? [Any] ?? []).map(Wire.init) }
     var text: String { value as? String ?? (value as? NSNumber)?.stringValue ?? "" }

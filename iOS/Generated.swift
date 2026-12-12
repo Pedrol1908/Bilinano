@@ -46,6 +46,21 @@ struct Endpoint: Sendable {
     static let sendSmsCode = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/sms/send", post: true)
     static let loginBySms = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/login/sms", post: true)
     static let loginByPassword = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/login", post: true)
+    static let getReplyFeed = Endpoint(url: "https://api.bilibili.com/x/msgfeed/reply", post: false)
+    static let getAtFeed = Endpoint(url: "https://api.bilibili.com/x/msgfeed/at", post: false)
+    static let getLikeFeed = Endpoint(url: "https://api.bilibili.com/x/msgfeed/like", post: false)
+    static let getSystemNotices = Endpoint(url: "https://message.bilibili.com/x/sys-msg/query_notify_list", post: false)
+    static let getSessions = Endpoint(url: "https://api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions", post: false)
+    static let fetchSessionMsgs = Endpoint(url: "https://api.vc.bilibili.com/svr_sync/v1/svr_sync/fetch_session_msgs", post: false)
+    static let sendMsg = Endpoint(url: "https://api.vc.bilibili.com/web_im/v1/web_im/send_msg", post: true)
+    static let updateAck = Endpoint(url: "https://api.vc.bilibili.com/session_svr/v1/session_svr/update_ack", post: true)
+    static let getFeedUnread = Endpoint(url: "https://api.bilibili.com/x/msgfeed/unread", post: false)
+    static let getUnreadCount = Endpoint(url: "https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread", post: false)
+    static let getUserCard = Endpoint(url: "https://api.bilibili.com/x/web-interface/card", post: false)
+    static let getSessionDetail = Endpoint(url: "https://api.vc.bilibili.com/session_svr/v1/session_svr/session_detail", post: false)
+    static let getAccountLoginRecords = Endpoint(url: "https://api.bilibili.com/x/member/web/login/log", post: false)
+    static let getAccountCoinLedger = Endpoint(url: "https://api.bilibili.com/x/member/web/coin/log", post: false)
+    static let getAccountExperienceLedger = Endpoint(url: "https://api.bilibili.com/x/member/web/exp/log", post: false)
 }
 
 enum Pai {

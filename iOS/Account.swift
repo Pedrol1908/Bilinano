@@ -73,6 +73,7 @@ struct Profile: View {
                     }.padding(.vertical, 8)
                 }
                 Section {
+                    NavigationLink { Inbox() } label: { Label("消息中心", systemImage: "envelope") }
                     NavigationLink { SavedList(mode: .later) } label: { Label("稍后再看", systemImage: "clock") }
                     NavigationLink { SavedList(mode: .favorites) } label: { Label("我的收藏", systemImage: "star") }
                     NavigationLink { BangumiIndex() } label: { Label("番剧", systemImage: "tv") }
@@ -81,6 +82,9 @@ struct Profile: View {
                 }
                 Section {
                     Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
+                    if library.account != nil {
+                        NavigationLink { LedgerPage() } label: { Label("硬币、经验与登录记录", systemImage: "list.bullet.rectangle") }
+                    }
                     NavigationLink { AccountPicker() } label: { Label("切换或添加账号", systemImage: "person.2") }
                     if library.account != nil {
                         Button("退出登录", role: .destructive) { signOut = true }

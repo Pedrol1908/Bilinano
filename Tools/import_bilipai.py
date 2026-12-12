@@ -69,6 +69,7 @@ getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchL
 likeVideo hasLiked dealFavorite search getSpaceVideos getTrendingList
 getBangumiIndex getSeasonDetail getBangumiPlayUrl getBangumiPlayUrlLegacy generateQrCode pollQrCode
 generateHdQrCode pollHdQrCode getCaptcha getCountryList getWebKey sendSmsCode loginBySms loginByPassword
+getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs sendMsg updateAck getFeedUnread getUnreadCount getUserCard getSessionDetail getAccountLoginRecords getAccountCoinLedger getAccountExperienceLedger
 """.split()
 routes = []
 for name in names:
@@ -79,6 +80,8 @@ for name in names:
     path = expr.strip('"') if expr.startswith('"') else extract(api, rf'const val {expr} = "([^"]+)"')
     if not path.startswith("https://"):
         domain = "passport" if path.startswith(("x/passport-", "web/generic/country/")) else "api"
+        if path.startswith(("session_svr/", "svr_sync/", "web_im/")):
+            domain = extract(api, r'val messageApi: MessageApi.*?baseUrl\("https://([a-z.]+)\.bilibili.com/')
         path = "https://" + domain + ".bilibili.com/" + path
     routes.append(f'    static let {name} = Endpoint(url: "{path}", post: {str(verb == "POST").lower()})')
 mixin = [int(x) for x in re.findall(r'\d+', extract(wbi, r'mixinKeyEncTab = intArrayOf\((.*?)\)'))]
@@ -118,6 +121,7 @@ out("LICENSE", original("LICENSE"))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "Mail.swift Inbox.swift": "MessageResponse MessageRepository MessageSendPayloadFactory AccountLedgerRepository AccountLedgerResponse AccountLoginActivityResponse AccountLoginActivityRepository",
     "Passport.swift Login.swift": "LoginScreen LoginCookieImportPolicy SessionRepository CaptchaModels LoginPhonePolicy GeetestConfigPolicy CaptchaManager BilibiliLoginQr",
     "App.swift Design.swift": "HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens",
     "Policies.swift": "HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",

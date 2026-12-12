@@ -1,4 +1,13 @@
 {
+  "Mail.swift Inbox.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/MessageResponse.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageRepository.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageSendPayloadFactory.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/AccountLedgerRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/AccountLedgerResponse.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/AccountLoginActivityResponse.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/AccountLoginActivityRepository.kt"
+  ],
   "Passport.swift Login.swift": [
     "app/src/main/java/com/android/purebilibili/feature/login/LoginPhonePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginScreen.kt",

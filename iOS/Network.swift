@@ -8,7 +8,7 @@ enum WBI {
     static func form(_ params: [String: String]) -> String {
         let chars = CharacterSet(charactersIn: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._~")
         return params.sorted { $0.key < $1.key }.map { key, value in
-            key + "=" + (value.addingPercentEncoding(withAllowedCharacters: chars) ?? "")
+            (key.addingPercentEncoding(withAllowedCharacters: chars) ?? "") + "=" + (value.addingPercentEncoding(withAllowedCharacters: chars) ?? "")
         }.joined(separator: "&")
     }
 
@@ -70,6 +70,7 @@ private enum SessionVault {
 actor Service {
     static let shared = Service()
     static let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    static let deviceID = UUID().uuidString.lowercased()
     static let site = "https://www.bilibili.com/"
     private var cookies = (try? SessionVault.read().current) ?? [:]
     private var generation = 0
@@ -96,6 +97,8 @@ actor Service {
         if api.post && !login {
             guard let csrf = session["bili_jct"], !csrf.isEmpty else { throw Failure("请先登录", -101) }
             fields["csrf"] = csrf
+            if api.url.contains("api.vc.bilibili.com/") { fields["csrf_token"] = csrf }
+            if let uid = fields["msg[sender_uid]"], uid != session["DedeUserID"] { throw Failure("账号已切换") }
         }
         let body = WBI.form(fields)
         guard let url = URL(string: api.url + ((api.post && !asQuery) || body.isEmpty ? "" : "?" + body)),

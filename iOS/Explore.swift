@@ -188,6 +188,7 @@ struct ActivityFeed: View {
                 }
             }
             .navigationTitle("动态")
+            .toolbar { NavigationLink { Inbox() } label: { Label("消息中心", systemImage: "envelope") } }
             .destinations()
             .task(id: library.account?.id) { items = []; if library.account != nil { await refresh() } }
         }

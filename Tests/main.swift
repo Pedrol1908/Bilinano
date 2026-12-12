@@ -65,4 +65,13 @@ check(hd["ts"] == "100" && hd["sign"]?.count == 32 && hd["auth_code"] == nil, "H
 check(Passport.qrFields(key: "test", timestamp: 100)["platform"] == nil, "HD poll fields")
 check(Endpoint.loginByPassword.post && Endpoint.generateHdQrCode.post && !Endpoint.getWebKey.post, "passport methods")
 check(Account(Wire(["isLogin":true,"mid":0])) == nil, "empty login identity")
+let sampleText = "引号\"和换行\n🌲"
+let sampleContent = try Letter.payload(sampleText)
+check(Letter.preview(Wire(["msg_type":1,"content":sampleContent])) == sampleText, "private message round trip")
+check(Letter.preview(Wire(["msg_type":1,"content":sampleContent,"sys_cancel":1])) == "已撤回一条消息", "withdrawn message")
+check(WBI.form(["msg[content]":"a&b"]) == "msg%5Bcontent%5D=a%26b", "form keys and content")
+let notices = Mailbox.like.parse(Wire(["latest":["items":[["id":"1"]]],"total":["items":[["id":"2"]],"cursor":["id":2,"time":3]]]))
+check(notices.next?["like_time"] == "3" && notices.items.count == 2, "message bucket pagination")
+check("https://www.bilibili.com.example.org/".biliLink == nil && "//www.bilibili.com/video".biliLink != nil, "message links")
+check(Endpoint.fetchSessionMsgs.url.hasPrefix("https://api.vc.bilibili.com/"), "IM host")
 print("Passed \(checks) BiliPai policy and model checks.")
