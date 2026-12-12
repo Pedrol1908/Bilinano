@@ -138,7 +138,7 @@ struct VideoCard: View {
             Text(item.title).font(.subheadline.weight(.medium))
                 .lineLimit(2, reservesSpace: !compact).multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(item.name.or(item.details)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(item.name.or(item.kind == .season ? "" : item.details)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             HStack(spacing: 4) {
                 if compact && item.views > 0 { Text("\(Format.count(item.views)) 播放") }
                 if item.date > 0 { Text("发布于 " + Format.age(item.date)) }

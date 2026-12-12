@@ -128,7 +128,7 @@ struct Profile: View {
                 Section {
                     NavigationLink { SavedList(mode: .later) } label: { Label("稍后再看", systemImage: "clock") }
                     NavigationLink { SavedList(mode: .favorites) } label: { Label("我的收藏", systemImage: "star") }
-                    NavigationLink { AnimationIndex() } label: { Label("番剧", systemImage: "tv") }
+                    NavigationLink { BangumiIndex() } label: { Label("番剧", systemImage: "tv") }
                     NavigationLink { SavedList(mode: .offline) } label: { Label("离线缓存", systemImage: "arrow.down.circle") }
                     NavigationLink { SavedList(mode: .notes) } label: { Label("本机笔记", systemImage: "note.text") }
                 }
@@ -149,7 +149,7 @@ struct Profile: View {
     }
 }
 
-struct AnimationIndex: View {
+struct BangumiIndex: View {
     @State private var page = Pages()
     var body: some View {
         ScrollView {

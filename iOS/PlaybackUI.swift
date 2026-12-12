@@ -100,7 +100,6 @@ struct Detail: View {
     @State private var liking = false
     @State private var chooseFolder = false
     @State private var folders: [CollectionFolder] = []
-    @State private var listening = false
     @State private var showSummary = false
     @AppStorage("danmaku") private var danmaku = true
     @Environment(\.dismiss) private var close

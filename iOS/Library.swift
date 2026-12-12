@@ -102,7 +102,7 @@ private struct Shelf: Codable {
     }
     func savedPosition(_ item: Media) -> Int {
         let local = shelf.history.first { $0.key == item.key || (item.cid == 0 && $0.id == item.id) }
-        let duration = (local?.duration ?? 0) > 0 ? local!.duration : item.duration
+        let duration = local.flatMap { $0.duration > 0 ? $0.duration : nil } ?? item.duration
         return ProgressPolicy.position(server: item.progress, viewedAt: item.viewedAt, local: local?.progress ?? 0, duration: duration)
     }
     func removeHistory(_ item: Media) { shelf.history.removeAll { $0.key == item.key }; save() }

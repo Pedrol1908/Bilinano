@@ -17,7 +17,17 @@ struct Wire: @unchecked Sendable {
         for name in names where !self[name].text.isEmpty { return self[name].text }
         return ""
     }
-    var payload: Wire { self["data"].exists ? self["data"] : self["result"] }
+    var payload: Wire {
+        if self["data"].exists { return self["data"] }
+        return self["result"].exists ? self["result"] : self
+    }
+    var trending: [String] {
+        let rows = (self["top_list"].exists ? self["top_list"] : self["data"]["top_list"]).list
+        let rest = (self["list"].exists ? self["list"] : self["data"]["list"]).list
+        var seen = Set<String>()
+        return (rows + rest).map { $0.first("show_name","keyword").plain }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
 }
 
 extension String {

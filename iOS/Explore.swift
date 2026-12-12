@@ -106,7 +106,7 @@ struct Search: View {
             .task {
                 focused = query.isEmpty
                 if trends.isEmpty, let result = try? await Service.shared.request(.getTrendingList, ["limit":"15"]) {
-                    trends = result["trending"]["list"].list.map { $0.first("show_name","keyword") }.filter { !$0.isEmpty }
+                    trends = result.trending
                 }
             }
         }

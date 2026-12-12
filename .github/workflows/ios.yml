@@ -34,7 +34,9 @@ jobs:
           xcrun swiftc -swift-version 5 iOS/{Generated,Models,Policies,Network,Catalog,Danmaku}.swift Tests/main.swift -o build/checks
           build/checks
       - name: Build and inspect unsigned device IPA
-        run: bash Tools/ipa.sh
+        run: |
+          bash Tools/ipa.sh
+          python3 Tools/check_ipa.py
       - uses: actions/upload-artifact@v6
         with:
           name: BiliPai-iOS
@@ -42,11 +44,33 @@ jobs:
             build/BiliPai-unsigned.ipa
             build/SHA256SUMS
           if-no-files-found: error
-      - name: Launch on an iOS 27 simulator
-        run: bash Tools/simulator.sh
+  simulator:
+    runs-on: xcode-27
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile SwiftUI for the simulator
+        run: |
+          xcodebuild -project BiliPai.xcodeproj -scheme BiliPai -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+      - name: Select an iOS 27 iPhone
+        run: bash Tools/simulator.sh select
+      - name: Boot simulator and install BiliPai
+        timeout-minutes: 6
+        run: bash Tools/simulator.sh install
+      - name: Launch app and check process
+        timeout-minutes: 3
+        run: bash Tools/simulator.sh launch
       - name: Collect launch evidence
-        if: always() && hashFiles('build/home.png') != ''
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: iPhone-preview
-          path: build/home.png
+          path: |
+            build/home.png
+            build/devices.json
+            build/jobs.txt
+          if-no-files-found: warn

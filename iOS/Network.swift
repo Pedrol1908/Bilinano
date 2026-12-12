@@ -111,6 +111,7 @@ actor Service {
             if code == -352 || code == -412 { throw Failure("请先在哔哩哔哩官方页面完成验证", code) }
             throw Failure(root.first("message","msg").or("请求未完成") + "（\(code)）", code)
         }
+        if root["list"].exists || root["top_list"].exists { return root }
         return root.payload
     }
 
