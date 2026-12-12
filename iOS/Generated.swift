@@ -135,9 +135,16 @@ struct Endpoint: Sendable {
     static let likeArticle = Endpoint(url: "https://api.bilibili.com/x/article/like", post: true)
     static let addFavorite = Endpoint(url: "https://api.bilibili.com/x/article/favorites/add", post: true)
     static let removeFavorite = Endpoint(url: "https://api.bilibili.com/x/article/favorites/del", post: true)
+    static let getSpacePrivacy = Endpoint(url: "https://api.bilibili.com/x/space/setting/app", post: false)
+    static let updateSpacePrivacy = Endpoint(url: "https://api.bilibili.com/x/space/privacy/batch/modify", post: true)
+    static let createFavFolder = Endpoint(url: "https://api.bilibili.com/x/v3/fav/folder/add", post: true)
+    static let editFavFolder = Endpoint(url: "https://api.bilibili.com/x/v3/fav/folder/edit", post: true)
+    static let deleteFavFolders = Endpoint(url: "https://api.bilibili.com/x/v3/fav/folder/del", post: true)
+    static let getFavFolderInfo = Endpoint(url: "https://api.bilibili.com/x/v3/fav/folder/info", post: false)
 }
 
 enum Pai {
+    static let privacy: [(String,String,Bool)] = [("fav_video","公开我的收藏",false), ("bangumi","公开我的追番追剧",false), ("comic","公开我的追漫",false), ("coins_video","公开最近投币的视频",false), ("likes_video","公开最近点赞的视频",false), ("played_game","公开最近玩过的游戏",false), ("dress_up","公开拥有的粉丝装扮",false), ("disable_following","公开我的关注列表",true), ("disable_show_fans","公开我的粉丝列表",true), ("close_space_medal","公开佩戴的粉丝勋章",true), ("only_show_wearing","勋章墙公开显示所有粉丝勋章",true), ("disable_show_school","公开学校信息",true), ("live_playback","展示直播回放",false), ("charge_video","展示包月充电专属视频",false), ("lesson_video","展示课堂视频",false)]
     static let partitions: [(Int,String)] = [(1,"动画"), (13,"番剧"), (167,"国创"), (3,"音乐"), (129,"舞蹈"), (4,"游戏"), (36,"知识"), (188,"科技"), (234,"运动"), (223,"汽车"), (160,"生活"), (211,"美食"), (217,"动物圈"), (119,"鬼畜"), (155,"时尚"), (202,"资讯"), (5,"娱乐"), (23,"电影"), (11,"电视剧"), (177,"纪录片"), (181,"影视")]
     static let seasonTypes: [Int:Int] = [13:1, 167:4, 23:2, 11:5, 177:3]
     static let regions: [(Int,String,String)] = [(1,"86","中国大陆"), (5,"852","中国香港特别行政区"), (2,"853","中国澳门特别行政区"), (3,"886","中国台湾"), (4,"1","美国"), (9,"1","加拿大"), (10,"81","日本"), (12,"82","韩国"), (11,"65","新加坡"), (13,"60","马来西亚"), (7,"61","澳大利亚"), (14,"44","英国"), (8,"33","法国"), (16,"49","德国")]

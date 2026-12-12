@@ -75,6 +75,7 @@ getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyR
 getFavoriteSeasonList
 reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory sendLiveDanmaku getLiveRoomInit getVideoTags
 searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
+getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 """.split()
 routes = []
 for name in names:
@@ -102,6 +103,8 @@ platform = extract(home, r'fun buildHomeDesktopFeedParams.*?mapOf\((.*?)\n\)')
 base = dict(re.findall(r'"(\w+)" to "([\w.]+)"', platform))
 base["ps"] = extract(home, r'HOME_DESKTOP_FEED_DEFAULT_PAGE_SIZE = (\d+)')
 categories = re.findall(r'HomeCategory\.(\w+)', extract(tabs, r'val DEFAULT_HOME_TOP_CATEGORIES = listOf\((.*?)\)'))
+privacy = re.findall(r'^\s+[A-Z_]+\("([a-z_]+)", "([^"]+)", SpacePrivacyGroup\.\w+(, true)?\)',kotlin("SpacePrivacyPolicy"),re.M)
+assert len(privacy) >= 15
 partition = kotlin("PartitionScreen")
 partitions = re.findall(r'PartitionCategory\((\d+), "([^"]+)"', extract(partition, r'val allPartitions = listOf\((.*?)\n\)'))
 types = dict(re.findall(r'([A-Z_]+)\((\d+), "[^"]+"\)', kotlin("BangumiModels").split("enum class BangumiType")[1].split(";")[0]))
@@ -111,6 +114,7 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "// GPL-3.0. Edit the importer or source pin to update.",
         "struct Endpoint: Sendable {", "    let url: String", "    let post: Bool", *routes, "}", "",
         "enum Pai {",
+        "    static let privacy: [(String,String,Bool)] = [" + ", ".join(f'("{k}","{label}",{str(bool(flip)).lower()})' for k,label,flip in privacy) + "]",
         "    static let partitions: [(Int,String)] = [" + ", ".join(f'({i},"{name}")' for i,name in partitions) + "]",
         "    static let seasonTypes: [Int:Int] = [" + ", ".join(f'{i}:{v}' for i,v in special.items()) + "]",
         "    static let regions: [(Int,String,String)] = [" + ", ".join(f'({cid},"{dial}","{label}")' for cid,dial,label in regions) + "]",
@@ -138,6 +142,7 @@ out("LICENSE", original("LICENSE"))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "Preferences.swift SettingsTools.swift": "SpacePrivacyPolicy SpacePrivacyRepository WebDavBackupPolicy WebDavBackupService SettingsShareModels SettingsSharePolicy SettingsShareService BottomBarSettingsScreen OnboardingScreen AnimationSettingsScreen",
     "Reading.swift Audio.swift ShortVideo.swift": "ArticleModels ArticleRepository ArticleCollectionScreen ArticleDetailScreen TopicDetailScreen StoryModels StoryRepository StoryFeedPolicy StoryScreen PlayerInfoResponse AudioModels AudioRepository MusicDetailScreen BgmDetailScreen ExternalMediaPlayerScreen",
     "Transfer.swift Scanner.swift": "BiliPaiTransferCrypto BiliPaiTransferChunks BiliPaiTransferSession QrTransferModels BiliPaiSessionBundle BiliPaiTransferScanner OfficialQrAuthorizationContent",
     "History.swift": "HistoryRepository PersonalRecapScreen",

@@ -119,7 +119,10 @@ private struct Shelf: Codable {
     func enqueue(_ item: Media, play: Bool = false) {
         guard item.kind == .video else { return }
         if !shelf.queue.contains(where: { $0.key == item.key }) { shelf.queue.append(item); save() }
-        if play { tab = 3; listen(item) }
+        if play {
+            if UserDefaults.standard.object(forKey:"tabListen") as? Bool == false { UserDefaults.standard.set(true,forKey:"tabListen") }
+            tab = 3; listen(item)
+        }
         else { message = "已加入听视频队列" }
     }
     func removeQueued(_ item: Media) {

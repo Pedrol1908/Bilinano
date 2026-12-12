@@ -1,0 +1,133 @@
+// GPL-3.0 · SettingsShareModels, SettingsSharePolicy, SpacePrivacyPolicy and WebDavBackupPolicy.
+import Foundation
+
+enum PrivacyFields {
+    static func read(_ data: Wire) -> [String:Bool] {
+        var values: [String:Bool] = [:]
+        for (key,_,flip) in Pai.privacy {
+            guard let n = Int(data[key].text), n == 0 || n == 1 else { continue }
+            values[key] = (n == 1) != flip
+        }
+        return values
+    }
+    static func changed(_ draft:[String:Bool], original:[String:Bool]) -> [String:String] {
+        var fields: [String:String] = [:]
+        for (key,_,flip) in Pai.privacy {
+            if let before = original[key],let after = draft[key],before != after {
+                fields[key] = after != flip ? "1" : "0"
+            }
+        }
+        return fields
+    }
+}
+
+enum ConfigProfile {
+    static let sections = [
+        "appearance":["glass","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
+        "playback":["quality","autoplay","remember","keyboardControls","gamepad"],
+        "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea"],
+        "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
+    static let allowed = Set(sections.values.flatMap { $0 })
+    private static let ranges: [String:ClosedRange<Double>] = ["style":0...2,"compactColumns":0...4,
+        "wideColumns":0...7,"tallColumns":0...6,"opacity":0.2...1,"dmScale":0.6...2,"dmDuration":3...14,"dmArea":0.2...1]
+    static func make(_ defaults: UserDefaults = .standard) throws -> Data {
+        var groups: [String:[String:Any]] = [:]
+        for (section,keys) in sections {
+            var values: [String:Any] = [:]
+            for key in keys { values[key] = defaults.object(forKey:key) }
+            groups[section] = values
+        }
+        let root: [String:Any] = ["app":"BiliPai","schemaVersion":1,"profileName":"BiliPai iOS",
+            "appVersion":Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "",
+            "exportedAtIso":Date.now.ISO8601Format(),"sections":groups]
+        return try JSONSerialization.data(withJSONObject:root,options:[.prettyPrinted,.sortedKeys])
+    }
+    static func inspect(_ data: Data) throws -> [String:Any] {
+        guard data.count <= 128000 else { throw Failure("配置文件过大") }
+        let root = try Wire(data:data)
+        guard root["app"].text == "BiliPai",root["schemaVersion"].int == 1 else { throw Failure("不支持的配置格式") }
+        var values: [String:Any] = [:]
+        for (section,keys) in sections {
+            let group = root["sections"][section]
+            for key in keys where group[key].exists {
+                let raw = group[key]
+                if key == "channels" {
+                    values[key] = HomeSection.resolve(raw.text).map(\.rawValue).joined(separator:",")
+                } else if key == "quality" {
+                    if Pai.quality[raw.int] != nil { values[key] = raw.int }
+                } else if key == "tint" {
+                    if [Pai.BiliPink,Pai.iOSSystemBlue,Pai.iOSPurple].contains(raw.int) { values[key] = raw.int }
+                } else if let range = ranges[key] {
+                    guard let n = Double(raw.text),range.contains(n) else { continue }
+                    if ["opacity","dmScale","dmDuration","dmArea"].contains(key) { values[key] = n }
+                    else { values[key] = Int(n) }
+                } else if ["0","1","true","false"].contains(raw.text) { values[key] = raw.yes }
+            }
+        }
+        guard !values.isEmpty else { throw Failure("没有可导入的 iOS 配置项") }
+        return values
+    }
+    static func apply(_ values: [String:Any]) {
+        for (key,value) in values where allowed.contains(key) { UserDefaults.standard.set(value,forKey:key) }
+    }
+}
+
+struct DAV: Sendable {
+    let root: URL
+    let auth: String
+    init(address:String,username:String,password:String) throws {
+        guard let url = URL(string:address.trimmed), url.scheme == "https", url.host?.isEmpty == false,
+              url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
+              !username.isEmpty, !password.isEmpty, !username.contains(":") else {
+            throw Failure("请输入 HTTPS WebDAV 目录、用户名和应用密码")
+        }
+        root = url
+        auth = "Basic " + Data((username + ":" + password).utf8).base64EncodedString()
+    }
+    private func exchange(_ method:String, _ url:URL, data:Data? = nil) async throws -> (Int,Data) {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil; config.urlCredentialStorage = nil
+        config.timeoutIntervalForResource = 35
+        let session = URLSession(configuration:config,delegate:BlockRedirect(),delegateQueue:nil)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url:url)
+        request.httpMethod = method
+        request.setValue(auth,forHTTPHeaderField:"Authorization")
+        if method == "PROPFIND" { request.setValue("0",forHTTPHeaderField:"Depth") }
+        if let data {
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.httpBody = data
+        }
+        let (stream,response) = try await session.bytes(for:request)
+        guard let http = response as? HTTPURLResponse else { throw Failure("WebDAV 响应无效") }
+        var bytes = Data()
+        if method == "GET" && http.statusCode == 200 {
+            for try await byte in stream {
+                guard bytes.count < 128000 else { throw Failure("备份文件过大") }
+                bytes.append(byte)
+            }
+        }
+        return (http.statusCode,bytes)
+    }
+    func perform(_ action: String, data: Data? = nil) async throws -> Data {
+        var folder = root
+        let first = try await exchange("PROPFIND",folder)
+        guard (200...299).contains(first.0) else { throw Failure("WebDAV 目录不可用，HTTP \(first.0)") }
+        if action == "test" { return Data() }
+        for segment in ["BiliPai","backups"] {
+            folder = folder.appendingPathComponent(segment,isDirectory:true)
+            var (status,_) = try await exchange("PROPFIND",folder)
+            if status == 404 && action == "PUT" { status = try await exchange("MKCOL",folder).0 }
+            guard (200...299).contains(status) else { throw Failure("备份目录不可用，HTTP \(status)") }
+        }
+        let result = try await exchange(action,folder.appendingPathComponent("BiliPai-iOS-settings.json"),data:data)
+        guard (200...299).contains(result.0) else { throw Failure("WebDAV 请求失败，HTTP \(result.0)") }
+        return result.1
+    }
+    private final class BlockRedirect: NSObject,URLSessionTaskDelegate {
+        func urlSession(_ session:URLSession, task:URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request:URLRequest, completionHandler:@escaping (URLRequest?)->Void) {
+            completionHandler(nil)
+        }
+    }
+}

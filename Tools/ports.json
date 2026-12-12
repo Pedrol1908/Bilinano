@@ -1,4 +1,16 @@
 {
+  "Preferences.swift SettingsTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/settings/SpacePrivacyPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/SpacePrivacyRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsShareModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsSharePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsShareService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/BottomBarSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/onboarding/OnboardingScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/AnimationSettingsScreen.kt"
+  ],
   "Reading.swift Audio.swift ShortVideo.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/response/ArticleModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/ArticleRepository.kt",

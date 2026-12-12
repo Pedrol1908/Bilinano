@@ -175,6 +175,7 @@ struct SettingsPage: View {
                     Picker("主题色", selection: $tint) {
                         Text("经典蓝").tag(Pai.iOSSystemBlue); Text("哔哩粉").tag(Pai.BiliPink); Text("紫色").tag(Pai.iOSPurple)
                     }
+                    NavigationLink("底栏与动画") { NavigationPreferences() }
                     NavigationLink("首页频道") { ChannelSettings(saved: $channels) }
                     NavigationLink("首页列数") {
                         Form {
@@ -196,6 +197,7 @@ struct SettingsPage: View {
                 }
                 Section("隐私") {
                     if let user = library.account {
+                        NavigationLink("空间隐私") { SpacePrivacy(mid:user.id) }
                         NavigationLink("黑名单") { BrowsePage(source: .people(user.id, .blocked)) }
                     }
                     Toggle("隐私模式 · 暂停记录和上报", isOn: $privateMode)
@@ -206,6 +208,12 @@ struct SettingsPage: View {
                         .confirmationDialog("清空当前账号的本机历史和搜索？", isPresented: $clear) {
                             Button("清空", role: .destructive) { library.clearHistory(); library.forget() }
                         }
+                }
+                Section("工具") {
+                    NavigationLink("配置导入与分享") { SettingsArchive() }
+                    NavigationLink("WebDAV 备份与恢复") { CloudArchive() }
+                    NavigationLink("权限与系统设置") { PermissionPage() }
+                    NavigationLink("使用指南") { UserGuide() }
                 }
                 Section("关于") {
                     LabeledContent("BiliPai for iOS", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")

@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct BiliPaiApp: App {
     @State private var library = Library()
+    @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage("style") private var style = 0
     @AppStorage("tint") private var tint = Pai.iOSSystemBlue
     var body: some Scene {
@@ -18,6 +19,7 @@ struct BiliPaiApp: App {
                 #endif
             }
                 .environment(library)
+                .transaction { if reduceMotion { $0.disablesAnimations = true } }
                 .tint(Color(pai: tint))
                 .preferredColorScheme(style == 1 ? .light : style == 2 ? .dark : nil)
                 .task { await library.restore() }
@@ -26,19 +28,26 @@ struct BiliPaiApp: App {
 }
 
 private struct Root: View {
+    @AppStorage("tabActivity") private var activity = true
+    @AppStorage("tabHistory") private var history = true
+    @AppStorage("tabListen") private var listen = true
+    @AppStorage("shrinkTab") private var shrink = true
     @Environment(Library.self) private var library
     var body: some View {
         @Bindable var library = library
         TabView(selection: $library.tab) {
             Tab("首页", systemImage: "house.fill", value: 0) { Home() }
-            Tab("动态", systemImage: "bell", value: 1) { ActivityFeed() }
-            Tab("历史", systemImage: "clock.arrow.circlepath", value: 2) { History() }
-            Tab("听视频", systemImage: "music.note.square.stack", value: 3) { Listen() }
+            if activity { Tab("动态", systemImage: "bell", value: 1) { ActivityFeed() } }
+            if history { Tab("历史", systemImage: "clock.arrow.circlepath", value: 2) { History() } }
+            if listen { Tab("听视频", systemImage: "music.note.square.stack", value: 3) { Listen() } }
             Tab("我的", systemImage: "person.fill", value: 4) { Profile() }
             Tab(value: 5, role: .search) { Search() }
         }
         .id(library.account?.id ?? 0)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabBarMinimizeBehavior(shrink ? .onScrollDown : .never)
+        .onChange(of: activity) { if !activity && library.tab == 1 { library.tab = 0 } }
+        .onChange(of: history) { if !history && library.tab == 2 { library.tab = 0 } }
+        .onChange(of: listen) { if !listen && library.tab == 3 { library.tab = 0 } }
         .sheet(isPresented: $library.showLogin) { LoginPage() }
         .problem($library.message)
         #if DEBUG && targetEnvironment(simulator)
