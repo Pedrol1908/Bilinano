@@ -1,0 +1,8 @@
+build/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+*.ipa
+*.xcarchive
+__pycache__/
+DerivedData/

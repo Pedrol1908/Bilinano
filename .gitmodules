@@ -1,0 +1,4 @@
+[submodule "Android"]
+    path = Android
+    url = https://github.com/Pedrol1908/BiliPai.git
+    shallow = true

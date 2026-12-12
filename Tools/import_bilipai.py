@@ -1,0 +1,106 @@
+"""Generate the iOS port's tables from the pinned BiliPai tree. Python 3.9+."""
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
+SHA = "6d18af3d84b6d967f6e184b062ec8e85d00e137b"
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(SRC), *args])
+
+if git("rev-parse", "HEAD").decode().strip() != SHA:
+    sys.exit("Check out BiliPai at " + SHA)
+tree = git("ls-tree", "-r", "--name-only", SHA).decode().splitlines()
+sources = {}
+def original(path):
+    blob = git("show", SHA + ":" + path)
+    sources[path] = hashlib.sha256(blob).hexdigest()
+    return blob
+
+def kotlin(name, module=""):
+    paths = [p for p in tree if p.startswith(module) and "/src/main/" in p and p.endswith("/" + name + ".kt")]
+    if len(paths) != 1:
+        raise ValueError((name, paths))
+    return original(paths[0]).decode("utf8")
+
+def extract(text, pattern):
+    match = re.search(pattern, text, re.S)
+    if not match:
+        raise ValueError("Review upstream change: " + pattern)
+    return match[1]
+
+def out(path, contents):
+    file = ROOT / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(contents if isinstance(contents, bytes) else (contents.rstrip() + "\n").encode())
+
+api = kotlin("ApiClient")
+wbi = kotlin("WbiUtils")
+colors = kotlin("Color", "design-tokens/")
+home = kotlin("HomeFeedRequestPolicy")
+quality = kotlin("VideoQuality").split("enum class AudioQuality")[0]
+speed = kotlin("PlaybackSpeedPolicy")
+timer = kotlin("PlayerSleepTimerPolicy")
+fade = kotlin("SleepTimerFadePolicy")
+tabs = kotlin("HomeTopCategoryPolicy")
+grid = kotlin("HomeFeedGridPolicy")
+progress = kotlin("VideoProgressDisplayPolicy", "core-data/")
+resume = kotlin("ResumePlaybackPolicy")
+# Resolve Retrofit annotations by method name, retaining the HTTP method.
+names = """
+getNavInfo getSpi getRecommendParams getPopularVideos getRankingVideos getRegionVideos getVideoInfo
+getRelatedVideos getPlayUrl getPlayUrlLegacy getDanmakuSeg getReplyListLegacy getPlayerInfo
+getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getHistoryList
+getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
+likeVideo hasLiked dealFavorite search getSpaceVideos getTrendingList
+getBangumiIndex getSeasonDetail getBangumiPlayUrl getBangumiPlayUrlLegacy generateQrCode pollQrCode
+""".split()
+routes = []
+for name in names:
+    part = api.split("suspend fun " + name + "(", 1)
+    if len(part) != 2:
+        raise ValueError(name)
+    verb, expr = re.findall(r'@(?:retrofit2.http.)?(GET|POST)\(([^)\n]+)\)', part[0])[-1]
+    path = expr.strip('"') if expr.startswith('"') else extract(api, rf'const val {expr} = "([^"]+)"')
+    if not path.startswith("https://"):
+        domain = "passport" if path.startswith("x/passport-") else "api"
+        path = "https://" + domain + ".bilibili.com/" + path
+    routes.append(f'    static let {name} = Endpoint(url: "{path}", post: {str(verb == "POST").lower()})')
+mixin = [int(x) for x in re.findall(r'\d+', extract(wbi, r'mixinKeyEncTab = intArrayOf\((.*?)\)'))]
+assert sorted(mixin) == list(range(64))
+speeds = extract(speed, r'DEFAULT_PLAYBACK_SPEED_OPTIONS\s*=\s*listOf\(([^)]+)').replace("f","")
+timers = extract(timer, r'listOf\(([\d, ]+)\)')
+qualities = re.findall(r'^\s+[A-Z_0-9]+\((\d+), "([^"]+)"\)', quality, re.M)
+platform = extract(home, r'fun buildHomeDesktopFeedParams.*?mapOf\((.*?)\n\)')
+base = dict(re.findall(r'"(\w+)" to "([\w.]+)"', platform))
+base["ps"] = extract(home, r'HOME_DESKTOP_FEED_DEFAULT_PAGE_SIZE = (\d+)')
+categories = re.findall(r'HomeCategory\.(\w+)', extract(tabs, r'val DEFAULT_HOME_TOP_CATEGORIES = listOf\((.*?)\)'))
+rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.py.",
+        "// GPL-3.0. Edit the importer or source pin to update.",
+        "struct Endpoint: Sendable {", "    let url: String", "    let post: Bool", *routes, "}", "",
+        "enum Pai {",
+        '    static let revision = "' + SHA + '"',
+        "    static let mixin = " + str(mixin),
+        "    static let homeTabs = " + json.dumps(categories),
+        "    static let desktop = [" + json.dumps(base)[1:-1] + "]",
+        '    static let features = "' + extract(api, r'DYNAMIC_FEED_FEATURES =\s*"([^"]+)"') + '"',
+        "    static let maxWidth = " + extract(grid, r'resolveHomeFeedMaxContentWidth\(\).*?= (\d+).dp'),
+        "    static let timers = [" + timers + "]",
+        "    static let fade = " + extract(fade, r'FADE_DURATION_DEFAULT_SEC = (\d+)') + ".0",
+        "    static let complete = " + extract(progress, r'COMPLETED_PROGRESS_THRESHOLD = ([\d.]+)f'),
+        "    static let resumeMS = " + extract(resume, r'minResumePositionMs: Long = ([\d_]+)L'),
+        "    static let deltaMS = " + extract(resume, r'minDeltaFromCurrentMs: Long = ([\d_]+)L'),
+        "    static let speeds: [Float] = [" + speeds + "]",
+        "    static let quality = [" + ", ".join(f'{k}: "{v}"' for k,v in qualities) + "]"]
+for key in ["BiliPink","iOSSystemBlue","iOSPurple","BiliBackground","DarkBackground","DarkSurface"]:
+    rows.append("    static let " + key + " = 0x" + extract(colors, rf'val {key} = Color\(0xFF(\w+)\)'))
+out("iOS/Generated.swift", "\n".join([*rows, "}"]))
+out("iOS/AppIcon.icon/Assets/mark.png", original("artwork/app-icon/bilipai-play-window-neutral-foreground.png"))
+out("LICENSE", original("LICENSE"))
+out("Tools/upstream.json", json.dumps({"commit": SHA, "sha256": sources}, indent=2, sort_keys=True))
+print("Imported", len(routes), "API methods and", len(sources), "source files from", SHA)

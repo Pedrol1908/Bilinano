@@ -1,0 +1,19 @@
+{
+  "commit": "6d18af3d84b6d967f6e184b062ec8e85d00e137b",
+  "sha256": {
+    "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "app/src/main/java/com/android/purebilibili/data/repository/HomeFeedRequestPolicy.kt": "33e4bacad23d82e9800bfdcf5055768e5c4f717f0042eb5249893f0fe6d27a41",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/SleepTimerFadePolicy.kt": "7aee9d3f5810a40a10ad4365fb23a3d04e0f44a3f0109e72fec247f20537c170",
+    "app/src/main/java/com/android/purebilibili/feature/home/HomeFeedGridPolicy.kt": "2881393c71af99c93a31994d16bfccbea1997c7b0c16fb2323f80dddbcf38086",
+    "app/src/main/java/com/android/purebilibili/feature/home/HomeTopCategoryPolicy.kt": "1ae7c3b8206a80fa7fc15e2ac268936a936362ecd639eae9719a90252abd81e5",
+    "app/src/main/java/com/android/purebilibili/feature/video/policy/ResumePlaybackPolicy.kt": "a6fad0ac0f9ec7231e161a3f2cb81e3c9b30e2a321ce9873c2b6af0471ebfd7e",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerSleepTimerPolicy.kt": "f3767283b0a3b8d3a364f3a801061c4427f2328916fa8494e8835e6a29c28045",
+    "artwork/app-icon/bilipai-play-window-neutral-foreground.png": "bf165526560a8f4566772381e1a339a7a9f2452141a85112d2454d3ae6dd1220",
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt": "ddd9ec9b1bd552e611f0f824ccec44a83e4a570969ab324ccbdfe0e04565ad54",
+    "core-data/src/main/java/com/android/purebilibili/core/network/WbiUtils.kt": "a521a8c40156942a9039f8b297980e330e1f9d71b5650f488aeb41e32f0b4156",
+    "core-data/src/main/java/com/android/purebilibili/data/model/VideoProgressDisplayPolicy.kt": "d69fd10b2dde4e8fc2eac46faf3a649b781c668fa3438892b6f13eeaf1acfd85",
+    "core-data/src/main/java/com/android/purebilibili/data/model/VideoQuality.kt": "822e5c278ec334c3b90002c8ec982c159ba0d3f5d061bf2780f40973e92f2063",
+    "design-tokens/src/main/java/com/android/purebilibili/core/theme/Color.kt": "531af0208a23d9950c6ee5b5333e2ccf5f7d5774b1f559fe7a94303100c3dd60",
+    "settings-core/src/main/java/com/android/purebilibili/core/store/PlaybackSpeedPolicy.kt": "f9d4b38eb6f12a0b8cf9103e82ac53b2a91961e0ceb3c1bed24b9d4e8383fd21"
+  }
+}

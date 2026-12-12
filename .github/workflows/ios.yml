@@ -1,0 +1,35 @@
+name: BiliPai iOS
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check iOS SDK
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK $sdk"
+          test "${sdk%%.*}" -ge 27
+      - name: Verify BiliPai source
+        run: |
+          git submodule update --init --depth 1 Android
+          python3 Tools/import_bilipai.py
+          git diff --exit-code -- Tools/upstream.json iOS LICENSE
+      - name: Run policy and model tests
+        run: |
+          mkdir -p build
+          xcrun swiftc -swift-version 5 iOS/{Generated,Models,Policies}.swift Tests/main.swift -o build/checks
+          build/checks

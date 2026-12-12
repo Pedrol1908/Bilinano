@@ -1,0 +1,193 @@
+// GPL-3.0 · port of core-data response models, FormatUtils, HomeWatchLaterPolicy.
+import Foundation
+
+/// BiliPai uses different wire names for the same fields on feed, search and history.
+struct Wire: @unchecked Sendable {
+    private let value: Any
+    init(_ value: Any = NSNull()) { self.value = value }
+    init(data: Data) throws { value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) }
+    subscript(_ key: String) -> Wire { Wire((value as? [String: Any])?[key] ?? NSNull()) }
+    var exists: Bool { !(value is NSNull) }
+    var list: [Wire] { (value as? [Any] ?? []).map(Wire.init) }
+    var text: String { value as? String ?? (value as? NSNumber)?.stringValue ?? "" }
+    var int: Int { (value as? NSNumber)?.intValue ?? Int(text) ?? 0 }
+    var real: Double { (value as? NSNumber)?.doubleValue ?? Double(text) ?? 0 }
+    var yes: Bool { int != 0 || text == "true" }
+    func first(_ names: String...) -> String {
+        for name in names where !self[name].text.isEmpty { return self[name].text }
+        return ""
+    }
+    var payload: Wire { self["data"].exists ? self["data"] : self["result"] }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    func or(_ other: String) -> String { isEmpty ? other : self }
+    var plain: String {
+        replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&amp;", with: "&").trimmed
+    }
+    var secureURL: URL? {
+        let raw = hasPrefix("//") ? "https:" + self : self
+        guard var url = URLComponents(string: raw), url.host != nil, url.user == nil, url.password == nil,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        url.scheme = "https"
+        return url.url
+    }
+}
+
+enum Format {
+    static func clock(_ seconds: Int) -> String {
+        let s = max(0, seconds)
+        if s >= 3600 { return String(format: "%d:%02d:%02d", s/3600, s/60%60, s%60) }
+        return String(format: "%02d:%02d", s/60, s%60)
+    }
+    static func seconds(_ duration: String) -> Int {
+        let fields = duration.split(separator: ":")
+        guard fields.count <= 3 else { return 0 }
+        var n = 0
+        for part in fields {
+            guard let value = Int(part), (0...999999).contains(value) else { return 0 }
+            n = n * 60 + value
+        }
+        return n
+    }
+    static func count(_ number: Int) -> String {
+        if number < 10_000 { return String(max(number, 0)) }
+        let large = number >= 100_000_000
+        return String(format: "%.1f", Double(number) / (large ? 1e8 : 1e4))
+            .replacingOccurrences(of: ".0", with: "") + (large ? "亿" : "万")
+    }
+    static func age(_ stamp: Int) -> String {
+        guard stamp > 0 else { return "" }
+        let delta = Int(Date.now.timeIntervalSince1970) - stamp
+        switch delta {
+        case ..<60: return "刚刚"
+        case ..<3600: return "\(delta/60)分钟前"
+        case ..<86400: return "\(delta/3600)小时前"
+        case ..<604800: return "\(delta/86400)天前"
+        default: return Date(timeIntervalSince1970: Double(stamp)).formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN")))
+        }
+    }
+}
+
+struct Media: Identifiable, Codable, Hashable, Sendable {
+    enum Kind: String, Codable { case video, live, season, user }
+    var kind: Kind = .video
+    var bv = ""
+    var aid = 0
+    var cid = 0
+    var room = 0
+    var season = 0
+    var episode = 0
+    var mid = 0
+    var title = ""
+    var cover = ""
+    var name = ""
+    var avatar = ""
+    var details = ""
+    var duration = 0
+    var views = 0
+    var danmaku = 0
+    var date = 0
+    var progress = 0
+    var viewedAt = 0
+    var portrait = false
+    var id: String {
+        switch kind {
+        case .user: return "up\(mid)"
+        case .season: return "ss\(season)"
+        case .live: return "live\(room)"
+        case .video: return episode > 0 ? "ep\(episode)" : bv
+        }
+    }
+    var key: String { "\(id)#\(cid)" }
+    var link: URL? {
+        switch kind {
+        case .video: return episode > 0 ? URL(string: "https://www.bilibili.com/bangumi/play/ep\(episode)") : URL(string: "https://www.bilibili.com/video/\(bv)")
+        case .live: return URL(string: "https://live.bilibili.com/\(room)")
+        case .season: return URL(string: "https://www.bilibili.com/bangumi/play/ss\(season)")
+        case .user: return URL(string: "https://space.bilibili.com/\(mid)")
+        }
+    }
+    init?(_ row: Wire, kind: Kind = .video) {
+        guard !row["ad_info"].exists, !row["business_info"].exists, !row["is_ad"].yes,
+              row["card_type"].text != "cm" else { return nil }
+        self.kind = kind
+        let history = row["history"]
+        bv = row["bvid"].text.or(history["bvid"].text)
+        aid = [row["aid"].int, row["id"].int, history["oid"].int].first { $0 > 0 } ?? 0
+        cid = row["cid"].int > 0 ? row["cid"].int : history["cid"].int
+        mid = [row["mid"].int, row["owner"]["mid"].int, row["upper"]["mid"].int, row["author_mid"].int].first { $0 > 0 } ?? 0
+        title = row.first("title","name","uname").plain
+        cover = row.first("pic","cover","user_cover","system_cover","keyframe","upic","face")
+        name = row["owner"]["name"].text.or(row["upper"]["name"].text).or(row.first("author","uname","author_name")).plain
+        avatar = row["owner"]["face"].text.or(row.first("face","upic","author_face"))
+        details = row.first("desc","description","index_show","index_show_new","badge","usign","area_v2_name").plain
+        duration = Format.seconds(row.first("duration", "length", "duration_text"))
+        views = Int(row["stat"].first("view","play")) ?? Int(row.first("play","online","fans")) ?? 0
+        danmaku = Int(row["stat"].first("danmaku","dm")) ?? Int(row.first("video_review","danmaku")) ?? 0
+        date = Int(row.first("pubdate", "ctime","created")) ?? 0
+        progress = row["progress"].int
+        viewedAt = row["view_at"].int
+        portrait = row["dimension"]["width"].int > 0 && row["dimension"]["height"].int > row["dimension"]["width"].int
+        switch kind {
+        case .video:
+            guard bv.hasPrefix("BV"), bv.utf8.count == 12, bv.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else { return nil }
+        case .season:
+            season = row["season_id"].int
+            guard season > 0 else { return nil }
+        case .user:
+            guard mid > 0 else { return nil }
+            title = name
+            cover = avatar
+        case .live:
+            room = Int(row.first("roomid","room_id")) ?? 0
+            guard room > 0 else { return nil }
+        }
+    }
+}
+
+extension Array where Element == Media {
+    func distinct() -> [Media] {
+        var seen = Set<String>()
+        return filter { seen.insert($0.id).inserted }
+    }
+}
+
+struct Part: Identifiable, Hashable {
+    let id: Int
+    let title: String
+    let duration: Int
+}
+
+struct Subtitle: Sendable {
+    let start: Double
+    let end: Double
+    let text: String
+}
+
+struct Failure: LocalizedError {
+    var message: String
+    var code = 0
+    init(_ message: String, _ code: Int = 0) { self.message = message; self.code = code }
+    var errorDescription: String? { message }
+}
+
+struct Account: Sendable, Equatable {
+    let id: Int
+    let name: String
+    let face: String
+    let level: Int
+    init?(_ nav: Wire) {
+        guard nav["isLogin"].yes, nav["mid"].int > 0 else { return nil }
+        id = nav["mid"].int
+        name = nav["uname"].text
+        face = nav["face"].text
+        level = nav["level_info"]["current_level"].int
+    }
+}
