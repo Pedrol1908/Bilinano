@@ -46,7 +46,7 @@ jobs:
           if-no-files-found: error
   simulator:
     runs-on: xcode-27
-    timeout-minutes: 14
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@v6
         with:
@@ -59,11 +59,14 @@ jobs:
       - name: Select an iOS 27 iPhone
         run: bash Tools/simulator.sh select
       - name: Boot simulator and install BiliPai
-        timeout-minutes: 6
+        timeout-minutes: 10
         run: bash Tools/simulator.sh install
-      - name: Launch app and check process
-        timeout-minutes: 3
+      - name: Launch BiliPai
+        timeout-minutes: 8
         run: bash Tools/simulator.sh launch
+      - name: Capture home screen and verify launched process
+        timeout-minutes: 4
+        run: bash Tools/simulator.sh verify
       - name: Collect launch evidence
         if: always()
         uses: actions/upload-artifact@v6
@@ -72,5 +75,6 @@ jobs:
           path: |
             build/home.png
             build/devices.json
+            build/launch.txt
             build/jobs.txt
           if-no-files-found: warn

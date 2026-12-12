@@ -15,7 +15,7 @@ for key, items in devices.items():
         continue
     for item in items:
         if item["name"].startswith("iPhone"):
-            choices.append((item["name"] != "iPhone 17", -int(version[2]), item["name"], item["udid"]))
+            choices.append((item["name"] != "iPhone 17", int(version[2]), item["name"], item["udid"]))
 if not choices:
     raise SystemExit("No available iOS 27 iPhone simulator")
 print(sorted(choices)[0][-1])
@@ -28,14 +28,20 @@ udid=$(cat build/udid)
 if [[ "$stage" == "select" ]]; then exit 0; fi
 app=build/sim/Build/Products/Debug-iphonesimulator/BiliPai.app
 if [[ "$stage" == "install" || "$stage" == "all" ]]; then
-  xcrun simctl boot "$udid"
+  xcrun simctl bootstatus "$udid" -b
   xcrun simctl install "$udid" "$app"
   if [[ "$stage" == "install" ]]; then exit 0; fi
 fi
 id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
-xcrun simctl ui "$udid" appearance dark
-xcrun simctl launch "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-sleep 22
+if [[ "$stage" == "launch" || "$stage" == "all" ]]; then
+  xcrun simctl ui "$udid" appearance dark
+  xcrun simctl launch "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN | tee build/launch.txt
+  if [[ "$stage" == "launch" ]]; then exit 0; fi
+fi
+sleep 15
 xcrun simctl io "$udid" screenshot build/home.png
-xcrun simctl spawn "$udid" launchctl list > build/jobs.txt
-grep -F "$id" build/jobs.txt | awk '$1 ~ /^[0-9]+$/ { print $0; alive=1 } END { exit !alive }'
+test -s build/home.png
+pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' build/launch.txt | tail -1)
+[[ "$pid" =~ ^[0-9]+$ ]]
+ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
+grep -F 'BiliPai' build/jobs.txt
