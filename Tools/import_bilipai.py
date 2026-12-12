@@ -71,6 +71,8 @@ getBangumiIndex getSeasonDetail getBangumiPlayUrl getBangumiPlayUrlLegacy genera
 generateHdQrCode pollHdQrCode getCaptcha getCountryList getWebKey sendSmsCode loginBySms loginByPassword
 getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs sendMsg updateAck getFeedUnread getUnreadCount getUserCard getSessionDetail getAccountLoginRecords getAccountCoinLedger getAccountExperienceLedger
 getReplyReply addReply likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
+getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
+getFavoriteSeasonList
 """.split()
 routes = []
 for name in names:
@@ -94,10 +96,17 @@ platform = extract(home, r'fun buildHomeDesktopFeedParams.*?mapOf\((.*?)\n\)')
 base = dict(re.findall(r'"(\w+)" to "([\w.]+)"', platform))
 base["ps"] = extract(home, r'HOME_DESKTOP_FEED_DEFAULT_PAGE_SIZE = (\d+)')
 categories = re.findall(r'HomeCategory\.(\w+)', extract(tabs, r'val DEFAULT_HOME_TOP_CATEGORIES = listOf\((.*?)\)'))
+partition = kotlin("PartitionScreen")
+partitions = re.findall(r'PartitionCategory\((\d+), "([^"]+)"', extract(partition, r'val allPartitions = listOf\((.*?)\n\)'))
+types = dict(re.findall(r'([A-Z_]+)\((\d+), "[^"]+"\)', kotlin("BangumiModels").split("enum class BangumiType")[1].split(";")[0]))
+special = {x:types[y] for x,y in re.findall(r'(\d+) -> BangumiType\.(\w+).value', partition)}
+assert len(partitions) >= 16 and len(special) == 5
 rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.py.",
         "// GPL-3.0. Edit the importer or source pin to update.",
         "struct Endpoint: Sendable {", "    let url: String", "    let post: Bool", *routes, "}", "",
         "enum Pai {",
+        "    static let partitions: [(Int,String)] = [" + ", ".join(f'({i},"{name}")' for i,name in partitions) + "]",
+        "    static let seasonTypes: [Int:Int] = [" + ", ".join(f'{i}:{v}' for i,v in special.items()) + "]",
         "    static let regions: [(Int,String,String)] = [" + ", ".join(f'({cid},"{dial}","{label}")' for cid,dial,label in regions) + "]",
         '    static let hdApp = "' + app_key + '"',
         '    static let hdSalt = "' + app_sec + '"',
@@ -123,6 +132,8 @@ out("LICENSE", original("LICENSE"))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "Space.swift": "SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",
+    "Browse.swift Discovery.swift": "PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "Social.swift Discussion.swift Activity.swift": "CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",
     "Mail.swift Inbox.swift": "MessageResponse MessageRepository MessageSendPayloadFactory AccountLedgerRepository AccountLedgerResponse AccountLoginActivityResponse AccountLoginActivityRepository",
     "Passport.swift Login.swift": "LoginScreen LoginCookieImportPolicy SessionRepository CaptchaModels LoginPhonePolicy GeetestConfigPolicy CaptchaManager BilibiliLoginQr",

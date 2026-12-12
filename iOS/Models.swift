@@ -133,12 +133,12 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
         bv = row["bvid"].text.or(history["bvid"].text)
         aid = [row["aid"].int, row["id"].int, history["oid"].int].first { $0 > 0 } ?? 0
         cid = row["cid"].int > 0 ? row["cid"].int : history["cid"].int
-        mid = [row["mid"].int, row["owner"]["mid"].int, row["upper"]["mid"].int, row["author_mid"].int].first { $0 > 0 } ?? 0
+        mid = [row["mid"].int, row["uid"].int, row["owner"]["mid"].int, row["upper"]["mid"].int, row["author_mid"].int].first { $0 > 0 } ?? 0
         title = row.first("title","name","uname").plain
-        cover = row.first("pic","cover","user_cover","system_cover","keyframe","upic","face")
-        name = row["owner"]["name"].text.or(row["upper"]["name"].text).or(row.first("author","uname","author_name")).plain
+        cover = row.first("pic","cover","room_cover","user_cover","system_cover","keyframe","upic","face")
+        name = row["owner"]["name"].text.or(row["upper"]["name"].text).or(row.first("author","uname","author_name","name")).plain
         avatar = row["owner"]["face"].text.or(row.first("face","upic","author_face"))
-        details = row.first("desc","description","index_show","index_show_new","badge","usign","area_v2_name").plain
+        details = row.first("desc","description","index_show","index_show_new","badge","usign","sign","area_v2_name","evaluate","pub_index").plain
         duration = Format.seconds(row.first("duration", "length", "duration_text"))
         views = Int(row["stat"].first("view","play")) ?? Int(row.first("play","online","fans")) ?? 0
         danmaku = Int(row["stat"].first("danmaku","dm")) ?? Int(row.first("video_review","danmaku")) ?? 0

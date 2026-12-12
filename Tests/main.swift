@@ -86,4 +86,13 @@ let repost = try Wire(data: PostBody.build("",user:42,repost:"900000000000000043
 check(repost["dyn_req"]["scene"].int == 4 && repost["web_repost_src"]["dyn_id_str"].text == "900000000000000043", "repost keeps precise ID")
 check((try? PostBody.build("  ",user:1,repost:nil)) == nil, "empty dynamic")
 check(Remark(Wire(["rpid_str":"82","content":["message":"hello"]]))?.text == "hello", "reply mapping")
+check(Pai.partitions.count == Set(Pai.partitions.map(\.0)).count && Pai.seasonTypes[167] == 4, "upstream partition IDs")
+check(Listing.rank(0,"").single && !Listing.area(1,"").single, "rank feed only has one page")
+let contest = MatchRow(Wire(["id":7,"home_team":["title":"A"],"away_team":["title":"B"],"live_room":49]))
+check(contest?.home == "A" && contest?.away == "B" && contest?.roomItem?.room == 49, "tournament details")
+let seasonList = SeriesListItem(Wire(["meta":["name":"test","season_id":15,"total":6]]),season:true)
+check(seasonList?.series == 15 && seasonList?.total == 6, "season list")
+check(Media.author(89, "UP")?.id == "up89" && Media.author(0,"") == nil, "author identity")
+check(Media(Wire(["uid":94,"roomid":"63","room_cover":"pic"]),kind:.live)?.mid == 94, "live host")
+
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -75,9 +75,42 @@ struct Endpoint: Sendable {
     static let getUserDynamicFeed = Endpoint(url: "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space", post: false)
     static let getTopicFeed = Endpoint(url: "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/topic", post: false)
     static let getTopicDetail = Endpoint(url: "https://app.bilibili.com/x/topic/web/details/top", post: false)
+    static let getFollowings = Endpoint(url: "https://api.bilibili.com/x/relation/followings", post: false)
+    static let getFollowers = Endpoint(url: "https://api.bilibili.com/x/relation/fans", post: false)
+    static let getRelation = Endpoint(url: "https://api.bilibili.com/x/relation", post: false)
+    static let getRelationStat = Endpoint(url: "https://api.bilibili.com/x/relation/stat", post: false)
+    static let getRelationBlacks = Endpoint(url: "https://api.bilibili.com/x/relation/blacks", post: false)
+    static let modifyRelation = Endpoint(url: "https://api.bilibili.com/x/relation/modify", post: true)
+    static let getSpaceInfo = Endpoint(url: "https://api.bilibili.com/x/space/wbi/acc/info", post: false)
+    static let getSeasonsSeriesList = Endpoint(url: "https://api.bilibili.com/x/polymer/web-space/seasons_series_list", post: false)
+    static let getSeasonArchives = Endpoint(url: "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list", post: false)
+    static let getSeriesArchives = Endpoint(url: "https://api.bilibili.com/x/series/archives", post: false)
+    static let getLikedVideos = Endpoint(url: "https://api.bilibili.com/x/space/like/video", post: false)
+    static let getCollectedFavFolders = Endpoint(url: "https://api.bilibili.com/x/v3/fav/folder/collected/list", post: false)
+    static let getMyFollowBangumi = Endpoint(url: "https://api.bilibili.com/x/space/bangumi/follow/list", post: false)
+    static let followBangumi = Endpoint(url: "https://api.bilibili.com/pgc/web/follow/add", post: true)
+    static let unfollowBangumi = Endpoint(url: "https://api.bilibili.com/pgc/web/follow/del", post: true)
+    static let getBangumiShortReviews = Endpoint(url: "https://api.bilibili.com/pgc/review/short/list", post: false)
+    static let getBangumiLongReviews = Endpoint(url: "https://api.bilibili.com/pgc/review/long/list", post: false)
+    static let getTimeline = Endpoint(url: "https://api.bilibili.com/pgc/web/timeline", post: false)
+    static let getPopularPreciousVideos = Endpoint(url: "https://api.bilibili.com/x/web-interface/popular/precious", post: false)
+    static let getWeeklySeriesList = Endpoint(url: "https://api.bilibili.com/x/web-interface/popular/series/list", post: false)
+    static let getWeeklySeriesVideos = Endpoint(url: "https://api.bilibili.com/x/web-interface/popular/series/one", post: false)
+    static let getLegacyRegionVideos = Endpoint(url: "https://api.bilibili.com/x/web-interface/newlist", post: false)
+    static let getLiveAreaList = Endpoint(url: "https://api.live.bilibili.com/room/v1/Area/getList", post: false)
+    static let getLiveSecondAreaList = Endpoint(url: "https://api.live.bilibili.com/xlive/web-interface/v1/second/getList", post: false)
+    static let getFollowedLive = Endpoint(url: "https://api.live.bilibili.com/xlive/web-ucenter/user/following", post: false)
+    static let getLiveMatchSchedule = Endpoint(url: "https://api.bilibili.com/x/esports/match/search/list", post: false)
+    static let getMatchInfo = Endpoint(url: "https://api.bilibili.com/x/esports/match/info", post: false)
+    static let getLiveMatchGames = Endpoint(url: "https://api.bilibili.com/x/esports/match/search/game/list", post: false)
+    static let getPgcRanking = Endpoint(url: "https://api.bilibili.com/pgc/web/rank/list", post: false)
+    static let getPgcSeasonRanking = Endpoint(url: "https://api.bilibili.com/pgc/season/rank/web/list", post: false)
+    static let getFavoriteSeasonList = Endpoint(url: "https://api.bilibili.com/x/space/fav/season/list", post: false)
 }
 
 enum Pai {
+    static let partitions: [(Int,String)] = [(1,"动画"), (13,"番剧"), (167,"国创"), (3,"音乐"), (129,"舞蹈"), (4,"游戏"), (36,"知识"), (188,"科技"), (234,"运动"), (223,"汽车"), (160,"生活"), (211,"美食"), (217,"动物圈"), (119,"鬼畜"), (155,"时尚"), (202,"资讯"), (5,"娱乐"), (23,"电影"), (11,"电视剧"), (177,"纪录片"), (181,"影视")]
+    static let seasonTypes: [Int:Int] = [13:1, 167:4, 23:2, 11:5, 177:3]
     static let regions: [(Int,String,String)] = [(1,"86","中国大陆"), (5,"852","中国香港特别行政区"), (2,"853","中国澳门特别行政区"), (3,"886","中国台湾"), (4,"1","美国"), (9,"1","加拿大"), (10,"81","日本"), (12,"82","韩国"), (11,"65","新加坡"), (13,"60","马来西亚"), (7,"61","澳大利亚"), (14,"44","英国"), (8,"33","法国"), (16,"49","德国")]
     static let hdApp = "dfca71928277209b"
     static let hdSalt = "b5475a8825547a4fc26c7d518eaaa02e"

@@ -122,6 +122,11 @@ struct Home: View {
                 Label("搜索视频、UP主…", systemImage: "magnifyingglass").font(.subheadline)
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 40).frosted(Capsule())
             }.buttonStyle(.plain)
+            NavigationLink {
+                Discovery()
+            } label: {
+                Image(systemName: "square.grid.2x2").frame(width: 40,height: 40).frosted(Circle())
+            }.accessibilityLabel("分区与发现")
             Button { configure = true } label: {
                 Image(systemName: "gearshape").font(.body).frame(width: 40, height: 40).frosted(Circle())
             }.buttonStyle(.plain).accessibilityLabel("设置")

@@ -5,7 +5,8 @@ struct Search: View {
     @Environment(Library.self) private var library
     @State private var input = ""
     @State private var query = ""
-    @State private var kind = SearchKind.video
+    @State private var kind: SearchKind
+    init(kind: SearchKind = .video) { _kind = State(initialValue: kind) }
     @State private var order = ""
     @State private var page = Pages()
     @State private var trends: [String] = []
@@ -132,6 +133,10 @@ struct CatalogPage: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 8) {
+                if let parent {
+                    if parent.kind == .user { SpacePanel(person: parent) }
+                    if parent.kind == .season { SeasonPanel(season: parent) }
+                }
                 if let parent, !parent.details.isEmpty {
                     Text(parent.details).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -149,7 +154,7 @@ struct CatalogPage: View {
     private func load(_ reset: Bool) async {
         await page.fetch(reset: reset, single: parent?.kind == .season) { index in
             if let parent { return try await Service.shared.entries(for: parent, page: index+1) }
-            if let folder { return try await Service.shared.favorites(id: folder.id, page: index+1) }
+            if let folder { return try await Service.shared.favorites(id: folder.id, page: index+1, season: folder.season) }
             return []
         }
     }

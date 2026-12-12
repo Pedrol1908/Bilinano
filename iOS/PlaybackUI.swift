@@ -248,7 +248,9 @@ struct Detail: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Cover(entry.avatar, symbol: "person.fill").frame(width: 38,height: 38).clipShape(Circle())
-                Text(entry.name.or("BiliPai")).font(.subheadline.bold()).foregroundStyle(.tint)
+                if let user = Media.author(entry.mid, entry.name, entry.avatar) {
+                    NavigationLink(value: user) { Text(entry.name.or("UP 主空间")).font(.subheadline.bold()) }
+                } else { Text(entry.name.or("BiliPai")).font(.subheadline.bold()) }
                 Spacer()
                 if engine.offline { Label("离线", systemImage: "arrow.down.circle").font(.caption) }
                 if engine.countdown != nil || engine.afterCurrent { TimerAction(engine: engine).font(.caption) }

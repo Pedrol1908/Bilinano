@@ -73,9 +73,16 @@ struct Profile: View {
                     }.padding(.vertical, 8)
                 }
                 Section {
+                    NavigationLink { Discovery() } label: { Label("分区与发现", systemImage: "square.grid.2x2") }
                     NavigationLink { Inbox() } label: { Label("消息中心", systemImage: "envelope") }
                     NavigationLink { SavedList(mode: .later) } label: { Label("稍后再看", systemImage: "clock") }
                     NavigationLink { SavedList(mode: .favorites) } label: { Label("我的收藏", systemImage: "star") }
+                    if let user = library.account {
+                        NavigationLink { BrowsePage(source: .people(user.id, .following)) } label: { Label("我的关注", systemImage: "person.2") }
+                        NavigationLink { BrowsePage(source: .people(user.id, .fans)) } label: { Label("我的粉丝", systemImage: "person.2.wave.2") }
+                        NavigationLink { BrowsePage(source: .liked(user.id)) } label: { Label("点赞视频", systemImage: "hand.thumbsup") }
+                        NavigationLink { Subscriptions(mid: user.id) } label: { Label("追番与订阅", systemImage: "heart") }
+                    }
                     NavigationLink { BangumiIndex() } label: { Label("番剧", systemImage: "tv") }
                     NavigationLink { SavedList(mode: .offline) } label: { Label("离线缓存", systemImage: "arrow.down.circle") }
                     NavigationLink { SavedList(mode: .notes) } label: { Label("本机笔记", systemImage: "note.text") }
@@ -235,6 +242,9 @@ struct SettingsPage: View {
                     if danmaku { HStack { Text("不透明度"); Slider(value: $opacity, in: 0.2...1) } }
                 }
                 Section("隐私") {
+                    if let user = library.account {
+                        NavigationLink("黑名单") { BrowsePage(source: .people(user.id, .blocked)) }
+                    }
                     Toggle("暂停记录本机历史和搜索", isOn: $privateMode)
                     Button("清空本机历史和搜索", role: .destructive) { clear = true }
                         .confirmationDialog("清空当前账号的本机历史和搜索？", isPresented: $clear) {

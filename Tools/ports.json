@@ -1,4 +1,29 @@
 {
+  "Space.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/space/SpaceScreen.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SpaceModels.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/SpaceProfileRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/space/SeasonSeriesDetailViewModel.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiReviewModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/BangumiReviewRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/bangumi/BangumiTimelineScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/bangumi/policy/BangumiFollowStatusPolicy.kt"
+  ],
+  "Browse.swift Discovery.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/partition/PartitionScreen.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/PartitionRankingRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/home/WeeklySeriesScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/home/WeeklySeriesViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveAreaScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveAreaDetailScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveMatchScreen.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/LiveMatchModels.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/MatchInfoModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveFollowingScreen.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/LikedVideosRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/following/FollowingListScreen.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/FavoriteRepository.kt"
+  ],
   "Social.swift Discussion.swift Activity.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/comment/CommentDetailScreen.kt",
@@ -41,8 +66,8 @@
     "core-player/src/main/java/com/android/purebilibili/core/player/PlaybackProgressPolicy.kt"
   ],
   "Models.swift": [
-    "core-data/src/main/java/com/android/purebilibili/core/util/FormatUtils.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiModels.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/util/FormatUtils.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SearchModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/HistoryModels.kt",
