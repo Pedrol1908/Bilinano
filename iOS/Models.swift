@@ -130,9 +130,10 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
               row["card_type"].text != "cm" else { return nil }
         self.kind = kind
         let history = row["history"]
-        bv = row["bvid"].text.or(history["bvid"].text)
-        aid = [row["aid"].int, row["id"].int, history["oid"].int].first { $0 > 0 } ?? 0
-        cid = row["cid"].int > 0 ? row["cid"].int : history["cid"].int
+        let player = row["player_args"]
+        bv = row["bvid"].text.or(history["bvid"].text).or(player["bvid"].text)
+        aid = [player["aid"].int, row["aid"].int, row["param"].int, row["id"].int, history["oid"].int].first { $0 > 0 } ?? 0
+        cid = [row["cid"].int, history["cid"].int, player["cid"].int].first { $0 > 0 } ?? 0
         mid = [row["mid"].int, row["uid"].int, row["owner"]["mid"].int, row["upper"]["mid"].int, row["author_mid"].int].first { $0 > 0 } ?? 0
         title = row.first("title","name","uname").plain
         cover = row.first("pic","cover","room_cover","user_cover","system_cover","keyframe","upic","face")

@@ -1,4 +1,21 @@
 {
+  "Reading.swift Audio.swift ShortVideo.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ArticleModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/ArticleRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/article/ArticleCollectionScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/article/ArticleDetailScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/search/TopicDetailScreen.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/StoryModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/StoryRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/story/StoryFeedPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/story/StoryScreen.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/AudioModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/AudioRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/MusicDetailScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/bgm/BgmDetailScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlayerScreen.kt"
+  ],
   "Transfer.swift Scanner.swift": [
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferCrypto.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferChunks.kt",

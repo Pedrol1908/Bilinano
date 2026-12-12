@@ -127,6 +127,8 @@ struct UpdateCard: View {
                     }.buttonStyle(.plain)
                 }
             }
+            let article = item.raw["modules"]["module_dynamic"]["major"]["article"]["id"].int
+            if article > 0 { NavigationLink("阅读全文") { ArticlePage(id:article) } }
             PictureStrip(images: item.images)
             if let video = item.video { VideoCard(item: video) }
             if let original = Update(item.raw["orig"]) {

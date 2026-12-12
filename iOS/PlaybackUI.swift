@@ -114,6 +114,7 @@ struct Detail: View {
     @State private var showSummary = false
     @State private var showCoin = false
     @State private var tools = false
+    @State private var soundtrack = false
     @State private var showingSummary = false
     @State private var sendingDM = false
     @AppStorage("danmaku") private var danmaku = true
@@ -189,6 +190,7 @@ struct Detail: View {
         }
         .problem($model.notice)
         .sheet(isPresented:$showCoin) { CoinSheet(item:entry) }
+        .sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
         .sheet(isPresented:$tools) {
             NavigationStack { BulletPreferences().toolbar { Button("完成") { tools = false } } }
         }
@@ -261,6 +263,7 @@ struct Detail: View {
                         Button("发送弹幕") {
                             if library.account == nil { library.showLogin = true } else { sendingDM = true }
                         }
+                        Button("视频配乐") { soundtrack = true }
                         Button("弹幕样式与屏蔽") { tools = true }
                         if entry.episode == 0 { Button("AI 视频总结") { showingSummary = true } }
                         Button(engine.captions ? "关闭字幕" : "开启字幕") { Task { await engine.toggleCaptions() } }

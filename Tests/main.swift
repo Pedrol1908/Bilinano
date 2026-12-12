@@ -128,4 +128,8 @@ check((try? chunks.offer(codes[0] + "a",request:requestQR)) == nil, "conflicting
 let keyData = Data(base64Encoded: requestQR.receiverPublicKey.replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/"))!
 let encrypted = try Passport.encrypt("sample",publicKey:Wire(["hash":"fixture","key":keyData.base64EncodedString()]))
 check(Data(base64Encoded:encrypted)?.count == 256, "BiliPai password RSA SPKI format")
+let shortVideo = Media(Wire(["player_args":["aid":86,"cid":43,"bvid":"BV1234567890"],"id":20]))
+check(shortVideo?.aid == 86 && shortVideo?.cid == 43, "story player arguments")
+check(Endpoint.getStoryFeed.url.hasPrefix("https://app.bilibili.com/"), "story host")
+check(Endpoint.getSongStream.url.hasPrefix("https://www.bilibili.com/audio/"), "music host")
 print("Passed \(checks) BiliPai policy and model checks.")

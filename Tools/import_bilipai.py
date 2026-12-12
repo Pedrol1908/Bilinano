@@ -74,6 +74,7 @@ getReplyReply addReply likeReply hateReply deleteReply getDynamicDetail getDynam
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList
 reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory sendLiveDanmaku getLiveRoomInit getVideoTags
+searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 """.split()
 routes = []
 for name in names:
@@ -86,6 +87,10 @@ for name in names:
         domain = "passport" if path.startswith(("x/passport-", "web/generic/country/")) else "api"
         if path.startswith(("session_svr/", "svr_sync/", "web_im/")):
             domain = extract(api, r'val messageApi: MessageApi.*?baseUrl\("https://([a-z.]+)\.bilibili.com/')
+        if path.startswith("audio/music-service-c/"):
+            domain = extract(api, r'val audioApi: AudioApi.*?baseUrl\("https://([a-z.]+)\.bilibili.com/')
+        if name == "getStoryFeed":
+            domain = extract(api, r'val storyApi: StoryApi.*?baseUrl\("https://([a-z.]+)\.bilibili.com/')
         path = "https://" + domain + ".bilibili.com/" + path
     routes.append(f'    static let {name} = Endpoint(url: "{path}", post: {str(verb == "POST").lower()})')
 mixin = [int(x) for x in re.findall(r'\d+', extract(wbi, r'mixinKeyEncTab = intArrayOf\((.*?)\)'))]
@@ -133,6 +138,7 @@ out("LICENSE", original("LICENSE"))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "Reading.swift Audio.swift ShortVideo.swift": "ArticleModels ArticleRepository ArticleCollectionScreen ArticleDetailScreen TopicDetailScreen StoryModels StoryRepository StoryFeedPolicy StoryScreen PlayerInfoResponse AudioModels AudioRepository MusicDetailScreen BgmDetailScreen ExternalMediaPlayerScreen",
     "Transfer.swift Scanner.swift": "BiliPaiTransferCrypto BiliPaiTransferChunks BiliPaiTransferSession QrTransferModels BiliPaiSessionBundle BiliPaiTransferScanner OfficialQrAuthorizationContent",
     "History.swift": "HistoryRepository PersonalRecapScreen",
     "Watch.swift PlayerTools.swift": "VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",

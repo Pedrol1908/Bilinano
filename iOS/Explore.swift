@@ -62,6 +62,9 @@ struct Search: View {
                     Picker("搜索类型", selection: $kind) {
                         ForEach(SearchKind.allCases) { Text($0.title).tag($0) }
                     }.pickerStyle(.segmented).padding(.horizontal, 12)
+                    NavigationLink { ReadingSearch(initial:query) } label: {
+                        Label("搜索相关专栏与话题",systemImage:"newspaper").font(.footnote)
+                    }
                     if kind == .video {
                         ScrollView(.horizontal) {
                             HStack(spacing: 18) {

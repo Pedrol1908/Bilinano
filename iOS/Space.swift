@@ -50,6 +50,11 @@ struct SpacePanel: View {
                 Spacer()
                 NavigationLink("合集") { SeriesIndex(mid: person.mid) }
             }.font(.subheadline.weight(.medium))
+            HStack {
+                NavigationLink { ReadingFeed(source:.author(person.mid)).navigationTitle("专栏") } label: { Label("专栏",systemImage:"doc.richtext") }
+                Spacer()
+                NavigationLink { ReadingFeed(source:.songs(person.mid)).navigationTitle("音频") } label: { Label("音频",systemImage:"music.note") }
+            }.font(.subheadline)
             if let me = library.account, !mine {
                 HStack {
                     if let chat = Conversation(Wire(["talker_id":person.mid,"session_type":1,
@@ -257,8 +262,8 @@ private struct Reviews: View {
                     if !item["title"].text.isEmpty { Text(item["title"].text).bold() }
                     Text(item["content"].text.plain).textSelection(.enabled)
                     Text(item["push_time_str"].text).font(.caption).foregroundStyle(.secondary)
-                    if item["article_id"].int > 0, let url = URL(string:"https://www.bilibili.com/read/cv" + item["article_id"].text) {
-                        Link("阅读长评",destination: url)
+                    if item["article_id"].int > 0 {
+                        NavigationLink("阅读长评") { ArticlePage(id:item["article_id"].int) }
                     }
                 }.padding(.vertical,5)
             }

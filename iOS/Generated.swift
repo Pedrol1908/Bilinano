@@ -118,6 +118,23 @@ struct Endpoint: Sendable {
     static let sendLiveDanmaku = Endpoint(url: "https://api.live.bilibili.com/msg/send", post: true)
     static let getLiveRoomInit = Endpoint(url: "https://api.live.bilibili.com/room/v1/Room/room_init", post: false)
     static let getVideoTags = Endpoint(url: "https://api.bilibili.com/x/tag/archive/tags", post: false)
+    static let searchArticle = Endpoint(url: "https://api.bilibili.com/x/web-interface/wbi/search/type", post: false)
+    static let searchTopic = Endpoint(url: "https://api.bilibili.com/x/web-interface/wbi/search/type", post: false)
+    static let getStoryFeed = Endpoint(url: "https://app.bilibili.com/x/v2/feed/index/story", post: false)
+    static let getSpaceArticleList = Endpoint(url: "https://api.bilibili.com/x/space/wbi/article", post: false)
+    static let getSpaceAudioList = Endpoint(url: "https://api.bilibili.com/audio/music-service/web/song/upper", post: false)
+    static let getSongInfo = Endpoint(url: "https://www.bilibili.com/audio/music-service-c/web/song/info", post: false)
+    static let getSongStream = Endpoint(url: "https://www.bilibili.com/audio/music-service-c/web/url", post: false)
+    static let getSongLyric = Endpoint(url: "https://www.bilibili.com/audio/music-service-c/web/song/lyric", post: false)
+    static let getBgmMultipleMusic = Endpoint(url: "https://api.bilibili.com/x/copyright-music-publicity/bgm/multiple/music", post: false)
+    static let getBgmDetail = Endpoint(url: "https://api.bilibili.com/x/copyright-music-publicity/bgm/detail", post: false)
+    static let getBgmRecommendList = Endpoint(url: "https://api.bilibili.com/x/copyright-music-publicity/bgm/recommend_list", post: false)
+    static let getArticleView = Endpoint(url: "https://api.bilibili.com/x/article/view", post: false)
+    static let getArticleInfo = Endpoint(url: "https://api.bilibili.com/x/article/viewinfo", post: false)
+    static let getCollection = Endpoint(url: "https://api.bilibili.com/x/article/list/web/articles", post: false)
+    static let likeArticle = Endpoint(url: "https://api.bilibili.com/x/article/like", post: true)
+    static let addFavorite = Endpoint(url: "https://api.bilibili.com/x/article/favorites/add", post: true)
+    static let removeFavorite = Endpoint(url: "https://api.bilibili.com/x/article/favorites/del", post: true)
 }
 
 enum Pai {
