@@ -38,9 +38,20 @@ struct Endpoint: Sendable {
     static let getBangumiPlayUrlLegacy = Endpoint(url: "https://api.bilibili.com/pgc/player/web/playurl", post: false)
     static let generateQrCode = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/qrcode/generate", post: false)
     static let pollQrCode = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/qrcode/poll", post: false)
+    static let generateHdQrCode = Endpoint(url: "https://passport.bilibili.com/x/passport-tv-login/qrcode/auth_code", post: true)
+    static let pollHdQrCode = Endpoint(url: "https://passport.bilibili.com/x/passport-tv-login/qrcode/poll", post: true)
+    static let getCaptcha = Endpoint(url: "https://passport.bilibili.com/x/passport-login/captcha", post: false)
+    static let getCountryList = Endpoint(url: "https://passport.bilibili.com/web/generic/country/list", post: false)
+    static let getWebKey = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/key", post: false)
+    static let sendSmsCode = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/sms/send", post: true)
+    static let loginBySms = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/login/sms", post: true)
+    static let loginByPassword = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/login", post: true)
 }
 
 enum Pai {
+    static let regions: [(Int,String,String)] = [(1,"86","中国大陆"), (5,"852","中国香港特别行政区"), (2,"853","中国澳门特别行政区"), (3,"886","中国台湾"), (4,"1","美国"), (9,"1","加拿大"), (10,"81","日本"), (12,"82","韩国"), (11,"65","新加坡"), (13,"60","马来西亚"), (7,"61","澳大利亚"), (14,"44","英国"), (8,"33","法国"), (16,"49","德国")]
+    static let hdApp = "dfca71928277209b"
+    static let hdSalt = "b5475a8825547a4fc26c7d518eaaa02e"
     static let revision = "6d18af3d84b6d967f6e184b062ec8e85d00e137b"
     static let mixin = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
     static let homeTabs = ["RECOMMEND", "FOLLOW", "POPULAR", "LIVE", "GAME"]

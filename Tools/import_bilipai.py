@@ -40,6 +40,15 @@ def out(path, contents):
     file.write_bytes(contents if isinstance(contents, bytes) else (contents.rstrip() + "\n").encode())
 
 api = kotlin("ApiClient")
+app_sign = kotlin("AppSignUtils")
+phone = kotlin("LoginPhonePolicy")
+regions = re.findall(r'phoneRegion\(cid = (\d+), countryId = "(\d+)", name = localizedString\([^,]+, "([^"]+)"', phone)
+assert len(regions) >= 10
+app_key = extract(app_sign, r'val ANDROID_HD_APP_KEY = "(\w+)"')
+app_sec = extract(app_sign, r'val ANDROID_HD_APP_SEC = "(\w+)"')
+screens = re.findall(r'object (\w+)\s*:\s*ScreenRoutes\("([^"]+)"', kotlin("ScreenRoutes"))
+out("Tools/routes.json", json.dumps(dict(screens), indent=2))
+
 wbi = kotlin("WbiUtils")
 colors = kotlin("Color", "design-tokens/")
 home = kotlin("HomeFeedRequestPolicy")
@@ -59,6 +68,7 @@ getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getHistoryList
 getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
 likeVideo hasLiked dealFavorite search getSpaceVideos getTrendingList
 getBangumiIndex getSeasonDetail getBangumiPlayUrl getBangumiPlayUrlLegacy generateQrCode pollQrCode
+generateHdQrCode pollHdQrCode getCaptcha getCountryList getWebKey sendSmsCode loginBySms loginByPassword
 """.split()
 routes = []
 for name in names:
@@ -68,7 +78,7 @@ for name in names:
     verb, expr = re.findall(r'@(?:retrofit2.http.)?(GET|POST)\(([^)\n]+)\)', part[0])[-1]
     path = expr.strip('"') if expr.startswith('"') else extract(api, rf'const val {expr} = "([^"]+)"')
     if not path.startswith("https://"):
-        domain = "passport" if path.startswith("x/passport-") else "api"
+        domain = "passport" if path.startswith(("x/passport-", "web/generic/country/")) else "api"
         path = "https://" + domain + ".bilibili.com/" + path
     routes.append(f'    static let {name} = Endpoint(url: "{path}", post: {str(verb == "POST").lower()})')
 mixin = [int(x) for x in re.findall(r'\d+', extract(wbi, r'mixinKeyEncTab = intArrayOf\((.*?)\)'))]
@@ -84,6 +94,9 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "// GPL-3.0. Edit the importer or source pin to update.",
         "struct Endpoint: Sendable {", "    let url: String", "    let post: Bool", *routes, "}", "",
         "enum Pai {",
+        "    static let regions: [(Int,String,String)] = [" + ", ".join(f'({cid},"{dial}","{label}")' for cid,dial,label in regions) + "]",
+        '    static let hdApp = "' + app_key + '"',
+        '    static let hdSalt = "' + app_sec + '"',
         '    static let revision = "' + SHA + '"',
         "    static let mixin = " + str(mixin),
         "    static let homeTabs = " + json.dumps(categories),
@@ -105,6 +118,7 @@ out("LICENSE", original("LICENSE"))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "Passport.swift Login.swift": "LoginScreen LoginCookieImportPolicy SessionRepository CaptchaModels LoginPhonePolicy GeetestConfigPolicy CaptchaManager BilibiliLoginQr",
     "App.swift Design.swift": "HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens",
     "Policies.swift": "HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
     "Models.swift": "FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",

@@ -2,59 +2,6 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 
-struct QRLogin: View {
-    @Environment(Library.self) private var library
-    @Environment(\.dismiss) private var close
-    @State private var qr: UIImage?
-    @State private var state = "正在生成二维码"
-    @State private var retry = 0
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
-                Text("使用哔哩哔哩 App 扫码").font(.headline)
-                Group {
-                    if let qr { Image(uiImage: qr).interpolation(.none).resizable().scaledToFit() }
-                    else if state == "正在生成二维码" { ProgressView() }
-                    else { Image(systemName: "qrcode").font(.largeTitle).foregroundStyle(.gray) }
-                }.frame(width: 212,height: 212).padding(18).background(.white, in: .rect(cornerRadius: 20))
-                Text(state).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("刷新二维码") { retry += 1 }.buttonStyle(.bordered)
-                Text("请在另一台设备上确认登录。会话凭据保存在本机钥匙串中。")
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }.padding(24)
-            .navigationTitle("扫码登录").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("关闭") { close() } }
-        }.task(id: retry) {
-            qr = nil
-            state = "正在生成二维码"
-            do {
-                let ticket = try await Service.shared.request(.generateQrCode)
-                let key = ticket["qrcode_key"].text
-                let url = ticket["url"].text
-                guard !key.isEmpty, !url.isEmpty else { throw Failure("生成二维码失败") }
-                let generator = CIFilter.qrCodeGenerator()
-                generator.message = Data(url.utf8)
-                guard let output = generator.outputImage?.transformed(by: .init(scaleX: 9, y: 9)),
-                      let image = CIContext().createCGImage(output, from: output.extent) else { throw Failure("生成二维码失败") }
-                qr = UIImage(cgImage: image)
-                state = "等待扫码"
-                while !Task.isCancelled {
-                    try await Task.sleep(for: .seconds(2))
-                    let scan = try await Service.shared.poll(key)
-                    switch scan {
-                    case .waiting: state = "等待扫码"
-                    case .confirm: state = "已扫码，请在哔哩哔哩 App 确认"
-                    case .authorized(let user):
-                        library.select(user)
-                        close()
-                        return
-                    }
-                }
-            } catch { if !Task.isCancelled { qr = nil; state = error.localizedDescription } }
-        }
-    }
-}
-
 struct History: View {
     @Environment(Library.self) private var library
     @State private var online = false
@@ -121,7 +68,7 @@ struct Profile: View {
                             Text(library.account?.name ?? "未登录").font(.title3.bold())
                             if let user = library.account {
                                 Text("LV\(user.level)  ·  UID \(String(user.id))").font(.caption).foregroundStyle(.secondary)
-                            } else { Button("扫码登录") { library.showLogin = true } }
+                            } else { Button("登录") { library.showLogin = true } }
                         }
                     }.padding(.vertical, 8)
                 }
@@ -134,6 +81,7 @@ struct Profile: View {
                 }
                 Section {
                     Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
+                    NavigationLink { AccountPicker() } label: { Label("切换或添加账号", systemImage: "person.2") }
                     if library.account != nil {
                         Button("退出登录", role: .destructive) { signOut = true }
                     }

@@ -1,0 +1,174 @@
+// GPL-3.0 · BiliPai LoginPhonePolicy, LoginCookieImportPolicy, BilibiliLoginQr,
+// SessionRepository and the web methods in PassportApi.
+import Foundation
+import CryptoKit
+import Security
+
+struct CallingRegion: Hashable, Identifiable, Sendable {
+    let id: Int
+    let code, name: String
+    static let defaults = Pai.regions.map { CallingRegion(id: $0.0, code: $0.1, name: $0.2) }
+    func accepts(_ phone: String) -> Bool {
+        let range: ClosedRange<Int>
+        switch code {
+        case "86": range = 11...11
+        case "852","853","65": range = 8...8
+        case "886": range = 9...10
+        case "1": range = 10...10
+        case "81","44": range = 10...11
+        case "82","60": range = 9...11
+        case "61": range = 9...9
+        case "33","49","39","7": range = 9...12
+        default: range = 6...15
+        }
+        return range.contains(phone.utf8.count) && phone.utf8.allSatisfy { (48...57).contains($0) }
+    }
+    static func parse(_ data: Wire) -> [CallingRegion] {
+        var ids = Set<Int>()
+        let rows = data["common"].list + data["others"].list.sorted { $0["cname"].text < $1["cname"].text }
+        return rows.compactMap { item -> CallingRegion? in
+            let id = item["id"].int
+            let code = item["country_id"].text.trimmingCharacters(in: CharacterSet(charactersIn: "+ "))
+            let name = item["cname"].text.trimmed
+            guard id > 0, Int(code) != nil, !name.isEmpty, ids.insert(id).inserted else { return nil }
+            return CallingRegion(id: id, code: code, name: name)
+        }
+    }
+}
+
+struct LoginCode: Identifiable, Sendable {
+    let id = UUID()
+    let url: URL
+    let tv: Bool
+    init?(_ raw: String) {
+        guard raw.utf8.count <= 4096, var c = URLComponents(string: raw.trimmed),
+              c.scheme == "https", c.user == nil, c.password == nil, c.fragment == nil,
+              c.port == nil || c.port == 443 else { return nil }
+        switch (c.host, c.percentEncodedPath) {
+        case ("passport.bilibili.com", "/x/passport-tv-login/h5/qrcode/auth"): tv = true
+        case ("passport.bilibili.com", "/h5-app/passport/login/scan"),
+             ("account.bilibili.com", "/h5/account-h5/auth/scan-web"): tv = false
+        default: return nil
+        }
+        let field = tv ? "auth_code" : "qrcode_key"
+        let matches = c.queryItems?.filter { $0.name == field } ?? []
+        guard matches.count == 1, let key = matches[0].value,
+              key.utf8.count == 32, key.allSatisfy(\.isHexDigit) else { return nil }
+        c.queryItems = matches
+        guard let target = c.url else { return nil }
+        url = target
+    }
+}
+
+enum Passport {
+    static let names: Set<String> = ["SESSDATA","DedeUserID","DedeUserID__ckMd5","bili_jct","sid","buvid3","buvid4","buvid_fp"]
+    static func clean(_ values: [String:String]) -> [String:String] {
+        values.filter { key, value in
+            names.contains(key) && !value.isEmpty && value.utf8.count <= 8192
+                && value.utf8.allSatisfy { (33...126).contains($0) && $0 != 59 }
+        }
+    }
+    static func parse(_ raw: String) throws -> [String:String] {
+        guard raw.utf8.count <= 32768 else { throw Failure("Cookie 内容过长") }
+        var fields: [String:String] = [:]
+        for line in raw.split(whereSeparator: \.isNewline) {
+            var row = String(line).trimmed
+            for prefix in ["cookie:","set-cookie:"] where row.lowercased().hasPrefix(prefix) {
+                row = String(row.dropFirst(prefix.count)).trimmed
+            }
+            for part in row.split(separator: ";") {
+                let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                if pair.count == 2 {
+                    let value = String(pair[1]).trimmed
+                    fields[String(pair[0]).trimmed] = value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                }
+            }
+        }
+        let result = clean(fields)
+        guard result["SESSDATA"] != nil else { throw Failure("请输入本人的有效 Cookie，需含 SESSDATA") }
+        return result
+    }
+
+    static func validCode(_ value: String) -> Bool {
+        value.utf8.count == 6 && value.utf8.allSatisfy { (48...57).contains($0) }
+    }
+    static func sms(region: CallingRegion, phone: String, code: String, key: String) -> [String:String] {
+        ["cid":String(region.id), "tel":phone, "code":code, "source":"main_mini", "captcha_key":key]
+    }
+    static func hd(_ fields: [String:String]) -> [String:String] {
+        var params = fields
+        params["appkey"] = Pai.hdApp
+        let input = WBI.form(params) + Pai.hdSalt
+        params["sign"] = Insecure.MD5.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
+        return params
+    }
+
+    static func qrFields(key: String? = nil, timestamp: Int = Int(Date.now.timeIntervalSince1970)) -> [String:String] {
+        var fields = ["local_id":"0", "ts":String(timestamp)]
+        if let key { fields["auth_code"] = key }
+        else { fields["platform"] = "android"; fields["mobi_app"] = "android_hd" }
+        return hd(fields)
+    }
+    static func encrypt(_ password: String, publicKey: Wire) throws -> String {
+        let pem = publicKey["key"].text
+        let base = pem.components(separatedBy: .newlines).filter { !$0.contains("-----") }.joined()
+        let salt = publicKey["hash"].text
+        let options: [CFString:Any] = [kSecAttrKeyClass:kSecAttrKeyClassPublic, kSecAttrKeyType:kSecAttrKeyTypeRSA]
+        guard !password.isEmpty, !salt.isEmpty, let bytes = Data(base64Encoded: base),
+              let key = SecKeyCreateWithData(bytes as CFData, options as CFDictionary, nil),
+              let cipher = SecKeyCreateEncryptedData(key, .rsaEncryptionPKCS1, Data((salt+password).utf8) as CFData, nil)
+        else { throw Failure("密码加密失败，请重新获取公钥") }
+        return (cipher as Data).base64EncodedString()
+    }
+
+    static func cookies(from response: HTTPURLResponse, data: Wire) -> [String:String] {
+        var fields: [String:String] = [:]
+        if let url = response.url {
+            for (header, value) in response.allHeaderFields where String(describing: header).lowercased() == "set-cookie" {
+                for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie":String(describing: value)], for: url) {
+                    fields[cookie.name] = cookie.value
+                }
+            }
+        }
+        for cookie in data["cookie_info"]["cookies"].list { fields[cookie["name"].text] = cookie["value"].text }
+        if let url = URLComponents(string: data["url"].text), url.scheme == "https",
+           let host = url.host, host.hasSuffix(".bilibili.com") {
+            for item in url.queryItems ?? [] where fields[item.name] == nil { fields[item.name] = item.value }
+        }
+        return clean(fields)
+    }
+}
+
+struct Puzzle: Identifiable, Sendable {
+    let id = UUID()
+    let token, challenge, config: String
+    static func prepare(_ raw: Wire) async throws -> Puzzle {
+        let token = raw["token"].text, gt = raw["geetest"]["gt"].text, challenge = raw["geetest"]["challenge"].text
+        guard !token.isEmpty, !gt.isEmpty, !challenge.isEmpty else { throw Failure("此登录验证需要在哔哩哔哩官方页面完成") }
+        let url = URL(string: "https://api.geetest.com/gettype.php")!.appending(queryItems: [.init(name: "gt", value: gt)])
+        let (bytes, response) = try await URLSession.shared.data(from: url)
+        guard response.url?.host == "api.geetest.com" else { throw Failure("验证服务不可用") }
+        let text = String(decoding: bytes, as: UTF8.self).trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "();"))
+        guard let root = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String:Any],
+              root["status"] as? String == "success", var values = root["data"] as? [String:Any] else { throw Failure("无法取得验证配置") }
+        values["gt"] = gt
+        values["challenge"] = challenge
+        values["offline"] = false
+        values["new_captcha"] = true
+        values["product"] = "bind"
+        values["width"] = "100%"
+        values["https"] = true
+        values["protocol"] = "https://"
+        return Puzzle(token: token, challenge: challenge, config: try JSONSerialization.data(withJSONObject: values).base64EncodedString())
+    }
+}
+
+/// Reject cross-host redirects before URLSession can forward any request body.
+final class SameOrigin: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        let allowed = request.url?.host == task.originalRequest?.url?.host && request.url?.scheme == "https" &&
+            (request.url?.port ?? 443) == 443
+        completionHandler(allowed ? request : nil)
+    }
+}

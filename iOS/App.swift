@@ -29,8 +29,9 @@ private struct Root: View {
             Tab("我的", systemImage: "person.fill", value: 4) { Profile() }
             Tab(value: 5, role: .search) { Search() }
         }
+        .id(library.account?.id ?? 0)
         .tabBarMinimizeBehavior(.onScrollDown)
-        .sheet(isPresented: $library.showLogin) { QRLogin() }
+        .sheet(isPresented: $library.showLogin) { LoginPage() }
         .problem($library.message)
     }
 }
@@ -196,7 +197,7 @@ struct LoginPrompt: View {
         ContentUnavailableView {
             Label("登录后查看", systemImage: "person.crop.circle")
         } actions: {
-            Button("扫码登录") { library.showLogin = true }.buttonStyle(.borderedProminent)
+            Button("登录") { library.showLogin = true }.buttonStyle(.borderedProminent)
         }
     }
 }

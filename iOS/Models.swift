@@ -188,7 +188,7 @@ struct Failure: LocalizedError {
     var errorDescription: String? { message }
 }
 
-struct Account: Sendable, Equatable {
+struct Account: Sendable, Equatable, Codable {
     let id: Int
     let name: String
     let face: String

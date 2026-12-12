@@ -1,4 +1,14 @@
 {
+  "Passport.swift Login.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/login/LoginPhonePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/LoginScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/LoginCookieImportPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/SessionRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/CaptchaModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/GeetestConfigPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/CaptchaManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/BilibiliLoginQr.kt"
+  ],
   "App.swift Design.swift": [
     "app/src/main/java/com/android/purebilibili/feature/home/HomeScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/components/cards/VideoCard.kt",

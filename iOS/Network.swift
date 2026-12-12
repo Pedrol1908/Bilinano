@@ -24,21 +24,35 @@ enum WBI {
     }
 }
 
+private struct Profiles: Codable {
+    struct Entry: Codable {
+        let user: Account
+        let values: [String:String]
+    }
+    var active = 0
+    var entries: [Entry] = []
+    var legacy: [String:String] = [:]
+    var current: [String:String] { entries.first { $0.user.id == active }?.values ?? legacy }
+}
+
 private enum SessionVault {
     static var lookup: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: Bundle.main.bundleIdentifier ?? "BiliPai",
          kSecAttrAccount as String: "BiliPai.Web"]
     }
-    static func read() -> [String: String] {
+    static func read() throws -> Profiles {
         var keys = lookup
         keys[kSecReturnData as String] = true
         var result: CFTypeRef?
-        guard SecItemCopyMatching(keys as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return [:] }
-        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+        let status = SecItemCopyMatching(keys as CFDictionary, &result)
+        if status == errSecItemNotFound { return Profiles() }
+        guard status == errSecSuccess, let data = result as? Data else { throw Failure("请解锁设备后重试") }
+        if let current = try? JSONDecoder().decode(Profiles.self, from: data) { return current }
+        return Profiles(legacy: try JSONDecoder().decode([String:String].self, from: data))
     }
-    static func save(_ values: [String: String]) throws {
-        if values.isEmpty {
+    static func save(_ values: Profiles) throws {
+        if values.entries.isEmpty && values.legacy.isEmpty {
             let status = SecItemDelete(lookup as CFDictionary)
             guard [errSecItemNotFound, errSecSuccess].contains(status) else { throw Failure("无法清除钥匙串中的登录信息") }
             return
@@ -57,7 +71,7 @@ actor Service {
     static let shared = Service()
     static let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     static let site = "https://www.bilibili.com/"
-    private var cookies = SessionVault.read()
+    private var cookies = (try? SessionVault.read().current) ?? [:]
     private var generation = 0
     private var wbi = ""
     private var keyTime = Date.distantPast
@@ -70,19 +84,21 @@ actor Service {
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 14
         config.timeoutIntervalForResource = 35
-        http = URLSession(configuration: config)
+        http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
     private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
-        let session = override ?? cookies
-        if api.post {
+        let login = api.url.hasPrefix("https://passport.bilibili.com/")
+        let asQuery = login && api.url.contains("/passport-tv-login/")
+        let session = override ?? (login ? [:] : cookies)
+        if api.post && !login {
             guard let csrf = session["bili_jct"], !csrf.isEmpty else { throw Failure("请先登录", -101) }
             fields["csrf"] = csrf
         }
         let body = WBI.form(fields)
-        guard let url = URL(string: api.url + (api.post || body.isEmpty ? "" : "?" + body)),
+        guard let url = URL(string: api.url + ((api.post && !asQuery) || body.isEmpty ? "" : "?" + body)),
               url.scheme == "https", let host = url.host, host.hasSuffix(".bilibili.com") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
@@ -92,7 +108,7 @@ actor Service {
         if api.post {
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data(body.utf8)
+            if !asQuery { request.httpBody = Data(body.utf8) }
         }
         let (data, response) = try await http.data(for: request)
         try Task.checkCancellation()
@@ -160,46 +176,94 @@ actor Service {
         try await exchange(.getDanmakuSeg, ["type":"1","oid":"\(cid)","segment_index":"\(number)"]).0
     }
     func current() async throws -> Account? {
-        guard cookies["SESSDATA"] != nil else { return nil }
-        return try await Account(request(.getNavInfo))
+        let saved = try SessionVault.read()
+        guard saved.current["SESSDATA"] != nil else { return nil }
+        cookies = saved.current
+        return try await accept(cookies, expected: saved.active)
     }
-    func logout() throws {
-        try SessionVault.save([:])
+    func accounts() throws -> [Account] {
+        try SessionVault.read().entries.map(\.user)
+    }
+    func activate(_ user: Account) async throws -> Account {
+        let profiles = try SessionVault.read()
+        guard let entry = profiles.entries.first(where: { $0.user.id == user.id }) else { throw Failure("请重新添加此账号") }
+        return try await accept(entry.values, expected: user.id)
+    }
+    func remove(_ id: Int) throws {
+        var profiles = try SessionVault.read()
+        profiles.entries.removeAll { $0.user.id == id }
+        if profiles.active == id { profiles.active = 0; profiles.legacy = [:] }
+        try SessionVault.save(profiles)
+        change(to: profiles.current)
+    }
+    func logout() throws { try remove(SessionVault.read().active) }
+
+    private func change(to values: [String:String]) {
         generation += 1
-        cookies.removeAll()
+        pendingKey?.cancel()
+        cookies = values
         wbi = ""
+    }
+    func accept(_ input: [String:String], expected: Int = 0) async throws -> Account {
+        var values = Passport.clean(input)
+        guard values["SESSDATA"] != nil else { throw Failure("没有取得登录凭据，请完成哔哩哔哩的验证后重试") }
+        let result = try await exchange(.getNavInfo, [:], override: values)
+        guard let account = try Account(decode(result.0)),
+              expected == 0 || expected == account.id,
+              values["DedeUserID"] == nil || values["DedeUserID"] == String(account.id)
+        else { throw Failure("账号验证未通过") }
+        values["DedeUserID"] = String(account.id)
+        var saved = try SessionVault.read()
+        saved.entries.removeAll { $0.user.id == account.id }
+        saved.entries.insert(.init(user: account, values: values), at: 0)
+        saved.active = account.id
+        saved.legacy = [:]
+        try Task.checkCancellation()
+        try SessionVault.save(saved)
+        change(to: values)
+        return account
     }
 
     enum Scan { case waiting, confirm, authorized(Account) }
-    func poll(_ key: String) async throws -> Scan {
-        let (data, response) = try await exchange(.pollQrCode, ["qrcode_key": key])
-        let state = try decode(data)
+    func qr(tv: Bool) async throws -> (String, String) {
+        let ticket = try await request(tv ? .generateHdQrCode : .generateQrCode, tv ? Passport.qrFields() : [:])
+        let key = ticket[tv ? "auth_code" : "qrcode_key"].text
+        let url = ticket["url"].text
+        guard !key.isEmpty, !url.isEmpty, let host = URL(string: url)?.host, host.hasSuffix(".bilibili.com") else {
+            throw Failure("生成二维码失败，请刷新或更换扫码类型")
+        }
+        return (key, url)
+    }
+    func poll(_ key: String, tv: Bool) async throws -> Scan {
+        let (data, response) = try await exchange(tv ? .pollHdQrCode : .pollQrCode,
+            tv ? Passport.qrFields(key: key) : ["qrcode_key":key])
+        let state = try tv ? Wire(data: data) : decode(data)
+        guard state["code"].exists else { throw Failure("扫码状态异常") }
         switch state["code"].int {
-        case 86101: return .waiting
+        case 86039, 86101: return .waiting
         case 86090: return .confirm
         case 86038: throw Failure("二维码已失效，请刷新")
         case 0:
-            guard let headers = response.allHeaderFields as? [String:String], let url = response.url else { throw Failure("未取得登录凭据") }
-            var fields = cookies.filter { $0.key.hasPrefix("buvid") }
-            let names: Set<String> = ["SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"]
-            for cookie in HTTPCookie.cookies(withResponseHeaderFields: headers, for: url) where names.contains(cookie.name) {
-                fields[cookie.name] = cookie.value
-            }
-            if let url = URLComponents(string: state["url"].text), let host = url.host, host.hasSuffix(".bilibili.com") {
-                for item in url.queryItems ?? [] where names.contains(item.name) && fields[item.name] == nil {
-                    fields[item.name] = item.value
-                }
-            }
-            guard let session = fields["SESSDATA"], !session.isEmpty else { throw Failure("未取得登录凭据，请重新扫码") }
-            let verification = try await exchange(.getNavInfo, [:], override: fields)
-            guard let account = try Account(decode(verification.0)) else { throw Failure("账号验证未通过") }
-            try Task.checkCancellation()
-            try SessionVault.save(fields)
-            generation += 1
-            cookies = fields
-            wbi = ""
-            return .authorized(account)
+            let fields = Passport.cookies(from: response, data: tv ? state.payload : state)
+            return .authorized(try await accept(fields))
         default: throw Failure(state["message"].text.or("登录未完成"))
         }
+    }
+    func signIn(password: String, username: String, proof: [String:String]) async throws -> Account {
+        let result = try await request(.getWebKey)
+        var form = proof
+        form["username"] = username.trimmed
+        form["password"] = try Passport.encrypt(password, publicKey: result)
+        form["source"] = "main-fe-header"
+        return try await signIn(.loginByPassword, form)
+    }
+    func signIn(_ method: Endpoint, _ fields: [String:String]) async throws -> Account {
+        var form = fields
+        form["keep"] = "0"
+        form["go_url"] = "https://www.bilibili.com"
+        let (data, response) = try await exchange(method, form)
+        let info = try decode(data)
+        guard info["status"].int == 0 else { throw Failure("账号需额外验证，请用官方网页登录或扫码登录") }
+        return try await accept(Passport.cookies(from: response, data: info))
     }
 }
