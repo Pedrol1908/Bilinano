@@ -27,7 +27,7 @@ jobs:
         run: |
           git submodule update --init --depth 1 Android
           python3 Tools/import_bilipai.py
-          git diff --exit-code -- Tools/upstream.json iOS LICENSE
+          git diff --exit-code -- Tools/ports.json Tools/upstream.json iOS LICENSE
       - name: Run policy and model tests
         run: |
           mkdir -p build
@@ -42,3 +42,11 @@ jobs:
             build/BiliPai-unsigned.ipa
             build/SHA256SUMS
           if-no-files-found: error
+      - name: Launch on an iOS 27 simulator
+        run: bash Tools/simulator.sh
+      - name: Collect launch evidence
+        if: always() && hashFiles('build/home.png') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: iPhone-preview
+          path: build/home.png

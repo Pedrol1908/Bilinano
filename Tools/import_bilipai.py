@@ -102,5 +102,23 @@ for key in ["BiliPink","iOSSystemBlue","iOSPurple","BiliBackground","DarkBackgro
 out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 out("iOS/AppIcon.icon/Assets/mark.png", original("artwork/app-icon/bilipai-play-window-neutral-foreground.png"))
 out("LICENSE", original("LICENSE"))
+# Resolve human-translated files alongside the inputs consumed by the generator.
+# The mapping is produced from git objects, including with a sparse checkout.
+ports = {
+    "App.swift Design.swift": "HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens",
+    "Policies.swift": "HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
+    "Models.swift": "FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",
+    "Network.swift Account.swift": "LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
+    "Catalog.swift Explore.swift": "VideoCatalogRepository VideoRepository LiveRepository SearchRepository SearchScreen BangumiRepository SubtitleContentRepository",
+    "Library.swift": "HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
+    "Transport.swift PlaybackUI.swift": "AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy",
+    "Danmaku.swift": "DanmakuProto DanmakuParser",
+}
+mapping = {}
+for targets, refs in ports.items():
+    for name in refs.split():
+        kotlin(name)
+    mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
+out("Tools/ports.json", json.dumps(mapping, indent=2))
 out("Tools/upstream.json", json.dumps({"commit": SHA, "sha256": sources}, indent=2, sort_keys=True))
 print("Imported", len(routes), "API methods and", len(sources), "source files from", SHA)
