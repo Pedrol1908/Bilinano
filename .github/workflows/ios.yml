@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[device]') && 'device' || 'full' }}
   cancel-in-progress: true
 jobs:
   ios:
@@ -66,7 +66,7 @@ jobs:
         timeout-minutes: 8
         run: bash Tools/simulator.sh launch
       - name: Capture home screen and verify launched process
-        timeout-minutes: 4
+        timeout-minutes: 7
         run: bash Tools/simulator.sh verify
       - name: Collect launch evidence
         if: always()
@@ -74,7 +74,7 @@ jobs:
         with:
           name: iPhone-preview
           path: |
-            build/home.png
+            build/*.png
             build/devices.json
             build/launch.txt
             build/jobs.txt

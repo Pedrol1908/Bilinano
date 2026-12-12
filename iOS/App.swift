@@ -8,7 +8,15 @@ struct BiliPaiApp: App {
     @AppStorage("tint") private var tint = Pai.iOSSystemBlue
     var body: some Scene {
         WindowGroup {
-            Root()
+            Group {
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("--discovery") {
+                    NavigationStack { Discovery().destinations() }
+                } else { Root() }
+                #else
+                Root()
+                #endif
+            }
                 .environment(library)
                 .tint(Color(pai: tint))
                 .preferredColorScheme(style == 1 ? .light : style == 2 ? .dark : nil)
@@ -33,6 +41,13 @@ private struct Root: View {
         .tabBarMinimizeBehavior(.onScrollDown)
         .sheet(isPresented: $library.showLogin) { LoginPage() }
         .problem($library.message)
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("--sms") || ProcessInfo.processInfo.arguments.contains("--password") {
+                library.showLogin = true
+            }
+        }
+        #endif
     }
 }
 

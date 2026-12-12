@@ -45,3 +45,14 @@ pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' build/launch.txt | 
 [[ "$pid" =~ ^[0-9]+$ ]]
 ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
 grep -F 'BiliPai' build/jobs.txt
+
+# Debug-only launch arguments select real views without requesting QR tickets or sending messages.
+for page in sms password discovery; do
+  xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "--$page" | tee "build/$page-pid.txt"
+  sleep 9
+  xcrun simctl io "$udid" screenshot "build/$page.png"
+  test -s "build/$page.png"
+  next_pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$page-pid.txt" | tail -1)
+  [[ "$next_pid" =~ ^[0-9]+$ ]]
+  ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
+done

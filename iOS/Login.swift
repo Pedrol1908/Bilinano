@@ -9,7 +9,11 @@ struct LoginPage: View {
     }
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var mode: Mode = ProcessInfo.processInfo.arguments.contains("--password") ? .password : .sms
+    #else
     @State private var mode: Mode = .sms
+    #endif
     @State private var busy = false
     @State private var error: String?
     @State private var work: Task<Void,Never>?
