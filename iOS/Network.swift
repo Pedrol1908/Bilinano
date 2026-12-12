@@ -88,16 +88,16 @@ actor Service {
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
-    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
         let login = api.url.hasPrefix("https://passport.bilibili.com/")
-        let asQuery = login && api.url.contains("/passport-tv-login/")
+        let asQuery = json != nil || (login && api.url.contains("/passport-tv-login/"))
         let session = override ?? (login ? [:] : cookies)
         if api.post && !login {
             guard let csrf = session["bili_jct"], !csrf.isEmpty else { throw Failure("请先登录", -101) }
             fields["csrf"] = csrf
-            if api.url.contains("api.vc.bilibili.com/") { fields["csrf_token"] = csrf }
+            if api.url.contains("api.vc.bilibili.com/") || api.url == Endpoint.likeDynamic.url { fields["csrf_token"] = csrf }
             if let uid = fields["msg[sender_uid]"], uid != session["DedeUserID"] { throw Failure("账号已切换") }
         }
         let body = WBI.form(fields)
@@ -111,7 +111,10 @@ actor Service {
         if api.post {
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            if !asQuery { request.httpBody = Data(body.utf8) }
+            if let json {
+                request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+                request.httpBody = json
+            } else if !asQuery { request.httpBody = Data(body.utf8) }
         }
         let (data, response) = try await http.data(for: request)
         try Task.checkCancellation()
@@ -173,6 +176,12 @@ actor Service {
             if signed && e.code == -403 { wbi = "" }
             throw e
         }
+    }
+
+    func sendJSON(_ api: Endpoint, params: [String:String], json: Data, user: Int) async throws -> Wire {
+        guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
+        let raw = try await exchange(api, params, json: json)
+        return try decode(raw.0)
     }
 
     func segment(cid: Int, number: Int) async throws -> Data {

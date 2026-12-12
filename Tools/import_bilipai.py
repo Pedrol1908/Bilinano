@@ -70,6 +70,7 @@ likeVideo hasLiked dealFavorite search getSpaceVideos getTrendingList
 getBangumiIndex getSeasonDetail getBangumiPlayUrl getBangumiPlayUrlLegacy generateQrCode pollQrCode
 generateHdQrCode pollHdQrCode getCaptcha getCountryList getWebKey sendSmsCode loginBySms loginByPassword
 getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs sendMsg updateAck getFeedUnread getUnreadCount getUserCard getSessionDetail getAccountLoginRecords getAccountCoinLedger getAccountExperienceLedger
+getReplyReply addReply likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 """.split()
 routes = []
 for name in names:
@@ -105,6 +106,7 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "    static let homeTabs = " + json.dumps(categories),
         "    static let desktop = [" + json.dumps(base)[1:-1] + "]",
         '    static let features = "' + extract(api, r'DYNAMIC_FEED_FEATURES =\s*"([^"]+)"') + '"',
+        '    static let detailFeatures = "' + extract(api, r'DYNAMIC_DETAIL_FEATURES =\s*"([^"]+)"') + '"',
         "    static let maxWidth = " + extract(grid, r'resolveHomeFeedMaxContentWidth\(\).*?= (\d+).dp'),
         "    static let timers = [" + timers + "]",
         "    static let fade = " + extract(fade, r'FADE_DURATION_DEFAULT_SEC = (\d+)') + ".0",
@@ -121,6 +123,7 @@ out("LICENSE", original("LICENSE"))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "Social.swift Discussion.swift Activity.swift": "CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",
     "Mail.swift Inbox.swift": "MessageResponse MessageRepository MessageSendPayloadFactory AccountLedgerRepository AccountLedgerResponse AccountLoginActivityResponse AccountLoginActivityRepository",
     "Passport.swift Login.swift": "LoginScreen LoginCookieImportPolicy SessionRepository CaptchaModels LoginPhonePolicy GeetestConfigPolicy CaptchaManager BilibiliLoginQr",
     "App.swift Design.swift": "HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens",

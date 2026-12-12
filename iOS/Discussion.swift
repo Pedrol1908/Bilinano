@@ -1,0 +1,190 @@
+// GPL-3.0 · BiliPai CommentRepository and CommentDetailScreen.
+import SwiftUI
+
+struct PictureStrip: View {
+    let images: [String]
+    @State private var selection: Int?
+    var body: some View {
+        if !images.isEmpty {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: min(3,images.count)), spacing: 4) {
+                ForEach(images.indices, id: \.self) { index in
+                    Button { selection = index } label: {
+                        Cover(images[index], symbol: "photo").aspectRatio(images.count == 1 ? 1.6 : 1, contentMode: .fit)
+                            .clipShape(.rect(cornerRadius: 9))
+                    }.buttonStyle(.plain)
+                }
+            }.fullScreenCover(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } })) {
+                ZStack(alignment: .topTrailing) {
+                    Color.black.ignoresSafeArea()
+                    TabView(selection: Binding(get: { selection ?? 0 }, set: { selection = $0 })) {
+                        ForEach(images.indices, id: \.self) { index in
+                            AsyncImage(url: images[index].secureURL) { phase in
+                                switch phase {
+                                case .success(let image): image.resizable().scaledToFit()
+                                case .failure: Image(systemName: "exclamationmark.triangle")
+                                default: ProgressView().tint(.white)
+                                }
+                            }.tag(index)
+                        }
+                    }.tabViewStyle(.page)
+                    Button { selection = nil } label: { Image(systemName: "xmark.circle.fill").font(.title).padding() }
+                        .accessibilityLabel("关闭")
+                }.foregroundStyle(.white)
+            }
+        }
+    }
+}
+
+struct Discussion: View {
+    let subject: Subject
+    var root: Remark? = nil
+    @Environment(Library.self) private var library
+    @State private var page = CursorPage<Remark>()
+    @State private var sort = 1
+    @State private var target: Remark?
+    @State private var draft = ""
+    @State private var working = false
+    @State private var failure: String?
+    @State private var removing: Remark?
+    @FocusState private var editing: Bool
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 16) {
+            if let root {
+                Text(root.name).font(.subheadline.bold())
+                Text(root.text).textSelection(.enabled)
+                PictureStrip(images: root.pictures)
+                Divider()
+            }
+            HStack {
+                Text(root == nil ? "评论" : "回复").font(.headline)
+                Spacer()
+                Picker("排序", selection: $sort) {
+                    Text("最热").tag(1); Text("最新").tag(0)
+                    if root == nil { Text("回复最多").tag(2) }
+                }.pickerStyle(.menu)
+            }
+            composer
+            ForEach(page.items) { item in
+                row(item)
+                Divider()
+            }
+            CursorFooter(page: page, empty: "暂无评论", load: load)
+        }
+        .padding(14)
+        .task(id: "\(subject.type)-\(subject.id)-\(sort)-\(root?.id ?? "")") {
+            page = CursorPage()
+            await load(true)
+        }
+        .problem($failure)
+        .confirmationDialog("删除这条评论？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
+            Button("删除评论", role: .destructive) { Task { await change(item, action: .deleteReply) } }
+        }
+    }
+    private var composer: some View {
+        VStack(alignment: .leading) {
+            if let target {
+                HStack {
+                    Text("回复 @\(target.name)").lineLimit(1).font(.caption)
+                    Spacer()
+                    Button("取消回复") { self.target = nil }.font(.caption)
+                }
+            }
+            HStack(alignment: .bottom) {
+                TextField("写下评论", text: $draft, axis: .vertical).lineLimit(1...6)
+                    .textFieldStyle(.roundedBorder).focused($editing)
+                Button("发布") { Task { await post() } }.buttonStyle(.borderedProminent)
+                    .disabled(working || draft.trimmed.isEmpty)
+            }
+        }
+    }
+    private func row(_ item: Remark) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            if let profile = Media.author(item.mid, item.name, item.face) {
+                NavigationLink(value: profile) {
+                    Cover(item.face, symbol: "person.fill").frame(width: 36, height: 36).clipShape(Circle())
+                }
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                Text(item.name).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text(item.text).font(.body).textSelection(.enabled)
+                PictureStrip(images: item.pictures)
+                HStack(spacing: 15) {
+                    Text(item.date).lineLimit(1).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { Task { await change(item, action: .likeReply) } } label: {
+                        Label(Format.count(item.likes), systemImage: item.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    }
+                    Button { Task { await change(item, action: .hateReply) } } label: {
+                        Image(systemName: item.disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    }.accessibilityLabel("踩")
+                    if root != nil {
+                        Button("回复") { target = item; editing = true }
+                    } else {
+                        NavigationLink("回复") { thread(item) }
+                    }
+                    if item.mid == library.account?.id {
+                        Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("删除")
+                    }
+                }.font(.caption).disabled(working)
+                if root == nil && (item.replies > 0 || !item.snippets.isEmpty) {
+                    NavigationLink {
+                        thread(item)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(item.snippets.enumerated()), id: \.offset) { _, snippet in
+                                Text(snippet).lineLimit(2).foregroundStyle(.primary)
+                            }
+                            Text("查看 \(max(item.replies,item.snippets.count)) 条回复 ›").foregroundStyle(.tint)
+                        }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10).background(.quaternary, in: .rect(cornerRadius: 10))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+    private func thread(_ item: Remark) -> some View {
+        ScrollView { Discussion(subject: subject, root: item) }
+            .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
+    }
+    private func load(_ reset: Bool) async {
+        await page.fetch(reset) { try await Service.shared.comments(subject, root: root?.id, sort: sort, cursor: $0) }
+    }
+    private func post() async {
+        guard library.account != nil else { library.showLogin = true; return }
+        guard !working, !draft.trimmed.isEmpty else { return }
+        working = true
+        let message = draft
+        defer { working = false }
+        do {
+            let params = subject.post(message, root: root?.id, parent: target?.id ?? root?.id)
+            let data = try await Service.shared.request(.addReply, params)
+            if draft == message { draft = "" }
+            editing = false; target = nil
+            if let fresh = Remark(data["reply"]) {
+                page.items.removeAll { $0.id == fresh.id }; page.items.insert(fresh, at: 0)
+            } else { await load(true) }
+        } catch { failure = error.localizedDescription }
+    }
+    private func change(_ item: Remark, action: Endpoint) async {
+        guard library.account != nil else { library.showLogin = true; return }
+        guard !working else { return }
+        working = true
+        defer { working = false }
+        let deleting = action.url == Endpoint.deleteReply.url
+        let positive = action.url == Endpoint.likeReply.url
+        let enable = positive ? !item.liked : !item.disliked
+        var params = subject.fields
+        params["rpid"] = item.id
+        if !deleting { params["action"] = enable ? "1" : "0" }
+        do {
+            _ = try await Service.shared.request(action, params)
+            guard let i = page.items.firstIndex(where: { $0.id == item.id }) else { return }
+            if deleting { page.items.remove(at: i); return }
+            var copy = item
+            if positive { copy.liked = enable; copy.disliked = false }
+            else { copy.disliked = enable; copy.liked = false }
+            copy.likes = max(0, item.likes + (copy.liked ? 1 : 0) - (item.liked ? 1 : 0))
+            page.items[i] = copy
+        } catch { failure = error.localizedDescription }
+    }
+}

@@ -1,0 +1,225 @@
+// GPL-3.0 · BiliPai DynamicScreen, DynamicDetailScreen and TopicDetailScreen.
+import SwiftUI
+
+struct ActivityFeed: View {
+    @Environment(Library.self) private var library
+    var body: some View {
+        NavigationStack {
+            Group {
+                if library.account == nil { LoginPrompt() }
+                else { Timeline(source: .subscriptions) }
+            }.navigationTitle("动态").destinations()
+                .toolbar { NavigationLink { Inbox() } label: { Label("消息中心", systemImage: "envelope") } }
+        }
+    }
+}
+struct Timeline: View {
+    let source: TimelineKind
+    @State private var page = CursorPage<Update>()
+    @State private var videoOnly = false
+    @State private var composing = false
+    @State private var topic = Wire()
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                if source == .subscriptions {
+                    Picker("动态筛选", selection: $videoOnly) {
+                        Text("全部").tag(false); Text("视频").tag(true)
+                    }.pickerStyle(.segmented)
+                }
+                if !topic["description"].text.isEmpty {
+                    Text(topic["description"].text).font(.subheadline).foregroundStyle(.secondary)
+                }
+                ForEach(page.items) { item in
+                    UpdateCard(item: item, detail: false) { page.items.removeAll { $0.id == item.id } }
+                }
+                CursorFooter(page: page, empty: "暂无动态", load: load)
+            }.padding(14).frame(maxWidth: 720)
+        }.background(Color.canvas).refreshable { await load(true) }
+            .toolbar {
+                if source == .subscriptions {
+                    Button { composing = true } label: { Label("发布动态", systemImage: "square.and.pencil") }
+                }
+            }
+            .task(id: videoOnly) {
+                page = CursorPage()
+                await load(true)
+            }
+            .task {
+                if case .topic(let id) = source {
+                    let data = try? await Service.shared.request(.getTopicDetail, ["topic_id":String(id),"source":"Web","web_location":"333.1036"])
+                    topic = data?["topic_info"] ?? Wire()
+                }
+            }
+            .sheet(isPresented: $composing) {
+                PublishSheet { Task { await load(true) } }
+            }
+    }
+    private func load(_ reset: Bool) async {
+        await page.fetch(reset) { try await Service.shared.timeline(source, cursor: $0, videos: videoOnly) }
+    }
+}
+
+struct PostDetail: View {
+    let item: Update
+    @State private var fresh: Update?
+    @Environment(\.dismiss) private var close
+    private var current: Update { fresh ?? item }
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                UpdateCard(item: current, detail: true) { close() }.padding(12)
+                Discussion(subject: current.subject)
+            }.frame(maxWidth: 720)
+        }.background(Color.canvas).navigationTitle("动态详情").navigationBarTitleDisplayMode(.inline)
+            .task { fresh = try? await Service.shared.dynamic(item.id) }
+    }
+}
+
+struct UpdateCard: View {
+    let item: Update
+    let detail: Bool
+    var removed: () -> Void = {}
+    @Environment(Library.self) private var library
+    @State private var like: Bool?
+    @State private var busy = false
+    @State private var reposting = false
+    @State private var deleting = false
+    @State private var failure: String?
+    private var liked: Bool { like ?? item.stat["like"]["status"].yes }
+    private var likes: Int {
+        max(0, item.stat["like"]["count"].int + (liked ? 1 : 0) - (item.stat["like"]["status"].yes ? 1 : 0))
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                if let user = Media.author(item.mid, item.name, item.avatar) {
+                    NavigationLink(value: user) {
+                        HStack {
+                            Cover(item.avatar, symbol: "person.fill").frame(width: 38, height: 38).clipShape(Circle())
+                            Text(item.name).font(.subheadline.bold())
+                        }
+                    }.buttonStyle(.plain)
+                } else { Text(item.name).font(.subheadline.bold()) }
+                Spacer()
+                Text(Format.age(item.date)).font(.caption).foregroundStyle(.secondary)
+                Menu {
+                    if let link = URL(string: "https://t.bilibili.com/" + item.id) {
+                        ShareLink(item: link)
+                        Link("在哔哩哔哩打开", destination: link)
+                    }
+                    if library.account?.id == item.mid {
+                        Button("删除动态", role: .destructive) { deleting = true }
+                    }
+                } label: { Image(systemName: "ellipsis").frame(width: 32,height: 32) }.accessibilityLabel("更多操作")
+            }
+            if item.topic["id"].int > 0 {
+                let title = item.topic["name"].text
+                NavigationLink {
+                    Timeline(source: .topic(item.topic["id"].int)).navigationTitle(title)
+                } label: { Text("#\(title)#").font(.subheadline.bold()) }
+            }
+            if !item.text.isEmpty {
+                if detail { Text(item.text).textSelection(.enabled) }
+                else {
+                    NavigationLink { PostDetail(item: item) } label: {
+                        Text(item.text).lineLimit(7).frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(.plain)
+                }
+            }
+            PictureStrip(images: item.images)
+            if let video = item.video { VideoCard(item: video) }
+            if let original = Update(item.raw["orig"]) {
+                NavigationLink {
+                    PostDetail(item: original)
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("@\(original.name)").font(.subheadline.bold()).foregroundStyle(.tint)
+                        Text(original.text.or(original.video?.title ?? "查看原动态")).lineLimit(5)
+                        if !original.image.isEmpty { Cover(original.image).frame(height: 160).clipShape(.rect(cornerRadius: 10)) }
+                    }.frame(maxWidth: .infinity,alignment: .leading).padding(10).background(.quaternary,in: .rect(cornerRadius: 12))
+                }.buttonStyle(.plain)
+            }
+            Divider()
+            HStack {
+                Button { if signedIn() { reposting = true } } label: {
+                    Label(Format.count(item.stat["forward"]["count"].int), systemImage: "arrowshape.turn.up.right")
+                }.accessibilityLabel("转发")
+                Spacer()
+                if !detail {
+                    NavigationLink { PostDetail(item: item) } label: {
+                        Label(Format.count(item.stat["comment"]["count"].int), systemImage: "bubble.left")
+                    }.accessibilityLabel("查看评论")
+                    Spacer()
+                }
+                Button { Task { await react(delete: false) } } label: {
+                    Label(Format.count(likes), systemImage: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                }.disabled(busy).accessibilityLabel(liked ? "取消赞" : "赞")
+            }.font(.subheadline).padding(.horizontal, 10)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14).background(Color.paper, in: .rect(cornerRadius: 16))
+        .sheet(isPresented: $reposting) { PublishSheet(repost: item.id) {} }
+        .problem($failure)
+        .confirmationDialog("确定删除这条动态？", isPresented: $deleting) {
+            Button("删除动态", role: .destructive) { Task { await react(delete: true) } }
+        }
+    }
+    private func signedIn() -> Bool {
+        if library.account == nil { library.showLogin = true; return false }
+        return true
+    }
+    private func react(delete: Bool) async {
+        guard !busy, signedIn(), let me = library.account else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            if delete {
+                guard item.mid == me.id else { return }
+                let data = try JSONEncoder().encode(["dyn_id_str":item.id])
+                _ = try await Service.shared.sendJSON(.deleteDynamic, params: ["platform":"web"], json: data, user: me.id)
+                removed()
+            } else {
+                try await Service.shared.togglePost(item.id, liked: liked, user: me.id)
+                like = !liked
+            }
+        } catch { failure = error.localizedDescription }
+    }
+}
+
+struct PublishSheet: View {
+    var repost: String? = nil
+    let done: () -> Void
+    @Environment(\.dismiss) private var close
+    @Environment(Library.self) private var library
+    @State private var draft = ""
+    @State private var closed = false
+    @State private var sending = false
+    @State private var failure: String?
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(repost == nil ? "分享新鲜事" : "说说你的想法", text: $draft, axis: .vertical).lineLimit(6...14)
+                    if repost == nil { Toggle("关闭评论", isOn: $closed) }
+                } footer: { Text("将以 \(library.account?.name ?? "") 的身份公开发布。") }
+            }.navigationTitle(repost == nil ? "发布动态" : "转发动态").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { close() }.disabled(sending) }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(repost == nil ? "发布" : "转发") {
+                            guard let me = library.account, !sending else { return }
+                            sending = true
+                            Task {
+                                defer { sending = false }
+                                do {
+                                    try await Service.shared.publish(draft, user: me.id, repost: repost, closed: closed)
+                                    done(); close()
+                                } catch { failure = error.localizedDescription }
+                            }
+                        }.disabled(sending || (repost == nil && draft.trimmed.isEmpty))
+                    }
+                }.problem($failure)
+        }.interactiveDismissDisabled(sending || !draft.isEmpty)
+    }
+}

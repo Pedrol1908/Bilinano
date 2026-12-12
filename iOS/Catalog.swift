@@ -10,7 +10,18 @@ struct Update: Identifiable, Sendable {
     let image: String
     let date: Int
     let video: Media?
+    let raw: Wire
+    var mid: Int { raw["modules"]["module_author"]["mid"].int }
+    var subject: Subject { Subject(dynamic: raw) }
+    var topic: Wire { raw["modules"]["module_dynamic"]["topic"] }
+    var stat: Wire { raw["modules"]["module_stat"] }
+    var images: [String] {
+        let major = raw["modules"]["module_dynamic"]["major"]
+        let gallery = major["opus"]["pics"].list + major["draw"]["items"].list
+        return gallery.map { $0.first("url","src") }.filter { !$0.isEmpty }
+    }
     init?(_ raw: Wire) {
+        self.raw = raw
         let author = raw["modules"]["module_author"]
         let body = raw["modules"]["module_dynamic"]
         let major = body["major"]
@@ -18,7 +29,9 @@ struct Update: Identifiable, Sendable {
         name = author["name"].text
         avatar = author["face"].text
         date = author["pub_ts"].int
-        text = body["desc"]["text"].text.or(major["opus"]["summary"]["text"].text)
+        let title = major["opus"]["title"].text.or(major["article"]["title"].text)
+        let summary = body["desc"]["text"].text.or(major["opus"]["summary"]["text"].text).or(major["article"]["desc"].text)
+        text = [title, summary].filter { !$0.isEmpty }.joined(separator: "\n")
         image = (major["opus"]["pics"].list.first?["url"].text ?? "").or(major["draw"]["items"].list.first?["src"].text ?? "")
         if var item = Media(major["archive"]) {
             item.name = name
@@ -26,7 +39,7 @@ struct Update: Identifiable, Sendable {
             item.date = date
             video = item
         } else { video = nil }
-        if id.isEmpty || (text.isEmpty && image.isEmpty && video == nil) { return nil }
+        if id.isEmpty || (text.isEmpty && image.isEmpty && video == nil && !raw["orig"].exists) { return nil }
     }
 }
 

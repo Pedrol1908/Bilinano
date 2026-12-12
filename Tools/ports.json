@@ -1,4 +1,13 @@
 {
+  "Social.swift Discussion.swift Activity.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/comment/CommentDetailScreen.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicRepository.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicDetailScreen.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/TopicRepository.kt"
+  ],
   "Mail.swift Inbox.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/response/MessageResponse.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/MessageRepository.kt",

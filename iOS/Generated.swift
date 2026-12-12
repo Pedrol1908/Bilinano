@@ -61,6 +61,20 @@ struct Endpoint: Sendable {
     static let getAccountLoginRecords = Endpoint(url: "https://api.bilibili.com/x/member/web/login/log", post: false)
     static let getAccountCoinLedger = Endpoint(url: "https://api.bilibili.com/x/member/web/coin/log", post: false)
     static let getAccountExperienceLedger = Endpoint(url: "https://api.bilibili.com/x/member/web/exp/log", post: false)
+    static let getReplyReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/reply", post: false)
+    static let addReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/add", post: true)
+    static let likeReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/action", post: true)
+    static let hateReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/hate", post: true)
+    static let deleteReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/del", post: true)
+    static let getDynamicDetail = Endpoint(url: "https://api.bilibili.com/x/polymer/web-dynamic/v1/detail", post: false)
+    static let getDynamicDetailFallback = Endpoint(url: "https://api.bilibili.com/x/polymer/web-dynamic/desktop/v1/detail", post: false)
+    static let likeDynamic = Endpoint(url: "https://api.bilibili.com/x/dynamic/feed/dyn/thumb", post: true)
+    static let repostDynamic = Endpoint(url: "https://api.bilibili.com/x/dynamic/feed/create/dyn", post: true)
+    static let createFeedDynamic = Endpoint(url: "https://api.bilibili.com/x/dynamic/feed/create/dyn", post: true)
+    static let deleteDynamic = Endpoint(url: "https://api.bilibili.com/x/dynamic/feed/operate/remove", post: true)
+    static let getUserDynamicFeed = Endpoint(url: "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space", post: false)
+    static let getTopicFeed = Endpoint(url: "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/topic", post: false)
+    static let getTopicDetail = Endpoint(url: "https://app.bilibili.com/x/topic/web/details/top", post: false)
 }
 
 enum Pai {
@@ -72,6 +86,7 @@ enum Pai {
     static let homeTabs = ["RECOMMEND", "FOLLOW", "POPULAR", "LIVE", "GAME"]
     static let desktop = ["plat": "1", "feed_version": "V1", "x_num": "3", "y_num": "4", "pc_wx_install": "0", "pc_wx_gm_install": "0", "ps": "30"]
     static let features = "itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote,decorationCard,onlyfansAssetsV2,onlyfansQaCard,forwardListHidden,ugcDelete"
+    static let detailFeatures = "itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote,endFooterHidden,decorationCard,onlyfansAssetsV2,ugcDelete,onlyfansQaCard,commentsNewVersion,forwardListHidden,htmlNewStyle"
     static let maxWidth = 1280
     static let timers = [0, 15, 30, 45, 60]
     static let fade = 12.0

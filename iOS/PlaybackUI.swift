@@ -129,7 +129,7 @@ struct Detail: View {
                 if !sideways {
                     controlBar
                     ScrollView {
-                        if area == 1 && entry.aid > 0 { Replies(aid: entry.aid) }
+                        if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1)) }
                         else if area == 2 { noteList }
                         else {
                             VStack(alignment: .leading, spacing: 14) {
@@ -345,39 +345,6 @@ struct Detail: View {
                 }
             }
         }.padding().frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct Replies: View {
-    let aid: Int
-    @State private var comments: [Wire]?
-    @State private var error: String?
-    @State private var attempt = 0
-    var body: some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
-            if let comments {
-                if comments.isEmpty { Empty("暂无评论", "text.bubble") }
-                ForEach(comments.indices, id: \.self) { i in
-                    let row = comments[i]
-                    HStack(alignment: .top) {
-                        Cover(row["member"]["avatar"].text).frame(width: 32,height: 32).clipShape(Circle())
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(row["member"]["uname"].text).font(.caption.bold()).foregroundStyle(.secondary)
-                            Text(row["content"]["message"].text).textSelection(.enabled).font(.subheadline)
-                            Label(Format.count(row["like"].int), systemImage: "hand.thumbsup").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Divider()
-                }
-            } else if let error { Empty(error) { attempt += 1 } }
-            else { ProgressView().frame(maxWidth: .infinity) }
-        }.padding(14)
-        .task(id: attempt) {
-            error = nil
-            do {
-                comments = try await Service.shared.request(.getReplyListLegacy, ["oid":String(aid),"type":"1","pn":"1","ps":"20","sort":"1"])["replies"].list
-            } catch { self.error = error.localizedDescription }
-        }
     }
 }
 

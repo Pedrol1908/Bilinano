@@ -1,0 +1,127 @@
+// GPL-3.0 · CommentRepository, DynamicModels, DynamicCreateModels and TopicRepository.
+import Foundation
+
+struct Subject: Hashable {
+    let id: String
+    let type: Int
+    var fields: [String:String] { ["oid": id, "type":String(type)] }
+    init(id: String, type: Int) { self.id = id; self.type = type }
+    init(dynamic: Wire) {
+        let basic = dynamic["basic"]
+        let post = dynamic["modules"]["module_dynamic"]["major"]
+        let aid = post["archive"]["aid"].text
+        type = basic["comment_type"].int > 0 ? basic["comment_type"].int : (aid.isEmpty ? 17 : 1)
+        id = basic.first("comment_id_str","comment_id").or(aid).or(dynamic["id_str"].text)
+    }
+    func post(_ text: String, root: String?, parent: String?) -> [String:String] {
+        var params = fields
+        params["message"] = text
+        params["plat"] = "1"
+        if let parent { params["root"] = root ?? parent; params["parent"] = parent }
+        return params
+    }
+}
+struct Remark: Identifiable {
+    let id, name, face, text, date: String
+    let mid, replies: Int
+    let pictures: [String]
+    var liked, disliked: Bool
+    var likes: Int
+    let snippets: [String]
+    init?(_ raw: Wire) {
+        id = raw.first("rpid_str","rpid")
+        guard !id.isEmpty, id != "0" else { return nil }
+        let user = raw["member"]
+        name = user["uname"].text.or("用户")
+        face = user["avatar"].text
+        mid = user["mid"].int > 0 ? user["mid"].int : raw["mid"].int
+        text = raw["content"]["message"].text
+        date = [Format.age(raw["ctime"].int),raw["reply_control"]["location"].text].filter { !$0.isEmpty }.joined(separator: " · ")
+        replies = max(raw["rcount"].int,raw["count"].int)
+        pictures = raw["content"]["pictures"].list.map { $0["img_src"].text }.filter { !$0.isEmpty }
+        likes = raw["like"].int
+        liked = raw["action"].int == 1
+        disliked = raw["action"].int == 2
+        snippets = raw["replies"].list.prefix(2).map { $0["member"]["uname"].text + "  " + $0["content"]["message"].text }
+    }
+}
+extension Media {
+    static func author(_ id: Int, _ name: String, _ face: String = "") -> Media? {
+        Media(Wire(["mid":id,"uname":name,"face":face]), kind: .user)
+    }
+}
+enum TimelineKind: Hashable {
+    case subscriptions, user(Int), topic(Int)
+}
+enum PostBody {
+    static func build(_ text: String, user: Int, repost: String?, closed: Bool = false) throws -> Data {
+        let parts: [[String:Any]] = text.trimmed.isEmpty ? [] : [["type":1, "raw_text":text,"biz_id":""]]
+        var content: [String:Any] = ["content":["contents":parts],"scene":repost == nil ? 1 : 4]
+        if repost == nil {
+            guard !parts.isEmpty else { throw Failure("内容不能为空") }
+            content["meta"] = ["app_meta":["from":"create.dynamic.web","mobi_app":"web"]]
+            content["upload_id"] = "\(user)_\(Int(Date.now.timeIntervalSince1970))_\(Int.random(in: 1000...9999))"
+            if closed { content["option"] = ["close_comment":1] }
+        } else { content["attach_card"] = NSNull() }
+        var fields: [String:Any] = ["dyn_req":content]
+        if let repost { fields["web_repost_src"] = ["dyn_id_str":repost] }
+        return try JSONSerialization.data(withJSONObject: fields)
+    }
+}
+extension Service {
+    func comments(_ subject: Subject, root: String?, sort: Int, cursor: [String:String]) async throws -> Batch<Remark> {
+        var params = subject.fields
+        let page = Int(cursor["pn"] ?? "1") ?? 1
+        params["pn"] = String(page); params["ps"] = "20"; params["sort"] = String(sort)
+        params["root"] = root
+        let data = try await request(root == nil ? .getReplyListLegacy : .getReplyReply, params)
+        let raw = data["replies"].list
+        let pinned = page == 1 && root == nil ? [data["upper"]["top"],data["top"]["upper"]] : []
+        let rows = (pinned + raw).compactMap(Remark.init)
+        let total = data["page"]["count"].int
+        let more = !raw.isEmpty && (total > 0 ? page*20 < total : raw.count >= 20)
+        return Batch(items: rows, next: more ? ["pn":String(page + 1)] : nil)
+    }
+    func timeline(_ source: TimelineKind, cursor: [String:String], videos: Bool) async throws -> Batch<Update> {
+        var params = ["offset":cursor["offset"] ?? "","features":Pai.features,"timezone_offset":"-480","platform":"web"]
+        let data: Wire
+        switch source {
+        case .subscriptions:
+            params["type"] = videos ? "video" : "all"
+            params["web_location"] = "333.1365"
+            data = try await request(.getDynamicFeed, params)
+        case .user(let id):
+            params["host_mid"] = String(id)
+            params["web_location"] = "333.999"
+            data = try await request(.getUserDynamicFeed, params)
+        case .topic(let id):
+            params["topic_id"] = String(id)
+            params["source"] = "Web"; params["sort_by"] = "0"; params["page_size"] = "20"
+            data = try await request(.getTopicFeed, params)["topic_card_list"]
+        }
+        let entries = data["items"].list.compactMap { item in
+            Update(item["dynamic_card_item"].exists ? item["dynamic_card_item"] : item)
+        }.filter { !videos || $0.video != nil }
+        let offset = data["offset"].text
+        let more = !offset.isEmpty && (!data["has_more"].exists || data["has_more"].yes)
+        return Batch(items: entries, next: more ? ["offset":offset] : nil)
+    }
+    func dynamic(_ id: String) async throws -> Update {
+        let params = ["id":id,"features":Pai.detailFeatures,"timezone_offset":"-480","gaia_source":"Athena","web_location":"333.1330"]
+        if let item = try? await Update(request(.getDynamicDetail, params)["item"]) { return item }
+        try Task.checkCancellation()
+        let data = try await request(.getDynamicDetailFallback, params)
+        guard let item = Update(data["item"]) else { throw Failure("动态内容不可用") }
+        return item
+    }
+    func publish(_ content: String, user: Int, repost: String?, closed: Bool) async throws {
+        let json = try PostBody.build(content, user: user, repost: repost, closed: closed)
+        let params = ["platform":"web","x-bili-device-req-json":#"{"platform":"web","device":"pc"}"#,
+                      "x-bili-web-req-json": repost == nil ? #"{"spm_id":"333.999"}"# : #"{"spm_id":"333.1330"}"#]
+        _ = try await sendJSON(repost == nil ? .createFeedDynamic : .repostDynamic, params: params, json: json, user: user)
+    }
+    func togglePost(_ id: String, liked: Bool, user: Int) async throws {
+        let body: [String:Any] = ["dyn_id_str":id,"up": liked ? 2 : 1,"spmid":"333.1369.0.0","from_spmid":"333.999.0.0"]
+        _ = try await sendJSON(.likeDynamic, params: [:], json: JSONSerialization.data(withJSONObject: body), user: user)
+    }
+}

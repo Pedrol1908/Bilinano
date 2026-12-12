@@ -1,7 +1,7 @@
 name: BiliPai iOS
 on:
   push:
-    branches: [main, 'codex/bilipai-parity']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -31,7 +31,7 @@ jobs:
       - name: Run policy and model tests
         run: |
           mkdir -p build
-          xcrun swiftc -swift-version 5 iOS/{Generated,Models,Policies,Network,Catalog,Danmaku,Passport,Mail}.swift Tests/main.swift -o build/checks
+          xcrun swiftc -swift-version 5 iOS/{Generated,Models,Policies,Network,Catalog,Danmaku,Passport,Mail,Social}.swift Tests/main.swift -o build/checks
           build/checks
       - name: Build and inspect unsigned device IPA
         run: |
@@ -45,7 +45,7 @@ jobs:
             build/SHA256SUMS
           if-no-files-found: error
   simulator:
-    if: github.ref == 'refs/heads/main' || github.event_name != 'push' || contains(github.event.head_commit.message, '[sim]')
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[device]')
     runs-on: xcode-27
     timeout-minutes: 24
     steps:
