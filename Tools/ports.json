@@ -133,6 +133,8 @@
   ],
   "Transfer.swift Scanner.swift": [
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferCrypto.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/LoginScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferKeyStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferChunks.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferSession.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/QrTransferModels.kt",
@@ -261,12 +263,12 @@
   "Passport.swift Login.swift LoginSecurity.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/AppSignUtils.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginPhonePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/login/LoginScreen.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/AccountLoginActivityResponse.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/AccountLoginActivityRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/PiliPlusLoginIdentityPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginRiskPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginViewModel.kt",
-    "app/src/main/java/com/android/purebilibili/feature/login/LoginScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/LoginActivitySettingsScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/LoginActivityViewModel.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/LoginActivityRequestPolicy.kt",

@@ -78,7 +78,7 @@ enum DownloadArchive {
         return n
     }
     #endif
-    private static func crc(_ previous:UInt32,_ bytes:Data) -> UInt32 {
+    static func crc(_ previous:UInt32,_ bytes:Data) -> UInt32 {
         #if canImport(zlib)
         return bytes.withUnsafeBytes { raw in
             UInt32(truncatingIfNeeded:crc32(uLong(previous),raw.bindMemory(to:Bytef.self).baseAddress,uInt(raw.count)))

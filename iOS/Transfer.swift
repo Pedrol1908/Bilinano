@@ -24,14 +24,47 @@ private extension Data {
         let rsa = Data([0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00])
         return Self.der(0x30,rsa + Self.der(3,Data([0]) + self))
     }
-    func payloadBytes() throws -> Data {
-        guard starts(with:[0x1f,0x8b]) else { return self }
-        guard count > 18, self[2] == 8, self[3] == 0 else { throw Failure("不支持此压缩格式") }
-        var output = [UInt8](repeating:0,count:512001)
-        let input = Array(dropFirst(10).dropLast(8))
-        let n = compression_decode_buffer(&output,512001,input,input.count,nil,COMPRESSION_ZLIB)
-        guard n > 0, n < 512001 else { throw Failure("解压失败或传输内容过大") }
-        return Data(output.prefix(n))
+}
+
+// Android's GZIPOutputStream writes a ten-byte header, raw DEFLATE and little-endian CRC32/size.
+enum TransferPayload {
+    static func encode(_ raw:Data) throws -> Data {
+        guard raw.count <= Pai.transferRawLimit else { throw Failure("传输内容过大") }
+        guard raw.count >= Pai.transferMinSize else { return raw }
+        let capacity = min(raw.count-1,Pai.transferLimit) - 18
+        var bytes = [UInt8](repeating:0,count:capacity)
+        let input = Array(raw)
+        let size = compression_encode_buffer(&bytes,capacity,input,input.count,nil,COMPRESSION_ZLIB)
+        guard size > 0 else {
+            guard raw.count <= Pai.transferLimit else { throw Failure("传输内容过大") }
+            return raw
+        }
+        var compressed = Data([0x1f,0x8b,8,0,0,0,0,0,0,255])
+        compressed.append(contentsOf:bytes.prefix(size))
+        for number in [DownloadArchive.crc(0,raw),UInt32(raw.count)] {
+            withUnsafeBytes(of:number.littleEndian) { compressed.append(contentsOf:$0) }
+        }
+        return compressed
+    }
+    static func decode(_ encoded:Data) throws -> Data {
+        guard encoded.count <= Pai.transferLimit else { throw Failure("传输内容过大") }
+        guard encoded.starts(with:[0x1f,0x8b]) else { return encoded }
+        guard encoded.count > 18,encoded.prefix(4).elementsEqual([0x1f,0x8b,8,0]) else {
+            throw Failure("不支持此压缩格式")
+        }
+        let footer = Array(encoded.suffix(8))
+        func little(_ index:Int) -> UInt32 {
+            (0..<4).reduce(UInt32(0)) { $0 | (UInt32(footer[index+$1]) << (8*$1)) }
+        }
+        let length = Int(little(4))
+        guard length > 0,length <= Pai.transferRawLimit else { throw Failure("解压后的内容过大或为空") }
+        let input = Array(encoded.dropFirst(10).dropLast(8))
+        var output = [UInt8](repeating:0,count:length+1)
+        let n = compression_decode_buffer(&output,length+1,input,input.count,nil,COMPRESSION_ZLIB)
+        guard n == length else { throw Failure("压缩内容长度异常") }
+        let raw = Data(output.prefix(n))
+        guard DownloadArchive.crc(0,raw) == little(0) else { throw Failure("传输压缩校验失败") }
+        return raw
     }
 }
 struct TransferRequest: Codable {
@@ -109,7 +142,7 @@ struct Transfer {
     func send(_ account: TransferAccount, to recipient: TransferRequest) throws -> [String] {
         guard recipient.expiresAt > Self.now, account.mid > 0, !account.sessData.isEmpty else { throw Failure("请求已过期或未登录") }
         let target = try Self.validatedKey(recipient.receiverPublicKey,id:recipient.receiverDeviceId)
-        let raw = try JSONEncoder().encode(TransferContents(session:account))
+        let raw = try TransferPayload.encode(JSONEncoder().encode(TransferContents(session:account)))
         let secret = SymmetricKey(size:.bits256)
         let aes = secret.withUnsafeBytes { Data($0) }
         let sealed = try AES.GCM.seal(raw,using:secret)
@@ -143,10 +176,13 @@ struct Transfer {
         let wrapped = try Data(url64:envelope.wrappedKey)
         guard let rawKey = SecKeyCreateDecryptedData(privateKey,.rsaEncryptionOAEPSHA256,wrapped as CFData,nil),
               (rawKey as Data).count == 32 else { throw Failure("设备加密参数不兼容，请改用官方登录方式") }
-        let bytes = try Data(url64:envelope.iv) + Data(url64:envelope.ciphertext)
+        let iv = try Data(url64:envelope.iv)
+        let encrypted = try Data(url64:envelope.ciphertext)
+        guard iv.count == 12,encrypted.count > 16,encrypted.count <= Pai.transferLimit + 16 else { throw Failure("传输内容长度异常") }
+        let bytes = iv + encrypted
         let sealed = try AES.GCM.SealedBox(combined:bytes)
         let clear = try AES.GCM.open(sealed,using:SymmetricKey(data:rawKey as Data))
-        let contents = try JSONDecoder().decode(TransferContents.self,from:clear.payloadBytes())
+        let contents = try JSONDecoder().decode(TransferContents.self,from:TransferPayload.decode(clear))
         guard contents.version == 2, !contents.contentOnly, contents.session.mid > 0, !contents.session.sessData.isEmpty else {
             throw Failure("此传输不含可用的登录信息")
         }
@@ -159,6 +195,7 @@ struct ChunkBuffer {
     private(set) var total = 0
     var count: Int { parts.count }
     mutating func offer(_ raw: String, request: TransferRequest) throws -> String? {
+        guard request.expiresAt > Transfer.now else { throw Failure("传输请求已过期") }
         guard raw.utf8.count <= 2400 else { throw Failure("二维码内容过长") }
         if raw.hasPrefix(Transfer.envelopePrefix) { return raw }
         guard raw.hasPrefix(Transfer.chunkPrefix), let fields = URLComponents(string:raw)?.queryItems, fields.count == 4 else {

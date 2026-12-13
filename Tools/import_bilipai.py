@@ -69,6 +69,9 @@ audio_auto = extract(kotlin("AudioStreamModels"),r'const val AUDIO_QUALITY_AUTO 
 audio_limit = extract(kotlin("AdaptiveDashTrackPolicy"),r'const val PREMIUM_AUDIO_SPEED_COMPATIBILITY_THRESHOLD = ([\d.]+)f')
 speed = kotlin("PlaybackSpeedPolicy")
 timer = kotlin("PlayerSleepTimerPolicy")
+transferLimits = kotlin("BiliPaiTransferCrypto")
+loginScreen = kotlin("LoginScreen")
+
 stalls = kotlin("VideoPlaybackPolicies")
 fade = kotlin("SleepTimerFadePolicy")
 tabs = kotlin("HomeTopCategoryPolicy")
@@ -149,6 +152,10 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         '    static let detailFeatures = "' + extract(api, r'DYNAMIC_DETAIL_FEATURES =\s*"([^"]+)"') + '"',
         "    static let maxWidth = " + extract(grid, r'resolveHomeFeedMaxContentWidth\(\).*?= (\d+).dp'),
         "    static let timers = [" + timers + "]",
+        "    static let qrDelayMS = " + extract(loginScreen,r'LaunchedEffect\(qrChunks, autoPlayChunks\).*?coroutines.delay\(([\d_]+)L\)'),
+        "    static let transferLimit = " + extract(transferLimits,r'const val MAX_PAYLOAD_BYTES = ([\d_]+)'),
+        "    static let transferRawLimit = " + extract(transferLimits,r'const val MAX_UNCOMPRESSED_BYTES = ([\d_]+)'),
+        "    static let transferMinSize = " + extract(transferLimits,r'const val GZIP_MIN_BYTES = ([\d_]+)'),
         "    static let startTimeoutMS = " + extract(stalls,r'PLAYBACK_STARTUP_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
         "    static let stallTimeoutMS = " + extract(stalls,r'PLAYBACK_STALL_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
         "    static let startupBufferMS = " + extract(stalls,r'if \(firstFrameRendered\) 0L else (\d+)L'),
@@ -191,7 +198,7 @@ ports = {
     "Controls.swift Management.swift": "PlayerKeyboardPolicy GamepadControlEngine KeyboardShortcutsSettingsScreen FavoriteManagementPolicy FavoriteFolderEditorDialog MessageNotificationSettingsScreen ForegroundMessageSync CommentFraudRepository",
     "Preferences.swift SettingsTools.swift": "SpacePrivacyPolicy SpacePrivacyRepository WebDavBackupPolicy WebDavBackupService SettingsShareModels SettingsSharePolicy SettingsShareService BottomBarSettingsScreen OnboardingScreen AnimationSettingsScreen",
     "Reading.swift Audio.swift ShortVideo.swift": "ArticleModels ArticleRepository ArticleCollectionScreen ArticleDetailScreen TopicDetailScreen StoryModels StoryRepository StoryFeedPolicy StoryScreen PlayerInfoResponse AudioModels AudioRepository MusicDetailScreen BgmDetailScreen ExternalMediaPlayerScreen",
-    "Transfer.swift Scanner.swift": "BiliPaiTransferCrypto BiliPaiTransferChunks BiliPaiTransferSession QrTransferModels BiliPaiSessionBundle BiliPaiTransferScanner OfficialQrAuthorizationContent",
+    "Transfer.swift Scanner.swift": "LoginScreen BiliPaiTransferKeyStore BiliPaiTransferCrypto BiliPaiTransferChunks BiliPaiTransferSession QrTransferModels BiliPaiSessionBundle BiliPaiTransferScanner OfficialQrAuthorizationContent",
     "History.swift": "HistoryRepository PersonalRecapScreen",
     "Watch.swift PlayerTools.swift ShelfBrowser.swift": "WatchLaterPlaybackPolicy WatchLaterRepository WatchLaterScreen FavoriteDetailPolicy FavoriteManagementPolicy FavoriteResourceOrderPolicy FavoriteRepository VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
     "Space.swift ProfileImages.swift": "SpaceBannerPullConnection ProfileAvatarExpansion SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",

@@ -73,6 +73,9 @@ struct TransferScreen: View {
     let sending: Bool
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
+    @Environment(\.scenePhase) private var phase
+    @State private var exchange:Task<Void,Never>?
+    @State private var rotating = true
     @State private var local: Transfer?
     @State private var peer: TransferRequest?
     @State private var incoming: TransferAccount?
@@ -91,32 +94,43 @@ struct TransferScreen: View {
                 if expired { Empty("本次传输已过期") { reset() } }
                 else if !codes.isEmpty {
                     Text("请用接收设备依次扫描全部分块。").font(.headline)
-                    TransferImage(code:codes[index]).id(index)
+                    if let code = codes.indices.contains(index) ? codes[index] : nil {
+                        TransferImage(code:code).id(index)
+                    }
                     HStack {
-                        Button("上一张") { index -= 1 }.disabled(index == 0)
+                        Button("上一张") { rotating = false; index = max(0,index-1) }.disabled(index == 0)
                         Spacer()
                         Text("\(index+1) / \(codes.count)").monospacedDigit()
                         Spacer()
-                        Button("下一张") { index += 1 }.disabled(index+1 >= codes.count)
+                        Button("下一张") { rotating = false; index = min(index+1,max(0,codes.count-1)) }.disabled(index+1 >= codes.count)
                     }.buttonStyle(.bordered)
+                    if codes.count > 1 {
+                        Button { rotating.toggle() } label: {
+                            Label(rotating ? "暂停轮换":"继续轮换",systemImage:rotating ? "pause.circle":"play.circle")
+                        }
+                        Text("可连续扫码。漏扫的分块会在下一轮再次显示。").font(.footnote).foregroundStyle(.secondary)
+                    }
                     Button("完成并清除传输码") { reset(); close() }
                 } else if let account = incoming {
                     Label("传输已解密",systemImage:"lock.open").font(.headline)
                     Text("账号 UID \(String(account.mid))")
-                    Button("验证账号并登录") { Task { await accept(account) } }.buttonStyle(.borderedProminent)
+                    Button("验证账号并登录") { exchange = Task { await accept(account) } }.buttonStyle(.borderedProminent)
                     Button("取消并清除",role:.destructive) { reset() }
                 } else if let request = peer {
                     Text("将 \(library.account?.name ?? "") 的登录状态交给另一台设备").font(.headline)
                     Text(request.code).font(.title.monospaced().bold())
                     Text("核对本人另一台设备上的指纹。接收方将能以你的身份使用账号。不要扫描他人发来的图片。")
                     Toggle("我已核对设备指纹一致",isOn:$confirmed)
-                    Button("验证本机身份并生成传输码") { Task { await authorize(request) } }
+                    Button("验证本机身份并生成传输码") { exchange = Task { await authorize(request) } }
                         .buttonStyle(.borderedProminent).disabled(!confirmed)
                     Button("重新扫描") { reset() }
                 } else if scanning {
                     ReaderCamera(found:acceptCode).frame(height:360).clipShape(.rect(cornerRadius:18))
                     if chunks.total > 0 { Text("已接收 \(chunks.count) / \(chunks.total) 张") }
                     Button("停止扫描") { scanning = false }
+                    if chunks.total > 0 {
+                        Button("清空已扫分块并重新开始") { chunks = ChunkBuffer(); message = nil }
+                    }
                 } else if sending {
                     Text("先在本人另一台设备打开「登录 → 从另一台 BiliPai 接收登录」。")
                     Button("扫描接收请求") { scanning = true }.buttonStyle(.borderedProminent)
@@ -133,7 +147,20 @@ struct TransferScreen: View {
             }.padding(20).disabled(busy)
         }
         .navigationTitle(sending ? "发送登录" : "接收登录").navigationBarTitleDisplayMode(.inline)
+        .privacySensitive()
+        .opacity(phase == .active ? 1 : 0)
         .task { reset() }
+        .task(id:"\(phase)-\(rotating)-\(codes.count)-\(expires)") {
+            guard phase == .active,rotating,codes.count > 1 else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.milliseconds(Pai.qrDelayMS)) } catch { return }
+                guard !Task.isCancelled,phase == .active,rotating,codes.count > 1,expires > Transfer.now else { return }
+                index = (index+1) % codes.count
+            }
+        }
+        .onChange(of:library.account?.id) {
+            if sending { clear(); close() }
+        }
         .task(id:expires) {
             guard expires > 0 else { return }
             let delay = max(0,expires - Transfer.now)
@@ -142,6 +169,7 @@ struct TransferScreen: View {
         }.onDisappear { clear() }
     }
     private func clear() {
+        exchange?.cancel(); exchange = nil; rotating = true
         incoming = nil; local = nil; peer = nil; chunks = ChunkBuffer(); codes = []; index = 0
         scanning = false; confirmed = false; expires = 0
     }
@@ -171,16 +199,16 @@ struct TransferScreen: View {
         do {
             let approved = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
                 localizedReason:"允许把当前账号加密传输到已核对的本人设备")
-            guard approved, peer?.transferId == request.transferId, library.account?.id == me.id else { return }
+            guard approved,!Task.isCancelled,request.expiresAt > Transfer.now,peer?.transferId == request.transferId,library.account?.id == me.id else { return }
             let encrypted = try await Service.shared.encryptedTransfer(request,owner:me.id)
-            if peer?.transferId == request.transferId { codes = encrypted }
+            if !Task.isCancelled,request.expiresAt > Transfer.now,peer?.transferId == request.transferId,library.account?.id == me.id { codes = encrypted }
         } catch { message = error.localizedDescription }
     }
     private func accept(_ account: TransferAccount) async {
         guard !busy, expires > Transfer.now else { return }
         busy = true; defer { busy = false }
         do {
-            let user = try await Service.shared.accept(account.cookies,expected:account.mid)
+            let user = try await Service.shared.accept(account.cookies,expected:account.mid,transferExpiry:expires)
             clear(); library.select(user); library.showLogin = false
         } catch { message = error.localizedDescription }
     }

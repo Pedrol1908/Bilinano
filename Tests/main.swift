@@ -774,4 +774,48 @@ check(mediaRetries.next(.network,quality:64,choices:[32,64],audioOnly:false) == 
 var audioRetries = SourceRecovery()
 check(audioRetries.next(.network,quality:80,choices:[32],audioOnly:true) == .refresh && audioRetries.next(.network,quality:80,choices:[32],audioOnly:true) == .stop, "audio-only skips video downgrade")
 
+check(Pai.qrDelayMS == 900 && Pai.transferLimit == 79_000 && Pai.transferRawLimit == 512_000 && Pai.transferMinSize == 512,"Android transfer interval and limits")
+let miniPayload = Data(repeating:65,count:511)
+let miniPacked = try TransferPayload.encode(miniPayload)
+check(miniPacked == miniPayload,"leave small payloads uncompressed")
+let compressible = Data(String(repeating:"BiliPai 测试内容 ",count:1000).utf8)
+let packedTransfer = try TransferPayload.encode(compressible)
+let unpackedTransfer = try TransferPayload.decode(packedTransfer)
+check(packedTransfer.starts(with:[0x1f,0x8b]) && packedTransfer.count < compressible.count && unpackedTransfer == compressible, "compressed transfer payload")
+var corruptTransfer = packedTransfer
+corruptTransfer[corruptTransfer.count-8] ^= 1
+check((try? TransferPayload.decode(corruptTransfer)) == nil, "gzip checksum")
+var shortTransfer = packedTransfer
+shortTransfer[shortTransfer.count-4] ^= 1
+check((try? TransferPayload.decode(shortTransfer)) == nil, "gzip size")
+check((try? TransferPayload.encode(Data(repeating:0,count:512001))) == nil, "decompressed limit")
+check((try? TransferPayload.decode(Data(repeating:0,count:79001))) == nil, "encoded limit")
+let gzipTest = Process()
+let gzipBytes = Pipe()
+gzipTest.executableURL = URL(fileURLWithPath:"/usr/bin/env")
+gzipTest.standardOutput = gzipBytes
+gzipTest.arguments = ["python3","-c",#"""
+import gzip,base64,sys
+sample = ("BiliPai 测试内容 "*1000).encode()
+assert gzip.decompress(base64.b64decode(sys.argv[1])) == sample
+sys.stdout.buffer.write(gzip.compress(sample,compresslevel=1,mtime=0))
+"""#,packedTransfer.base64EncodedString()]
+try gzipTest.run()
+let externalGzip = gzipBytes.fileHandleForReading.readDataToEndOfFile()
+gzipTest.waitUntilExit()
+let roundTripGzip = try TransferPayload.decode(externalGzip)
+check(gzipTest.terminationStatus == 0 && roundTripGzip == compressible,"independent gzip encoder and decoder interoperability")
+let largeTestAccount = TransferAccount(mid:99,sessData:String(repeating:"TEST-ONLY-",count:125),csrf:"fixture",buvid3:"")
+let compressedCodes = try sending.send(largeTestAccount,to:requestQR)
+var cycling = ChunkBuffer()
+var assembled = ""
+for code in compressedCodes.reversed() {
+    _ = try cycling.offer(code,request:requestQR)
+    if let full = try cycling.offer(code,request:requestQR) { assembled = full }
+}
+let largeReceived = try receiving.open(assembled)
+check(cycling.count == compressedCodes.count && largeReceived.sessData == largeTestAccount.sessData, "compressed encrypted transfer with duplicate frames")
+let expiredRequest = TransferRequest(version:1,transferId:requestQR.transferId,receiverDeviceId:requestQR.receiverDeviceId,receiverPublicKey:requestQR.receiverPublicKey,expiresAt:Transfer.now-1000)
+check((try? cycling.offer(compressedCodes[0],request:expiredRequest)) == nil,"do not accumulate expired QR chunks")
+
 print("Passed \(checks) BiliPai policy and model checks.")

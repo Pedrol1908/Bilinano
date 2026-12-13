@@ -107,6 +107,7 @@
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt": "e6f095d958fb8293bfba796bfd9bfc57a540cccebd2ca0a61da9266732a71320",
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferChunks.kt": "995c291ab125757cfd86083509e1f6395a8324e208483cb48aa217d70357fd5d",
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferCrypto.kt": "4314ed208503c60bcc1c89c8dc121844896717a7bb733157a4f42d88bd33054a",
+    "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferKeyStore.kt": "3309cb17c756dc4c7ec4b1c51e4a2528f3d705325ba6597d1ab42ad35c6c6a0d",
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferScanner.kt": "ed8cce5da6f0b9dcbff58ffc80ea0aa54b6f38cd562c1cfb3ab0090879c15d2e",
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferSession.kt": "e184eb6b2545a7d9a842bc5d40ae8e51aa9b37509f5c5de969394d5a7545622f",
     "app/src/main/java/com/android/purebilibili/feature/login/BilibiliLoginQr.kt": "cbe01f03ea5f951e28879b8864bbc10b648df1c9840ded848cb2b80a9c3eb7a7",

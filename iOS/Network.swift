@@ -372,7 +372,7 @@ actor Service {
         cookies = values
         wbi = ""
     }
-    func accept(_ input: [String:String], expected: Int = 0, hdAccess:String? = nil) async throws -> Account {
+    func accept(_ input: [String:String], expected: Int = 0, hdAccess:String? = nil, transferExpiry:Int? = nil) async throws -> Account {
         var values = Passport.clean(input)
         guard values["SESSDATA"] != nil else { throw Failure("没有取得登录凭据，请完成哔哩哔哩的验证后重试") }
         let result = try await exchange(.getNavInfo, [:], override: values)
@@ -387,6 +387,7 @@ actor Service {
         saved.active = account.id
         saved.legacy = [:]
         try Task.checkCancellation()
+        if let transferExpiry,transferExpiry <= Transfer.now { throw Failure("传输已过期，请重新扫码") }
         try SessionVault.save(saved)
         change(to: values)
         return account
