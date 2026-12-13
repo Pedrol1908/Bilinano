@@ -104,6 +104,7 @@ actor Service {
         guard let url = URL(string: api.url + ((api.post && !asQuery) || body.isEmpty ? "" : "?" + body)),
               url.scheme == "https", let host = url.host, host.hasSuffix(".bilibili.com") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
+        if api.url == Endpoint.getSearchSuggest.url { request.timeoutInterval = 1.8 }
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         request.setValue(Self.site, forHTTPHeaderField: "Referer")
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
@@ -135,6 +136,13 @@ actor Service {
         }
         if root["list"].exists || root["top_list"].exists { return root }
         return root.payload
+    }
+
+    // SearchRepository.fetchWebSuggestions uses result.tag without a numeric API code.
+    func suggestions(_ word: String) async throws -> [String] {
+        guard !word.trimmed.isEmpty else { return [] }
+        let (data, _) = try await exchange(.getSearchSuggest, ["term":word, "main_ver":"v1","highlight":word], override:[:])
+        return try Wire(data:data).suggestions
     }
 
     private func getKey() async throws -> String {

@@ -10,6 +10,14 @@ struct Search: View {
     @State private var order = ""
     @State private var page = Pages()
     @State private var trends: [String] = []
+    @State private var matches: [String] = []
+    @AppStorage("privateMode") private var privateMode = false
+    @AppStorage("searchHints") private var hints = true
+    private var suggestionKey: String {
+        focused && hints && !privateMode && input.trimmed != query ? input.trimmed : ""
+    }
+    @State private var duration = 0
+    @State private var region = 0
     @State private var submission = 0
     @FocusState private var focused: Bool
     private let sortOptions = [("", "综合排序"), ("click", "播放多"), ("pubdate", "新发布"), ("dm", "弹幕多"), ("stow", "收藏多"), ("scores", "评论多")]
@@ -31,7 +39,13 @@ struct Search: View {
                     }.padding(.horizontal, 14).frame(height: 42).frosted(Capsule())
                     Button("搜索") { submit(input) }.disabled(input.trimmed.isEmpty)
                 }.padding(.horizontal, 14).padding(.top, 6)
-                if query.isEmpty {
+                if !matches.isEmpty && !suggestionKey.isEmpty {
+                    List(matches, id: \.self) { value in
+                        Button { submit(value) } label: {
+                            Label(value, systemImage: "magnifyingglass").lineLimit(2)
+                        }
+                    }.scrollDismissesKeyboard(.immediately).scrollContentBackground(.hidden)
+                } else if query.isEmpty {
                     List {
                         if !library.terms.isEmpty {
                             Section {
@@ -68,6 +82,19 @@ struct Search: View {
                     if kind == .video {
                         ScrollView(.horizontal) {
                             HStack(spacing: 18) {
+                                Menu {
+                                    Picker("时长", selection:$duration) {
+                                        Text("不限时长").tag(0); Text("10 分钟以下").tag(1); Text("10 至 30 分钟").tag(2)
+                                        Text("30 至 60 分钟").tag(3); Text("60 分钟以上").tag(4)
+                                    }
+                                    Picker("分区",selection:$region) {
+                                        Text("全部分区").tag(0)
+                                        ForEach(Pai.partitions, id:\.0) { option in Text(option.1).tag(option.0) }
+                                    }
+                                    Button("重置筛选") { duration = 0; region = 0 }
+                                } label: {
+                                    Label("筛选",systemImage:duration == 0 && region == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill").font(.caption)
+                                }
                                 ForEach(sortOptions, id: \.0) { option in
                                     Button(option.1) { order = option.0 }
                                         .foregroundStyle(order == option.0 ? Color.accentColor : .secondary)
@@ -98,7 +125,7 @@ struct Search: View {
                         }.padding(.horizontal, 12)
                     }
                     .scrollDismissesKeyboard(.immediately)
-                    .task(id: "\(submission)-\(kind)-\(order)") {
+                    .task(id: "\(submission)-\(kind)-\(order)-\(duration)-\(region)") {
                         page = Pages()
                         await load(true)
                     }
@@ -107,6 +134,17 @@ struct Search: View {
             .background(Color.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .destinations()
+            .task(id: suggestionKey) {
+                let word = suggestionKey
+                matches = []
+                guard !word.isEmpty else { return }
+                do {
+                    try await Task.sleep(for:.milliseconds(280))
+                    let result = try await Service.shared.suggestions(word)
+                    try Task.checkCancellation()
+                    if suggestionKey == word { matches = result }
+                } catch { /* Search submission remains available offline. */ }
+            }
             .task {
                 focused = query.isEmpty
                 if trends.isEmpty, let result = try? await Service.shared.request(.getTrendingList, ["limit":"15"]) {
@@ -125,7 +163,7 @@ struct Search: View {
     }
     private func load(_ reset: Bool) async {
         let (word, filter, sort) = (query, kind, order)
-        await page.fetch(reset: reset) { try await Service.shared.search(word, kind: filter, order: sort, page: $0 + 1) }
+        await page.fetch(reset: reset) { try await Service.shared.search(word, kind: filter, order: sort, page: $0 + 1, duration: duration, region: region) }
     }
 }
 

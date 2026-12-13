@@ -78,7 +78,10 @@ struct DAV: Sendable {
     init(address:String,username:String,password:String) throws {
         guard let url = URL(string:address.trimmed), url.scheme == "https", url.host?.isEmpty == false,
               url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
-              !username.isEmpty, !password.isEmpty, !username.contains(":") else {
+              !username.trimmed.isEmpty, !password.trimmed.isEmpty, !username.contains(":"),
+              !username.contains(where: { $0.isNewline }), !password.contains(where: { $0.isNewline }),
+              !address.trimmed.contains(where: { $0.isWhitespace }),
+              url.port.map({ (1...65535).contains($0) }) ?? true else {
             throw Failure("请输入 HTTPS WebDAV 目录、用户名和应用密码")
         }
         root = url

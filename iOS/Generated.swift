@@ -1,4 +1,4 @@
-// Generated from jay3-yy/BiliPai 6d18af3d84b6d967f6e184b062ec8e85d00e137b by Tools/import_bilipai.py.
+// Generated from jay3-yy/BiliPai 1df2f37e78d8c64a4238fecf0f6eb38934241d8b by Tools/import_bilipai.py.
 // GPL-3.0. Edit the importer or source pin to update.
 struct Endpoint: Sendable {
     let url: String
@@ -32,6 +32,7 @@ struct Endpoint: Sendable {
     static let search = Endpoint(url: "https://api.bilibili.com/x/web-interface/wbi/search/type", post: false)
     static let getSpaceVideos = Endpoint(url: "https://api.bilibili.com/x/space/wbi/arc/search", post: false)
     static let getTrendingList = Endpoint(url: "https://s.search.bilibili.com/main/hotword", post: false)
+    static let getSearchSuggest = Endpoint(url: "https://s.search.bilibili.com/main/suggest", post: false)
     static let getBangumiIndex = Endpoint(url: "https://api.bilibili.com/pgc/season/index/result", post: false)
     static let getSeasonDetail = Endpoint(url: "https://api.bilibili.com/pgc/view/web/season", post: false)
     static let getBangumiPlayUrl = Endpoint(url: "https://api.bilibili.com/pgc/player/web/v2/playurl", post: false)
@@ -156,7 +157,7 @@ enum Pai {
     static let regions: [(Int,String,String)] = [(1,"86","中国大陆"), (5,"852","中国香港特别行政区"), (2,"853","中国澳门特别行政区"), (3,"886","中国台湾"), (4,"1","美国"), (9,"1","加拿大"), (10,"81","日本"), (12,"82","韩国"), (11,"65","新加坡"), (13,"60","马来西亚"), (7,"61","澳大利亚"), (14,"44","英国"), (8,"33","法国"), (16,"49","德国")]
     static let hdApp = "dfca71928277209b"
     static let hdSalt = "b5475a8825547a4fc26c7d518eaaa02e"
-    static let revision = "6d18af3d84b6d967f6e184b062ec8e85d00e137b"
+    static let revision = "1df2f37e78d8c64a4238fecf0f6eb38934241d8b"
     static let mixin = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
     static let homeTabs = ["RECOMMEND", "FOLLOW", "POPULAR", "LIVE", "GAME"]
     static let desktop = ["plat": "1", "feed_version": "V1", "x_num": "3", "y_num": "4", "pc_wx_install": "0", "pc_wx_gm_install": "0", "ps": "30"]
@@ -176,4 +177,5 @@ enum Pai {
     static let BiliBackground = 0xF1F2F3
     static let DarkBackground = 0x0D0D0D
     static let DarkSurface = 0x1A1A1A
+    static let icons: [(String,String)] = [("AppIcon","弹幕播放窗"), ("PaiBlue","BiliPai"), ("PaiPink","BiliPai 粉"), ("PaiWhite","BiliPai 白"), ("PaiMonet","BiliPai Monet"), ("Snow","蓝雪女仆"), ("SnowFront","蓝雪女仆·正面"), ("SnowSpeaker","蓝雪女仆·喇叭")]
 }

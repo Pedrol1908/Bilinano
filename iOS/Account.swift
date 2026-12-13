@@ -36,6 +36,7 @@ struct Profile: View {
                     NavigationLink { SavedList(mode: .notes) } label: { Label("本机笔记", systemImage: "note.text") }
                 }
                 Section {
+                    NavigationLink { AicuPage() } label: { Label("Aicu 公开记录查询", systemImage: "text.magnifyingglass") }
                     Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
                     if library.account != nil {
                         NavigationLink { LedgerPage() } label: { Label("硬币、经验与登录记录", systemImage: "list.bullet.rectangle") }
@@ -175,6 +176,7 @@ struct SettingsPage: View {
     @AppStorage("remember") private var remember = true
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("opacity") private var opacity = 0.9
+    @AppStorage("searchHints") private var hints = true
     @AppStorage("syncHistory") private var syncHistory = false
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage("compactColumns") private var compact = 0
@@ -193,6 +195,7 @@ struct SettingsPage: View {
                     Picker("主题色", selection: $tint) {
                         Text("经典蓝").tag(Pai.iOSSystemBlue); Text("哔哩粉").tag(Pai.BiliPink); Text("紫色").tag(Pai.iOSPurple)
                     }
+                    NavigationLink("应用图标") { IconSettings() }
                     NavigationLink("底栏与动画") { NavigationPreferences() }
                     NavigationLink("首页频道") { ChannelSettings(saved: $channels) }
                     NavigationLink("首页列数") {
@@ -220,6 +223,7 @@ struct SettingsPage: View {
                         NavigationLink("黑名单") { BrowsePage(source: .people(user.id, .blocked)) }
                     }
                     Toggle("隐私模式 · 暂停记录和上报", isOn: $privateMode)
+                    Toggle("输入时向哔哩哔哩请求搜索联想", isOn: $hints).disabled(privateMode)
                     Toggle("同步播放进度到哔哩哔哩", isOn: $syncHistory).disabled(privateMode || !remember)
                     if let error = library.syncFailure, syncHistory { Text("最近同步失败 · " + error).font(.caption) }
                     if library.account != nil { CloudPause() }

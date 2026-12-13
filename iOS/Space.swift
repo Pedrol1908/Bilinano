@@ -55,6 +55,7 @@ struct SpacePanel: View {
                 Spacer()
                 NavigationLink { ReadingFeed(source:.songs(person.mid)).navigationTitle("音频") } label: { Label("音频",systemImage:"music.note") }
             }.font(.subheadline)
+            NavigationLink("Aicu 公开记录查询") { AicuPage(initial: person.mid) }.font(.footnote)
             if let me = library.account, !mine {
                 HStack {
                     if let chat = Conversation(Wire(["talker_id":person.mid,"session_type":1,

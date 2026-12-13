@@ -1,4 +1,16 @@
 {
+  "IconSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/IconSettingsScreen.kt"
+  ],
+  "Aicu.swift AicuPage.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/AicuRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/AicuModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/aicu/AicuViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/aicu/AicuScreen.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/AicuResponsePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/aicu/AicuConsentPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/aicu/AicuNavigationPolicy.kt"
+  ],
   "Controls.swift Management.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlayerKeyboardPolicy.kt",
     "app/src/main/java/com/android/purebilibili/core/input/gamepad/GamepadControlEngine.kt",
@@ -146,6 +158,7 @@
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/LiveRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SearchRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/SuggestionRequests.kt",
     "app/src/main/java/com/android/purebilibili/feature/search/SearchScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/BangumiRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SubtitleContentRepository.kt"

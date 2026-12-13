@@ -9,6 +9,7 @@ struct Wire: @unchecked Sendable {
     subscript(_ key: String) -> Wire { Wire((value as? [String: Any])?[key] ?? NSNull()) }
     var valueMap: [String:Any]? { value as? [String:Any] }
     var exists: Bool { !(value is NSNull) }
+    var isList: Bool { value is [Any] }
     var list: [Wire] { (value as? [Any] ?? []).map(Wire.init) }
     var text: String { value as? String ?? (value as? NSNumber)?.stringValue ?? "" }
     var int: Int { (value as? NSNumber)?.intValue ?? Int(text) ?? 0 }
@@ -21,6 +22,14 @@ struct Wire: @unchecked Sendable {
     var payload: Wire {
         if self["data"].exists { return self["data"] }
         return self["result"].exists ? self["result"] : self
+    }
+    var suggestions: [String] {
+        var seen = Set<String>()
+        return Array(payload["tag"].list.compactMap { item -> String? in
+            let term = ["term","value","name"].map { item[$0].text.plain }.first { !$0.isEmpty }
+            guard let term, seen.insert(term).inserted else { return nil }
+            return term
+        }.prefix(12))
     }
     var trending: [String] {
         let rows = (self["top_list"].exists ? self["top_list"] : self["data"]["top_list"]).list

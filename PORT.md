@@ -1,6 +1,6 @@
-# BiliPai 0.13.0 与 iOS 0.2.0 功能对照
+# BiliPai 0.13.2 与 iOS 0.3.0 功能对照
 
-上游为 [jay3-yy/BiliPai 的 6d18af3](https://github.com/jay3-yy/BiliPai/tree/6d18af3d84b6d967f6e184b062ec8e85d00e137b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
+上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
 ## 如何读这份表
 
@@ -10,14 +10,14 @@
 | --- | --- | --- | --- |
 | Home | 部分 | 首页推荐、关注、热门、直播与可选频道，推荐失败时明确标出热门回退。缺少 Android 全部信息流样式和反馈策略 | App.swift |
 | ListenVideo | 部分 | 听视频队列、上下首、系统媒体控制、定时与淡出，未覆盖所有音效和音频路由 | PlaybackUI.swift |
-| Search | 部分 | 视频、UP 主、番剧、影视、直播间以及专栏与话题。缺少完整综合搜索与所有筛选器 | Explore.swift |
+| Search | 部分 | 视频、UP 主、番剧、影视、直播间以及专栏与话题。支持网页联想和视频时长、分区筛选，缺少 gRPC 联想及部分高级筛选 | Explore.swift |
 | SearchTrending | 有实现 | 搜索框下方的热搜与本机记录 | Explore.swift |
 | TopicDetail | 部分 | 从搜索或动态进入话题动态分页，缺少多种话题排序 | Activity.swift |
 | Settings | 部分 | 首页右上角或我的设置，具体项目见下文 | Account.swift |
 | Login | 部分 | 短信、密码、TV 与网页扫码、本人 Cookie、官方网页、多账号、加密传输。授权另一台设备时打开官方确认页。部分安全中心流程仍需官网处理 | Login.swift |
 | Profile | 部分 | 账号资料与个人入口，未提供所有个人资料编辑与会员功能 | Account.swift |
 | AccountLedger | 有实现 | 我的账号记录中查看硬币和经验记录 | Inbox.swift |
-| AicuQuery | 未移植 | 无第三方用户历史查询 | — |
+| AicuQuery | 部分 | 我的和 UP 主空间可进入 Aicu，单独同意后可按 UID、关键词、日期和层级查询评论与弹幕，支持排队、热搜、翻页和原内容跳转，未定位具体楼层 | AicuPage.swift |
 | History | 部分 | 本机与云端视频记录、搜索已加载记录、翻页和单项删除，云端暂限视频，进度同步默认关闭 | History.swift |
 | PersonalRecap | 部分 | 本机最近 400 条分集与视频的时间段统计、作者排行。进度合计不代表真实观看总时长 | History.swift |
 | Favorite | 部分 | 收藏夹新建、编辑、删除、视频列表与收藏。缺少资源批量移动和完整分类 | Management.swift |
@@ -60,7 +60,7 @@
 | GamepadControlSettings | 部分 | 配对的扩展手柄 A、方向键及 Y 操作，需真机联调 | Controls.swift |
 | BlockedListSettings | 部分 | 设置中的黑名单，UP 主空间可拉黑与解除 | Space.swift |
 | CommentFraudHistorySettings | 部分 | 可选保存本人近期评论，手动核对访客接口的返回页，未命中不能推断删除或屏蔽 | Management.swift |
-| IconSettings | 未移植 | 沿用上游前景图标，无多图标切换 | — |
+| IconSettings | 部分 | 系统切换 8 款上游图标，明暗与着色交由 iOS，Monet 使用默认配色，无自定义色板 | IconSettings.swift |
 | AnimationSettings | 部分 | 减少应用内动画和底栏收起，缺少精细动画参数 | SettingsTools.swift |
 | VideoPlayer | 部分 | 播放、选集、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。缺少互动分支、完整投屏、字幕编辑等 | PlaybackUI.swift |
 | Space | 部分 | 作者资料、投稿、动态、合集、专栏、音频、关注与粉丝。未覆盖商店、支持者和勋章墙 | Space.swift |
