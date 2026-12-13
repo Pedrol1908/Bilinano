@@ -76,6 +76,7 @@ struct NotificationOptions: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink("自定义推送") { PushSettings() }
                 Toggle("前台未读角标",isOn:$show)
             } footer: { Text("登录后在应用前台每 2 分钟更新「我的」角标。单个会话的免打扰可在私信右上角设置。") }
             if show {

@@ -1,4 +1,14 @@
 {
+  "Push.swift PushSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/core/push/PushCrypto.kt",
+    "app/src/main/java/com/android/purebilibili/core/push/PushConfigTransfer.kt",
+    "app/src/main/java/com/android/purebilibili/core/push/PushConfigStore.kt",
+    "app/src/main/java/com/android/purebilibili/core/push/PushPayload.kt",
+    "app/src/main/java/com/android/purebilibili/core/push/PushIngressRouter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/CustomPushSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/push/BiliPaiNotificationDispatcher.kt",
+    "tools/push-test/send_push.py"
+  ],
   "IconSettings.swift": [
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/IconSettingsScreen.kt"
   ],

@@ -178,6 +178,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "Push.swift PushSettings.swift": "PushCrypto PushConfigTransfer PushConfigStore PushPayload PushIngressRouter CustomPushSettingsScreen BiliPaiNotificationDispatcher",
     "IconSettings.swift": "IconSettingsScreen",
     "Aicu.swift AicuPage.swift": "AicuRepository AicuModels AicuViewModel AicuScreen AicuResponsePolicy AicuConsentPolicy AicuNavigationPolicy",
     "Controls.swift Management.swift": "PlayerKeyboardPolicy GamepadControlEngine KeyboardShortcutsSettingsScreen FavoriteManagementPolicy FavoriteFolderEditorDialog MessageNotificationSettingsScreen ForegroundMessageSync CommentFraudRepository",
@@ -205,6 +206,9 @@ for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name)
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
+push_sample = "tools/push-test/send_push.py"
+original(push_sample)
+mapping["Push.swift PushSettings.swift"].append(push_sample)
 reader.stdin.close()
 if reader.wait():
     raise RuntimeError("git cat-file failed")

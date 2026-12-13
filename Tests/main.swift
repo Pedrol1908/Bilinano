@@ -184,4 +184,23 @@ check(dmRows.rows.first?.progress == 2, "danmaku seek milliseconds")
 check((try? AicuResults(Wire(["list":"invalid"]),category:.live,page:1)) == nil,"reject malformed Aicu page")
 check((try? Aicu.envelope(Data("{\"code\":-419}".utf8))) == nil,"expired ticket")
 
+
+let syntheticKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+let pushConfig = try PushConfig.parse("{\"v\":1,\"secretKey\":\"\(syntheticKey)\",\"mode\":\"fcm_relay\",\"fcmToken\":\"ignored\"}")
+let exportPush = try pushConfig.transfer()
+let reimportPush = try PushConfig.parse(exportPush)
+check(reimportPush == pushConfig && !exportPush.contains("fcmToken"),"do not transfer device credentials")
+check((try? PushConfig.parse("{\"secretKey\":\"bad\"}")) == nil,"reject short AES key")
+check((try? PushConfig.parse("{\"relayUrl\":\"http://example.org/\"}",current:pushConfig)) == nil,"reject unencrypted gateway")
+// Deterministic fixture built with BiliPai tools/push-test/send_push.py and byte ranges 0..<32 / 0..<12.
+let referenceEnvelope = Data(#"{"v":1,"enc":"aes-256-gcm","iv":"AAECAwQFBgcICQoL","ct":"PCCgOf/U7jn5MrWxgN5IXbPmtwTAS3NeUQPHvz8NZd9uMoLe26hm9BGGRc9uMqPQQcxCoXi0zL5GtRA7/n5QBneWIsJZN57ZPniIGpb/a8oCqL0HBRdxFUEqgIAJFNQ2yDEn5lrN9F4="}"#.utf8)
+let refMsg = try PushMessage(referenceEnvelope,config:pushConfig,now:1700000000)
+check(refMsg.body == "来自上游" && refMsg.id == "demo" && refMsg.digest.count == 64,"upstream v1 push test vector")
+check((try? PushMessage(referenceEnvelope,config:pushConfig,now:1700000601)) == nil,"deny stale push")
+check((try? PushMessage(referenceEnvelope,config:.generate(),now:1700000000)) == nil,"deny unknown sender")
+check((try? PushMessage(Data("{}".utf8),config:pushConfig)) == nil,"deny plaintext push")
+check(PushMessage.safeURL("https://bilibili.com.evil.org/") == nil && PushMessage.safeURL("https://t.bilibili.com/123") != nil, "push domains")
+let localTest = try PushMessage(PushMessage.sample(pushConfig),config:pushConfig)
+check(localTest.type == "test","encrypted notification loopback")
+
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -33,13 +33,13 @@ private struct ScanCamera: UIViewControllerRepresentable {
         }
     }
 }
-private struct ReaderCamera: View {
+struct ReaderCamera: View {
     let found: (String) -> Void
     @State private var ready = false
     @State private var failed = false
     var body: some View {
         Group {
-            if failed { ContentUnavailableView("相机不可用",systemImage:"camera",description:Text("请在系统设置中允许相机权限，或改用其他登录方式。")) }
+            if failed { ContentUnavailableView("相机不可用",systemImage:"camera",description:Text("请在系统设置中允许相机权限，或改用手动输入。")) }
             else if ready { ScanCamera(found:found,failed:{ failed = true }) }
             else { ProgressView() }
         }.frame(minHeight:280).task {
@@ -50,7 +50,7 @@ private struct ReaderCamera: View {
     }
 }
 
-private struct TransferImage: View {
+struct TransferImage: View {
     let code: String
     @State private var image: UIImage?
     var body: some View {

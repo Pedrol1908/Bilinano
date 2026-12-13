@@ -48,7 +48,7 @@
 | LoginActivitySettings | 部分 | 硬币、经验与登录记录中可查看登录日志。未实现完整设备列表 | Inbox.swift |
 | PermissionSettings | 系统 | 查看相机授权状态，进入系统设置管理权限 | SettingsTools.swift |
 | MessageNotificationSettings | 部分 | 前台角标、按类别统计、会话免打扰与置顶。无后台常驻或系统推送服务 | Controls.swift |
-| CustomPushSettings | 未移植 | 未实现外部推送渠道 | — |
+| CustomPushSettings | 部分 | 消息提醒内支持共享密钥、二维码、加密本机通知及 APNs 接收。远程需签名权限及发送端，不能复用 Android UnifiedPush 或 FCM 设备令牌 | PushSettings.swift |
 | PluginsSettings | 未移植 | 未在 iOS 运行 Android 插件、安装包、皮肤或规则引擎 | — |
 | JsPluginContent | 未移植 | 无 JavaScript 插件运行时与权限桥接 | — |
 | ExternalMedia | 系统 | 从文件选择器打开系统可解码的本机视频与音频 | Audio.swift |

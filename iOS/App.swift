@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct BiliPaiApp: App {
+    @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notifications
     @State private var library = Library()
     @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage("style") private var style = 0
@@ -17,6 +18,8 @@ struct BiliPaiApp: App {
                     NavigationStack { IconSettings() }
                 } else if ProcessInfo.processInfo.arguments.contains("--aicu") {
                     NavigationStack { AicuPage() }
+                } else if ProcessInfo.processInfo.arguments.contains("--push") {
+                    NavigationStack { PushSettings() }
                 } else { Root() }
                 #else
                 Root()

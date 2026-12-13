@@ -3,6 +3,12 @@
   "sha256": {
     "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "app/src/main/java/com/android/purebilibili/core/input/gamepad/GamepadControlEngine.kt": "926a3cb9e9e2127d5aa856ec9f88d13fb78431f2152ee6573ea241585b41dd7f",
+    "app/src/main/java/com/android/purebilibili/core/push/BiliPaiNotificationDispatcher.kt": "5d90850fd0f590676e3008520fac6a471b7ab488b58ea67a9b2fdcf0699bac53",
+    "app/src/main/java/com/android/purebilibili/core/push/PushConfigStore.kt": "b59bc4c88d8f76f0364686a664f5cc1fc3784c713d04aea649f5e6b3ec94ab8e",
+    "app/src/main/java/com/android/purebilibili/core/push/PushConfigTransfer.kt": "4c1a619999f5506e367ba47c1315136f765ebc92fc5695218e40bf1655b2f0fd",
+    "app/src/main/java/com/android/purebilibili/core/push/PushCrypto.kt": "3cb8fca4aef60d8f3d6cac3fb670db29a9c5192b02c9a2501e8d9173041e752f",
+    "app/src/main/java/com/android/purebilibili/core/push/PushIngressRouter.kt": "6e2c4f767abe1074835d00473cf1dc14cb7cbcce26b9553923a1af7705ba520b",
+    "app/src/main/java/com/android/purebilibili/core/push/PushPayload.kt": "0a0ac0cad358ff937fba527707862bbbb5f30216d46e0c15742ada3b8d442126",
     "app/src/main/java/com/android/purebilibili/data/repository/AccountLedgerRepository.kt": "c7eb1b94ef04f9d48b7b68288bf31f223cf45974826eceb03eb76bd829c6fb11",
     "app/src/main/java/com/android/purebilibili/data/repository/AccountLoginActivityRepository.kt": "54bc2f086cf85dc576259bf57923e3ce23ee7edebe6063131bcc952b5038d8cd",
     "app/src/main/java/com/android/purebilibili/data/repository/AicuRepository.kt": "7eed91b52eb5058afb5debea9ea33cde04d2f8a10d0bc9043ea64e59167556e1",
@@ -87,6 +93,7 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/SpacePrivacyPolicy.kt": "f5ab718839f1013463a8c6afc186828b7a14e4302f695db6902eb8e37e9c71a6",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/AnimationSettingsScreen.kt": "415d1539e3e2d75b74d76f412229fa80356ef35bd0eb731bbf1a2551ca13c2bf",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/BottomBarSettingsScreen.kt": "968b6d8a213997bc3fabd4f5e541fd80033de257540cfea6ecdfe908b14bf4e1",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/CustomPushSettingsScreen.kt": "6bf61a356be77dc033dae0994c4ef79782cc38778ba98d94adc1c0258e64a4a3",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/IconSettingsScreen.kt": "5bf8774bb93df403939baf155317f1be3d4f3d0ad636fcda24acafcb6f8d2e1b",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/KeyboardShortcutsSettingsScreen.kt": "0bc1c4f237f514664f7519b65c2c6b1dd3012e7c74e20086ccf937445555f8d5",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/MessageNotificationSettingsScreen.kt": "2ae2c27da8394ea7d9146cf5aef9f9ef27276dcb89656af8b83de7869d1b6bec",
@@ -164,6 +171,7 @@
     "design-tokens/src/main/java/com/android/purebilibili/core/theme/Color.kt": "531af0208a23d9950c6ee5b5333e2ccf5f7d5774b1f559fe7a94303100c3dd60",
     "design-tokens/src/main/java/com/android/purebilibili/core/ui/AppShapeTokens.kt": "521fec37e8a26776e62e43e1e9c78ccfbfacb1b08c42e7163252e6b99504218b",
     "design-tokens/src/main/java/com/android/purebilibili/core/ui/AppSpacingTokens.kt": "aac75a8b439972c71e924a8ab1c34ec8571f830786b0bd5fc559cf5209dbad2b",
-    "settings-core/src/main/java/com/android/purebilibili/core/store/PlaybackSpeedPolicy.kt": "f9d4b38eb6f12a0b8cf9103e82ac53b2a91961e0ceb3c1bed24b9d4e8383fd21"
+    "settings-core/src/main/java/com/android/purebilibili/core/store/PlaybackSpeedPolicy.kt": "f9d4b38eb6f12a0b8cf9103e82ac53b2a91961e0ceb3c1bed24b9d4e8383fd21",
+    "tools/push-test/send_push.py": "d5f7e9e5c6341d3d48df0134f0b76ecb79685ed7cff1af617876410aafced7c6"
   }
 }

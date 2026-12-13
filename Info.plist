@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>NSCameraUsageDescription</key>
-    <string>扫描本人设备的 BiliPai 传输码或哔哩哔哩官方登录二维码。</string>
+    <string>扫描本人设备的 BiliPai 传输码、推送配置或哔哩哔哩官方登录二维码。</string>
     <key>NSFaceIDUsageDescription</key>
-    <string>授权将当前登录会话加密传输至你确认的另一台设备。</string>
+    <string>验证身份以传输本人的登录会话、管理隐私设置和推送密钥。</string>
     <key>UIBackgroundModes</key>
-    <array><string>audio</string></array>
+    <array><string>audio</string><string>remote-notification</string></array>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsArbitraryLoadsForMedia</key><true/></dict>
 </dict>
