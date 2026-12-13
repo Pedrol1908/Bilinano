@@ -165,7 +165,13 @@ struct DetailPlayer: View {
         .onAppear { if engine.original == nil { engine.playlist = playlist; engine.watchLater = watchLater; start() } }
         .onChange(of:editing) { engine.interacting = editing }
         .onChange(of:entry.id) { related = []; relatedError = nil; area = 0 }
-        .onChange(of:library.account?.id) { updatingFolders = nil; unfollow = nil; coinTarget = nil }
+        .onChange(of:library.account?.id) { previous,current in
+            updatingFolders = nil; unfollow = nil; coinTarget = nil
+            if previous != nil && previous != current {
+                engine.stop()
+                close()
+            } else if current != nil,!engine.reloadAfterLogin() { close() }
+        }
         .onDisappear { if !engine.inFullScreen { engine.stop() } }
         #if DEBUG && targetEnvironment(simulator)
         .task { await exercisePlayback() }
@@ -288,7 +294,7 @@ struct DetailPlayer: View {
                 VStack(spacing: 12) {
                     Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
                     HStack {
-                        Button("重新播放") { start() }.buttonStyle(.bordered)
+                        Button("重新播放") { engine.retry() }.buttonStyle(.bordered)
                         if engine.canTryMP4 { Button("兼容播放") { engine.switchToMP4() }.buttonStyle(.bordered) }
                         if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() }.buttonStyle(.bordered) }
                         if engine.checkingMP4 { ProgressView().tint(.white) }
@@ -588,7 +594,10 @@ struct Listen: View {
                             Text(entry.title).font(.headline).lineLimit(2)
                             Text(entry.name).font(.subheadline).foregroundStyle(.secondary)
                             if engine.busy || engine.buffering { ProgressView() }
-                            if let error = engine.error { Text(error).foregroundStyle(.secondary).font(.footnote) }
+                            if let error = engine.error {
+                                Text(error).foregroundStyle(.secondary).font(.footnote)
+                                Button("重新播放") { engine.retry() }.buttonStyle(.bordered)
+                            }
                             HStack {
                                 TrackSummary(engine:engine)
                                 Spacer()

@@ -1092,4 +1092,18 @@ check((try? VideoFolders(videoActor,Wire(["list":[["id":9]]]))) == nil,"missing 
 editedVideoFolders.selected = [12,10,48]
 check((try? editedVideoFolders.changes(comparedWith:oldVideoFolders)) == nil,"reject unknown folder ID")
 
+check(PlayerRestart.position(12.78,duration:90) == 12,"manual retry retains volatile progress without depending on history")
+check(PlayerRestart.position(85,duration:90) == 0 && PlayerRestart.position(84.999,duration:90) == 84,"within five seconds of the end starts over")
+check(PlayerRestart.position(12,duration:0) == 12 && PlayerRestart.position(.nan,duration:0) == nil && PlayerRestart.position(0,duration:90) == nil,"unknown clocks use the normal resume policy")
+check(PlayerRestart.part(guideCurrent,confirmed:true) == guideCurrent.cid && PlayerRestart.part(guideCurrent,confirmed:false) == nil,"preserve only a confirmed page when reloading")
+var branchRetry = guideCurrent
+branchRetry.interactive = true
+check(PlayerRestart.part(branchRetry,confirmed:true) == nil,"do not treat an interactive node as an ordinary part")
+
+check(PlayerRestart.sample(17.23,playable:true,seeking:false) == 17.23,"take the paused time even between timer ticks")
+check(PlayerRestart.sample(0,playable:false,seeking:false) == nil,"unloaded zero cannot replace resume position")
+check(PlayerRestart.sample(3.2,playable:true,seeking:true) == nil,"do not take the old timestamp during a pending seek")
+check(PlayerRestart.sample(0,playable:true,seeking:false) == 0,"native scrub to the beginning")
+check(PlayerRestart.sample(.infinity,playable:true,seeking:false) == nil && PlayerRestart.sample(-1,playable:true,seeking:false) == nil,"ignore invalid player clocks")
+
 print("Passed \(checks) BiliPai policy and model checks.")

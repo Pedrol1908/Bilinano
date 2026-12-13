@@ -163,6 +163,7 @@ import MediaPlayer
     var audioName:String? { currentAudio?.label ?? localCopy?.resources?.audioLabel }
     @ObservationIgnored private var videoHosts = [URL]()
     @ObservationIgnored private var audioHosts = [URL]()
+    @ObservationIgnored private var pendingSeek:UUID?
     @ObservationIgnored private var requestedTime:Double = 0
     @ObservationIgnored private var requestedPlay = false
     private(set) var source: Media?
@@ -228,8 +229,19 @@ import MediaPlayer
     private func audioTarget(_ video:Double) -> Double {
         SoundCalibration.position(video,offset:syncOffset,duration:duration)
     }
+    // AVKit can pause or scrub between our periodic samples. During an app
+    // seek the declared destination owns the clock until that seek completes.
+    private func samplePosition() {
+        guard ready,!live,error == nil,player.status != .failed,
+              let position = PlayerRestart.sample(player.currentTime().seconds,
+                  playable:player.currentItem?.status == .readyToPlay,seeking:pendingSeek != nil) else { return }
+        clock = position
+        requestedTime = position
+    }
     private func syncToPicture() {
-        guard hasSeparateAudio,clock.isFinite else { return }
+        guard hasSeparateAudio else { return }
+        samplePosition()
+        guard clock.isFinite else { return }
         lastCorrection = .now
         soundDeadline.interrupt()
         sound.seek(to:CMTime(seconds:audioTarget(clock),preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
@@ -284,11 +296,32 @@ import MediaPlayer
     var label: String { source?.title ?? "" }
     private var startedAt = 0
     private var owner: Int?
-    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false) {
+    func retry() {
+        guard !busy,let library,let selected = source,owner == library.account?.id else { return }
+        let samePart = PlayerRestart.part(selected,confirmed:stage != "view" && stage != "start")
+        let at = selected.interactive == true || live ? nil : PlayerRestart.position(max(clock,requestedTime),duration:duration)
+        start(selected,library:library,audioOnly:audioOnly,jump:at,part:samePart,continuing:true)
+    }
+    func reloadAfterLogin() -> Bool {
+        guard let library,owner != library.account?.id,let selected = source else { return true }
+        // Never take a private playlist, account progress or an interactive branch to a new login.
+        guard owner == nil,library.account != nil,playlist.isEmpty,!offline,!watchLater,!audioOnly,
+              selected.interactive != true else { stop(); return false }
+        let at = live ? nil : PlayerRestart.position(max(clock,requestedTime),duration:duration) ?? (ready ? 0 : nil)
+        let part = PlayerRestart.part(selected,confirmed:stage != "view" && stage != "start")
+        let autoplay:Bool? = ready ? playing || buffering : nil
+        start(selected,library:library,jump:at,part:part,forcedPlay:autoplay)
+        return true
+    }
+
+    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil) {
         if !audioOnly { library.listener.pause() }
         let deadline = countdown
         let stopAtEnd = afterCurrent
+        let replace = error != nil || player.status == .failed || sound.status == .failed ||
+            player.currentItem?.status == .failed || sound.currentItem?.status == .failed
         stop()
+        if replace { discardFailedPlayers() }
         self.library = library
         startedAt = Int(Date.now.timeIntervalSince1970)
         owner = library.account?.id
@@ -308,7 +341,7 @@ import MediaPlayer
         runner = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.resolve(chosen, jump: jump, explicitPart: part != nil)
+                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,forcedPlay:forcedPlay)
                 try Task.checkCancellation()
             } catch {
                 if token == self.iteration && !Task.isCancelled {
@@ -320,19 +353,19 @@ import MediaPlayer
         }
     }
 
-    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool) async throws {
+    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,forcedPlay:Bool?) async throws {
         guard let library else { return }
         if input.kind == .live {
             let url = try await Service.shared.liveURL(room: input.room)
             try Task.checkCancellation()
-            install(video: url, audio: nil, jump: 0, autoplay: true)
+            install(video: url, audio: nil, jump: 0, autoplay: forcedPlay ?? true)
             return
         }
         let defaults = UserDefaults.standard
         audioRequest = TrackPreference.saved(defaults).audio
         let preferred = defaults.integer(forKey: "quality")
         let target = preferred > 0 ? preferred : 80
-        let autoplay = continuing || audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true)
+        let autoplay = forcedPlay ?? (continuing || audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true))
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
         func startPosition(_ resolved:Media) -> Int {
             if let jump { return jump }
@@ -741,6 +774,7 @@ import MediaPlayer
         mainDeadline = PlaybackDeadline()
         soundDeadline = PlaybackDeadline()
         lastCorrection = .distantPast
+        pendingSeek = nil
         requestedTime = jump
         requestedPlay = autoplay
         error = nil
@@ -790,19 +824,27 @@ import MediaPlayer
 
     private func tick() -> Bool {
         guard let main = player.currentItem else { return false }
-        if main.status == .failed || sound.currentItem?.status == .failed {
-            let failure = (main.error ?? sound.currentItem?.error) as NSError?
-            recover(video:main.status == .failed,sound:sound.currentItem?.status == .failed,error:failure)
+        let failedVideo = main.status == .failed || player.status == .failed
+        let failedAudio = sound.currentItem != nil && (sound.currentItem?.status == .failed || sound.status == .failed)
+        if failedVideo || failedAudio {
+            let failure = (main.error ?? player.error ?? sound.currentItem?.error ?? sound.error) as NSError?
+            recover(video:failedVideo,sound:failedAudio,error:failure)
             return false
         }
         if switchStalledTrack(main) { return false }
-        let elapsed = player.currentTime().seconds
-        if elapsed.isFinite && elapsed >= 0 { clock = elapsed }
+        if live {
+            let elapsed = player.currentTime().seconds
+            if elapsed.isFinite && elapsed >= 0 { clock = elapsed }
+        } else {
+            samplePosition()
+        }
         let total = main.duration.seconds
         if !live && total.isFinite && total > 0 { duration = total }
         playing = player.rate > 0
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-        if main.status == .readyToPlay,player.timeControlStatus == .paused { requestedPlay = false }
+        if main.status == .readyToPlay,player.timeControlStatus == .paused {
+            requestedPlay = false
+        }
         if main.status == .readyToPlay,!buffering,sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
             recoveryHint = nil
         }
@@ -1022,6 +1064,7 @@ import MediaPlayer
     func changeQuality(_ q: Int) {
         guard ready,!usingProjection,!compatible,!checkingMP4,let streams, q != quality, !storySwitching, !changingLanguage else { return }
         recovery = SourceRecovery()
+        samplePosition()
         let track = streams.select(q)
         quality = track.id
         install(track:track,streams:streams,jump:clock,autoplay:player.rate > 0 || buffering)
@@ -1058,7 +1101,9 @@ import MediaPlayer
         requestedPlay = false
         player.pause()
         sound.pause()
+        samplePosition()
         playing = false
+        buffering = false
         if audioOnly && ready { updateNowPlaying() }
         save()
     }
@@ -1071,7 +1116,15 @@ import MediaPlayer
         clock = max(0, duration > 0 ? min(duration, value) : value)
         requestedTime = clock
         let position = CMTime(seconds: clock, preferredTimescale: 600)
-        player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
+        let ticket = UUID()
+        pendingSeek = ticket
+        player.seek(to:position,toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self,self.pendingSeek == ticket else { return }
+                self.pendingSeek = nil
+                self.samplePosition()
+            }
+        }
         if sound.currentItem != nil { syncToPicture() }
     }
     private func save() {
@@ -1157,7 +1210,7 @@ import MediaPlayer
         consumedCuts = []
         localCopy = nil
         projectionExport?.discard(); projectionExport = nil
-        videoHosts = []; audioHosts = []; requestedTime = 0
+        videoHosts = []; audioHosts = []; requestedTime = 0; pendingSeek = nil
         source = nil; original = nil; streams = nil; suggestion = nil
         parts = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
@@ -1341,20 +1394,26 @@ extension Transport {
         }
         guard !sound.isMuted,hasAdvancingTracks,clock >= 17,abs(sound.currentTime().seconds-clock) < 0.32,
               abs(sound.rate-1.5) < 0.01 else { throw Failure("连续拖动后恢复倍速和声音失败") }
-        // Use the same pair of pinned tracks for two renditions. This checks player
-        // replacement and timing rather than claiming a change of resolution.
         pause()
-        let anchor = clock
+        let anchor = player.currentTime().seconds
+        guard anchor.isFinite,abs(clock-anchor) < 0.12,abs(requestedTime-anchor) < 0.12 else {
+            throw Failure("暂停时进度未更新 video=\(anchor) clock=\(clock) retry=\(requestedTime)")
+        }
         for offset in [-250,250,0] {
             calibrate(offset)
             for _ in 0..<50 {
                 try await Task.sleep(for:.milliseconds(110))
                 if abs(sound.currentTime().seconds-audioTarget(anchor)) < 0.05 { break }
             }
-            guard abs(clock-anchor) < 0.12,abs(sound.currentTime().seconds-audioTarget(anchor)) < 0.05,sound.rate == 0 else {
-                throw Failure("暂停校准音轨时画面进度或声音偏移错误")
+            let video = player.currentTime().seconds
+            let audio = sound.currentTime().seconds
+            guard abs(clock-anchor) < 0.12,abs(video-anchor) < 0.12,abs(audio-audioTarget(anchor)) < 0.05,
+                  sound.rate == 0,player.rate == 0,syncOffset == offset else {
+                throw Failure("暂停校准错误 anchor=\(anchor) video=\(video) clock=\(clock) audio=\(audio) target=\(audioTarget(anchor)) offset=\(syncOffset)")
             }
         }
+        // Use the same pair of pinned tracks for two renditions. This checks player
+        // replacement and timing rather than claiming a change of resolution.
         let videoURL = SampleTransfer.origin + SampleTransfer.video
         let audioURL = SampleTransfer.origin + SampleTransfer.audio
         let matrix = try Streams(Wire(["dash":["duration":30,

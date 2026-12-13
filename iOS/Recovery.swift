@@ -144,3 +144,21 @@ enum SoundCalibration {
         return Int(((audio-video)*1000).rounded())
     }
 }
+
+// VideoPlaybackPolicies.resolvePageSwitchStartPositionMs. An explicit retry
+// can resume the in-memory position without storing it in watch history.
+enum PlayerRestart {
+    static func sample(_ value:Double,playable:Bool,seeking:Bool) -> Double? {
+        guard playable,!seeking,value.isFinite,value >= 0,value < Double(Int.max) else { return nil }
+        return value
+    }
+    static func position(_ clock:Double,duration:Double) -> Int? {
+        guard clock.isFinite,clock >= 1,clock < Double(Int.max) else { return nil }
+        if duration.isFinite && duration > 0 && clock >= max(0,duration-5) { return 0 }
+        return Int(clock)
+    }
+    static func part(_ selected:Media,confirmed:Bool) -> Int? {
+        guard confirmed,selected.kind == .video,selected.interactive != true,selected.episode == 0,selected.cid > 0 else { return nil }
+        return selected.cid
+    }
+}
