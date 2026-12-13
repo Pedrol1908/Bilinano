@@ -72,7 +72,7 @@ resume = kotlin("ResumePlaybackPolicy")
 # Resolve Retrofit annotations by method name, retaining the HTTP method.
 names = """
 getNavInfo getSpi getRecommendParams getPopularVideos getRankingVideos getRegionVideos getVideoInfo
-getRelatedVideos getPlayUrl getPlayUrlLegacy getDanmakuSeg getReplyListLegacy getPlayerInfo
+getRelatedVideos getPlayUrl getPlayUrlLegacy getDanmakuSeg getReplyListLegacy getPlayerInfo getInteractEdgeInfo
 getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getHistoryList
 getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
 getWatchLaterPage deleteMultipleFromWatchLater clearWatchLater copyWatchLaterToFavorite moveWatchLaterToFavorite
@@ -187,9 +187,10 @@ ports = {
     "Policies.swift": "HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
     "Models.swift": "FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",
     "Network.swift Account.swift": "ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
-    "Catalog.swift Explore.swift": "VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
+    "Catalog.swift Explore.swift": "CdnUrlClassifier VideoResponse VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
     "Library.swift": "HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Transport.swift PlaybackUI.swift": "VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
+    "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
     "Danmaku.swift": "DanmakuProto DanmakuParser",
 }
 mapping = {}

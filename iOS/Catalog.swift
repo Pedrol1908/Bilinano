@@ -214,6 +214,26 @@ struct VideoDetailCache {
     }
 }
 
+// CdnUrlClassifier. Keep the platform-provided fallback URLs intact.
+enum MediaRoute {
+    static func isPeer(_ url:URL) -> Bool {
+        guard let raw = url.host?.lowercased() else { return true }
+        let host = raw.trimmingCharacters(in:CharacterSet(charactersIn:"."))
+        if host.contains("mcdn") || host.contains("pcdn") || host.contains("gotcha") { return true }
+        if ["szbdyd.com","mountaintoys.cn","qrstuvwxyzab.com","zhenidc.cn"].contains(where:{ host == $0 || host.hasSuffix("."+$0) }) { return true }
+        if host.range(of:#"^\d{1,3}(\.\d{1,3}){3}$"#,options:.regularExpression) != nil { return true }
+        if url.query?.split(separator:"&").contains("os=mcdn") == true { return true }
+        return url.port.map { $0 != 80 && $0 != 443 } ?? false
+    }
+    static func ordered(_ urls:[URL]) -> [URL] {
+        var regular:[URL] = [], others:[URL] = []
+        for url in urls {
+            if isPeer(url) { others.append(url) } else { regular.append(url) }
+        }
+        return regular + others
+    }
+}
+
 struct Streams: Sendable {
     struct Track: Identifiable, Sendable {
         let id: Int
@@ -227,7 +247,7 @@ struct Streams: Sendable {
             var seen = Set<URL>()
             let valid = candidates.compactMap { $0.text.secureURL }.filter { seen.insert($0).inserted }
             guard !valid.isEmpty else { return nil }
-            urls = Array(valid.prefix(3))
+            urls = Array(MediaRoute.ordered(valid).prefix(3))
             id = raw["id"].int
             bandwidth = raw["bandwidth"].int
             codec = raw["codecs"].text.lowercased()

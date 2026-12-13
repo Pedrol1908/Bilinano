@@ -16,6 +16,7 @@ struct Endpoint: Sendable {
     static let getDanmakuSeg = Endpoint(url: "https://api.bilibili.com/x/v2/dm/web/seg.so", post: false)
     static let getReplyListLegacy = Endpoint(url: "https://api.bilibili.com/x/v2/reply", post: false)
     static let getPlayerInfo = Endpoint(url: "https://api.bilibili.com/x/player/wbi/v2", post: false)
+    static let getInteractEdgeInfo = Endpoint(url: "https://api.bilibili.com/x/stein/edgeinfo_v2", post: false)
     static let getLiveRecommendList = Endpoint(url: "https://api.live.bilibili.com/xlive/web-interface/v1/webMain/getMoreRecList", post: false)
     static let getLiveList = Endpoint(url: "https://api.live.bilibili.com/room/v3/area/getRoomList", post: false)
     static let getLivePlayUrl = Endpoint(url: "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo", post: false)

@@ -62,12 +62,12 @@ with zipfile.ZipFile(ipa) as bundle:
                          ("MinimumOSVersion","IPHONEOS_DEPLOYMENT_TARGET")]:
         check(info[key] == config[setting], f"{key} does not match this checkout")
 
-pages = "home sms password discovery settings aicu push welcome plugins fixture playback offline".split()
+pages = "home sms password discovery settings aicu push welcome plugins fixture branch playback offline".split()
 for page in pages:
     check_png(preview / (page + ".png"))
 processes = read(preview / "jobs.txt").splitlines()
 check(len(processes) >= len(pages) and all("BiliPai.app/BiliPai" in line for line in processes), "Missing process evidence")
-for name, marker in [("plugin", "BPX and BiliPaiPlugin checks passed"), ("fixture", "Fixture passed:"),
+for name, marker in [("plugin", "BPX and BiliPaiPlugin checks passed"), ("fixture", "Fixture passed:"), ("branch", "Branch passed:"),
                      ("playback", "Playback passed:"), ("offline", "Offline passed:")]:
     result = read(preview / f"{name}-check.txt")
     check(result.startswith(marker), f"{name} check did not pass")

@@ -33,6 +33,15 @@ import MediaPlayer
     private(set) var bullets: [Bullet] = []
     private(set) var suggestion: (cid: Int, position: Int)?
     private(set) var errorCode = 0
+    private(set) var storyPrompt: StoryQuestion?
+    private(set) var storySeconds: Int?
+    private(set) var storySwitching = false
+    private(set) var storyIssue:String?
+    private(set) var story:StoryGraph?
+    @ObservationIgnored private var branchWork:Task<Void,Never>?
+    @ObservationIgnored private var storyDeadline:TimeInterval?
+    @ObservationIgnored private var handledQuestion:UUID?
+    @ObservationIgnored private var resumeAfterQuestion = false
     private var stage = "start"
     @ObservationIgnored var playlist:[Media] = []
     @ObservationIgnored var interacting = false
@@ -284,13 +293,134 @@ import MediaPlayer
             save()
             if audioOnly { updateNowPlaying() }
         }
+        if story != nil { updateStory() }
         if !audioOnly && !live && UserDefaults.standard.object(forKey: "danmaku") as? Bool != false {
             fetchBullets()
         }
         return true
     }
 
+    func loadStory(_ interaction:Wire,for item:Media) async {
+        guard source?.key == item.key, item.interactive == true, story == nil, !offline, !audioOnly else { return }
+        let version = interaction["graph_version"].int
+        guard version > 0 else {
+            storyIssue = interaction.first("error_toast","msg").or("互动剧情信息暂不可用")
+            return
+        }
+        let root = StoryGraph(version:version)
+        let token = iteration
+        storyIssue = nil
+        do {
+            let data = try await Service.shared.request(.getInteractEdgeInfo,root.params(bv:item.bv,edge:nil))
+            try Task.checkCancellation()
+            guard token == iteration, source?.key == item.key, owner == library?.account?.id else { return }
+            story = try root.reading(data,cid:item.cid)
+            updateStory()
+        } catch {
+            if token == iteration && !Task.isCancelled { storyIssue = error.localizedDescription }
+        }
+    }
+
+    func storyUnavailable(for key:String) {
+        if source?.key == key, source?.interactive == true, story == nil, !offline {
+            storyIssue = "互动剧情加载失败，请稍后重试"
+        }
+    }
+
+    func presentStory() {
+        guard ready, !storySwitching, let question = story?.question, storyPrompt == nil else { return }
+        handledQuestion = question.id
+        storyPrompt = question
+        resumeAfterQuestion = requestedPlay || playing
+        if question.pause && resumeAfterQuestion { pause() }
+        storyDeadline = question.countdown.map { ProcessInfo.processInfo.systemUptime + $0 }
+        storySeconds = question.countdown.map { Int(ceil($0)) }
+    }
+
+    private func updateStory() {
+        guard !storySwitching, let question = story?.question else { return }
+        if handledQuestion != question.id, clock >= question.trigger { presentStory() }
+        guard storyPrompt?.id == question.id, let deadline = storyDeadline else { return }
+        let remaining = max(0,deadline - ProcessInfo.processInfo.systemUptime)
+        let seconds = Int(ceil(remaining))
+        if storySeconds != seconds { storySeconds = seconds }
+        if remaining <= 0, let option = question.preferred { choose(option,question:question.id) }
+    }
+
+    func dismissStory() {
+        guard !storySwitching, storyPrompt != nil else { return }
+        let resume = resumeAfterQuestion && !playing
+        storyPrompt = nil; storyDeadline = nil; storySeconds = nil; resumeAfterQuestion = false
+        if resume && (duration <= 0 || clock < duration - 0.2) { play() }
+    }
+
+    func choose(_ choice:StoryChoice,question:UUID) {
+        guard !storySwitching, let graph = story, let prompt = storyPrompt, prompt.id == question,
+              prompt.choices.contains(choice), let current = source, current.interactive == true, ready,
+              !offline, let library, owner == library.account?.id else { return }
+        let token = iteration
+        let wanted = quality > 0 ? quality : 80
+        let resume = resumeAfterQuestion || playing || (duration > 0 && clock >= duration - 0.2)
+        storySwitching = true
+        storyDeadline = nil; storySeconds = nil
+        if playing { pause() }
+        branchWork?.cancel()
+        branchWork = Task { [weak self] in
+            defer { if let self, self.iteration == token { self.storySwitching = false } }
+            do {
+                var target = current
+                target.cid = choice.cid
+                target.progress = 0; target.viewedAt = 0
+                let data:Wire
+                #if DEBUG && targetEnvironment(simulator)
+                if BranchPreview.enabled {
+                    data = BranchPreview.destination(choice.edge)
+                } else {
+                    data = try await Service.shared.request(.getInteractEdgeInfo,graph.params(bv:current.bv,edge:choice.edge))
+                }
+                #else
+                data = try await Service.shared.request(.getInteractEdgeInfo,graph.params(bv:current.bv,edge:choice.edge))
+                #endif
+                let next = try graph.reading(data,cid:target.cid,via:choice)
+                try Task.checkCancellation()
+                let replacement:Streams? = target.cid == current.cid ? nil : try await Service.shared.streams(for:target,quality:wanted)
+                try Task.checkCancellation()
+                guard let self, self.iteration == token, self.source?.key == current.key, self.storyPrompt?.id == question,
+                      self.owner == library.account?.id else { return }
+                self.story = next
+                self.storyPrompt = nil
+                self.resumeAfterQuestion = false
+                self.storyIssue = nil
+                if let streams = replacement {
+                    self.save()
+                    self.comments?.cancel()
+                    self.bullets = []; self.currentSegment = 0
+                    self.captionRows = []; self.captions = false
+                    self.hasPlayed = false; self.lastSaved = 0
+                    self.startedAt = Int(Date.now.timeIntervalSince1970)
+                    self.duration = Double(streams.duration)
+                    target.duration = streams.duration
+                    self.source = target
+                    self.streams = streams
+                    let track = streams.select(wanted)
+                    self.quality = track.id
+                    self.install(track:track,streams:streams,jump:next.start,autoplay:resume)
+                } else {
+                    self.seek(next.start)
+                    if resume { self.play() }
+                }
+            } catch {
+                guard let self, self.iteration == token, !Task.isCancelled else { return }
+                self.resumeAfterQuestion = resume
+                self.notice = "互动分支切换失败，可重新选择。\(error.localizedDescription)"
+            }
+        }
+    }
+
     private func fetchBullets() {
+        #if DEBUG && targetEnvironment(simulator)
+        if BranchPreview.enabled { return }
+        #endif
         guard let item = source, item.cid > 0 else { return }
         let segment = Int(clock / 360) + 1
         if currentSegment == segment { return }
@@ -386,7 +516,9 @@ import MediaPlayer
     }
     private func ended() {
         clock = duration
+        if story != nil { updateStory() }
         pause()
+        if storyPrompt != nil || storySwitching { return }
         if afterCurrent { setTimer(0); return }
         guard !live,let library,let source,owner == library.account?.id else { return }
         if audioOnly {
@@ -413,6 +545,10 @@ import MediaPlayer
         iteration = UUID()
         runner?.cancel()
         runner = nil
+        branchWork?.cancel(); branchWork = nil
+        story = nil; storyPrompt = nil; handledQuestion = nil
+        storyDeadline = nil; storySeconds = nil; storySwitching = false
+        resumeAfterQuestion = false; storyIssue = nil
         comments?.cancel()
         monitor?.cancel()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
@@ -463,6 +599,16 @@ import MediaPlayer
 
 #if DEBUG && targetEnvironment(simulator)
 extension Transport {
+    func beginBranchTest(_ library:Library) throws {
+        guard BranchPreview.enabled else { throw Failure("未启用测试") }
+        self.library = library
+        var sample = SampleTransfer.sample
+        sample.interactive = true
+        source = sample; original = sample; duration = 30
+        story = try StoryGraph(version:1).reading(BranchPreview.first(),cid:sample.cid)
+        install(video:SampleTransfer.file(SampleTransfer.video),audio:SampleTransfer.file(SampleTransfer.audio),
+                jump:0,autoplay:true)
+    }
     var hasAdvancingTracks:Bool {
         guard player.currentItem?.status == .readyToPlay,player.timeControlStatus == .playing,
               let item = player.currentItem,item.presentationSize.width > 0 else { return false }

@@ -118,6 +118,7 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
     var progress = 0
     var viewedAt = 0
     var portrait = false
+    var interactive:Bool?
     var pluginFields: [String:String]?
     var id: String {
         switch kind {
@@ -159,6 +160,7 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
         viewedAt = row["view_at"].int
         portrait = row["dimension"]["width"].int > 0 && row["dimension"]["height"].int > row["dimension"]["width"].int
         if kind == .video {
+            if row["is_stein_gate"].yes || row["rights"]["is_stein_gate"].yes || row["is_steins"].yes { interactive = true }
             pluginFields = ["tid":row["tid"].text, "tname":row["tname"].text,"zoneName":row["tname"].text,
                             "stat.like":row["stat"]["like"].text,"stat.reply":row["stat"]["reply"].text,
                             "stat.coin":row["stat"]["coin"].text,"stat.favorite":row["stat"]["favorite"].text]

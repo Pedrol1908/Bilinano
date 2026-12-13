@@ -32,17 +32,18 @@ gh run download RUN_ID --repo Pedrol1908/Bilinano --name iPhone-preview --dir bu
 python3 Tools/verify_delivery.py build build/preview
 ~~~
 
-在 Windows 可把 python3 换成 python -X utf8。请在此次构建的源码检出目录运行校验脚本。脚本会检查原包哈希、版本、设备架构、图标、截图完整性、进程记录和四项结果。必须核对运行记录的 head_sha、目标仓库和分支。检查 ios 作业的 SDK、测试结果、真机包与 simulator 作业的安装、启动、进程检查，查看 12 张截图和下列四份测试记录。模拟器运行独立签名的 Debug 版本。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
+在 Windows 可把 python3 换成 python -X utf8。请在此次构建的源码检出目录运行校验脚本。脚本会检查原包哈希、版本、设备架构、图标、截图完整性、进程记录和五项结果。必须核对运行记录的 head_sha、目标仓库和分支。检查 ios 作业的 SDK、测试结果、真机包与 simulator 作业的安装、启动、进程检查，查看 13 张截图和下列五份测试记录。模拟器运行独立签名的 Debug 版本。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
 
 ## 模拟器验证
 
 模拟器在新环境运行，Android 子模块必须固定到本次提交。检查 iPhone-preview 内的启动、进程、截图与以下文本结果。不要向自动化环境放入真实会话或个人测试凭据。
 
 - plugin-check.txt 验证上游 BPX 示例和隔离的 JS 内容模块。
+- branch-check.txt 在同一组上游音视频上运行构造的互动剧情，检查选项触发、暂停和倒计时、默认选择、变量更新、结束节点及双轨跳转。
 - fixture-check.txt 使用上游 player_speed_video.mp4 和 player_speed_standard.m4a。模拟首个媒体源不可用和音轨缺少后续分段，检查从 65536 字节处续传、双轨原文件比对、离线播放、暂停、跳转与 1.25 倍速。
 - playback-check.txt 通过访客接口读取公开视频，检查画面、时间推进、独立音轨同步、暂停、跳转和 1.25 倍速。HTTP 412 意味着请求受限，请保留失败证据，等平台允许后再测。不要将本地样本成功当成网络验证成功。
 - offline-check.txt 检查同一公开样本的下载、存储清单和本机文件回放。字幕只在平台提供时检查，弹幕以成功保存的分段为准。
-- 核对 home、sms、password、discovery、settings、aicu、push、welcome、plugins、fixture、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。
+- 核对 home、sms、password、discovery、settings、aicu、push、welcome、plugins、fixture、branch、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。
 
 ## 远程通知可选配置
 

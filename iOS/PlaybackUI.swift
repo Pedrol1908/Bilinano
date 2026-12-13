@@ -94,6 +94,7 @@ struct DetailPlayer: View {
     @State private var area = 0
     @State private var related: [Media] = []
     @State private var segments:[Chapter] = []
+    @State private var storyRetry = 0
     @State private var tags:[String] = []
     @AppStorage("wideSidePanel") private var widePanel = true
     @AppStorage("chapterPosition") private var chapterPosition = 1
@@ -140,7 +141,7 @@ struct DetailPlayer: View {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
         }
-        .modifier(PlaybackInputs(engine:engine,enabled:area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
+        .modifier(PlaybackInputs(engine:engine,enabled:engine.storyPrompt == nil && area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
         .onAppear { engine.playlist = playlist; if engine.original == nil { start() } }
         .onChange(of:area) { engine.interacting = area == 1 }
         .onChange(of:entry.id) { related = []; relatedError = nil; liked = false; area = 0 }
@@ -152,13 +153,16 @@ struct DetailPlayer: View {
             guard entry.kind == .live,phase == .active else { return }
             await chat.run(room:entry.room,owner:library.account?.id ?? 0,enabled:realtime)
         }
-        .task(id: engine.ready ? entry.key : "") {
+        .task(id: engine.ready ? "\(entry.key)-\(storyRetry)" : "") {
             segments = []
             guard engine.ready, !engine.live, !engine.offline, !entry.bv.isEmpty,entry.cid > 0 else { return }
             let key = entry.key
             if let data = try? await Service.shared.request(.getPlayerInfo,["bvid":entry.bv,"cid":String(entry.cid)],signed:true),
                !Task.isCancelled, entry.key == key {
                 segments = Chapter.normalized(data["view_points"].list,duration:engine.duration)
+                await engine.loadStory(data["interaction"],for:entry)
+            } else if !Task.isCancelled {
+                engine.storyUnavailable(for:key)
             }
         }
         .task(id: engine.ready ? entry.bv : "") {
@@ -222,6 +226,9 @@ struct DetailPlayer: View {
                     .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 32).allowsHitTesting(false)
             }
             if engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
+            if let prompt = engine.storyPrompt, engine.ready {
+                BranchOverlay(engine:engine,question:prompt).id(prompt.id)
+            }
             if let error = engine.error {
                 VStack(spacing: 12) {
                     Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
@@ -231,7 +238,7 @@ struct DetailPlayer: View {
             }
         }
         .overlay(alignment:.topTrailing) {
-            if landscape && engine.parts.count > 1 {
+            if landscape && engine.parts.count > 1 && engine.storyPrompt == nil {
                 Menu {
                     ForEach(engine.parts) { part in
                         Button(part.title) { engine.start(engine.original ?? item,library:library,part:part.id) }
@@ -255,6 +262,16 @@ struct DetailPlayer: View {
                 else {
                     VStack(alignment: .leading, spacing: 14) {
                         summary
+                        if let issue = engine.storyIssue {
+                            HStack {
+                                Text(issue).font(.footnote).foregroundStyle(.secondary)
+                                Button("重试") { storyRetry += 1 }
+                            }
+                        } else if entry.interactive == true, let question = engine.story?.question {
+                            Button { engine.presentStory() } label: {
+                                Label(question.title,systemImage:"arrow.triangle.branch")
+                            }.disabled(engine.clock < question.trigger || engine.storyPrompt != nil)
+                        }
                         if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0) }
                         if engine.offline { partList }
                         if !engine.live && !engine.offline {

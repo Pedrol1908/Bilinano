@@ -61,7 +61,7 @@ ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
 grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
-for page in fixture sms password discovery settings aicu push welcome plugins playback; do
+for page in fixture branch sms password discovery settings aicu push welcome plugins playback; do
   if [[ "$page" == "fixture" ]]; then
     temp="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp"
     mkdir -p "$temp"
@@ -95,6 +95,15 @@ for page in fixture sms password discovery settings aicu push welcome plugins pl
     cat "$result" | tee build/playback-check.txt
   fi
   capture_screen "build/$page.png"
+  if [[ "$page" == "branch" ]]; then
+    result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/branch-check.txt"
+    for n in {1..55}; do
+      [[ -s "$result" ]] && break
+      sleep 1
+    done
+    cat "$result" | tee build/branch-check.txt
+    grep -F 'Branch passed:' build/branch-check.txt
+  fi
   next_pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$page-pid.txt" | tail -1)
   [[ "$next_pid" =~ ^[0-9]+$ ]]
   ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
