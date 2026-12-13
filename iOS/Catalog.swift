@@ -234,75 +234,35 @@ enum MediaRoute {
     }
 }
 
-struct Streams: Sendable {
-    struct Track: Identifiable, Sendable {
-        let id: Int
-        let urls: [URL]
-        var url: URL { urls[0] }
-        let bandwidth: Int
-        let codec: String
-        init?(_ raw: Wire) {
-            let primary = [raw["baseUrl"],raw["base_url"],raw["url"]]
-            let candidates = primary + raw["backupUrl"].list + raw["backup_url"].list
-            var seen = Set<URL>()
-            let valid = candidates.compactMap { $0.text.secureURL }.filter { seen.insert($0).inserted }
-            guard !valid.isEmpty else { return nil }
-            urls = Array(MediaRoute.ordered(valid).prefix(3))
-            id = raw["id"].int
-            bandwidth = raw["bandwidth"].int
-            codec = raw["codecs"].text.lowercased()
-        }
-    }
-    let choices: [Track]
-    let audioURLs: [URL]
-    var audio:URL? { audioURLs.first }
-    let duration: Int
-
-    init(_ root: Wire) throws {
-        let info = root["video_info"].exists ? root["video_info"] : root
-        let dash = info["dash"]
-        let video = dash["video"].list.compactMap(Track.init).filter {
-            $0.codec.isEmpty || ["avc1", "hvc1", "hev1"].contains(where: $0.codec.hasPrefix)
-        }.sorted {
-            if $0.id != $1.id { return $0.id > $1.id }
-            if $0.codec.hasPrefix("avc1") != $1.codec.hasPrefix("avc1") { return $0.codec.hasPrefix("avc1") }
-            return $0.bandwidth > $1.bandwidth
-        }
-        var seen = Set<Int>()
-        if !video.isEmpty {
-            choices = video.filter { seen.insert($0.id).inserted }
-            audioURLs = dash["audio"].list.compactMap(Track.init).max { $0.bandwidth < $1.bandwidth }?.urls ?? []
-            duration = dash["duration"].int
-        } else if let raw = info["durl"].list.first, let single = Track(raw) {
-            guard info["durl"].list.count == 1 else { throw Failure("暂不支持多段 FLV，请在官方页面打开") }
-            choices = [single]
-            audioURLs = []
-            duration = raw["length"].int / 1000
-        } else { throw Failure("未取得可用视频流，请检查账号权限或使用官方页面") }
-    }
-
-    func select(_ quality: Int) -> Track {
-        choices.first { $0.id <= quality } ?? choices[choices.count-1]
-    }
-}
-
 extension Service {
-    func streams(for media: Media, quality: Int) async throws -> Streams {
-        var params = ["cid":String(media.cid), "qn":String(quality),"fnver":"0","fnval":"4048","fourk":"1"]
+    func streams(for media:Media,quality:Int,language:String = "",preference:TrackPreference = .saved()) async throws -> Streams {
+        var params = ["cid":String(media.cid),"qn":String(quality),"fnver":"0","fnval":"4048","fourk":"1"]
         if media.episode > 0 {
             params["ep_id"] = String(media.episode)
             params["fnval"] = "12240"
             let primary = try await request(.getBangumiPlayUrl, params)
-            if let playable = try? Streams(primary) { return playable }
-            return try await Streams(request(.getBangumiPlayUrlLegacy, params))
+            try Streams.requireAccess(primary)
+            if let playable = try? Streams(primary,preference:preference) { return playable }
+            return try await Streams(request(.getBangumiPlayUrlLegacy,params),preference:preference)
         }
         params["bvid"] = media.bv
-        let primary = try await request(.getPlayUrl, params, signed: true)
-        if let playable = try? Streams(primary) { return playable }
+        params["voice_balance"] = "1"
+        if !language.isEmpty {
+            guard Translation.valid(language) else { throw Failure("音轨语言无效") }
+            params["cur_language"] = language
+        }
+        let primary = try await request(.getPlayUrl,params,signed:true)
+        try Streams.requireAccess(primary)
+        if !language.isEmpty {
+            let translated = try Streams(primary,preference:preference,requestedLanguage:language)
+            guard translated.language == language, !translated.sounds.isEmpty else { throw Failure("没有取得所选配音，原音轨已保留") }
+            return translated
+        }
+        if let playable = try? Streams(primary,preference:preference) { return playable }
         params["platform"] = "html5"
         params["fnval"] = "16"
         params["high_quality"] = "1"
-        return try await Streams(request(.getPlayUrlLegacy, params))
+        return try await Streams(request(.getPlayUrlLegacy,params),preference:preference)
     }
 
     func liveURL(room: Int) async throws -> URL {

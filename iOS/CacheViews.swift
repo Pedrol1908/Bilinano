@@ -8,6 +8,7 @@ struct CachePicker: View {
     @Environment(\.dismiss) private var close
     @State private var selection = Set<String>()
     @State private var quality = 80
+    @State private var audio = TrackPreference.saved().audio
     @State private var resources = CacheOptions()
     private var items:[Media] { CacheJob.candidates(item,parts:parts) }
     private var available:Set<String> {
@@ -20,10 +21,11 @@ struct CachePicker: View {
                     Picker("优先画质",selection:$quality) {
                         ForEach(Pai.quality.keys.sorted(by:>),id:\.self) { id in Text(Pai.quality[id] ?? "").tag(id) }
                     }
+                    SoundPreference(audio:$audio,followsLast:false)
                     Toggle("同时保存字幕",isOn:$resources.captions)
                     Toggle("同时保存弹幕",isOn:$resources.danmaku)
                 } footer: {
-                    Text("字幕会逐轨保存可用语言，弹幕按普通分段保存。未取得附加内容时仍会保留音视频。下载平台为当前账号提供的可用版本。仅缓存你有权离线观看的内容。已完成文件在此设备的账号间共用。")
+                    Text("每集保存一条可用音轨，音质不可用时会降级。字幕会逐轨保存可用语言，弹幕按普通分段保存。未取得附加内容时仍会保留音视频。下载平台为当前账号提供的可用版本。仅缓存你有权离线观看的内容。已完成文件在此设备的账号间共用。")
                 }
                 if items.count > 1 {
                     Section {
@@ -58,7 +60,11 @@ struct CachePicker: View {
                     ToolbarItem(placement:.confirmationAction) {
                         Button("加入 \(selection.intersection(available).count) 项") {
                             let keys = selection.intersection(available)
-                            library.enqueueCache(items.filter { keys.contains($0.key) },quality:quality,resources:resources)
+                            var preferences = TrackPreference.saved()
+                            preferences.audio = audio
+                            var options = resources
+                            options.preference = preferences
+                            library.enqueueCache(items.filter { keys.contains($0.key) },quality:quality,resources:options)
                             close()
                         }.disabled(selection.intersection(available).isEmpty)
                     }

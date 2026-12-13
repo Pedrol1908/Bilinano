@@ -33,7 +33,7 @@ let dash = try Streams(Wire(["dash": ["video": [
     ["id":80, "codecs":"av01", "baseUrl":"https://example.org/v1"],
     ["id":64, "codecs":"avc1", "base_url":"https://example.org/v2"],
     ["id":80, "codecs":"hev1", "baseUrl":"https://example.org/v3"]],
-    "audio":[["bandwidth":50, "baseUrl":"https://example.org/a1"],["bandwidth":90, "base_url":"https://example.org/a2"]]]]))
+    "audio":[["id":30216,"bandwidth":50, "baseUrl":"https://example.org/a1"],["id":30280,"bandwidth":90, "base_url":"https://example.org/a2"]]]]))
 check(dash.choices.count == 2 && dash.select(64).id == 64 && dash.select(80).url.lastPathComponent == "v3", "DASH quality")
 check(dash.audio?.lastPathComponent == "a2", "best standard audio")
 check((try? Streams(Wire())) == nil, "empty stream")
@@ -287,7 +287,7 @@ check(CacheJob.next(pendingCache,owner:0,running:[]).isEmpty,"do not resume unde
 
 let mirrors = try Streams(Wire(["dash":["video":[
     ["id":64,"baseUrl":"http://a.example.org/v","backup_url":["https://a.example.org/v","file:///tmp/test","https://b.example.org/v","https://c.example.org/v","https://d.example.org/v"]]],
-    "audio":[["baseUrl":"file:///audio","backupUrl":["//a.example.org/audio","https://b.example.org/audio"]]]]]))
+    "audio":[["id":30216,"baseUrl":"file:///audio","backupUrl":["//a.example.org/audio","https://b.example.org/audio"]]]]]))
 check(mirrors.select(64).urls.compactMap(\.host) == ["a.example.org","b.example.org","c.example.org"], "distinct HTTPS tracks capped at three")
 check(mirrors.audioURLs.count == 2 && mirrors.audio?.scheme == "https","backups include usable audio when primary is invalid")
 check(Streams.Track(Wire(["url":"https://login@example.org/v","backup_url":["file:///v"]])) == nil,"reject credential and file URLs")
@@ -500,5 +500,65 @@ let packedInventory = try JSONEncoder().encode(newInventory)
 check(!String(decoding:packedInventory,as:UTF8.self).contains("sign="),"no expiring links in offline inventory")
 let restoredTracks = try JSONDecoder().decode(CacheInventory.self,from:packedInventory).availableCaptions
 check(restoredTracks.count == 3 && restoredTracks.last?.file == 2 && restoredTracks.allSatisfy { $0.url == nil },"offline multitrack inventory roundtrip")
+
+let dashFixture = try Wire(data:Data(#"""
+{"cur_language":"en","ai_audio":{"items":[{"lang_code":"en","lang_doc":"English"},{"lang_code":"en"},{"lang_code":"en&x=1"},{"lang_code":"zh-Hans"}]},
+"dash":{"video":[
+{"id":80,"codecs":"hvc1.1","bandwidth":400,"baseUrl":"https://v.test/h"},
+{"id":80,"codecs":"HEV1.2","bandwidth":200,"baseUrl":"https://v.test/l"},
+{"id":80,"codecs":"hev1","baseUrl":"https://v.test/unknown"},
+{"id":80,"codecs":"avc1","bandwidth":550,"baseUrl":"https://v.test/a"},
+{"id":80,"codecs":"av01","bandwidth":120,"baseUrl":"https://v.test/av1"},
+{"id":126,"codecs":"dvhe.5","baseUrl":"https://v.test/dv"},
+{"id":116,"codecs":"vp09","baseUrl":"https://v.test/vp9"}],
+"audio":[
+{"id":30280,"codecs":"mp4a.40.2","bandwidth":192000,"baseUrl":"https://v.test/192"},
+{"id":30280,"codecs":"mp4a.40.2","bandwidth":180000,"baseUrl":"https://v.test/180"},
+{"id":30216,"bandwidth":64000,"baseUrl":"https://v.test/64"},
+{"id":0,"bandwidth":900000,"baseUrl":"https://v.test/invalid"},
+{"id":30232,"baseUrl":""}],
+"dolby":{"type":1,"audio":[{"id":30255,"codecs":"E_AC_3","bandwidth":768000,"baseUrl":"https://v.test/atmos"}]},
+"flac":{"audio":{"id":30251,"codecs":"fLaC","bandwidth":900000,"baseUrl":"https://v.test/lossless"}}}}
+"""#.utf8))
+let allStreams = try Streams(dashFixture,available:Set(VideoCodec.allCases))
+check(Pai.audioQuality.count == 6 && Pai.audioQuality[30216] == "64K" && Pai.audioQuality[30251] == "Hi-Res无损","audio options extracted from upstream")
+check(allStreams.languages.map(\.id) == ["en","zh-Hans"] && allStreams.language == "en","retain available languages and reject invalid or repeated IDs")
+check(allStreams.choices.map(\.id) == [126,80] && allStreams.select(80).url.lastPathComponent == "l","HEVC family, lower known bandwidth, exclude unsupported codecs")
+check(allStreams.alternatives(for:allStreams.select(80)).map { $0.url.lastPathComponent } == ["h","unknown","a","av1"],"same quality alternatives without repeats")
+let limitedStreams = try Streams(dashFixture,preference:TrackPreference(first:.av1,second:.avc),available:[.hevc,.avc])
+check(limitedStreams.choices.count == 1 && limitedStreams.select(127).codec == "avc1","skip unsupported DV and AV1, use secondary codec")
+let av1Streams = try Streams(dashFixture,preference:TrackPreference(first:.av1,second:.avc),available:[.av1,.hevc,.avc])
+check(av1Streams.select(80).codec == "av01","AV1 when supported and requested")
+check(allStreams.sounds.map(\.id) == [30251,30255,30280,30216],"distinct playable audio sorted by family and bitrate")
+check(allStreams.selection(-1).sound?.track.url.lastPathComponent == "192","auto retains best ordinary audio")
+check(allStreams.selection(30216).sound?.id == 30216 && allStreams.selection(30216,rate:3).reason == nil,"exact ordinary track survives fast playback")
+check(allStreams.selection(30250).sound?.id == 30255 && allStreams.selection(30250).reason == nil,"equivalent Dolby ID")
+check(allStreams.selection(30251,rate:1.5).sound?.kind == .lossless,"allow lossless at threshold")
+check(allStreams.selection(30251,rate:1.51).sound?.id == 30280 && allStreams.selection(30251,rate:1.51).reason == .speed,"fall back above threshold")
+check(allStreams.selection(30250,rate:2).reason == .speed && allStreams.selection(30255,rate:1).sound?.id == 30255,"restore Dolby after reducing speed")
+check(allStreams.selection(12345).sound?.id == 30280 && allStreams.selection(12345).reason == .unavailable,"unavailable raw ID falls back to ordinary")
+check(TrackPreference.requested(-2,last:9876) == 9876 && TrackPreference.requested(-2,last:-2) == -1 && TrackPreference.requested(30216,last:30251) == 30216,"follow last or use concrete setting")
+let oddTracks = try Streams(Wire(data:Data(#"""
+{"dash":{"video":[{"id":80,"baseUrl":"https://v.test/v"}],"audio":[{"id":902,"codecs":"ec3","baseUrl":"https://v.test/e"},{"id":906,"codecs":"mp4a","baseUrl":"https://v.test/m"}],
+"dolby":{"type":0,"audio":[{"id":30250,"baseUrl":"https://v.test/hidden"}]},"flac":{"audio":{"id":900,"baseUrl":"https://v.test/f"}}}}
+"""#.utf8)))
+check(oddTracks.sounds.map(\.id) == [900,902,906],"exclude disabled Dolby, retain raw identifiers")
+check(oddTracks.selection(900,rate:2).sound?.id == 906 && oddTracks.selection(900).sound?.id == 900,"noncanonical FLAC restores correctly")
+check(oddTracks.selection(30251).sound?.id == 902 && oddTracks.selection(30251).reason == .unavailable,"missing Hi-Res falls back to Dolby")
+check(oddTracks.selection(902,rate:2).reason == .speed,"Dolby codec on noncanonical raw identifier")
+let premiumOnly = try Streams(Wire(["dash":["video":[["id":64,"baseUrl":"https://v.test/v"]],"audio":[["id":30251,"baseUrl":"https://v.test/f"]]]]))
+check(premiumOnly.selection(-1).sound == nil && premiumOnly.selection(-1).reason == .noTrack,"do not enable a premium track implicitly")
+check(Streams.Sound(Wire(["id":30250,"codecs":"mp4a","baseUrl":"https://v.test/a"]))?.kind == .standard,"a raw Dolby ID cannot turn AAC into Dolby")
+for blocked in [Wire(["v_voucher":"private"]),Wire(["video_info":["v_voucher":"private"]])] {
+    do { try Streams.requireAccess(blocked); check(false,"must not retry challenge as legacy") }
+    catch let failure as Failure { check(failure.code == -352 && !failure.message.contains("private"),"challenge before media fallback") }
+}
+let restoredOptions = try JSONDecoder().decode(CacheOptions.self,from:Data(#"{"captions":false,"danmaku":false}"#.utf8))
+check(restoredOptions.preference == nil,"queued downloads predate track preferences")
+let manualOption = CacheOptions(preference:TrackPreference(first:.av1,second:.avc,audio:30251))
+let savedOption = try JSONDecoder().decode(CacheOptions.self,from:JSONEncoder().encode(manualOption))
+check(savedOption.preference?.audio == 30251 && savedOption.preference?.first == .av1,"queued downloads retain selection")
+let trackProfile = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"firstCodec":"av01","secondCodec":"av01","defaultAudio":30251,"lastAudio":30216}}}"#.utf8))
+check(trackProfile["defaultAudio"] as? Int == 30251 && trackProfile["secondCodec"] as? String == "avc1" && trackProfile["lastAudio"] == nil,"validate codec and audio profile")
 
 print("Passed \(checks) BiliPai policy and model checks.")

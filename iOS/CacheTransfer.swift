@@ -14,11 +14,12 @@ enum CacheTransfer {
     static func run(_ job: CacheJob, wifi:Bool, update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> SavedVideo {
         guard CacheJob.valid(job.item) else { throw Failure("视频编号无效") }
         let streams:Streams
+        let preference = job.resources?.preference ?? TrackPreference()
         #if DEBUG && targetEnvironment(simulator)
         if SampleTransfer.enabled { streams = try SampleTransfer.sources() }
-        else { streams = try await Service.shared.streams(for:job.item,quality:job.quality) }
+        else { streams = try await Service.shared.streams(for:job.item,quality:job.quality,preference:preference) }
         #else
-        streams = try await Service.shared.streams(for:job.item,quality:job.quality)
+        streams = try await Service.shared.streams(for:job.item,quality:job.quality,preference:preference)
         #endif
         try Task.checkCancellation()
         let video = streams.select(job.quality)
@@ -33,13 +34,25 @@ enum CacheTransfer {
         let session = URLSession(configuration:config)
         defer { session.invalidateAndCancel() }
         var count = try await transfer(video.urls,dir.appendingPathComponent("video.mp4"),session:session,kind:.video,update:update)
-        if !streams.audioURLs.isEmpty {
-            let bytes = try await transfer(streams.audioURLs,dir.appendingPathComponent("audio.m4a"),session:session,kind:.audio,update:update)
-            count += bytes
+        var audio = streams.selection(preference.audio).sound
+        if let track = audio {
+            let target = dir.appendingPathComponent("audio.m4a")
+            do {
+                count += try await transfer(track.track.urls,target,session:session,kind:.audio,update:update)
+            } catch {
+                try Task.checkCancellation()
+                guard let regular = streams.ordinary,regular.id != track.id,(error as NSError).domain != NSCocoaErrorDomain else { throw error }
+                audio = regular
+                count += try await transfer(regular.track.urls,target,session:session,kind:.audio,update:update)
+            }
+        } else if !streams.sounds.isEmpty {
+            throw Failure("没有可缓存的普通音轨，请重新选择可用音质")
         }
         try Task.checkCancellation()
-        let resources = try await extras(job,dir:dir,duration:streams.duration,wifi:wifi,update:update)
-        return SavedVideo(item:job.item,separateAudio:streams.audio != nil,bytes:count + resources.size,resources:resources)
+        var resources = try await extras(job,dir:dir,duration:streams.duration,wifi:wifi,update:update)
+        resources.audioLabel = audio?.label
+        resources.codecLabel = VideoCodec.family(video.codec)?.title
+        return SavedVideo(item:job.item,separateAudio:audio != nil,bytes:count + resources.size,resources:resources)
     }
 
     private static func extras(_ job:CacheJob,dir:URL,duration:Int,wifi:Bool,
@@ -227,7 +240,7 @@ enum SampleTransfer {
     static func sources() throws -> Streams {
         try Streams(Wire(["dash":["duration":30,
             "video":[["id":16,"baseUrl":origin + "unavailable","backupUrl":[origin + video],"codecs":"avc1"]],
-            "audio":[["baseUrl":origin + audio,"bandwidth":96000]]]]))
+            "audio":[["id":30232,"baseUrl":origin + audio,"bandwidth":96000]]]]))
     }
     static func file(_ name:String) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(name)

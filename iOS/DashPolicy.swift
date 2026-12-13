@@ -1,0 +1,211 @@
+// GPL-3.0 · VideoResponse, VideoQuality, AudioStreamSelectionPolicy and AdaptiveDashTrackPolicy
+import Foundation
+#if os(iOS)
+import VideoToolbox
+import AVFoundation
+#endif
+
+enum VideoCodec:String,CaseIterable,Sendable {
+    case avc = "avc1", hevc = "hev1", av1 = "av01", dolby = "dvh1"
+    var title:String {
+        switch self { case .avc: return "AVC"; case .hevc: return "HEVC"; case .av1: return "AV1"; case .dolby: return "杜比视界" }
+    }
+    var rank:Int {
+        switch self { case .avc: return 1; case .hevc: return 2; case .av1: return 3; case .dolby: return 4 }
+    }
+    static func family(_ raw:String) -> Self? {
+        let value = raw.trimmed.lowercased()
+        if value.hasPrefix("dvh1") || value.hasPrefix("dvhe") { return .dolby }
+        if value.hasPrefix("av01") { return .av1 }
+        if value.hasPrefix("hev") || value.hasPrefix("hvc") { return .hevc }
+        if value.hasPrefix("avc") { return .avc }
+        return nil
+    }
+    static var available:Set<Self> {
+        #if os(iOS)
+        var supported:Set<Self> = [.avc]
+        if VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) {
+            supported.insert(.hevc)
+            if AVPlayer.availableHDRModes.contains(.dolbyVision) { supported.insert(.dolby) }
+        }
+        if VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) { supported.insert(.av1) }
+        return supported
+        #else
+        return [.avc,.hevc]
+        #endif
+    }
+}
+
+struct TrackPreference:Sendable,Codable {
+    var first:VideoCodec = .hevc
+    var second:VideoCodec = .avc
+    var audio:Int = Pai.autoAudio
+    static func requested(_ preference:Int,last:Int) -> Int {
+        let id = preference == Pai.followLastAudio ? last : preference
+        return id > 0 ? id : Pai.autoAudio
+    }
+    static func saved(_ defaults:UserDefaults = .standard) -> Self {
+        let first = VideoCodec(rawValue:defaults.string(forKey:"firstCodec") ?? "") ?? .hevc
+        let backup = VideoCodec(rawValue:defaults.string(forKey:"secondCodec") ?? "") ?? .avc
+        let setting = defaults.object(forKey:"defaultAudio") as? Int ?? Pai.followLastAudio
+        let remembered = defaults.integer(forKey:"lastAudio")
+        return Self(first:first,second:backup == first ? (first == .avc ? .hevc : .avc) : backup,
+                    audio:requested(setting,last:remembered))
+    }
+    func score(_ codec:VideoCodec) -> Int {
+        codec.rank + (first == codec ? 10 : second == codec ? 6 : 0)
+    }
+}
+extension VideoCodec:Codable {}
+
+struct Translation:Sendable,Identifiable,Equatable {
+    let id:String
+    let name:String
+    static func valid(_ code:String) -> Bool {
+        code.utf8.count <= 32 && code.range(of:"^[a-zA-Z0-9]+([-_][a-zA-Z0-9]+)*$",options:.regularExpression) != nil
+    }
+    static func read(_ input:Wire) -> [Self] {
+        var seen = Set<String>()
+        return input["items"].list.compactMap { item in
+            let code = item["lang_code"].text.trimmed
+            guard valid(code),seen.insert(code).inserted else { return nil }
+            return Self(id:code,name:item["lang_doc"].text.trimmed.or(code))
+        }
+    }
+}
+
+struct Streams: Sendable {
+    struct Track: Identifiable, Sendable, Equatable {
+        let id: Int
+        let urls: [URL]
+        var url: URL { urls[0] }
+        let bandwidth: Int
+        let codec: String
+        init?(_ raw: Wire) {
+            let primary = [raw["baseUrl"],raw["base_url"],raw["url"]]
+            let candidates = primary + raw["backupUrl"].list + raw["backup_url"].list
+            var seen = Set<URL>()
+            let valid = candidates.compactMap { $0.text.secureURL }.filter { seen.insert($0).inserted }
+            guard !valid.isEmpty else { return nil }
+            urls = Array(MediaRoute.ordered(valid).prefix(3))
+            id = raw["id"].int
+            bandwidth = raw["bandwidth"].int
+            codec = raw["codecs"].text.trimmed.lowercased()
+        }
+    }
+    struct Sound:Identifiable,Sendable,Equatable {
+        enum Kind:Int,Sendable { case lossless,dolby,standard }
+        let track:Track
+        let kind:Kind
+        var id:Int { track.id }
+        var label:String {
+            switch kind {
+            case .lossless: return Pai.audioQuality[30251] ?? "Hi-Res 无损"
+            case .dolby: return Pai.audioQuality[30250] ?? "杜比全景声"
+            case .standard:
+                if [30216,30232,30280].contains(id), let label = Pai.audioQuality[id] { return label }
+                return track.bandwidth > 0 ? "\(track.bandwidth/1000)K" : String(id)
+            }
+        }
+        init?(_ row:Wire,lossless:Bool = false) {
+            guard let track = Track(row),track.id > 0 else { return nil }
+            self.track = track
+            let codec = track.codec.replacingOccurrences(of:"_",with:"-").replacingOccurrences(of:" ",with:"")
+            if codec == "ec3" || codec.contains("ec-3") || codec.contains("e-ac-3") || codec.contains("eac3") ||
+                (codec.isEmpty && [30250,30255].contains(track.id)) { kind = .dolby }
+            else if lossless || codec == "flac" || (codec.isEmpty && track.id == 30251) { kind = .lossless }
+            else { kind = .standard }
+        }
+        static func read(_ dash:Wire) -> [Self] {
+            var items:[Self] = []
+            if let item = Self(dash["flac"]["audio"],lossless:true) { items.append(item) }
+            if dash["dolby"]["type"].int > 0 {
+                items += dash["dolby"]["audio"].list.compactMap { Self($0) }
+            }
+            items += dash["audio"].list.compactMap { Self($0) }
+            var seen = Set<Int>()
+            let unique = items.sorted { $0.track.bandwidth > $1.track.bandwidth }.filter { seen.insert($0.id).inserted }
+            return unique.sorted {
+                if $0.kind != $1.kind { return $0.kind.rawValue < $1.kind.rawValue }
+                return $0.track.bandwidth > $1.track.bandwidth
+            }
+        }
+    }
+
+    struct AudioChoice:Sendable {
+        enum Reason:Sendable { case speed, unavailable, noTrack }
+        let sound:Sound?
+        let reason:Reason?
+    }
+
+    let choices:[Track]
+    let variants:[Track]
+    let sounds:[Sound]
+    let duration:Int
+    let languages:[Translation]
+    let language:String
+    var audioURLs:[URL] { selection(Pai.autoAudio).sound?.track.urls ?? [] }
+    var audio:URL? { audioURLs.first }
+    var ordinary:Sound? { sounds.first { $0.kind == .standard } }
+
+    static func requireAccess(_ root:Wire) throws {
+        guard root["v_voucher"].text.trimmed.isEmpty, root["video_info"]["v_voucher"].text.trimmed.isEmpty else {
+            throw Failure("平台要求安全验证，请在哔哩哔哩官方页面完成验证后重试",-352)
+        }
+    }
+    init(_ root:Wire,preference:TrackPreference = TrackPreference(),available:Set<VideoCodec> = VideoCodec.available,
+         requestedLanguage:String = "") throws {
+        try Self.requireAccess(root)
+        let info = root["video_info"].exists ? root["video_info"] : root
+        let dash = info["dash"]
+        languages = Translation.read(info["ai_audio"])
+        language = info["cur_language"].exists ? info["cur_language"].text.trimmed : requestedLanguage
+        let candidates = dash["video"].list.compactMap(Track.init)
+        let video = candidates.filter { track in
+            guard let family = VideoCodec.family(track.codec) else { return track.codec.isEmpty }
+            return available.contains(family)
+        }.sorted { a,b in
+            if a.id != b.id { return a.id > b.id }
+            let left = VideoCodec.family(a.codec).map(preference.score) ?? 0
+            let right = VideoCodec.family(b.codec).map(preference.score) ?? 0
+            if left != right { return left > right }
+            return (a.bandwidth > 0 ? a.bandwidth:Int.max) < (b.bandwidth > 0 ? b.bandwidth:Int.max)
+        }
+        if !video.isEmpty {
+            var seen = Set<Int>()
+            variants = video
+            choices = video.filter { seen.insert($0.id).inserted }
+            sounds = Sound.read(dash)
+            duration = dash["duration"].int
+        } else if let raw = info["durl"].list.first, let single = Track(raw) {
+            guard info["durl"].list.count == 1 else { throw Failure("暂不支持多段 FLV，请在官方页面打开") }
+            choices = [single]; variants = [single]; sounds = []
+            duration = raw["length"].int / 1000
+        } else { throw Failure(candidates.isEmpty ? "未取得可用视频流，请检查账号权限或使用官方页面" : "设备不支持提供的视频编码") }
+    }
+    func select(_ quality:Int) -> Track {
+        choices.first { $0.id <= quality } ?? choices[choices.count-1]
+    }
+    func alternatives(for track:Track) -> [Track] {
+        var seen = Set(track.urls)
+        return variants.filter { candidate in
+            guard candidate.id == track.id, seen.isDisjoint(with:candidate.urls) else { return false }
+            seen.formUnion(candidate.urls)
+            return true
+        }
+    }
+    func selection(_ preference:Int,rate:Float = 1) -> AudioChoice {
+        let request = preference > 0 ? preference : Pai.autoAudio
+        let exact = sounds.first { $0.id == request }
+        let premium = [30250,30255,30251].contains(request) || (exact?.kind ?? .standard) != .standard
+        let fast = rate > Pai.premiumAudioSpeed && premium
+        if fast || request == Pai.autoAudio {
+            return AudioChoice(sound:ordinary,reason:ordinary == nil ? .noTrack : fast ? .speed : nil)
+        }
+        if let exact { return AudioChoice(sound:exact,reason:nil) }
+        if [30250,30255,30251].contains(request),let dolby = sounds.first(where:{ $0.kind == .dolby }) {
+            return AudioChoice(sound:dolby,reason:request == 30251 ? .unavailable : nil)
+        }
+        return AudioChoice(sound:ordinary,reason:ordinary == nil ? .noTrack : .unavailable)
+    }
+}

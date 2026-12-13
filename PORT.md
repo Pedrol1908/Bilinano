@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.4.2 功能对照
+# BiliPai 0.13.2 与 iOS 0.4.3 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -9,7 +9,7 @@
 | 上游入口 | 进度 | iOS 入口与差异 | 对应代码 |
 | --- | --- | --- | --- |
 | Home | 部分 | 首页推荐、关注、热门、直播与可选频道，推荐失败时明确标出热门回退。缺少 Android 全部信息流样式和反馈策略 | App.swift |
-| ListenVideo | 部分 | 听视频队列、上下首、系统媒体控制、定时与淡出，未覆盖所有音效和音频路由 | PlaybackUI.swift |
+| ListenVideo | 部分 | 听视频队列、上下首、可用音轨与 AI 配音、系统媒体控制、定时与淡出，未覆盖所有音效和音频路由 | PlaybackUI.swift |
 | Search | 部分 | 视频、UP 主、番剧、影视、直播间以及专栏与话题。支持网页联想和视频时长、分区筛选，缺少 gRPC 联想及部分高级筛选 | Explore.swift |
 | SearchTrending | 有实现 | 搜索框下方的热搜与本机记录 | Explore.swift |
 | TopicDetail | 部分 | 从搜索或动态进入话题动态分页，缺少多种话题排序 | Activity.swift |
@@ -33,17 +33,17 @@
 | MatchInfo | 部分 | 队名、比分、阶段、直播间和可用回放 | Discovery.swift |
 | LiveFollowing | 部分 | 关注的正在直播账号，未展示全部未开播预约 | Browse.swift |
 | Following | 部分 | 关注、粉丝、关注与取消关注，缺少完整分组和粉丝管理 | Space.swift |
-| DownloadList | 部分 | 分集选择、批量队列、并发、暂停、续传、轨道检查和删除。进程退出后可手动恢复，尚无持续后台下载或合并导出 | CacheViews.swift |
+| DownloadList | 部分 | 分集选择、批量队列、并发、暂停、续传、音质偏好、实际轨道信息、轨道检查和删除。进程退出后可手动恢复，尚无持续后台下载或合并导出 | CacheViews.swift |
 | OfflineVideoPlayer | 部分 | 沙盒内选集、音视频与进度，允许的番剧可缓存，可选逐轨缓存字幕及普通弹幕，可切换语言与双语字幕并读取旧版单轨文件。缓存由本机账号共用，未支持特殊弹幕 | Transport.swift |
 | Dynamic | 部分 | 动态翻页、视频筛选、文字发布、关闭评论、点赞、转发和删除本人动态。缺少图文上传、投票、预约和编辑 | Activity.swift |
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及评论回复，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |
 | ArticleDetail | 部分 | 正文、图片、文集、作者、赞、收藏和评论。复杂富文本可打开官方排版 | Reading.swift |
-| Story | 部分 | 分区与发现中上下翻页播放短视频，未涵盖全部手势 | ShortVideo.swift |
+| Story | 部分 | 分区与发现中上下翻页播放短视频，可选音质与 AI 配音，未涵盖全部手势 | ShortVideo.swift |
 | OpenSourceLicenses | 有实现 | 设置中查看 GPLv3 和原作者声明 | Account.swift |
 | AppearanceSettings | 部分 | 跟随系统、浅色、深色、主题色和液态玻璃，未覆盖 Android 皮肤 | Account.swift |
 | HomeSettings | 部分 | 首页频道排序、列数与缩放，缺少全部推荐过滤选项 | Account.swift |
-| PlaybackSettings | 部分 | 画质、自动播放、续播、倍速和弹幕样式，分段章节、双指横向或纵向调速、全屏双击跳转、顺序和循环播放、鼠标滚轮，未移植所有解码器和高级手势 | PlayerTools.swift |
+| PlaybackSettings | 部分 | 画质、优先和备选编码、默认音质、自动播放、续播、倍速和弹幕样式，分段章节、双指横向或纵向调速、全屏双击跳转、顺序和循环播放、鼠标滚轮，未移植所有解码器和高级手势 | PlayerTools.swift |
 | SpacePrivacySettings | 有实现 | 按服务器提供的字段展示开关，处理反向字段，仅提交变化 | SettingsTools.swift |
 | LoginActivitySettings | 有实现 | 设置的隐私区和账号记录页可查看本机标记、设备名称、来源、时间、登录 IP 与地区。设备与日志可独立刷新。需要平台签发的 HD 凭据查询设备，网页登录仅可查日志，尚未实测账号 | LoginSecurity.swift |
 | PermissionSettings | 系统 | 查看相机授权状态，进入系统设置管理权限 | SettingsTools.swift |
@@ -62,7 +62,7 @@
 | CommentFraudHistorySettings | 部分 | 可选保存本人近期评论，手动核对访客接口的返回页，未命中不能推断删除或屏蔽 | Management.swift |
 | IconSettings | 按要求移除 | 仅保留 BiliPai 蓝作为主屏幕图标，不打包额外图标和切换菜单 | — |
 | AnimationSettings | 部分 | 减少应用内动画和底栏收起，缺少精细动画参数 | SettingsTools.swift |
-| VideoPlayer | 部分 | 按分集编号并行请求并核对详情、音视频备用地址切换、分段章节、横屏选集、大屏侧栏、视频标签、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。互动视频可按剧情条件显示选项，支持定时选择、坐标选项、同分集跳转和切换视频轨。原生全屏接入剧情选择、弹幕与字幕，支持失败后重选，需真机确认全屏切换与线上复杂剧情。支持主副字幕、逐字高亮、时间偏移、字幕跳转与文件导入导出。缺少完整投屏及自定义字幕字体等 | PlaybackUI.swift |
+| VideoPlayer | 部分 | 按分集编号并行请求并核对详情、音视频备用地址和同画质编码切换、音质和 AI 配音选择、分段章节、横屏选集、大屏侧栏、视频标签、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。互动视频可按剧情条件显示选项，支持定时选择、坐标选项、同分集跳转和切换视频轨。原生全屏接入剧情选择、弹幕与字幕，支持失败后重选，需真机确认全屏切换与线上复杂剧情。支持主副字幕、逐字高亮、时间偏移、字幕跳转与文件导入导出。缺少完整投屏及自定义字幕字体等 | PlaybackUI.swift |
 | Space | 部分 | 作者资料、可下拉的空间头图、开播入口、投稿、动态、合集、专栏、音频、关注与粉丝。未覆盖商店、支持者和勋章墙 | Space.swift |
 | SeasonSeriesDetail | 有实现 | 合集和系列分别查询并分页 | Browse.swift |
 | Live | 部分 | HLS、WSS 实时弹幕、历史回退、发送、醒目留言、勋章与账号级过滤。缺礼物、投票与房管工具 | PlayerTools.swift |
@@ -97,4 +97,5 @@
 - [生成器](Tools/import_bilipai.py) 从锁定版本的 Git 对象提取接口、参数、主题、图标、上游导航、分区和空间隐私字段。[来源哈希](Tools/upstream.json) 和 [移植映射](Tools/ports.json) 可用于复核。
 - [模型与策略测试](Tests/main.swift) 使用构造数据，覆盖登录校验、加密、消息、分页、进度、历史、分区、隐私和配置导入等。测试数量不等于真机验收的功能数量。
 - [设备包检查](Tools/check_ipa.py) 检查 ZIP、Info.plist、ARM64 可执行文件、设备 SDK、最低系统、图标和许可文件。[模拟器脚本](Tools/simulator.sh) 使用独立 Debug 构建检查界面、上游脚本、断点续传、线上双轨播放及缓存后的本机回放。上游两份 30 秒样本从 Android 的 debug 目录直接注入模拟器沙盒，未打进真机包。公开接口可能临时返回 HTTP 412，测试结果以对应运行记录为准。
+- 音质选项根据当前平台返回的音轨列出，自动模式仅选普通音轨。AV1、HEVC 和杜比视界依赖设备支持。杜比、无损和配音还需用符合条件的视频、设备和音响实测，选中音轨不能证明实际音频输出格式。
 - 未使用真实账号发送验证码、私信、评论、投币、清理列表或修改收藏。还需验证平台风控、跨设备传输、弱网、长时间双轨同步、外设、后台音频、WebDAV 和实际签名安装。watchOS、tvOS、小组件、Android Auto、独立插件生态及其他直播平台均不在当前 iOS 应用中。

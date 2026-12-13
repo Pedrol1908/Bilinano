@@ -9,6 +9,19 @@ import MediaPlayer
     private let sound = AVPlayer()
     private weak var library: Library?
     private var streams: Streams?
+    @ObservationIgnored private var backupVariants:[Streams.Track] = []
+    @ObservationIgnored private var languageWork:Task<Void,Never>?
+    private(set) var currentVideo:Streams.Track?
+    private(set) var currentAudio:Streams.Sound?
+    private(set) var audioRequest = Pai.autoAudio
+    private(set) var audioHint:String?
+    private(set) var changingLanguage = false
+    private(set) var languages:[Translation] = []
+    var language:String { streams?.language ?? "" }
+    var audioOptions:[Streams.Sound] { streams?.sounds ?? [] }
+    var ordinaryAudio:Bool { streams?.ordinary != nil }
+    var codecName:String? { currentVideo.flatMap { VideoCodec.family($0.codec)?.title } ?? localCopy?.resources?.codecLabel }
+    var audioName:String? { currentAudio?.label ?? localCopy?.resources?.audioLabel }
     @ObservationIgnored private var videoHosts = [URL]()
     @ObservationIgnored private var audioHosts = [URL]()
     @ObservationIgnored private var requestedTime:Double = 0
@@ -112,6 +125,7 @@ import MediaPlayer
             return
         }
         let defaults = UserDefaults.standard
+        audioRequest = TrackPreference.saved(defaults).audio
         let preferred = defaults.integer(forKey: "quality")
         let target = preferred > 0 ? preferred : 80
         let autoplay = continuing || audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true)
@@ -167,6 +181,7 @@ import MediaPlayer
         }
         try Task.checkCancellation()
         streams = result
+        languages = item.episode == 0 ? result.languages : []
         let track = result.select(target)
         quality = track.id
         duration = Double(result.duration > 0 ? result.duration : item.duration)
@@ -184,22 +199,108 @@ import MediaPlayer
     }
 
     private func install(track:Streams.Track,streams:Streams,jump:Double,autoplay:Bool) {
+        currentVideo = track
+        quality = track.id
+        backupVariants = streams.alternatives(for:track)
         videoHosts = track.urls
-        audioHosts = streams.audioURLs
-        install(video:track.url,audio:streams.audio,jump:jump,autoplay:autoplay)
+        let choice = streams.selection(audioRequest,rate:rate)
+        audioHint = audioMessage(choice)
+        currentAudio = choice.sound
+        audioHosts = choice.sound?.track.urls ?? []
+        install(video:track.url,audio:audioHosts.first,jump:jump,autoplay:autoplay)
     }
 
-    // Keep the healthy track on its existing CDN. Failed URLs are not used again for this selection.
+    private func audioMessage(_ choice:Streams.AudioChoice) -> String? {
+        switch choice.reason {
+        case .speed: return "超过 1.5 倍速，暂用普通音质"
+        case .unavailable: return "所选音质不可用，已切换到 " + (choice.sound?.label ?? "普通音质")
+        case .noTrack: return audioOptions.isEmpty ? nil : "没有可用的普通音轨，请尝试其他音质或调整倍速"
+        case nil: return nil
+        }
+    }
+
+    // Use the remaining URLs for the affected track before trying a different codec.
     private func retryMedia(video:Bool,sound:Bool) -> Bool {
         guard !offline,!live,!videoHosts.isEmpty else { return false }
         let mainIsAudio = audioOnly && !audioHosts.isEmpty
         let nextAudio = sound || (mainIsAudio && video)
         let nextVideo = video && !mainIsAudio
-        guard !nextVideo || videoHosts.count > 1, !nextAudio || audioHosts.count > 1 else { return false }
-        if nextVideo { videoHosts.removeFirst() }
-        if nextAudio { audioHosts.removeFirst() }
+        if nextVideo {
+            if videoHosts.count > 1 { videoHosts.removeFirst() }
+            else if !backupVariants.isEmpty {
+                let candidate = backupVariants.removeFirst()
+                currentVideo = candidate
+                videoHosts = candidate.urls
+            } else { return false }
+        }
+        if nextAudio {
+            if audioHosts.count > 1 { audioHosts.removeFirst() }
+            else if let ordinary = streams?.ordinary, ordinary.id != currentAudio?.id {
+                currentAudio = ordinary
+                audioHosts = ordinary.track.urls
+                audioHint = "音轨加载失败，已切换到 " + ordinary.label
+            } else { return false }
+        }
         install(video:videoHosts[0],audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay)
         return true
+    }
+
+    func changeAudio(_ request:Int) {
+        guard !storySwitching, !changingLanguage,
+              (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }) else { return }
+        audioRequest = request
+        UserDefaults.standard.set(request,forKey:"lastAudio")
+        refreshAudio()
+    }
+
+    // Keep the video and its clock running while changing only the separate DASH sound.
+    private func refreshAudio() {
+        guard let streams,let video = videoHosts.first,!offline,!live else { return }
+        let choice = streams.selection(audioRequest,rate:rate)
+        audioHint = audioMessage(choice)
+        guard let next = choice.sound, currentAudio != next else { return }
+        let resume = player.rate > 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        currentAudio = next
+        audioHosts = next.track.urls
+        if audioOnly || !ready {
+            install(video:video,audio:next.track.url,jump:clock,autoplay:resume)
+        } else {
+            sound.pause()
+            player.isMuted = true
+            sound.replaceCurrentItem(with:asset(next.track.url))
+            sound.seek(to:CMTime(seconds:clock,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
+            lastCorrection = .distantPast
+        }
+    }
+
+    func changeLanguage(_ value:String) {
+        guard let item = source, item.episode == 0, !offline, !live, ready, !changingLanguage,
+              !storySwitching, storyPrompt == nil, let library, library.account?.id == owner, value != language,
+              value.isEmpty || languages.contains(where:{ $0.id == value }) else { return }
+        let token = iteration
+        let qn = quality > 0 ? quality : 80
+        changingLanguage = true
+        languageWork?.cancel()
+        languageWork = Task { [weak self] in
+            defer { if let self, self.iteration == token { self.changingLanguage = false } }
+            do {
+                let updated = try await Service.shared.streams(for:item,quality:qn,language:value)
+                try Task.checkCancellation()
+                guard let self,self.iteration == token,self.source?.key == item.key,self.owner == library.account?.id,
+                      self.ready,self.storyPrompt == nil,!self.storySwitching else { return }
+                guard updated.language == value,updated.selection(self.audioRequest,rate:self.rate).sound != nil else {
+                    throw Failure("没有取得所选配音，已保留原音轨")
+                }
+                let resume = self.player.rate > 0 || self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                self.streams = updated
+                if !updated.languages.isEmpty { self.languages = updated.languages }
+                let track = updated.select(qn)
+                self.install(track:track,streams:updated,jump:self.clock,autoplay:resume)
+            } catch {
+                guard let self, self.iteration == token, !Task.isCancelled else { return }
+                self.audioHint = "配音切换失败。\(error.localizedDescription)"
+            }
+        }
     }
 
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool) {
@@ -268,7 +369,10 @@ import MediaPlayer
                     }
                 }
             }
-            if player.rate > 0 && player.rate != rate { rate = player.rate }
+            if player.rate > 0 && player.rate != rate {
+                rate = player.rate
+                refreshAudio()
+            }
         }
         if sound.currentItem != nil {
             if player.timeControlStatus != .playing { sound.pause() }
@@ -403,6 +507,7 @@ import MediaPlayer
                     target.duration = streams.duration
                     self.source = target
                     self.streams = streams
+                    self.languages = streams.languages
                     let track = streams.select(wanted)
                     self.quality = track.id
                     self.install(track:track,streams:streams,jump:next.start,autoplay:resume)
@@ -443,14 +548,15 @@ import MediaPlayer
     }
 
     func changeQuality(_ q: Int) {
-        guard let streams, q != quality else { return }
+        guard let streams, q != quality, !storySwitching, !changingLanguage else { return }
         let track = streams.select(q)
         quality = track.id
-        install(track:track,streams:streams,jump:clock,autoplay:playing)
+        install(track:track,streams:streams,jump:clock,autoplay:player.rate > 0 || buffering)
     }
     func speed(_ value: Float) {
         rate = value
         player.defaultRate = rate
+        refreshAudio()
         if playing { play() }
     }
     func setTimer(_ minutes: Int) {
@@ -536,6 +642,9 @@ import MediaPlayer
         iteration = UUID()
         runner?.cancel()
         runner = nil
+        languageWork?.cancel(); languageWork = nil
+        currentVideo = nil; currentAudio = nil; languages = []; changingLanguage = false
+        audioRequest = Pai.autoAudio; audioHint = nil; backupVariants = []
         branchWork?.cancel(); branchWork = nil
         story = nil; storyPrompt = nil; handledQuestion = nil
         storyDeadline = nil; storySeconds = nil; storySwitching = false

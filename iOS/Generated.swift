@@ -188,6 +188,10 @@ enum Pai {
     static let resumeMS = 15_000
     static let deltaMS = 8_000
     static let speeds: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.3, 1.5, 1.75, 2, 2.5, 3]
+    static let audioQuality = [30216: "64K", 30232: "132K", 30280: "192K", 30250: "杜比全景声", 30255: "杜比全景声", 30251: "Hi-Res无损"]
+    static let followLastAudio = -2
+    static let autoAudio = -1
+    static let premiumAudioSpeed: Float = 1.5
     static let quality = [6: "240P 极速", 16: "360P 流畅", 32: "480P 清晰", 64: "720P 高清", 74: "720P60 高帧率", 80: "1080P 高清", 112: "1080P+ 高码率", 116: "1080P60 高帧率", 120: "4K 超清", 125: "HDR 真彩色", 126: "杜比视界", 127: "8K 超高清", 129: "HDR Vivid"]
     static let BiliPink = 0xFA7298
     static let iOSSystemBlue = 0x007AFF

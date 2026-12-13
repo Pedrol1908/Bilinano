@@ -24,7 +24,7 @@ enum PrivacyFields {
 enum ConfigProfile {
     static let sections = [
         "appearance":["glass","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
-        "playback":["quality","autoplay","skipOpEd","completionChoice","continueParts","continueList","doubleTapSeek","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel"],
+        "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","skipOpEd","completionChoice","continueParts","continueList","doubleTapSeek","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel"],
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
@@ -55,6 +55,10 @@ enum ConfigProfile {
                 let raw = group[key]
                 if key == "channels" {
                     values[key] = HomeSection.resolve(raw.text).map(\.rawValue).joined(separator:",")
+                } else if key == "firstCodec" || key == "secondCodec" {
+                    if let codec = VideoCodec(rawValue:raw.text) { values[key] = codec.rawValue }
+                } else if key == "defaultAudio" {
+                    if Pai.audioQuality[raw.int] != nil || [Pai.autoAudio,Pai.followLastAudio].contains(raw.int) { values[key] = raw.int }
                 } else if key == "quality" {
                     if Pai.quality[raw.int] != nil { values[key] = raw.int }
                 } else if key == "tint" {
@@ -65,6 +69,9 @@ enum ConfigProfile {
                     else { values[key] = Int(n) }
                 } else if ["0","1","true","false"].contains(raw.text) { values[key] = raw.yes }
             }
+        }
+        if let first = values["firstCodec"] as? String, first == values["secondCodec"] as? String {
+            values["secondCodec"] = first == VideoCodec.avc.rawValue ? VideoCodec.hevc.rawValue : VideoCodec.avc.rawValue
         }
         guard !values.isEmpty else { throw Failure("没有可导入的 iOS 配置项") }
         return values

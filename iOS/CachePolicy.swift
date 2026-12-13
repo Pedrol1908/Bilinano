@@ -64,6 +64,7 @@ struct CacheIdentity:Codable,Equatable {
 struct CacheOptions: Codable,Sendable {
     var captions = false
     var danmaku = false
+    var preference:TrackPreference? = nil
 }
 
 struct CacheInventory: Codable,Sendable {
@@ -71,6 +72,8 @@ struct CacheInventory: Codable,Sendable {
     var captions = false
     var captionTracks:[CaptionTrack]?
     var expectedCaptions:Int?
+    var audioLabel:String?
+    var codecLabel:String?
     var availableCaptions:[CaptionTrack] {
         guard captions else { return [] }
         return captionTracks ?? [.legacy]
@@ -79,7 +82,7 @@ struct CacheInventory: Codable,Sendable {
     var expected = 0
     var size:Int64 = 0
     var summary:String {
-        var label = ""
+        var label = [codecLabel,audioLabel].compactMap { $0 }.map { " · " + $0 }.joined()
         if requested.captions {
             if let count = expectedCaptions, count > 0 { label += " · 字幕 \(availableCaptions.count)/\(count) 轨" }
             else { label += captions ? " · 有字幕" : " · 未取得字幕" }

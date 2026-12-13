@@ -32,7 +32,10 @@ struct StoryFeed: View {
                             HStack {
                                 NavigationLink("详情和评论",value:row).buttonStyle(.borderedProminent)
                                 Spacer()
-                                Menu { VideoMenu(item:row) } label: { Image(systemName:"ellipsis.circle").font(.title2) }
+                                Menu {
+                                    if selected == row.id { TrackControls(engine:player) }
+                                    VideoMenu(item:row)
+                                } label: { Image(systemName:"ellipsis.circle").font(.title2) }
                             }
                         }.padding().foregroundStyle(.white)
                             .background(LinearGradient(colors:[.clear,.black.opacity(0.82)],startPoint:.top,endPoint:.bottom))

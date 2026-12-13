@@ -310,6 +310,7 @@ struct DetailPlayer: View {
             }
             if !engine.live { RateAction(engine: engine) }
             Menu {
+                TrackControls(engine:engine)
                 if !engine.qualities.isEmpty {
                     Section("清晰度") {
                         ForEach(engine.qualities, id: \.self) { code in
@@ -363,6 +364,7 @@ struct DetailPlayer: View {
                 Label(Format.count(entry.danmaku), systemImage: "text.bubble")
                 Text(Format.age(entry.date))
             }.font(.caption).foregroundStyle(.secondary)
+            TrackSummary(engine:engine)
             ChapterList(engine:engine,segments:segments)
             if !tags.isEmpty {
                 ScrollView(.horizontal) {
@@ -482,6 +484,10 @@ struct Listen: View {
                             Text(entry.name).font(.subheadline).foregroundStyle(.secondary)
                             if engine.busy || engine.buffering { ProgressView() }
                             if let error = engine.error { Text(error).foregroundStyle(.secondary).font(.footnote) }
+                            TrackSummary(engine:engine)
+                            if !engine.audioOptions.isEmpty || !engine.languages.isEmpty {
+                                Menu("音质与配音") { TrackControls(engine:engine) }
+                            }
                             Slider(value: Binding(get: { min(engine.clock, max(1,engine.duration)) }, set: engine.seek), in: 0...max(1,engine.duration))
                             HStack {
                                 Text(Format.clock(Int(engine.clock))); Spacer(); Text(Format.clock(Int(engine.duration)))

@@ -61,7 +61,12 @@ out("Tools/routes.json", json.dumps(dict(screens), indent=2))
 wbi = kotlin("WbiUtils")
 colors = kotlin("Color", "design-tokens/")
 home = kotlin("HomeFeedRequestPolicy")
-quality = kotlin("VideoQuality").split("enum class AudioQuality")[0]
+quality, audio_src = kotlin("VideoQuality").split("enum class AudioQuality")
+audio_qualities = re.findall(r'^\s+[A-Z_0-9]+\((\d+), "([^"]+)"\)', audio_src.split("enum class VideoDecodeFormat")[0], re.M)
+assert len(audio_qualities) == 6
+audio_default = extract(kotlin("PlayerSettingsStore"),r'const val DEFAULT_AUDIO_QUALITY_FOLLOW_LAST = (-?\d+)')
+audio_auto = extract(kotlin("AudioStreamModels"),r'const val AUDIO_QUALITY_AUTO = (-?\d+)')
+audio_limit = extract(kotlin("AdaptiveDashTrackPolicy"),r'const val PREMIUM_AUDIO_SPEED_COMPATIBILITY_THRESHOLD = ([\d.]+)f')
 speed = kotlin("PlaybackSpeedPolicy")
 timer = kotlin("PlayerSleepTimerPolicy")
 fade = kotlin("SleepTimerFadePolicy")
@@ -146,6 +151,10 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "    static let resumeMS = " + extract(resume, r'minResumePositionMs: Long = ([\d_]+)L'),
         "    static let deltaMS = " + extract(resume, r'minDeltaFromCurrentMs: Long = ([\d_]+)L'),
         "    static let speeds: [Float] = [" + speeds + "]",
+        "    static let audioQuality = [" + ", ".join(f'{k}: "{v}"' for k,v in audio_qualities) + "]",
+        "    static let followLastAudio = " + audio_default,
+        "    static let autoAudio = " + audio_auto,
+        "    static let premiumAudioSpeed: Float = " + audio_limit,
         "    static let quality = [" + ", ".join(f'{k}: "{v}"' for k,v in qualities) + "]"]
 for key in ["BiliPink","iOSSystemBlue","iOSPurple","BiliBackground","DarkBackground","DarkSurface"]:
     rows.append("    static let " + key + " = 0x" + extract(colors, rf'val {key} = Color\(0xFF(\w+)\)'))
@@ -187,6 +196,7 @@ ports = {
     "Policies.swift": "HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
     "Models.swift": "FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",
     "Network.swift Account.swift": "ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
+    "DashPolicy.swift TrackControls.swift": "VideoQuality VideoResponse PlayerSettingsStore AudioStreamModels AudioStreamSelectionPolicy AdaptiveDashTrackPolicy VideoLoadPolicy BottomControlBar VideoSettingsPanel DownloadPreferenceControls",
     "Catalog.swift Explore.swift": "CdnUrlClassifier VideoResponse VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
     "Library.swift": "HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Transport.swift PlaybackUI.swift": "VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
