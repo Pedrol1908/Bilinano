@@ -73,6 +73,12 @@ import MediaPlayer
     @ObservationIgnored private var hasPlayed = false
     @ObservationIgnored private var lastCorrection = Date.distantPast
     @ObservationIgnored private var finishToken: NSObjectProtocol?
+    @ObservationIgnored private var failureTokens:[NSObjectProtocol] = []
+    @ObservationIgnored private var videoWatch = StallWatch()
+    @ObservationIgnored private var audioWatch = StallWatch()
+    @ObservationIgnored private var refreshWork:Task<Void,Never>?
+    @ObservationIgnored private var recovery = SourceRecovery()
+    private(set) var recoveryHint:String?
     @ObservationIgnored private var commands: [(MPRemoteCommand,Any)] = []
     @ObservationIgnored private var iteration = UUID()
     var qualities: [Int] { streams?.choices.map(\.id).filter { $0 > 0 } ?? [] }
@@ -219,6 +225,132 @@ import MediaPlayer
         }
     }
 
+    private func monitorFailure(_ item:AVPlayerItem,audio:Bool) {
+        let token = iteration
+        let observer = NotificationCenter.default.addObserver(forName:AVPlayerItem.failedToPlayToEndTimeNotification,
+                                                              object:item,queue:.main) { [weak self,weak item] event in
+            let error = event.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+            Task { @MainActor in
+                guard let self,let item,self.iteration == token,self.ready,
+                      (audio ? self.sound : self.player).currentItem === item else { return }
+                self.monitor?.cancel()
+                self.recover(video:!audio,sound:audio,error:error)
+            }
+        }
+        failureTokens.append(observer)
+    }
+
+    private func clearFailureObservers() {
+        for token in failureTokens { NotificationCenter.default.removeObserver(token) }
+        failureTokens.removeAll()
+    }
+
+    private func recover(video:Bool,sound:Bool,error:NSError?) {
+        let item = video ? player.currentItem : self.sound.currentItem
+        let status = item?.errorLog()?.events.last?.errorStatusCode ?? 0
+        let fault = SourceRecovery.classify(status:status,error:error)
+        if fault == .denied {
+            finishRecovery("平台限制了媒体请求，请稍后重试或在官方页面验证",code:status)
+            return
+        }
+        if !storySwitching,storyPrompt == nil,owner == library?.account?.id {
+            if retryMedia(video:video,sound:sound) { return }
+            if !offline,!live,let media = source,let streams {
+                let next = recovery.next(fault,quality:quality,choices:qualities,audioOnly:audioOnly || (!video && sound))
+                switch next {
+                case .refresh:
+                    refreshSource(media)
+                    return
+                case .lower(let qn):
+                    recoveryHint = "备用线路不可用，正在尝试较低画质"
+                    install(track:streams.select(qn),streams:streams,jump:requestedTime,autoplay:requestedPlay)
+                    return
+                case .stop: break
+                }
+            }
+        }
+        finishRecovery(error?.localizedDescription ?? "媒体加载失败",code:error?.code ?? status)
+    }
+
+    private func finishRecovery(_ reason:String,code:Int) {
+        clearFailureObservers()
+        languageWork?.cancel()
+        recoveryHint = nil
+        error = reason; errorCode = code
+        pause()
+        busy = false; ready = false; buffering = false
+    }
+
+    private func refreshSource(_ media:Media) {
+        let token = iteration
+        let qn = quality > 0 ? quality : 80
+        let selected = language
+        let expectedUser = owner
+        let expected = player.currentItem
+        clearFailureObservers()
+        languageWork?.cancel()
+        player.pause(); sound.pause()
+        playing = false; ready = false; buffering = false; busy = true
+        stage = "refresh"
+        recoveryHint = "正在重新获取播放地址"
+        refreshWork = Task { [weak self] in
+            do {
+                try Task.checkCancellation()
+                guard self?.iteration == token,self?.library?.account?.id == expectedUser else { throw Failure("账号已更换，请重新打开视频") }
+                let updated = try await Service.shared.streams(for:media,quality:qn,language:selected)
+                try Task.checkCancellation()
+                guard let self,self.iteration == token,self.player.currentItem === expected,self.source?.key == media.key else { return }
+                guard self.library?.account?.id == expectedUser else { throw Failure("账号已更换，请重新打开视频") }
+                if let end = self.countdown,end <= .now {
+                    self.requestedPlay = false
+                    self.setTimer(0)
+                }
+                self.streams = updated
+                if !updated.languages.isEmpty { self.languages = updated.languages }
+                self.busy = false
+                self.install(track:updated.select(qn),streams:updated,jump:self.requestedTime,autoplay:self.requestedPlay)
+            } catch {
+                guard let self,self.iteration == token,!Task.isCancelled,self.player.currentItem === expected else { return }
+                self.finishRecovery(error.localizedDescription,code:(error as? Failure)?.code ?? (error as NSError).code)
+            }
+        }
+    }
+
+    private static func forward(_ item:AVPlayerItem) -> Double {
+        let position = item.currentTime()
+        guard position.isNumeric else { return 0 }
+        return item.loadedTimeRanges.reduce(0.0) { result,value in
+            let range = value.timeRangeValue
+            guard CMTimeRangeContainsTime(range,time:position) else { return result }
+            let remaining = CMTimeRangeGetEnd(range).seconds - position.seconds
+            return remaining.isFinite ? max(result,remaining) : result
+        }
+    }
+    private func switchStalledTrack(_ main:AVPlayerItem) -> Bool {
+        guard !offline,!live,streams != nil,!storySwitching,storyPrompt == nil,!changingLanguage,
+              owner == library?.account?.id else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        let mainSound = audioOnly && !audioHosts.isEmpty
+        let mainCandidates = mainSound ? audioHosts.count : videoHosts.count
+        let active = requestedPlay && player.timeControlStatus != .paused
+        let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || main.status == .unknown || main.isPlaybackBufferEmpty
+        let videoRetry = videoWatch.check(now:now,waiting:waiting,wantsPlay:active,
+                                          advanced:!waiting && player.timeControlStatus == .playing,
+                                          forward:waiting && active ? Self.forward(main) : 0,
+                                          hasAlternative:mainCandidates > 1)
+        if videoRetry { return retryMedia(video:true,sound:false) }
+        if let audio = sound.currentItem {
+            let stalled = sound.timeControlStatus == .waitingToPlayAtSpecifiedRate || audio.status == .unknown || audio.isPlaybackBufferEmpty
+            let playingMain = active && !waiting && player.timeControlStatus == .playing
+            let audioRetry = audioWatch.check(now:now,waiting:stalled,wantsPlay:playingMain,
+                                              advanced:!stalled && sound.timeControlStatus == .playing,
+                                              forward:stalled && playingMain ? Self.forward(audio) : 0,
+                                              hasAlternative:audioHosts.count > 1)
+            if audioRetry { return retryMedia(video:false,sound:true) }
+        }
+        return false
+    }
+
     // Use the remaining URLs for the affected track before trying a different codec.
     private func retryMedia(video:Bool,sound:Bool) -> Bool {
         guard !offline,!live,!videoHosts.isEmpty else { return false }
@@ -241,12 +373,13 @@ import MediaPlayer
                 audioHint = "音轨加载失败，已切换到 " + ordinary.label
             } else { return false }
         }
+        recoveryHint = nextVideo ? "正在更换视频线路" : "正在更换音频线路"
         install(video:videoHosts[0],audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay)
         return true
     }
 
     func changeAudio(_ request:Int) {
-        guard !storySwitching, !changingLanguage,
+        guard ready,!storySwitching, !changingLanguage,
               (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }) else { return }
         audioRequest = request
         UserDefaults.standard.set(request,forKey:"lastAudio")
@@ -255,7 +388,7 @@ import MediaPlayer
 
     // Keep the video and its clock running while changing only the separate DASH sound.
     private func refreshAudio() {
-        guard let streams,let video = videoHosts.first,!offline,!live else { return }
+        guard ready,let streams,let video = videoHosts.first,!offline,!live else { return }
         let choice = streams.selection(audioRequest,rate:rate)
         audioHint = audioMessage(choice)
         guard let next = choice.sound, currentAudio != next else { return }
@@ -267,7 +400,12 @@ import MediaPlayer
         } else {
             sound.pause()
             player.isMuted = true
-            sound.replaceCurrentItem(with:asset(next.track.url))
+            clearFailureObservers()
+            audioWatch = StallWatch()
+            let item = asset(next.track.url)
+            sound.replaceCurrentItem(with:item)
+            if let main = player.currentItem { monitorFailure(main,audio:false) }
+            monitorFailure(item,audio:true)
             sound.seek(to:CMTime(seconds:clock,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
             lastCorrection = .distantPast
         }
@@ -305,6 +443,10 @@ import MediaPlayer
 
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool) {
         stage = offline ? "offline" : "media"
+        clearFailureObservers()
+        videoWatch = StallWatch()
+        audioWatch = StallWatch()
+        lastCorrection = .distantPast
         requestedTime = jump
         requestedPlay = autoplay
         error = nil
@@ -320,6 +462,8 @@ import MediaPlayer
         player.replaceCurrentItem(with: main)
         player.isMuted = separate
         sound.replaceCurrentItem(with: separate ? audio.map(asset) : nil)
+        monitorFailure(main,audio:false)
+        if let audio = sound.currentItem { monitorFailure(audio,audio:true) }
         let token = iteration
         finishToken = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: main, queue: .main) { [weak self] _ in
             Task { @MainActor in
@@ -343,18 +487,21 @@ import MediaPlayer
     private func tick() -> Bool {
         guard let main = player.currentItem else { return false }
         if main.status == .failed || sound.currentItem?.status == .failed {
-            if retryMedia(video:main.status == .failed,sound:sound.currentItem?.status == .failed) { return false }
-            error = main.error?.localizedDescription ?? sound.currentItem?.error?.localizedDescription ?? "媒体加载失败"
-            pause()
-            ready = false
+            let failure = (main.error ?? sound.currentItem?.error) as NSError?
+            recover(video:main.status == .failed,sound:sound.currentItem?.status == .failed,error:failure)
             return false
         }
+        if switchStalledTrack(main) { return false }
         let elapsed = player.currentTime().seconds
         if elapsed.isFinite && elapsed >= 0 { clock = elapsed }
         let total = main.duration.seconds
         if !live && total.isFinite && total > 0 { duration = total }
         playing = player.rate > 0
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        if main.status == .readyToPlay,player.timeControlStatus == .paused { requestedPlay = false }
+        if main.status == .readyToPlay,!buffering,sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
+            recoveryHint = nil
+        }
         if player.timeControlStatus == .playing {
             hasPlayed = true
             requestedTime = clock
@@ -506,6 +653,7 @@ import MediaPlayer
                     self.duration = Double(streams.duration)
                     target.duration = streams.duration
                     self.source = target
+                    self.recovery = SourceRecovery()
                     self.streams = streams
                     self.languages = streams.languages
                     let track = streams.select(wanted)
@@ -548,7 +696,8 @@ import MediaPlayer
     }
 
     func changeQuality(_ q: Int) {
-        guard let streams, q != quality, !storySwitching, !changingLanguage else { return }
+        guard ready,let streams, q != quality, !storySwitching, !changingLanguage else { return }
+        recovery = SourceRecovery()
         let track = streams.select(q)
         quality = track.id
         install(track:track,streams:streams,jump:clock,autoplay:player.rate > 0 || buffering)
@@ -580,6 +729,7 @@ import MediaPlayer
         if audioOnly { updateNowPlaying() }
     }
     func pause() {
+        videoWatch.interrupt(); audioWatch.interrupt()
         requestedPlay = false
         player.pause()
         sound.pause()
@@ -590,6 +740,7 @@ import MediaPlayer
     func toggle() { if playing { pause() } else { play() } }
     func seek(_ value: Double) {
         guard !live, value.isFinite else { return }
+        videoWatch.interrupt(); audioWatch.interrupt()
         clock = max(0, duration > 0 ? min(duration, value) : value)
         requestedTime = clock
         let position = CMTime(seconds: clock, preferredTimescale: 600)
@@ -642,6 +793,9 @@ import MediaPlayer
         iteration = UUID()
         runner?.cancel()
         runner = nil
+        clearFailureObservers()
+        refreshWork?.cancel(); refreshWork = nil
+        recovery = SourceRecovery(); recoveryHint = nil
         languageWork?.cancel(); languageWork = nil
         currentVideo = nil; currentAudio = nil; languages = []; changingLanguage = false
         audioRequest = Pai.autoAudio; audioHint = nil; backupVariants = []

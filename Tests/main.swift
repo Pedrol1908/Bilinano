@@ -744,4 +744,34 @@ check(CommentAnchor(aicu:aicuSample,category:.replies)?.requested == 201, "Aicu 
 check(CommentAnchor(aicu:aicuSample,category:.video) == nil, "Aicu danmaku never enters reply flow")
 check(CommentAnchor(aicu:AicuEntry(id:"100",text:"",time:0,object:"123",type:11),category:.replies) == nil, "legacy image id is not a dynamic id")
 
+check(Pai.startTimeoutMS == 5000 && Pai.stallTimeoutMS == 10000 && Pai.startupBufferMS == 500, "BiliPai buffering thresholds")
+var stallPolicy = StallWatch()
+func selectBackup(_ now:Double,_ buffer:Double = 0,playing:Bool = true,alternative:Bool = true) -> Bool {
+    stallPolicy.check(now:now,waiting:true,wantsPlay:playing,advanced:false,forward:buffer,hasAlternative:alternative)
+}
+check(!selectBackup(0) && !selectBackup(4.999), "do not switch prematurely")
+check(!selectBackup(5,0.501) && selectBackup(6,0.5), "startup threshold includes 500ms")
+check(!selectBackup(10) && !selectBackup(17,playing:false), "pause cancels timeout")
+check(!selectBackup(30) && !selectBackup(33) && !selectBackup(39,alternative:false), "never switch without another candidate")
+check(!stallPolicy.check(now:40,waiting:false,wantsPlay:true,advanced:true,forward:1,hasAlternative:true), "rendered frame starts normal playback")
+check(!selectBackup(41) && !selectBackup(46) && !selectBackup(50.99), "mid-play stall uses longer threshold")
+check(!selectBackup(51,0.01) && selectBackup(52), "do not discard forward buffered media")
+check(!selectBackup(60) && !selectBackup(59) && !selectBackup(61), "negative elapsed time restarts wait")
+check(!selectBackup(70,Double.nan) && !selectBackup(80), "invalid buffer length cannot choose host")
+let mediaTimeout = NSError(domain:NSURLErrorDomain,code:NSURLErrorTimedOut)
+let wrappedMediaError = NSError(domain:"AVFoundationErrorDomain",code:-11800,userInfo:[NSUnderlyingErrorKey:mediaTimeout])
+check(SourceRecovery.classify(status:0,error:wrappedMediaError) == .network, "underlying network error")
+check(SourceRecovery.classify(status:0,error:NSError(domain:"AVFoundationErrorDomain",code:-11833)) == .other, "decoder error does not renew playback")
+check(SourceRecovery.classify(status:403,error:nil) == .network, "expired media gets new playurl once")
+for status in [401,412,429,451] {
+    check(SourceRecovery.classify(status:status,error:wrappedMediaError) == .denied, "do not retry platform restriction \(status)")
+}
+var mediaRetries = SourceRecovery()
+check(mediaRetries.next(.denied,quality:80,choices:[64],audioOnly:false) == .stop, "restriction stops recovery")
+check(mediaRetries.next(.network,quality:80,choices:[32,80,64],audioOnly:false) == .refresh, "refresh after backups")
+check(mediaRetries.next(.network,quality:80,choices:[32,80,64],audioOnly:false) == .lower(64), "only nearest lower quality")
+check(mediaRetries.next(.network,quality:64,choices:[32,64],audioOnly:false) == .stop, "finite recovery")
+var audioRetries = SourceRecovery()
+check(audioRetries.next(.network,quality:80,choices:[32],audioOnly:true) == .refresh && audioRetries.next(.network,quality:80,choices:[32],audioOnly:true) == .stop, "audio-only skips video downgrade")
+
 print("Passed \(checks) BiliPai policy and model checks.")

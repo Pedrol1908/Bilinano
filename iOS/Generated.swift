@@ -195,6 +195,9 @@ enum Pai {
     static let detailFeatures = "itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote,endFooterHidden,decorationCard,onlyfansAssetsV2,ugcDelete,onlyfansQaCard,commentsNewVersion,forwardListHidden,htmlNewStyle"
     static let maxWidth = 1280
     static let timers = [0, 15, 30, 45, 60]
+    static let startTimeoutMS = 5_000
+    static let stallTimeoutMS = 10_000
+    static let startupBufferMS = 500
     static let fade = 12.0
     static let complete = 0.95
     static let resumeMS = 15_000

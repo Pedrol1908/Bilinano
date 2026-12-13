@@ -225,7 +225,12 @@ struct DetailPlayer: View {
         ZStack {
             Color.black
             NativePlayer(engine:engine,landscape:landscape)
-            if engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
+            if let hint = engine.recoveryHint {
+                VStack(spacing:8) {
+                    ProgressView().tint(.white)
+                    Text(hint).font(.caption).foregroundStyle(.white)
+                }.padding().background(.black.opacity(0.75),in:.rect(cornerRadius:12)).allowsHitTesting(false)
+            } else if engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
             if let prompt = engine.storyPrompt, engine.ready, !engine.inFullScreen {
                 BranchOverlay(engine:engine,question:prompt).id(prompt.id)
             }

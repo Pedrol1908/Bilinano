@@ -69,6 +69,7 @@ audio_auto = extract(kotlin("AudioStreamModels"),r'const val AUDIO_QUALITY_AUTO 
 audio_limit = extract(kotlin("AdaptiveDashTrackPolicy"),r'const val PREMIUM_AUDIO_SPEED_COMPATIBILITY_THRESHOLD = ([\d.]+)f')
 speed = kotlin("PlaybackSpeedPolicy")
 timer = kotlin("PlayerSleepTimerPolicy")
+stalls = kotlin("VideoPlaybackPolicies")
 fade = kotlin("SleepTimerFadePolicy")
 tabs = kotlin("HomeTopCategoryPolicy")
 grid = kotlin("HomeFeedGridPolicy")
@@ -148,6 +149,9 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         '    static let detailFeatures = "' + extract(api, r'DYNAMIC_DETAIL_FEATURES =\s*"([^"]+)"') + '"',
         "    static let maxWidth = " + extract(grid, r'resolveHomeFeedMaxContentWidth\(\).*?= (\d+).dp'),
         "    static let timers = [" + timers + "]",
+        "    static let startTimeoutMS = " + extract(stalls,r'PLAYBACK_STARTUP_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
+        "    static let stallTimeoutMS = " + extract(stalls,r'PLAYBACK_STALL_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
+        "    static let startupBufferMS = " + extract(stalls,r'if \(firstFrameRendered\) 0L else (\d+)L'),
         "    static let fade = " + extract(fade, r'FADE_DURATION_DEFAULT_SEC = (\d+)') + ".0",
         "    static let complete = " + extract(progress, r'COMPLETED_PROGRESS_THRESHOLD = ([\d.]+)f'),
         "    static let resumeMS = " + extract(resume, r'minResumePositionMs: Long = ([\d_]+)L'),
@@ -206,6 +210,7 @@ ports = {
     "DashPolicy.swift TrackControls.swift": "VideoQuality VideoResponse PlayerSettingsStore AudioStreamModels AudioStreamSelectionPolicy AdaptiveDashTrackPolicy VideoLoadPolicy BottomControlBar VideoSettingsPanel DownloadPreferenceControls",
     "Catalog.swift Explore.swift": "CdnUrlClassifier VideoResponse VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
     "Library.swift": "HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
+    "Recovery.swift": "VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
     "Transport.swift PlaybackUI.swift": "VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
@@ -214,7 +219,7 @@ ports = {
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
-        kotlin(name, {"PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/"}.get(name,""))
+        kotlin(name, {"PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 push_sample = "tools/push-test/send_push.py"
 original(push_sample)
