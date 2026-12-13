@@ -7,6 +7,7 @@ struct BiliPaiApp: App {
     @State private var library = Library()
     @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage("style") private var style = 0
+    @AppStorage("sakura") private var skin = false
     @AppStorage("tint") private var tint = Pai.iOSSystemBlue
     var body: some Scene {
         WindowGroup {
@@ -20,6 +21,8 @@ struct BiliPaiApp: App {
                     NavigationStack { AicuPage() }
                 } else if ProcessInfo.processInfo.arguments.contains("--push") {
                     NavigationStack { PushSettings() }
+                } else if ProcessInfo.processInfo.arguments.contains("--plugins") {
+                    NavigationStack { PluginSettings() }.task { await ScriptRuntime.verifyCookbook() }
                 } else { Root() }
                 #else
                 Root()
@@ -27,7 +30,7 @@ struct BiliPaiApp: App {
             }
                 .environment(library)
                 .transaction { if reduceMotion { $0.disablesAnimations = true } }
-                .tint(Color(pai: tint))
+                .tint(skin ? Color.sakura("bottomBarSelectedTint") : Color(pai:tint))
                 .preferredColorScheme(style == 1 ? .light : style == 2 ? .dark : nil)
                 .task { await library.restore() }
         }
@@ -75,10 +78,18 @@ struct Home: View {
     @AppStorage("compactColumns") private var compact = 0
     @AppStorage("tallColumns") private var tall = 0
     @AppStorage("wideColumns") private var wide = 0
+    @AppStorage("hiddenGems") private var gems = false
+    @AppStorage("activeRules") private var activeRules = ""
+    @AppStorage("sakura") private var sakura = false
     @State private var selected: HomeSection = .recommend
     @State private var configure = false
     @State private var page = Pages()
     @State private var fallback: String?
+    private var visibleItems: [Media] {
+        guard !activeRules.isEmpty, selection == .recommend else { return page.items }
+        let filters = PaiRules.active(scope:"feed")
+        return page.items.compactMap { filters.transform($0) }
+    }
     private var tabs: [HomeSection] { HomeSection.resolve(visible) }
     private var selection: HomeSection { tabs.contains(selected) ? selected : tabs[0] }
     var body: some View {
@@ -88,7 +99,7 @@ struct Home: View {
                 let memory = width < 600 ? $compact : (geo.size.width > geo.size.height ? $wide : $tall)
                 let count = GridPolicy.columns(width: width, stored: memory.wrappedValue, accessible: textSize.isAccessibilitySize)
                 VStack(spacing: 8) {
-                    header
+                    header.background(sakura ? Color.sakura("topAtmosphereTint") : .clear)
                     HStack(spacing: 1) {
                         ForEach(tabs.prefix(5)) { channel in
                             Button { selected = channel } label: {
@@ -110,8 +121,13 @@ struct Home: View {
                             if let fallback {
                                 Text(fallback).font(.caption).foregroundStyle(.secondary).padding(.top, 6)
                             }
+                            let filtered = visibleItems
+                            if gems && selection == .recommend {
+                                NavigationLink { GemsLens(items:filtered) } label: { Label("冷门宝藏",systemImage:"diamond.fill").font(.footnote) }
+                            }
+                            if filtered.isEmpty && !page.items.isEmpty { Text("本页内容已被规则过滤").font(.caption).foregroundStyle(.secondary) }
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7, alignment: .top), count: count), spacing: 8) {
-                                ForEach(page.items) { item in
+                                ForEach(filtered) { item in
                                     VideoCard(item: item, aspect: item.kind == .season ? 0.75 : GridPolicy.aspect(width))
                                 }
                             }

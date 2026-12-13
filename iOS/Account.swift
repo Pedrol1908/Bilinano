@@ -233,6 +233,7 @@ struct SettingsPage: View {
                         }
                 }
                 Section("工具") {
+                    NavigationLink("插件与规则") { PluginSettings() }
                     NavigationLink("消息提醒") { NotificationOptions() }
                     if library.account != nil { NavigationLink("评论可见性记录") { CommentLog() } }
                     NavigationLink("配置导入与分享") { SettingsArchive() }

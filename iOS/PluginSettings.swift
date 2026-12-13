@@ -1,0 +1,183 @@
+// GPL-3.0 · JsonPluginManager and BiliPaiJsPluginInstallStore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct PluginSettings: View {
+    @AppStorage("activeRules") private var enabled = ""
+    @AppStorage("sakura") private var skin = false
+    @AppStorage("hiddenGems") private var gems = false
+    @AppStorage("gemsLimit") private var cap = 200000
+    @AppStorage("commentRep") private var rep = false
+    @State private var custom = PaiRules.custom
+    @State private var scripts = LibraryFiles.read([PaiScript].self,name:"plugins.json") ?? []
+    @State private var importing = false
+    @State private var working = false
+    @State private var preview:PaiScript?
+    @State private var error:String?
+    @State private var deleting:PaiScript?
+    @State private var selectedSource:String?
+    private var ids: Set<String> { Set(enabled.split(separator:",").map(String.init)) }
+    private func toggle(_ key:String) -> Binding<Bool> {
+        Binding(get:{ ids.contains(key) },set:{ active in
+            var keys = ids
+            if active { keys.insert(key) } else { keys.remove(key) }
+            enabled = keys.sorted().joined(separator:",")
+        })
+    }
+    private func rule(_ item:PaiRules) -> some View {
+        Toggle(isOn:toggle(item.id)) {
+            VStack(alignment:.leading,spacing:4) {
+                Text(item.title)
+                Text(item.description).foregroundStyle(.secondary).font(.caption)
+            }
+        }
+    }
+    var body: some View {
+        Form {
+            Section {
+                ForEach(PaiRules.builtins,id:\.id) { rule($0) }
+            } header: { Text("上游规则") } footer: { Text("推荐流变化会立即生效。弹幕规则在加载下一段或重新播放后生效。") }
+            Section("上游 BPX 食谱") {
+                Toggle("霜樱光学主题",isOn:$skin)
+                Toggle("冷门宝藏挖掘透镜",isOn:$gems)
+                if gems {
+                    Stepper("偏好播放量上限 \(Format.count(cap))",value:$cap,in:20000...1000000,step:20000)
+                }
+                Toggle("评论指路课代表置顶",isOn:$rep)
+                NavigationLink("查看来源和许可") {
+                    List(Pai.samples.keys.sorted(),id:\.self) { name in
+                        NavigationLink(name) {
+                            ScrollView { Text(Pai.samples[name] ?? "").font(.caption.monospaced()).textSelection(.enabled).padding() }
+                                .navigationTitle(name)
+                        }
+                    }.navigationTitle("内置示例")
+                }
+            }
+            installed
+        }.navigationTitle("插件与规则")
+            .fileImporter(isPresented:$importing,allowedContentTypes:[.json,.javaScript,.plainText]) { result in
+                do {
+                    let url = try result.get(), access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let file = try FileHandle(forReadingFrom:url)
+                    defer { try? file.close() }
+                    let bytes = try file.read(upToCount:524289) ?? Data()
+                    guard bytes.count <= 524288,let text = String(data:bytes,encoding:.utf8) else { throw Failure("仅支持 512 KB 内的 UTF-8 插件") }
+                    if url.pathExtension.lowercased() == "json" {
+                        let item = try PaiRules(text)
+                        guard !PaiRules.available.contains(where:{ $0.id == item.id }),custom.count < 32 else { throw Failure("规则重复或已达导入上限") }
+                        custom.append(text); UserDefaults.standard.set(custom,forKey:"customFilters")
+                    } else { selectedSource = text }
+                } catch { self.error = error.localizedDescription }
+            }
+            .confirmationDialog("预览本机脚本？",isPresented:Binding(get:{ selectedSource != nil },set:{ if !$0 { selectedSource = nil } }),titleVisibility:.visible,presenting:selectedSource) { source in
+                Button("在隔离环境读取清单") {
+                    working = true
+                    Task {
+                        defer { working = false }
+                        do { preview = try await ScriptRuntime.preview(source) }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }
+            } message: { _ in Text("预览会运行这份脚本。请只导入可信来源的 BiliPaiPlugin 脚本。") }
+            .sheet(item:$preview) { item in
+                NavigationStack {
+                    Form {
+                        Section {
+                            Text(item.title).font(.title2)
+                            Text(item.manifest["description"].text)
+                            LabeledContent("标识",value:item.id)
+                            LabeledContent("版本",value:item.manifest["version"].text)
+                            LabeledContent("请求权限",value:item.permissions.joined(separator:"、").or("无"))
+                        }
+                        Section("模块") {
+                            ForEach(item.options.indices,id:\.self) { Text(item.options[$0]["title"].text) }
+                        }
+                        Button("同意权限并安装") {
+                            preview = nil
+                            guard !scripts.contains(where:{ $0.id == item.id }),scripts.count < 24 else { error = "插件重复或已达上限"; return }
+                            save(scripts + [item])
+                        }
+                    }.navigationTitle("确认安装").toolbar { Button("取消") { preview = nil } }
+                }
+            }
+            .confirmationDialog("移除插件及其本地存储？",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting = nil } }),presenting:deleting) { item in
+                Button("移除",role:.destructive) {
+                    save(scripts.filter { $0.id != item.id })
+                    if !scripts.contains(where: { $0.id == item.id }) { UserDefaults.standard.removeObject(forKey:item.storeKey) }
+                }
+            }
+            .problem($error)
+    }
+    private var installed: some View {
+        Section {
+            if working { ProgressView("读取插件清单") }
+            Button("从文件导入 JSON 规则或 JS 模块") { importing = true }.disabled(working)
+            ForEach(custom.indices,id:\.self) { idx in
+                if let item = try? PaiRules(custom[idx]) {
+                    rule(item).swipeActions {
+                        Button("删除",role:.destructive) {
+                            toggle(item.id).wrappedValue = false
+                            custom.remove(at:idx); UserDefaults.standard.set(custom,forKey:"customFilters")
+                        }
+                    }
+                }
+            }
+            ForEach(scripts) { item in
+                NavigationLink(item.title) {
+                    List {
+                        ForEach(item.options.indices,id:\.self) { idx in
+                            NavigationLink(item.options[idx]["title"].text) { ScriptPage(script:item,module:item.options[idx]) }
+                        }
+                        Section("权限") { Text(item.permissions.joined(separator:"、").or("无")) }
+                        NavigationLink("查看脚本") { ScrollView { Text(item.source).font(.caption.monospaced()).textSelection(.enabled).padding() } }
+                    }.navigationTitle(item.title)
+                }.swipeActions(allowsFullSwipe:false) { Button("移除",role:.destructive) { deleting = item } }
+            }
+        } header: { Text("本地安装") } footer: {
+            Text("仅支持本地规则和 BiliPaiPlugin 内容模块。脚本无法直接请求网络或获取登录信息。可按清单授权插件独立存储、弹幕和外部媒体播放。")
+        }
+    }
+    private func save(_ next:[PaiScript]) {
+        do { try LibraryFiles.write(next,name:"plugins.json"); scripts = next }
+        catch { self.error = error.localizedDescription }
+    }
+}
+
+struct GemsLens: View {
+    let items:[Media]
+    @Environment(Library.self) private var library
+    @AppStorage("gemsLimit") private var cap = 200000
+    @AppStorage("privateMode") private var hidden = false
+    @State private var ranked:[Media] = []
+    @State private var error:String?
+    @State private var busy = true
+
+    var body: some View {
+        ScrollView {
+            LazyVStack {
+                if busy { ProgressView() }
+                else if let error { Empty(error) }
+                else if ranked.isEmpty { Empty("当前推荐暂无符合条件的内容") }
+                ForEach(ranked) { item in VideoCard(item:item,compact:true) }
+            }.padding(12)
+        }.navigationTitle("冷门宝藏")
+            .task {
+                defer { busy = false }
+                let rows = items.filter { $0.kind == .video }
+                let input:[[String:Any]] = rows.map { row in
+                    ["bvid":row.bv,"durationSec":row.duration,"playCount":row.views,"likeCount":Int(row.pluginFields?["stat.like"] ?? "") ?? 0]
+                }
+                let viewed = hidden ? [] : library.history.map(\.bv)
+                do {
+                    let response = try await ScriptRuntime.cookbook("hidden-gems-lens",handler:"rerankCandidates",
+                        input:["candidates":input,"consumedBvids":viewed],settings:["maxPlayCount":cap])
+                    ranked = response.list.compactMap { record in
+                        guard var video = rows.first(where:{ $0.bv == record["bvid"].text }) else { return nil }
+                        video.title = "[" + record["reasonBadge"].text + "] " + video.title
+                        return video
+                    }.distinct()
+                } catch { self.error = error.localizedDescription }
+            }
+    }
+}

@@ -117,6 +117,7 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
     var progress = 0
     var viewedAt = 0
     var portrait = false
+    var pluginFields: [String:String]?
     var id: String {
         switch kind {
         case .user: return "up\(mid)"
@@ -156,6 +157,11 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
         progress = row["progress"].int
         viewedAt = row["view_at"].int
         portrait = row["dimension"]["width"].int > 0 && row["dimension"]["height"].int > row["dimension"]["width"].int
+        if kind == .video {
+            pluginFields = ["tid":row["tid"].text, "tname":row["tname"].text,"zoneName":row["tname"].text,
+                            "stat.like":row["stat"]["like"].text,"stat.reply":row["stat"]["reply"].text,
+                            "stat.coin":row["stat"]["coin"].text,"stat.favorite":row["stat"]["favorite"].text]
+        }
         switch kind {
         case .video:
             guard bv.hasPrefix("BV"), bv.utf8.count == 12, bv.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else { return nil }

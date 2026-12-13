@@ -1,4 +1,25 @@
 {
+  "PluginRules.swift PluginSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/json/RuleEngine.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/json/JsonRulePlugin.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/json/JsonPluginManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/JsonPluginEditorScreen.kt",
+    "plugins/samples/keyword_filter.json",
+    "plugins/samples/short_video_filter.json",
+    "plugins/samples/advanced_filter.json",
+    "plugins/samples/danmaku_cleaner.json",
+    "plugins/bpx-cookbook/declickbait.bpx.json",
+    "plugins/bpx-cookbook/three-material-skin.bpx.json",
+    "plugins/bpx-cookbook/hidden-gems-lens.bpx.js",
+    "plugins/bpx-cookbook/comment-rep.bpx.js"
+  ],
+  "ScriptModule.swift ScriptPage.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsPluginModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/BiliPaiJsPluginContentScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsPluginInstallStore.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsModuleResultCache.kt"
+  ],
   "Push.swift PushSettings.swift": [
     "app/src/main/java/com/android/purebilibili/core/push/PushCrypto.kt",
     "app/src/main/java/com/android/purebilibili/core/push/PushConfigTransfer.kt",

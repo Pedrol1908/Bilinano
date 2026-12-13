@@ -174,10 +174,19 @@ for name, key, path, color in icons:
         out(f"iOS/{name}.icon/Assets/{name}.png", original(path))
         out(f"iOS/{name}.icon/icon.json", json.dumps(template, indent=2))
 rows.append("    static let icons: [(String,String)] = [" + ", ".join(labels) + "]")
+samples = ["plugins/samples/" + name + ".json" for name in ("keyword_filter","short_video_filter","advanced_filter","danmaku_cleaner")]
+samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js")]
+rows.append("    static let samples: [String:String] = [")
+for path in samples:
+    body = original(path).decode("utf8")
+    rows.append('        "' + Path(path).name + '": ' + json.dumps(body,ensure_ascii=False) + ',')
+rows.append("    ]")
 out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
+    "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",
     "Push.swift PushSettings.swift": "PushCrypto PushConfigTransfer PushConfigStore PushPayload PushIngressRouter CustomPushSettingsScreen BiliPaiNotificationDispatcher",
     "IconSettings.swift": "IconSettingsScreen",
     "Aicu.swift AicuPage.swift": "AicuRepository AicuModels AicuViewModel AicuScreen AicuResponsePolicy AicuConsentPolicy AicuNavigationPolicy",
@@ -209,6 +218,7 @@ for targets, refs in ports.items():
 push_sample = "tools/push-test/send_push.py"
 original(push_sample)
 mapping["Push.swift PushSettings.swift"].append(push_sample)
+mapping["PluginRules.swift PluginSettings.swift"].extend(samples)
 reader.stdin.close()
 if reader.wait():
     raise RuntimeError("git cat-file failed")

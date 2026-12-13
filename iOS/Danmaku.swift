@@ -7,6 +7,8 @@ struct Bullet: Sendable, Equatable {
     var size = 25
     var color = 0xFFFFFF
     var text = ""
+    var bold = false
+    var userID = ""
 }
 
 private struct Reader {
@@ -55,6 +57,7 @@ private struct Reader {
             case 3: b.mode = f.value
             case 4: b.size = min(36, max(12, f.value))
             case 5: b.color = f.value & 0xffffff
+            case 6: b.userID = String(decoding:f.bytes.prefix(64),as:UTF8.self)
             case 7: b.text = String(decoding: f.bytes.prefix(768), as: UTF8.self)
             default: break
             }
@@ -82,6 +85,7 @@ enum Danmaku {
     }
     static func load(cid: Int, segment: Int) async throws -> [Bullet] {
         let bytes = try await Service.shared.segment(cid: cid, number: segment)
-        return try parse(bytes)
+        let rules = PaiRules.active(scope:"danmaku")
+        return try parse(bytes).compactMap { rules.transform($0) }
     }
 }

@@ -2,7 +2,7 @@
 import SwiftUI
 import AVKit
 
-private struct BulletOverlay: View {
+struct BulletOverlay: View {
     let entries: [Bullet]
     let time: Double
     @AppStorage("opacity") private var opacity = 0.9
@@ -27,7 +27,7 @@ private struct BulletOverlay: View {
                 let t = time - row.start
                 if t < 0 { break }
                 if t > speed || !filter.allows(row) { continue }
-                let text = Text(row.text).font(.system(size: CGFloat(row.size) * 0.63 * fontScale, weight: .semibold)).foregroundColor(Color(pai: row.color))
+                let text = Text(row.text).font(.system(size: CGFloat(row.size) * 0.63 * fontScale, weight: row.bold ? .heavy : .semibold)).foregroundColor(Color(pai: row.color))
                 if row.mode == 4 || row.mode == 5 {
                     guard t < 4, (fixed[row.mode] ?? -1) < row.start else { continue }
                     fixed[row.mode] = row.start + 4
@@ -145,7 +145,7 @@ struct Detail: View {
                 if !sideways {
                     controlBar
                     ScrollView {
-                        if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1)) }
+                        if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1),seek:engine.seek) }
                         else if area == 2 { noteList }
                         else {
                             VStack(alignment: .leading, spacing: 14) {

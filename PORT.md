@@ -49,8 +49,8 @@
 | PermissionSettings | 系统 | 查看相机授权状态，进入系统设置管理权限 | SettingsTools.swift |
 | MessageNotificationSettings | 部分 | 前台角标、按类别统计、会话免打扰与置顶。无后台常驻或系统推送服务 | Controls.swift |
 | CustomPushSettings | 部分 | 消息提醒内支持共享密钥、二维码、加密本机通知及 APNs 接收。远程需签名权限及发送端，不能复用 Android UnifiedPush 或 FCM 设备令牌 | PushSettings.swift |
-| PluginsSettings | 未移植 | 未在 iOS 运行 Android 插件、安装包、皮肤或规则引擎 | — |
-| JsPluginContent | 未移植 | 无 JavaScript 插件运行时与权限桥接 | — |
+| PluginsSettings | 部分 | 设置内提供上游推荐、弹幕规则、BPX 示例、霜樱配色与本地安装。未支持 Android 原生插件和全部挂载点 | PluginSettings.swift |
+| JsPluginContent | 部分 | 隔离的 WebKit 脚本执行、参数与分页、详情、列表和网格、存储与外部播放。未开放脚本网络权限、RSS 和自定义请求头 | ScriptPage.swift |
 | ExternalMedia | 系统 | 从文件选择器打开系统可解码的本机视频与音频 | Audio.swift |
 | BottomBarSettings | 部分 | 动态、历史、听视频标签的显示与收起行为，未支持任意重排 | SettingsTools.swift |
 | SettingsShare | 部分 | 导入与导出 iOS JSON 选项，校验白名单和数值范围，不承诺 Android 配置兼容 | Preferences.swift |

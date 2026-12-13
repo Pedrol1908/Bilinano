@@ -47,9 +47,18 @@ ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
 grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
-for page in sms password discovery icons aicu push; do
+for page in sms password discovery icons aicu push plugins; do
   xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "--$page" | tee "build/$page-pid.txt"
   sleep 9
+  if [[ "$page" == "plugins" ]]; then
+    result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/plugin-check.txt"
+    for n in {1..30}; do
+      [[ -s "$result" ]] && break
+      sleep 1
+    done
+    cat "$result" | tee build/plugin-check.txt
+    grep -Fx 'BPX and BiliPaiPlugin checks passed' build/plugin-check.txt
+  fi
   xcrun simctl io "$udid" screenshot "build/$page.png"
   test -s "build/$page.png"
   next_pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$page-pid.txt" | tail -1)

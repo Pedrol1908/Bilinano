@@ -38,6 +38,11 @@ struct PictureStrip: View {
 struct Discussion: View {
     let subject: Subject
     var root: Remark? = nil
+    var seek: ((Double)->Void)? = nil
+    @AppStorage("commentRep") private var rep = false
+    @State private var pins: [Wire] = []
+    @State private var hiddenIDs = Set<String>()
+    @State private var expanded = false
     @Environment(Library.self) private var library
     @State private var page = CursorPage<Remark>()
     @State private var sort = 1
@@ -64,7 +69,20 @@ struct Discussion: View {
                 }.pickerStyle(.menu)
             }
             composer
-            ForEach(page.items) { item in
+            if rep && !pins.isEmpty, let seek {
+                GroupBox("热评指路速览") {
+                    ForEach(pins.indices,id:\.self) { idx in
+                        let second = max(0,pins[idx]["timeSec"].int)
+                        Button { seek(Double(second)) } label: {
+                            HStack { Text(Format.clock(second)).monospacedDigit(); Text(pins[idx]["label"].text).lineLimit(1); Spacer() }
+                        }.font(.subheadline)
+                    }
+                }
+            }
+            if rep && !hiddenIDs.isEmpty {
+                Button(expanded ? "收起抽奖评论" : "展开 \(hiddenIDs.count) 条折叠评论") { expanded.toggle() }.font(.caption)
+            }
+            ForEach(page.items.filter { !rep || expanded || !hiddenIDs.contains($0.id) }) { item in
                 row(item)
                 Divider()
             }
@@ -74,6 +92,15 @@ struct Discussion: View {
         .task(id: "\(subject.type)-\(subject.id)-\(sort)-\(root?.id ?? "")") {
             page = CursorPage()
             await load(true)
+        }
+        .task(id: rep && root == nil ? page.items.map(\.id) : []) {
+            pins = []; hiddenIDs = []; expanded = false
+            guard rep, root == nil, !page.items.isEmpty else { return }
+            let items = page.items.prefix(250).map { ["rpid":$0.id,"content":String($0.text.prefix(1500))] }
+            if let result = try? await ScriptRuntime.cookbook("comment-rep",handler:"enhanceComments",input:["comments":items]), !Task.isCancelled {
+                pins = result["pinnedCard"]["timestamps"].list
+                hiddenIDs = Set(result["foldRpids"].list.map(\.text))
+            }
         }
         .problem($failure)
         .confirmationDialog("删除这条评论？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in

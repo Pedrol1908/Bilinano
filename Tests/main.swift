@@ -203,4 +203,27 @@ check(PushMessage.safeURL("https://bilibili.com.evil.org/") == nil && PushMessag
 let localTest = try PushMessage(PushMessage.sample(pushConfig),config:pushConfig)
 check(localTest.type == "test","encrypted notification loopback")
 
+
+let coreRules = PaiRules.builtins
+check(coreRules.count == 5,"all upstream JSON filters compile")
+let shortClip = Media(Wire(["bvid":"BV1234567890","duration":45,"title":"日常"]))!
+check(coreRules.transform(shortClip) == nil,"short video filter")
+let adClip = Media(Wire(["bvid":"BV1234567890","duration":125,"title":"购物广告"]))!
+check(coreRules.transform(adClip) == nil,"keyword filter")
+let longClip = Media(Wire(["bvid":"BV1234567890","duration":3200,"title":"震惊！  地理课"]))!
+check(coreRules.transform(longClip)?.title == "[深度长片] 地理课","BPX title cleanup and badge")
+check(coreRules.transform(Bullet(text:"哈哈哈哈哈")) == nil && coreRules.transform(Bullet(text:"剧透")) == nil,"danmaku cleanup")
+let highlight = coreRules.transform(Bullet(text:"【同传】示例"))
+check(highlight?.color == 0xFFD700 && highlight?.bold == true,"bullet emphasis")
+check(PaiRules.skin(dark:false,key:"seekbarAccent") == 0xE05288,"upstream skin token")
+check((try? PaiRules(#"{"id":"bad","type":"feed","name":"Bad","rules":[{"field":"title","op":"regex","value":"(a+)+","action":"hide"}]}"#)) == nil,"reject untrusted nested regex")
+let goodScript = Data(#"{"id":"demo","title":"示例","modules":[{"title":"列表","functionName":"list","params":[{"name":"p","type":"page"},{"name":"limit","type":"count","defaultValue":"55"}]}]}"#.utf8)
+let scriptExample = try PaiScript(source:"fixture",metadata:goodScript)
+let inputExample = PaiScript.parameters(scriptExample.options[0]["params"].list,values:[:],page:3,offset:0)
+check(inputExample["p"] as? Int == 3 && inputExample["limit"] as? Int == 55,"JS paging and counts")
+check((try? PaiScript(source:"fixture",metadata:Data(#"{"id":"demo","title":"示例","permissions":["NETWORK"],"modules":[{"title":"示例","functionName":"a"}]}"#.utf8))) == nil,"unsupported script permission")
+check(PaiScript.playable("file:///var/fake.mov") == nil && PaiScript.playable("https://127.0.0.1/a") == nil, "deny local sources")
+let sampleStream = "https://example.org/video.m4v"
+check(PaiScript.streams(Wire(["videoUrl":sampleStream,"streams":[["url":sampleStream],["url":"bad"]]])).count == 1,"deduplicate script streams")
+
 print("Passed \(checks) BiliPai policy and model checks.")
