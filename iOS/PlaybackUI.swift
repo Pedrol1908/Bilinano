@@ -167,7 +167,7 @@ struct DetailPlayer: View {
             }
         }
         .task(id: entry.aid) {
-            guard entry.aid > 0, !engine.live, !engine.offline else { return }
+            guard entry.aid > 0, !engine.live, !engine.offline, !library.stored.contains(where:{ $0.id == entry.key }) else { return }
             if library.account != nil {
                 liked = (try? await Service.shared.request(.hasLiked, ["aid":"\(entry.aid)"]).int) == 1
             }
@@ -253,6 +253,7 @@ struct DetailPlayer: View {
                     VStack(alignment: .leading, spacing: 14) {
                         summary
                         if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0) }
+                        if engine.offline { partList }
                         if !engine.live && !engine.offline {
                             if entry.episode == 0 { actionBar }
                             partList
@@ -281,7 +282,7 @@ struct DetailPlayer: View {
                 }.pickerStyle(.segmented).frame(maxWidth: 190)
             }
             Spacer(minLength: 0)
-            if !engine.live && !engine.offline {
+            if !engine.live {
                 Button { danmaku.toggle() } label: {
                     Text("弹").font(.footnote.bold()).padding(4)
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(lineWidth: 1))
@@ -313,10 +314,10 @@ struct DetailPlayer: View {
                         }
                         Button("选择缓存分集") { pickingCache = true }
                         Button("视频配乐") { soundtrack = true }
-                        Button("弹幕样式与屏蔽") { tools = true }
                         if entry.episode == 0 { Button("AI 视频总结") { showingSummary = true } }
-                        Button(engine.captions ? "关闭字幕" : "开启字幕") { Task { await engine.toggleCaptions() } }
                     }
+                    Button("弹幕样式与屏蔽") { tools = true }
+                    Button(engine.captions ? "关闭字幕" : "开启字幕") { Task { await engine.toggleCaptions() } }
                 }
                 TimerAction(engine: engine)
                 if let url = entry.link { Link("在哔哩哔哩打开", destination: url) }
@@ -509,7 +510,8 @@ struct PlaybackCheck: View {
         }.task {
             do {
                 let list = try await Service.shared.channel(.popular,index:0)
-                guard let item = list.first(where:{ $0.duration > 60 && !$0.portrait }) else { throw Failure("无可用样本") }
+                let candidates = list.filter { $0.duration > 20 && $0.duration <= 300 && !$0.portrait }
+                guard let item = candidates.first(where:{ $0.duration > 60 && $0.duration < 180 }) ?? candidates.first else { throw Failure("无可用样本") }
                 sample = item
             } catch {
                 problemText = "公开列表请求失败"
@@ -517,11 +519,55 @@ struct PlaybackCheck: View {
             }
         }
     }
-    static func report(_ text:String) {
-        try? (text + "\n").write(to:FileManager.default.temporaryDirectory.appendingPathComponent("playback-check.txt"),atomically:true,encoding:.utf8)
+    static func report(_ text:String, name:String = "playback") {
+        try? (text + "\n").write(to:FileManager.default.temporaryDirectory.appendingPathComponent(name + "-check.txt"),atomically:true,encoding:.utf8)
     }
 }
 extension DetailPlayer {
+    private func exerciseOffline() async {
+        guard let sample = engine.source,CacheJob.valid(sample),library.account == nil else {
+            PlaybackCheck.report("Unavailable public cache sample",name:"offline"); return
+        }
+        library.enqueueCache([sample],quality:16,resources:CacheOptions(captions:true,danmaku:true))
+        // Give simctl time to capture the online player before switching the existing view.
+        do { try await Task.sleep(for:.seconds(5)) } catch { return }
+        engine.pause()
+        for _ in 0..<325 {
+            if let copy = library.stored.first(where: { $0.id == sample.key }) {
+                let disk = LibraryFiles.read([SavedVideo].self,name:"offline.json")
+                guard let persisted = disk?.first(where:{ $0.id == copy.id }),
+                      persisted.bytes > 0, CacheTransfer.size(persisted.video) > 0,
+                      persisted.audio.map({ CacheTransfer.size($0) > 0 }) ?? true else {
+                    PlaybackCheck.report("Offline persistence failed",name:"offline"); return
+                }
+                let dm = persisted.resources?.segments.count ?? 0
+                let cc = persisted.resources?.captions == true
+                if cc, (try? await CacheTransfer.captions(persisted))?.isEmpty != false {
+                    PlaybackCheck.report("Subtitle cache unreadable",name:"offline"); return
+                }
+                if let n = persisted.resources?.segments.min() {
+                    do { _ = try await CacheTransfer.bullets(persisted,segment:n) }
+                    catch { PlaybackCheck.report("Danmaku cache unreadable",name:"offline"); return }
+                }
+                engine.start(persisted.item,library:library,jump:3)
+                for _ in 0..<100 {
+                    do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+                    if engine.error != nil { break }
+                    if engine.offline,engine.hasAdvancingTracks,engine.clock >= 4 {
+                        PlaybackCheck.report("Offline passed: bytes=\(persisted.bytes) danmakuSegments=\(dm) captions=\(cc) " + engine.playbackDiagnostics,name:"offline")
+                        return
+                    }
+                }
+                PlaybackCheck.report("Local playback failed " + engine.playbackDiagnostics,name:"offline"); return
+            }
+            if let job = library.cacheJobs.first(where:{ $0.id == sample.key }),job.state == .failed {
+                let reason = job.issue.contains("http") ? "network" : String(job.issue.prefix(100))
+                PlaybackCheck.report("Cache failed \(job.track) \(job.offset) / \(job.total) \(reason)",name:"offline"); return
+            }
+            do { try await Task.sleep(for:.milliseconds(400)) } catch { return }
+        }
+        PlaybackCheck.report("Cache timed out",name:"offline")
+    }
     private func exercisePlayback() async {
         guard ProcessInfo.processInfo.arguments.contains("--playback") else { return }
         for _ in 0..<300 {
@@ -541,6 +587,7 @@ extension DetailPlayer {
                             do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
                             if engine.clock >= 9 && engine.hasAdvancingTracks && abs(engine.player.rate - 1.25) < 0.01 {
                                 PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)
+                                await exerciseOffline()
                                 return
                             }
                         }

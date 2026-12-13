@@ -9,6 +9,10 @@ import MediaPlayer
     private let sound = AVPlayer()
     private weak var library: Library?
     private var streams: Streams?
+    @ObservationIgnored private var videoHosts = [URL]()
+    @ObservationIgnored private var audioHosts = [URL]()
+    @ObservationIgnored private var requestedTime:Double = 0
+    @ObservationIgnored private var requestedPlay = false
     private(set) var source: Media?
     private(set) var original: Media?
     private(set) var parts: [Part] = []
@@ -17,6 +21,7 @@ import MediaPlayer
     private(set) var playing = false
     private(set) var ready = false
     private(set) var offline = false
+    private var localCopy: SavedVideo?
     private(set) var clock = 0.0
     private(set) var duration = 0.0
     private(set) var quality = 0
@@ -94,9 +99,14 @@ import MediaPlayer
         let target = preferred > 0 ? preferred : 80
         let autoplay = audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true)
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
-        if !library.privacy.locked, let copy = library.stored.first(where: { $0.id == input.key }),
-           FileManager.default.fileExists(atPath: copy.video.path) {
+        if !library.privacy.locked, let copy = library.stored.first(where: { $0.id == input.key }) {
+            guard CacheJob.valid(copy.item),FileManager.default.isReadableFile(atPath:copy.video.path),
+                  copy.audio.map({ FileManager.default.isReadableFile(atPath:$0.path) }) ?? true else {
+                throw Failure("离线文件缺失。请移除损坏的缓存后重试。")
+            }
             offline = true
+            localCopy = copy
+            parts = OfflineParts.group(copy.item,all:library.stored.map(\.item))
             source = copy.item
             duration = Double(copy.item.duration)
             let position = jump ?? (remember ? max(0,library.savedPosition(copy.item)) : 0)
@@ -138,7 +148,7 @@ import MediaPlayer
         quality = track.id
         duration = Double(result.duration > 0 ? result.duration : item.duration)
         let saved = remember ? max(0, library.savedPosition(item)) : 0
-        install(video: track.url, audio: result.audio, jump: Double(jump ?? saved), autoplay: autoplay)
+        install(track:track,streams:result,jump:Double(jump ?? saved),autoplay:autoplay)
     }
 
     private func asset(_ url: URL) -> AVPlayerItem {
@@ -150,7 +160,29 @@ import MediaPlayer
         return AVPlayerItem(asset: AVURLAsset(url: url, options: options))
     }
 
+    private func install(track:Streams.Track,streams:Streams,jump:Double,autoplay:Bool) {
+        videoHosts = track.urls
+        audioHosts = streams.audioURLs
+        install(video:track.url,audio:streams.audio,jump:jump,autoplay:autoplay)
+    }
+
+    // Keep the healthy track on its existing CDN. Failed URLs are not used again for this selection.
+    private func retryMedia(video:Bool,sound:Bool) -> Bool {
+        guard !offline,!live,!videoHosts.isEmpty else { return false }
+        let mainIsAudio = audioOnly && !audioHosts.isEmpty
+        let nextAudio = sound || (mainIsAudio && video)
+        let nextVideo = video && !mainIsAudio
+        guard !nextVideo || videoHosts.count > 1, !nextAudio || audioHosts.count > 1 else { return false }
+        if nextVideo { videoHosts.removeFirst() }
+        if nextAudio { audioHosts.removeFirst() }
+        install(video:videoHosts[0],audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay)
+        return true
+    }
+
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool) {
+        requestedTime = jump
+        requestedPlay = autoplay
+        error = nil
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: audioOnly ? .default : .moviePlayback)
         try? session.setActive(true)
@@ -186,6 +218,7 @@ import MediaPlayer
     private func tick() -> Bool {
         guard let main = player.currentItem else { return false }
         if main.status == .failed || sound.currentItem?.status == .failed {
+            if retryMedia(video:main.status == .failed,sound:sound.currentItem?.status == .failed) { return false }
             error = main.error?.localizedDescription ?? sound.currentItem?.error?.localizedDescription ?? "媒体加载失败"
             pause()
             ready = false
@@ -199,6 +232,8 @@ import MediaPlayer
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if player.timeControlStatus == .playing {
             hasPlayed = true
+            requestedTime = clock
+            requestedPlay = true
             if player.rate > 0 && player.rate != rate { rate = player.rate }
         }
         if sound.currentItem != nil {
@@ -223,7 +258,7 @@ import MediaPlayer
             save()
             if audioOnly { updateNowPlaying() }
         }
-        if !audioOnly && !live && !offline && UserDefaults.standard.object(forKey: "danmaku") as? Bool != false {
+        if !audioOnly && !live && UserDefaults.standard.object(forKey: "danmaku") as? Bool != false {
             fetchBullets()
         }
         return true
@@ -236,8 +271,11 @@ import MediaPlayer
         currentSegment = segment
         comments?.cancel()
         bullets = []
+        let copy = localCopy
         comments = Task { [weak self] in
-            let rows = try? await Danmaku.load(cid: item.cid, segment: segment)
+            let rows:[Bullet]?
+            if let copy { rows = try? await CacheTransfer.bullets(copy,segment:segment) }
+            else { rows = try? await Danmaku.load(cid: item.cid, segment: segment) }
             if !Task.isCancelled { self?.bullets = rows ?? [] }
         }
     }
@@ -246,8 +284,11 @@ import MediaPlayer
         guard let item = source else { return }
         do {
             if captionRows.isEmpty {
-                let lines = try await Service.shared.subtitles(item)
-                guard item.key == source?.key else { return }
+                let generation = iteration
+                let lines:[Subtitle]
+                if let copy = localCopy { lines = try await CacheTransfer.captions(copy) }
+                else { lines = try await Service.shared.subtitles(item) }
+                guard generation == iteration, item.key == source?.key else { return }
                 captionRows = lines
             }
             guard !captionRows.isEmpty else { throw Failure("暂无可用字幕") }
@@ -258,7 +299,7 @@ import MediaPlayer
         guard let streams, q != quality else { return }
         let track = streams.select(q)
         quality = track.id
-        install(video: track.url, audio: streams.audio, jump: clock, autoplay: playing)
+        install(track:track,streams:streams,jump:clock,autoplay:playing)
     }
     func speed(_ value: Float) {
         rate = value
@@ -278,6 +319,7 @@ import MediaPlayer
     }
     func play() {
         guard ready else { return }
+        requestedPlay = true
         if !live && duration > 0 && clock >= duration - 0.2 { seek(0) }
         player.defaultRate = rate
         player.playImmediately(atRate: rate)
@@ -285,6 +327,7 @@ import MediaPlayer
         if audioOnly { updateNowPlaying() }
     }
     func pause() {
+        requestedPlay = false
         player.pause()
         sound.pause()
         playing = false
@@ -295,6 +338,7 @@ import MediaPlayer
     func seek(_ value: Double) {
         guard !live, value.isFinite else { return }
         clock = max(0, duration > 0 ? min(duration, value) : value)
+        requestedTime = clock
         let position = CMTime(seconds: clock, preferredTimescale: 600)
         player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
         if sound.currentItem != nil { sound.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero) }
@@ -336,6 +380,8 @@ import MediaPlayer
             commands = []
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         }
+        localCopy = nil
+        videoHosts = []; audioHosts = []; requestedTime = 0
         source = nil; original = nil; streams = nil; suggestion = nil
         parts = []; captionRows = []; bullets = []; captions = false
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0

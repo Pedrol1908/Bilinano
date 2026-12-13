@@ -120,7 +120,7 @@ struct SavedList: View {
                     ForEach(library.stored) { video in
                         VStack(alignment: .leading) {
                             VideoCard(item: video.item, compact: true)
-                            Text(ByteCountFormatter.string(fromByteCount: video.bytes, countStyle: .file))
+                            Text(ByteCountFormatter.string(fromByteCount: video.bytes, countStyle: .file) + (video.resources?.summary ?? ""))
                                 .font(.caption).foregroundStyle(.secondary)
                         }.swipeActions { Button("删除", role: .destructive) { library.removeDownload(video) } }
                     }

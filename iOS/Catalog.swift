@@ -168,19 +168,25 @@ extension Service {
 struct Streams: Sendable {
     struct Track: Identifiable, Sendable {
         let id: Int
-        let url: URL
+        let urls: [URL]
+        var url: URL { urls[0] }
         let bandwidth: Int
         let codec: String
         init?(_ raw: Wire) {
-            guard let url = raw.first("baseUrl","base_url","url").secureURL else { return nil }
-            self.url = url
+            let primary = [raw["baseUrl"],raw["base_url"],raw["url"]]
+            let candidates = primary + raw["backupUrl"].list + raw["backup_url"].list
+            var seen = Set<URL>()
+            let valid = candidates.compactMap { $0.text.secureURL }.filter { seen.insert($0).inserted }
+            guard !valid.isEmpty else { return nil }
+            urls = Array(valid.prefix(3))
             id = raw["id"].int
             bandwidth = raw["bandwidth"].int
             codec = raw["codecs"].text.lowercased()
         }
     }
     let choices: [Track]
-    let audio: URL?
+    let audioURLs: [URL]
+    var audio:URL? { audioURLs.first }
     let duration: Int
 
     init(_ root: Wire) throws {
@@ -196,12 +202,12 @@ struct Streams: Sendable {
         var seen = Set<Int>()
         if !video.isEmpty {
             choices = video.filter { seen.insert($0.id).inserted }
-            audio = dash["audio"].list.compactMap(Track.init).max { $0.bandwidth < $1.bandwidth }?.url
+            audioURLs = dash["audio"].list.compactMap(Track.init).max { $0.bandwidth < $1.bandwidth }?.urls ?? []
             duration = dash["duration"].int
         } else if let raw = info["durl"].list.first, let single = Track(raw) {
             guard info["durl"].list.count == 1 else { throw Failure("暂不支持多段 FLV，请在官方页面打开") }
             choices = [single]
-            audio = nil
+            audioURLs = []
             duration = raw["length"].int / 1000
         } else { throw Failure("未取得可用视频流，请检查账号权限或使用官方页面") }
     }

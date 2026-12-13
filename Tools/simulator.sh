@@ -74,3 +74,13 @@ for page in sms password discovery icons aicu push welcome plugins playback; do
   ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
 done
 grep -F 'Playback passed:' build/playback-check.txt
+result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/offline-check.txt"
+for n in {1..165}; do
+  [[ -s "$result" ]] && break
+  sleep 1
+done
+cat "$result" | tee build/offline-check.txt
+xcrun simctl io "$udid" screenshot build/offline.png
+test -s build/offline.png
+ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
+grep -F 'Offline passed:' build/offline-check.txt

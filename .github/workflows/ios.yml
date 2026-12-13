@@ -67,7 +67,7 @@ jobs:
         timeout-minutes: 8
         run: bash Tools/simulator.sh launch
       - name: Capture home screen and verify launched process
-        timeout-minutes: 9
+        timeout-minutes: 16
         run: bash Tools/simulator.sh verify
       - name: Collect launch evidence
         if: always()
@@ -81,4 +81,5 @@ jobs:
             build/jobs.txt
             build/plugin-check.txt
             build/playback-check.txt
+            build/offline-check.txt
           if-no-files-found: warn

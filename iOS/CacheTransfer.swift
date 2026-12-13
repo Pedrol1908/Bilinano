@@ -24,13 +24,89 @@ enum CacheTransfer {
         config.timeoutIntervalForRequest = 35; config.timeoutIntervalForResource = 1800
         let session = URLSession(configuration:config)
         defer { session.invalidateAndCancel() }
-        var count = try await track(video.url,dir.appendingPathComponent("video.mp4"),session:session,kind:.video,update:update)
-        if let audio = streams.audio {
-            let bytes = try await track(audio,dir.appendingPathComponent("audio.m4a"),session:session,kind:.audio,update:update)
+        var count = try await transfer(video.urls,dir.appendingPathComponent("video.mp4"),session:session,kind:.video,update:update)
+        if !streams.audioURLs.isEmpty {
+            let bytes = try await transfer(streams.audioURLs,dir.appendingPathComponent("audio.m4a"),session:session,kind:.audio,update:update)
             count += bytes
         }
         try Task.checkCancellation()
-        return SavedVideo(item:job.item,separateAudio:streams.audio != nil,bytes:count)
+        let resources = try await extras(job,dir:dir,duration:streams.duration,update:update)
+        return SavedVideo(item:job.item,separateAudio:streams.audio != nil,bytes:count + resources.size,resources:resources)
+    }
+
+    private static func extras(_ job:CacheJob,dir:URL,duration:Int,
+                               update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> CacheInventory {
+        let options = job.resources ?? CacheOptions()
+        var output = CacheInventory(requested:options)
+        if options.captions {
+            await update("字幕",0,0)
+            do {
+                let rows = try await Service.shared.subtitles(job.item)
+                let valid = CacheInventory.filter(rows)
+                if !valid.isEmpty {
+                    let data = try JSONEncoder().encode(valid)
+                    if data.count <= 8 * 1024 * 1024 {
+                        try data.write(to:dir.appendingPathComponent(CacheInventory.subtitleFile),options:.atomic)
+                        output.captions = true
+                        output.size += Int64(data.count)
+                    }
+                }
+            } catch { try Task.checkCancellation() }
+        }
+        if options.danmaku {
+            output.expected = CacheInventory.count(duration:duration > 0 ? duration : job.item.duration)
+            var failures = 0
+            for n in 1...output.expected {
+                try Task.checkCancellation()
+                if failures >= 3 || output.size >= 256 * 1024 * 1024 { break }
+                await update("弹幕 \(n)/\(output.expected)",0,0)
+                let url = dir.appendingPathComponent(CacheInventory.file(n))
+                do {
+                    let data:Data
+                    if size(url) > 0 && size(url) <= ChunkRange.size,let previous = try? Data(contentsOf:url),
+                       (try? Danmaku.parse(previous)) != nil {
+                        data = previous
+                    } else {
+                        data = try await Service.shared.segment(cid:job.item.cid,number:n)
+                        guard !data.isEmpty,data.count <= ChunkRange.size else { throw Failure("无可用弹幕分段") }
+                        _ = try Danmaku.parse(data)
+                        try data.write(to:url,options:.atomic)
+                    }
+                    output.size += Int64(data.count)
+                    output.segments.insert(n)
+                    failures = 0
+                } catch { try Task.checkCancellation(); failures += 1 }
+            }
+        }
+        try Task.checkCancellation()
+        return output
+    }
+    static func captions(_ copy:SavedVideo) async throws -> [Subtitle] {
+        guard copy.resources?.captions == true else { throw Failure("本集没有离线字幕") }
+        let url = copy.folder.appendingPathComponent(CacheInventory.subtitleFile)
+        guard size(url) <= ChunkRange.size else { throw Failure("离线字幕异常") }
+        return try JSONDecoder().decode([Subtitle].self,from:Data(contentsOf:url))
+    }
+    static func bullets(_ copy:SavedVideo,segment:Int) async throws -> [Bullet] {
+        guard copy.resources?.segments.contains(segment) == true else { return [] }
+        let file = copy.folder.appendingPathComponent(CacheInventory.file(segment))
+        guard size(file) <= ChunkRange.size else { throw Failure("离线弹幕异常") }
+        let rules = PaiRules.active(scope:"danmaku")
+        return try Danmaku.parse(Data(contentsOf:file)).compactMap { rules.transform($0) }
+    }
+    private static func transfer(_ candidates:[URL],_ target:URL,session:URLSession,kind:AVMediaType,
+                                 update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> Int64 {
+        var lastError:Error = Failure("未取得可用媒体地址")
+        for url in candidates {
+            try Task.checkCancellation()
+            do { return try await track(url,target,session:session,kind:kind,update:update) }
+            catch {
+                try Task.checkCancellation()
+                if (error as NSError).domain == NSCocoaErrorDomain { throw error }
+                lastError = error
+            }
+        }
+        throw lastError
     }
     private static func track(_ url:URL,_ target:URL,session:URLSession,kind:AVMediaType,
                               update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> Int64 {

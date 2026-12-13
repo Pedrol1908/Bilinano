@@ -34,7 +34,7 @@
 | LiveFollowing | 部分 | 关注的正在直播账号，未展示全部未开播预约 | Browse.swift |
 | Following | 部分 | 关注、粉丝、关注与取消关注，缺少完整分组和粉丝管理 | Space.swift |
 | DownloadList | 部分 | 分集选择、批量队列、并发、暂停、续传、轨道检查和删除。进程退出后可手动恢复，尚无持续后台下载或合并导出 | CacheViews.swift |
-| OfflineVideoPlayer | 部分 | 沙盒内音视频与进度，允许的番剧可缓存，离线缓存为本机账号共用，未缓存离线字幕和弹幕 | Transport.swift |
+| OfflineVideoPlayer | 部分 | 沙盒内选集、音视频与进度，允许的番剧可缓存，可选中文优先单轨字幕及普通弹幕。缓存由本机账号共用，未支持特殊弹幕和多语言字幕轨道 | Transport.swift |
 | Dynamic | 部分 | 动态翻页、视频筛选、文字发布、关闭评论、点赞、转发和删除本人动态。缺少图文上传、投票、预约和编辑 | Activity.swift |
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及评论回复，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |
@@ -62,7 +62,7 @@
 | CommentFraudHistorySettings | 部分 | 可选保存本人近期评论，手动核对访客接口的返回页，未命中不能推断删除或屏蔽 | Management.swift |
 | IconSettings | 部分 | 系统切换 8 款上游图标，明暗与着色交由 iOS，Monet 使用默认配色，无自定义色板 | IconSettings.swift |
 | AnimationSettings | 部分 | 减少应用内动画和底栏收起，缺少精细动画参数 | SettingsTools.swift |
-| VideoPlayer | 部分 | 播放、分段章节、横屏选集、大屏侧栏、视频标签、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。缺少互动分支、完整投屏、字幕编辑等 | PlaybackUI.swift |
+| VideoPlayer | 部分 | 播放、音视频备用地址切换、分段章节、横屏选集、大屏侧栏、视频标签、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。缺少互动分支、完整投屏、字幕编辑等 | PlaybackUI.swift |
 | Space | 部分 | 作者资料、可下拉的空间头图、开播入口、投稿、动态、合集、专栏、音频、关注与粉丝。未覆盖商店、支持者和勋章墙 | Space.swift |
 | SeasonSeriesDetail | 有实现 | 合集和系列分别查询并分页 | Browse.swift |
 | Live | 部分 | HLS、WSS 实时弹幕、历史回退、发送、醒目留言、勋章与账号级过滤。缺礼物、投票与房管工具 | PlayerTools.swift |

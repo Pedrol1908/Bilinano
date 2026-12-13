@@ -284,4 +284,23 @@ let pendingCache = batch.map { CacheJob(item:$0,owner:8,quality:64) }
 check(CacheJob.next(pendingCache,owner:8,running:[batch[0].key]).first?.item.cid == 3,"queue slot selection")
 check(CacheJob.next(pendingCache,owner:0,running:[]).isEmpty,"do not resume under another identity")
 
+
+let mirrors = try Streams(Wire(["dash":["video":[
+    ["id":64,"baseUrl":"http://a.example.org/v","backup_url":["https://a.example.org/v","file:///tmp/test","https://b.example.org/v","https://c.example.org/v","https://d.example.org/v"]]],
+    "audio":[["baseUrl":"file:///audio","backupUrl":["//a.example.org/audio","https://b.example.org/audio"]]]]]))
+check(mirrors.select(64).urls.compactMap(\.host) == ["a.example.org","b.example.org","c.example.org"], "distinct HTTPS tracks capped at three")
+check(mirrors.audioURLs.count == 2 && mirrors.audio?.scheme == "https","backups include usable audio when primary is invalid")
+check(Streams.Track(Wire(["url":"https://login@example.org/v","backup_url":["file:///v"]])) == nil,"reject credential and file URLs")
+
+
+check(CacheInventory.count(duration:360) == 1 && CacheInventory.count(duration:361) == 2 && CacheInventory.count(duration:Int.max) == 240,"six-minute segments with a 24 hour upper bound")
+let offlineRows = [Subtitle(start:0,end:3,text:"测试"),Subtitle(start:3,end:1,text:"bad"),Subtitle(start:-1,end:3,text:"bad")]
+check(CacheInventory.filter(offlineRows) == [offlineRows[0]],"filter malformed offline captions")
+let offlineAsset = try JSONDecoder().decode([Subtitle].self,from:JSONEncoder().encode(offlineRows))
+check(offlineAsset == offlineRows,"offline cue roundtrip")
+let chaptersToCache = CacheJob.candidates(longClip,parts:[Part(id:4,title:"P11  附录",duration:100),Part(id:11,title:"P2  引言",duration:10)])
+check(OfflineParts.group(chaptersToCache[0],all:chaptersToCache).map(\.id) == [11,4],"offline picker keeps episode ordering")
+let legacyQueue = try JSONDecoder().decode(CacheJob.self,from:JSONEncoder().encode(pendingCache[0]))
+check(legacyQueue.resources == nil && legacyQueue.id == pendingCache[0].id,"queue without optional assets remains readable")
+
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -192,7 +192,7 @@ struct Part: Identifiable, Hashable {
     let duration: Int
 }
 
-struct Subtitle: Sendable {
+struct Subtitle: Sendable, Codable, Equatable {
     let start: Double
     let end: Double
     let text: String

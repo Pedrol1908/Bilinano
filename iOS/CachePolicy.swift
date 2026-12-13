@@ -6,6 +6,7 @@ struct CacheJob: Identifiable,Codable,Sendable {
     let item:Media
     let owner:Int
     let quality:Int
+    var resources: CacheOptions? = nil
     var state = State.queued
     var issue = ""
     var track = ""
@@ -57,5 +58,49 @@ struct CacheIdentity:Codable,Equatable {
         // Never join unrelated variants of the same part, or append to unvalidated partial files.
         path == url.path && length > 0 && length <= 1_099_511_627_776 && bytes > 0 && bytes <= length &&
             (bytes == length || !entity.isEmpty)
+    }
+}
+
+struct CacheOptions: Codable,Sendable {
+    var captions = false
+    var danmaku = false
+}
+
+struct CacheInventory: Codable,Sendable {
+    let requested: CacheOptions
+    var captions = false
+    var segments = Set<Int>()
+    var expected = 0
+    var size:Int64 = 0
+    var summary:String {
+        var label = ""
+        if requested.captions { label += captions ? " · 有字幕" : " · 未取得字幕" }
+        if requested.danmaku { label += " · 弹幕 \(segments.count)/\(expected) 段" }
+        return label
+    }
+    static func count(duration:Int) -> Int {
+        (min(max(duration,1),86400) + 359) / 360
+    }
+    static func file(_ index:Int) -> String { "dm-\(index).pb" }
+    static let subtitleFile = "subtitles.json"
+    static func filter(_ lines:[Subtitle]) -> [Subtitle] {
+        lines.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 &&
+            $0.end > $0.start && !$0.text.trimmed.isEmpty }.sorted { $0.start < $1.start }
+    }
+}
+
+enum OfflineParts {
+    static func position(_ value:String) -> Int {
+        let label = value.components(separatedBy:" · ").last ?? value
+        guard let start = label.range(of:"^\\s*[Pp][0-9]+\\b",options:.regularExpression) else { return Int.max }
+        return Int(label[start].filter(\.isNumber)) ?? Int.max
+    }
+    static func group(_ current:Media,all:[Media]) -> [Part] {
+        guard current.episode == 0,!current.bv.isEmpty else { return [] }
+        var seen = Set<Int>()
+        return all.filter {
+            $0.episode == 0 && $0.bv == current.bv && $0.cid > 0 && seen.insert($0.cid).inserted
+        }.map { Part(id:$0.cid,title:$0.title.components(separatedBy:" · ").last ?? $0.title,duration:$0.duration) }
+        .sorted { (position($0.title),$0.id) < (position($1.title),$1.id) }
     }
 }

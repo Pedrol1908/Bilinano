@@ -14,6 +14,7 @@ struct SavedVideo: Identifiable, Codable {
     let item: Media
     let separateAudio: Bool
     let bytes: Int64
+    var resources: CacheInventory? = nil
     var id: String { item.key }
     var folder: URL { LibraryFiles.folder.appendingPathComponent(id) }
     var video: URL { folder.appendingPathComponent("video.mp4") }
@@ -83,12 +84,12 @@ private struct Shelf: Codable {
         do { try LibraryFiles.write(cacheJobs,name:"cache-queue.json") }
         catch { message = "未能保存缓存队列" }
     }
-    func enqueueCache(_ items:[Media], quality:Int) {
+    func enqueueCache(_ items:[Media], quality:Int, resources:CacheOptions = CacheOptions()) {
         let owner = account?.id ?? 0
         var known = Set(stored.map(\.id)).union(downloading)
         let batch = items.filter { CacheJob.valid($0) && known.insert($0.key).inserted }
         guard !batch.isEmpty else { message = "所选内容已缓存或已在队列中"; return }
-        cacheJobs += batch.map { CacheJob(item:$0,owner:owner,quality:Pai.quality[quality] == nil ? 80 : quality) }
+        cacheJobs += batch.map { CacheJob(item:$0,owner:owner,quality:Pai.quality[quality] == nil ? 80 : quality,resources:resources) }
         saveQueue(); schedule()
     }
     func pauseCache(_ id:String) {
