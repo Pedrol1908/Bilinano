@@ -1,0 +1,100 @@
+// GPL-3.0 · ActionRepository, UserActionRepository, FavoriteFolderIdPolicy and VideoPlaybackPolicies.
+import Foundation
+
+struct ActionTarget:Identifiable,Equatable,Sendable {
+    let owner:Int
+    let video:Media
+    let limit:Int
+    var id:String { "\(owner)/\(video.aid)/\(video.bv)" }
+    init?(_ video:Media,owner:Int?,limit:Int = 2) {
+        guard let owner,owner > 0,video.kind == .video,video.episode == 0,video.aid > 0 else { return nil }
+        self.owner = owner
+        self.video = video
+        self.limit = limit == 1 ? 1 : 2
+    }
+    func matches(_ item:Media?,owner:Int?) -> Bool {
+        owner == self.owner && item?.aid == video.aid && item?.bv == video.bv && item?.episode == 0
+    }
+    var relationFields:[String:String] { ["aid":String(video.aid),"bvid":video.bv] }
+    var folderFields:[String:String] {
+        ["up_mid":String(owner),"type":"2","rid":String(video.aid),"web_location":"333.1387"]
+    }
+}
+
+struct VideoResponseState {
+    let target:ActionTarget
+    var liked:Bool?
+    var follows:Bool?
+    var favorite:Bool?
+    var coins:Int?
+    init(_ target:ActionTarget,_ data:Wire) {
+        self.target = target
+        func flag(_ name:String) -> Bool? {
+            let field = data[name]
+            return ["0","1","true","false"].contains(field.text) ? field.yes : nil
+        }
+        liked = flag("like")
+        follows = flag("attention")
+        favorite = flag("favorite")
+        if let amount = Int(data["coin"].text),(0...2).contains(amount) { coins = amount }
+    }
+}
+
+struct VideoFolders {
+    struct Entry:Identifiable {
+        let id:Int
+        let name:String
+        let count:Int
+        let hidden:Bool
+    }
+    let target:ActionTarget
+    let entries:[Entry]
+    let original:Set<Int>
+    var selected:Set<Int>
+    var additions:Set<Int> { selected.subtracting(original) }
+    var removals:Set<Int> { original.subtracting(selected) }
+    var changed:Bool { original != selected }
+    init(_ target:ActionTarget,_ raw:Wire) throws {
+        self.target = target
+        guard raw["list"].isList || raw["count"].text == "0" else { throw Failure("无法读取收藏夹，请重试") }
+        var entries:[Entry] = []
+        var original = Set<Int>()
+        var seen = Set<Int>()
+        for row in raw["list"].list {
+            let id = row["id"].int > 0 ? row["id"].int : row["fid"].int
+            guard id > 0 else { continue }
+            guard seen.insert(id).inserted,row["mid"].int == 0 || row["mid"].int == target.owner,
+                  ["0","1"].contains(row["fav_state"].text) else { throw Failure("收藏状态不完整，请重新加载") }
+            entries.append(Entry(id:id,name:row["title"].text.trimmed.or("收藏夹"),count:max(0,row["media_count"].int),
+                                 hidden:row["attr"].int & 1 == 1))
+            if row["fav_state"].yes { original.insert(id) }
+        }
+        self.entries = entries
+        self.original = original
+        selected = original
+    }
+    func changes(comparedWith current:Self) throws -> [String:String] {
+        guard target.id == current.target.id,original == current.original,
+              selected.union(original).isSubset(of:Set(current.entries.map(\.id))),
+              additions.isDisjoint(with:removals),changed else { throw Failure("收藏状态已变化，请重新加载后再操作") }
+        return ["type":"2","rid":String(target.video.aid),
+                "add_media_ids":additions.sorted().map(String.init).joined(separator:","),
+                "del_media_ids":removals.sorted().map(String.init).joined(separator:",")]
+    }
+}
+
+extension Service {
+    func playerRelation(_ target:ActionTarget) async throws -> VideoResponseState {
+        let raw = try await owned(.getVideoRelation,target.relationFields,user:target.owner)
+        var result = VideoResponseState(target,raw)
+        if result.liked == nil {
+            let value = try await owned(.hasLiked,["aid":String(target.video.aid)],user:target.owner)
+            if ["0","1"].contains(value.text) { result.liked = value.int == 1 }
+        }
+        return result
+    }
+    func videoFolders(_ target:ActionTarget) async throws -> VideoFolders {
+        let raw = try await owned(.getFavFolders,target.folderFields,user:target.owner)
+        return try VideoFolders(target,raw)
+    }
+}

@@ -1058,4 +1058,38 @@ check(SoundCalibration.position(0.1,offset:300,duration:60) == 0 && SoundCalibra
 check(SoundCalibration.position(.nan,offset:-25,duration:60) == 0 && SoundCalibration.delta(video:5,audio:.nan) == nil,"skip unknown playback times")
 check(SoundCalibration.delta(video:1.5,audio:1.6) == 100 && SoundCalibration.delta(video:5,audio:4.9) == -100,"signed audio versus picture difference")
 
+// Scope video interactions to a specific signed-in account and BV/aid pair.
+var testActionMedia = guideCurrent
+testActionMedia.aid = 12
+let videoActor = ActionTarget(testActionMedia,owner:7,limit:1)!
+check(ActionTarget(testActionMedia,owner:nil) == nil && ActionTarget(guideCurrent,owner:7) == nil,"no scoped actions without account and aid")
+check(videoActor.matches(testActionMedia,owner:7) && !videoActor.matches(testActionMedia,owner:8),"account switches invalidate video dialogs")
+check(videoActor.limit == 1 && videoActor.relationFields["aid"] == "12" && videoActor.folderFields["rid"] == "12" && videoActor.folderFields["type"] == "2","reprint coin limit and folder lookup bind to selected video")
+var secondActionMedia = testActionMedia
+secondActionMedia.cid = 6
+check(videoActor.matches(secondActionMedia,owner:7),"all parts share video reactions")
+secondActionMedia.aid = 44
+check(!videoActor.matches(secondActionMedia,owner:7),"stale video response rejected")
+let reactionSample = VideoResponseState(videoActor,Wire(["like":true,"attention":false,"favorite":1,"coin":1]))
+check(reactionSample.liked == true && reactionSample.follows == false && reactionSample.favorite == true && reactionSample.coins == 1,"read video action states")
+let missingSample = VideoResponseState(videoActor,Wire(["coin":-2,"favorite":"unknown"]))
+check(missingSample.favorite == nil && missingSample.coins == nil && missingSample.liked == nil,"missing state must not falsely clear a reaction")
+let testFolderList = Wire(["list":[["id":29,"fid":99,"mid":7,"fav_state":1],["id":10,"mid":7,"fav_state":1],["fid":12,"attr":1,"fav_state":0],["id":4,"fav_state":0]]])
+let oldVideoFolders = try VideoFolders(videoActor,testFolderList)
+check(oldVideoFolders.original == [29,10] && oldVideoFolders.entries.map(\.id) == [29,10,12,4] && oldVideoFolders.entries[2].hidden,"prefer media ID, fallback to fid and preserve privacy flag")
+check(!oldVideoFolders.changed && (try? oldVideoFolders.changes(comparedWith:oldVideoFolders)) == nil,"no request for unchanged folders")
+var editedVideoFolders = oldVideoFolders
+editedVideoFolders.selected = [12,4]
+let changedFolderFields = try editedVideoFolders.changes(comparedWith:oldVideoFolders)
+check(changedFolderFields["add_media_ids"] == "4,12" && changedFolderFields["del_media_ids"] == "10,29" && changedFolderFields["rid"] == "12","submit only sorted disjoint additions and removals")
+let laterVideoFolders = try VideoFolders(videoActor,Wire(["list":[["id":29,"fav_state":0],["id":12,"fav_state":1],["id":4,"fav_state":0]]]))
+check((try? editedVideoFolders.changes(comparedWith:laterVideoFolders)) == nil,"abort after server changes")
+let otherActorFolders = try VideoFolders(ActionTarget(secondActionMedia,owner:7)!,testFolderList)
+check((try? editedVideoFolders.changes(comparedWith:otherActorFolders)) == nil,"never edit another video with this selection")
+check((try? VideoFolders(videoActor,Wire(["list":[["id":9,"mid":6,"fav_state":1]]]))) == nil,"reject another account's folders")
+check((try? VideoFolders(videoActor,Wire(["list":[["id":9,"fav_state":1],["id":9,"fav_state":0]]]))) == nil,"reject inconsistent duplicate folder ids")
+check((try? VideoFolders(videoActor,Wire(["list":[["id":9]]]))) == nil,"missing folder status cannot silently replace favorites")
+editedVideoFolders.selected = [12,10,48]
+check((try? editedVideoFolders.changes(comparedWith:oldVideoFolders)) == nil,"reject unknown folder ID")
+
 print("Passed \(checks) BiliPai policy and model checks.")

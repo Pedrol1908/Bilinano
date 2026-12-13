@@ -1,4 +1,14 @@
 {
+  "PlayerActions.swift VideoFolderSheet.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/ActionRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/UserActionRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailFavoriteFolderOverlayAdapter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/policy/FavoriteFolderIdPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/FavoriteModels.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ListModels.kt"
+  ],
   "PlaybackInformation.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlaybackInformationDialog.kt",
     "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
@@ -330,13 +340,13 @@
   ],
   "Models.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiModels.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/FavoriteModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
     "core-data/src/main/java/com/android/purebilibili/core/util/FormatUtils.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SearchModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/HistoryModels.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/LiveModels.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/FavoriteModels.kt"
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/LiveModels.kt"
   ],
   "Network.swift Account.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
@@ -427,10 +437,10 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerSubtitleSettingsPanel.kt"
   ],
   "Interactive.swift BranchOverlay.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/InteractiveChoiceOverlay.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoChoicePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoVariablePolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/InteractVideoResponse.kt"

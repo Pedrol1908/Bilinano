@@ -190,6 +190,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "PlayerActions.swift VideoFolderSheet.swift": "ActionRepository UserActionRepository VideoPlaybackViewModel VideoPlaybackPolicies VideoDetailFavoriteFolderOverlayAdapter FavoriteFolderIdPolicy FavoriteModels ListModels",
     "PlaybackInformation.swift": "PiliPlaybackInformationDialog BluetoothAudioExperiencePolicy PlayerAudioBluetoothDialog VideoDecoderDiagnostics",
     "FullscreenTools.swift": "VideoPlayerSectionPolicy FullscreenPlayerOverlay PlayerGestureHandler GestureLevelOverlayPolicy VideoControlCenterMotion BottomControlBar TopControlBar PlayerEpisodeMenuPolicy",
     "EpisodeGuide.swift EpisodePanel.swift": "VideoDetailResponse VideoInfoDisplayPolicy VideoInfoSection OnlineCountPolling PlaybackAncillaryTaskPolicy VideoOnlineCountVisibilityEffect PlayerEpisodeMenuPolicy PlayerEpisodeMenu EpisodeSelectionSheet CollectionRow CollectionEpisodePolicy EpisodeSortTransition",

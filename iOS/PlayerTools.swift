@@ -38,8 +38,11 @@ struct BulletPreferences: View {
 }
 
 struct CoinSheet: View {
-    let item: Media
-    var limit = 2
+    let request:ActionTarget
+    let engine:Transport
+    let didSend:(Int,Bool)->Void
+    private var item:Media { request.video }
+    private var limit:Int { request.limit }
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var count = 1
@@ -60,8 +63,8 @@ struct CoinSheet: View {
                         Picker("投币数量",selection:$count) {
                             Text("1 枚").tag(1)
                             if paid == 0 && limit == 2 { Text("2 枚").tag(2) }
-                        }.pickerStyle(.segmented)
-                        Toggle("同时点赞",isOn:$like)
+                        }.pickerStyle(.segmented).disabled(sending)
+                        Toggle("同时点赞",isOn:$like).disabled(sending)
                         Button("投币") { confirm = true }.disabled(sending)
                     }
                 } else if error == nil { ProgressView() }
@@ -75,17 +78,22 @@ struct CoinSheet: View {
             }
         }.interactiveDismissDisabled(sending).presentationDetents([.medium,.large])
             .task {
-                do { paid = try await Service.shared.request(.getVideoRelation, ["aid":String(item.aid)])["coin"].int }
+                do {
+                    let data = try await Service.shared.owned(.getVideoRelation,request.relationFields,user:request.owner)
+                    guard let amount = VideoResponseState(request,data).coins else { throw Failure("未能确认已投硬币数") }
+                    paid = amount
+                }
                 catch { self.error = error.localizedDescription }
             }
     }
     private func send() async {
-        guard let me = library.account, !sending, !done, let previous = paid, previous >= 0, (1...limit).contains(count), previous <= limit-count else { return }
+        guard let me = library.account,request.matches(engine.source,owner:me.id),!sending,!done,let previous = paid, previous >= 0, (1...limit).contains(count), previous <= limit-count else { return }
         sending = true; error = nil
         defer { sending = false }
         do {
             _ = try await Service.shared.owned(.coinVideo,["aid":String(item.aid),"multiply":String(count),"select_like":like ? "1" : "0"],user:me.id)
             paid = previous+count; done = true
+            didSend(previous+count,like)
         } catch { self.error = error.localizedDescription }
     }
 }

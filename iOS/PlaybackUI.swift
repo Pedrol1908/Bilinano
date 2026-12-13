@@ -102,12 +102,14 @@ struct DetailPlayer: View {
     @State private var relatedError: String?
     @State private var memoText = ""
     @State private var noteMoment: Int?
-    @State private var liked = false
-    @State private var liking = false
-    @State private var chooseFolder = false
-    @State private var folders: [CollectionFolder] = []
+    @State private var actions:VideoResponseState?
+    @State private var reactionError:String?
+    @State private var sendingAction = false
+    @State private var reloadActions = 0
+    @State private var updatingFolders:ActionTarget?
+    @State private var unfollow:ActionTarget?
     @State private var showSummary = false
-    @State private var showCoin = false
+    @State private var coinTarget:ActionTarget?
     @State private var pickingCache = false
     @State private var showingCaptions = false
     @State private var projectionPanel = false
@@ -121,6 +123,18 @@ struct DetailPlayer: View {
     @AppStorage("danmaku") private var danmaku = true
     @Environment(\.dismiss) private var close
     private var entry: Media { engine.source ?? item }
+    private var target:ActionTarget? {
+        guard engine.ready,!engine.offline,!engine.live else { return nil }
+        return ActionTarget(entry,owner:library.account?.id,limit:engine.episodeGuide.coinLimit)
+    }
+    private var reactions:VideoResponseState? {
+        guard let actions,actions.target.id == target?.id else { return nil }
+        return actions
+    }
+    private var editing:Bool {
+        area == 1 || selectingEpisode || updatingFolders != nil || unfollow != nil ||
+            coinTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
+    }
     var body: some View {
         @Bindable var model = engine
         GeometryReader { geo in
@@ -147,11 +161,11 @@ struct DetailPlayer: View {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
         }
-        .modifier(PlaybackInputs(engine:engine,enabled:!selectingEpisode && !projectionPanel && !showInformation && !pickingCache && !showingCaptions && engine.storyPrompt == nil && area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
+        .modifier(PlaybackInputs(engine:engine,enabled:!editing && !showInformation && !showingCaptions && engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary))
         .onAppear { if engine.original == nil { engine.playlist = playlist; engine.watchLater = watchLater; start() } }
-        .onChange(of:area) { engine.interacting = area == 1 || selectingEpisode }
-        .onChange(of:selectingEpisode) { engine.interacting = area == 1 || selectingEpisode }
-        .onChange(of:entry.id) { related = []; relatedError = nil; liked = false; area = 0 }
+        .onChange(of:editing) { engine.interacting = editing }
+        .onChange(of:entry.id) { related = []; relatedError = nil; area = 0 }
+        .onChange(of:library.account?.id) { updatingFolders = nil; unfollow = nil; coinTarget = nil }
         .onDisappear { if !engine.inFullScreen { engine.stop() } }
         #if DEBUG && targetEnvironment(simulator)
         .task { await exercisePlayback() }
@@ -181,13 +195,28 @@ struct DetailPlayer: View {
                 tags = list.list.map { $0["tag_name"].text.trimmed }.filter { !$0.isEmpty && seen.insert($0).inserted }
             }
         }
-        .task(id: engine.ready ? entry.aid : 0) {
-            guard engine.ready,entry.aid > 0, !engine.live, !engine.offline, !library.stored.contains(where:{ $0.id == entry.key }) else { return }
-            if library.account != nil {
-                liked = (try? await Service.shared.request(.hasLiked, ["aid":"\(entry.aid)"]).int) == 1
+        .task(id:"\(engine.ready)-\(entry.bv)-\(library.account?.id ?? 0)") {
+            let item = entry
+            let owner = library.account?.id
+            related = []; relatedError = nil
+            guard engine.ready,item.aid > 0,!engine.live,!engine.offline,!item.bv.isEmpty,
+                  !library.stored.contains(where:{ $0.id == item.key }) else { return }
+            do {
+                let rows = try await Service.shared.related(item.bv)
+                guard !Task.isCancelled,item.bv == entry.bv,owner == library.account?.id else { return }
+                related = rows
+            } catch { if !Task.isCancelled { relatedError = "相关推荐暂不可用" } }
+        }
+        .task(id:"\(target?.id ?? "")-\(reloadActions)") {
+            actions = nil; reactionError = nil
+            guard let request = target else { return }
+            do {
+                let data = try await Service.shared.playerRelation(request)
+                guard !Task.isCancelled,request.id == target?.id else { return }
+                actions = data
+            } catch {
+                if !Task.isCancelled,request.id == target?.id { reactionError = "互动状态暂不可用" }
             }
-            do { related = try await Service.shared.related(entry.bv) }
-            catch { if !Task.isCancelled { relatedError = "相关推荐暂不可用" } }
         }
         .problem($model.notice)
         .sheet(isPresented:$showingCaptions) {
@@ -197,18 +226,30 @@ struct DetailPlayer: View {
         .sheet(isPresented:$showInformation) { PlaybackInformationPanel(engine:engine) }
         .sheet(isPresented:$projectionPanel) { ProjectionPanel(engine:engine) }
         .sheet(isPresented:$pickingCache) { PrivacyGate { CachePicker(item:entry,parts:engine.parts) } }
-        .sheet(isPresented:$showCoin) { CoinSheet(item:entry,limit:engine.episodeGuide.coinLimit) }
+        .sheet(item:$coinTarget) { request in
+            CoinSheet(request:request,engine:engine) { count,liked in
+                guard target?.id == request.id else { return }
+                actions?.coins = count
+                if liked { actions?.liked = true }
+            }
+        }
         .sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
         .sheet(isPresented:$tools) {
             NavigationStack { BulletPreferences().toolbar { Button("完成") { tools = false } } }
         }
         .sheet(isPresented:$showingSummary) { VideoSummary(item:entry, engine:engine) }
         .sheet(isPresented:$sendingDM) { SendBullet(item:entry,time:engine.clock) }
-        .confirmationDialog("选择收藏夹", isPresented: $chooseFolder) {
-            ForEach(folders) { folder in
-                Button(folder.name) {
-                    Task { await interact(.dealFavorite, ["rid":"\(entry.aid)","type":"2","add_media_ids":"\(folder.id)"], "已收藏到「\(folder.name)」") }
+        .sheet(item:$updatingFolders) { request in
+            VideoFolderSheet(target:request,engine:engine) { present in
+                if target?.id == request.id {
+                    actions?.favorite = present
+                    engine.notice = "已更新收藏夹"
                 }
+            }
+        }
+        .confirmationDialog("取消关注这位 UP 主？",isPresented:Binding(get:{ unfollow != nil },set:{ if !$0 { unfollow = nil } }),presenting:unfollow) { request in
+            Button("取消关注「\(request.video.name)」",role:.destructive) {
+                Task { await change(request,follow:false) }
             }
         }
         .sheet(isPresented: Binding(get: { noteMoment != nil }, set: { if !$0 { noteMoment = nil } })) {
@@ -384,12 +425,24 @@ struct DetailPlayer: View {
                     NavigationLink(value: user) { Text(entry.name.or("UP 主空间")).font(.subheadline.bold()) }
                 } else { Text(entry.name.or("BiliPai")).font(.subheadline.bold()) }
                 Spacer()
+                if let request = target,request.owner != entry.mid,entry.mid > 0,let follows = reactions?.follows {
+                    Button(follows ? "已关注" : "关注") {
+                        if follows { unfollow = request }
+                        else { Task { await change(request,follow:true) } }
+                    }.buttonStyle(.bordered).controlSize(.small).disabled(sendingAction)
+                }
                 if engine.offline { Label("离线", systemImage: "arrow.down.circle").font(.caption) }
                 if engine.countdown != nil || engine.afterCurrent { TimerAction(engine: engine).font(.caption) }
             }
             Text(entry.title).font(.headline).textSelection(.enabled)
             PlaybackCounts(item:entry,engine:engine)
             CreatorTeam(guide:engine.episodeGuide)
+            if let reactionError, target != nil {
+                HStack {
+                    Text(reactionError).foregroundStyle(.secondary)
+                    Button("重试") { reloadActions += 1 }
+                }.font(.footnote)
+            }
             if engine.usingProjection {
                 Button { projectionPanel = true } label: { Label("投屏线路 · 选择设备或返回本机",systemImage:"airplayvideo") }
             } else if engine.checkingMP4 {
@@ -422,26 +475,16 @@ struct DetailPlayer: View {
         let saved = library.stored.contains { $0.id == entry.key }
         let fetching = library.downloading.contains(entry.key)
         return HStack(spacing: 6) {
-            action(liked ? "已赞" : "点赞", liked ? "hand.thumbsup.fill" : "hand.thumbsup") {
-                guard library.account != nil else { library.showLogin = true; return }
-                liking = true
-                Task {
-                    defer { liking = false }
-                    if await interact(.likeVideo, ["aid":"\(entry.aid)","like":liked ? "2" : "1"], nil) { liked.toggle() }
-                }
-            }.disabled(liking)
-            action("投币","bitcoinsign.circle") {
-                if library.account == nil { library.showLogin = true } else { showCoin = true }
-            }
-            action("收藏", "star") {
-                guard let user = library.account else { library.showLogin = true; return }
-                Task {
-                    do {
-                        folders = try await Service.shared.folders(mid: user.id)
-                        if folders.isEmpty { engine.notice = "暂无收藏夹" } else { chooseFolder = true }
-                    } catch { engine.notice = error.localizedDescription }
-                }
-            }
+            action(reactions?.liked == true ? "已赞" : "点赞",reactions?.liked == true ? "hand.thumbsup.fill" : "hand.thumbsup") {
+                guard let request = target else { library.showLogin = true; return }
+                Task { await change(request,follow:nil) }
+            }.disabled(sendingAction || (target != nil && reactions?.liked == nil))
+            action((reactions?.coins ?? 0) > 0 ? "已投币" : "投币","bitcoinsign.circle") {
+                if let target { coinTarget = target } else { library.showLogin = true }
+            }.disabled(sendingAction)
+            action(reactions?.favorite == true ? "已收藏" : "收藏",reactions?.favorite == true ? "star.fill" : "star") {
+                if let target { updatingFolders = target } else { library.showLogin = true }
+            }.disabled(sendingAction)
             action(later ? "已添加" : "稍后看", later ? "clock.fill" : "clock") {
                 Task { await library.setLater(entry, add: !later) }
             }.disabled(library.changing.contains(entry.id))
@@ -459,13 +502,21 @@ struct DetailPlayer: View {
             }.frame(maxWidth: .infinity, minHeight: 50)
         }.buttonStyle(.plain)
     }
-    @discardableResult
-    private func interact(_ api: Endpoint, _ fields: [String:String], _ success: String?) async -> Bool {
+    private func change(_ request:ActionTarget,follow:Bool?) async {
+        guard request.id == target?.id,!sendingAction,let previous = reactions else { return }
+        sendingAction = true
+        defer { sendingAction = false }
         do {
-            _ = try await Service.shared.request(api, fields)
-            engine.notice = success
-            return true
-        } catch { engine.notice = error.localizedDescription; return false }
+            if let follow {
+                guard request.video.mid > 0,request.video.mid != request.owner,previous.follows == !follow else { return }
+                _ = try await Service.shared.owned(.modifyRelation,["fid":String(request.video.mid),"act":follow ? "1" : "2"],user:request.owner)
+                if request.id == target?.id { actions?.follows = follow }
+            } else {
+                guard let wasLiked = previous.liked else { return }
+                _ = try await Service.shared.owned(.likeVideo,["aid":String(request.video.aid),"like":wasLiked ? "2" : "1"],user:request.owner)
+                if request.id == target?.id { actions?.liked = !wasLiked }
+            }
+        } catch { if request.id == target?.id { engine.notice = error.localizedDescription } }
     }
     @ViewBuilder private var partList: some View {
         if let resume = engine.suggestion, let index = engine.parts.firstIndex(where: { $0.id == resume.cid }) {
