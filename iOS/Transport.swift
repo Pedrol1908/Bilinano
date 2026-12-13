@@ -1118,7 +1118,7 @@ extension Transport {
         // Scrub the *primary* AVPlayer just like AVKit, without calling our own seek().
         pause()
         for second in [19,4,16] {
-            player.seek(to:CMTime(seconds:Double(second),preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
+            player.seek(to:CMTime(seconds:Double(second),preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero,completionHandler:{ _ in })
         }
         player.isMuted = true
         for _ in 0..<60 {
