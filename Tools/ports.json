@@ -1,12 +1,22 @@
 {
+  "FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/PlayerGestureHandler.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlayPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoControlCenterMotion.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt"
+  ],
   "EpisodeGuide.swift EpisodePanel.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoDisplayPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/OnlineCountPolling.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackAncillaryTaskPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoOnlineCountVisibilityEffect.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenu.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSelectionSheet.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionRow.kt",
@@ -54,6 +64,8 @@
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt"
   ],
   "ChapterControls.swift ChapterPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailCommonOverlayAdapter.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/InteractiveChoiceOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicy.kt",
@@ -337,11 +349,11 @@
     "app/src/main/java/com/android/purebilibili/core/store/player/PlayerSettingsStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadPreferenceControls.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt"
   ],
   "Catalog.swift Explore.swift": [

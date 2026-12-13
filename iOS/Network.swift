@@ -332,6 +332,12 @@ actor Service {
         }
     }
 
+    func publicMP4(_ item:Media,quality:Int) async throws -> Streams {
+        let fields = try CompatiblePlayback.fields(item,quality:quality)
+        let response = try await exchange(.getPlayUrlLegacy,fields,override:[:])
+        return try CompatiblePlayback.read(decode(response.0))
+    }
+
     func guestComment(_ fields:[String:String]) async throws -> Wire {
         let data = try await exchange(.getReplyDetail,fields,override:[:])
         return try decode(data.0)

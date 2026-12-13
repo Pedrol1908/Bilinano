@@ -1019,4 +1019,34 @@ check(WatchingNow(guideCurrent,enabled:false,active:true,ready:true,offline:fals
 check(WatchingNow(guideCurrent,enabled:true,active:true,ready:true,offline:true) == nil && WatchingNow(guideCurrent,enabled:true,active:true,ready:false,offline:false) == nil,"no polling when offline or loading")
 check(WatchingNow.label(Wire(["total":"9.4万+","count":"20"])) == "9.4万+ 人正在看" && WatchingNow.label(Wire(["count":"10"])) == nil,"only use all-platform count")
 
+// FullscreenPlayerOverlay and VideoPlayerSectionPolicy.
+check(ScreenDrag.span(30) == 30 && ScreenDrag.span(-1) == 0,"short clip follows duration")
+check(abs(ScreenDrag.span(600)-86.07) < 0.1 && ScreenDrag.span(1380) == 100,"official medium clip curve")
+check(ScreenDrag.span(2700) == 120 && abs(ScreenDrag.span(3600)-249.72) < 0.2,"long clip seek curve")
+check(ScreenDrag.accepts(x:48,y:48,width:800,height:400) && !ScreenDrag.accepts(x:760,y:70,width:800,height:400),"leave side edges for system gestures")
+check(!ScreenDrag.accepts(x:400,y:360,width:800,height:400) && !ScreenDrag.accepts(x:400,y:28,width:800,height:400),"exclude system player controls")
+check(ScreenDrag.mode(x:400,width:800,dx:12,dy:10) == .seek && ScreenDrag.mode(x:400,width:800,dx:11,dy:10) == nil,"require horizontal intent")
+check(ScreenDrag.mode(x:80,width:800,dx:1,dy:20) == .shade && ScreenDrag.mode(x:670,width:800,dx:-2,dy:-20) == .volume,"side gestures target the player")
+check(ScreenDrag.target(start:14,duration:30,dx:50,width:100,fixed:0) == 29,"preview a relative position")
+check(ScreenDrag.target(start:90,duration:100,dx:50,width:100,fixed:30) == 100 && ScreenDrag.target(start:3,duration:50,dx:-20,width:100,fixed:30) == 0,"clamp both ends")
+check(ScreenDrag.target(start:0,duration:30,dx:12,width:0,fixed:0) == nil && ScreenDrag.target(start:0,duration:.nan,dx:12,width:400,fixed:0) == nil,"ignore invalid timelines")
+check(ScreenDrag.cancel(x:10,y:20,width:800,height:400) && ScreenDrag.cancel(x:700,y:50,width:800,height:400) && !ScreenDrag.cancel(x:300,y:20,width:800,height:400),"two upper corners cancel a seek")
+check(!ScreenDrag.commit(start:0,target:0.799) && ScreenDrag.commit(start:10,target:10.8),"tiny drags ignored")
+check(ScreenDrag.temporaryRate(0) == 2 && ScreenDrag.temporaryRate(44) == 2.5 && ScreenDrag.temporaryRate(-88) == 1.25,"hold speed step boundaries")
+check(ScreenDrag.temporaryRate(900) == 5 && ScreenDrag.temporaryRate(-900) == 0.5 && ScreenDrag.temporaryRate(.nan) == 2,"hold speed limits")
+
+let compatibleFields = try CompatiblePlayback.fields(guideCurrent,quality:120)
+check(compatibleFields["platform"] == "html5" && compatibleFields["fnval"] == "1" && compatibleFields["qn"] == "80" && compatibleFields["cid"] == "3","single file HTML5 fields")
+check(compatibleFields["access_key"] == nil && compatibleFields["sessdata"] == nil,"public playback fields omit credentials")
+for failure in [401,403,412,429,451,-101,-352,-412,-10403] {
+    check(!CompatiblePlayback.allowed(guideCurrent,code:failure,offline:false),"respect platform status \(failure)")
+}
+check(!CompatiblePlayback.allowed(guideCurrent,code:0,offline:true),"never send offline item for public fallback")
+let oneFileInfo = Wire(["quality":64,"durl":[["url":"https://test.bilivideo.com/one.mp4","length":27000,"backup_url":["https://test.bilivideo.com/backup.mp4"]]]])
+let oneFileRoute = try CompatiblePlayback.read(oneFileInfo)
+check(oneFileRoute.choices.count == 1 && oneFileRoute.select(80).urls.count == 2 && oneFileRoute.select(80).id == 64 && oneFileRoute.duration == 27 && oneFileRoute.sounds.isEmpty,"validated single file route and backup")
+check((try? CompatiblePlayback.read(Wire(["durl":[["url":"https://test.bilivideo.com/one.mp4"],["url":"https://test.bilivideo.com/two.mp4"]]]))) == nil,"never play an incomplete multi-segment file")
+check((try? CompatiblePlayback.read(Wire(["durl":[["url":"https://not-bilibili.invalid/one.mp4"]]]))) == nil,"do not trust arbitrary fallback hosts")
+check((try? CompatiblePlayback.read(Wire(["v_voucher":"required","durl":[["url":"https://test.bilivideo.com/one.mp4"]]]))) == nil,"respect playback verification")
+
 print("Passed \(checks) BiliPai policy and model checks.")

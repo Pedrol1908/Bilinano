@@ -190,12 +190,13 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "FullscreenTools.swift": "VideoPlayerSectionPolicy FullscreenPlayerOverlay PlayerGestureHandler GestureLevelOverlayPolicy VideoControlCenterMotion BottomControlBar TopControlBar PlayerEpisodeMenuPolicy",
     "EpisodeGuide.swift EpisodePanel.swift": "VideoDetailResponse VideoInfoDisplayPolicy VideoInfoSection OnlineCountPolling PlaybackAncillaryTaskPolicy VideoOnlineCountVisibilityEffect PlayerEpisodeMenuPolicy PlayerEpisodeMenu EpisodeSelectionSheet CollectionRow CollectionEpisodePolicy EpisodeSortTransition",
     "CacheExportPolicy.swift CacheExport.swift": "DownloadTrackMuxer DownloadStoragePolicy DownloadSplitArchive DownloadManager DownloadListScreen DownloadSubtitleAssetService",
     "CachePolicy.swift CacheTransfer.swift CacheViews.swift": "FeedBatchDownload DownloadListScreen DownloadResumePolicy DownloadQueuePolicy DownloadTrackIntegrity DownloadAssetPolicy ResumableAssetDownloader BatchDownloadSelectionPolicy DownloadPreferenceControls DownloadCdnPolicy DownloadDanmakuAssetService DownloadSubtitleAssetService OfflineEpisodeQueuePolicy",
     "Privacy.swift Welcome.swift": "PrivacyAuthenticationPolicy PrivacyAuthenticationPrompt OnboardingScreen OnboardingSettingsGuidePolicy",
     "LiveChat.swift LiveProtocol.swift": "DanmakuRepository LiveDanmakuClient LiveDanmakuConnectionHealthPolicy DanmakuProtocol LiveRealtimeMessagePolicy LiveDanmakuFilterPolicy LiveChatSection",
-    "ChapterControls.swift ChapterPolicy.swift": "VideoDetailCommonOverlayAdapter InteractiveChoiceOverlay PlaybackCompletionPolicy FullscreenDoubleTapPolicy BangumiEpisodeSkipPolicy ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
+    "ChapterControls.swift ChapterPolicy.swift": "VideoPlayerSectionPolicy FullscreenPlayerOverlay VideoDetailCommonOverlayAdapter InteractiveChoiceOverlay PlaybackCompletionPolicy FullscreenDoubleTapPolicy BangumiEpisodeSkipPolicy ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",
     "Push.swift PushSettings.swift": "PushCrypto PushConfigTransfer PushConfigStore PushPayload PushIngressRouter CustomPushSettingsScreen BiliPaiNotificationDispatcher",

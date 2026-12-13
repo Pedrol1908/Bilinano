@@ -82,14 +82,12 @@ struct EpisodePanel:View {
         return min(1,Double(match.progress)/Double(match.duration))
     }
     private func play(_ row:EpisodeGuide.Row) {
-        guard let source = engine.source,engine.ready,engine.storyPrompt == nil,!engine.storySwitching else { return }
+        guard engine.source != nil,engine.ready,engine.storyPrompt == nil,!engine.storySwitching else { return }
         if engine.audioOnly {
             guard !library.listeningLater else { return }
             library.enqueue(row.item,play:true)
         } else {
-            let next = row.part ? engine.original ?? source : row.item
-            let cid = row.item.cid
-            engine.start(next,library:library,part:cid > 0 ? cid : nil,continuing:true)
+            engine.selectEpisode(row)
         }
     }
 }

@@ -107,3 +107,45 @@ enum PlayerTap:Equatable {
         return .toggle
     }
 }
+
+// VideoPlayerSectionPolicy.kt and FullscreenPlayerOverlay.kt
+enum ScreenDrag:Equatable {
+    case seek, volume, shade
+    static func accepts(x:Double,y:Double,width:Double,height:Double) -> Bool {
+        guard width.isFinite,height.isFinite,width > 0,height > 0 else { return false }
+        let edge = min(width / 2,48)
+        let scale = min(1,height * 0.5 / 104)
+        return x >= edge && x < width-edge && y >= 48*scale && y <= height-56*scale
+    }
+    static func mode(x:Double,width:Double,dx:Double,dy:Double) -> Self? {
+        guard width > 0,width.isFinite,x.isFinite,dx.isFinite,dy.isFinite else { return nil }
+        if x < width * 0.3 { return abs(dy) > abs(dx) ? .shade : nil }
+        if x > width * 0.7 { return abs(dy) > abs(dx) ? .volume : nil }
+        return abs(dx) >= 1 && abs(dx) >= abs(dy)*1.2 ? .seek : nil
+    }
+    static func span(_ duration:Double) -> Double {
+        guard duration > 0,duration.isFinite else { return 0 }
+        if duration < 60 { return duration }
+        if duration < 1380 { let k = (duration-1380)/209; return 100-k*k }
+        if duration < 2700 { let k = (duration-1380)/295; return 100+k*k }
+        return 177 * atan((duration-2700)/1000) + 120
+    }
+    static func target(start:Double,duration:Double,dx:Double,width:Double,fixed:Int) -> Double? {
+        guard duration > 0,width > 0,[start,duration,dx,width].allSatisfy(\.isFinite) else { return nil }
+        let seconds = fixed > 0 ? Double(min(fixed,600)) : span(duration)
+        let delta = (dx / width * seconds * 1000).rounded(.towardZero)/1000
+        return min(duration,max(0,start + delta))
+    }
+    static func cancel(x:Double,y:Double,width:Double,height:Double) -> Bool {
+        width > 0 && height > 0 && y <= height/8 && (x <= width/8 || x >= width*7/8)
+    }
+    static func commit(start:Double,target:Double) -> Bool {
+        start.isFinite && target.isFinite && (abs(target-start) * 1000).rounded() >= 800
+    }
+    static func temporaryRate(_ dx:Double) -> Float {
+        let values:[Float] = [0.5,0.75,1,1.25,1.5,2,2.5,3,4,5]
+        guard dx.isFinite else { return 2 }
+        let offset = Int(max(-5,min(4,dx/44)))
+        return values[5+offset]
+    }
+}

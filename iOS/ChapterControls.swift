@@ -76,6 +76,9 @@ struct PlaybackGestures: View {
     @AppStorage("continueParts") private var parts = false
     @AppStorage("continueList") private var list = false
     @AppStorage("doubleTapSeek") private var doubleTap = false
+    @AppStorage("screenDrags") private var screenDrags = true
+    @AppStorage("fixedSwipeSeconds") private var fixed = 0
+    @AppStorage("holdToSpeed") private var holdToSpeed = true
     var body: some View {
         Form {
             Section {
@@ -93,6 +96,18 @@ struct PlaybackGestures: View {
                 }
                 Toggle("大屏横向显示详情侧栏",isOn:$side)
             } footer: { Text("有章节的视频可点按分段跳转，详情中也可展开完整章节列表。") }
+            Section {
+                Toggle("全屏单指滑动",isOn:$screenDrags)
+                if screenDrags {
+                    Picker("滑动一屏的进度",selection:$fixed) {
+                        Text("随视频时长调整").tag(0)
+                        ForEach([15,30,60,90,120,180,300],id:\.self) { n in Text("\(n) 秒").tag(n) }
+                    }
+                }
+                Toggle("全屏长按临时倍速",isOn:$holdToSpeed)
+            } footer: {
+                Text("在画面中间横滑预览，松手跳转，滑入顶部两角取消。左侧上下滑动调整画面明暗，右侧调整播放器音量。长按以 2 倍速播放，再左右滑动调速，松手恢复。")
+            }
             Section {
                 Picker("双指滑动调速",selection:$axis) {
                     Text("关闭").tag(0); Text("上下滑动").tag(1); Text("左右滑动").tag(2)
@@ -197,6 +212,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 .margins(.all,0)
         }
         private var surface:BranchSurface?
+        private var tools:FullscreenTools?
         private var base:Float = 1
         private var locked = false
         private var lastDistance:CGFloat = 0
@@ -250,6 +266,9 @@ struct NativePlayer: UIViewControllerRepresentable {
             let box = BranchSurface(frame:parent.view.bounds)
             box.engine = engine
             box.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+            let controls = FullscreenTools(engine:engine)
+            controls.mount(parent.view,overlay:controller?.contentOverlayView)
+            tools = controls
             parent.view.addSubview(box)
             let playback = engine
             let choices = UIHostingConfiguration { FullScreenChoices(engine:playback) }
@@ -258,6 +277,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             surface = box
         }
         private func leaveFullScreen() {
+            tools?.unmount()
+            tools = nil
             surface?.removeFromSuperview()
             surface = nil
             engine.inFullScreen = false
@@ -284,6 +305,14 @@ struct NativePlayer: UIViewControllerRepresentable {
                 if !context.isCancelled { self?.leaveFullScreen() }
             }
             if !scheduled { leaveFullScreen() }
+        }
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+            var node = touch.view
+            while let view = node {
+                if view is UIControl { return false }
+                node = view.superview
+            }
+            return true
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
             guard engine.ready, engine.storyPrompt == nil else { return false }

@@ -96,3 +96,29 @@ enum SoundSync {
         return skew > 0.16 && elapsed >= 1
     }
 }
+
+// VideoRepository.fetchAsGuestFallback only requests public HTML5 MP4.
+// Never use this route for an entitlement, account or verification failure.
+enum CompatiblePlayback {
+    static func allowed(_ item:Media,code:Int,offline:Bool) -> Bool {
+        !offline && item.kind == .video && item.episode == 0 && item.interactive != true &&
+            item.bv.hasPrefix("BV") && item.cid > 0 &&
+            ![401,403,412,429,451,-101,-102,-104,-352,-403,-412,-404,-10403].contains(code)
+    }
+    static func fields(_ item:Media,quality:Int) throws -> [String:String] {
+        guard allowed(item,code:0,offline:false) else { throw Failure("此内容不支持兼容播放") }
+        let qn = [80,64,32,16].first { $0 <= quality } ?? 16
+        return ["bvid":item.bv,"cid":String(item.cid),"qn":String(qn),"fnval":"1","fnver":"0",
+                "fourk":"1","platform":"html5","high_quality":qn >= 64 ? "1" : "0"]
+    }
+    static func read(_ data:Wire) throws -> Streams {
+        try Streams.requireAccess(data)
+        guard data["durl"].list.count == 1,let raw = data["durl"].list.first,
+              let route = try? Projection(data),let url = route.urls.first else {
+            throw Failure("没有可用的单文件 MP4，请使用原线路")
+        }
+        let segment:[String:Any] = ["url":url.absoluteString,"backup_url":route.urls.dropFirst().map(\.absoluteString),
+                                    "id":route.quality,"length":raw["length"].int]
+        return try Streams(Wire(["durl":[segment]]))
+    }
+}

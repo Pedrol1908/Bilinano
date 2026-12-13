@@ -10,11 +10,88 @@ import MediaPlayer
     private weak var library: Library?
     private var streams: Streams?
     private(set) var projectionQuality:Int?
+    private(set) var compatible = false
+    private(set) var checkingMP4 = false
+    @ObservationIgnored private var mp4Work:Task<Void,Never>?
+    @ObservationIgnored private var priorStreams:Streams?
+    @ObservationIgnored private var priorQuality:Int = 0
+    var canTryMP4:Bool {
+        guard let source,let streams,!compatible,!checkingMP4,!usingProjection,!audioOnly,!storySwitching,
+              !changingLanguage,storyPrompt == nil,language.isEmpty,!busy,owner == library?.account?.id,
+              ready || error != nil,streams.variants.contains(where:{ !$0.codec.isEmpty }) else { return false }
+        return CompatiblePlayback.allowed(source,code:errorCode,offline:offline)
+    }
+    func switchToMP4() {
+        guard canTryMP4,let media = source,let current = streams else { return }
+        let from = player.currentItem
+        let token = iteration
+        let originalQuality = quality
+        let wasReady = ready
+        checkingMP4 = true
+        mp4Work = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.iteration == token { self.checkingMP4 = false } }
+            do {
+                let route = try await Service.shared.publicMP4(media,quality:originalQuality)
+                try Task.checkCancellation()
+                let track = route.select(originalQuality)
+                for url in track.urls {
+                    guard self.iteration == token,self.player.currentItem === from,self.owner == self.library?.account?.id else { return }
+                    let item = self.asset(url)
+                    do {
+                        guard try await item.asset.load(.isPlayable) else { continue }
+                        let video = try await item.asset.loadTracks(withMediaType:.video)
+                        let audio = try await item.asset.loadTracks(withMediaType:.audio)
+                        guard !video.isEmpty,!audio.isEmpty else { continue }
+                    } catch { try Task.checkCancellation(); continue }
+                    try Task.checkCancellation()
+                    guard self.iteration == token,self.player.currentItem === from,self.source?.key == media.key,
+                          self.owner == self.library?.account?.id,self.ready == wasReady,!self.busy,
+                          self.storyPrompt == nil,!self.usingProjection,self.language.isEmpty,!self.changingLanguage else { return }
+                    let position = self.ready ? self.clock : self.requestedTime
+                    let resume = !self.ready || self.player.rate > 0 || self.buffering
+                    self.priorStreams = current
+                    self.priorQuality = originalQuality
+                    self.compatible = true
+                    self.streams = route
+                    self.currentVideo = track
+                    self.currentAudio = nil
+                    self.audioHosts = []
+                    self.audioHint = nil
+                    self.backupVariants = []
+                    self.videoHosts = Array(track.urls.drop(while:{ $0 != url }))
+                    self.quality = track.id
+                    self.errorCode = 0
+                    self.recoveryHint = nil
+                    self.discardFailedPlayers()
+                    self.install(video:url,audio:nil,jump:position,autoplay:resume,prepared:item)
+                    return
+                }
+                throw Failure("无法确认 MP4 同时包含画面和声音，已保留原线路")
+            } catch {
+                guard self.iteration == token,!Task.isCancelled else { return }
+                self.notice = (error as? Failure)?.message ?? "暂时无法切换 MP4，已保留原线路"
+            }
+        }
+    }
+    func returnFromMP4() {
+        guard compatible,let original = priorStreams,owner == library?.account?.id else { return }
+        let position = ready ? clock : requestedTime
+        let resume = !ready || player.rate > 0 || buffering
+        streams = original
+        compatible = false
+        priorStreams = nil
+        errorCode = 0
+        recoveryHint = nil
+        recovery = SourceRecovery()
+        discardFailedPlayers()
+        install(track:original.select(priorQuality),streams:original,jump:position,autoplay:resume)
+    }
     @ObservationIgnored private var projectionExport:CachedExport?
     var usingProjection:Bool { projectionQuality != nil }
     var separateSound:Bool { ready && !audioOnly && !usingProjection && (offline ? localCopy?.separateAudio == true : currentAudio != nil) }
     var canPrepareProjection:Bool {
-        ready && separateSound && !live && !storySwitching && story == nil &&
+        ready && !checkingMP4 && separateSound && !live && !storySwitching && story == nil &&
             source?.interactive != true && !changingLanguage && language.isEmpty && owner == library?.account?.id
     }
     func prepareProjection() async throws {
@@ -279,6 +356,10 @@ import MediaPlayer
     #endif
     private func asset(_ url: URL) -> AVPlayerItem {
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--recovery"),url.host == "fixture.invalid" {
+            if url.lastPathComponent == SampleTransfer.video { return AVPlayerItem(url:SampleTransfer.file(SampleTransfer.video)) }
+            if url.lastPathComponent == SampleTransfer.audio { return AVPlayerItem(url:SampleTransfer.file(SampleTransfer.audio)) }
+        }
         if url == DelayedSample.address && ProcessInfo.processInfo.arguments.contains("--recovery") {
             let sample = AVURLAsset(url:url)
             sample.resourceLoader.setDelegate(delayedSample,queue:.main)
@@ -368,6 +449,10 @@ import MediaPlayer
                 return
             }
             #endif
+            if compatible {
+                finishRecovery("兼容线路播放失败，请切回原线路",code:error?.code ?? status)
+                return
+            }
             if !offline,!live,let media = source,let streams {
                 let next = recovery.next(fault,quality:quality,choices:qualities,audioOnly:audioOnly || (!video && sound))
                 switch next {
@@ -532,7 +617,7 @@ import MediaPlayer
     }
 
     func changeAudio(_ request:Int) {
-        guard ready,!usingProjection,!storySwitching, !changingLanguage,
+        guard ready,!usingProjection,!compatible,!checkingMP4,!storySwitching, !changingLanguage,
               (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }) else { return }
         audioRequest = request
         UserDefaults.standard.set(request,forKey:"lastAudio")
@@ -565,7 +650,7 @@ import MediaPlayer
     }
 
     func changeLanguage(_ value:String) {
-        guard !usingProjection,let item = source, item.episode == 0, !offline, !live, ready, !changingLanguage,
+        guard !usingProjection,!compatible,!checkingMP4,let item = source, item.episode == 0, !offline, !live, ready, !changingLanguage,
               !storySwitching, storyPrompt == nil, let library, library.account?.id == owner, value != language,
               value.isEmpty || languages.contains(where:{ $0.id == value }) else { return }
         let token = iteration
@@ -863,8 +948,18 @@ import MediaPlayer
                           saved:nil,muted:volume == 0)
     }
 
+    func selectEpisode(_ row:EpisodeGuide.Row) {
+        guard let library,let source,owner == library.account?.id,ready,!storySwitching,storyPrompt == nil,
+              !audioOnly,(!offline && playlist.isEmpty) || !library.privacy.locked,
+              episodeGuide.groups.contains(where:{ group in group.rows.contains(where:{ $0.id == row.id && $0.item.key == row.item.key }) })
+        else { return }
+        let next = row.part ? original ?? source : row.item
+        let cid = row.item.cid
+        start(next,library:library,part:cid > 0 ? cid : nil,continuing:true)
+    }
+
     func changeQuality(_ q: Int) {
-        guard ready,!usingProjection,let streams, q != quality, !storySwitching, !changingLanguage else { return }
+        guard ready,!usingProjection,!compatible,!checkingMP4,let streams, q != quality, !storySwitching, !changingLanguage else { return }
         recovery = SourceRecovery()
         let track = streams.select(q)
         quality = track.id
@@ -970,6 +1065,8 @@ import MediaPlayer
         runner = nil
         clearFailureObservers()
         refreshWork?.cancel(); refreshWork = nil
+        mp4Work?.cancel(); mp4Work = nil
+        compatible = false; checkingMP4 = false; priorStreams = nil; priorQuality = 0
         recovery = SourceRecovery(); recoveryHint = nil
         languageWork?.cancel(); languageWork = nil
         projectionQuality = nil
@@ -1136,6 +1233,40 @@ extension Transport {
         }
         guard !sound.isMuted,hasAdvancingTracks,clock >= 17,abs(sound.currentTime().seconds-clock) < 0.32,
               abs(sound.rate-1.5) < 0.01 else { throw Failure("连续拖动后恢复倍速和声音失败") }
+        // Use the same pair of pinned tracks for two renditions. This checks player
+        // replacement and timing rather than claiming a change of resolution.
+        pause()
+        let anchor = clock
+        let videoURL = SampleTransfer.origin + SampleTransfer.video
+        let audioURL = SampleTransfer.origin + SampleTransfer.audio
+        let matrix = try Streams(Wire(["dash":["duration":30,
+            "video":[["id":80,"baseUrl":videoURL,"codecs":"avc1"],["id":16,"baseUrl":videoURL,"codecs":"avc1"]],
+            "audio":[["id":30232,"baseUrl":audioURL,"bandwidth":96000]]]]))
+        streams = matrix
+        let before = player.currentItem
+        changeQuality(80)
+        for _ in 0..<85 {
+            try await Task.sleep(for:.milliseconds(140))
+            if abs(clock-anchor) < 0.3 && sound.currentItem?.status == .readyToPlay && player.currentItem?.status == .readyToPlay { break }
+        }
+        guard player.currentItem !== before,quality == 80,abs(clock-anchor) < 0.3,player.rate == 0,sound.rate == 0 else {
+            throw Failure("暂停切换画质时进度错误")
+        }
+        play()
+        for _ in 0..<70 {
+            try await Task.sleep(for:.milliseconds(130))
+            if hasAdvancingTracks,clock >= anchor+0.6 { break }
+        }
+        guard hasAdvancingTracks else { throw Failure("切换画质后无法继续播放") }
+        let next = clock
+        changeQuality(16)
+        for _ in 0..<85 {
+            try await Task.sleep(for:.milliseconds(140))
+            if hasAdvancingTracks,clock > next+0.6 { break }
+        }
+        guard hasAdvancingTracks,quality == 16,clock > next+0.6,abs(player.rate-1.5) < 0.01 else {
+            throw Failure("播放中切换画质后未能同步双轨或倍速")
+        }
     }
     func beginBranchTest(_ library:Library) throws {
         guard BranchPreview.enabled else { throw Failure("未启用测试") }

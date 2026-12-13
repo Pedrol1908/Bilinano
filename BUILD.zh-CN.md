@@ -44,6 +44,8 @@ python3 Tools/verify_delivery.py build build/preview
 - fixture-check.txt 使用上游 player_speed_video.mp4 和 player_speed_standard.m4a。模拟首个媒体源不可用和音轨缺少后续分段，检查从 65536 字节处续传、双轨原文件比对、30 秒 MP4 合并、M4A 和双语 SRT 导出、离线播放、暂停、跳转与 1.25 倍速。另检查分轨临时合并、投屏线路保留暂停位置、恢复原轨道及清理文件。AirPlay 设备连接仍需真机验证。
 - recovery-check.txt 使用模拟器内的延迟加载和丢失音轨，核对超时切线、暂停状态、跳转和双轨恢复。只用上游样本，不代替真实弱网测试。
 - subtitles-check.txt 由 PlayerChecks 的 XCUITest 点击 AVKit 的全屏按钮。用新进程读取 fixture 保存的构造字幕，检查中英文默认顺序、切换、取消、时间偏移、逐字时间和进入全屏后的双轨播放。核对 player-tests.log 的测试结果和截图中的中英文字及高亮。字幕文件不来自线上视频。
+- 检查 recovery-check.txt 中的原生暂停拖动、静音传递、1.5 倍速恢复和两次换轨。画质切换测试使用两个指向同一上游视频的模拟档位，不能据此确认不同分辨率或编码的设备兼容性。真机应再测正常线路与兼容播放的切换、前后台、蓝牙、长视频、横竖屏、长按临时倍速和横滑取消。
+- 检查 player-tests.log 的 testSMSInput、testWebSMSSubmit 与 testBilingualFullScreen。网页测试从验证组件回调开始，离线模拟提交失败，检查 86005 的错误阶段。不会接触真实账号。
 - playback-check.txt 通过访客接口读取公开视频，检查画面、时间推进、独立音轨同步、暂停、跳转和 1.25 倍速。HTTP 412 意味着请求受限，请保留失败证据，等平台允许后再测。不要将本地样本成功当成网络验证成功。
 - offline-check.txt 检查同一公开样本的下载、存储清单和本机文件回放。字幕只在平台提供时检查，弹幕以成功保存的分段为准。
 - 核对 home、sms、password、discovery、settings、aicu、notices、push、welcome、plugins、fixture、recovery、subtitles、branch、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。

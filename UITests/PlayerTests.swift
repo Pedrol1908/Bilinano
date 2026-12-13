@@ -73,6 +73,8 @@ final class PlayerTests:XCTestCase {
         }
         // Resolve and tap immediately. AVKit auto-hides the transport controls.
         button.tap()
+        let fullTools = app.buttons["full-screen-tools"]
+        XCTAssertTrue(fullTools.waitForExistence(timeout:10))
         // The app checks the AVKit delegate callback and both playback clocks.
         // Keep it in the foreground until the simctl screenshot and process sample.
         // A busy simulator can take over 12 seconds to return a screenshot.

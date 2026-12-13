@@ -244,7 +244,12 @@ struct DetailPlayer: View {
             if let error = engine.error {
                 VStack(spacing: 12) {
                     Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
-                    Button("重新播放") { start() }.buttonStyle(.bordered)
+                    HStack {
+                        Button("重新播放") { start() }.buttonStyle(.bordered)
+                        if engine.canTryMP4 { Button("兼容播放") { engine.switchToMP4() }.buttonStyle(.bordered) }
+                        if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() }.buttonStyle(.bordered) }
+                        if engine.checkingMP4 { ProgressView().tint(.white) }
+                    }
                     if let link = entry.link { Link("打开官方页面", destination: link) }
                 }.padding().foregroundStyle(.white).background(.black.opacity(0.88))
             }
@@ -323,8 +328,13 @@ struct DetailPlayer: View {
             Menu {
                 Button { projectionPanel = true } label: { Label("投屏与 AirPlay",systemImage:"airplayvideo") }
                     .disabled(!engine.ready)
-                if !engine.usingProjection { TrackControls(engine:engine) }
-                if !engine.usingProjection && !engine.qualities.isEmpty {
+                if engine.compatible {
+                    Button("切回原音视频线路") { engine.returnFromMP4() }
+                } else if engine.canTryMP4 {
+                    Button { engine.switchToMP4() } label: { Label("兼容播放 · 公开 MP4",systemImage:"film") }
+                }
+                if !engine.usingProjection && !engine.compatible && !engine.checkingMP4 { TrackControls(engine:engine) }
+                if !engine.usingProjection && !engine.compatible && !engine.checkingMP4 && !engine.qualities.isEmpty {
                     Section("清晰度") {
                         ForEach(engine.qualities, id: \.self) { code in
                             Button { engine.changeQuality(code) } label: {
@@ -376,6 +386,10 @@ struct DetailPlayer: View {
             CreatorTeam(guide:engine.episodeGuide)
             if engine.usingProjection {
                 Button { projectionPanel = true } label: { Label("投屏线路 · 选择设备或返回本机",systemImage:"airplayvideo") }
+            } else if engine.checkingMP4 {
+                HStack { ProgressView(); Text("正在检查兼容线路的画面和声音").font(.footnote) }
+            } else if engine.compatible {
+                Button { engine.returnFromMP4() } label: { Label("兼容播放 · 切回原线路",systemImage:"film") }
             } else { TrackSummary(engine:engine) }
             ChapterList(engine:engine,segments:segments)
             if !tags.isEmpty {
@@ -714,7 +728,7 @@ struct RecoveryCheck:View {
             do {
                 try await engine.exerciseRecovery(library)
                 result = "备用视频和音频线路已恢复"
-                PlaybackCheck.report("Recovery passed: delayed video, missing audio, native rapid paused seeks, mute and synchronized 1.5x resume. " + engine.playbackDiagnostics,name:"recovery")
+                PlaybackCheck.report("Recovery passed: delayed video, missing audio, native rapid paused seeks, mute, paused and playing track replacement, synchronized 1.5x resume. " + engine.playbackDiagnostics,name:"recovery")
             } catch {
                 result = error.localizedDescription
                 PlaybackCheck.report("Recovery failed: " + result + " " + engine.playbackDiagnostics,name:"recovery")
