@@ -38,16 +38,30 @@ if [[ "$stage" == "launch" || "$stage" == "all" ]]; then
   xcrun simctl launch "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN --ci-preview | tee build/launch.txt
   if [[ "$stage" == "launch" ]]; then exit 0; fi
 fi
+# Retry only CoreSimulator's screen-surface timeout; other errors remain fatal.
+capture_screen() {
+  local target="$1" status=0 attempt
+  for attempt in 1 2 3; do
+    if xcrun simctl io "$udid" screenshot "$target"; then
+      test -s "$target"
+      return
+    else
+      status=$?
+      if [[ "$status" != 60 || "$attempt" == 3 ]]; then return "$status"; fi
+      echo "::warning::Simulator screen timed out for $target, retrying"
+      sleep 8
+    fi
+  done
+}
 sleep 15
-xcrun simctl io "$udid" screenshot build/home.png
-test -s build/home.png
+capture_screen build/home.png
 pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' build/launch.txt | tail -1)
 [[ "$pid" =~ ^[0-9]+$ ]]
 ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
 grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
-for page in sms password discovery icons aicu push welcome plugins fixture playback; do
+for page in fixture sms password discovery icons aicu push welcome plugins playback; do
   if [[ "$page" == "fixture" ]]; then
     temp="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp"
     mkdir -p "$temp"
@@ -80,8 +94,7 @@ for page in sms password discovery icons aicu push welcome plugins fixture playb
     done
     cat "$result" | tee build/playback-check.txt
   fi
-  xcrun simctl io "$udid" screenshot "build/$page.png"
-  test -s "build/$page.png"
+  capture_screen "build/$page.png"
   next_pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$page-pid.txt" | tail -1)
   [[ "$next_pid" =~ ^[0-9]+$ ]]
   ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
@@ -93,8 +106,7 @@ for n in {1..165}; do
   sleep 1
 done
 cat "$result" | tee build/offline-check.txt
-xcrun simctl io "$udid" screenshot build/offline.png
-test -s build/offline.png
+capture_screen build/offline.png
 ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
 grep -F 'Offline passed:' build/offline-check.txt
 grep -F 'Fixture passed:' build/fixture-check.txt

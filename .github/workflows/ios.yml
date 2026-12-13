@@ -48,7 +48,7 @@ jobs:
   simulator:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[device]')
     runs-on: xcode-27
-    timeout-minutes: 32
+    timeout-minutes: 43
     steps:
       - uses: actions/checkout@v6
         with:
@@ -63,13 +63,13 @@ jobs:
       - name: Select an iOS 27 iPhone
         run: bash Tools/simulator.sh select
       - name: Boot simulator and install BiliPai
-        timeout-minutes: 10
+        timeout-minutes: 14
         run: bash Tools/simulator.sh install
       - name: Launch BiliPai
         timeout-minutes: 8
         run: bash Tools/simulator.sh launch
       - name: Capture home screen and verify launched process
-        timeout-minutes: 16
+        timeout-minutes: 20
         run: bash Tools/simulator.sh verify
       - name: Collect launch evidence
         if: always()

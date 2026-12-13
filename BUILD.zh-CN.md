@@ -29,14 +29,36 @@ gh run list --repo Pedrol1908/Bilinano --workflow ios.yml --branch main --limit 
 gh run watch RUN_ID --repo Pedrol1908/Bilinano --exit-status
 gh run download RUN_ID --repo Pedrol1908/Bilinano --name BiliPai-iOS --dir build
 gh run download RUN_ID --repo Pedrol1908/Bilinano --name iPhone-preview --dir build/preview
-python3 Tools/check_ipa.py build/BiliPai-unsigned.ipa
+python3 Tools/verify_delivery.py build build/preview
 ~~~
 
-在 Windows 可把 python3 换成 python -X utf8。必须核对运行记录的 head_sha、目标仓库和分支。检查 ios 作业的 SDK、测试结果、真机包与 simulator 作业的安装、启动、进程检查，查看四张截图。模拟器运行的是独立的 Debug 构建。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
+在 Windows 可把 python3 换成 python -X utf8。请在此次构建的源码检出目录运行校验脚本。脚本会检查原包哈希、版本、设备架构、图标、截图完整性、进程记录和四项结果。必须核对运行记录的 head_sha、目标仓库和分支。检查 ios 作业的 SDK、测试结果、真机包与 simulator 作业的安装、启动、进程检查，查看 12 张截图和下列四份测试记录。模拟器运行独立签名的 Debug 版本。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
+
+## 模拟器验证
+
+模拟器在新环境运行，Android 子模块必须固定到本次提交。检查 iPhone-preview 内的启动、进程、截图与以下文本结果。不要向自动化环境放入真实会话或个人测试凭据。
+
+- plugin-check.txt 验证上游 BPX 示例和隔离的 JS 内容模块。
+- fixture-check.txt 使用上游 player_speed_video.mp4 和 player_speed_standard.m4a。模拟首个媒体源不可用和音轨缺少后续分段，检查从 65536 字节处续传、双轨原文件比对、离线播放、暂停、跳转与 1.25 倍速。
+- playback-check.txt 通过访客接口读取公开视频，检查画面、时间推进、独立音轨同步、暂停、跳转和 1.25 倍速。HTTP 412 意味着请求受限，请保留失败证据，等平台允许后再测。不要将本地样本成功当成网络验证成功。
+- offline-check.txt 检查同一公开样本的下载、存储清单和本机文件回放。字幕只在平台提供时检查，弹幕以成功保存的分段为准。
+- 核对 home、sms、password、discovery、icons、aicu、push、welcome、plugins、fixture、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。
+
+## 远程通知可选配置
+
+使用本机测试通知只需保存共享密钥并允许通知。真实远程接收另需支持推送的 App ID、签名与描述文件。使用 Xcode 为对应的签名目标开启 Push Notifications 和 Background Modes 中的 Remote notifications，确认签名包含正确的 aps-environment。安装后在消息提醒内注册设备，用本人的服务配置设备令牌和 APNs 环境。无上述权限的普通自签包无法注册 APNs。
+
+发送端把上游加密对象放进 bilipai 字段，aps 使用 content-available 为 1 的后台负载。APNs 请求使用 background 类型、优先级 5 和当前签名的 Bundle ID。示意格式如下，不能直接作为有效密文使用。
+
+~~~json
+{"aps":{"content-available":1},"bilipai":{"v":1,"enc":"aes-256-gcm","iv":"BASE64_NONCE","ct":"BASE64_CIPHERTEXT_AND_TAG"}}
+~~~
+
+协议见 Android/tools/push-test/send_push.py 及 iOS/Push.swift。加密附加数据为 bilipai-push-v1。iOS 会验证消息时间、标识和认证标签，再提交本地通知。后台投递可能延迟或被系统限制。仓库未提供推送证书、服务器和设备令牌。不要在构建产物、截图或日志中留下推送配置二维码或其他密钥。
 
 ## 校验与交付
 
 - Windows 用 Get-FileHash -Algorithm SHA256 -LiteralPath .\build\BiliPai-unsigned.ipa 与 SHA256SUMS 比较。Mac 可在 build 目录执行 shasum -a 256 -c SHA256SUMS。
 - 交付目录按版本或提交号区分，不覆盖旧包。IPA 需要自行签名。无 D 盘访问能力时，给出可下载产物与校验值。
 - 用户要求发布时，确认版本未占用，用通过完整检查的提交创建新标签与 Release，附上 IPA、SHA256SUMS、GPLv3 源码链接和测试限制。发布后重新下载核对哈希。
-- 基准记录为 https://github.com/Pedrol1908/Bilinano/actions/runs/48926695541 ，对应 0.2.0、a802958af4480b28f8b681e1a02d16a519a074bb、94 项策略和模型检查。新版本请使用各自的实际构建记录。
+- 0.2.0 的基准记录为 https://github.com/Pedrol1908/Bilinano/actions/runs/48926695541 ，对应 94 项策略和模型检查。0.3.0 已扩展到 191 项、12 张模拟器截图和 4 份运行结果。请引用对应版本的实际构建记录和测试结果。
