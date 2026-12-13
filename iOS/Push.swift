@@ -57,7 +57,8 @@ struct PushConfig: Codable, Equatable, Sendable {
         var object: CFTypeRef?
         let result = SecItemCopyMatching(q as CFDictionary,&object)
         if result == errSecItemNotFound { return nil }
-        guard result == errSecSuccess, let data = object as? Data else { throw Failure("无法读取推送密钥，请先解锁设备") }
+        if result == errSecInteractionNotAllowed { throw Failure("请先解锁设备再读取推送密钥") }
+        guard result == errSecSuccess, let data = object as? Data else { throw Failure("推送密钥不可用，请检查签名和钥匙串权限（\(result)）") }
         return try JSONDecoder().decode(Self.self,from:data)
     }
     static func save(_ config: Self?) throws {

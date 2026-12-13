@@ -89,6 +89,7 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
 struct PushSettings: View {
     @State private var center = PushCenter.shared
     @State private var configured = false
+    @State private var unavailable: String?
     @State private var error: String?
     @State private var editing = ""
     @State private var pending: PushConfig?
@@ -100,7 +101,8 @@ struct PushSettings: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("共享密钥",value:configured ? "保存在钥匙串" : "未配置")
+                LabeledContent("共享密钥",value:configured ? "保存在钥匙串" : unavailable == nil ? "未配置" : "暂不可用")
+                if let unavailable { Text(unavailable).font(.footnote).foregroundStyle(.secondary) }
                 Button(configured ? "生成替换密钥" : "生成随机密钥") { pending = PushConfig.generate() }
                 Button("扫描配置二维码") { scan = true }
                 SecureField("或粘贴 BiliPai 配置 JSON",text:$editing).autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -142,8 +144,8 @@ struct PushSettings: View {
             }
         }.navigationTitle("自定义推送")
             .disabled(active)
-            .onAppear { do { configured = try PushConfig.read() != nil } catch { self.error = error.localizedDescription } }
-            .onChange(of:phase) { if phase == .background { qr = nil; editing = ""; pending = nil } }
+            .onAppear { checkAccess() }
+            .onChange(of:phase) { if phase == .background { qr = nil; editing = ""; pending = nil }; if phase == .active { checkAccess() } }
             .sheet(isPresented:$scan) {
                 NavigationStack {
                     ReaderCamera { value in
@@ -178,6 +180,10 @@ struct PushSettings: View {
                     perform { try await authenticate(); try PushConfig.save(nil); center.disable(); configured = false }
                 }
             }.problem($error)
+    }
+    private func checkAccess() {
+        do { configured = try PushConfig.read() != nil; unavailable = nil }
+        catch { configured = false; unavailable = error.localizedDescription }
     }
     private func parse(_ value: String) {
         editing = ""

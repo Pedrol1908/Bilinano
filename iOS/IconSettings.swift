@@ -23,7 +23,7 @@ struct IconSettings: View {
                             Spacer()
                             if icon.0 == current { Image(systemName: "checkmark.circle.fill").accessibilityLabel("当前图标") }
                         }.padding(.vertical, 3).contentShape(Rectangle())
-                    }.disabled(busy || current == icon.0 || !UIApplication.shared.supportsAlternateIcons)
+                    }.buttonStyle(.plain).disabled(busy || current == icon.0 || !UIApplication.shared.supportsAlternateIcons)
                 }
             } footer: {
                 Text(UIApplication.shared.supportsAlternateIcons
@@ -36,6 +36,7 @@ struct IconSettings: View {
     }
 
     private func preview(_ name: String) -> UIImage? {
+        if name != "AppIcon" { return UIImage(named:"PaiPreview-" + name) }
         let bundle = Bundle.main
         for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
             let icons = bundle.object(forInfoDictionaryKey: key) as? [String:Any]

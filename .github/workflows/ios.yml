@@ -57,7 +57,7 @@ jobs:
         run: |
           xcodebuild -project BiliPai.xcodeproj -scheme BiliPai -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
       - name: Select an iOS 27 iPhone
         run: bash Tools/simulator.sh select
       - name: Boot simulator and install BiliPai

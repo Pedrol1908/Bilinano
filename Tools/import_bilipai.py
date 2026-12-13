@@ -162,6 +162,8 @@ icons = [
     ("SnowFront", "blue_snow_maid_front", art + "blue_snow_maid_front_frameless_foreground.png", "E6F3FF"),
     ("SnowSpeaker", "blue_snow_maid_announcement", mipmap + "shared_ec2cb38cd907ff92.png", "E6F3FF"),
 ]
+# Alternate icons in Assets.car are unavailable via UIImage(named:).
+aliases = {a["original"]:a["target"] for a in json.loads(original(art + "launcher-image-aliases.json"))}
 labels = []
 for name, key, path, color in icons:
     label = extract(names_xml, f'<string name="icon_{key}">([^<]+)</string>')
@@ -172,6 +174,8 @@ for name, key, path, color in icons:
         template["fill"]["solid"] = "srgb:" + rgb + ",1.00000"
         template["groups"][0]["layers"][0]["image-name"] = name + ".png"
         out(f"iOS/{name}.icon/Assets/{name}.png", original(path))
+        preview = mipmap + key + ".png"
+        out(f"iOS/PaiPreview-{name}.png",original(aliases.get(preview,preview)))
         out(f"iOS/{name}.icon/icon.json", json.dumps(template, indent=2))
 rows.append("    static let icons: [(String,String)] = [" + ", ".join(labels) + "]")
 samples = ["plugins/samples/" + name + ".json" for name in ("keyword_filter","short_video_filter","advanced_filter","danmaku_cleaner")]

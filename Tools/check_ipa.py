@@ -27,6 +27,16 @@ with ZipFile(ipa) as z:
     for name in ["LICENSE", "NOTICE.md"]:
         require(z.read(base + name) == (root / name).read_bytes(), "Missing or modified " + name)
     require(z.getinfo(base + "Assets.car").file_size > 0 and "CFBundleIcons" in meta, "App icon")
+    if int(meta["CFBundleVersion"]) >= 3:
+        alternatives = {"PaiBlue","PaiPink","PaiWhite","PaiMonet","Snow","SnowFront","SnowSpeaker"}
+        for family in ("CFBundleIcons", "CFBundleIcons~ipad"):
+            registered = meta[family]["CFBundleAlternateIcons"]
+            require(set(registered) == alternatives, "Incomplete alternates " + family)
+            for icon in alternatives:
+                require(registered[icon].get("CFBundleIconName") == icon, "Missing alternate " + icon)
+                require(z.getinfo(base + "PaiPreview-" + icon + ".png").file_size > 0, "Preview " + icon)
+        require("remote-notification" in meta["UIBackgroundModes"], "Missing remote notification mode")
+        require(meta["NSCameraUsageDescription"] and meta["NSFaceIDUsageDescription"], "Missing camera or Face ID usage")
     file = base + meta["CFBundleExecutable"]
     require((z.getinfo(file).external_attr >> 16) & 0o111, "Missing executable bit")
     binary = z.read(file)
