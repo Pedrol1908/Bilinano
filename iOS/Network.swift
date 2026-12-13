@@ -154,7 +154,9 @@ actor Service {
     init() {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
         config.httpShouldSetCookies = false
+        config.urlCache = nil
         config.timeoutIntervalForRequest = 14
         config.timeoutIntervalForResource = 35
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
@@ -179,7 +181,8 @@ actor Service {
         if api.url == Endpoint.getSearchSuggest.url { request.timeoutInterval = 1.8 }
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         let page = WebContext(url,owner:session["DedeUserID"])
-        let secureFlow = [Endpoint.safeCenterGetInfo.url, Endpoint.safeCenterPreCapture.url,
+        let secureFlow = [Endpoint.sendSmsCodeByApp.url, Endpoint.loginBySmsApp.url, Endpoint.loginByPasswordApp.url,
+                          Endpoint.safeCenterGetInfo.url, Endpoint.safeCenterPreCapture.url,
                           Endpoint.safeCenterSendSms.url, Endpoint.safeCenterVerifySms.url,
                           Endpoint.oauth2AccessToken.url].contains(api.url)
         if secureFlow {
@@ -416,6 +419,40 @@ actor Service {
         default: throw Failure(state["message"].text.or("登录未完成"))
         }
     }
+    func sendHDCode(_ login:HDLogin,region:CallingRegion,phone:String,proof:[String:String]?) async throws -> String {
+        let form = try login.send(region:region,phone:phone,proof:proof)
+        let (body,_) = try await exchange(.sendSmsCodeByApp,form)
+        try HDChallenge.check(Wire(data:body),sending:true,proved:proof != nil)
+        let ticket = try decode(body)["captcha_key"].text
+        guard !ticket.trimmed.isEmpty else { throw Failure("未能取得短信会话，请重新操作") }
+        return ticket
+    }
+
+    func signInHD(_ login:HDLogin,region:CallingRegion,phone:String,code:String,ticket:String) async throws -> Account {
+        let key = try await request(.getWebKey)
+        let device = try Passport.encryptedDeviceValue(key)
+        let form = try login.sms(region:region,phone:phone,code:code,ticket:ticket,encrypted:device)
+        return try await acceptHD(.loginBySmsApp,form:form,permitChallenge:false)
+    }
+
+    func signInHD(_ login:HDLogin,password:String,username:String,proof:[String:String]?) async throws -> Account {
+        let key = try await request(.getWebKey)
+        let cipher = try Passport.encrypt(password,publicKey:key)
+        let device = try Passport.encryptedDeviceValue(key)
+        let form = try login.password(username:username,cipher:cipher,encrypted:device,proof:proof)
+        return try await acceptHD(.loginByPasswordApp,form:form,permitChallenge:proof == nil)
+    }
+
+    private func acceptHD(_ method:Endpoint,form:[String:String],permitChallenge:Bool) async throws -> Account {
+        let (body,response) = try await exchange(method,form)
+        try HDChallenge.check(Wire(data:body),sending:false,proved:!permitChallenge)
+        let info = try decode(body)
+        if let verification = LoginContinuation(info) { throw verification }
+        guard info["status"].int == 0 else { throw Failure("账号需要其他验证，请在官方页面完成登录") }
+        return try await accept(Passport.cookies(from:response,data:info),expected:info["token_info"]["mid"].int,
+                                hdAccess:Passport.hdAccess(info))
+    }
+
     func signIn(password: String, username: String, proof: [String:String]) async throws -> Account {
         let result = try await request(.getWebKey)
         var form = proof

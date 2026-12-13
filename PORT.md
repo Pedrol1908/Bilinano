@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.4.4 功能对照
+# BiliPai 0.13.2 与 iOS 0.4.5 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -14,7 +14,7 @@
 | SearchTrending | 有实现 | 搜索框下方的热搜与本机记录 | Explore.swift |
 | TopicDetail | 部分 | 从搜索或动态进入话题动态分页，缺少多种话题排序 | Activity.swift |
 | Settings | 部分 | 首页右上角或我的设置，具体项目见下文 | Account.swift |
-| Login | 部分 | 短信、密码、TV 与网页扫码、本人 Cookie、官方网页、多账号、加密传输。授权另一台设备时打开官方确认页。符合上游规则的二次验证可读取脱敏手机号、完成安全验证、发送并验证短信，或在官方安全中心继续。短信与密码初始登录仍走上游网页接口，App 专属挑战与真机互传待验证 | Login.swift |
+| Login | 部分 | 短信、密码、TV 与网页扫码、本人 Cookie、官方网页、多账号、加密传输。授权另一台设备时打开官方确认页。符合上游规则的二次验证可读取脱敏手机号、完成安全验证、发送并验证短信，或在官方安全中心继续。短信与密码可选网页或 HD 接口，已接入 App 安全验证。HD 表单使用本机 Apple 型号和系统版本，需验证平台兼容性、真实登录与设备互传 | Login.swift |
 | Profile | 部分 | 账号资料、下拉查看头像与个人入口，未提供所有个人资料编辑与会员功能 | Account.swift |
 | AccountLedger | 有实现 | 我的账号记录中查看硬币和经验记录 | Inbox.swift |
 | AicuQuery | 部分 | 我的和 UP 主空间可进入 Aicu，单独同意后可按 UID、关键词、日期和层级查询评论与弹幕，支持排队、热搜、翻页和原内容跳转，未定位具体楼层 | AicuPage.swift |

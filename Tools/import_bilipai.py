@@ -85,6 +85,7 @@ batchDelFavResource copyFavResources moveFavResources cleanInvalidFavResource so
 likeVideo hasLiked dealFavorite search getSpaceVideos getTrendingList getSearchSuggest
 getBangumiIndex getSeasonDetail getBangumiPlayUrl getBangumiPlayUrlLegacy generateQrCode pollQrCode
 generateHdQrCode pollHdQrCode getCaptcha getCountryList getWebKey sendSmsCode loginBySms loginByPassword
+sendSmsCodeByApp loginBySmsApp loginByPasswordApp
 safeCenterGetInfo safeCenterPreCapture safeCenterSendSms safeCenterVerifySms oauth2AccessToken getAccountLoginDevices
 getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs sendMsg updateAck getFeedUnread getUnreadCount getUserCard getSessionDetail getAccountLoginRecords getAccountCoinLedger getAccountExperienceLedger
 getReplyReply addReply likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
@@ -191,6 +192,7 @@ ports = {
     "Browse.swift Discovery.swift": "PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "Social.swift Discussion.swift Activity.swift": "CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",
     "Mail.swift Inbox.swift": "MessageResponse MessageRepository MessageSendPayloadFactory AccountLedgerRepository AccountLedgerResponse AccountLoginActivityResponse AccountLoginActivityRepository",
+    "LoginApp.swift": "LoginAppAuthPolicy LoginCaptchaRetryPolicy PiliPlusLoginIdentityPolicy LoginRiskPolicy LoginViewModel LoginPhonePolicy AppSignUtils ApiClient",
     "Passport.swift Login.swift LoginSecurity.swift": "LoginViewModel LoginScreen LoginActivitySettingsScreen LoginActivityViewModel AccountLoginActivityRepository LoginActivityRequestPolicy AccountLoginActivityResponse PiliPlusLoginIdentityPolicy PiliPlusLoginIdentityStore AppSignUtils LoginRiskPolicy LoginCookieImportPolicy SessionRepository CaptchaModels LoginPhonePolicy GeetestConfigPolicy CaptchaManager BilibiliLoginQr",
     "App.swift Design.swift": "HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens",
     "Policies.swift": "HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",

@@ -1,5 +1,5 @@
 // GPL-3.0 · BiliPai LoginPhonePolicy, LoginCookieImportPolicy, BilibiliLoginQr,
-// SessionRepository and the web methods in PassportApi.
+// SessionRepository and PassportApi.
 import Foundation
 import CryptoKit
 import Security
@@ -98,7 +98,8 @@ enum Passport {
     static func hd(_ fields: [String:String]) -> [String:String] {
         var params = fields
         params["appkey"] = Pai.hdApp
-        let input = WBI.form(params) + Pai.hdSalt
+        let input = params.keys.sorted().map { component($0) + "=" + component(params[$0] ?? "") }
+            .joined(separator:"&") + Pai.hdSalt
         params["sign"] = Insecure.MD5.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
         return params
     }
@@ -110,12 +111,16 @@ enum Passport {
         return hd(fields)
     }
     static func encrypt(_ password: String, publicKey: Wire) throws -> String {
+        let salt = publicKey["hash"].text
+        guard !password.isEmpty,!salt.isEmpty else { throw Failure("缺少密码或公钥信息") }
+        return try rsaValue(salt + password,publicKey:publicKey)
+    }
+    static func rsaValue(_ text:String,publicKey:Wire) throws -> String {
         let pem = publicKey["key"].text
         let base = pem.components(separatedBy: .newlines).filter { !$0.contains("-----") }.joined()
-        let salt = publicKey["hash"].text
-        guard !password.isEmpty, !salt.isEmpty, let bytes = Data(base64Encoded: base),
+        guard !text.isEmpty,let bytes = Data(base64Encoded: base),
               let key = Transfer.rsa(bytes),
-              let cipher = SecKeyCreateEncryptedData(key, .rsaEncryptionPKCS1, Data((salt+password).utf8) as CFData, nil)
+              let cipher = SecKeyCreateEncryptedData(key, .rsaEncryptionPKCS1, Data(text.utf8) as CFData, nil)
         else { throw Failure("密码加密失败，请重新获取公钥") }
         return (cipher as Data).base64EncodedString()
     }

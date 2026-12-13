@@ -27,6 +27,7 @@ struct LoginPage: View {
     @State private var code = ""
     @State private var ticket = ""
     @State private var sentTo = ""
+    @State private var appLogin = false
     @State private var nextSend = Date.distantPast
     @State private var tv = true
     @State private var retry = 0
@@ -34,7 +35,10 @@ struct LoginPage: View {
     @State private var status = ""
     @State private var web = false
     @State private var continuation: LoginContinuation?
-    private var address: String { "\(region.id):\(phone)" }
+    private var address: String { "\(appLogin):\(region.id):\(region.code):\(phone)" }
+    private var loginProfile:HDLogin {
+        HDLogin(model:UIDevice.current.model,system:UIDevice.current.systemName + UIDevice.current.systemVersion)
+    }
     private var validCode: Bool { Passport.validCode(code) && ticket != "" && sentTo == address }
 
     var body: some View {
@@ -53,6 +57,18 @@ struct LoginPage: View {
                         }.pickerStyle(.segmented).disabled(busy).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     }
                     Group {
+                        if mode == .sms || mode == .password {
+                            Section {
+                                Picker("登录接口",selection:$appLogin) {
+                                    Text("网页").tag(false)
+                                    Text("BiliPai HD").tag(true)
+                                }
+                            } footer: {
+                                if appLogin {
+                                    Text("使用上游 HD 登录接口，设备记录可能显示 Android HD。平台可能要求额外验证。")
+                                }
+                            }
+                        }
                         switch mode {
                         case .sms: smsForm
                         case .password:
@@ -87,18 +103,21 @@ struct LoginPage: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { close() }.disabled(busy) } }
             .interactiveDismissDisabled(busy)
-            .onChange(of: mode) {
-                error = nil
-                password = ""; cookie = ""; code = ""; continuation = nil
+            .onChange(of:mode) { resetForm() }
+            .onChange(of:appLogin) { resetForm() }
+            .onChange(of:address) {
+                if !sentTo.isEmpty && sentTo != address { sentTo = ""; ticket = ""; code = "" }
             }
             .sheet(item: $challenge) { puzzle in
                 NavigationStack {
                     Verification(puzzle: puzzle) { fields in
+                        guard challenge?.id == puzzle.id else { return }
                         challenge = nil
-                        if let fields { verified(fields) } else { error = "验证未完成，请重试" }
+                        if let fields { verified(fields) } else { password = ""; error = "验证未完成，请重试" }
                     }
                     .navigationTitle("完成安全验证").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("取消") { challenge = nil } }
+                    .toolbar { Button("取消") { challenge = nil; password = "" } }
+                    .interactiveDismissDisabled()
                 }
             }
             .sheet(isPresented: $web) {
@@ -108,12 +127,16 @@ struct LoginPage: View {
                 }
             }
         }
-        .onDisappear { work?.cancel(); cookie = ""; password = ""; code = "" }
+        .onDisappear { work?.cancel(); resetForm() }
         .task {
             guard let raw = try? await Service.shared.request(.getCountryList) else { return }
             let choices = CallingRegion.parse(raw)
             if let current = choices.first(where: { $0.id == region.id }) { regions = choices; region = current }
         }
+    }
+    private func resetForm() {
+        error = nil; password = ""; cookie = ""; code = ""
+        continuation = nil; ticket = ""; sentTo = ""; challenge = nil
     }
     private var smsForm: some View {
         Group {
@@ -136,8 +159,14 @@ struct LoginPage: View {
             }
             submit(validCode) {
                 run {
-                    let form = Passport.sms(region: region, phone: phone, code: code, key: ticket)
-                    finish(try await Service.shared.signIn(.loginBySms, form))
+                    guard validCode else { throw Failure("请重新获取验证码") }
+                    defer { code = "" }
+                    if appLogin {
+                        finish(try await Service.shared.signInHD(loginProfile,region:region,phone:phone,code:code,ticket:ticket))
+                    } else {
+                        let form = Passport.sms(region:region,phone:phone,code:code,key:ticket)
+                        finish(try await Service.shared.signIn(.loginBySms,form))
+                    }
                 }
             }
         }
@@ -154,15 +183,37 @@ struct LoginPage: View {
         work = Task { @MainActor in
             defer { busy = false }
             do { try await action() }
+            catch let needed as HDChallenge {
+                guard appLogin, !Task.isCancelled else { return }
+                do {
+                    let raw:Wire
+                    if let data = needed.data { raw = data }
+                    else {
+                        let result = try await Service.shared.request(.safeCenterPreCapture)
+                        raw = try LoginContinuation.captcha(result)
+                    }
+                    let fresh = try await Puzzle.prepare(raw)
+                    try Task.checkCancellation()
+                    challenge = fresh
+                } catch {
+                    if !Task.isCancelled { self.error = error.localizedDescription; password = "" }
+                }
+            }
             catch let verification as LoginContinuation {
                 guard !Task.isCancelled else { return }
+                password = ""; ticket = ""; code = ""; sentTo = ""
                 continuation = verification
                 self.error = nil
             }
-            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            catch { if !Task.isCancelled { self.error = error.localizedDescription; password = "" } }
         }
     }
     private func verify() {
+        if mode == .sms {
+            guard nextSend <= .now,region.accepts(phone) else { return }
+            code = ""; ticket = ""; sentTo = ""
+        }
+        if appLogin { submitHD(nil); return }
         run {
             let raw = try await Service.shared.request(.getCaptcha, ["source":"main_web"])
             let puzzle = try await Puzzle.prepare(raw)
@@ -170,7 +221,25 @@ struct LoginPage: View {
             challenge = puzzle
         }
     }
+    private func submitHD(_ proof:[String:String]?) {
+        run {
+            if mode == .password {
+                let account = try await Service.shared.signInHD(loginProfile,password:password,username:username,proof:proof)
+                password = ""
+                finish(account)
+            } else if mode == .sms {
+                guard region.accepts(phone),nextSend <= .now else { return }
+                let destination = address
+                let result = try await Service.shared.sendHDCode(loginProfile,region:region,phone:phone,proof:proof)
+                try Task.checkCancellation()
+                guard destination == address else { throw Failure("手机号已变化，请重新获取") }
+                ticket = result; sentTo = destination; code = ""
+                nextSend = .now.addingTimeInterval(60)
+            }
+        }
+    }
     private func verified(_ proof: [String:String]) {
+        if appLogin { submitHD(proof); return }
         run {
             if mode == .password {
                 defer { password = "" }

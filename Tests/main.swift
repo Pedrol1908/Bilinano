@@ -561,4 +561,40 @@ check(savedOption.preference?.audio == 30251 && savedOption.preference?.first ==
 let trackProfile = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"firstCodec":"av01","secondCodec":"av01","defaultAudio":30251,"lastAudio":30216}}}"#.utf8))
 check(trackProfile["defaultAudio"] as? Int == 30251 && trackProfile["secondCodec"] as? String == "avc1" && trackProfile["lastAudio"] == nil,"validate codec and audio profile")
 
+check([Endpoint.sendSmsCodeByApp,Endpoint.loginBySmsApp,Endpoint.loginByPasswordApp].allSatisfy { $0.post && $0.url.hasPrefix("https://passport.bilibili.com/x/passport-login/") },"HD passport endpoints")
+let hdProfile = HDLogin(model:"iPhone",system:"iOS27.1",buvid:"unit-test",identifier:"fixture",millis:123456)
+let hdNoProof = try hdProfile.send(region:region,phone:"13300000000",proof:nil)
+check(hdNoProof["cid"] == "86" && hdNoProof["ts"] == "123" && hdNoProof["recaptcha_token"] == nil && hdNoProof["login_session_id"]?.count == 32,"HD country code and challenge-free first request")
+check(hdNoProof["device_id"] == nil && hdNoProof["sign"]?.count == 32,"minimal SMS send parameters")
+let demoProof = ["token":"fixture","challenge":"challenge","validate":"verified","seccode":"code"]
+let hdWithProof = try hdProfile.send(region:region,phone:"13300000000",proof:demoProof)
+check(hdWithProof["gee_challenge"] == "challenge" && hdWithProof["recaptcha_token"] == "fixture" && hdWithProof["sign"] != hdNoProof["sign"],"HD user verification proof for SMS")
+check((try? hdProfile.send(region:region,phone:"13300000000",proof:["token":"incomplete"])) == nil,"reject partial proofs")
+check((try? hdProfile.send(region:region,phone:"123",proof:nil)) == nil,"validate region before sending")
+let hdSMS = try hdProfile.sms(region:region,phone:"13300000000",code:"000007",ticket:"demo",encrypted:"abc+/=")
+check(hdSMS["cid"] == "86" && hdSMS["code"] == "000007" && hdSMS["captcha_key"] == "demo","HD SMS preserves leading zeroes")
+check(hdSMS["device_name"] == "iPhone" && hdSMS["device_platform"] == "iOS27.1" && hdSMS["device_id"] == hdSMS["bili_local_id"],"truthful device model and consistent local identity")
+check(hdSMS["dt"] == "abc%2B%2F%3D" && hdSMS["from_url"] == "bilibili%3A%2F%2Fuser_center%2Fmine","pre-encode HD fields")
+check((try? hdProfile.sms(region:region,phone:"13300000000",code:"123456",ticket:"",encrypted:"test")) == nil,"do not submit expired SMS ticket")
+check(Passport.component("a b*~+") == "a%20b*%7E%2B","HD form escaping differs from WBI")
+let hdDeviceValue = try Passport.encryptedDeviceValue(Wire(["key":keyData.base64EncodedString()]))
+check(Data(base64Encoded:hdDeviceValue)?.count == 256,"HD one-time device credential uses RSA")
+check((try? Passport.encrypt("sample",publicKey:Wire(["key":keyData.base64EncodedString()]))) == nil,"password requires server salt")
+let loginPasswordForm = try hdProfile.password(username:" person ",cipher:encrypted,encrypted:hdDeviceValue,proof:demoProof)
+check(loginPasswordForm["username"] == "person" && loginPasswordForm["password"] == encrypted && loginPasswordForm["password"] != "sample","submit only encrypted password")
+check(loginPasswordForm["gee_validate"] == "verified" && loginPasswordForm["gee_seccode"] == "code" && loginPasswordForm["permission"] == "ALL","HD password proof mapping")
+let loginCheckURL = "https://passport.bilibili.com/h5/security?recaptcha_token=abcd%2B123&gee_gt=c&gee_challenge=t%3D"
+check(HDChallenge.read(loginCheckURL)?["token"].text == "abcd+123" && HDChallenge.read(loginCheckURL)?["geetest"]["challenge"].text == "t=","HD captcha URL decode")
+check(HDChallenge.read(loginCheckURL+"&gee_gt=duplicate") == nil && HDChallenge.read(loginCheckURL.replacingOccurrences(of:"passport.",with:"user@passport.")) == nil,"reject ambiguous captcha parameters")
+check(HDChallenge.read(loginCheckURL.replacingOccurrences(of:"bilibili.com",with:"bilibili.com.test")) == nil && HDChallenge.read(loginCheckURL+"&foo=bar") != nil,"captcha URLs restricted to official hosts")
+let manualProofRequest = Wire(["code":-105,"data":["url":loginCheckURL]])
+do { try HDChallenge.check(manualProofRequest,sending:false,proved:false); check(false,"HD challenge not shown") }
+catch let step as HDChallenge { check(step.data?["token"].text == "abcd+123","manual password challenge requested") }
+do { try HDChallenge.check(manualProofRequest,sending:false,proved:true); check(false,"prevent repeated proof submission") }
+catch is Failure { check(true,"challenge again requires new user action") }
+do { try HDChallenge.check(Wire(["code":0,"data":["captcha_key":""]]),sending:true,proved:false); check(false,"missing ticket not sent") }
+catch let step as HDChallenge { check(step.data == nil,"request fallback challenge if key missing") }
+try HDChallenge.check(Wire(["code":0,"data":["captcha_key":"ok"]]),sending:true,proved:false)
+check((try? HDChallenge.check(Wire(),sending:false,proved:false)) == nil,"reject missing passport status")
+
 print("Passed \(checks) BiliPai policy and model checks.")

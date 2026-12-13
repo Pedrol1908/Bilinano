@@ -106,6 +106,8 @@
     "app/src/main/java/com/android/purebilibili/feature/login/BilibiliLoginQr.kt": "cbe01f03ea5f951e28879b8864bbc10b648df1c9840ded848cb2b80a9c3eb7a7",
     "app/src/main/java/com/android/purebilibili/feature/login/CaptchaManager.kt": "c112cf8b1ac80a5c752cfa66a0aa407378e415f0447213c04b33efda51b03156",
     "app/src/main/java/com/android/purebilibili/feature/login/GeetestConfigPolicy.kt": "36de738b0067e2d4afce61b525fc62abffaec861e559fd40debde486fd2a4ef0",
+    "app/src/main/java/com/android/purebilibili/feature/login/LoginAppAuthPolicy.kt": "41411dbe17370aafac8e35b454f8c9cc688fd731765a5648fce59851b50510b9",
+    "app/src/main/java/com/android/purebilibili/feature/login/LoginCaptchaRetryPolicy.kt": "1008928f25c134697adf2668ed49d27a028b62a1632e64a551effb710d0199dc",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginCookieImportPolicy.kt": "e395879ec6b8151ddeb1b3879477bf72e4f6825a1d63490ac657656f849cf4d9",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginPhonePolicy.kt": "0eda9436e4d94b1592f6196111cc21e1bb4aecb340086f8e91d32a7e4b011128",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginRiskPolicy.kt": "8f08dc4b124e8b3a74056434890c4dba30c2e7f81d751a3ba7d3abb7e873a940",
