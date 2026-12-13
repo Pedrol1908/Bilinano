@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.4.16 功能对照
+# BiliPai 0.13.2 与 iOS 0.4.17 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -20,11 +20,11 @@
 | AicuQuery | 有实现 | 我的和 UP 主空间可进入 Aicu，单独同意后可按 UID、关键词、日期和层级查询评论与弹幕，支持排队、热搜、翻页和原内容跳转。视频、动态、专栏的评论按原内容及回复编号定位，弹幕按进度跳转。第三方返回与平台可见性需联网复验 | AicuPage.swift |
 | History | 部分 | 本机与云端视频记录、搜索已加载记录、翻页和单项删除，云端暂限视频，进度同步默认关闭 | History.swift |
 | PersonalRecap | 部分 | 本机最近 400 条分集与视频的时间段统计、作者排行。进度合计不代表真实观看总时长 | History.swift |
-| Favorite | 部分 | 收藏夹新建、编辑、删除、搜索、排序、清理失效项及视频的批量移除、移动与复制。未包含完整非视频分类 | ShelfBrowser.swift |
+| Favorite | 部分 | 收藏夹新建、编辑、删除、搜索、排序、清理失效项及视频的批量移除、移动与复制。也可批量缓存已加载或选中的普通视频。未包含完整非视频分类 | ShelfBrowser.swift |
 | FavoriteSubscribed | 部分 | 我的追番与订阅中浏览订阅收藏夹及合集 | Space.swift |
 | Subscriptions | 部分 | 已关注的番剧和影视，缺少批量状态操作 | Space.swift |
 | LikedVideos | 有实现 | 我的点赞视频，受平台可见性限制 | Browse.swift |
-| WatchLater | 部分 | 加入、移出、单条撤销、自动分页、刷新已加载页、搜索、未看完筛选、排序、批量移动、复制和清理。按显示顺序播放或全部听，临时听视频队列不会覆盖原队列。缺少从列表批量缓存 | ShelfBrowser.swift |
+| WatchLater | 有实现 | 加入、移出、单条撤销、自动分页、刷新已加载页、搜索、未看完筛选、排序、批量移动、复制和清理。按显示顺序播放或全部听，临时听视频队列不会覆盖原队列。支持已显示或所选普通视频的分集批量缓存。移除操作先确认再同步，尚未验证真实账号与列表更新 | ShelfBrowser.swift |
 | LiveList | 部分 | 首页直播频道及推荐，限哔哩哔哩 | Catalog.swift |
 | LiveSearch | 有实现 | 分区与发现中搜索直播间 | Discovery.swift |
 | LiveArea | 有实现 | 直播父分区与子分区 | Discovery.swift |
@@ -33,7 +33,7 @@
 | MatchInfo | 部分 | 队名、比分、阶段、直播间和可用回放 | Discovery.swift |
 | LiveFollowing | 部分 | 关注的正在直播账号，未展示全部未开播预约 | Browse.swift |
 | Following | 部分 | 关注、粉丝、关注与取消关注，缺少完整分组和粉丝管理 | Space.swift |
-| DownloadList | 部分 | 分集选择、批量队列、并发、暂停、续传、音质偏好、实际轨道信息、轨道检查和删除。可批量导出 MP4、独立音轨和多语言 SRT，保留特殊格式分轨 ZIP。进程退出后可手动恢复，尚无持续后台下载或自动补导出 | CacheViews.swift |
+| DownloadList | 部分 | 列表批量获取分集、确认可用画质与重试失败项，分集选择、批量队列、并发、暂停、续传、音质偏好、实际轨道信息、轨道检查和删除。可批量导出 MP4、独立音轨和多语言 SRT，保留特殊格式分轨 ZIP。进程退出后可手动恢复，尚无持续后台下载或自动补导出 | CacheViews.swift |
 | OfflineVideoPlayer | 部分 | 沙盒内选集、音视频与进度，允许的番剧可缓存，可选逐轨缓存字幕及普通弹幕，可切换语言与双语字幕并读取旧版单轨文件。缓存由本机账号共用，未支持特殊弹幕 | Transport.swift |
 | Dynamic | 部分 | 动态翻页、视频筛选、文字与图文发布、标题、关闭评论、点赞、转发和删除本人动态。最多选 18 张静态图片。缺少投票、预约和编辑 | Activity.swift |
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及图片评论回复，一级评论可手动同步到动态，部分复杂卡片会简化 | Activity.swift |

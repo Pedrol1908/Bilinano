@@ -119,6 +119,7 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
     var viewedAt = 0
     var portrait = false
     var interactive:Bool?
+    var excludedFromBatch:Bool?
     var pluginFields: [String:String]?
     var id: String {
         switch kind {
@@ -160,6 +161,10 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
         viewedAt = row["view_at"].int
         portrait = row["dimension"]["width"].int > 0 && row["dimension"]["height"].int > row["dimension"]["width"].int
         if kind == .video {
+            if ["bangumi","picture"].contains(row.first("contentType","content_type").lowercased()) ||
+                row["episodeId"].int > 0 || row["episode_id"].int > 0 || row["ep_id"].int > 0 {
+                excludedFromBatch = true
+            }
             if row["is_stein_gate"].yes || row["rights"]["is_stein_gate"].yes || row["is_steins"].yes { interactive = true }
             pluginFields = ["tid":row["tid"].text, "tname":row["tname"].text,"zoneName":row["tname"].text,
                             "stat.like":row["stat"]["like"].text,"stat.reply":row["stat"]["reply"].text,

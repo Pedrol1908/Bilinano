@@ -2,63 +2,104 @@
 import SwiftUI
 
 struct CachePicker: View {
-    let item:Media
-    let parts:[Part]
+    let preferredKey:String?
+    let request:FeedCacheRequest?
+    @State private var items:[Media]
+    @State private var choices = Pai.quality.keys.sorted(by:>)
+    @State private var replies:[String:FeedCacheRequest.Probe] = [:]
+    @State private var problems:[String] = []
+    @State private var loading = false
+    @State private var retry = 0
+    @State private var attempted = 0
+    @State private var prepared = false
+    init(item:Media,parts:[Part]) {
+        preferredKey = item.key
+        request = nil
+        _items = State(initialValue:CacheJob.candidates(item,parts:parts))
+    }
+    init(request:FeedCacheRequest) {
+        preferredKey = nil
+        self.request = request
+        _items = State(initialValue:[])
+    }
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var selection = Set<String>()
     @State private var quality = 80
     @State private var audio = TrackPreference.saved().audio
     @State private var resources = CacheOptions()
-    private var items:[Media] { CacheJob.candidates(item,parts:parts) }
     private var available:Set<String> {
         Set(items.map(\.key)).subtracting(library.downloading).subtracting(library.stored.map(\.id))
     }
     var body:some View {
+        let selectable = available
+        let count = selection.intersection(selectable).count
         NavigationStack {
             List {
-                Section {
-                    Picker("优先画质",selection:$quality) {
-                        ForEach(Pai.quality.keys.sorted(by:>),id:\.self) { id in Text(Pai.quality[id] ?? "").tag(id) }
-                    }
-                    SoundPreference(audio:$audio,followsLast:false)
-                    Toggle("同时保存字幕",isOn:$resources.captions)
-                    Toggle("同时保存弹幕",isOn:$resources.danmaku)
-                } footer: {
-                    Text("每集保存一条可用音轨，音质不可用时会降级。字幕会逐轨保存可用语言，弹幕按普通分段保存。未取得附加内容时仍会保留音视频。下载平台为当前账号提供的可用版本。仅缓存你有权离线观看的内容。已完成文件在此设备的账号间共用。")
-                }
-                if items.count > 1 {
+                if let request {
                     Section {
-                        HStack {
-                            Button("全选未下载") { selection = available }
-                            Spacer()
-                            Button("反选") { selection = available.subtracting(selection) }
-                            Spacer()
-                            Button("清空") { selection = [] }
-                        }.buttonStyle(.borderless)
+                        if loading {
+                            ProgressView(value:Double(attempted),total:Double(max(1,request.videos.count))) {
+                                Text("读取分集和画质 \(attempted)/\(request.videos.count)")
+                            }
+                        } else {
+                            Text("已取得 \(items.count) 个分集，可新加 \(selectable.count) 项")
+                            if !problems.isEmpty {
+                                DisclosureGroup("未完成 \(problems.count) 项") {
+                                    ForEach(problems.indices,id:\.self) { i in Text(problems[i]).font(.footnote) }
+                                }
+                                Button("重试未完成的视频") { retry += 1 }
+                            }
+                        }
+                    } footer: {
+                        Text("按列表顺序显示普通视频。画质取自每个视频的首个分集，其他分集可能有所不同。点“加入”后才开始缓存。")
                     }
                 }
-                Section("选择分集") {
-                    ForEach(items,id:\.key) { video in
-                        let canAdd = available.contains(video.key)
-                        Button {
-                            if selection.contains(video.key) { selection.remove(video.key) } else { selection.insert(video.key) }
-                        } label: {
+                if !items.isEmpty {
+                    Section {
+                        Picker("优先画质",selection:$quality) {
+                            ForEach(choices,id:\.self) { id in Text(Pai.quality[id] ?? "").tag(id) }
+                        }
+                        SoundPreference(audio:$audio,followsLast:false)
+                        Toggle("同时保存字幕",isOn:$resources.captions)
+                        Toggle("同时保存弹幕",isOn:$resources.danmaku)
+                    } footer: {
+                        Text("每集保存一条可用音轨，音质不可用时会降级。字幕会逐轨保存可用语言，弹幕按普通分段保存。未取得附加内容时仍会保留音视频。下载平台为当前账号提供的可用版本。仅缓存你有权离线观看的内容。已完成文件在此设备的账号间共用。")
+                    }
+                    if items.count > 1 {
+                        Section {
                             HStack {
-                                Image(systemName:canAdd ? (selection.contains(video.key) ? "checkmark.circle.fill" : "circle") : "checkmark.square")
-                                VStack(alignment:.leading,spacing:6) {
-                                    Text(video.title).lineLimit(3).foregroundStyle(.primary)
-                                    Text(canAdd ? Format.clock(video.duration) : "已缓存或已加入队列").font(.caption).foregroundStyle(.secondary)
+                                Button("全选未下载") { selection = selectable }
+                                Spacer()
+                                Button("反选") { selection = selectable.subtracting(selection) }
+                                Spacer()
+                                Button("清空") { selection = [] }
+                            }.buttonStyle(.borderless)
+                        }
+                    }
+                    Section("选择分集") {
+                        ForEach(items,id:\.key) { video in
+                            let canAdd = selectable.contains(video.key)
+                            Button {
+                                if selection.contains(video.key) { selection.remove(video.key) } else { selection.insert(video.key) }
+                            } label: {
+                                HStack {
+                                    Image(systemName:canAdd ? (selection.contains(video.key) ? "checkmark.circle.fill" : "circle") : "checkmark.square")
+                                    VStack(alignment:.leading,spacing:6) {
+                                        Text(video.title).lineLimit(3).foregroundStyle(.primary)
+                                        Text(canAdd ? Format.clock(video.duration) : "已缓存或已加入队列").font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }
-                            }
-                        }.disabled(!canAdd)
+                            }.disabled(!canAdd)
+                        }
                     }
                 }
             }.navigationTitle("离线缓存")
                 .toolbar {
                     ToolbarItem(placement:.cancellationAction) { Button("取消") { close() } }
                     ToolbarItem(placement:.confirmationAction) {
-                        Button("加入 \(selection.intersection(available).count) 项") {
+                        Button("加入 \(count) 项") {
+                            if let request, request.owner != library.account?.id || library.privacy.locked { close(); return }
                             let keys = selection.intersection(available)
                             var preferences = TrackPreference.saved()
                             preferences.audio = audio
@@ -66,15 +107,72 @@ struct CachePicker: View {
                             options.preference = preferences
                             library.enqueueCache(items.filter { keys.contains($0.key) },quality:quality,resources:options)
                             close()
-                        }.disabled(selection.intersection(available).isEmpty)
+                        }.disabled(loading || count == 0)
                     }
                 }
-                .onAppear {
-                    let preferred = UserDefaults.standard.integer(forKey:"quality")
-                    if Pai.quality[preferred] != nil { quality = preferred }
-                    if available.contains(item.key) { selection = [item.key] }
+                .onChange(of:library.account?.id) { close() }
+                .task(id:retry) {
+                    if let request { await prepare(request) }
+                    else if !prepared {
+                        prepared = true
+                        let preferred = UserDefaults.standard.integer(forKey:"quality")
+                        if Pai.quality[preferred] != nil { quality = preferred }
+                        if let preferredKey,available.contains(preferredKey) { selection = [preferredKey] }
+                    }
                 }
         }
+    }
+
+    private func prepare(_ batch:FeedCacheRequest) async {
+        guard library.account?.id == batch.owner,!library.privacy.locked else { close(); return }
+        loading = true
+        defer { loading = false }
+        let pending = batch.videos.filter { video in
+            guard let reply = replies[video.bv] else { return true }
+            return reply.issue != nil || reply.qualities.allSatisfy { Pai.quality[$0] == nil } || reply.parts.isEmpty
+        }
+        attempted = batch.videos.count - pending.count
+        var completed = replies
+        do {
+            for first in stride(from:0,to:pending.count,by:4) {
+                try Task.checkCancellation()
+                guard library.account?.id == batch.owner,!library.privacy.locked else { close(); return }
+                let groupItems = pending[first..<min(first+4,pending.count)]
+                let output = try await withThrowingTaskGroup(of:FeedCacheRequest.Probe.self) { group in
+                    for item in groupItems {
+                        group.addTask { try await Service.shared.probeCache(item,owner:batch.owner) }
+                    }
+                    var results:[FeedCacheRequest.Probe] = []
+                    for try await reply in group { results.append(reply) }
+                    return results
+                }
+                try Task.checkCancellation()
+                for reply in output { completed[reply.bv] = reply }
+                attempted += output.count
+                if output.contains(where:\.restricted) {
+                    for item in pending.dropFirst(first+output.count) {
+                        completed[item.bv] = .init(bv:item.bv,issue:"平台限制了请求，已停止读取，请稍后重试")
+                    }
+                    break
+                }
+            }
+        } catch {
+            if !Task.isCancelled { close() }
+            return
+        }
+        guard !Task.isCancelled,library.account?.id == batch.owner,!library.privacy.locked else { return }
+        let updated = batch.selection(completed)
+        let known = Set(items.map(\.key))
+        replies = completed
+        items = updated.items
+        problems = updated.failures
+        if let preferred = updated.preferred {
+            choices = updated.qualities
+            if !prepared || !choices.contains(quality) { quality = preferred }
+            prepared = true
+        }
+        let newKeys = Set(updated.items.map(\.key)).subtracting(known)
+        selection = selection.union(newKeys).intersection(available)
     }
 }
 

@@ -18,7 +18,10 @@ struct CacheJob: Identifiable,Codable,Sendable {
     static func valid(_ media:Media) -> Bool {
         guard media.cid > 0,media.kind == .video,media.episode >= 0 else { return false }
         if media.episode > 0 { return true }
-        return media.bv.range(of:"^BV[a-zA-Z0-9]{10}$",options:.regularExpression) != nil && media.bv.utf8.count == 12
+        return validBV(media.bv)
+    }
+    static func validBV(_ bv:String) -> Bool {
+        bv.utf8.count == 12 && bv.range(of:"^BV[a-zA-Z0-9]{10}$",options:.regularExpression) != nil
     }
     static func candidates(_ media:Media,parts:[Part]) -> [Media] {
         guard media.episode == 0 && parts.count > 1 else { return valid(media) ? [media] : [] }
@@ -33,6 +36,50 @@ struct CacheJob: Identifiable,Codable,Sendable {
     static func next(_ jobs:[Self],owner:Int,running:Set<String>,limit:Int = 2) -> [Self] {
         Array(jobs.filter { $0.state == .queued && $0.owner == owner && !running.contains($0.id) }
             .prefix(max(0,min(4,limit) - running.count)))
+    }
+}
+
+// FeedBatchDownload. Probe one part per distinct BV and keep the display
+// order even when details arrive out of order. Never store the stream URLs.
+struct FeedCacheRequest:Identifiable,Sendable {
+    let id = UUID()
+    let owner:Int
+    let videos:[Media]
+    init(owner:Int,items:[Media]) {
+        self.owner = owner
+        videos = items.filter { row in
+            row.kind == .video && row.episode == 0 && row.excludedFromBatch != true && CacheJob.validBV(row.bv)
+        }.distinct()
+    }
+    struct Probe:Sendable {
+        let bv:String
+        var parts:[Media] = []
+        var qualities = Set<Int>()
+        var issue:String?
+        var restricted = false
+    }
+    struct Selection {
+        let items:[Media]
+        let qualities:[Int]
+        let preferred:Int?
+        let failures:[String]
+    }
+    func selection(_ replies:[String:Probe]) -> Selection {
+        var seen = Set<String>(), options = Set<Int>(), shared:Set<Int>?
+        var items:[Media] = [], failures:[String] = []
+        for video in videos {
+            guard let reply = replies[video.bv],reply.bv == video.bv else { continue }
+            let supported = reply.qualities.filter { Pai.quality[$0] != nil }
+            let rows = reply.parts.filter { $0.bv == video.bv && $0.episode == 0 && CacheJob.valid($0) }
+            guard !rows.isEmpty,!supported.isEmpty,reply.issue == nil else {
+                failures.append(video.title.or(video.bv) + " · " + (reply.issue ?? "没有可用的分集或画质"))
+                continue
+            }
+            items += rows.filter { seen.insert($0.key).inserted }
+            options.formUnion(supported)
+            shared = shared?.intersection(supported) ?? supported
+        }
+        return Selection(items:items,qualities:options.sorted(by:>),preferred:shared?.max() ?? options.max(),failures:failures)
     }
 }
 

@@ -10,6 +10,7 @@
   "CachePolicy.swift CacheTransfer.swift CacheViews.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadListScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadResumePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadQueuePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackIntegrity.kt",
@@ -147,6 +148,7 @@
     "app/src/main/java/com/android/purebilibili/feature/list/PersonalRecapScreen.kt"
   ],
   "Watch.swift PlayerTools.swift ShelfBrowser.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/FavoriteManagementPolicy.kt",
@@ -296,6 +298,7 @@
   ],
   "Models.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
     "core-data/src/main/java/com/android/purebilibili/core/util/FormatUtils.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SearchModels.kt",
@@ -305,6 +308,7 @@
   ],
   "Network.swift Account.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginRiskPolicy.kt",

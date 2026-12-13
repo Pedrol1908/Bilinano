@@ -849,4 +849,32 @@ check(folderPages.firstPage(for:reversedFolder,folderCount:41) == 3,"reverse fav
 folderPages.append(favoriteData,query:reversedFolder,number:3)
 check(!folderPages.sortable && folderPages.next == 2 && !folderPages.matches(ShelfQuery(folder:55)),"unsupported entries keep reordering disabled")
 
+// FeedBatchDownload: preserve the displayed BV order and only admit usable parts.
+let feedPicture = Media(Wire(["bvid":"BV0000000011","contentType":"picture"]))!
+let feedSeries = Media(Wire(["bvid":"BV0000000012","content_type":"bangumi"]))!
+let feedEpisode = Media(Wire(["bvid":"BV0000000013","episodeId":5]))!
+let feedSecond = Media(Wire(["bvid":"BV0000000014","title":"第二条","cid":30]))!
+let feedNoCID = Media(Wire(["bvid":"BV0000000015","title":"还未加载详情"]))!
+let feedRequest = FeedCacheRequest(owner:24,items:[selectedPart,feedPicture,feedSeries,feedEpisode,feedSecond,selectedPart,feedNoCID])
+check(feedRequest.videos.map(\.bv) == [selectedPart.bv,feedSecond.bv,feedNoCID.bv],"batch filter and BV de-duplication before loading parts")
+let feedParts = CacheJob.candidates(metadata.media,parts:metadata.parts)
+let feedResults:[String:FeedCacheRequest.Probe] = [
+    feedSecond.bv:.init(bv:feedSecond.bv,parts:[feedSecond],qualities:[64,80]),
+    feedNoCID.bv:.init(bv:feedNoCID.bv,issue:"暂时不可用"),
+    selectedPart.bv:.init(bv:selectedPart.bv,parts:feedParts + feedParts + [feedSecond],qualities:[64,120,999])]
+let feedPlan = feedRequest.selection(feedResults)
+check(feedPlan.items.map(\.cid) == [2,3,30],"filter wrong BV and duplicate parts then keep display order")
+check(feedPlan.qualities == [120,80,64] && feedPlan.preferred == 64,"highest common recognized quality")
+check(feedPlan.failures.count == 1 && feedPlan.failures[0].contains("暂时不可用"),"retain errors alongside valid selections")
+var feedRetry = feedResults
+var feedNew = feedNoCID
+feedNew.cid = 42
+feedRetry[feedNew.bv] = .init(bv:feedNew.bv,parts:[feedNew],qualities:[16])
+check(feedRequest.selection(feedRetry).preferred == 120,"fall back to highest available when quality intersection is empty")
+check(feedRequest.selection(feedRetry).items.map(\.cid) == [2,3,30,42] && feedRequest.selection(feedRetry).failures.isEmpty,"retry inserts only recovered parts")
+let badFeedPlan = feedRequest.selection([feedNew.bv:.init(bv:feedNew.bv,parts:[feedNew],qualities:[999])])
+check(badFeedPlan.preferred == nil && badFeedPlan.items.isEmpty && badFeedPlan.failures.count == 1,"unknown qualities cannot create batch jobs")
+check(feedRequest.selection([feedNew.bv:.init(bv:feedNew.bv,parts:[feedNoCID],qualities:[80])]).items.isEmpty,"missing cid cannot enter queue")
+check(!CacheJob.validBV("BV../x000000") && CacheJob.validBV(selectedPart.bv),"valid BV before probing")
+
 print("Passed \(checks) BiliPai policy and model checks.")

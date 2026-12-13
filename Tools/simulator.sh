@@ -77,9 +77,14 @@ for page in fixture recovery branch subtitles sms password discovery settings ai
       result="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)/tmp/subtitles-check.txt"
       if [[ -s "$result" ]]; then
         cat "$result" | tee build/subtitles-check.txt
-        sleep 2
         capture_screen build/subtitles.png
-        if ps -axo pid=,comm= | grep 'BiliPai.app/BiliPai$' | tee -a build/jobs.txt; then captured=1; fi
+        if ps -axo pid=,comm= | grep -F "/$udid/" | grep 'BiliPai.app/BiliPai$' | tee -a build/jobs.txt; then
+          captured=1
+          runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
+          if [[ -n "$runner" && -d "$runner/tmp" ]]; then
+            touch "$runner/tmp/bilipai-subtitles-captured"
+          fi
+        fi
         break
       fi
       sleep 1

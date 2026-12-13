@@ -16,6 +16,7 @@ struct ShelfBrowser:View {
     @State private var result = ShelfPages()
     @State private var loadedOwner:Int?
     @State private var undo:Media?
+    @State private var cacheRequest:FeedCacheRequest?
     private var rows:[Media] { result.items }
     @State private var query = ShelfQuery()
     @State private var input = ""
@@ -103,7 +104,7 @@ struct ShelfBrowser:View {
         .task(id:library.account?.id) {
             if loadedOwner != library.account?.id {
                 ticket = UUID(); loadedOwner = library.account?.id; loading = false
-                result = ShelfPages(); folders = []; selected = []; pending = nil; undo = nil
+                result = ShelfPages(); folders = []; selected = []; pending = nil; undo = nil; cacheRequest = nil
                 original = []; editing = false; sorting = false
                 query = ShelfQuery(folder:folder?.id)
                 input = ""
@@ -112,6 +113,9 @@ struct ShelfBrowser:View {
         }
         .onChange(of:library.laterRevision) {
             if later && !editing && !busy { Task { await load(true) } }
+        }
+        .sheet(item:$cacheRequest) { batch in
+            PrivacyGate { CachePicker(request:batch) }
         }
         .confirmationDialog(pending?.title ?? "确认操作",isPresented:Binding(get:{ pending != nil },set:{ if !$0 { pending = nil } }),
                             titleVisibility:.visible,presenting:pending) { action in
@@ -148,6 +152,9 @@ struct ShelfBrowser:View {
                     Label("全部听（已加载 \(rows.count) 项）",systemImage:"headphones")
                 }
             }
+            if !rows.isEmpty {
+                Button { openCache(listed) } label: { Label("批量缓存已加载视频",systemImage:"arrow.down.circle") }
+            }
             if canSort {
                 Button("调整收藏顺序") { original = rows; sorting = true }
             }
@@ -164,6 +171,7 @@ struct ShelfBrowser:View {
                 Button("取消选择") { selected = [] }
             }.buttonStyle(.borderless)
             if !selected.isEmpty {
+                Button("缓存所选视频") { openCache(listed.filter { selected.contains($0.aid) }) }
                 Menu("复制到收藏夹") { destinations(.copy) }
                 Menu("移动到收藏夹") { destinations(.move) }
                 Button("移除所选视频",role:.destructive) { prepare(.delete,ids:chosen) }
@@ -202,6 +210,12 @@ struct ShelfBrowser:View {
         }
     }
 
+    private func openCache(_ items:[Media]) {
+        guard let owner = library.account?.id,owner == loadedOwner,!library.privacy.locked else { return }
+        let batch = FeedCacheRequest(owner:owner,items:items)
+        guard !batch.videos.isEmpty else { library.message = "请选择可缓存的普通视频"; return }
+        cacheRequest = batch
+    }
     private func search() {
         query.keyword = input.trimmed
         if !later && !query.keyword.isEmpty && query.order == .earliest { query.order = .latest }

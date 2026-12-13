@@ -74,6 +74,7 @@
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt": "7cd85e6869400aecf6b4b3e7f2929ac4aac8e1407b48e8796c473febcda8ee60",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackIntegrity.kt": "ee27cc20f7fc973fe0df475f6777a0ff715c51f2e489f59772973cbdea0703c8",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt": "883fd3c3f00b0eb6682f89045858678d38290f198a2c74cb6e2b234a6b697307",
+    "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt": "be2316efa57a094af87493f7f785f6f5eea49abc6892f7971d99d1bf6320706a",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineEpisodeQueuePolicy.kt": "ee15664d2c2c40ebabe8c8af6bcc6d7ddbf542c243bebff2d1b0239b8f6b7229",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoRoutingPolicy.kt": "feaf3e8fc8f8cb74ae72c1ddcbb6cc93dc12e6990dbdbac7c971af0d227a72d6",
     "app/src/main/java/com/android/purebilibili/feature/download/ResumableAssetDownloader.kt": "af64a0c6bf104d6d34b2f14e951f62331a794a1cff384e797984f5efc8de9ce2",

@@ -147,6 +147,28 @@ actor Service {
         try Task.checkCancellation()
         return result
     }
+    func probeCache(_ item:Media,owner:Int) async throws -> FeedCacheRequest.Probe {
+        let version = generation
+        guard owner > 0,cookies["DedeUserID"] == String(owner) else { throw CancellationError() }
+        do {
+            let info = try await videoDetail(item.bv)
+            try Task.checkCancellation()
+            guard generation == version else { throw CancellationError() }
+            let parts = CacheJob.candidates(info.resolve(info.media),parts:info.parts)
+            guard let first = parts.first else { throw Failure("无法取得分集") }
+            let streams = try await streams(for:first,quality:80)
+            try Task.checkCancellation()
+            guard generation == version else { throw CancellationError() }
+            return FeedCacheRequest.Probe(bv:item.bv,parts:parts,qualities:Set(streams.choices.map(\.id)))
+        } catch is CancellationError { throw CancellationError() }
+        catch {
+            try Task.checkCancellation()
+            guard generation == version else { throw CancellationError() }
+            let code = (error as? Failure)?.code ?? 0
+            return FeedCacheRequest.Probe(bv:item.bv,issue:error.localizedDescription,
+                restricted:[-101,-352,-412,401,412,429,451].contains(code))
+        }
+    }
     private var keyTime = Date.distantPast
     private var pendingKey: Task<String, Error>?
     private let http: URLSession
