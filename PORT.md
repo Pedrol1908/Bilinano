@@ -20,11 +20,11 @@
 | AicuQuery | 部分 | 我的和 UP 主空间可进入 Aicu，单独同意后可按 UID、关键词、日期和层级查询评论与弹幕，支持排队、热搜、翻页和原内容跳转，未定位具体楼层 | AicuPage.swift |
 | History | 部分 | 本机与云端视频记录、搜索已加载记录、翻页和单项删除，云端暂限视频，进度同步默认关闭 | History.swift |
 | PersonalRecap | 部分 | 本机最近 400 条分集与视频的时间段统计、作者排行。进度合计不代表真实观看总时长 | History.swift |
-| Favorite | 部分 | 收藏夹新建、编辑、删除、视频列表与收藏。缺少资源批量移动和完整分类 | Management.swift |
+| Favorite | 部分 | 收藏夹新建、编辑、删除、搜索、排序、清理失效项及视频的批量移除、移动与复制。未包含完整非视频分类 | ShelfBrowser.swift |
 | FavoriteSubscribed | 部分 | 我的追番与订阅中浏览订阅收藏夹及合集 | Space.swift |
 | Subscriptions | 部分 | 已关注的番剧和影视，缺少批量状态操作 | Space.swift |
 | LikedVideos | 有实现 | 我的点赞视频，受平台可见性限制 | Browse.swift |
-| WatchLater | 部分 | 加入、移出和播放，未覆盖批量管理 | Account.swift |
+| WatchLater | 部分 | 加入、移出、分页、搜索、未看完筛选、排序、批量移动、复制到收藏夹和清理，缺少外部连续播放列表 | ShelfBrowser.swift |
 | LiveList | 部分 | 首页直播频道及推荐，限哔哩哔哩 | Catalog.swift |
 | LiveSearch | 有实现 | 分区与发现中搜索直播间 | Discovery.swift |
 | LiveArea | 有实现 | 直播父分区与子分区 | Discovery.swift |
@@ -70,7 +70,7 @@
 | Bangumi | 部分 | 索引、时间表、番剧和影视分区，筛选维度有限 | Discovery.swift |
 | BangumiDetail | 部分 | 选集、简介、评分、追番与取消，缺少完整章节与课程 | Space.swift |
 | BangumiReview | 部分 | 短评、长评和阅读全文，尚无剧评发布编辑 | Space.swift |
-| BangumiPlayer | 部分 | 播放平台允许的剧集，缺少跳过片头片尾与全部特殊播放策略 | Transport.swift |
+| BangumiPlayer | 部分 | 播放平台允许的剧集，可按平台标记自动跳过片头片尾。缺少部分番剧专项播放策略 | Transport.swift |
 | Partition | 有实现 | 由上游提取 21 个分区和 5 类影视映射 | Discovery.swift |
 | Category | 部分 | 分区内容、分页和排行榜，未覆盖全部排序 | Browse.swift |
 | Onboarding | 部分 | 首次运行展示使用须知和三种可选预设，设置中可重放，未覆盖 Android 服务与公告渠道 | Welcome.swift |

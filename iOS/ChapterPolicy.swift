@@ -42,3 +42,27 @@ enum TwoFingerRate {
         return rates[min(rates.count-1,max(0,nearest+amount))]
     }
 }
+
+// BangumiEpisodeSkipPolicy uses half-open millisecond ranges, once per episode.
+struct EpisodeCut:Hashable,Codable,Sendable {
+    enum Kind:String,Codable,Sendable { case opening = "op", ending = "ed" }
+    let kind:Kind
+    let start,end:Double
+
+    static func read(_ skip:Wire) -> [Self]? {
+        var results = [Self]()
+        for kind in [Kind.opening,.ending] {
+            let row = skip[kind.rawValue]
+            let first = max(0,row["start"].int)
+            let last = row["end"].int
+            guard last > first else { continue }
+            results.append(Self(kind:kind,start:Double(first)/1000,end:Double(last)/1000))
+        }
+        return results.isEmpty ? nil : results
+    }
+    func destination(at time:Double,duration:Double,consumed:Set<Kind>) -> Double? {
+        let until = duration > 0 ? min(end,duration) : end
+        guard !consumed.contains(kind),time.isFinite,time >= start,time < until else { return nil }
+        return until
+    }
+}

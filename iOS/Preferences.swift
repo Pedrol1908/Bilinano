@@ -24,7 +24,7 @@ enum PrivacyFields {
 enum ConfigProfile {
     static let sections = [
         "appearance":["glass","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
-        "playback":["quality","autoplay","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel"],
+        "playback":["quality","autoplay","skipOpEd","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
     static let allowed = Set(sections.values.flatMap { $0 })

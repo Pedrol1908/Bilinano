@@ -23,7 +23,7 @@ struct Profile: View {
                 Section {
                     NavigationLink { Discovery() } label: { Label("分区与发现", systemImage: "square.grid.2x2") }
                     NavigationLink { PrivacyGate { Inbox() } } label: { Label("消息中心", systemImage: "envelope").badge(library.unread) }
-                    NavigationLink { PrivacyGate { SavedList(mode: .later) } } label: { Label("稍后再看", systemImage: "clock") }
+                    NavigationLink { PrivacyGate { ShelfBrowser() } } label: { Label("稍后再看", systemImage: "clock") }
                     NavigationLink { PrivacyGate { SavedList(mode: .favorites) } } label: { Label("我的收藏", systemImage: "star") }
                     if let user = library.account {
                         NavigationLink { BrowsePage(source: .people(user.id, .following)) } label: { Label("我的关注", systemImage: "person.2") }
@@ -80,7 +80,7 @@ struct BangumiIndex: View {
 }
 
 struct SavedList: View {
-    enum Mode: String { case later = "稍后再看", favorites = "我的收藏", offline = "离线缓存", notes = "本机笔记" }
+    enum Mode: String { case favorites = "我的收藏", offline = "离线缓存", notes = "本机笔记" }
     let mode: Mode
     @Environment(Library.self) private var library
     @State private var folders: [CollectionFolder] = []
@@ -90,24 +90,16 @@ struct SavedList: View {
     @State private var message: String?
     var body: some View {
         List {
-            if (mode == .later || mode == .favorites) && library.account == nil { LoginPrompt() }
+            if mode == .favorites && library.account == nil { LoginPrompt() }
             else if busy { ProgressView().frame(maxWidth: .infinity) }
             else if let message { Empty(message) { Task { await load() } } }
             else {
                 switch mode {
-                case .later:
-                    if library.later.isEmpty { Empty("还没有稍后再看的视频", "clock") }
-                    ForEach(library.later) { video in
-                        VideoCard(item: video, compact: true, later: true)
-                            .swipeActions {
-                                Button("移除", role: .destructive) { Task { await library.setLater(video, add: false) } }
-                            }
-                    }
                 case .favorites:
                     Button { editor = CollectionFolder(id:0,name:"",count:0,hidden:true) } label: { Label("新建收藏夹",systemImage:"folder.badge.plus") }
                     if folders.isEmpty { Empty("暂无收藏夹", "star") }
                     ForEach(folders) { folder in
-                        NavigationLink { CatalogPage(folder: folder) } label: {
+                        NavigationLink { ShelfBrowser(folder:folder) } label: {
                             LabeledContent(folder.name, value: String(folder.count))
                         }.swipeActions(allowsFullSwipe:false) {
                             Button("编辑") { editor = folder }.tint(.blue)
@@ -158,7 +150,6 @@ struct SavedList: View {
         busy = true; message = nil
         defer { busy = false }
         do {
-            if mode == .later { try await library.refreshLater() }
             if mode == .favorites { folders = try await Service.shared.folders(mid: mid) }
         } catch { if !Task.isCancelled { message = error.localizedDescription } }
     }
@@ -173,6 +164,7 @@ struct SettingsPage: View {
     @AppStorage("tint") private var tint = Pai.iOSSystemBlue
     @AppStorage("quality") private var quality = 80
     @AppStorage("autoplay") private var autoplay = true
+    @AppStorage("skipOpEd") private var skipOpEd = false
     @AppStorage("remember") private var remember = true
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("opacity") private var opacity = 0.9
@@ -213,6 +205,7 @@ struct SettingsPage: View {
                         ForEach(Pai.quality.keys.sorted(by: >), id: \.self) { Text(Pai.quality[$0] ?? "").tag($0) }
                     }
                     Toggle("自动播放", isOn: $autoplay)
+                    Toggle("自动跳过番剧片头和片尾",isOn:$skipOpEd)
                     Toggle("记忆播放进度", isOn: $remember)
                     Toggle("显示弹幕", isOn: $danmaku)
                     NavigationLink("章节与播放手势") { PlaybackGestures() }

@@ -40,6 +40,7 @@ import MediaPlayer
     @ObservationIgnored private var monitor: Task<Void,Never>?
     @ObservationIgnored private var comments: Task<Void,Never>?
     @ObservationIgnored private var currentSegment = 0
+    @ObservationIgnored private var consumedCuts = Set<EpisodeCut.Kind>()
     @ObservationIgnored private var lastSaved = 0
     @ObservationIgnored private var hasPlayed = false
     @ObservationIgnored private var lastCorrection = Date.distantPast
@@ -234,6 +235,16 @@ import MediaPlayer
             hasPlayed = true
             requestedTime = clock
             requestedPlay = true
+            if let current = source,current.episode > 0,let cuts = current.cuts,
+               UserDefaults.standard.bool(forKey:"skipOpEd") {
+                for cut in cuts {
+                    if let end = cut.destination(at:clock,duration:duration,consumed:consumedCuts) {
+                        consumedCuts.insert(cut.kind)
+                        seek(end)
+                        break
+                    }
+                }
+            }
             if player.rate > 0 && player.rate != rate { rate = player.rate }
         }
         if sound.currentItem != nil {
@@ -380,6 +391,7 @@ import MediaPlayer
             commands = []
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         }
+        consumedCuts = []
         localCopy = nil
         videoHosts = []; audioHosts = []; requestedTime = 0
         source = nil; original = nil; streams = nil; suggestion = nil

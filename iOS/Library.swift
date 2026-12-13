@@ -278,7 +278,7 @@ private struct Shelf: Codable {
         guard changing.insert(item.id).inserted else { return }
         defer { changing.remove(item.id) }
         do {
-            try await Service.shared.setLater(item, add: add)
+            try await Service.shared.setLater(item, add: add, owner:id)
             guard account?.id == id else { return }
             later.removeAll { $0.id == item.id }
             if add { later.insert(item, at: 0) }

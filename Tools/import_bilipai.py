@@ -75,6 +75,8 @@ getNavInfo getSpi getRecommendParams getPopularVideos getRankingVideos getRegion
 getRelatedVideos getPlayUrl getPlayUrlLegacy getDanmakuSeg getReplyListLegacy getPlayerInfo
 getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getHistoryList
 getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
+getWatchLaterPage deleteMultipleFromWatchLater clearWatchLater copyWatchLaterToFavorite moveWatchLaterToFavorite
+batchDelFavResource copyFavResources moveFavResources cleanInvalidFavResource sortFavResources
 likeVideo hasLiked dealFavorite search getSpaceVideos getTrendingList getSearchSuggest
 getBangumiIndex getSeasonDetail getBangumiPlayUrl getBangumiPlayUrlLegacy generateQrCode pollQrCode
 generateHdQrCode pollHdQrCode getCaptcha getCountryList getWebKey sendSmsCode loginBySms loginByPassword
@@ -192,7 +194,7 @@ ports = {
     "CachePolicy.swift CacheTransfer.swift CacheViews.swift": "DownloadListScreen DownloadResumePolicy DownloadQueuePolicy DownloadTrackIntegrity DownloadAssetPolicy ResumableAssetDownloader BatchDownloadSelectionPolicy DownloadPreferenceControls DownloadCdnPolicy DownloadDanmakuAssetService DownloadSubtitleAssetService OfflineEpisodeQueuePolicy",
     "Privacy.swift Welcome.swift": "PrivacyAuthenticationPolicy PrivacyAuthenticationPrompt OnboardingScreen OnboardingSettingsGuidePolicy",
     "LiveChat.swift LiveProtocol.swift": "DanmakuRepository LiveDanmakuClient LiveDanmakuConnectionHealthPolicy DanmakuProtocol LiveRealtimeMessagePolicy LiveDanmakuFilterPolicy LiveChatSection",
-    "ChapterControls.swift ChapterPolicy.swift": "ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
+    "ChapterControls.swift ChapterPolicy.swift": "BangumiEpisodeSkipPolicy ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",
     "Push.swift PushSettings.swift": "PushCrypto PushConfigTransfer PushConfigStore PushPayload PushIngressRouter CustomPushSettingsScreen BiliPaiNotificationDispatcher",
@@ -203,7 +205,7 @@ ports = {
     "Reading.swift Audio.swift ShortVideo.swift": "ArticleModels ArticleRepository ArticleCollectionScreen ArticleDetailScreen TopicDetailScreen StoryModels StoryRepository StoryFeedPolicy StoryScreen PlayerInfoResponse AudioModels AudioRepository MusicDetailScreen BgmDetailScreen ExternalMediaPlayerScreen",
     "Transfer.swift Scanner.swift": "BiliPaiTransferCrypto BiliPaiTransferChunks BiliPaiTransferSession QrTransferModels BiliPaiSessionBundle BiliPaiTransferScanner OfficialQrAuthorizationContent",
     "History.swift": "HistoryRepository PersonalRecapScreen",
-    "Watch.swift PlayerTools.swift": "VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
+    "Watch.swift PlayerTools.swift ShelfBrowser.swift": "WatchLaterPlaybackPolicy WatchLaterRepository WatchLaterScreen FavoriteDetailPolicy FavoriteManagementPolicy FavoriteResourceOrderPolicy FavoriteRepository VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
     "Space.swift ProfileImages.swift": "SpaceBannerPullConnection ProfileAvatarExpansion SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",
     "Browse.swift Discovery.swift": "PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "Social.swift Discussion.swift Activity.swift": "CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",

@@ -104,6 +104,7 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
     var room = 0
     var season = 0
     var episode = 0
+    var cuts:[EpisodeCut]?
     var mid = 0
     var title = ""
     var cover = ""
@@ -141,7 +142,7 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
         self.kind = kind
         let history = row["history"]
         let player = row["player_args"]
-        bv = row["bvid"].text.or(history["bvid"].text).or(player["bvid"].text)
+        bv = row["bvid"].text.or(row["bv_id"].text).or(history["bvid"].text).or(player["bvid"].text)
         aid = [player["aid"].int, row["aid"].int, row["param"].int, row["id"].int, history["oid"].int].first { $0 > 0 } ?? 0
         cid = [row["cid"].int, history["cid"].int, player["cid"].int].first { $0 > 0 } ?? 0
         mid = [row["mid"].int, row["uid"].int, row["owner"]["mid"].int, row["upper"]["mid"].int, row["author_mid"].int].first { $0 > 0 } ?? 0

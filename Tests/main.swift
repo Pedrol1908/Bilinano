@@ -303,4 +303,32 @@ check(OfflineParts.group(chaptersToCache[0],all:chaptersToCache).map(\.id) == [1
 let legacyQueue = try JSONDecoder().decode(CacheJob.self,from:JSONEncoder().encode(pendingCache[0]))
 check(legacyQueue.resources == nil && legacyQueue.id == pendingCache[0].id,"queue without optional assets remains readable")
 
+
+let cuts = EpisodeCut.read(Wire(["op":["start":-100,"end":90200],"ed":["start":110000,"end":150000]]))!
+check(cuts.count == 2 && cuts[0].destination(at:0,duration:130,consumed:[]) == 90.2,"opening uses milliseconds and clamps negative start")
+check(cuts[0].destination(at:90.2,duration:130,consumed:[]) == nil && cuts[0].destination(at:30,duration:130,consumed:[.opening]) == nil,"exclusive end, only skip once")
+check(cuts[1].destination(at:119,duration:130,consumed:[.opening]) == 130,"credits do not overshoot the episode")
+check(EpisodeCut.read(Wire(["op":["start":200,"end":20]])) == nil,"reject malformed opening")
+
+
+let laterQuery = ShelfQuery(keyword:" 试试看 ",unfinished:true,order:.earliest)
+let laterPage = laterQuery.fields(page:0)
+check(laterPage["pn"] == "1" && laterPage["asc"] == "true" && laterPage["viewed"] == "2" && laterPage["key"] == "试试看","watch later params")
+let laterData = Wire(["count":31,"ps":30,"list":[["bvid":"BV1234567890","aid":5]]])
+check(laterQuery.read(laterData,page:1).1 && !laterQuery.read(laterData,page:2).1,"watch later page count")
+let favoriteData = Wire(["has_more":true,"medias":[["type":2,"bv_id":"BV1234567890","id":9],["type":12,"id":7]]])
+let favoriteRows = ShelfQuery(folder:55).read(favoriteData,page:1)
+check(favoriteRows.0.map(\.aid) == [9] && favoriteRows.1,"accept bv_id and keep non-video favorites out of batch changes")
+let fromLater = try ShelfEdit.move.request(user:12,source:nil,target:24,ids:[8,9])
+check(fromLater.0.url.hasSuffix("/toview/move") && fromLater.1["mid"] == nil && fromLater.1["resources"] == "8,9","watch later move uses bare ids")
+let fromFavorites = try ShelfEdit.copy.request(user:12,source:13,target:24,ids:[8,9])
+check(fromFavorites.1["mid"] == "12" && fromFavorites.1["resources"] == "8:2,9:2" && fromFavorites.1["src_media_id"] == "13","favorite copy uses typed video ids")
+let cleanWatched = try ShelfEdit.clearWatched.request(user:12,source:nil,target:nil,ids:[])
+check(cleanWatched.1 == ["clean_type":"2"],"clean only watched entries")
+check((try? ShelfEdit.clearAll.request(user:12,source:34,target:nil,ids:[])) == nil,"never apply watch later deletion to a folder")
+check((try? ShelfEdit.delete.request(user:12,source:nil,target:nil,ids:[])) == nil,"empty selection cannot clear a list")
+check((try? ShelfEdit.move.request(user:12,source:13,target:13,ids:[42])) == nil,"block self move")
+check((try? ShelfEdit.reorder([1,2,3,4],[4,1,3,2])) == "0:0:4:2,1:2:3:2","minimal ordered predecessor payload")
+check((try? ShelfEdit.reorder([1,2,3],[1,1,3])) == nil,"reject stale or duplicate order")
+
 print("Passed \(checks) BiliPai policy and model checks.")

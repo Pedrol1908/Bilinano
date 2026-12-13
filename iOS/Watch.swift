@@ -49,3 +49,96 @@ struct BulletFilter {
         return !keywords.contains { row.text.localizedCaseInsensitiveContains($0) }
     }
 }
+
+// WatchLaterRepository, WatchLaterPlaybackPolicy and FavoriteDetailPolicy
+enum ShelfOrder:String,CaseIterable {
+    case latest = "最近添加", earliest = "最早添加", short = "时长最短", long = "时长最长"
+    case date = "投稿最新", views = "播放最多", random = "随机漫游"
+    func display(_ items:[Media]) -> [Media] {
+        switch self {
+        case .short: return items.sorted { $0.duration < $1.duration }
+        case .long: return items.sorted { $0.duration > $1.duration }
+        case .date: return items.sorted { $0.date > $1.date }
+        case .views: return items.sorted { $0.views > $1.views }
+        default: return items
+        }
+    }
+}
+
+struct ShelfQuery:Equatable {
+    var folder:Int?
+    var keyword = ""
+    var unfinished = false
+    var order = ShelfOrder.latest
+    func fields(page:Int) -> [String:String] {
+        let pn = String(max(1,page))
+        if let folder {
+            let sort = order == .views ? "view" : order == .date ? "pubtime" : "mtime"
+            return ["media_id":String(folder),"pn":pn,"ps":"20","keyword":keyword.trimmed,
+                    "type":"0","tid":"0","order":sort,"platform":"web"]
+        }
+        return ["pn":pn,"ps":"30","viewed":unfinished ? "2":"0","key":keyword.trimmed,
+                "asc":order == .earliest ? "true":"false","need_split":"true","web_location":"333.881"]
+    }
+    func read(_ data:Wire,page:Int) -> ([Media],Bool) {
+        if folder != nil {
+            let list = data["medias"].list
+            var rows = list.compactMap { row -> Media? in
+                guard row["type"].int == 2, row["id"].int > 0,var video = Media(row) else { return nil }
+                video.aid = row["id"].int
+                video.views = row["cnt_info"]["play"].int
+                video.danmaku = row["cnt_info"]["danmaku"].int
+                return video
+            }
+            if order == .random { rows.shuffle() }
+            return (rows, !list.isEmpty && (data["has_more"].exists ? data["has_more"].yes : list.count >= 20))
+        }
+        let list = data["list"].list
+        let size = data["ps"].int > 0 ? data["ps"].int : min(30,max(1,list.count))
+        let more = !list.isEmpty && max(1,page) <= (max(1,data["count"].int)-1) / size
+        return (list.compactMap { Media($0) },more)
+    }
+}
+
+enum ShelfEdit {
+    case delete, copy, move, clearInvalid, clearWatched, clearAll
+    func request(user:Int,source:Int?,target:Int?,ids:[Int]) throws -> (Endpoint,[String:String]) {
+        guard user > 0,source.map({$0 > 0}) ?? true else { throw Failure("请重新打开列表") }
+        if self == .clearInvalid || self == .clearWatched || self == .clearAll {
+            guard ids.isEmpty,target == nil else { throw Failure("清理参数不正确") }
+            if let source {
+                guard self == .clearInvalid else { throw Failure("收藏夹只支持清理失效视频") }
+                return (.cleanInvalidFavResource,["media_id":String(source)])
+            }
+            if self == .clearAll { return (.clearWatchLater,[:]) }
+            return (.clearWatchLater,["clean_type":self == .clearInvalid ? "1":"2"])
+        }
+        guard !ids.isEmpty,ids.allSatisfy({$0 > 0}),Set(ids).count == ids.count else { throw Failure("所选视频已变化") }
+        let joined = ids.map { source == nil ? String($0) : "\($0):2" }.joined(separator:",")
+        if self == .delete {
+            if let source { return (.batchDelFavResource,["media_id":String(source),"resources":joined]) }
+            return (.deleteMultipleFromWatchLater,["aid":joined])
+        }
+        guard let target,target > 0,target != source else { throw Failure("请选择其他收藏夹") }
+        var fields = ["tar_media_id":String(target),"resources":joined,"platform":"web"]
+        if source != nil || self == .copy { fields["mid"] = String(user) }
+        if let source {
+            fields["src_media_id"] = String(source)
+            return (self == .copy ? .copyFavResources : .moveFavResources,fields)
+        }
+        return (self == .copy ? .copyWatchLaterToFavorite : .moveWatchLaterToFavorite,fields)
+    }
+
+    static func reorder(_ original:[Int],_ draft:[Int]) throws -> String {
+        guard original.count == draft.count,Set(original) == Set(draft),Set(original).count == original.count,
+              draft.allSatisfy({$0 > 0}) else { throw Failure("顺序有变化，请重新加载") }
+        var working = original, parts = [String]()
+        for (index,id) in draft.enumerated() where working[index] != id {
+            let previous = index == 0 ? "0:0" : "\(draft[index-1]):2"
+            parts.append("\(previous):\(id):2")
+            working.removeAll { $0 == id }
+            working.insert(id,at:index)
+        }
+        return parts.joined(separator:",")
+    }
+}

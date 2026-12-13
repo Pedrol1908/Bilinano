@@ -125,6 +125,7 @@ extension Service {
         return data["episodes"].list.compactMap { row in
             guard var item = Media(row) else { return nil }
             item.episode = row["id"].int
+            item.cuts = EpisodeCut.read(row["skip"])
             item.season = parent.season
             item.title = row.first("show_title","share_copy").or("第\(row["title"].text)集 " + row["long_title"].text)
             item.name = parent.title
@@ -153,11 +154,11 @@ extension Service {
     func later() async throws -> [Media] {
         try await request(.getWatchLaterList)["list"].list.compactMap { Media($0) }.distinct()
     }
-    func setLater(_ item: Media, add: Bool) async throws {
+    func setLater(_ item: Media, add: Bool, owner:Int) async throws {
         var aid = item.aid
         if aid <= 0 { aid = try await request(.getVideoInfo, ["bvid":item.bv])["aid"].int }
         guard aid > 0 else { throw Failure("视频编号不可用") }
-        _ = try await request(add ? .addToWatchLater : .deleteFromWatchLater, ["aid":"\(aid)"])
+        _ = try await owned(add ? .addToWatchLater : .deleteFromWatchLater, ["aid":"\(aid)"],user:owner)
     }
     func related(_ bv: String) async throws -> [Media] {
         let data = try await request(.getRelatedVideos, ["bvid":bv])

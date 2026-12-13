@@ -29,6 +29,7 @@
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt"
   ],
   "ChapterControls.swift ChapterPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/bangumi/policy/BangumiEpisodeSkipPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBar.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
@@ -132,9 +133,16 @@
     "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/PersonalRecapScreen.kt"
   ],
-  "Watch.swift PlayerTools.swift": [
+  "Watch.swift PlayerTools.swift ShelfBrowser.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/list/FavoriteManagementPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/space/FavoriteDetailPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/space/FavoriteResourceOrderPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/FavoriteRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoHistoryReportFields.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryDeletePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryPaginationPolicy.kt",
@@ -155,6 +163,7 @@
   ],
   "Browse.swift Discovery.swift": [
     "app/src/main/java/com/android/purebilibili/feature/partition/PartitionScreen.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/FavoriteRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/PartitionRankingRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/WeeklySeriesScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/WeeklySeriesViewModel.kt",
@@ -165,8 +174,7 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/MatchInfoModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LiveFollowingScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/LikedVideosRepository.kt",
-    "app/src/main/java/com/android/purebilibili/feature/following/FollowingListScreen.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/repository/FavoriteRepository.kt"
+    "app/src/main/java/com/android/purebilibili/feature/following/FollowingListScreen.kt"
   ],
   "Social.swift Discussion.swift Activity.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
@@ -220,9 +228,9 @@
   ],
   "Network.swift Account.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginViewModel.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/LoginModels.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt"
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/LoginModels.kt"
   ],
   "Catalog.swift Explore.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoCatalogRepository.kt",
