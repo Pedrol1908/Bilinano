@@ -156,7 +156,7 @@ struct VideoCard: View {
     var body: some View {
         Group {
             if playlist.isEmpty { NavigationLink(value:item) { cardLabel } }
-            else { NavigationLink { Detail(item:item,playlist:playlist) } label: { cardLabel } }
+            else { NavigationLink { Detail(item:item,playlist:playlist,watchLater:later) } label: { cardLabel } }
         }
         .buttonStyle(.plain)
         .contextMenu { VideoMenu(item: item) }

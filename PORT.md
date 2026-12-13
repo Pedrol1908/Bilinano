@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.4.15 功能对照
+# BiliPai 0.13.2 与 iOS 0.4.16 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -24,7 +24,7 @@
 | FavoriteSubscribed | 部分 | 我的追番与订阅中浏览订阅收藏夹及合集 | Space.swift |
 | Subscriptions | 部分 | 已关注的番剧和影视，缺少批量状态操作 | Space.swift |
 | LikedVideos | 有实现 | 我的点赞视频，受平台可见性限制 | Browse.swift |
-| WatchLater | 部分 | 加入、移出、分页、搜索、未看完筛选、排序、批量移动、复制到收藏夹和清理，可连续播放当前已加载列表，未自动补加载后续页 | ShelfBrowser.swift |
+| WatchLater | 部分 | 加入、移出、单条撤销、自动分页、刷新已加载页、搜索、未看完筛选、排序、批量移动、复制和清理。按显示顺序播放或全部听，临时听视频队列不会覆盖原队列。缺少从列表批量缓存 | ShelfBrowser.swift |
 | LiveList | 部分 | 首页直播频道及推荐，限哔哩哔哩 | Catalog.swift |
 | LiveSearch | 有实现 | 分区与发现中搜索直播间 | Discovery.swift |
 | LiveArea | 有实现 | 直播父分区与子分区 | Discovery.swift |

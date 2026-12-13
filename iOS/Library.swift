@@ -48,7 +48,9 @@ private struct Shelf: Codable {
     private var shelfName: String { "library-\(account?.id ?? 0).json" }
     var history: [Media] { shelf.history }
     var notes: [Memo] { shelf.notes }
-    var queue: [Media] { shelf.queue }
+    private var watchQueue:[Media]?
+    var listeningLater:Bool { watchQueue != nil }
+    var queue: [Media] { watchQueue ?? shelf.queue }
     var terms: [String] { shelf.terms }
     var tab = 0
     var showLogin = false
@@ -180,6 +182,7 @@ private struct Shelf: Codable {
         cacheJobs.removeAll { $0.id == job.id }
     }
     var later: [Media] = []
+    private(set) var laterRevision = UUID()
     private(set) var changing = Set<String>()
     let listener = Transport()
 
@@ -192,7 +195,7 @@ private struct Shelf: Codable {
     func select(_ user: Account?) {
         if account?.id != user?.id { pauseAllCache() }
         privacy.lock()
-        listener.stop()
+        endWatchQueue()
         account = user
         syncFailure = nil
         unread = 0
@@ -246,27 +249,52 @@ private struct Shelf: Codable {
         save()
     }
     func deleteNote(_ memo: Memo) { shelf.notes.removeAll { $0.id == memo.id }; save() }
+    private func openListenTab() {
+        if UserDefaults.standard.object(forKey:"tabListen") as? Bool == false { UserDefaults.standard.set(true,forKey:"tabListen") }
+        tab = 3
+    }
+    func listenLater(_ displayed:[Media]) {
+        guard account != nil,!privacy.locked else { return }
+        let items = displayed.filter { $0.kind == .video }.distinct()
+        guard let first = items.first else { return }
+        watchQueue = items
+        openListenTab()
+        listen(first)
+    }
+    func endWatchQueue() {
+        listener.stop()
+        watchQueue = nil
+        listener.watchLater = false
+    }
     func enqueue(_ item: Media, play: Bool = false) {
         guard item.kind == .video else { return }
         if !shelf.queue.contains(where: { $0.key == item.key }) { shelf.queue.append(item); save() }
         if play {
-            if UserDefaults.standard.object(forKey:"tabListen") as? Bool == false { UserDefaults.standard.set(true,forKey:"tabListen") }
-            tab = 3; listen(item)
-        }
-        else { message = "已加入听视频队列" }
+            if listeningLater { endWatchQueue() }
+            openListenTab()
+            listen(item)
+        } else { message = listeningLater ? "已加入原听视频队列，结束稍后再看后可见" : "已加入听视频队列" }
     }
     func removeQueued(_ item: Media) {
         if listener.original?.key == item.key { listener.stop() }
+        if listeningLater {
+            watchQueue?.removeAll { $0.key == item.key }
+            if watchQueue?.isEmpty == true { endWatchQueue() }
+            return
+        }
         shelf.queue.removeAll { $0.key == item.key }
         save()
     }
     func listen(_ item: Media) {
+        guard !listeningLater || (!privacy.locked && queue.contains(where:{ $0.key == item.key })) else { return }
+        listener.watchLater = listeningLater
         listener.start(item, library: self, audioOnly: true)
     }
     func next(_ offset: Int) {
-        guard !queue.isEmpty else { return }
-        let i = queue.firstIndex { $0.key == listener.original?.key } ?? -1
-        listen(queue[(i + offset + queue.count) % queue.count])
+        let i = queue.firstIndex { $0.key == listener.original?.key }
+        if let index = WatchPlayback.index(current:i,count:queue.count,direction:offset,wrap:!listeningLater) {
+            listen(queue[index])
+        }
     }
     func refreshLater() async throws {
         guard let id = account?.id else { return }
@@ -282,6 +310,7 @@ private struct Shelf: Codable {
             guard account?.id == id else { return }
             later.removeAll { $0.id == item.id }
             if add { later.insert(item, at: 0) }
+            laterRevision = UUID()
         } catch is CancellationError {} catch { message = error.localizedDescription }
     }
 

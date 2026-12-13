@@ -65,7 +65,7 @@ private struct Root: View {
             Tab("首页", systemImage: "house.fill", value: 0) { Home() }
             if activity { Tab("动态", systemImage: "bell", value: 1) { ActivityFeed() } }
             if history { Tab("历史", systemImage: "clock.arrow.circlepath", value: 2) { PrivacyGate { History() } } }
-            if listen { Tab("听视频", systemImage: "music.note.square.stack", value: 3) { Listen() } }
+            if listen { Tab("听视频", systemImage: "music.note.square.stack", value: 3) { PrivacyGate(required:library.listeningLater) { Listen() } } }
             Tab("我的", systemImage: "person.fill", value: 4) { Profile() }.badge(library.unread)
             Tab(value: 5, role: .search) { PrivacyGate { Search() } }
         }

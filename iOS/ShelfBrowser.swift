@@ -7,15 +7,18 @@ private struct ShelfConfirmation {
     let api:Endpoint
     let fields:[String:String]
     let destructive:Bool
+    var removed:Media? = nil
 }
 
 struct ShelfBrowser:View {
     var folder:CollectionFolder? = nil
     @Environment(Library.self) private var library
-    @State private var rows:[Media] = []
+    @State private var result = ShelfPages()
+    @State private var loadedOwner:Int?
+    @State private var undo:Media?
+    private var rows:[Media] { result.items }
     @State private var query = ShelfQuery()
     @State private var input = ""
-    @State private var next:Int? = 1
     @State private var editing = false
     @State private var sorting = false
     @State private var original:[Media] = []
@@ -26,14 +29,13 @@ struct ShelfBrowser:View {
     @State private var busy = false
     @State private var loading = false
     @State private var ticket = UUID()
-    @State private var sortable = true
     private var later:Bool { folder == nil }
     private var title:String { folder?.name ?? "稍后再看" }
     private var listed:[Media] { later ? query.order.display(rows) : rows }
     private var chosen:[Int] { rows.map(\.aid).filter { selected.contains($0) } }
     private var targets:[CollectionFolder] { folders.filter { $0.id != folder?.id && $0.id > 0 && !$0.season } }
     private var canSort:Bool {
-        !later && sortable && query.order == .latest && query.keyword.isEmpty && rows.count > 1 && !loading
+        !later && result.sortable && query.order == .latest && query.keyword.isEmpty && rows.count > 1 && !loading
     }
 
     var body:some View {
@@ -46,15 +48,22 @@ struct ShelfBrowser:View {
                     else { filters }
                     if sorting {
                         ForEach(rows) { video in Text(video.title).lineLimit(2) }
-                            .onMove { indices,offset in rows.move(fromOffsets:indices,toOffset:offset) }
+                            .onMove { indices,offset in result.items.move(fromOffsets:indices,toOffset:offset) }
                     } else {
-                        ForEach(listed) { video in row(video) }
+                        let order = listed
+                        ForEach(order) { video in row(video,order:order) }
                         if loading || busy { ProgressView().frame(maxWidth:.infinity) }
                         else if let failure {
                             Text(failure).font(.footnote).foregroundStyle(.secondary)
                             Button("重新加载") { Task { await load(true) } }
-                        } else if let next {
+                        } else if let next = result.next {
                             Button("加载更多") { Task { await load(false,page:next) } }
+                                .id(next)
+                                .onAppear {
+                                    if later && !result.manual && !editing {
+                                        Task { await load(false,page:next) }
+                                    }
+                                }
                         } else if rows.isEmpty { Empty("没有符合条件的视频") }
                     }
                 }
@@ -63,11 +72,22 @@ struct ShelfBrowser:View {
                 .disabled(busy)
             }
         }
-        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(later && result.total > 0 ? "\(title) (\(result.total))" : title)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge:.bottom) {
+            if let item = undo, later, !editing {
+                HStack(spacing:12) {
+                    Text("已移除「\(item.title)」").lineLimit(1)
+                    Spacer()
+                    Button("撤销") { restore(item) }.disabled(busy)
+                    Button { undo = nil } label: { Image(systemName:"xmark") }.accessibilityLabel("关闭")
+                }.padding().background(.regularMaterial)
+            }
+        }
         .toolbar {
             if library.account != nil {
                 if sorting {
-                    ToolbarItem(placement:.cancellationAction) { Button("取消") { rows = original; sorting = false }.disabled(busy) }
+                    ToolbarItem(placement:.cancellationAction) { Button("取消") { result.items = original; sorting = false }.disabled(busy) }
                     ToolbarItem(placement:.confirmationAction) { Button("保存") { saveOrder() }.disabled(busy) }
                 } else {
                     ToolbarItem(placement:.primaryAction) {
@@ -81,10 +101,17 @@ struct ShelfBrowser:View {
             }
         }
         .task(id:library.account?.id) {
-            rows = []; folders = []; selected = []; pending = nil; editing = false; sorting = false
-            query = ShelfQuery(folder:folder?.id)
-            input = ""
-            if library.account != nil { await load(true) }
+            if loadedOwner != library.account?.id {
+                ticket = UUID(); loadedOwner = library.account?.id; loading = false
+                result = ShelfPages(); folders = []; selected = []; pending = nil; undo = nil
+                original = []; editing = false; sorting = false
+                query = ShelfQuery(folder:folder?.id)
+                input = ""
+            }
+            if library.account != nil && !editing && !sorting && !busy { await load(true) }
+        }
+        .onChange(of:library.laterRevision) {
+            if later && !editing && !busy { Task { await load(true) } }
         }
         .confirmationDialog(pending?.title ?? "确认操作",isPresented:Binding(get:{ pending != nil },set:{ if !$0 { pending = nil } }),
                             titleVisibility:.visible,presenting:pending) { action in
@@ -113,7 +140,14 @@ struct ShelfBrowser:View {
                     if order == .earliest { return query.keyword.isEmpty }
                     return order != .short && order != .long
                 },id:\.self) { order in Text(order.rawValue).tag(order) }
-            }.onChange(of:query.order) { Task { await load(true) } }
+            }.onChange(of:query.order) { previous,current in
+                if !later || (previous == .earliest) != (current == .earliest) { Task { await load(true) } }
+            }
+            if later && !rows.isEmpty {
+                Button { library.listenLater(listed) } label: {
+                    Label("全部听（已加载 \(rows.count) 项）",systemImage:"headphones")
+                }
+            }
             if canSort {
                 Button("调整收藏顺序") { original = rows; sorting = true }
             }
@@ -150,7 +184,7 @@ struct ShelfBrowser:View {
             Button(target.name) { prepare(edit,ids:chosen,target:target) }
         }
     }
-    @ViewBuilder private func row(_ item:Media) -> some View {
+    @ViewBuilder private func row(_ item:Media,order:[Media]) -> some View {
         if editing {
             Button {
                 if !selected.insert(item.aid).inserted { selected.remove(item.aid) }
@@ -161,7 +195,7 @@ struct ShelfBrowser:View {
                 }
             }.disabled(item.aid <= 0 || busy)
         } else {
-            VideoCard(item:item,compact:true,later:later,playlist:listed)
+            VideoCard(item:item,compact:true,later:later,playlist:order)
                 .swipeActions(allowsFullSwipe:false) {
                     Button("移除",role:.destructive) { prepare(.delete,ids:[item.aid]) }
                 }
@@ -173,28 +207,46 @@ struct ShelfBrowser:View {
         if !later && !query.keyword.isEmpty && query.order == .earliest { query.order = .latest }
         else { Task { await load(true) } }
     }
-    private func load(_ reset:Bool,page:Int = 1) async {
-        guard let owner = library.account?.id,reset || !loading else { return }
+    private func load(_ reset:Bool,page:Int = 1,afterMutation:Bool = false) async {
+        guard let owner = library.account?.id,owner == loadedOwner,!busy || afterMutation,!sorting else { return }
+        if !reset && (loading || result.next != page || !result.matches(query)) { return }
         let key = UUID(), snapshot = query
         ticket = key
         loading = true; failure = nil
-        if reset { selected = []; rows = []; sortable = true }
+        if reset && !result.matches(snapshot) { result = ShelfPages(); selected = [] }
         defer { if key == ticket { loading = false } }
-        let back = !later && snapshot.order == .earliest
-        let count = max(1,folder?.count ?? 0)
-        let pn = reset && back ? (count-1)/20+1 : page
+        let limit = reset && later ? max(1,result.page) : 1
+        var updated = reset ? ShelfPages() : result
+        var number = reset ? updated.firstPage(for:snapshot,folderCount:folder?.count ?? 0) : page
         do {
-            let data = try await Service.shared.request(later ? .getWatchLaterPage : .getFavoriteList,
-                                                       snapshot.fields(page:pn),signed:later)
-            guard key == ticket, owner == library.account?.id, !Task.isCancelled,snapshot == query else { return }
-            var (items,more) = snapshot.read(data,page:pn)
-            if back { items.reverse(); more = pn > 1 }
-            let combined = (rows + items).distinct()
-            if !later && (items.count != data["medias"].list.count || combined.count != rows.count + items.count) { sortable = false }
-            rows = combined
-            next = more ? pn + (back ? -1 : 1) : nil
+            for _ in 0..<limit {
+                try Task.checkCancellation()
+                let data = try await Service.shared.request(later ? .getWatchLaterPage : .getFavoriteList,
+                                                           snapshot.fields(page:number),signed:later)
+                guard key == ticket, owner == library.account?.id, !Task.isCancelled else { return }
+                updated.append(data,query:snapshot,number:number)
+                guard updated.matches(query) else { return }
+                guard let next = updated.next,!updated.manual else { break }
+                number = next
+            }
+            result = updated
+            selected.formIntersection(Set(updated.items.map(\.aid)))
         } catch {
-            if key == ticket && !Task.isCancelled { failure = error.localizedDescription }
+            if key == ticket,owner == library.account?.id,!Task.isCancelled { failure = error.localizedDescription }
+        }
+    }
+    private func restore(_ item:Media) {
+        guard !busy,let owner = library.account?.id,owner == loadedOwner,undo?.id == item.id else { return }
+        busy = true; ticket = UUID(); loading = false
+        Task {
+            defer { busy = false }
+            do {
+                try await Service.shared.setLater(item,add:true,owner:owner)
+                guard owner == library.account?.id else { return }
+                undo = nil
+                try? await library.refreshLater()
+                if owner == library.account?.id { await load(true,afterMutation:true) }
+            } catch { if owner == library.account?.id { library.message = error.localizedDescription } }
         }
     }
     private func retrieveFolders() async {
@@ -217,7 +269,8 @@ struct ShelfBrowser:View {
             case .clearWatched: question = "移除整个稍后再看列表中已看完的视频？"
             case .clearAll: question = "清空稍后再看中的全部视频？包含未加载内容，操作无法撤销。"
             }
-            pending = ShelfConfirmation(owner:me.id,title:question,api:api,fields:fields,destructive:action != .copy)
+            let removed = later && action == .delete && ids.count == 1 ? rows.first(where:{ $0.aid == ids[0] }) : nil
+            pending = ShelfConfirmation(owner:me.id,title:question,api:api,fields:fields,destructive:action != .copy,removed:removed)
         } catch { library.message = error.localizedDescription }
     }
     private func saveOrder() {
@@ -231,15 +284,20 @@ struct ShelfBrowser:View {
     }
     private func commit(_ action:ShelfConfirmation) {
         guard !busy,library.account?.id == action.owner else { return }
-        busy = true
+        busy = true; ticket = UUID(); loading = false
         Task {
             defer { busy = false }
             do {
                 _ = try await Service.shared.owned(action.api,action.fields,user:action.owner)
                 guard library.account?.id == action.owner else { return }
                 selected = []; editing = false; sorting = false; original = []
+                undo = action.removed
+                if let removed = action.removed {
+                    result.items.removeAll { $0.id == removed.id }
+                    result.total = max(0,result.total-1)
+                }
                 if later { try? await library.refreshLater() }
-                await load(true)
+                if library.account?.id == action.owner { await load(true,afterMutation:true) }
             } catch { if library.account?.id == action.owner { library.message = error.localizedDescription } }
         }
     }

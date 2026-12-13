@@ -150,6 +150,7 @@
     "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/FavoriteManagementPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterScreen.kt",
@@ -339,6 +340,9 @@
   "Library.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadAssetPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryPlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/HomeWatchLaterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
@@ -351,6 +355,8 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicy.kt"
   ],
   "Transport.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",

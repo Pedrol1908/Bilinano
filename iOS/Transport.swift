@@ -58,6 +58,7 @@ import MediaPlayer
     @ObservationIgnored private var resumeAfterQuestion = false
     private var stage = "start"
     @ObservationIgnored var playlist:[Media] = []
+    @ObservationIgnored var watchLater = false
     @ObservationIgnored var interacting = false
     @ObservationIgnored private var continuing = false
     var error: String?
@@ -136,6 +137,13 @@ import MediaPlayer
         let target = preferred > 0 ? preferred : 80
         let autoplay = continuing || audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true)
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
+        func startPosition(_ resolved:Media) -> Int {
+            if let jump { return jump }
+            if watchLater && !explicitPart {
+                return WatchPlayback.position(input,resolved:resolved,remember:remember,privateMode:defaults.bool(forKey:"privateMode"))
+            }
+            return remember ? max(0,library.savedPosition(resolved)) : 0
+        }
         if !library.privacy.locked, let copy = library.stored.first(where: { $0.id == input.key }) {
             guard CacheJob.valid(copy.item),FileManager.default.isReadableFile(atPath:copy.video.path),
                   copy.audio.map({ FileManager.default.isReadableFile(atPath:$0.path) }) ?? true else {
@@ -149,7 +157,7 @@ import MediaPlayer
             parts = OfflineParts.group(copy.item,all:library.stored.map(\.item))
             source = copy.item
             duration = Double(copy.item.duration)
-            let position = jump ?? (remember ? max(0,library.savedPosition(copy.item)) : 0)
+            let position = startPosition(copy.item)
             install(video: copy.video, audio: copy.audio, jump: Double(position), autoplay: autoplay)
             return
         }
@@ -164,7 +172,7 @@ import MediaPlayer
             try Task.checkCancellation()
             parts = detail.parts
             let full = detail.resolve(input)
-            if remember && !explicitPart && jump == nil {
+            if remember && !watchLater && !explicitPart && jump == nil {
                 let positions = parts.map { p -> (Int, Int) in
                     var entry = full
                     entry.cid = p.id
@@ -191,8 +199,7 @@ import MediaPlayer
         let track = result.select(target)
         quality = track.id
         duration = Double(result.duration > 0 ? result.duration : item.duration)
-        let saved = remember ? max(0, library.savedPosition(item)) : 0
-        install(track:track,streams:result,jump:Double(jump ?? saved),autoplay:autoplay)
+        install(track:track,streams:result,jump:Double(startPosition(item)),autoplay:autoplay)
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -842,10 +849,11 @@ import MediaPlayer
             return
         }
         let prefs = UserDefaults.standard
-        let mode = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
+        let configured = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
+        let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
         let current = playlist.firstIndex { $0.id == source.id }
         let advance = source.episode > 0 ? "continueParts" : "continueList"
-        let next = mode.next(current:source.cid,parts:parts.map(\.id),index:current,count:playlist.count,
+        let next = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:current,count:playlist.count,
                              autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:advance),
                              interacting:interacting)
         switch next {

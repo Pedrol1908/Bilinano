@@ -86,6 +86,7 @@ struct DetailPlayer: View {
     let item: Media
     var jump: Int? = nil
     var playlist:[Media] = []
+    var watchLater = false
     @Environment(Library.self) private var library
     @State private var engine = Transport()
     @State private var chat = LiveChat()
@@ -143,7 +144,7 @@ struct DetailPlayer: View {
             }
         }
         .modifier(PlaybackInputs(engine:engine,enabled:!showingCaptions && engine.storyPrompt == nil && area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
-        .onAppear { engine.playlist = playlist; if engine.original == nil { start() } }
+        .onAppear { if engine.original == nil { engine.playlist = playlist; engine.watchLater = watchLater; start() } }
         .onChange(of:area) { engine.interacting = area == 1 }
         .onChange(of:entry.id) { related = []; relatedError = nil; liked = false; area = 0 }
         .onDisappear { if !engine.inFullScreen { engine.stop() } }
@@ -508,7 +509,12 @@ struct Listen: View {
                         }.padding(.vertical, 10)
                     }
                 }
-                Section("播放队列") {
+                if library.listeningLater {
+                    Section {
+                        Button("结束稍后再看并返回原队列") { library.endWatchQueue() }
+                    } footer: { Text("按打开时已显示的顺序播放，到最后一项停止。原听视频队列已保留。") }
+                }
+                Section(library.listeningLater ? "稍后再看 · \(library.queue.count) 项" : "播放队列") {
                     if library.queue.isEmpty { Empty("长按视频卡片，选择「加入听视频」", "headphones") }
                     ForEach(library.queue, id: \.key) { item in
                         Button { library.listen(item) } label: {

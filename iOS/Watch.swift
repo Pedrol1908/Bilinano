@@ -65,6 +65,24 @@ enum ShelfOrder:String,CaseIterable {
     }
 }
 
+// WatchLaterPlaybackPolicy and PlaylistManager. The playlist is a snapshot
+// of the filtered, displayed rows. Fetching the next page must not reorder it.
+enum WatchPlayback {
+    static func position(_ requested:Media, resolved:Media, remember:Bool, privateMode:Bool) -> Int {
+        guard remember,!privateMode,requested.progress > 0,requested.bv == resolved.bv,
+              requested.cid <= 0 || requested.cid == resolved.cid else { return 0 }
+        return requested.progress
+    }
+    static func index(current:Int?,count:Int,direction:Int,wrap:Bool) -> Int? {
+        guard count > 0, direction == 1 || direction == -1 else { return nil }
+        guard let current else { return direction > 0 ? 0 : count - 1 }
+        guard (0..<count).contains(current) else { return nil }
+        let next = current + direction
+        if (0..<count).contains(next) { return next }
+        return wrap ? (direction > 0 ? 0 : count - 1) : nil
+    }
+}
+
 struct ShelfQuery:Equatable {
     var folder:Int?
     var keyword = ""
@@ -97,6 +115,46 @@ struct ShelfQuery:Equatable {
         let size = data["ps"].int > 0 ? data["ps"].int : min(30,max(1,list.count))
         let more = !list.isEmpty && max(1,page) <= (max(1,data["count"].int)-1) / size
         return (list.compactMap { Media($0) },more)
+    }
+}
+
+// Match WatchLaterScreen.refreshLoadedPages. Keep the previous snapshot
+// until every page of the refresh has passed the account and query checks.
+struct ShelfPages {
+    var items:[Media] = []
+    var next:Int?
+    var page = 0
+    var total = 0
+    var manual = false
+    var sortable = true
+    var request:ShelfQuery?
+    func firstPage(for query:ShelfQuery,folderCount:Int) -> Int {
+        query.folder != nil && query.order == .earliest ? (max(1,folderCount)-1)/20 + 1 : 1
+    }
+    func matches(_ query:ShelfQuery) -> Bool {
+        guard let request else { return false }
+        if query.folder != nil { return request == query }
+        return request.fields(page:1) == query.fields(page:1)
+    }
+    mutating func append(_ data:Wire,query:ShelfQuery,number:Int) {
+        let later = query.folder == nil
+        let back = !later && query.order == .earliest
+        var (batch,more) = query.read(data,page:number)
+        if back { batch.reverse(); more = number > 1 }
+        let old = items.count
+        var seenIDs = Set(items.map(\.id))
+        var seenAids = Set(items.map(\.aid).filter { $0 > 0 })
+        for item in batch where !seenIDs.contains(item.id) {
+            if later && item.aid > 0 && !seenAids.insert(item.aid).inserted { continue }
+            seenIDs.insert(item.id)
+            items.append(item)
+        }
+        if !later && (batch.count != data["medias"].list.count || items.count - old != batch.count) { sortable = false }
+        page = number
+        total = later ? max(data["count"].int,items.count) : items.count
+        manual = items.count == old
+        next = more && number < Int.max ? number + (back ? -1 : 1) : nil
+        request = query
     }
 }
 
