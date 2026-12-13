@@ -5,8 +5,8 @@ import AVKit
 import MediaPlayer
 
 @MainActor @Observable final class Transport {
-    let player = AVPlayer()
-    private let sound = AVPlayer()
+    private(set) var player = AVPlayer()
+    private var sound = AVPlayer()
     private weak var library: Library?
     private var streams: Streams?
     @ObservationIgnored private var backupVariants:[Streams.Track] = []
@@ -295,6 +295,7 @@ import MediaPlayer
                     refreshSource(media)
                     return
                 case .lower(let qn):
+                    discardFailedPlayers()
                     recoveryHint = "备用线路不可用，正在尝试较低画质"
                     install(track:streams.select(qn),streams:streams,jump:requestedTime,autoplay:requestedPlay)
                     return
@@ -341,6 +342,7 @@ import MediaPlayer
                 self.streams = updated
                 if !updated.languages.isEmpty { self.languages = updated.languages }
                 self.busy = false
+                self.discardFailedPlayers()
                 self.install(track:updated.select(qn),streams:updated,jump:self.requestedTime,autoplay:self.requestedPlay)
             } catch {
                 guard let self,self.iteration == token,!Task.isCancelled,self.player.currentItem === expected else { return }
@@ -371,7 +373,7 @@ import MediaPlayer
                                           advanced:!waiting && player.timeControlStatus == .playing,
                                           forward:waiting && active ? Self.forward(main) : 0,
                                           hasAlternative:mainCandidates > 1)
-        if videoRetry { return retryMedia(video:true,sound:false) }
+        if videoRetry { return scheduleSwitch(main,video:true) }
         if let audio = sound.currentItem {
             let stalled = sound.timeControlStatus == .waitingToPlayAtSpecifiedRate || audio.status == .unknown || audio.isPlaybackBufferEmpty
             let playingMain = active && !waiting && player.timeControlStatus == .playing
@@ -379,9 +381,41 @@ import MediaPlayer
                                               advanced:!stalled && sound.timeControlStatus == .playing,
                                               forward:stalled && playingMain ? Self.forward(audio) : 0,
                                               hasAlternative:audioHosts.count > 1)
-            if audioRetry { return retryMedia(video:false,sound:true) }
+            if audioRetry { return scheduleSwitch(main,video:false) }
         }
         return false
+    }
+
+    // Finish the polling turn before replacing a player with a pending seek.
+    // The new item must not inherit the stalled asset's loading queue or clock.
+    private func scheduleSwitch(_ main:AVPlayerItem,video:Bool) -> Bool {
+        let token = iteration
+        let previousAudio = sound.currentItem
+        Task { @MainActor [weak self] in
+            guard let self,self.iteration == token,self.ready,self.player.currentItem === main,
+                  self.sound.currentItem === previousAudio else { return }
+            if self.owner != self.library?.account?.id {
+                self.finishRecovery("账号已更换，请重新打开视频",code:0)
+            } else if !self.retryMedia(video:video,sound:!video) {
+                self.finishRecovery("线路长时间无响应，请重试",code:0)
+            }
+        }
+        return true
+    }
+    private func discardFailedPlayers() {
+        clearFailureObservers()
+        if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
+        finishToken = nil
+        for previous in [player,sound] {
+            previous.pause()
+            previous.currentItem?.cancelPendingSeeks()
+            previous.cancelPendingPrerolls()
+            previous.replaceCurrentItem(with:nil)
+        }
+        player = AVPlayer()
+        sound = AVPlayer()
+        player.defaultRate = rate
+        adjustVolume(0)
     }
 
     // Use the remaining URLs for the affected track before trying a different codec.
@@ -406,6 +440,7 @@ import MediaPlayer
                 audioHint = "音轨加载失败，已切换到 " + ordinary.label
             } else { return false }
         }
+        discardFailedPlayers()
         recoveryHint = nextVideo ? "正在更换视频线路" : "正在更换音频线路"
         install(video:videoHosts[0],audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay)
         return true
@@ -959,7 +994,9 @@ extension Transport {
     var playbackDiagnostics:String {
         let videoError = (player.currentItem?.error as NSError?)?.code ?? 0
         let audioError = (sound.currentItem?.error as NSError?)?.code ?? 0
-        return "stage=\(stage) api=\(errorCode) video=\(videoError) audio=\(audioError) separate=\(sound.currentItem != nil) quality=\(quality) duration=\(Int(duration)) clock=\(Int(clock))"
+        let status = " wants=\(requestedPlay) vStatus=\(player.currentItem?.status.rawValue ?? -1) aStatus=\(sound.currentItem?.status.rawValue ?? -1)"
+        let playback = " vRate=\(player.rate) aRate=\(sound.rate) state=\(player.timeControlStatus.rawValue) ready=\(ready)"
+        return "stage=\(stage) api=\(errorCode) video=\(videoError) audio=\(audioError) separate=\(sound.currentItem != nil) quality=\(quality) duration=\(Int(duration)) clock=\(Int(clock))" + status + playback
     }
 }
 #endif

@@ -145,10 +145,18 @@ struct NativePlayer: UIViewControllerRepresentable {
     let landscape: Bool
     @AppStorage("speedGesture") private var axis = 0
     @AppStorage("pointerControl") private var pointer = false
+    // Capture the observed reference when the enclosing SwiftUI body is
+    // evaluated so AVKit is rebound when recovery replaces a failed player.
+    private let activePlayer:AVPlayer
+    init(engine:Transport,landscape:Bool) {
+        self.engine = engine
+        self.landscape = landscape
+        self.activePlayer = engine.player
+    }
     func makeCoordinator() -> Coordinator { Coordinator(engine) }
     func makeUIViewController(context:Context) -> AVPlayerViewController {
         let native = AVPlayerViewController()
-        native.player = engine.player
+        native.player = activePlayer
         native.allowsPictureInPicturePlayback = true
         native.canStartPictureInPictureAutomaticallyFromInline = true
         native.videoGravity = .resizeAspect
@@ -157,7 +165,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         return native
     }
     func updateUIViewController(_ controller:AVPlayerViewController,context:Context) {
-        if controller.player !== engine.player { controller.player = engine.player }
+        if controller.player !== activePlayer { controller.player = activePlayer }
         context.coordinator.landscape = landscape
         context.coordinator.axis = axis
         context.coordinator.pointer = pointer
