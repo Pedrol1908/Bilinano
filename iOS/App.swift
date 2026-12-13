@@ -18,6 +18,8 @@ struct BiliPaiApp: App {
                     NavigationStack { Discovery().destinations() }
                 } else if ProcessInfo.processInfo.arguments.contains("--settings") {
                     SettingsPage()
+                } else if ProcessInfo.processInfo.arguments.contains("--notices") {
+                    NavigationStack { NoticePreview() }
                 } else if ProcessInfo.processInfo.arguments.contains("--aicu") {
                     NavigationStack { AicuPage() }
                 } else if ProcessInfo.processInfo.arguments.contains("--push") {

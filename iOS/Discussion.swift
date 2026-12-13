@@ -38,6 +38,8 @@ struct PictureStrip: View {
 struct Discussion: View {
     let subject: Subject
     var root: Remark? = nil
+    var highlighted: Remark? = nil
+    @State private var removedHighlight = false
     var seek: ((Double)->Void)? = nil
     @AppStorage("commentRep") private var rep = false
     @State private var pins: [Wire] = []
@@ -72,6 +74,12 @@ struct Discussion: View {
                 }.pickerStyle(.menu)
             }
             composer
+            if let highlighted,!removedHighlight {
+                VStack(alignment:.leading,spacing:8) {
+                    Label("定位到的回复",systemImage:"scope").font(.caption).foregroundStyle(.tint)
+                    row(page.items.first(where:{ $0.id == highlighted.id }) ?? highlighted)
+                }.padding(12).background(Color.accentColor.opacity(0.09),in:.rect(cornerRadius:12))
+            }
             if rep && !pins.isEmpty, let seek {
                 GroupBox("热评指路速览") {
                     ForEach(pins.indices,id:\.self) { idx in
@@ -85,7 +93,7 @@ struct Discussion: View {
             if rep && !hiddenIDs.isEmpty {
                 Button(expanded ? "收起抽奖评论" : "展开 \(hiddenIDs.count) 条折叠评论") { expanded.toggle() }.font(.caption)
             }
-            ForEach(page.items.filter { !rep || expanded || !hiddenIDs.contains($0.id) }) { item in
+            ForEach(page.items.filter { $0.id != highlighted?.id && (!rep || expanded || !hiddenIDs.contains($0.id)) }) { item in
                 row(item)
                 Divider()
             }
@@ -216,7 +224,7 @@ struct Discussion: View {
         } catch { failure = error.localizedDescription }
     }
     private func change(_ item: Remark, action: Endpoint) async {
-        guard library.account != nil else { library.showLogin = true; return }
+        guard let me = library.account else { library.showLogin = true; return }
         guard !working else { return }
         working = true
         defer { working = false }
@@ -227,14 +235,20 @@ struct Discussion: View {
         params["rpid"] = item.id
         if !deleting { params["action"] = enable ? "1" : "0" }
         do {
-            _ = try await Service.shared.request(action, params)
-            guard let i = page.items.firstIndex(where: { $0.id == item.id }) else { return }
-            if deleting { page.items.remove(at: i); return }
+            _ = try await Service.shared.owned(action,params,user:me.id)
+            guard library.account?.id == me.id else { return }
+            if deleting {
+                if highlighted?.id == item.id { removedHighlight = true }
+                page.items.removeAll { $0.id == item.id }
+                if target?.id == item.id { target = nil }
+                return
+            }
             var copy = item
             if positive { copy.liked = enable; copy.disliked = false }
             else { copy.disliked = enable; copy.liked = false }
             copy.likes = max(0, item.likes + (copy.liked ? 1 : 0) - (item.liked ? 1 : 0))
-            page.items[i] = copy
+            if let i = page.items.firstIndex(where:{ $0.id == item.id }) { page.items[i] = copy }
+            else if highlighted?.id == item.id { page.items.insert(copy,at:0) }
         } catch { failure = error.localizedDescription }
     }
 }

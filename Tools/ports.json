@@ -210,14 +210,23 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt"
   ],
+  "CommentAnchor.swift LocatedDiscussion.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/aicu/AicuNavigationPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ResponseModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/feed/MessageFeedCommon.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentThreadLocation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/comment/CommentDetailViewModel.kt"
+  ],
   "NoticePolicy.swift NoticeFeed.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/MessageRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/MessageResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/feed/MessageFeedCommon.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/MessageManagementModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/MessageManagementRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/message/MessageAuxiliaryPages.kt",
-    "app/src/main/java/com/android/purebilibili/feature/message/feed/MessageFeedCommon.kt",
     "app/src/main/java/com/android/purebilibili/feature/message/feed/AtMeScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/message/feed/ReplyMeScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/message/feed/LikeMeScreen.kt",

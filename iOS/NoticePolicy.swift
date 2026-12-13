@@ -26,12 +26,14 @@ extension Mailbox {
     }
 }
 
-struct Notice:Identifiable {
+struct Notice:Identifiable,Hashable {
     let box:Mailbox
     let latest:Bool
     let serverID,cursor:Int
     let author,title,content,face,time:String
-    let url:URL?
+    let destination:NoticeDestination
+    let quote:String
+    var url:URL? { destination.url }
     let profile:Media?
     var muted:Bool
     var id:String {
@@ -59,7 +61,9 @@ struct Notice:Identifiable {
             content = body.text.or(item.first("source_content","target_reply_content","root_reply_content")).plain
         }
         time = row["time_at"].text.or(Format.age(row[box.key+"_time"].int))
-        url = item["uri"].text.trimmed.biliLink ?? item["native_uri"].text.trimmed.biliLink
+        destination = NoticeDestination(item)
+        let reference = item.first("target_reply_content","root_reply_content").plain
+        quote = box == .reply && reference != content ? reference : ""
         muted = row["notice_state"].int == 1
     }
     static func readFields(_ cursor:Int,token:String) throws -> [String:String] {

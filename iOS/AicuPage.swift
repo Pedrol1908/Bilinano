@@ -99,7 +99,14 @@ struct AicuPage: View {
                     ForEach(result.rows.indices,id:\.self) { n in
                         let record = result.rows[n]
                         if record.canOpen {
-                            NavigationLink { AicuDestination(entry:record) } label: { row(record) }
+                            if let anchor = CommentAnchor(aicu:record,category:selected.category) {
+                                NavigationLink {
+                                    LocatedDiscussion(anchor:anchor)
+                                        .toolbar { NavigationLink("原内容") { AicuDestination(entry:record) } }
+                                } label: { row(record) }
+                            } else {
+                                NavigationLink { AicuDestination(entry:record) } label: { row(record) }
+                            }
                         } else { row(record) }
                     }
                 } header: {

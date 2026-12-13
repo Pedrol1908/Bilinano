@@ -713,4 +713,35 @@ let newContact = Conversation(contact:firstLikes.items[0].profile)!
 check(newContact.sessionFields == ["talker_id":"122","session_type":"1"] && newContact.name == "小明", "person conversation fields")
 check(Endpoint.removeSession.post && Endpoint.removeSession.url.contains("api.vc.bilibili.com") && Endpoint.deleteSystemNotice.post && !Endpoint.updateSystemNoticeCursor.post, "pinned notification endpoints")
 
+let feedLocation = NoticeDestination(Wire(["business_id":1,"subject_id":"3333","root_id":42,"target_id":42,"source_id":201,"native_uri":"?comment_secondary_id=99"]))
+check(feedLocation.comment?.requested == 99 && feedLocation.comment?.root == 42, "feed root and fallback target")
+let feedWithoutRoot = NoticeDestination(Wire(["business":"动态","subject_id":3333,"source_id":201]))
+check(feedWithoutRoot.comment?.target == 201 && feedWithoutRoot.comment?.subject.type == 17, "preserve child without root")
+let feedDirect = NoticeDestination(Wire(["native_uri":"bilibili://comment/detail/12/444/18?comment_id=201"]))
+check(feedDirect.comment?.subject.id == "444" && feedDirect.comment?.target == 201 && feedDirect.comment?.root == 18, "native detail path and query")
+let feedDM = NoticeDestination(Wire(["business_id":1,"subject_id":321,"target_id":"123","native_uri":"bilibili://video/321?dm_progress=8199"]))
+check(feedDM.comment == nil && feedDM.second == 8 && feedDM.videoFields["aid"] == "321", "danmaku milliseconds are not comment IDs")
+let feedDMZero = NoticeDestination(Wire(["uri":"https://www.bilibili.com/video/BV1xx411c7XD?dm_progress=0","subject_id":333,"root_id":45]))
+check(feedDMZero.second == 0 && feedDMZero.comment == nil && feedDMZero.bv == "BV1xx411c7XD", "first frame danmaku link")
+check(NoticeDestination(Wire(["uri":"https://evil.invalid/video/av12?dm_progress=1"])).canPlay == false, "untrusted host is not a video")
+check(NoticeDestination(Wire(["business":"视频弹幕","subject_id":99,"source_id":333])).comment == nil, "explicit danmaku no comment")
+check(NoticeDestination(Wire(["subject_id":333,"target_id":9])).comment == nil, "unknown comment business")
+let testFloor = feedLocation.comment!
+func sampleReplyLocation(_ id:Int,_ root:Int,_ parent:Int,_ type:Int = 1,_ oid:Int = 3333) -> Wire {
+    Wire(["root":["rpid":id,"oid":oid,"type":type,"root":root,"parent":parent,"content":["message":"sample"]] as [String:Any]])
+}
+let resolvedChild = try testFloor.verify(sampleReplyLocation(99,44,88),id:99)
+check(resolvedChild.root == 44 && resolvedChild.entry.id == "99", "server root beats stale route and intermediate parent")
+check(testFloor.fields(99) == ["oid":"3333","type":"1","root":"99"], "query the exact target itself")
+let resolvedFloor = try testFloor.verify(sampleReplyLocation(44,0,0),id:44)
+check(resolvedFloor.root == 44, "confirmed first level")
+for wrong in [sampleReplyLocation(99,0,88),sampleReplyLocation(99,-1,0),sampleReplyLocation(101,44,88),
+              sampleReplyLocation(99,44,88,12),sampleReplyLocation(99,44,88,1,500),sampleReplyLocation(99,99,0),Wire()] {
+    check((try? testFloor.verify(wrong,id:99)) == nil, "reject missing or mismatched target")
+}
+let aicuSample = AicuEntry(id:"201",text:"样本",time:20,object:"3333",type:17,root:"")
+check(CommentAnchor(aicu:aicuSample,category:.replies)?.requested == 201, "Aicu unresolved root")
+check(CommentAnchor(aicu:aicuSample,category:.video) == nil, "Aicu danmaku never enters reply flow")
+check(CommentAnchor(aicu:AicuEntry(id:"100",text:"",time:0,object:"123",type:11),category:.replies) == nil, "legacy image id is not a dynamic id")
+
 print("Passed \(checks) BiliPai policy and model checks.")

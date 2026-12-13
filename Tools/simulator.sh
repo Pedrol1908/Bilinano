@@ -62,7 +62,7 @@ grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
 local_status=0
-for page in fixture branch subtitles sms password discovery settings aicu push welcome plugins playback; do
+for page in fixture branch subtitles sms password discovery settings aicu notices push welcome plugins playback; do
   if [[ "$page" == "subtitles" ]]; then
     # The XCUITest starts the same app on the same device so the previous queue
     # and the bilingual files are retained across launches.

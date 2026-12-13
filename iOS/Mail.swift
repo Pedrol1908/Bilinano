@@ -44,7 +44,7 @@ enum Mailbox: String, CaseIterable {
         }
     }
 }
-struct Conversation: Identifiable {
+struct Conversation: Identifiable, Hashable {
     var id: String { "\(type):\(peer)" }
     let peer, type, unread, timestamp, seq: Int
     let name, face, summary: String

@@ -1,11 +1,25 @@
 // GPL-3.0 · BiliPai message center, received likes and contact pages
 import SwiftUI
 
+private enum MailRoute:Hashable {
+    case likes(Notice), profile(Media), comment(CommentAnchor), video(NoticeDestination), message(Conversation)
+    @ViewBuilder func page(owner:Int) -> some View {
+        switch self {
+        case .likes(let notice): LikeDetail(row:notice,owner:owner)
+        case .comment(let anchor): LocatedDiscussion(anchor:anchor)
+        case .profile(let person): CatalogPage(parent:person)
+        case .video(let destination): NoticeVideo(destination:destination)
+        case .message(let chat): Chat(chat:chat)
+        }
+    }
+}
+
 struct Notices:View {
     let box:Mailbox
     let owner:Int
     @Environment(Library.self) private var library
     @State private var page = CursorPage<Notice>()
+    @State private var route:MailRoute?
     @State private var pending:Notice?
     @State private var toggle = false
     @State private var working = false
@@ -26,6 +40,7 @@ struct Notices:View {
             CursorFooter(page:page,load:load).disabled(working)
         }
         .navigationTitle(box.rawValue).listStyle(.plain)
+        .navigationDestination(item:$route) { $0.page(owner:owner) }
         .task { if !page.started { await load(true) } }
         .refreshable { await load(true) }
         .problem($failure)
@@ -41,7 +56,7 @@ struct Notices:View {
     }
     private func rows(_ items:[Notice]) -> some View {
         ForEach(items) { row in
-            NoticeCell(row:row,owner:owner)
+            NoticeCell(row:row,route:$route)
                 .swipeActions(allowsFullSwipe:false) { actions(row) }
                 .contextMenu { actions(row) }
         }
@@ -96,11 +111,11 @@ struct Notices:View {
 
 private struct NoticeCell:View {
     let row:Notice
-    let owner:Int
+    @Binding var route:MailRoute?
     var body:some View {
         HStack(alignment:.top,spacing:10) {
             if let person = row.profile {
-                NavigationLink { CatalogPage(parent:person) } label: {
+                Button { route = .profile(person) } label: {
                     Cover(row.face,symbol:"person.fill").frame(width:40,height:40).clipShape(Circle())
                 }.buttonStyle(.plain).accessibilityLabel("查看\(person.name)的空间")
             }
@@ -116,14 +131,18 @@ private struct NoticeCell:View {
                     if row.box == .system { Text(NoticeText.parse(row.content)).textSelection(.enabled) }
                     else { Text(row.content).textSelection(.enabled) }
                 }
-                HStack {
-                    Text(row.time).foregroundStyle(.secondary)
-                    Spacer(minLength:0)
-                    if row.box == .like {
-                        NavigationLink("点赞详情") { LikeDetail(row:row,owner:owner) }.buttonStyle(.borderless)
-                    }
-                    if let url = row.url { Link("查看原文",destination:url).buttonStyle(.borderless) }
-                }.font(.caption)
+                if !row.quote.isEmpty {
+                    Text(row.quote).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                        .padding(.horizontal,10).padding(.vertical,6).background(.quaternary,in:.rect(cornerRadius:8))
+                }
+                Text(row.time).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing:14) {
+                    if row.box == .like { Button("点赞详情") { route = .likes(row) } }
+                    if let anchor = row.destination.comment { Button("定位评论") { route = .comment(anchor) } }
+                    if row.destination.canPlay {
+                        Button(row.destination.second != nil ? "定位弹幕":"打开视频") { route = .video(row.destination) }
+                    } else if let url = row.url { Link("查看原文",destination:url) }
+                }.font(.subheadline).buttonStyle(.borderless)
             }
         }.padding(.vertical,5)
     }
@@ -135,6 +154,9 @@ private struct LikeDetail:View {
     @State private var page = CursorPage<LikeRecord>()
     var body:some View {
         List {
+            if let anchor = row.destination.comment {
+                NavigationLink("定位评论") { LocatedDiscussion(anchor:anchor) }
+            }
             if let url = row.url { Link(row.title.or("查看原文"),destination:url) }
             else if !row.title.isEmpty { Text(row.title).font(.headline) }
             ForEach(page.items) { user in
@@ -162,6 +184,7 @@ private struct LikeDetail:View {
 
 struct MailContacts:View {
     let owner:Int
+    @State private var route:MailRoute?
     @State private var kind = PeopleKind.following
     @State private var search = ""
     @State private var query = ""
@@ -175,9 +198,10 @@ struct MailContacts:View {
                 NavigationLink("黑名单") { BrowsePage(source:.people(owner,.blocked)) }
             }
             Section(query.isEmpty ? kind.rawValue : "搜索关注的人 · " + query) {
-                ContactRows(owner:owner,kind:kind,query:query).id(kind.rawValue + "-" + query)
+                ContactRows(owner:owner,kind:kind,query:query,route:$route).id(kind.rawValue + "-" + query)
             }
         }.navigationTitle("通讯录")
+        .navigationDestination(item:$route) { $0.page(owner:owner) }
         .searchable(text:$search,prompt:"搜索关注的人")
         .onSubmit(of:.search) { query = search.trimmed; kind = .following }
         .onChange(of:search) { if search.trimmed.isEmpty { query = "" } }
@@ -189,11 +213,12 @@ private struct ContactRows:View {
     let owner:Int
     let kind:PeopleKind
     let query:String
+    @Binding var route:MailRoute?
     @State private var page = CursorPage<Media>()
     var body:some View {
         ForEach(page.items) { person in
             HStack(spacing:10) {
-                NavigationLink { CatalogPage(parent:person) } label: {
+                Button { route = .profile(person) } label: {
                     Cover(person.avatar,symbol:"person.fill").frame(width:44,height:44).clipShape(Circle())
                     VStack(alignment:.leading,spacing:4) {
                         Text(person.name.or("UID \(person.mid)")).lineLimit(1)
@@ -202,7 +227,7 @@ private struct ContactRows:View {
                 }.buttonStyle(.plain)
                 Spacer()
                 if let chat = Conversation(contact:person) {
-                    NavigationLink("私信") { Chat(chat:chat) }.buttonStyle(.borderless)
+                    Button("私信") { route = .message(chat) }.buttonStyle(.borderless)
                 }
             }.padding(.vertical,3)
         }
@@ -217,3 +242,25 @@ private struct ContactRows:View {
         if !reset,page.error == nil,page.items.count == count { page.more = nil }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+struct NoticePreview:View {
+    @State private var route:MailRoute?
+    var body:some View {
+        let user:[String:Any] = ["mid":123,"nickname":"示例用户"]
+        let video:[String:Any] = ["business":"视频","subject_id":555,"target_id":91,"title":"上游播放示例"]
+        let reply:[String:Any] = ["business":"动态","subject_id":777,"target_id":66,"root_id":44,
+                                  "source_content":"可以在这里查看回复。","target_reply_content":"之前的评论"]
+        let now = Int(Date.now.timeIntervalSince1970)
+        let rows:[Notice] = [
+            Notice(Wire(["id":1,"user":user,"reply_time":now-120,"item":reply]),box:.reply),
+            Notice(Wire(["id":2,"user":user,"at_time":now-240,"item":video]),box:.at),
+            Notice(Wire(["id":3,"users":[user],"like_time":now-360,"item":video,"counts":4,"notice_state":1]),box:.like),
+            Notice(Wire(["id":4,"title":"系统通知","content":"查看 #{示例链接}{https://www.bilibili.com/}","time_at":"今天"]),box:.system)
+        ].compactMap { $0 }
+        List(rows) { row in
+            Section(row.box.rawValue) { NoticeCell(row:row,route:$route) }
+        }.navigationTitle("通知预览").allowsHitTesting(false)
+    }
+}
+#endif
