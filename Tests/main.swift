@@ -51,7 +51,7 @@ check(region.code == "86" && region.id == 1 && region.accepts("13300000000"), "p
 check(!region.accepts("123") && !region.accepts("1330000000b"), "invalid phone")
 check(Passport.validCode("012345") && !Passport.validCode("1000") && !Passport.validCode("0000ab"), "SMS format")
 let form = Passport.sms(region: region, phone: "13300000000", code: "000007", key: "fixture")
-check(form["cid"] == "1" && form["code"] == "000007", "web country ID and leading zeros")
+check(form["cid"] == "86" && form["code"] == "000007", "mainland dialing code and leading zeros")
 let parsedCookie = try Passport.parse("Cookie: SESSDATA=sample%2F=; Path=/; unknown=ignored\nbili_jct=test; sid=web")
 check(parsedCookie.count == 3 && parsedCookie["SESSDATA"] == "sample%2F=", "cookie import and whitelist")
 check((try? Passport.parse("a=1")) == nil && (try? Passport.parse("SESSDATA=bad value")) == nil, "reject invalid session")
@@ -904,7 +904,7 @@ check(!loginTrial.begin(smsWrongCountry,now:smsClock),"reject invalid country be
 check(loginTrial.begin(smsWeb,now:smsClock),"start web SMS")
 let firstRequest = loginTrial.pending!
 let smsSendFields = try firstRequest.destination.webFields(demoProof)
-check(smsSendFields["cid"] == "1" && smsSendFields["tel"] == smsHD.phone && smsSendFields["source"] == "main_web" && smsSendFields["seccode"] == demoProof["seccode"],"web send follows PassportApi")
+check(smsSendFields["cid"] == "86" && smsSendFields["tel"] == smsHD.phone && smsSendFields["source"] == "main_web" && smsSendFields["seccode"] == demoProof["seccode"],"web send follows PassportApi")
 check((try? smsWeb.webFields([:])) == nil && (try? smsHD.webFields(demoProof)) == nil,"web proof and interface required")
 check((try? loginTrial.confirm("  ",for:firstRequest,current:smsWeb,now:smsClock)) == nil,"blank SMS ticket is not success")
 check(!loginTrial.sent(to:smsWeb) && loginTrial.credential(for:smsWeb,code:"012345") == nil,"no SMS login without accepted ticket")
@@ -920,7 +920,7 @@ check(!loginTrial.begin(smsWeb,now:smsClock.addingTimeInterval(59.9)) && loginTr
 check(loginTrial.credential(for:smsWeb,code:"000012") == "web-ticket" && loginTrial.credential(for:smsWeb,code:"12345") == nil,"SMS AutoFill accepts six digits including zeros")
 check(loginTrial.credential(for:smsWeb,code:"0000123") == nil && loginTrial.credential(for:smsWeb,code:"12b456") == nil,"reject extra or nonnumeric codes")
 let webSMSSubmit = Passport.sms(region:region,phone:smsWeb.phone,code:"000012",key:loginTrial.credential(for:smsWeb,code:"000012")!)
-check(webSMSSubmit["cid"] == "1" && webSMSSubmit["tel"] == smsSendFields["tel"] && webSMSSubmit["captcha_key"] == "web-ticket" && webSMSSubmit["code"] == "000012","web login preserves key and code")
+check(webSMSSubmit["cid"] == "86" && webSMSSubmit["tel"] == smsSendFields["tel"] && webSMSSubmit["captcha_key"] == "web-ticket" && webSMSSubmit["code"] == "000012","web login preserves key and code")
 loginTrial.invalidate()
 check(!loginTrial.sent(to:smsWeb) && !loginTrial.begin(smsHD,now:smsClock.addingTimeInterval(30)),"change of interface discards ticket and keeps cooldown")
 check(loginTrial.begin(smsHD,now:smsClock.addingTimeInterval(60)),"allow deliberate resend after cooldown")
@@ -937,5 +937,19 @@ let hdTrialForm = try hdProfile.sms(region:smsHD.region,phone:smsHD.phone,code:"
 check(hdTrialForm["cid"] == "86" && hdTrialForm["captcha_key"] == "hd-ticket" && hdTrialForm["code"] == "000012","HD login preserves ticket and leading zeros")
 loginTrial.invalidate()
 check(loginTrial.credential(for:smsHD,code:"000012") == nil && loginTrial.pending == nil,"cleanup SMS session on exit")
+
+// Regression: web SMS delivered, then the server rejected the login with 86005.
+for field in ["cid","tel","source"] {
+    check(webSMSSubmit[field] == smsSendFields[field],"send and submit must retain " + field)
+}
+check(webSMSSubmit["source"] == "main_web" && webSMSSubmit["cid"] != String(region.id),"web login must not switch source or use the picker id")
+check(!webSMSSubmit.keys.contains("validate") && !smsSendFields.keys.contains("code"),"never leak a submitted OTP into a new send request")
+let otherSMSForm = try smsOtherRegion.webFields(demoProof)
+check(otherSMSForm["cid"] == "852" && otherSMSForm["tel"] == "12345678","Hong Kong dialling code is not region 5")
+let usSMSChoice = CallingRegion(id:4,code:"1",name:"US")
+check(Passport.webSMS(region:usSMSChoice,phone:"2025550100")["cid"] == "1","US dialling code is not region 4")
+let wireSMSForm = WBI.form(webSMSSubmit).split(separator:"&").map(String.init)
+check(wireSMSForm.contains("cid=86") && wireSMSForm.contains("source=main_web") && wireSMSForm.contains("code=000012"),"verify encoded mainland form with leading zeroes")
+check(hdTrialForm["cid"] == hdTrialSend["cid"] && hdTrialForm["tel"] == hdTrialSend["tel"] && hdTrialForm["source"] == nil,"retain verified HD flow")
 
 print("Passed \(checks) BiliPai policy and model checks.")

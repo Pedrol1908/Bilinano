@@ -97,8 +97,17 @@ enum Passport {
     static func validCode(_ value: String) -> Bool {
         value.utf8.count == 6 && value.utf8.allSatisfy { (48...57).contains($0) }
     }
+    // LoginPhonePolicy.resolveSmsApiCid uses country_id, not the region
+    // picker's row id. Bind both web calls to the same SMS request context.
+    static func webSMS(region:CallingRegion,phone:String) -> [String:String] {
+        let cid = Int(region.code) ?? region.id
+        return ["cid":String(cid),"tel":phone,"source":"main_web"]
+    }
     static func sms(region: CallingRegion, phone: String, code: String, key: String) -> [String:String] {
-        ["cid":String(region.id), "tel":phone, "code":code, "source":"main_mini", "captcha_key":key]
+        var fields = webSMS(region:region,phone:phone)
+        fields["code"] = code
+        fields["captcha_key"] = key
+        return fields
     }
     static func hd(_ fields: [String:String]) -> [String:String] {
         var params = fields

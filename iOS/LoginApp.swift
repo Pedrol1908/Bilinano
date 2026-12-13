@@ -56,7 +56,7 @@ struct SMSLogin {
         var valid:Bool { region.accepts(phone) }
         func webFields(_ proof:[String:String]) throws -> [String:String] {
             guard !hd,valid else { throw Failure("手机号或登录接口已变化，请重新获取") }
-            var form = ["tel":phone,"cid":String(region.id),"source":"main_web"]
+            var form = Passport.webSMS(region:region,phone:phone)
             for name in ["token","challenge","validate","seccode"] {
                 guard let field = proof[name],!field.trimmed.isEmpty,field.utf8.count <= 4096,
                       field.rangeOfCharacter(from:.controlCharacters) == nil else { throw Failure("请重新完成安全验证") }

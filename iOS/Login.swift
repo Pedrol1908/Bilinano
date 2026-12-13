@@ -27,7 +27,9 @@ struct LoginPage: View {
     @State private var cookie = ""
     @State private var code = ""
     @State private var sms = SMSLogin()
-    @State private var appLogin = false
+    @State private var smsHD = true
+    @State private var passwordHD = false
+    private var appLogin:Bool { mode == .sms ? smsHD : passwordHD }
     @State private var tv = true
     @State private var retry = 0
     @Environment(\.scenePhase) private var phase
@@ -60,7 +62,7 @@ struct LoginPage: View {
                     Group {
                         if mode == .sms || mode == .password {
                             Section {
-                                Picker("登录接口",selection:$appLogin) {
+                                Picker("登录接口",selection:mode == .sms ? $smsHD : $passwordHD) {
                                     Text("网页").tag(false)
                                     Text("BiliPai HD").tag(true)
                                 }
@@ -217,7 +219,15 @@ struct LoginPage: View {
                 continuation = verification
                 self.error = nil
             }
-            catch { if !Task.isCancelled { self.error = error.localizedDescription; password = "" } }
+            catch {
+                guard !Task.isCancelled else { return }
+                password = ""
+                if mode == .sms,let issue = error as? Failure,issue.code == 86005 {
+                    let stage = sms.sent(to:address) ? "提交验证码" : "请求短信"
+                    let suggestion = appLogin ? "请核对所选地区和手机号。" : "请核对地区，或切换至 BiliPai HD 后重新获取验证码。"
+                    self.error = "\(appLogin ? "HD" : "网页")\(stage)时平台未接受号码格式（86005）。\(suggestion)"
+                } else { self.error = error.localizedDescription }
+            }
         }
     }
     private func verify() {
