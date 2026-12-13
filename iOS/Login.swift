@@ -26,10 +26,8 @@ struct LoginPage: View {
     @State private var password = ""
     @State private var cookie = ""
     @State private var code = ""
-    @State private var ticket = ""
-    @State private var sentTo = ""
+    @State private var sms = SMSLogin()
     @State private var appLogin = false
-    @State private var nextSend = Date.distantPast
     @State private var tv = true
     @State private var retry = 0
     @Environment(\.scenePhase) private var phase
@@ -38,11 +36,11 @@ struct LoginPage: View {
     @State private var web = false
     @State private var receiving = false
     @State private var continuation: LoginContinuation?
-    private var address: String { "\(appLogin):\(region.id):\(region.code):\(phone)" }
+    private var address:SMSLogin.Destination { .init(region:region,phone:phone,hd:appLogin) }
     private var loginProfile:HDLogin {
         HDLogin(model:UIDevice.current.model,system:UIDevice.current.systemName + UIDevice.current.systemVersion)
     }
-    private var validCode: Bool { Passport.validCode(code) && ticket != "" && sentTo == address }
+    private var validCode:Bool { sms.credential(for:address,code:code) != nil }
 
     var body: some View {
         NavigationStack {
@@ -110,7 +108,7 @@ struct LoginPage: View {
             .onChange(of:mode) { resetForm() }
             .onChange(of:appLogin) { resetForm() }
             .onChange(of:address) {
-                if !sentTo.isEmpty && sentTo != address { sentTo = ""; ticket = ""; code = "" }
+                if mode == .sms { sms.invalidate(); code = ""; error = nil; challenge = nil }
             }
             .sheet(item: $challenge) { puzzle in
                 NavigationStack {
@@ -141,7 +139,7 @@ struct LoginPage: View {
     private func resetForm() {
         qr = nil; status = ""
         error = nil; password = ""; cookie = ""; code = ""
-        continuation = nil; ticket = ""; sentTo = ""; challenge = nil
+        continuation = nil; sms.invalidate(); challenge = nil
     }
     private var smsForm: some View {
         Group {
@@ -150,26 +148,35 @@ struct LoginPage: View {
                     ForEach(regions) { Text("\($0.name) +\($0.code)").tag($0) }
                 }.pickerStyle(.navigationLink)
                 TextField("手机号", text: $phone).textContentType(.telephoneNumber).keyboardType(.numberPad)
+                    .privacySensitive().accessibilityIdentifier("sms-phone")
                 HStack {
-                    TextField("短信验证码", text: $code).textContentType(.oneTimeCode).keyboardType(.numberPad)
+                    TextField("短信验证码",text:Binding(get:{ code },set:{ value in
+                        code = value.filter { !$0.isWhitespace && $0 != "-" }
+                    })).textContentType(.oneTimeCode).keyboardType(.numberPad)
+                        .privacySensitive().accessibilityIdentifier("sms-code")
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                        let left = max(0, Int(ceil(nextSend.timeIntervalSince(ctx.date))))
+                        let left = max(0, Int(ceil(sms.nextSend.timeIntervalSince(ctx.date))))
                         Button(left > 0 ? "\(left) 秒" : "获取验证码") { verify() }
-                            .buttonStyle(.borderless).disabled(left > 0 || !region.accepts(phone))
+                            .buttonStyle(.borderless).disabled(left > 0 || !address.valid).accessibilityIdentifier("sms-send")
                     }.fixedSize()
                 }
             } footer: {
-                if sentTo == address { Text("验证码已发送。更换手机号码后请重新获取。") }
-                else if !phone.isEmpty && !region.accepts(phone) { Text("请按所选地区输入数字，不含区号。") }
+                if sms.sent(to:address) {
+                    Text("平台已接受发码请求，请查看尾号 \(address.phone.suffix(4)) 的短信。切换号码、地区或登录接口后需要重新获取。")
+                    if !code.isEmpty && !Passport.validCode(code) { Text("请输入 6 位数字，保留开头的 0。") }
+                } else if !phone.isEmpty && !address.valid {
+                    Text(region.code == "86" ? "请输入中国大陆 11 位手机号。" : "请检查手机号码和所选地区。")
+                }
             }
             submit(validCode) {
                 run {
-                    guard validCode else { throw Failure("请重新获取验证码") }
+                    let target = address
+                    guard let ticket = sms.credential(for:target,code:code) else { throw Failure("请重新获取验证码") }
                     defer { code = "" }
-                    if appLogin {
-                        finish(try await Service.shared.signInHD(loginProfile,region:region,phone:phone,code:code,ticket:ticket))
+                    if target.hd {
+                        finish(try await Service.shared.signInHD(loginProfile,region:target.region,phone:target.phone,code:code,ticket:ticket))
                     } else {
-                        let form = Passport.sms(region:region,phone:phone,code:code,key:ticket)
+                        let form = Passport.sms(region:target.region,phone:target.phone,code:code,key:ticket)
                         finish(try await Service.shared.signIn(.loginBySms,form))
                     }
                 }
@@ -206,7 +213,7 @@ struct LoginPage: View {
             }
             catch let verification as LoginContinuation {
                 guard !Task.isCancelled else { return }
-                password = ""; ticket = ""; code = ""; sentTo = ""
+                password = ""; sms.invalidate(); code = ""
                 continuation = verification
                 self.error = nil
             }
@@ -215,8 +222,8 @@ struct LoginPage: View {
     }
     private func verify() {
         if mode == .sms {
-            guard nextSend <= .now,region.accepts(phone) else { return }
-            code = ""; ticket = ""; sentTo = ""
+            guard !busy,sms.begin(address) else { return }
+            code = ""
         }
         if appLogin { submitHD(nil); return }
         run {
@@ -233,13 +240,11 @@ struct LoginPage: View {
                 password = ""
                 finish(account)
             } else if mode == .sms {
-                guard region.accepts(phone),nextSend <= .now else { return }
-                let destination = address
-                let result = try await Service.shared.sendHDCode(loginProfile,region:region,phone:phone,proof:proof)
+                guard let request = sms.pending,request.destination == address,address.hd else { throw Failure("请重新获取验证码") }
+                let result = try await Service.shared.sendHDCode(loginProfile,region:request.destination.region,phone:request.destination.phone,proof:proof)
                 try Task.checkCancellation()
-                guard destination == address else { throw Failure("手机号已变化，请重新获取") }
-                ticket = result; sentTo = destination; code = ""
-                nextSend = .now.addingTimeInterval(60)
+                try sms.confirm(result,for:request,current:address)
+                code = ""
             }
         }
     }
@@ -250,12 +255,11 @@ struct LoginPage: View {
                 defer { password = "" }
                 finish(try await Service.shared.signIn(password: password, username: username, proof: proof))
             } else if mode == .sms {
-                var form = proof
-                form["tel"] = phone; form["cid"] = String(region.id); form["source"] = "main_web"
-                let raw = try await Service.shared.request(.sendSmsCode, form)
-                guard !raw["captcha_key"].text.isEmpty else { throw Failure("验证码发送未完成，请稍后再试") }
-                ticket = raw["captcha_key"].text; sentTo = address; code = ""
-                nextSend = .now.addingTimeInterval(60)
+                guard let request = sms.pending,request.destination == address else { throw Failure("请重新获取验证码") }
+                let raw = try await Service.shared.request(.sendSmsCode,try request.destination.webFields(proof))
+                try Task.checkCancellation()
+                try sms.confirm(raw["captcha_key"].text,for:request,current:address)
+                code = ""
             }
         }
     }
@@ -415,13 +419,21 @@ struct Verification: UIViewRepresentable {
         <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>body{font:16px system-ui;text-align:center;padding-top:30vh;color-scheme:light dark}</style>
         <p id="hint">正在加载安全验证…</p>
-        <script src="https://static.geetest.com/static/js/fullpage.0.0.0.js"></script>
+        <script>
+          const failed = () => {
+            const hint = document.getElementById('hint');
+            hint.hidden = false;
+            hint.textContent = '安全验证加载失败，请取消后重试或使用官方网页登录。';
+          };
+          const loadTimer = setTimeout(failed, 18000);
+        </script>
+        <script src="https://static.geetest.com/static/js/fullpage.0.0.0.js" onerror="failed()"></script>
         <script>
         const send = value => window.webkit.messageHandlers.proof.postMessage(value || {});
         try {
           const config = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('\(puzzle.config)'), c=>c.charCodeAt(0))));
           const captcha = window.Geetest(config)
-            .onReady(() => { document.getElementById('hint').hidden = true; captcha.verify(); })
+            .onReady(() => { clearTimeout(loadTimer); document.getElementById('hint').hidden = true; captcha.verify(); })
             .onSuccess(() => send(captcha.getValidate())).onError(() => send()).onClose(() => send());
         } catch (_) { send(); }
         </script>
