@@ -23,7 +23,7 @@ struct CachePicker: View {
                     Toggle("同时保存字幕",isOn:$resources.captions)
                     Toggle("同时保存弹幕",isOn:$resources.danmaku)
                 } footer: {
-                    Text("字幕优先选择中文，弹幕按普通分段保存。未取得附加内容时仍会保留音视频。下载平台为当前账号提供的可用版本。仅缓存你有权离线观看的内容。已完成文件在此设备的账号间共用。")
+                    Text("字幕会逐轨保存可用语言，弹幕按普通分段保存。未取得附加内容时仍会保留音视频。下载平台为当前账号提供的可用版本。仅缓存你有权离线观看的内容。已完成文件在此设备的账号间共用。")
                 }
                 if items.count > 1 {
                     Section {

@@ -449,4 +449,53 @@ let ending = try followingEdge.reading(Wire(["edge_id":120,"is_leaf":1]),cid:99,
 check(ending.question == nil && ending.edge == 120,"leaf ends interaction")
 check(Media(Wire(["is_stein_gate":1,"bvid":"BV1234567890"]))?.interactive == true,"interactive detail flag")
 
+let trackOptions = CaptionTrack.read([
+    Wire(["lan":"ai-zh","lan_doc":"中文","id":3,"ai_type":1,"subtitle_url":"//aisubtitle.hdslb.com/bfs/subtitle/c.json?a=1"]),
+    Wire(["lan":"zh-CN","lan_doc":"官方中文","id":1,"subtitle_url":"http://i0.hdslb.com/bfs/subtitle/a.json?sign=abc"]),
+    Wire(["lan":"zh-CN","lan_doc":"官方中文","id":1,"subtitle_url":"https://i0.hdslb.com/bfs/subtitle/a.json?sign=xyz"]),
+    Wire(["lan":"en-US","id":2,"subtitle_url":"https://subtitle.bilibili.com/subtitle/b.json"]),
+    Wire(["lan":"jp","id":4,"subtitle_url":"https://hdslb.com.example.com/subtitle/c.json"]),
+    Wire(["lan":"fr","id":5,"subtitle_url":"https://i0.hdslb.com/a.jpg"])
+])
+check(trackOptions.count == 3 && trackOptions[0].language == "zh-CN" && trackOptions.last?.ai == true,"order native tracks, strip untrusted hosts and duplicates")
+check(trackOptions[0].url?.scheme == "https" && !trackOptions[0].id.contains("sign="),"secure subtitle URL and stable key")
+let captionChoice = CaptionTrack.defaults(trackOptions,preferred:"en-US")
+check(captionChoice.0?.language == "zh-CN" && captionChoice.1?.language == "en-US","upstream bilingual default")
+check(CaptionAuto.chinese.mode(trackOptions.last,nil,muted:false) == .primary,"allow AI Chinese")
+check(CaptionAuto.withoutAI.mode(trackOptions.last,captionChoice.1,muted:false) == .secondary,"non-AI second track")
+check(CaptionAuto.automatic.mode(trackOptions.last,nil,muted:false) == .off && CaptionAuto.automatic.mode(trackOptions.last,nil,muted:true) == .primary,"muted AI preference")
+check(CaptionAuto.on.mode(nil,nil,muted:true) == .off && CaptionAuto.on.mode(captionChoice.0,captionChoice.1,muted:false) == .bilingual,"availability")
+check(!CaptionTrack.trusted(URL(string:"https://user@i0.hdslb.com/subtitle/a")!),"do not forward credentials")
+let subtitleJSON = Data(#"""
+{"body":[{"from":3.3,"to":4,"content":"后"},{"from":1,"to":3.1,"content":"甲乙","words":[{"word":"甲","start":1,"end":1.8},{"text":"乙","start_time":1900,"end_time":3200},{"content":"坏","start":22,"end":24}]},{"from":2.4,"to":2.4,"content":"drop"},{"to":2,"content":"drop"}]}
+"""#.utf8)
+let subtitleLines = try CaptionDocument.decode(subtitleJSON,name:"test.bcc")
+check(subtitleLines.count == 2 && subtitleLines[0].words?.count == 2 && subtitleLines[0].words?.last?.end == 3.1,"time units, word clipping and invalid cues")
+check(CaptionDocument.row(subtitleLines,at:3.25)?.text == "甲乙" && CaptionDocument.row(subtitleLines,at:3.3)?.text == "后","fill a short gap only up to the next line")
+check(CaptionDocument.row(subtitleLines,at:4.29) == nil && CaptionDocument.row(subtitleLines,at:1.1,delay:0.2) == nil,"subtitle gap limit and positive delay")
+let bilingualCues = [Subtitle(start:0.25,end:12.123,text:"你好\nhello"),Subtitle(start:3721.95,end:3723,text:"end")]
+for format in CaptionDocument.Format.allCases {
+    let encoded = try CaptionDocument.encode(bilingualCues,format:format)
+    let decoded = try CaptionDocument.decode(encoded,name:"file."+format.rawValue)
+    check(decoded == bilingualCues,"round trip " + format.rawValue)
+}
+let vttData = try CaptionDocument.encode([Subtitle(start:0,end:2,text:"<a> & b")],format:.vtt)
+check((try? CaptionDocument.decode(vttData,name:"caption.vtt"))?.first?.text == "<a> & b","literal WebVTT markup escaping")
+let utf16SRT = "\u{feff}1\r\n00:00:01,150 --> 00:00:02,500\r\n字幕一\r\n".data(using:.utf16LittleEndian)!
+check((try? CaptionDocument.decode(utf16SRT,name:"demo.srt"))?.first?.text == "字幕一","UTF16 subtitle import")
+let vttFile = Data("WEBVTT\n\nNOTE Test\ncomment\n\nA\n00:02.050 --> 00:03.040 align:start\n<b>hi</b>\n".utf8)
+check((try? CaptionDocument.decode(vttFile,name:"sample.vtt"))?.first == Subtitle(start:2.05,end:3.04,text:"hi"),"VTT notes, cue ids, settings and styling")
+let assFile = Data("[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.30,0:00:03.70,{\\i1}你,好\\N世界".utf8)
+check((try? CaptionDocument.decode(assFile,name:"sample.ass"))?.first == Subtitle(start:1.3,end:3.7,text:"你,好\n世界"),"ASS text and style overrides")
+check((try? CaptionDocument.decode(Data("broken".utf8),name:"bad.srt")) == nil,"reject corrupt subtitles")
+let oldInventory = try JSONDecoder().decode(CacheInventory.self,from:Data(#"{"requested":{"captions":true,"danmaku":false},"captions":true,"segments":[],"size":33,"expected":0}"#.utf8))
+check(oldInventory.availableCaptions == [.legacy] && CacheInventory.subtitleFile(0) == "subtitles.json","legacy offline subtitle file")
+var newInventory = CacheInventory(requested:CacheOptions(captions:true))
+newInventory.captions = true
+newInventory.captionTracks = trackOptions.enumerated().map { $0.element.offline($0.offset) }
+let packedInventory = try JSONEncoder().encode(newInventory)
+check(!String(decoding:packedInventory,as:UTF8.self).contains("sign="),"no expiring links in offline inventory")
+let restoredTracks = try JSONDecoder().decode(CacheInventory.self,from:packedInventory).availableCaptions
+check(restoredTracks.count == 3 && restoredTracks.last?.file == 2 && restoredTracks.allSatisfy { $0.url == nil },"offline multitrack inventory roundtrip")
+
 print("Passed \(checks) BiliPai policy and model checks.")

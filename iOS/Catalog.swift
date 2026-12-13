@@ -322,14 +322,32 @@ extension Service {
         throw Failure("该直播间未提供 HLS 播放地址")
     }
 
-    func subtitles(_ item: Media) async throws -> [Subtitle] {
-        let data = try await request(.getPlayerInfo, ["bvid":item.bv,"cid":"\(item.cid)"], signed: true)
-        let options = data["subtitle"]["subtitles"].list
-        guard let row = options.first(where: { $0["lan"].text.contains("zh") }) ?? options.first,
-              let url = row["subtitle_url"].text.secureURL, let host = url.host,
-              host.hasSuffix(".bilibili.com") || host.hasSuffix(".hdslb.com") || host.hasSuffix(".bilivideo.com")
-        else { throw Failure("该分集没有可用字幕") }
-        let (raw, _) = try await URLSession.shared.data(from: url)
-        return try Wire(data: raw)["body"].list.map { Subtitle(start: $0["from"].real, end: $0["to"].real, text: $0["content"].text) }
+    func captionTracks(for item:Media) async throws -> [CaptionTrack] {
+        let data = try await request(.getPlayerInfo,["bvid":item.bv,"cid":String(item.cid)],signed:true)
+        return CaptionTrack.read(data["subtitle"]["subtitles"].list)
+    }
+
+    func captionLines(_ track:CaptionTrack,wifi:Bool = false) async throws -> [Subtitle] {
+        guard let url = track.url, CaptionTrack.trusted(url) else { throw Failure("字幕地址无效") }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.httpShouldSetCookies = false
+        config.allowsCellularAccess = !wifi
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 35
+        let client = URLSession(configuration:config,delegate:SameOrigin(),delegateQueue:nil)
+        defer { client.invalidateAndCancel() }
+        var request = URLRequest(url:url)
+        request.setValue(Self.ua,forHTTPHeaderField:"User-Agent")
+        request.setValue(Self.site,forHTTPHeaderField:"Referer")
+        let (file,response) = try await client.download(for:request)
+        defer { try? FileManager.default.removeItem(at:file) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, let final = response.url, CaptionTrack.trusted(final),
+              let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize, size <= CaptionDocument.limit else {
+            throw Failure("未能取得字幕文件")
+        }
+        return try CaptionDocument.decode(Data(contentsOf:file),name:"subtitle.json")
     }
 }

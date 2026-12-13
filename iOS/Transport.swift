@@ -29,7 +29,7 @@ import MediaPlayer
     private(set) var volume:Float = 1
     private(set) var countdown: Date?
     private(set) var afterCurrent = false
-    private(set) var captionRows: [Subtitle] = []
+    let subtitles = CaptionSession()
     private(set) var bullets: [Bullet] = []
     private(set) var suggestion: (cid: Int, position: Int)?
     private(set) var errorCode = 0
@@ -48,7 +48,6 @@ import MediaPlayer
     @ObservationIgnored private var continuing = false
     var error: String?
     var notice: String?
-    var captions = false
     var audioOnly = false
     @ObservationIgnored private var runner: Task<Void,Never>?
     @ObservationIgnored private var monitor: Task<Void,Never>?
@@ -64,11 +63,6 @@ import MediaPlayer
     var qualities: [Int] { streams?.choices.map(\.id).filter { $0 > 0 } ?? [] }
     var live: Bool { source?.kind == .live }
     var label: String { source?.title ?? "" }
-    var caption: String? {
-        guard captions else { return nil }
-        return captionRows.first { $0.start <= clock && clock < $0.end }?.text
-    }
-
     private var startedAt = 0
     private var owner: Int?
     func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false) {
@@ -127,6 +121,9 @@ import MediaPlayer
             }
             offline = true
             localCopy = copy
+            if !audioOnly {
+                subtitles.prepare(copy.resources?.availableCaptions ?? [],preferred:"",saved:copy,muted:volume == 0)
+            }
             parts = OfflineParts.group(copy.item,all:library.stored.map(\.item))
             source = copy.item
             duration = Double(copy.item.duration)
@@ -395,7 +392,7 @@ import MediaPlayer
                     self.save()
                     self.comments?.cancel()
                     self.bullets = []; self.currentSegment = 0
-                    self.captionRows = []; self.captions = false
+                    self.subtitles.reset()
                     self.hasPlayed = false; self.lastSaved = 0
                     self.startedAt = Int(Date.now.timeIntervalSince1970)
                     self.duration = Double(streams.duration)
@@ -435,22 +432,12 @@ import MediaPlayer
             if !Task.isCancelled { self?.bullets = rows ?? [] }
         }
     }
-    func toggleCaptions() async {
-        if captions { captions = false; return }
-        guard let item = source else { return }
-        do {
-            if captionRows.isEmpty {
-                let generation = iteration
-                let lines:[Subtitle]
-                if let copy = localCopy { lines = try await CacheTransfer.captions(copy) }
-                else { lines = try await Service.shared.subtitles(item) }
-                guard generation == iteration, item.key == source?.key else { return }
-                captionRows = lines
-            }
-            guard !captionRows.isEmpty else { throw Failure("暂无可用字幕") }
-            captions = true
-        } catch { notice = error.localizedDescription }
+    func setTracks(_ data:Wire, for key:String) {
+        guard source?.key == key, !offline, !audioOnly else { return }
+        subtitles.prepare(CaptionTrack.read(data["subtitles"].list),preferred:data["lan"].text,
+                          saved:nil,muted:volume == 0)
     }
+
     func changeQuality(_ q: Int) {
         guard let streams, q != quality else { return }
         let track = streams.select(q)
@@ -565,7 +552,7 @@ import MediaPlayer
         localCopy = nil
         videoHosts = []; audioHosts = []; requestedTime = 0
         source = nil; original = nil; streams = nil; suggestion = nil
-        parts = []; captionRows = []; bullets = []; captions = false
+        parts = []; subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
         setTimer(0)

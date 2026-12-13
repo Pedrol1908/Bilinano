@@ -196,9 +196,14 @@ struct Part: Identifiable, Hashable, Sendable {
 }
 
 struct Subtitle: Sendable, Codable, Equatable {
+    struct Word: Sendable, Codable, Equatable {
+        let text:String
+        let start,end:Double
+    }
     let start: Double
     let end: Double
     let text: String
+    var words:[Word]? = nil
 }
 
 struct Failure: LocalizedError {

@@ -25,10 +25,12 @@ enum ConfigProfile {
     static let sections = [
         "appearance":["glass","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
         "playback":["quality","autoplay","skipOpEd","completionChoice","continueParts","continueList","doubleTapSeek","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel"],
+        "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
     static let allowed = Set(sections.values.flatMap { $0 })
     private static let ranges: [String:ClosedRange<Double>] = ["style":0...2,"completionChoice":0...4,"chapterPosition":0...2,"speedGesture":0...2,"jumpSeconds":5...60,"compactColumns":0...4,
+        "captionAuto":0...4,"captionScale":0.5...2.5,"captionFullScale":0.5...2.5,"captionOpacity":0...1,"captionPadding":0...100,"captionBottom":0...200,"captionWeight":1...9,"captionStroke":0...5,
         "wideColumns":0...7,"tallColumns":0...6,"opacity":0.2...1,"dmScale":0.6...2,"dmDuration":3...14,"dmArea":0.2...1]
     static func make(_ defaults: UserDefaults = .standard) throws -> Data {
         var groups: [String:[String:Any]] = [:]
@@ -59,7 +61,7 @@ enum ConfigProfile {
                     if [Pai.BiliPink,Pai.iOSSystemBlue,Pai.iOSPurple].contains(raw.int) { values[key] = raw.int }
                 } else if let range = ranges[key] {
                     guard let n = Double(raw.text),range.contains(n) else { continue }
-                    if ["opacity","dmScale","dmDuration","dmArea"].contains(key) { values[key] = n }
+                    if ["opacity","dmScale","dmDuration","dmArea","captionScale","captionFullScale","captionOpacity","captionStroke"].contains(key) { values[key] = n }
                     else { values[key] = Int(n) }
                 } else if ["0","1","true","false"].contains(raw.text) { values[key] = raw.yes }
             }

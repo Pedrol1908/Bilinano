@@ -1,0 +1,221 @@
+// GPL-3.0 · BiliSubtitlePolicy, SubtitleDocumentCodec and DownloadSubtitleAssetService
+import Foundation
+
+enum CaptionMode: Int, CaseIterable {
+    case off, primary, secondary, bilingual
+    var label:String { ["关闭","主字幕","副字幕","双语"][rawValue] }
+    var first:Bool { self == .primary || self == .bilingual }
+    var second:Bool { self == .secondary || self == .bilingual }
+}
+
+enum CaptionAuto: Int, CaseIterable {
+    case off, on, withoutAI, automatic, chinese
+    var label:String { ["关闭","总是开启","仅非 AI 字幕","自动","仅中文"][rawValue] }
+    func mode(_ first:CaptionTrack?,_ second:CaptionTrack?,muted:Bool) -> CaptionMode {
+        let normal:CaptionMode = first == nil ? (second == nil ? .off : .secondary) : (second == nil ? .primary : .bilingual)
+        switch self {
+        case .off: return .off
+        case .on: return normal
+        case .withoutAI: return first?.ai == false ? .primary : second?.ai == false ? .secondary : .off
+        case .automatic: return muted || first?.ai == false || second?.ai == false ? normal : .off
+        case .chinese: return first?.chinese == true ? .primary : second?.chinese == true ? .secondary : .off
+        }
+    }
+}
+
+struct CaptionTrack: Identifiable, Codable, Equatable, Sendable {
+    let id:String
+    let language:String
+    let label:String
+    let ai:Bool
+    var url:URL? = nil
+    var file:Int? = nil
+    static let legacy = CaptionTrack(id:"old",language:"",label:"离线字幕",ai:false,file:0)
+    var family:String { Self.languageFamily(language) }
+    var chinese:Bool { family.hasPrefix("zh") || ["中文","汉语","简体"].contains(where:label.contains) }
+
+    static func languageFamily(_ value:String) -> String {
+        var normalized = value.lowercased().trimmed
+        if normalized.hasPrefix("ai-") { normalized.removeFirst(3) }
+        return normalized.split(separator:"-").first.map(String.init) ?? ""
+    }
+    static func trusted(_ url:URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+              let host = url.host?.lowercased(), url.path.lowercased().contains("subtitle") else { return false }
+        return ["bilibili.com","hdslb.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+    static func read(_ rows:[Wire]) -> [Self] {
+        var seen = Set<String>()
+        var result:[(track:Self,score:Int,number:Int)] = []
+        for row in rows {
+            guard let url = row["subtitle_url"].text.trimmed.secureURL, trusted(url) else { continue }
+            let language = row["lan"].text.trimmed
+            let name = row["lan_doc"].text.trimmed.or(language).or("未知字幕")
+            let number = row["id"].int
+            let code = row["id_str"].text.trimmed.or(number > 0 ? String(number) : "no-id")
+            let key = [code,language.or("unknown"),((url.host ?? "")+url.path).lowercased()].joined(separator:"|")
+            guard seen.insert(key).inserted else { continue }
+            let tagged = ["ai","自动","机翻"].contains { name.lowercased().contains($0) }
+            let ai = tagged || name.contains("机器") || row["ai_status"].int > 0 || row["ai_type"].int > 0
+            let score = (ai ? 0 : 100) + (name.contains("官方") ? 8 : 0) + (number > 0 ? 1 : 0)
+            let track = Self(id:key,language:language,label:name + (ai && !tagged ? " · AI":""),ai:ai,url:url)
+            result.append((track,score,number))
+        }
+        return result.sorted {
+            if $0.score != $1.score { return $0.score > $1.score }
+            if $0.number != $1.number { return $0.number > $1.number }
+            return $0.track.label < $1.track.label
+        }.map { $0.track }
+    }
+    static func defaults(_ tracks:[Self], preferred:String = "") -> (Self?,Self?) {
+        let code = preferred.lowercased().trimmed
+        let family = languageFamily(code)
+        let preferredTrack = tracks.first { !code.isEmpty && $0.language.lowercased() == code }
+            ?? tracks.first { !family.isEmpty && $0.family == family }
+        let first = tracks.first { $0.chinese && !$0.ai } ?? tracks.first(where:\.chinese) ?? preferredTrack ?? tracks.first
+        let english = tracks.first { $0.language.lowercased() == "en-us" }
+            ?? tracks.first { $0.language.lowercased() == "en-gb" }
+            ?? tracks.first { $0.language.lowercased().hasPrefix("en") }
+        let second = (english?.language != first?.language ? english : nil) ?? tracks.first { $0.language != first?.language }
+        return (first,second)
+    }
+    func offline(_ index:Int) -> Self {
+        Self(id:id,language:language,label:label,ai:ai,file:index)
+    }
+}
+
+enum CaptionDocument {
+    enum Format:String,CaseIterable { case json, vtt, srt }
+    static let limit = 8 * 1024 * 1024
+    static func row(_ cues:[Subtitle],at position:Double,delay:Double = 0) -> Subtitle? {
+        let time = position - delay
+        guard time.isFinite, time >= 0 else { return nil }
+        var lo = 0, hi = cues.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if cues[mid].start <= time { lo = mid + 1 } else { hi = mid }
+        }
+        guard lo > 0, time <= cues[lo-1].end + 0.280 else { return nil }
+        return cues[lo-1]
+    }
+
+    private static func word(_ raw:Wire, from:Double,to:Double) -> Subtitle.Word? {
+        let text = raw.first("word","text","content").trimmed
+        guard !text.isEmpty, let a = Double(raw.first("start","start_time")), let b = Double(raw.first("end","end_time")),
+              a.isFinite,b.isFinite,b > a else { return nil }
+        let variants = [(a,b),(a/1000,b/1000)]
+        guard let (s,e) = variants.first(where:{ $0.0 >= from && $0.1 <= to }) ?? variants.first(where:{ $0.0 < to && $0.1 > from }) else { return nil }
+        return Subtitle.Word(text:text,start:max(s,from),end:min(e,to))
+    }
+    private static func bili(_ data:Data) throws -> [Subtitle] {
+        let input = try Wire(data:data)
+        return input["body"].list.compactMap { row -> Subtitle? in
+            guard let start = Double(row["from"].text), let end = Double(row["to"].text), start.isFinite, end.isFinite,
+                  end > max(0,start), end < 1e10, !row["content"].text.trimmed.isEmpty else { return nil }
+            let words = row["words"].list.compactMap { word($0,from:max(0,start),to:end) }
+            return Subtitle(start:max(0,start),end:end,text:row["content"].text.trimmed,words:words.isEmpty ? nil : words)
+        }
+    }
+
+    private static func seconds(_ stamp:String) -> Double? {
+        let parts = stamp.trimmed.replacingOccurrences(of:",",with:".").split(separator:":",omittingEmptySubsequences:false)
+        guard (2...3).contains(parts.count), let s = Double(parts.last!), s.isFinite, s >= 0, s < 60,
+              let m = Int(parts[parts.count-2]), m >= 0, m < 60 else { return nil }
+        let h = parts.count == 3 ? (Int(parts[0]) ?? -1) : 0
+        guard h >= 0 && h < 100000 else { return nil }
+        return Double(h*3600 + m*60) + s
+    }
+
+    private static func blocks(_ text:String) -> [Subtitle] {
+        let lines = text.components(separatedBy:"\n")
+        var entries:[Subtitle] = []
+        var index = 0
+        while index < lines.count {
+            defer { index += 1 }
+            let line = lines[index].trimmed
+            if line.hasPrefix("NOTE ") || ["NOTE","REGION","STYLE"].contains(line) {
+                while index < lines.count && !lines[index].trimmed.isEmpty { index += 1 }
+                continue
+            }
+            guard let arrow = line.range(of:"-->"), let from = seconds(String(line[..<arrow.lowerBound])),
+                  let stamp = line[arrow.upperBound...].split(whereSeparator:\.isWhitespace).first,
+                  let to = seconds(String(stamp)), to > from else { continue }
+            var content:[String] = []
+            while index+1 < lines.count {
+                let part = lines[index+1].trimmed
+                if part.isEmpty || part.contains("-->") { break }
+                index += 1
+                content.append(part.plain.replacingOccurrences(of:"&nbsp;",with:" "))
+            }
+            entries.append(Subtitle(start:from,end:to,text:content.joined(separator:"\n").trimmed))
+        }
+        return entries
+    }
+
+    private static func ass(_ text:String) -> [Subtitle] {
+        var start = 1, end = 2, body = 9
+        var result:[Subtitle] = []
+        var events = !text.lowercased().contains("[events]")
+        for line in text.components(separatedBy:"\n") {
+            let row = line.trimmed
+            if row.hasPrefix("[") { events = row.lowercased() == "[events]"; continue }
+            guard events, let colon = row.firstIndex(of:":") else { continue }
+            let type = row[..<colon].lowercased()
+            let fields = row[row.index(after:colon)...]
+            if type == "format" {
+                let cols = fields.split(separator:",",omittingEmptySubsequences:false).map { String($0).trimmed.lowercased() }
+                if let a = cols.firstIndex(of:"start"), let b = cols.firstIndex(of:"end"), let c = cols.firstIndex(of:"text"),
+                   c > a && c > b && c < 128 { start = a; end = b; body = c }
+                continue
+            }
+            guard type == "dialogue" else { continue }
+            let cols = fields.split(separator:",",maxSplits:body,omittingEmptySubsequences:false)
+            guard cols.count > body, let from = seconds(String(cols[start])),let to = seconds(String(cols[end])),to > from else { continue }
+            let value = String(cols[body]).replacingOccurrences(of:#"\{[^{}]*\}"#,with:"",options:.regularExpression)
+                .replacingOccurrences(of:"\\N",with:"\n").replacingOccurrences(of:"\\n",with:"\n")
+                .replacingOccurrences(of:"\\h",with:" ").trimmed
+            result.append(Subtitle(start:from,end:to,text:value))
+        }
+        return result
+    }
+
+    static func decode(_ data:Data, name:String) throws -> [Subtitle] {
+        guard !data.isEmpty, data.count <= limit else { throw Failure("字幕为空或超过 8 MB") }
+        let encoding:String.Encoding = data.starts(with:[0xff,0xfe]) ? .utf16LittleEndian :
+            data.starts(with:[0xfe,0xff]) ? .utf16BigEndian : .utf8
+        guard var raw = String(data:data,encoding:encoding) else { throw Failure("请使用 UTF-8 或带字节顺序标记的 UTF-16 字幕") }
+        if raw.hasPrefix("\u{feff}") { raw.removeFirst() }
+        raw = raw.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
+        let ext = (name as NSString).pathExtension.lowercased()
+        let lines:[Subtitle]
+        if ["bcc","json"].contains(ext) || raw.trimmed.hasPrefix("{") { lines = try bili(Data(raw.utf8)) }
+        else if ["ass","ssa"].contains(ext) || raw.lowercased().contains("[events]") { lines = ass(raw) }
+        else { lines = blocks(raw) }
+        let cues = CacheInventory.filter(lines)
+        guard !cues.isEmpty else { throw Failure("没有有效字幕。支持 JSON、BCC、WebVTT、SRT 和 ASS。") }
+        return cues
+    }
+
+    static func timestamp(_ time:Double,_ format:Format) -> String {
+        let ms = time.isFinite ? Int((min(max(0,time),1e10)*1000).rounded()) : 0
+        return String(format:"%02ld:%02ld:%02ld",ms/3600000,ms/60000%60,ms/1000%60) +
+            (format == .srt ? "," : ".") + String(format:"%03ld",ms%1000)
+    }
+    static func encode(_ cues:[Subtitle],format:Format) throws -> Data {
+        let rows = CacheInventory.filter(cues)
+        guard !rows.isEmpty else { throw Failure("没有可导出的字幕") }
+        if format == .json {
+            let values:[[String:Any]] = rows.map { ["from":$0.start,"to":$0.end,"content":$0.text] }
+            return try JSONSerialization.data(withJSONObject:["body":values],options:[.sortedKeys])
+        }
+        var output = format == .vtt ? "WEBVTT\n\n" : ""
+        for (index, row) in rows.enumerated() {
+            if format == .srt { output += "\(index+1)\n" }
+            output += "\(timestamp(row.start,format)) --> \(timestamp(row.end,format))\n"
+            let text = format == .vtt ? row.text.replacingOccurrences(of:"&",with:"&amp;")
+                .replacingOccurrences(of:"<",with:"&lt;").replacingOccurrences(of:">",with:"&gt;") : row.text
+            output += text + "\n\n"
+        }
+        return Data(output.utf8)
+    }
+}

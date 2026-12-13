@@ -69,12 +69,21 @@ struct CacheOptions: Codable,Sendable {
 struct CacheInventory: Codable,Sendable {
     let requested: CacheOptions
     var captions = false
+    var captionTracks:[CaptionTrack]?
+    var expectedCaptions:Int?
+    var availableCaptions:[CaptionTrack] {
+        guard captions else { return [] }
+        return captionTracks ?? [.legacy]
+    }
     var segments = Set<Int>()
     var expected = 0
     var size:Int64 = 0
     var summary:String {
         var label = ""
-        if requested.captions { label += captions ? " · 有字幕" : " · 未取得字幕" }
+        if requested.captions {
+            if let count = expectedCaptions, count > 0 { label += " · 字幕 \(availableCaptions.count)/\(count) 轨" }
+            else { label += captions ? " · 有字幕" : " · 未取得字幕" }
+        }
         if requested.danmaku { label += " · 弹幕 \(segments.count)/\(expected) 段" }
         return label
     }
@@ -82,7 +91,7 @@ struct CacheInventory: Codable,Sendable {
         (min(max(duration,1),86400) + 359) / 360
     }
     static func file(_ index:Int) -> String { "dm-\(index).pb" }
-    static let subtitleFile = "subtitles.json"
+    static func subtitleFile(_ index:Int) -> String { index == 0 ? "subtitles.json" : "subtitle-\(index).json" }
     static func filter(_ lines:[Subtitle]) -> [Subtitle] {
         lines.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 &&
             $0.end > $0.start && !$0.text.trimmed.isEmpty }.sorted { $0.start < $1.start }

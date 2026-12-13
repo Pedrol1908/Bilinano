@@ -108,6 +108,7 @@ struct DetailPlayer: View {
     @State private var showSummary = false
     @State private var showCoin = false
     @State private var pickingCache = false
+    @State private var showingCaptions = false
     @State private var tools = false
     @State private var soundtrack = false
     @State private var showingSummary = false
@@ -141,7 +142,7 @@ struct DetailPlayer: View {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
         }
-        .modifier(PlaybackInputs(engine:engine,enabled:engine.storyPrompt == nil && area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
+        .modifier(PlaybackInputs(engine:engine,enabled:!showingCaptions && engine.storyPrompt == nil && area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
         .onAppear { engine.playlist = playlist; if engine.original == nil { start() } }
         .onChange(of:area) { engine.interacting = area == 1 }
         .onChange(of:entry.id) { related = []; relatedError = nil; liked = false; area = 0 }
@@ -160,6 +161,7 @@ struct DetailPlayer: View {
             if let data = try? await Service.shared.request(.getPlayerInfo,["bvid":entry.bv,"cid":String(entry.cid)],signed:true),
                !Task.isCancelled, entry.key == key {
                 segments = Chapter.normalized(data["view_points"].list,duration:engine.duration)
+                engine.setTracks(data["subtitle"],for:entry.key)
                 await engine.loadStory(data["interaction"],for:entry)
             } else if !Task.isCancelled {
                 engine.storyUnavailable(for:key)
@@ -182,6 +184,9 @@ struct DetailPlayer: View {
             catch { if !Task.isCancelled { relatedError = "相关推荐暂不可用" } }
         }
         .problem($model.notice)
+        .sheet(isPresented:$showingCaptions) {
+            CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
+        }
         .sheet(isPresented:$pickingCache) { PrivacyGate { CachePicker(item:entry,parts:engine.parts) } }
         .sheet(isPresented:$showCoin) { CoinSheet(item:entry) }
         .sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
@@ -221,9 +226,8 @@ struct DetailPlayer: View {
             Color.black
             NativePlayer(engine:engine,landscape:landscape)
             if danmaku && !engine.bullets.isEmpty { BulletOverlay(entries: engine.bullets, time: engine.clock) }
-            if let text = engine.caption {
-                Text(text).font(.subheadline.bold()).foregroundStyle(.white).padding(4).background(.black.opacity(0.65))
-                    .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 32).allowsHitTesting(false)
+            if engine.subtitles.mode != .off {
+                CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape)
             }
             if engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
             if let prompt = engine.storyPrompt, engine.ready {
@@ -337,7 +341,9 @@ struct DetailPlayer: View {
                         if entry.episode == 0 { Button("AI 视频总结") { showingSummary = true } }
                     }
                     Button("弹幕样式与屏蔽") { tools = true }
-                    Button(engine.captions ? "关闭字幕" : "开启字幕") { Task { await engine.toggleCaptions() } }
+                    Button { showingCaptions = true } label: { Label("字幕与语言",systemImage:"captions.bubble") }.disabled(!engine.ready)
+                    if engine.subtitles.mode != .off { Button("关闭字幕") { engine.subtitles.display(.off) } }
+                    else if engine.subtitles.primary != nil { Button("开启主字幕") { engine.subtitles.display(.primary) } }
                 }
                 TimerAction(engine: engine)
                 if let url = entry.link { Link("在哔哩哔哩打开", destination: url) }

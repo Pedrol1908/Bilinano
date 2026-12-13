@@ -280,6 +280,16 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/QualitySelectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnFallbackRace.kt"
   ],
+  "SubtitlePolicy.swift SubtitleUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/SubtitleContentRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitleDocumentCodec.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitleToolsStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerSubtitleSettingsPanel.kt"
+  ],
   "Interactive.swift BranchOverlay.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",

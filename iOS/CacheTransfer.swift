@@ -38,27 +38,36 @@ enum CacheTransfer {
             count += bytes
         }
         try Task.checkCancellation()
-        let resources = try await extras(job,dir:dir,duration:streams.duration,update:update)
+        let resources = try await extras(job,dir:dir,duration:streams.duration,wifi:wifi,update:update)
         return SavedVideo(item:job.item,separateAudio:streams.audio != nil,bytes:count + resources.size,resources:resources)
     }
 
-    private static func extras(_ job:CacheJob,dir:URL,duration:Int,
+    private static func extras(_ job:CacheJob,dir:URL,duration:Int,wifi:Bool,
                                update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> CacheInventory {
         let options = job.resources ?? CacheOptions()
         var output = CacheInventory(requested:options)
         if options.captions {
             await update("字幕",0,0)
             do {
-                let rows = try await Service.shared.subtitles(job.item)
-                let valid = CacheInventory.filter(rows)
-                if !valid.isEmpty {
-                    let data = try JSONEncoder().encode(valid)
-                    if data.count <= 8 * 1024 * 1024 {
-                        try data.write(to:dir.appendingPathComponent(CacheInventory.subtitleFile),options:.atomic)
-                        output.captions = true
+                let tracks = try await Service.shared.captionTracks(for:job.item)
+                output.expectedCaptions = tracks.count
+                var saved:[CaptionTrack] = []
+                for (i,track) in tracks.enumerated() {
+                    try Task.checkCancellation()
+                    await update("字幕 \(i+1)/\(tracks.count) · \(track.label)",0,0)
+                    do {
+                        let lines = try await Service.shared.captionLines(track,wifi:wifi)
+                        let data = try JSONEncoder().encode(lines)
+                        guard !lines.isEmpty, data.count <= CaptionDocument.limit else { continue }
+                        try Task.checkCancellation()
+                        let file = dir.appendingPathComponent(CacheInventory.subtitleFile(saved.count))
+                        try data.write(to:file,options:.atomic)
+                        saved.append(track.offline(saved.count))
                         output.size += Int64(data.count)
-                    }
+                    } catch { try Task.checkCancellation() }
                 }
+                output.captions = !saved.isEmpty
+                output.captionTracks = saved
             } catch { try Task.checkCancellation() }
         }
         if options.danmaku {
@@ -89,11 +98,15 @@ enum CacheTransfer {
         try Task.checkCancellation()
         return output
     }
-    static func captions(_ copy:SavedVideo) async throws -> [Subtitle] {
-        guard copy.resources?.captions == true else { throw Failure("本集没有离线字幕") }
-        let url = copy.folder.appendingPathComponent(CacheInventory.subtitleFile)
-        guard size(url) <= ChunkRange.size else { throw Failure("离线字幕异常") }
-        return try JSONDecoder().decode([Subtitle].self,from:Data(contentsOf:url))
+    static func captions(_ copy:SavedVideo,track:CaptionTrack? = nil) async throws -> [Subtitle] {
+        let tracks = copy.resources?.availableCaptions ?? []
+        guard let value = track ?? CaptionTrack.defaults(tracks).0, let index = value.file,
+              tracks.indices.contains(index), tracks[index] == value else { throw Failure("本集没有对应的离线字幕") }
+        let url = copy.folder.appendingPathComponent(CacheInventory.subtitleFile(index))
+        guard size(url) > 0, size(url) <= CaptionDocument.limit else { throw Failure("离线字幕异常") }
+        let cues = CacheInventory.filter(try JSONDecoder().decode([Subtitle].self,from:Data(contentsOf:url)))
+        guard !cues.isEmpty else { throw Failure("离线字幕内容为空") }
+        return cues
     }
     static func bullets(_ copy:SavedVideo,segment:Int) async throws -> [Bullet] {
         guard copy.resources?.segments.contains(segment) == true else { return [] }

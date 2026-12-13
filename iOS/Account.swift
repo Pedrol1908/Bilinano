@@ -207,6 +207,7 @@ struct SettingsPage: View {
                     Toggle("自动跳过番剧片头和片尾",isOn:$skipOpEd)
                     Toggle("记忆播放进度", isOn: $remember)
                     Toggle("显示弹幕", isOn: $danmaku)
+                    NavigationLink("字幕偏好与样式") { CaptionAppearance() }
                     NavigationLink("章节与播放手势") { PlaybackGestures() }
                     NavigationLink("键盘和手柄") { PlayerInputSettings() }
                     NavigationLink("弹幕样式与屏蔽") { BulletPreferences() }
