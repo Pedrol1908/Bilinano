@@ -40,6 +40,10 @@ struct LoginCode: Identifiable, Sendable {
     let id = UUID()
     let url: URL
     let tv: Bool
+    private let requestID:String
+    func matches(_ key:String,tv useTV:Bool) -> Bool {
+        tv == useTV && requestID == key
+    }
     init?(_ raw: String) {
         guard raw.utf8.count <= 4096, var c = URLComponents(string: raw.trimmed),
               c.scheme == "https", c.user == nil, c.password == nil, c.fragment == nil,
@@ -54,6 +58,7 @@ struct LoginCode: Identifiable, Sendable {
         let matches = c.queryItems?.filter { $0.name == field } ?? []
         guard matches.count == 1, let key = matches[0].value,
               key.utf8.count == 32, key.allSatisfy(\.isHexDigit) else { return nil }
+        requestID = key
         c.queryItems = matches
         guard let target = c.url else { return nil }
         url = target
@@ -104,6 +109,12 @@ enum Passport {
         return params
     }
 
+    static func loginAddress(_ value:String) -> Bool {
+        guard value.utf8.count <= 4096,let url = URLComponents(string:value),
+              url.scheme == "https",url.port == nil || url.port == 443,url.fragment == nil,
+              url.user == nil,url.password == nil,let host = url.host?.lowercased() else { return false }
+        return host.hasSuffix(".bilibili.com")
+    }
     static func qrFields(key: String? = nil, timestamp: Int = Int(Date.now.timeIntervalSince1970)) -> [String:String] {
         var fields = ["local_id":"0", "ts":String(timestamp)]
         if let key { fields["auth_code"] = key }

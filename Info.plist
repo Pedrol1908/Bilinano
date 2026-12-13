@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>仅在你选择保存时，将本次登录二维码添加到相册，方便使用同一台手机扫码。</string>
     <key>NSCameraUsageDescription</key>
     <string>扫描本人设备的 BiliPai 传输码、推送配置或哔哩哔哩官方登录二维码。</string>
     <key>NSFaceIDUsageDescription</key>

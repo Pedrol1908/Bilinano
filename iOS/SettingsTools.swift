@@ -2,6 +2,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import AVFoundation
+import Photos
 
 struct SpacePrivacy: View {
     let mid: Int
@@ -68,15 +69,22 @@ struct PermissionPage: View {
     @Environment(\.openURL) private var open
     @Environment(\.scenePhase) private var phase
     @State private var camera = "未请求"
+    @State private var addPhotos = "未请求"
     var body: some View {
         Form {
             Section {
                 LabeledContent("相机",value:camera)
+                LabeledContent("仅添加照片",value:addPhotos)
                 Button("打开系统设置") {
                     if let url = URL(string:UIApplication.openSettingsURLString) { open(url) }
                 }
-            } footer: { Text("相机仅在主动扫码时使用。设备间发送登录前需验证本机身份。文件访问仅限你选择的文件。") }
+            } footer: { Text("相机仅在主动扫码时使用。主动保存本次登录码时会请求添加照片。设备间发送登录前需验证本机身份。文件访问仅限你选择的文件。") }
         }.navigationTitle("系统权限").task(id:phase) {
+            switch PHPhotoLibrary.authorizationStatus(for:.addOnly) {
+            case .authorized,.limited: addPhotos = "已允许"
+            case .denied,.restricted: addPhotos = "不可用"
+            default: addPhotos = "未请求"
+            }
             switch AVCaptureDevice.authorizationStatus(for:.video) {
             case .authorized: camera = "已允许"
             case .denied,.restricted: camera = "不可用"

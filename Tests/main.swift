@@ -877,4 +877,17 @@ check(badFeedPlan.preferred == nil && badFeedPlan.items.isEmpty && badFeedPlan.f
 check(feedRequest.selection([feedNew.bv:.init(bv:feedNew.bv,parts:[feedNoCID],qualities:[80])]).items.isEmpty,"missing cid cannot enter queue")
 check(!CacheJob.validBV("BV../x000000") && CacheJob.validBV(selectedPart.bv),"valid BV before probing")
 
+let loginFixtureID = String(repeating:"a",count:32)
+let tvFixtureQR = "https://passport.bilibili.com/x/passport-tv-login/h5/qrcode/auth?auth_code=" + loginFixtureID
+check(LoginCode(tvFixtureQR)?.matches(loginFixtureID,tv:true) == true,"TV QR matches issued request")
+check(LoginCode(webQR)?.matches(loginFixtureID,tv:false) == true,"web QR matches issued request")
+check(LoginCode(tvFixtureQR)?.matches(loginFixtureID,tv:false) == false,"QR mode cannot be swapped")
+check(LoginCode(webQR)?.matches(String(repeating:"b",count:32),tv:false) == false,"a stale QR cannot match a refreshed request")
+check(LoginCode(tvFixtureQR + "&unused=value")?.url.absoluteString == tvFixtureQR,"canonical login QR omits unrelated parameters")
+check(Passport.loginAddress(tvFixtureQR) && Passport.loginAddress(webQR),"official QR hosts")
+check(!Passport.loginAddress(webQR.replacingOccurrences(of:"https://",with:"http://")),"QR links require TLS")
+check(!Passport.loginAddress(webQR.replacingOccurrences(of:"passport.",with:"user@passport.")),"no credentials embedded in QR hosts")
+check(!Passport.loginAddress("https://fakebilibili.com/") && !Passport.loginAddress("https://passport.bilibili.com:8443/"),"reject lookalike QR host and alternate port")
+check(LoginCode("bilipai://transfer/fixture") == nil,"login QR saver cannot export transfer content")
+
 print("Passed \(checks) BiliPai policy and model checks.")

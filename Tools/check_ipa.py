@@ -38,6 +38,9 @@ with ZipFile(ipa) as z:
             require(z.getinfo(base + "AppIcon76x76@2x~ipad.png").file_size > 0, "Missing iPad icon")
         require("remote-notification" in meta["UIBackgroundModes"], "Missing remote notification mode")
         require(meta["NSCameraUsageDescription"] and meta["NSFaceIDUsageDescription"], "Missing camera or Face ID usage")
+    if int(meta["CFBundleVersion"]) >= 26:
+        require(meta.get("NSPhotoLibraryAddUsageDescription") and not meta.get("NSPhotoLibraryUsageDescription"),
+                "Expected add-only photo permission for login QR")
     require(not any(n.endswith(("player_speed_video.mp4","player_speed_standard.m4a")) for n in z.namelist()),
             "Simulator samples must stay out of Release")
     file = base + meta["CFBundleExecutable"]

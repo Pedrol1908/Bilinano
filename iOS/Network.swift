@@ -458,7 +458,7 @@ actor Service {
         let ticket = try await request(tv ? .generateHdQrCode : .generateQrCode, tv ? Passport.qrFields() : [:])
         let key = ticket[tv ? "auth_code" : "qrcode_key"].text
         let url = ticket["url"].text
-        guard !key.isEmpty, !url.isEmpty, let host = URL(string: url)?.host, host.hasSuffix(".bilibili.com") else {
+        guard !key.isEmpty,Passport.loginAddress(url) else {
             throw Failure("生成二维码失败，请刷新或更换扫码类型")
         }
         return (key, url)

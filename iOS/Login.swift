@@ -1,6 +1,7 @@
 // GPL-3.0 · BiliPai LoginScreen, LoginViewModel and CaptchaManager.
 import SwiftUI
 import WebKit
+import Photos
 import CoreImage.CIFilterBuiltins
 
 struct LoginPage: View {
@@ -31,9 +32,11 @@ struct LoginPage: View {
     @State private var nextSend = Date.distantPast
     @State private var tv = true
     @State private var retry = 0
-    @State private var qr: UIImage?
+    @Environment(\.scenePhase) private var phase
+    @State private var qr: IssuedLoginQR?
     @State private var status = ""
     @State private var web = false
+    @State private var receiving = false
     @State private var continuation: LoginContinuation?
     private var address: String { "\(appLogin):\(region.id):\(region.code):\(phone)" }
     private var loginProfile:HDLogin {
@@ -92,13 +95,14 @@ struct LoginPage: View {
                     if busy { ProgressView().frame(maxWidth: .infinity) }
                     if let error { Text(error).font(.callout).foregroundStyle(.red) }
                     Section {
-                        NavigationLink { TransferScreen(sending:false) } label: { Label("从另一台 BiliPai 接收登录",systemImage:"iphone.gen3.radiowaves.left.and.right") }.disabled(busy)
+                        Button { receiving = true } label: { Label("从另一台 BiliPai 接收登录",systemImage:"iphone.gen3.radiowaves.left.and.right") }.disabled(busy)
                         Button("使用哔哩哔哩官方网页登录") { continuation = nil; web = true }.disabled(busy)
                     } footer: {
                         Text("仅登录自己的账号。登录成功后，会话保存在本机钥匙串中。额外身份验证可在官方网页完成。")
                     }
                 }
             }
+            .navigationDestination(isPresented:$receiving) { TransferScreen(sending:false) }
             .navigationTitle(library.account == nil ? "登录哔哩哔哩" : "添加账号")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { close() }.disabled(busy) } }
@@ -135,6 +139,7 @@ struct LoginPage: View {
         }
     }
     private func resetForm() {
+        qr = nil; status = ""
         error = nil; password = ""; cookie = ""; code = ""
         continuation = nil; ticket = ""; sentTo = ""; challenge = nil
     }
@@ -265,37 +270,135 @@ struct LoginPage: View {
                 Text("网页扫码").tag(false)
             }
             VStack(spacing: 14) {
-                if let qr {
-                    Image(uiImage: qr).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 220)
-                        .padding(12).background(.white, in: .rect(cornerRadius: 14)).privacySensitive()
+                if let qr,qr.tv == tv,qr.generation == retry {
+                    if phase == .active && qr.expires > Date.now {
+                        Image(uiImage:qr.image).interpolation(.none).resizable().scaledToFit().frame(maxWidth:230)
+                            .background(.white,in:.rect(cornerRadius:12)).privacySensitive()
+                            .accessibilityLabel("哔哩哔哩登录二维码")
+                    } else { Image(systemName:"lock.fill").frame(height:180).accessibilityLabel("二维码已隐藏") }
+                    if qr.canSave { SaveLoginQR(code:qr).id(qr.id) }
                 } else if status.isEmpty { ProgressView() }
                 Text(status).multilineTextAlignment(.center).font(.subheadline)
-                Button("刷新二维码") { retry += 1 }.buttonStyle(.bordered)
-            }.frame(maxWidth: .infinity).padding(.vertical, 10)
-        } footer: { Text("使用另一台设备的哔哩哔哩 App 扫码并确认。") }
-        .task(id: "\(tv)-\(retry)-\(web)") {
-            qr = nil; status = ""
-            guard !web else { return }
-            do {
-                let kind = tv
-                let (key, link) = try await Service.shared.qr(tv: kind)
-                let generator = CIFilter.qrCodeGenerator()
-                generator.message = Data(link.utf8)
-                guard let output = generator.outputImage?.transformed(by: .init(scaleX: 9, y: 9)),
-                      let image = CIContext().createCGImage(output, from: output.extent) else { throw Failure("生成二维码失败") }
-                qr = UIImage(cgImage: image)
-                status = "等待扫码"
-                for _ in 0..<90 {
-                    try await Task.sleep(for: .seconds(2))
-                    switch try await Service.shared.poll(key, tv: kind) {
-                    case .waiting: status = "等待扫码"
-                    case .confirm: status = "已扫码，请在哔哩哔哩 App 确认"
-                    case .authorized(let user): finish(user); return
-                    }
-                }
-                throw Failure("二维码已过期，请刷新")
-            } catch { if !Task.isCancelled { qr = nil; status = error.localizedDescription } }
+                Button("刷新二维码") { qr = nil; retry += 1 }.buttonStyle(.bordered)
+                Button("切换到短信登录") { mode = .sms }.buttonStyle(.borderless)
+            }.frame(maxWidth:.infinity).padding(.vertical,10)
+        } footer: {
+            Text("用另一台设备的哔哩哔哩 App 扫码。只有一台手机时，可先保存本次登录码，在官方 App 的“扫一扫”里从相册选择，核对设备并确认后再返回。")
         }
+        .task(id:"\(tv)-\(retry)-\(web)-\(receiving)") { await pollQR() }
+    }
+
+    private func pollQR() async {
+        qr = nil; status = ""
+        guard !web,!receiving,mode == .qr else { return }
+        let kind = tv, generation = retry
+        do {
+            let (key,link) = try await Service.shared.qr(tv:kind)
+            try Task.checkCancellation()
+            guard kind == tv,generation == retry,!web,!receiving,mode == .qr else { return }
+            let item = try IssuedLoginQR(link:link,key:key,tv:kind,generation:generation)
+            qr = item
+            status = "等待扫码"
+            while item.expires > Date.now {
+                try await Task.sleep(for:.seconds(2))
+                guard item.id == qr?.id,kind == tv,generation == retry,!web,!receiving,mode == .qr else { return }
+                guard phase == .active else { continue }
+                guard item.expires > Date.now else { break }
+                let result = try await Service.shared.poll(key,tv:kind)
+                try Task.checkCancellation()
+                switch result {
+                case .waiting: status = "等待扫码"
+                case .confirm: status = "已扫码，请在哔哩哔哩 App 确认"
+                case .authorized(let user): qr = nil; finish(user); return
+                }
+            }
+            throw Failure("二维码已过期，请刷新")
+        } catch {
+            if !Task.isCancelled,kind == tv,generation == retry { qr = nil; status = error.localizedDescription }
+        }
+    }
+}
+
+// LoginScreen.TvQrLoginContent only saves an explicitly selected login QR.
+// Transfer codes, account data and access tokens never enter this flow.
+private struct IssuedLoginQR:Identifiable {
+    let id = UUID()
+    let image:UIImage
+    let tv:Bool
+    let generation:Int
+    let canSave:Bool
+    let expires = Date.now.addingTimeInterval(180)
+    init(link:String,key:String,tv:Bool,generation:Int) throws {
+        self.tv = tv
+        self.generation = generation
+        let parsed = LoginCode(link)
+        let canonical:String?
+        if let parsed {
+            guard parsed.matches(key,tv:tv) else { throw Failure("登录码与请求不一致，请刷新") }
+            canonical = parsed.url.absoluteString
+        } else { canonical = nil }
+        canSave = canonical != nil
+        let generator = CIFilter.qrCodeGenerator()
+        generator.message = Data((canonical ?? link).utf8)
+        guard let output = generator.outputImage else { throw Failure("生成二维码失败") }
+        let border = output.extent.insetBy(dx:-4,dy:-4)
+        let white = CIImage(color:CIColor(red:1,green:1,blue:1)).cropped(to:border)
+        let framed = output.composited(over:white).transformed(by:.init(scaleX:10,y:10))
+        guard let bitmap = CIContext().createCGImage(framed,from:framed.extent) else { throw Failure("生成二维码失败") }
+        image = UIImage(cgImage:bitmap)
+    }
+}
+
+private struct SaveLoginQR:View {
+    let code:IssuedLoginQR
+    @State private var confirm = false
+    @State private var saved = false
+    @State private var saving = false
+    @State private var visible = false
+    @State private var feedback:String?
+    var body:some View {
+        VStack(spacing:8) {
+            if let feedback { Text(feedback).font(.footnote).foregroundStyle(.secondary) }
+            if saved {
+                Button("打开哔哩哔哩") {
+                    Task {
+                        guard let url = URL(string:Service.site),code.expires > Date.now else { return }
+                        if !(await UIApplication.shared.open(url,options:[.universalLinksOnly:true])) {
+                            feedback = "请手动打开哔哩哔哩，在“扫一扫”中选择刚保存的图片。"
+                        }
+                    }
+                }.buttonStyle(.borderedProminent)
+            } else {
+                Button(saving ? "正在保存…" : "保存登录码到相册") { confirm = true }
+                    .buttonStyle(.borderedProminent).disabled(saving)
+            }
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .confirmationDialog("保存本次登录二维码？",isPresented:$confirm,titleVisibility:.visible) {
+            Button("保存到相册") { Task { await save() } }
+            Button("取消",role:.cancel) {}
+        } message: {
+            Text("相册可能同步到其他设备。请勿转发登录码，确认登录后可在相册中删除。")
+        }
+    }
+    private func save() async {
+        guard !saving,!saved,visible,code.canSave,code.expires > Date.now else { return }
+        saving = true
+        defer { saving = false }
+        let access = await PHPhotoLibrary.requestAuthorization(for:.addOnly)
+        guard access == .authorized || access == .limited else {
+            feedback = "未允许添加照片。可以在系统设置中授权，或改用另一台设备扫码。"
+            return
+        }
+        guard visible,code.expires > Date.now,let png = code.image.pngData() else { return }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with:.photo,data:png,options:nil)
+            }
+            saved = true
+            feedback = "已保存。请在官方 App 确认后回到此页。"
+        } catch { feedback = "未能保存登录码，请检查相册权限或使用另一台设备扫码。" }
     }
 }
 
