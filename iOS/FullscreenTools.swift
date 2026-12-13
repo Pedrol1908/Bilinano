@@ -17,8 +17,16 @@ import AVKit
     private var mode:ScreenDrag?
     private var anchor:Double = 0
     private var key:String?
-    private var savedRate:Float?
-    private var startX:CGFloat = 0
+    private var pressing = false
+    private var startedLocked = false
+    private var origin = CGPoint.zero
+    private var beganAt:TimeInterval = 0
+    private var lastApply:TimeInterval = 0
+    private var lastFeedback:TimeInterval = 0
+    private var slideMode = 1
+    private var initial:Float = 2
+    private var canLock = false
+    private var pendingSpeed:Task<Void,Never>?
     private var lastStep:Int?
     private let selection = UISelectionFeedbackGenerator()
 
@@ -80,7 +88,7 @@ import AVKit
         showTools()
     }
     func unmount() {
-        releaseRate()
+        finishPress(force:true)
         hide?.cancel()
         hideHint?.cancel()
         for gesture in [track,hold,reveal] as [UIGestureRecognizer] { gesture.view?.removeGestureRecognizer(gesture) }
@@ -88,6 +96,7 @@ import AVKit
     }
     @objc private func showTools() {
         hide?.cancel()
+        button.accessibilityValue = String(format:"%g×",engine.rate)
         button.isHidden = engine.storyPrompt != nil || engine.live
         guard !UIAccessibility.isVoiceOverRunning else { return }
         hide = Task { [weak self] in
@@ -119,7 +128,10 @@ import AVKit
         if engine.compatible { result.append(action("恢复原线路") { $0.returnFromMP4() }) }
         if engine.canTryMP4 { result.append(action("兼容播放 · 公开 MP4") { $0.switchToMP4() }) }
         guard engine.ready,!engine.live else { return result }
-        result.append(UIMenu(title:"播放倍速",children:Pai.speeds.map { speed in
+        if engine.heldRate.locked,let prior = engine.heldRate.previous {
+            result.append(action(String(format:"解除锁速 · 恢复 %g×",prior)) { $0.releaseSpeed(force:true) })
+        }
+        result.append(UIMenu(title:"播放倍速",children:RateChoices.menu().map { speed in
             action(String(format:"%g×",speed),checked:engine.rate == speed) { $0.speed(speed) }
         }))
         if !engine.compatible && !engine.usingProjection && !engine.checkingMP4 {
@@ -190,7 +202,7 @@ import AVKit
         if gesture === hold {
             return engine.playing && !engine.buffering && prefs.object(forKey:"holdToSpeed") as? Bool != false
         }
-        guard savedRate == nil,prefs.object(forKey:"screenDrags") as? Bool != false else { return false }
+        guard !pressing,prefs.object(forKey:"screenDrags") as? Bool != false else { return false }
         mode = ScreenDrag.mode(x:x,width:size.width,dx:delta.x,dy:delta.y)
         if mode == .seek { return engine.duration > 0 }
         return mode != nil
@@ -232,22 +244,82 @@ import AVKit
         if gesture.state == .ended { self.mode = nil }
     }
     @objc private func press(_ gesture:UILongPressGestureRecognizer) {
+        guard let view = gesture.view else { finishPress(force:true); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let point = gesture.location(in:view)
+        let prefs = UserDefaults.standard
         if gesture.state == .began {
-            savedRate = engine.rate
             key = engine.source?.key
-            startX = gesture.location(in:gesture.view).x
+            pressing = true
+            startedLocked = engine.heldRate.locked
+            origin = point
+            beganAt = now
+            lastApply = 0
+            lastFeedback = 0
+            slideMode = prefs.object(forKey:"holdSlide") as? Int ?? 1
+            initial = RateChoices.hold(prefs.object(forKey:"holdRate") == nil ? 2 : prefs.float(forKey:"holdRate"))
+            canLock = prefs.bool(forKey:"holdLock")
             selection.selectionChanged()
         }
+        guard pressing else { return }
         guard gesture.state == .began || gesture.state == .changed,engine.ready,
-              engine.source?.key == key,engine.storyPrompt == nil else { releaseRate(); return }
-        let target = ScreenDrag.temporaryRate(gesture.location(in:gesture.view).x - startX)
-        if engine.rate != target { engine.speed(target) }
-        hint(String(format:"临时 %g×",target))
+              engine.source?.key == key,engine.storyPrompt == nil else { finishPress(); return }
+        let dx = point.x-origin.x,dy = point.y-origin.y
+        if startedLocked {
+            guard engine.heldRate.locked else { finishPress(); return }
+            if ScreenDrag.unlock(startX:origin.x,width:view.bounds.width,dy:dy,elapsed:now-beganAt) {
+                finishPress(force:true)
+                selection.selectionChanged()
+            } else { hint("右侧长按 1 秒下滑解锁") }
+            return
+        }
+        if engine.heldRate.locked { return }
+        let locking = canLock && ScreenDrag.lock(startY:origin.y,y:point.y,height:view.bounds.height)
+        if gesture.state == .began || abs(dx) > abs(dy) {
+            let target = gesture.state == .began ? initial : ScreenDrag.temporaryRate(dx,base:initial,mode:slideMode)
+            pendingSpeed?.cancel()
+            let anchor = [Float(0.5),1,1.5,2,2.5,3,4,5].contains(target)
+            let delay = 0.055 - (now-lastApply)
+            if slideMode == 2 && !anchor && delay > 0 && !locking {
+                pendingSpeed = Task { [weak self] in
+                    do { try await Task.sleep(for:.seconds(delay)) } catch { return }
+                    guard let self,self.pressing,self.key == self.engine.source?.key,self.engine.storyPrompt == nil else { return }
+                    self.apply(target,anchor:false)
+                }
+            } else { apply(target,anchor:anchor) }
+        }
+        if locking {
+            pendingSpeed?.cancel()
+            engine.lockSpeed()
+            if prefs.object(forKey:"holdFeedback") as? Bool != false {
+                hint(String(format:"已锁定 %g×",engine.rate))
+            } else { feedback.isHidden = true }
+            selection.selectionChanged()
+        }
     }
-    private func releaseRate() {
-        guard let saved = savedRate else { return }
-        savedRate = nil
-        engine.speed(saved)
-        hint(String(format:"恢复 %g×",saved))
+    private func apply(_ target:Float,anchor:Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let changed = engine.rate != target
+        engine.pressSpeed(target)
+        if changed {
+            lastApply = now
+            if slideMode != 2 || anchor || now-lastFeedback >= 0.045 {
+                selection.selectionChanged()
+                lastFeedback = now
+            }
+        }
+        hint(String(format:canLock ? "%g×  上下滑至边缘锁定" : "临时 %g×",target))
+    }
+    private func finishPress(force:Bool = false) {
+        pendingSpeed?.cancel()
+        pendingSpeed = nil
+        pressing = false
+        let wasLocked = engine.heldRate.locked
+        guard engine.heldRate.previous != nil else { return }
+        engine.releaseSpeed(force:force)
+        button.accessibilityValue = String(format:"%g×",engine.rate)
+        guard !engine.heldRate.locked,
+              !wasLocked || UserDefaults.standard.object(forKey:"holdFeedback") as? Bool != false else { return }
+        hint(String(format:"恢复 %g×",engine.rate))
     }
 }

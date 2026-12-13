@@ -16,6 +16,10 @@
     "core-player/src/main/java/com/android/purebilibili/core/player/VideoDecoderDiagnostics.kt"
   ],
   "FullscreenTools.swift": [
+    "settings-core/src/main/java/com/android/purebilibili/core/store/PlaybackSpeedPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerGestureFeedback.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/PlayerGestureHandler.kt",

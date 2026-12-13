@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.4.26 功能对照
+# BiliPai 0.13.2 与 iOS 0.4.27 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -43,7 +43,7 @@
 | OpenSourceLicenses | 有实现 | 设置中查看 GPLv3 和原作者声明 | Account.swift |
 | AppearanceSettings | 部分 | 跟随系统、浅色、深色、主题色和液态玻璃，未覆盖 Android 皮肤 | Account.swift |
 | HomeSettings | 部分 | 首页频道排序、列数与缩放，缺少全部推荐过滤选项 | Account.swift |
-| PlaybackSettings | 部分 | 画质、优先和备选编码、默认音质、自动播放、续播、倍速和弹幕样式，分段章节、双指横向或纵向调速、全屏双击跳转、顺序和循环播放、鼠标滚轮，支持全屏横滑预览与取消、两侧调暗画面及调整应用内音量、长按滑动临时倍速和全屏菜单，仍缺少部分锁速与缩放手势 | PlayerTools.swift |
+| PlaybackSettings | 部分 | 画质、优先和备选编码、默认音质、自动播放、续播、倍速和弹幕样式，分段章节、双指横向或纵向调速、全屏双击跳转、顺序和循环播放、鼠标滚轮，支持全屏横滑预览与取消、两侧调暗画面及调整应用内音量、自定义倍速菜单、默认与上次速度、长按分档或连续调速、上下边缘锁速、右侧长按下滑解锁和全屏菜单。仍缺少部分缩放手势和外设联调 | ChapterControls.swift |
 | SpacePrivacySettings | 有实现 | 按服务器提供的字段展示开关，处理反向字段，仅提交变化 | SettingsTools.swift |
 | LoginActivitySettings | 有实现 | 设置的隐私区和账号记录页可查看本机标记、设备名称、来源、时间、登录 IP 与地区。设备与日志可独立刷新。需要平台签发的 HD 凭据查询设备，网页登录仅可查日志，尚未实测账号 | LoginSecurity.swift |
 | PermissionSettings | 系统 | 查看相机与仅添加照片的授权状态，进入系统设置管理权限 | SettingsTools.swift |

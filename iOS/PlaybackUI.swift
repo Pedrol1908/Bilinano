@@ -66,9 +66,10 @@ private struct TimerAction: View {
 
 private struct RateAction: View {
     let engine: Transport
+    @AppStorage("rateOptions") private var options = ""
     var body: some View {
         Menu {
-            ForEach(Pai.speeds, id: \.self) { value in
+            ForEach(RateChoices.list(options), id: \.self) { value in
                 Button {
                     engine.speed(value)
                 } label: {
@@ -794,7 +795,7 @@ struct RecoveryCheck:View {
             do {
                 try await engine.exerciseRecovery(library)
                 result = "备用视频和音频线路已恢复"
-                PlaybackCheck.report("Recovery passed: delayed video, missing audio, native rapid paused seeks, mute, sync calibration, paused and playing track replacement, synchronized 1.5x resume. " + engine.playbackDiagnostics,name:"recovery")
+                PlaybackCheck.report("Recovery passed: delayed video, missing audio, native rapid paused seeks, mute, sync calibration, paused and playing track replacement, synchronized 1.5x resume, speed lock, unlock and manual override. " + engine.playbackDiagnostics,name:"recovery")
             } catch {
                 result = error.localizedDescription
                 PlaybackCheck.report("Recovery failed: " + result + " " + engine.playbackDiagnostics,name:"recovery")

@@ -142,10 +142,72 @@ enum ScreenDrag:Equatable {
     static func commit(start:Double,target:Double) -> Bool {
         start.isFinite && target.isFinite && (abs(target-start) * 1000).rounded() >= 800
     }
-    static func temporaryRate(_ dx:Double) -> Float {
+    static func temporaryRate(_ dx:Double,base:Float = 2,mode:Int = 1) -> Float {
+        let start = RateChoices.hold(base)
+        guard dx.isFinite,mode != 0 else { return start }
+        if mode == 2 {
+            let tenths = (Double(min(start,5))*10).rounded(.toNearestOrEven)
+            let change = (max(0,abs(dx)-18)/14).rounded(.towardZero)
+            return Float(max(5,min(50,tenths + (dx < 0 ? -change : change)))) / 10
+        }
         let values:[Float] = [0.5,0.75,1,1.25,1.5,2,2.5,3,4,5]
-        guard dx.isFinite else { return 2 }
-        let offset = Int(max(-5,min(4,dx/44)))
-        return values[5+offset]
+        let index = values.indices.min(by:{ abs(values[$0]-start) < abs(values[$1]-start) }) ?? 5
+        return values[max(0,min(values.count-1,index + Int(max(-10,min(10,dx/44)))))]
+    }
+    static func lock(startY:Double,y:Double,height:Double) -> Bool {
+        guard height.isFinite,height > 0,startY.isFinite,y.isFinite,abs(y-startY) >= 24 else { return false }
+        let zone = min(96,height/4)
+        return y <= zone || y >= height-zone
+    }
+    static func unlock(startX:Double,width:Double,dy:Double,elapsed:Double) -> Bool {
+        width > 0 && startX >= width/2 && dy >= 24 && elapsed >= 1
+    }
+}
+
+// PlaybackSpeedPolicy.kt. Persist a normalized list and always keep 1× available.
+enum RateChoices {
+    static func parse(_ input:String) -> Float? {
+        var raw = input.trimmed
+        if raw.hasSuffix("x") { raw.removeLast() }
+        guard !raw.isEmpty,raw.utf8.allSatisfy({ $0 == 46 || (48...57).contains($0) }) else { return nil }
+        let pieces = raw.split(separator:".",omittingEmptySubsequences:false)
+        guard pieces.count <= 2,pieces.count == 1 || (1...2).contains(pieces[1].count),
+              let value = Float(raw),value.isFinite,(0.1...8).contains(value) else { return nil }
+        return (value*100).rounded()/100
+    }
+    static func list(_ saved:String) -> [Float] {
+        guard !saved.isEmpty else { return Pai.speeds }
+        let parsed = saved.split(separator:",").compactMap { parse(String($0)) }
+        return Set(parsed + [1]).sorted()
+    }
+    static func encode(_ values:[Float]) -> String {
+        values.map { String(format:"%g",$0) }.joined(separator:",")
+    }
+    static func menu(_ defaults:UserDefaults = .standard) -> [Float] {
+        list(defaults.string(forKey:"rateOptions") ?? "")
+    }
+    static func hold(_ value:Float) -> Float {
+        guard value.isFinite else { return 2 }
+        return (min(8,max(1,value))*100).rounded()/100
+    }
+    static func preferred(_ defaults:UserDefaults = .standard) -> Float {
+        let key = defaults.bool(forKey:"rememberRate") && defaults.object(forKey:"recentRate") != nil ? "recentRate" : "initialRate"
+        let speed = defaults.float(forKey:key)
+        return menu(defaults).contains(speed) ? speed : 1
+    }
+}
+
+struct HeldRate {
+    private(set) var previous:Float?
+    private(set) var locked = false
+    mutating func begin(_ rate:Float) {
+        if previous == nil { previous = rate }
+    }
+    mutating func lock() { locked = previous != nil }
+    mutating func release(force:Bool = false) -> Float? {
+        guard !locked || force else { return nil }
+        let saved = previous
+        self = HeldRate()
+        return saved
     }
 }

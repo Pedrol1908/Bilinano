@@ -79,6 +79,10 @@ struct PlaybackGestures: View {
     @AppStorage("screenDrags") private var screenDrags = true
     @AppStorage("fixedSwipeSeconds") private var fixed = 0
     @AppStorage("holdToSpeed") private var holdToSpeed = true
+    @AppStorage("holdSlide") private var slide = 1
+    @AppStorage("holdLock") private var lock = false
+    @AppStorage("holdFeedback") private var feedback = true
+    @AppStorage("holdRate") private var holdRate = 2.0
     var body: some View {
         Form {
             Section {
@@ -104,9 +108,22 @@ struct PlaybackGestures: View {
                         ForEach([15,30,60,90,120,180,300],id:\.self) { n in Text("\(n) 秒").tag(n) }
                     }
                 }
-                Toggle("全屏长按临时倍速",isOn:$holdToSpeed)
             } footer: {
-                Text("在画面中间横滑预览，松手跳转，滑入顶部两角取消。左侧上下滑动调整画面明暗，右侧调整播放器音量。长按以 2 倍速播放，再左右滑动调速，松手恢复。")
+                Text("在画面中间横滑预览，松手跳转，滑入顶部两角取消。左侧上下滑动调整画面明暗，右侧调整播放器音量。")
+            }
+            Section {
+                NavigationLink("播放倍速与默认速度") { RateSettings() }
+                Toggle("全屏长按临时倍速",isOn:$holdToSpeed)
+                if holdToSpeed {
+                    Stepper(String(format:"长按速度  %g×",holdRate),value:$holdRate,in:1...8,step:0.05)
+                    Picker("长按后左右滑动",selection:$slide) {
+                        Text("关闭").tag(0); Text("分档调速").tag(1); Text("连续调速").tag(2)
+                    }
+                    Toggle("滑至顶部或底部锁速",isOn:$lock)
+                    if lock { Toggle("锁定与解锁提示",isOn:$feedback) }
+                }
+            } footer: {
+                Text("长按后松手恢复原速。开启锁速后，滑到上边缘或下边缘可保持倍速。在右半屏长按 1 秒后下滑可解除，也可以在全屏菜单中恢复。退出全屏或切集会解除锁速。")
             }
             Section {
                 Picker("双指滑动调速",selection:$axis) {
@@ -116,6 +133,58 @@ struct PlaybackGestures: View {
                 Toggle("鼠标滚轮控制",isOn:$pointer)
             } footer: { Text("横屏或全屏且未放大时，双指向上或向右滑动加速，反向减速。滚轮上下调整播放器音量，左右滑动调整进度。直播不支持调速和跳转。") }
         }.navigationTitle("章节与播放手势")
+    }
+}
+
+private struct RateSettings:View {
+    @AppStorage("rateOptions") private var saved = ""
+    @AppStorage("initialRate") private var initial = 1.0
+    @AppStorage("rememberRate") private var remember = false
+    @State private var input = ""
+    private var options:[Float] { RateChoices.list(saved) }
+    private var added:Float? {
+        guard let value = RateChoices.parse(input),!options.contains(value) else { return nil }
+        return value
+    }
+    var body:some View {
+        Form {
+            Section {
+                Picker("默认速度",selection:$initial) {
+                    ForEach(options,id:\.self) { n in Text(String(format:"%g×",n)).tag(Double((n*100).rounded())/100) }
+                }.disabled(remember)
+                Toggle("记住上次选择的倍速",isOn:$remember)
+            } footer: {
+                Text("新打开的视频使用所选速度。临时长按不会改变默认速度。高倍速下的声音和流畅度取决于设备及片源。")
+            }
+            Section("倍速菜单") {
+                ForEach(options,id:\.self) { n in
+                    HStack {
+                        Text(String(format:"%g×",n)).monospacedDigit()
+                        Spacer()
+                        if n != 1 {
+                            Button(role:.destructive) {
+                                saved = RateChoices.encode(options.filter { $0 != n })
+                                if Float(initial) == n { initial = 1 }
+                            } label: { Image(systemName:"minus.circle").accessibilityLabel("移除此倍速") }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                HStack {
+                    TextField("自定义倍速",text:$input).keyboardType(.decimalPad)
+                    Button("添加") {
+                        guard let added else { return }
+                        saved = RateChoices.encode((options + [added]).sorted())
+                        input = ""
+                    }.disabled(added == nil)
+                }
+                Text("支持 0.1 到 8 倍，最多两位小数。保留正常速度 1×。").font(.footnote).foregroundStyle(.secondary)
+                Button("恢复上游默认倍速列表") {
+                    saved = ""
+                    if !Pai.speeds.contains(Float(initial)) { initial = 1 }
+                }
+            }
+        }.navigationTitle("播放倍速")
     }
 }
 
@@ -353,7 +422,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                     gesture.setTranslation(.zero,in:view)
                     lastDistance = 0
                 }
-            } else if let speed = TwoFingerRate.target(base,axis:axis,x:delta.x,y:delta.y,width:view.bounds.width,height:view.bounds.height,locked:locked) {
+            } else if let speed = TwoFingerRate.target(base,axis:axis,x:delta.x,y:delta.y,width:view.bounds.width,height:view.bounds.height,locked:locked,rates:RateChoices.menu()) {
                 locked = true
                 if engine.rate != speed { engine.speed(speed) }
                 show(String(format:"%g×",speed))

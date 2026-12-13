@@ -180,6 +180,7 @@ import MediaPlayer
     private(set) var duration = 0.0
     private(set) var quality = 0
     private(set) var rate: Float = 1
+    private(set) var heldRate = HeldRate()
     private(set) var volume:Float = 1
     private(set) var countdown: Date?
     private(set) var afterCurrent = false
@@ -326,6 +327,9 @@ import MediaPlayer
         startedAt = Int(Date.now.timeIntervalSince1970)
         owner = library.account?.id
         self.audioOnly = audioOnly
+        if input.kind == .live { rate = 1 }
+        else if !continuing { rate = RateChoices.preferred() }
+        player.defaultRate = rate
         self.continuing = continuing
         original = input
         var chosen = input
@@ -863,7 +867,9 @@ import MediaPlayer
                 }
             }
             if player.rate > 0 && player.rate != rate {
+                heldRate = HeldRate()
                 rate = player.rate
+                rememberRate()
                 refreshAudio()
             }
         }
@@ -1069,11 +1075,36 @@ import MediaPlayer
         quality = track.id
         install(track:track,streams:streams,jump:clock,autoplay:player.rate > 0 || buffering)
     }
-    func speed(_ value: Float) {
+    func speed(_ value:Float) {
+        guard value.isFinite,(0.1...8).contains(value),!live else { return }
+        heldRate = HeldRate()
+        applyRate(value)
+        rememberRate()
+    }
+    private func rememberRate() {
+        let prefs = UserDefaults.standard
+        if prefs.bool(forKey:"rememberRate"),RateChoices.menu(prefs).contains(rate) {
+            prefs.set(rate,forKey:"recentRate")
+        }
+    }
+    func pressSpeed(_ value:Float) {
+        guard value.isFinite,(0.5...8).contains(value),!heldRate.locked,ready,!live else { return }
+        heldRate.begin(rate)
+        applyRate(value)
+    }
+    func lockSpeed() { heldRate.lock() }
+    func releaseSpeed(force:Bool = false) {
+        if let saved = heldRate.release(force:force) { applyRate(saved) }
+    }
+    private func applyRate(_ value:Float) {
+        guard rate != value else { return }
         rate = value
         player.defaultRate = rate
         refreshAudio()
-        if playing { play() }
+        // Changing speed must not implicitly replay a finished or paused item.
+        guard ready,player.rate > 0 else { return }
+        player.playImmediately(atRate:rate)
+        if sound.rate > 0 && sound.currentItem?.status == .readyToPlay { sound.playImmediately(atRate:rate) }
     }
     func setTimer(_ minutes: Int) {
         countdown = minutes > 0 ? Date.now.addingTimeInterval(Double(minutes * 60)) : nil
@@ -1175,6 +1206,7 @@ import MediaPlayer
     }
     func stop() {
         iteration = UUID()
+        if let saved = heldRate.release(force:true) { rate = saved; player.defaultRate = saved }
         if let routeToken { NotificationCenter.default.removeObserver(routeToken) }
         routeToken = nil
         runner?.cancel()
@@ -1443,6 +1475,32 @@ extension Transport {
         }
         guard hasAdvancingTracks,quality == 16,clock > next+0.6,abs(player.rate-1.5) < 0.01 else {
             throw Failure("播放中切换画质后未能同步双轨或倍速")
+        }
+        pause()
+        let moment = clock
+        speed(1.25)
+        pressSpeed(2)
+        lockSpeed()
+        releaseSpeed()
+        try await Task.sleep(for:.milliseconds(380))
+        guard heldRate.locked,rate == 2,player.rate == 0,sound.rate == 0,abs(clock-moment) < 0.12 else {
+            throw Failure("暂停调速或锁速后改变了进度")
+        }
+        releaseSpeed(force:true)
+        guard rate == 1.25,!heldRate.locked else { throw Failure("未恢复长按前的速度") }
+        play()
+        for _ in 0..<40 {
+            try await Task.sleep(for:.milliseconds(120))
+            if hasAdvancingTracks,clock > moment+0.45 { break }
+        }
+        guard hasAdvancingTracks,clock > moment+0.45,abs(sound.rate-1.25) < 0.01 else { throw Failure("解除锁速后未恢复双轨") }
+        pressSpeed(2)
+        lockSpeed()
+        speed(1.5)
+        releaseSpeed(force:true)
+        try await Task.sleep(for:.milliseconds(450))
+        guard !heldRate.locked,rate == 1.5,abs(player.rate-1.5) < 0.01,abs(sound.rate-1.5) < 0.01,hasAdvancingTracks else {
+            throw Failure("手动调速未覆盖锁定倍速")
         }
     }
     func beginBranchTest(_ library:Library) throws {
