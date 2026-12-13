@@ -82,7 +82,7 @@ getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs
 getReplyReply addReply likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList
-reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory sendLiveDanmaku getLiveRoomInit getVideoTags
+reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku getLiveRoomInit getVideoTags
 searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
@@ -189,6 +189,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "LiveChat.swift LiveProtocol.swift": "DanmakuRepository LiveDanmakuClient LiveDanmakuConnectionHealthPolicy DanmakuProtocol LiveRealtimeMessagePolicy LiveDanmakuFilterPolicy LiveChatSection",
     "ChapterControls.swift ChapterPolicy.swift": "ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",

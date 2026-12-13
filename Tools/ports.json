@@ -1,4 +1,13 @@
 {
+  "LiveChat.swift LiveProtocol.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
+    "app/src/main/java/com/android/purebilibili/core/network/socket/LiveDanmakuClient.kt",
+    "app/src/main/java/com/android/purebilibili/core/network/socket/LiveDanmakuConnectionHealthPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/network/socket/DanmakuProtocol.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveRealtimeMessagePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt"
+  ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBar.kt",
@@ -104,13 +113,13 @@
     "app/src/main/java/com/android/purebilibili/feature/list/PersonalRecapScreen.kt"
   ],
   "Watch.swift PlayerTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoHistoryReportFields.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryDeletePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryPaginationPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/PersonalRecapPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuSettingsPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt",
-    "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt"
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuSettingsPolicy.kt"
   ],
   "Space.swift ProfileImages.swift": [
     "app/src/main/java/com/android/purebilibili/feature/space/SpaceBannerPullConnection.kt",

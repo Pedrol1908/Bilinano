@@ -116,6 +116,7 @@ struct Endpoint: Sendable {
     static let getAiConclusion = Endpoint(url: "https://api.bilibili.com/x/web-interface/view/conclusion/get", post: false)
     static let sendDanmaku = Endpoint(url: "https://api.bilibili.com/x/v2/dm/post", post: true)
     static let getLiveDanmakuHistory = Endpoint(url: "https://api.live.bilibili.com/xlive/web-room/v1/dM/gethistory", post: false)
+    static let getDanmuInfoWbi = Endpoint(url: "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo", post: false)
     static let sendLiveDanmaku = Endpoint(url: "https://api.live.bilibili.com/msg/send", post: true)
     static let getLiveRoomInit = Endpoint(url: "https://api.live.bilibili.com/room/v1/Room/room_init", post: false)
     static let getVideoTags = Endpoint(url: "https://api.bilibili.com/x/tag/archive/tags", post: false)

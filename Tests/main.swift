@@ -243,4 +243,26 @@ check(TwoFingerRate.target(1,axis:2,x:120,y:0,width:1000,height:500) == 1.25,"ho
 check(TwoFingerRate.target(1,axis:2,x:-9000,y:0,width:1000,height:500) == Pai.speeds.first,"speed lower bound")
 check(TwoFingerRate.target(1,axis:0,x:100,y:-100,width:100,height:100) == nil,"gesture disabled")
 
+
+let compressedZ = Data(base64Encoded:"AAAANQAQAAIAAAAFAAAAAXicY2BgkGMQYAABViBmrFZKzk1RslIKcQ0OUaplwCsLAM36CMU=")!
+let compressedB = Data(base64Encoded:"AAAAMgAQAAMAAAAFAAAAAYsOgAAAAB4AEAAAAAAABQAAAAF7ImNtZCI6IlRFU1QifQM=")!
+let liveEvents = try LivePacket.decode(compressedZ + compressedB)
+check(liveEvents.count == 3 && liveEvents.allSatisfy{ $0.op == 5 && String(decoding:$0.body,as:UTF8.self) == "{\"cmd\":\"TEST\"}" },"Brotli and Zlib nested frames")
+check((try? LivePacket.decode(compressedZ.dropLast())) == nil,"short live frame")
+var damaged = compressedZ
+damaged[damaged.endIndex-1] ^= 1
+check((try? LivePacket.decode(damaged)) == nil,"Adler-32 on damaged deflate")
+check((try? LivePacket.decode(Data(repeating:0,count:16))) == nil,"reject zero length packet")
+let availableHosts = LivePacket.servers([Wire(["host":"wrong.example.org","wss_port":443]),Wire(["host":"live.bilibili.com","wss_port":443]),Wire(["host":"live.bilibili.com","wss_port":443])])
+check(availableHosts.count == 1 && availableHosts.first?.absoluteString == "wss://live.bilibili.com:443/sub","SSO token sent only to a live host")
+let liveData = try Wire(data:Data(#"{"cmd":"DANMU_MSG:4","info":[[0,1,25,16777215,4000],"弹幕测试",[15,"用户",0,0,0,9000],[4,"勋章"],[6]]}"#.utf8))
+let liveComment = LiveLine(message:liveData)!
+let liveFilter = BulletFilter("",top:false,bottom:false,scroll:false,color:false)
+check(liveComment.uid == 15 && liveComment.rank == 9000 && liveComment.medal == "勋章", "live message fields")
+check(!liveComment.allows(owner:0,words:liveFilter,blocked:[],minLevel:0,formal:true),"formal-only live chat")
+check(!liveComment.allows(owner:0,words:liveFilter,blocked:[],minLevel:8,formal:false),"live rank filter")
+check(liveComment.allows(owner:15,words:liveFilter,blocked:[15],minLevel:8,formal:true),"own message exemption")
+let scFixture = Wire(["cmd":"SUPER_CHAT_MESSAGE","data":["id":1,"message":"置顶","end_time":99]])
+check(LiveLine(message:scFixture,now:100) == nil && LiveLine(message:scFixture,now:80)?.id == "sc-1","paid message expiry")
+
 print("Passed \(checks) BiliPai policy and model checks.")

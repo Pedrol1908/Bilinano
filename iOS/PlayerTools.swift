@@ -131,65 +131,6 @@ struct SendBullet: View {
         } catch { message = error.localizedDescription }
     }
 }
-struct LiveMessages: View {
-    let room: Int
-    @Environment(Library.self) private var library
-    @Environment(\.scenePhase) private var phase
-    @State private var roomID = 0
-    @State private var lines: [LiveLine] = []
-    @State private var error: String?
-    @State private var draft = ""
-    @State private var sending = false
-    @State private var refresh = true
-    @AppStorage("dmWords") private var words = ""
-    var body: some View {
-        VStack(alignment:.leading,spacing:10) {
-            Toggle("近期直播弹幕 · 自动刷新",isOn:$refresh).font(.subheadline.bold())
-            HStack {
-                TextField("发送直播弹幕",text:$draft).textFieldStyle(.roundedBorder)
-                Button("发送") { Task { await send() } }.disabled(draft.trimmed.isEmpty || roomID == 0 || sending)
-            }
-            if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
-            if lines.isEmpty && error == nil { Text("暂无弹幕").font(.footnote).foregroundStyle(.secondary) }
-            ForEach(lines.reversed()) { line in
-                HStack(alignment:.firstTextBaseline,spacing:8) {
-                    Text(line.username).font(.footnote.bold()).foregroundStyle(.tint)
-                    Text(line.text).font(.subheadline).textSelection(.enabled)
-                }
-            }
-        }.task(id:"\(room)-\(phase)-\(refresh)") {
-            guard phase == .active else { return }
-            let actual = try? await Service.shared.request(.getLiveRoomInit,["id":String(room)])["room_id"].int
-            roomID = (actual ?? 0) > 0 ? (actual ?? room) : room
-            repeat {
-                await load()
-                if !refresh { break }
-                do { try await Task.sleep(for:.seconds(10)) } catch { break }
-            } while !Task.isCancelled
-        }
-    }
-    private func load() async {
-        do {
-            let data = try await Service.shared.request(.getLiveDanmakuHistory, ["roomid":String(roomID)])
-            let filter = BulletFilter(words,top:false,bottom:false,scroll:false,color:false)
-            var ids = Set<String>()
-            lines = data["room"].list.compactMap(LiveLine.init).filter { ids.insert($0.id).inserted && filter.allows(Bullet(text:$0.text)) }
-            error = nil
-        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-    }
-    private func send() async {
-        guard let me = library.account else { library.showLogin = true; return }
-        guard !sending, !draft.trimmed.isEmpty else { return }
-        let text = draft
-        sending = true; defer { sending = false }
-        do {
-            let fields = ["roomid":String(roomID),"msg":text,"color":"16777215","fontsize":"25","mode":"1","bubble":"0","rnd":String(Int(Date.now.timeIntervalSince1970))]
-            _ = try await Service.shared.owned(.sendLiveDanmaku,fields,user:me.id)
-            if text == draft { draft = "" }
-            await load()
-        } catch { self.error = error.localizedDescription }
-    }
-}
 struct VideoSummary: View {
     let item: Media
     let engine: Transport

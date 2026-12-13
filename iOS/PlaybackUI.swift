@@ -87,6 +87,9 @@ struct Detail: View {
     var jump: Int? = nil
     @Environment(Library.self) private var library
     @State private var engine = Transport()
+    @State private var chat = LiveChat()
+    @AppStorage("realTimeLive") private var realtime = true
+    @Environment(\.scenePhase) private var phase
     @State private var area = 0
     @State private var related: [Media] = []
     @State private var segments:[Chapter] = []
@@ -138,6 +141,10 @@ struct Detail: View {
         .modifier(PlaybackInputs(engine:engine,enabled:area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
         .onAppear { if engine.original == nil { start() } }
         .onDisappear { engine.stop() }
+        .task(id:"\(entry.room)-\(phase)-\(realtime)-\(library.account?.id ?? 0)") {
+            guard entry.kind == .live,phase == .active else { return }
+            await chat.run(room:entry.room,owner:library.account?.id ?? 0,enabled:realtime)
+        }
         .task(id: engine.ready ? entry.key : "") {
             segments = []
             guard engine.ready, !engine.live, !engine.offline, !entry.bv.isEmpty,entry.cid > 0 else { return }
@@ -240,7 +247,7 @@ struct Detail: View {
                 else {
                     VStack(alignment: .leading, spacing: 14) {
                         summary
-                        if engine.live { LiveMessages(room:entry.room) }
+                        if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0) }
                         if !engine.live && !engine.offline {
                             if entry.episode == 0 { actionBar }
                             partList

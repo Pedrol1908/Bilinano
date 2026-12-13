@@ -49,12 +49,3 @@ struct BulletFilter {
         return !keywords.contains { row.text.localizedCaseInsensitiveContains($0) }
     }
 }
-struct LiveLine: Identifiable {
-    let id, username, text: String
-    init?(_ row: Wire) {
-        username = row["user"]["base"]["name"].text.or(row.first("nickname","uname"))
-        text = row.first("text","message")
-        guard !text.isEmpty else { return nil }
-        id = row.first("id_str","id").or(row["timeline"].text + username + text)
-    }
-}

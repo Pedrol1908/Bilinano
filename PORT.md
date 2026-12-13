@@ -65,7 +65,7 @@
 | VideoPlayer | 部分 | 播放、分段章节、横屏选集、大屏侧栏、视频标签、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。缺少互动分支、完整投屏、字幕编辑等 | PlaybackUI.swift |
 | Space | 部分 | 作者资料、可下拉的空间头图、开播入口、投稿、动态、合集、专栏、音频、关注与粉丝。未覆盖商店、支持者和勋章墙 | Space.swift |
 | SeasonSeriesDetail | 有实现 | 合集和系列分别查询并分页 | Browse.swift |
-| Live | 部分 | HLS、近期弹幕每十秒轮询、手动发送和关键词过滤。没有实时长连接、礼物、投票、勋章与房管工具 | PlayerTools.swift |
+| Live | 部分 | HLS、WSS 实时弹幕、历史回退、发送、醒目留言、勋章与账号级过滤。缺礼物、投票与房管工具 | PlayerTools.swift |
 | AudioMode | 部分 | 听视频、后台音频和系统播放控制，需真机验证耳机与锁屏 | Transport.swift |
 | Bangumi | 部分 | 索引、时间表、番剧和影视分区，筛选维度有限 | Discovery.swift |
 | BangumiDetail | 部分 | 选集、简介、评分、追番与取消，缺少完整章节与课程 | Space.swift |
