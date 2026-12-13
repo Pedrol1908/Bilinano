@@ -228,6 +228,10 @@ for targets, refs in ports.items():
 push_sample = "tools/push-test/send_push.py"
 original(push_sample)
 mapping["Push.swift PushSettings.swift"].append(push_sample)
+for asset in ["player_speed_video.mp4", "player_speed_standard.m4a"]:
+    path = "app/src/debug/assets/" + asset
+    original(path)
+    mapping["CachePolicy.swift CacheTransfer.swift CacheViews.swift"].append(path)
 mapping["PluginRules.swift PluginSettings.swift"].extend(samples)
 reader.stdin.close()
 if reader.wait():

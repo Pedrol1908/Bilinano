@@ -47,7 +47,12 @@ ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
 grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
-for page in sms password discovery icons aicu push welcome plugins playback; do
+for page in sms password discovery icons aicu push welcome plugins fixture playback; do
+  if [[ "$page" == "fixture" ]]; then
+    temp="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp"
+    mkdir -p "$temp"
+    cp Android/app/src/debug/assets/player_speed_{video.mp4,standard.m4a} "$temp/"
+  fi
   xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN --ci-preview "--$page" | tee "build/$page-pid.txt"
   sleep 9
   if [[ "$page" == "plugins" ]]; then
@@ -58,6 +63,14 @@ for page in sms password discovery icons aicu push welcome plugins playback; do
     done
     cat "$result" | tee build/plugin-check.txt
     grep -Fx 'BPX and BiliPaiPlugin checks passed' build/plugin-check.txt
+  fi
+  if [[ "$page" == "fixture" ]]; then
+    result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/fixture-check.txt"
+    for n in {1..130}; do
+      [[ -s "$result" ]] && break
+      sleep 1
+    done
+    cat "$result" | tee build/fixture-check.txt
   fi
   if [[ "$page" == "playback" ]]; then
     result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/playback-check.txt"
@@ -84,3 +97,4 @@ xcrun simctl io "$udid" screenshot build/offline.png
 test -s build/offline.png
 ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
 grep -F 'Offline passed:' build/offline-check.txt
+grep -F 'Fixture passed:' build/fixture-check.txt

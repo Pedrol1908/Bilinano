@@ -37,6 +37,8 @@ with ZipFile(ipa) as z:
                 require(z.getinfo(base + "PaiPreview-" + icon + ".png").file_size > 0, "Preview " + icon)
         require("remote-notification" in meta["UIBackgroundModes"], "Missing remote notification mode")
         require(meta["NSCameraUsageDescription"] and meta["NSFaceIDUsageDescription"], "Missing camera or Face ID usage")
+    require(not any(n.endswith(("player_speed_video.mp4","player_speed_standard.m4a")) for n in z.namelist()),
+            "Simulator samples must stay out of Release")
     file = base + meta["CFBundleExecutable"]
     require((z.getinfo(file).external_attr >> 16) & 0o111, "Missing executable bit")
     binary = z.read(file)

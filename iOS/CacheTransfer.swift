@@ -11,7 +11,13 @@ enum CacheTransfer {
     }
     static func run(_ job: CacheJob, wifi:Bool, update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> SavedVideo {
         guard CacheJob.valid(job.item) else { throw Failure("视频编号无效") }
-        let streams = try await Service.shared.streams(for:job.item,quality:job.quality)
+        let streams:Streams
+        #if DEBUG && targetEnvironment(simulator)
+        if SampleTransfer.enabled { streams = try SampleTransfer.sources() }
+        else { streams = try await Service.shared.streams(for:job.item,quality:job.quality) }
+        #else
+        streams = try await Service.shared.streams(for:job.item,quality:job.quality)
+        #endif
         try Task.checkCancellation()
         let video = streams.select(job.quality)
         var dir = folder(job)
@@ -129,7 +135,13 @@ enum CacheTransfer {
             request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
             request.setValue("bytes=\(offset)-\(upper)",forHTTPHeaderField:"Range")
             if let tag = identity?.entity,!tag.isEmpty { request.setValue(tag,forHTTPHeaderField:"If-Range") }
-            let (temp,reply) = try await session.download(for:request)
+            let (temp,reply):(URL,URLResponse)
+            #if DEBUG && targetEnvironment(simulator)
+            if SampleTransfer.enabled { (temp,reply) = try SampleTransfer.reply(request) }
+            else { (temp,reply) = try await session.download(for:request) }
+            #else
+            (temp,reply) = try await session.download(for:request)
+            #endif
             defer { try? manager.removeItem(at:temp) }
             try Task.checkCancellation()
             let received = size(temp)
@@ -184,3 +196,53 @@ enum CacheTransfer {
         return offset
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// Supply only transport responses in this test. Range checks, appending, asset validation and
+// queue persistence run through the same code paths as the device.
+enum SampleTransfer {
+    static let enabled = ProcessInfo.processInfo.arguments.contains("--fixture")
+    static let sample = Media(Wire(["bvid":"BV0000000001","cid":1,"aid":1,"title":"BiliPai · 离线双轨回放测试","duration":30]))!
+    static let video = "player_speed_video.mp4"
+    static let audio = "player_speed_standard.m4a"
+    static let origin = "https://fixture.invalid/"
+    static let tag = "\"sample-v1\""
+
+    static func sources() throws -> Streams {
+        try Streams(Wire(["dash":["duration":30,
+            "video":[["id":16,"baseUrl":origin + "unavailable","backupUrl":[origin + video],"codecs":"avc1"]],
+            "audio":[["baseUrl":origin + audio,"bandwidth":96000]]]]))
+    }
+    static func file(_ name:String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(name)
+    }
+    static func seed() throws {
+        let job = CacheJob(item:sample,owner:0,quality:16)
+        let dir = CacheTransfer.folder(job)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        let target = dir.appendingPathComponent("audio.m4a")
+        let data = try Data(contentsOf:file(audio))
+        let meta = CacheIdentity(path:"/" + audio,entity:tag,length:Int64(data.count))
+        try data.prefix(65536).write(to:target)
+        try JSONEncoder().encode(meta).write(to:target.appendingPathExtension("json"))
+    }
+    static func reply(_ request:URLRequest) throws -> (URL,URLResponse) {
+        guard let url = request.url, url.host == "fixture.invalid",
+              !Task.isCancelled else { throw URLError(.badURL) }
+        let name = url.lastPathComponent
+        guard name == video || name == audio else { throw URLError(.resourceUnavailable) }
+        let offset = name == audio ? 65536 : 0
+        guard request.value(forHTTPHeaderField:"Range")?.hasPrefix("bytes=\(offset)-") == true,
+              offset == 0 || request.value(forHTTPHeaderField:"If-Range") == tag else { throw Failure("错误的断点位置") }
+        let contents = try Data(contentsOf:file(name))
+        let target = file(UUID().uuidString)
+        let fields = ["Content-Range":"bytes \(offset)-\(contents.count-1)/\(contents.count)",
+                      "Content-Length":String(contents.count-offset),"ETag":tag,
+                      "Content-Type":name == audio ? "audio/mp4":"video/mp4"]
+        guard let response = HTTPURLResponse(url:url,statusCode:206,httpVersion:"HTTP/1.1",headerFields:fields)
+        else { throw Failure("模拟响应无效") }
+        try contents.dropFirst(offset).write(to:target)
+        return (target,response)
+    }
+}
+#endif

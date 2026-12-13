@@ -2,6 +2,8 @@
   "commit": "1df2f37e78d8c64a4238fecf0f6eb38934241d8b",
   "sha256": {
     "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "app/src/debug/assets/player_speed_standard.m4a": "6915b0ca65ad4546390e6140a7eb88c9b1bf7cda17aab4828fc193f106de1528",
+    "app/src/debug/assets/player_speed_video.mp4": "10775d4100ae01726d39077d63f57e4266ae0e70f05c27310061fc596e45afb5",
     "app/src/main/java/com/android/purebilibili/core/input/gamepad/GamepadControlEngine.kt": "926a3cb9e9e2127d5aa856ec9f88d13fb78431f2152ee6573ea241585b41dd7f",
     "app/src/main/java/com/android/purebilibili/core/network/socket/DanmakuProtocol.kt": "74fabb3e1a8795c2c98c878f9b4074a6c9d603979c3bdf49721415f38deef0d0",
     "app/src/main/java/com/android/purebilibili/core/network/socket/LiveDanmakuClient.kt": "f4691666373985bddb636a5edef644d7069607c66fee3df2a6f7c683a68afc95",

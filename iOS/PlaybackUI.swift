@@ -158,16 +158,16 @@ struct DetailPlayer: View {
                 segments = Chapter.normalized(data["view_points"].list,duration:engine.duration)
             }
         }
-        .task(id: entry.bv) {
+        .task(id: engine.ready ? entry.bv : "") {
             tags = []
-            guard entry.episode == 0, !entry.bv.isEmpty, !engine.offline, !library.stored.contains(where: { $0.id == entry.key }) else { return }
+            guard engine.ready,entry.episode == 0, !entry.bv.isEmpty, !engine.offline, !library.stored.contains(where: { $0.id == entry.key }) else { return }
             if let list = try? await Service.shared.request(.getVideoTags,["bvid":entry.bv]), !Task.isCancelled {
                 var seen = Set<String>()
                 tags = list.list.map { $0["tag_name"].text.trimmed }.filter { !$0.isEmpty && seen.insert($0).inserted }
             }
         }
-        .task(id: entry.aid) {
-            guard entry.aid > 0, !engine.live, !engine.offline, !library.stored.contains(where:{ $0.id == entry.key }) else { return }
+        .task(id: engine.ready ? entry.aid : 0) {
+            guard engine.ready,entry.aid > 0, !engine.live, !engine.offline, !library.stored.contains(where:{ $0.id == entry.key }) else { return }
             if library.account != nil {
                 liked = (try? await Service.shared.request(.hasLiked, ["aid":"\(entry.aid)"]).int) == 1
             }
@@ -515,7 +515,8 @@ struct PlaybackCheck: View {
                 sample = item
             } catch {
                 problemText = "公开列表请求失败"
-                Self.report("No public video sample available")
+                let code = (error as? Failure)?.code ?? (error as NSError).code
+                Self.report("No public video sample available, api=\(code)")
             }
         }
     }
@@ -569,15 +570,16 @@ extension DetailPlayer {
         PlaybackCheck.report("Cache timed out",name:"offline")
     }
     private func exercisePlayback() async {
-        guard ProcessInfo.processInfo.arguments.contains("--playback") else { return }
+        let fixture = ProcessInfo.processInfo.arguments.contains("--fixture")
+        guard fixture || ProcessInfo.processInfo.arguments.contains("--playback") else { return }
         for _ in 0..<300 {
             if engine.error != nil {
-                PlaybackCheck.report("Playback failed " + engine.playbackDiagnostics)
+                PlaybackCheck.report("Playback failed " + engine.playbackDiagnostics,name:fixture ? "fixture":"playback")
                 return
             }
             if engine.hasAdvancingTracks && engine.clock >= 1.5 {
                 engine.pause()
-                guard engine.player.rate == 0 else { PlaybackCheck.report("Pause failed"); return }
+                guard engine.player.rate == 0 else { PlaybackCheck.report("Pause failed",name:fixture ? "fixture":"playback"); return }
                 engine.seek(8)
                 for _ in 0..<75 {
                     do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
@@ -586,21 +588,66 @@ extension DetailPlayer {
                         for _ in 0..<75 {
                             do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
                             if engine.clock >= 9 && engine.hasAdvancingTracks && abs(engine.player.rate - 1.25) < 0.01 {
+                                if fixture {
+                                    guard engine.offline,let stored = library.stored.first(where:{ $0.id == entry.key }),
+                                          stored.separateAudio,CacheTransfer.size(stored.video) == 16338,
+                                          stored.audio.map({ CacheTransfer.size($0) }) == 726830 else {
+                                        PlaybackCheck.report("Fixture size or offline routing failed",name:"fixture"); return
+                                    }
+                                    PlaybackCheck.report("Fixture passed: BiliPai local video, audio, resume and 1.25x seek. " + engine.playbackDiagnostics,name:"fixture")
+                                    return
+                                }
                                 PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)
                                 await exerciseOffline()
                                 return
                             }
                         }
-                        PlaybackCheck.report("Resume failed " + engine.playbackDiagnostics)
+                        PlaybackCheck.report("Resume failed " + engine.playbackDiagnostics,name:fixture ? "fixture":"playback")
                         return
                     }
                 }
-                PlaybackCheck.report("Seek failed " + engine.playbackDiagnostics)
+                PlaybackCheck.report("Seek failed " + engine.playbackDiagnostics,name:fixture ? "fixture":"playback")
                 return
             }
             do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
         }
-        PlaybackCheck.report("Playback timed out " + engine.playbackDiagnostics)
+        PlaybackCheck.report("Playback timed out " + engine.playbackDiagnostics,name:fixture ? "fixture":"playback")
+    }
+}
+#endif
+
+#if DEBUG && targetEnvironment(simulator)
+struct LocalPlaybackCheck:View {
+    @Environment(Library.self) private var library
+    @State private var sample:Media?
+    var body:some View {
+        NavigationStack {
+            Group {
+                if let sample { Detail(item:sample) }
+                else { ProgressView("正在验证上游双轨缓存") }
+            }.destinations()
+        }.task {
+            do {
+                let item = SampleTransfer.sample
+                guard library.account == nil,!library.stored.contains(where:{ $0.id == item.key }) else { throw Failure("请使用全新的模拟器") }
+                try SampleTransfer.seed()
+                library.enqueueCache([item],quality:16)
+                for _ in 0..<125 {
+                    try await Task.sleep(for:.milliseconds(200))
+                    if let entry = library.stored.first(where:{ $0.id == item.key }) {
+                        guard let sound = entry.audio,try Data(contentsOf:sound) == Data(contentsOf:SampleTransfer.file(SampleTransfer.audio)),
+                              try Data(contentsOf:entry.video) == Data(contentsOf:SampleTransfer.file(SampleTransfer.video))
+                        else { throw Failure("缓存校验失败") }
+                        sample = entry.item; return
+                    }
+                    if let job = library.cacheJobs.first(where:{ $0.id == item.key }),job.state == .failed { throw Failure(job.issue) }
+                }
+                throw Failure("缓存超时")
+            } catch {
+                let message = (error as? Failure)?.message ?? String((error as NSError).code)
+                PlaybackCheck.report("Fixture failed " + message,name:"fixture")
+            }
+        }
     }
 }
 #endif

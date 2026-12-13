@@ -24,6 +24,8 @@ struct BiliPaiApp: App {
                     NavigationStack { PushSettings() }
                 } else if ProcessInfo.processInfo.arguments.contains("--plugins") {
                     NavigationStack { PluginSettings() }.task { await ScriptRuntime.verifyCookbook() }
+                } else if ProcessInfo.processInfo.arguments.contains("--fixture") {
+                    LocalPlaybackCheck()
                 } else if ProcessInfo.processInfo.arguments.contains("--playback") {
                     PlaybackCheck()
                 } else { Root() }

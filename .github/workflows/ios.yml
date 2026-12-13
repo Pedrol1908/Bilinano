@@ -58,6 +58,8 @@ jobs:
           xcodebuild -project BiliPai.xcodeproj -scheme BiliPai -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
             ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
+      - name: Get pinned BiliPai simulator samples
+        run: git submodule update --init --depth 1 Android
       - name: Select an iOS 27 iPhone
         run: bash Tools/simulator.sh select
       - name: Boot simulator and install BiliPai
@@ -82,4 +84,5 @@ jobs:
             build/plugin-check.txt
             build/playback-check.txt
             build/offline-check.txt
+            build/fixture-check.txt
           if-no-files-found: warn

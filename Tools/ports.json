@@ -11,7 +11,9 @@
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadCdnPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadDanmakuAssetService.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt",
-    "app/src/main/java/com/android/purebilibili/feature/download/OfflineEpisodeQueuePolicy.kt"
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineEpisodeQueuePolicy.kt",
+    "app/src/debug/assets/player_speed_video.mp4",
+    "app/src/debug/assets/player_speed_standard.m4a"
   ],
   "Privacy.swift Welcome.swift": [
     "app/src/main/java/com/android/purebilibili/feature/privacy/PrivacyAuthenticationPolicy.kt",

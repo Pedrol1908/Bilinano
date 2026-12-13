@@ -32,6 +32,7 @@ import MediaPlayer
     private(set) var captionRows: [Subtitle] = []
     private(set) var bullets: [Bullet] = []
     private(set) var suggestion: (cid: Int, position: Int)?
+    private(set) var errorCode = 0
     var error: String?
     var notice: String?
     var captions = false
@@ -72,6 +73,7 @@ import MediaPlayer
         source = chosen
         busy = true
         error = nil
+        errorCode = 0
         countdown = deadline
         afterCurrent = stopAtEnd
         let token = iteration
@@ -81,7 +83,10 @@ import MediaPlayer
                 try await self.resolve(chosen, jump: jump, explicitPart: part != nil)
                 try Task.checkCancellation()
             } catch {
-                if token == self.iteration && !Task.isCancelled { self.error = error.localizedDescription }
+                if token == self.iteration && !Task.isCancelled {
+                    self.error = error.localizedDescription
+                    self.errorCode = (error as? Failure)?.code ?? (error as NSError).code
+                }
             }
             if self.iteration == token { self.busy = false }
         }
@@ -438,7 +443,7 @@ extension Transport {
     var playbackDiagnostics:String {
         let videoError = (player.currentItem?.error as NSError?)?.code ?? 0
         let audioError = (sound.currentItem?.error as NSError?)?.code ?? 0
-        return "video=\(videoError) audio=\(audioError) separate=\(sound.currentItem != nil) quality=\(quality) duration=\(Int(duration)) clock=\(Int(clock))"
+        return "api=\(errorCode) video=\(videoError) audio=\(audioError) separate=\(sound.currentItem != nil) quality=\(quality) duration=\(Int(duration)) clock=\(Int(clock))"
     }
 }
 #endif
