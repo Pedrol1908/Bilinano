@@ -71,7 +71,7 @@ private struct Profiles: Codable {
     struct Entry: Codable {
         let user: Account
         let values: [String:String]
-        // Not a cookie. Only the HD login devices endpoint may use this credential.
+        // Not a cookie. Scoped to login devices and the first-party TV playback request.
         var hdAccess: String? = nil
     }
     var active = 0
@@ -238,6 +238,19 @@ actor Service {
                 request.httpBody = json
             } else if !asQuery { request.httpBody = Data(body.utf8) }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        // This isolated UI fixture never connects to Passport or returns a login session.
+        // It accepts one synthetic HD send payload and rejects every other request.
+        if ProcessInfo.processInfo.arguments.contains("--sms-input-check") {
+            guard api.url == Endpoint.sendSmsCodeByApp.url,request.httpMethod == "POST",
+                  let body = request.httpBody.flatMap({ String(data:$0,encoding:.utf8) }),
+                  body.split(separator:"&").contains("cid=86"),
+                  body.split(separator:"&").contains("tel=17300000000"),
+                  let response = HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:nil)
+            else { throw CancellationError() }
+            return (Data(#"{"code":0,"data":{"captcha_key":"offline-unit-test"}}"#.utf8),response)
+        }
+        #endif
         let (data, response) = try await http.data(for: request)
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
@@ -413,6 +426,28 @@ actor Service {
         try SessionVault.save(saved)
         change(to: values)
         return account
+    }
+
+    // VideoRepository.getTvCastPlayData. Only resolve the currently selected
+    // account. Never forward the API request or its credentials to a receiver.
+    func projection(for item:Media,quality:Int,owner:Int?) async throws -> Projection {
+        let access:String?
+        if let owner {
+            let saved = try SessionVault.read()
+            guard owner > 0,saved.active == owner,cookies["DedeUserID"] == String(owner),
+                  let profile = saved.entries.first(where:{ $0.user.id == owner }),
+                  let session = cookies["SESSDATA"],session == profile.values["SESSDATA"] else {
+                throw Failure("账号已切换，请重新播放后再试")
+            }
+            access = profile.hdAccess
+        } else {
+            guard cookies["SESSDATA"] == nil else { throw Failure("请重新打开视频并确认账号") }
+            access = nil
+        }
+        let fields = try Projection.fields(item,quality:quality,access:access)
+        let response = try await request(.getTvPlayUrl,fields)
+        try Task.checkCancellation()
+        return try Projection(response)
     }
 
     func loginActivity(devices:Bool, owner:Int) async throws -> [Wire] {

@@ -44,6 +44,7 @@
     "app/src/main/java/com/android/purebilibili/data/repository/SpacePrivacyRepository.kt": "ca63ec3077fa80d1db299643b2d8fcd77b6af51d73951b3348143e561476a859",
     "app/src/main/java/com/android/purebilibili/data/repository/StoryRepository.kt": "1d598251339bca4450f55a93c83909111552a79f6db98b0bc04cf9696a8b4f23",
     "app/src/main/java/com/android/purebilibili/data/repository/TopicRepository.kt": "45dccff21423d7400a0809078b932d916892e205e3f634b532c99c252f0c6206",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt": "2b314519e86adde86fc7b828459f813f7e2ae8d5b750b4992e62a594dbf2f0f6",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt": "08eca037f2adc64bf3754b8b607ab25c82fd69887a90d57c3029798750820824",
     "app/src/main/java/com/android/purebilibili/feature/aicu/AicuConsentPolicy.kt": "a0f62a03a146119ea682285b3940e35749dc8ab97fb26b2d4963104f90a21250",
     "app/src/main/java/com/android/purebilibili/feature/aicu/AicuNavigationPolicy.kt": "47c97add94b79e686807978a8d9a142f699bf0ffa393767152ada881fb13e651",

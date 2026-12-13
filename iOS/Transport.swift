@@ -9,6 +9,68 @@ import MediaPlayer
     private var sound = AVPlayer()
     private weak var library: Library?
     private var streams: Streams?
+    private(set) var projectionQuality:Int?
+    @ObservationIgnored private var projectionExport:CachedExport?
+    var usingProjection:Bool { projectionQuality != nil }
+    var separateSound:Bool { ready && !audioOnly && !usingProjection && (offline ? localCopy?.separateAudio == true : currentAudio != nil) }
+    var canPrepareProjection:Bool {
+        ready && separateSound && !live && !storySwitching && story == nil &&
+            source?.interactive != true && !changingLanguage && language.isEmpty && owner == library?.account?.id
+    }
+    func prepareProjection() async throws {
+        guard canPrepareProjection,let source,let originalItem = player.currentItem else { throw Failure("该视频暂不支持切换投屏线路") }
+        let token = iteration
+        var temporary:CachedExport?
+        defer { temporary?.discard() }
+        let urls:[URL],selectedQuality:Int
+        if offline {
+            guard let copy = localCopy,library?.privacy.locked != true else { throw Failure("请解锁后重试") }
+            let output = try await CachedExport.prepare([copy],mode:.video,includeCaptions:false) { _,_ in }
+            temporary = output
+            guard output.errors.isEmpty,let mp4 = output.files.first,mp4.pathExtension == "mp4" else {
+                throw Failure("该缓存的轨道不能无损合并，请使用屏幕镜像")
+            }
+            selectedQuality = copy.resources?.videoQuality ?? 0
+            urls = [mp4]
+        } else {
+            let route = try await Service.shared.projection(for:source,quality:quality,owner:owner)
+            urls = route.urls
+            selectedQuality = route.quality
+        }
+        for url in urls {
+            try Task.checkCancellation()
+            guard iteration == token,canPrepareProjection,player.currentItem === originalItem else { throw CancellationError() }
+            let candidate = asset(url)
+            do {
+                guard try await candidate.asset.load(.isPlayable) else { continue }
+                let video = try await candidate.asset.loadTracks(withMediaType:.video)
+                let audio = try await candidate.asset.loadTracks(withMediaType:.audio)
+                guard !video.isEmpty,!audio.isEmpty else { continue }
+            } catch { try Task.checkCancellation(); continue }
+            try Task.checkCancellation()
+            guard iteration == token,canPrepareProjection,player.currentItem === originalItem else { throw CancellationError() }
+            let resume = requestedPlay && player.timeControlStatus != .paused
+            if offline && library?.privacy.locked == true { throw CancellationError() }
+            projectionExport = temporary
+            temporary = nil
+            projectionQuality = selectedQuality
+            install(video:url,audio:nil,jump:clock,autoplay:resume,prepared:candidate)
+            return
+        }
+        throw Failure("未能确认投屏文件同时含有视频和音频，已保留原线路")
+    }
+    func restoreLocalTracks(failed:Bool = false) {
+        guard usingProjection,let video = localCopy?.video ?? videoHosts.first else { return }
+        let audio = localCopy?.audio ?? audioHosts.first
+        let at = failed ? requestedTime : clock
+        let resume = requestedPlay && (failed || player.timeControlStatus != .paused)
+        projectionQuality = nil
+        if owner != library?.account?.id { stop(); return }
+        discardFailedPlayers()
+        projectionExport?.discard(); projectionExport = nil
+        install(video:video,audio:audio,jump:at,autoplay:resume)
+        if failed { notice = "投屏播放失败，已恢复本机音视频线路" }
+    }
     @ObservationIgnored private var backupVariants:[Streams.Track] = []
     @ObservationIgnored private var languageWork:Task<Void,Never>?
     private(set) var currentVideo:Streams.Track?
@@ -282,6 +344,7 @@ import MediaPlayer
         }
     }
     private func handleFailure(video:Bool,sound:Bool,error:NSError?,status:Int) {
+        if usingProjection { restoreLocalTracks(failed:true); return }
         let fault = SourceRecovery.classify(status:status,error:error)
         if fault == .denied {
             finishRecovery("平台限制了媒体请求，请稍后重试或在官方页面验证",code:status)
@@ -369,7 +432,7 @@ import MediaPlayer
         }
     }
     private func switchStalledTrack(_ main:AVPlayerItem) -> Bool {
-        guard !offline,!live,streams != nil,!storySwitching,storyPrompt == nil,!changingLanguage,
+        guard !usingProjection,!offline,!live,streams != nil,!storySwitching,storyPrompt == nil,!changingLanguage,
               owner == library?.account?.id else { return false }
         let now = ProcessInfo.processInfo.systemUptime
         let mainSound = audioOnly && !audioHosts.isEmpty
@@ -454,7 +517,7 @@ import MediaPlayer
     }
 
     func changeAudio(_ request:Int) {
-        guard ready,!storySwitching, !changingLanguage,
+        guard ready,!usingProjection,!storySwitching, !changingLanguage,
               (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }) else { return }
         audioRequest = request
         UserDefaults.standard.set(request,forKey:"lastAudio")
@@ -463,7 +526,7 @@ import MediaPlayer
 
     // Keep the video and its clock running while changing only the separate DASH sound.
     private func refreshAudio() {
-        guard ready,let streams,let video = videoHosts.first,!offline,!live else { return }
+        guard ready,!usingProjection,let streams,let video = videoHosts.first,!offline,!live else { return }
         let choice = streams.selection(audioRequest,rate:rate)
         audioHint = audioMessage(choice)
         guard let next = choice.sound, currentAudio != next else { return }
@@ -487,7 +550,7 @@ import MediaPlayer
     }
 
     func changeLanguage(_ value:String) {
-        guard let item = source, item.episode == 0, !offline, !live, ready, !changingLanguage,
+        guard !usingProjection,let item = source, item.episode == 0, !offline, !live, ready, !changingLanguage,
               !storySwitching, storyPrompt == nil, let library, library.account?.id == owner, value != language,
               value.isEmpty || languages.contains(where:{ $0.id == value }) else { return }
         let token = iteration
@@ -516,7 +579,7 @@ import MediaPlayer
         }
     }
 
-    private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool) {
+    private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil) {
         stage = offline ? "offline" : "media"
         clearFailureObservers()
         videoWatch = StallWatch()
@@ -533,7 +596,9 @@ import MediaPlayer
         player.pause()
         sound.pause()
         let separate = !audioOnly && audio != nil
-        let main = asset(audioOnly ? audio ?? video : video)
+        player.allowsExternalPlayback = !separate
+        sound.allowsExternalPlayback = false
+        let main = prepared ?? asset(audioOnly ? audio ?? video : video)
         player.replaceCurrentItem(with: main)
         player.isMuted = separate
         sound.replaceCurrentItem(with: separate ? audio.map(asset) : nil)
@@ -771,7 +836,7 @@ import MediaPlayer
     }
 
     func changeQuality(_ q: Int) {
-        guard ready,let streams, q != quality, !storySwitching, !changingLanguage else { return }
+        guard ready,!usingProjection,let streams, q != quality, !storySwitching, !changingLanguage else { return }
         recovery = SourceRecovery()
         let track = streams.select(q)
         quality = track.id
@@ -843,6 +908,7 @@ import MediaPlayer
         pause()
         if storyPrompt != nil || storySwitching { return }
         if afterCurrent { setTimer(0); return }
+        if usingProjection { return }
         guard !live,let library,let source,owner == library.account?.id else { return }
         if audioOnly {
             if library.queue.count > 1 { library.next(1) }
@@ -873,6 +939,7 @@ import MediaPlayer
         refreshWork?.cancel(); refreshWork = nil
         recovery = SourceRecovery(); recoveryHint = nil
         languageWork?.cancel(); languageWork = nil
+        projectionQuality = nil
         currentVideo = nil; currentAudio = nil; languages = []; changingLanguage = false
         audioRequest = Pai.autoAudio; audioHint = nil; backupVariants = []
         branchWork?.cancel(); branchWork = nil
@@ -893,6 +960,7 @@ import MediaPlayer
         }
         consumedCuts = []
         localCopy = nil
+        projectionExport?.discard(); projectionExport = nil
         videoHosts = []; audioHosts = []; requestedTime = 0
         source = nil; original = nil; streams = nil; suggestion = nil
         parts = []; subtitles.reset(); bullets = []
@@ -939,6 +1007,35 @@ private final class DelayedSample:NSObject,AVAssetResourceLoaderDelegate {
 }
 
 extension Transport {
+    func exerciseLocalProjection() async throws {
+        guard SampleTransfer.enabled,offline,canPrepareProjection,!player.allowsExternalPlayback else {
+            throw Failure("缓存分轨未正确隔离")
+        }
+        pause()
+        let moment = clock
+        try await prepareProjection()
+        guard let path = projectionExport?.files.first,usingProjection,player.allowsExternalPlayback,
+              sound.currentItem == nil else { throw Failure("投屏合并失败") }
+        for _ in 0..<100 {
+            try await Task.sleep(for:.milliseconds(160))
+            if player.currentItem?.status == .readyToPlay && abs(clock-moment) < 0.45 { break }
+        }
+        guard !playing,abs(clock-moment) < 0.45,player.rate == 0 else { throw Failure("投屏未保持暂停位置") }
+        play()
+        for _ in 0..<100 {
+            try await Task.sleep(for:.milliseconds(160))
+            if hasAdvancingTracks,clock > moment+0.65 { break }
+        }
+        guard usingProjection,hasAdvancingTracks,clock > moment+0.65 else { throw Failure("合并线路未能播放") }
+        let back = clock
+        restoreLocalTracks()
+        for _ in 0..<100 {
+            try await Task.sleep(for:.milliseconds(160))
+            if hasAdvancingTracks,clock > back+0.65 { break }
+        }
+        guard hasAdvancingTracks,clock > back+0.65,separateSound,!player.allowsExternalPlayback,
+              !FileManager.default.fileExists(atPath:path.path) else { throw Failure("本机分轨恢复或清理失败") }
+    }
     func exerciseRecovery(_ library:Library) async throws {
         guard ProcessInfo.processInfo.arguments.contains("--recovery"),library.account == nil else {
             throw Failure("只能在空白模拟器中运行")

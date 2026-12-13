@@ -165,6 +165,7 @@ struct LoginPage: View {
             } footer: {
                 if sms.sent(to:address) {
                     Text("平台已接受发码请求，请查看尾号 \(address.phone.suffix(4)) 的短信。切换号码、地区或登录接口后需要重新获取。")
+                        .accessibilityIdentifier("sms-ticket-accepted")
                     if !code.isEmpty && !Passport.validCode(code) { Text("请输入 6 位数字，保留开头的 0。") }
                 } else if !phone.isEmpty && !address.valid {
                     Text(region.code == "86" ? "请输入中国大陆 11 位手机号。" : "请检查手机号码和所选地区。")
@@ -189,6 +190,7 @@ struct LoginPage: View {
         Button(action: action) {
             Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 32)
         }.buttonStyle(.borderedProminent).disabled(!enabled)
+            .accessibilityIdentifier("passport-submit")
             .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
     }
     private func run(_ action: @escaping @MainActor () async throws -> Void) {

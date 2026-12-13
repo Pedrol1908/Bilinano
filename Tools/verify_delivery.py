@@ -68,6 +68,8 @@ for page in pages:
 player_log = read(preview / "player-tests.log")
 check(any(marker in player_log for marker in ("** TEST SUCCEEDED **", "** TEST EXECUTE SUCCEEDED **"))
       and "testBilingualFullScreen]' passed" in player_log, "AVKit UI test did not pass")
+if int(config["CURRENT_PROJECT_VERSION"]) >= 29:
+    check("testSMSInput]' passed" in player_log, "SMS UI test did not pass")
 processes = read(preview / "jobs.txt").splitlines()
 check(len(processes) >= len(pages) and all("BiliPai.app/BiliPai" in line for line in processes), "Missing process evidence")
 for name, marker in [("plugin", "BPX and BiliPaiPlugin checks passed"), ("fixture", "Fixture passed:"), ("recovery","Recovery passed:"), ("branch", "Branch passed:"), ("subtitles","Subtitles passed:"),

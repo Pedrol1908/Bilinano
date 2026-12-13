@@ -2,6 +2,38 @@
 import XCTest
 
 final class PlayerTests:XCTestCase {
+    // No live service, real phone, login credentials, SMS or account is used.
+    @MainActor func testSMSInput() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--sms-input-check"]
+        app.launch()
+        let phone = app.textFields["sms-phone"]
+        let send = app.buttons["sms-send"]
+        let submit = app.buttons["passport-submit"]
+        let code = app.textFields["sms-code"]
+        XCTAssertTrue(phone.waitForExistence(timeout:30))
+        XCTAssertFalse(send.isEnabled)
+        phone.tap()
+        phone.typeText("1730000000")
+        XCTAssertFalse(send.isEnabled)
+        phone.typeText("0")
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["sms-ticket-accepted"].waitForExistence(timeout:15))
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertFalse(submit.isEnabled)
+        code.tap()
+        code.typeText("00001")
+        XCTAssertFalse(submit.isEnabled)
+        code.typeText("2")
+        XCTAssertTrue(submit.isEnabled)
+        phone.tap()
+        phone.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertFalse(app.staticTexts["sms-ticket-accepted"].exists)
+    }
+
     @MainActor func testBilingualFullScreen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

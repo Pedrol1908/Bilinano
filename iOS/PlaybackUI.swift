@@ -110,6 +110,7 @@ struct DetailPlayer: View {
     @State private var showCoin = false
     @State private var pickingCache = false
     @State private var showingCaptions = false
+    @State private var projectionPanel = false
     @State private var tools = false
     @State private var soundtrack = false
     @State private var showingSummary = false
@@ -188,6 +189,7 @@ struct DetailPlayer: View {
         .sheet(isPresented:$showingCaptions) {
             CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
         }
+        .sheet(isPresented:$projectionPanel) { ProjectionPanel(engine:engine) }
         .sheet(isPresented:$pickingCache) { PrivacyGate { CachePicker(item:entry,parts:engine.parts) } }
         .sheet(isPresented:$showCoin) { CoinSheet(item:entry) }
         .sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
@@ -316,8 +318,10 @@ struct DetailPlayer: View {
             }
             if !engine.live { RateAction(engine: engine) }
             Menu {
-                TrackControls(engine:engine)
-                if !engine.qualities.isEmpty {
+                Button { projectionPanel = true } label: { Label("投屏与 AirPlay",systemImage:"airplayvideo") }
+                    .disabled(!engine.ready)
+                if !engine.usingProjection { TrackControls(engine:engine) }
+                if !engine.usingProjection && !engine.qualities.isEmpty {
                     Section("清晰度") {
                         ForEach(engine.qualities, id: \.self) { code in
                             Button { engine.changeQuality(code) } label: {
@@ -370,7 +374,9 @@ struct DetailPlayer: View {
                 Label(Format.count(entry.danmaku), systemImage: "text.bubble")
                 Text(Format.age(entry.date))
             }.font(.caption).foregroundStyle(.secondary)
-            TrackSummary(engine:engine)
+            if engine.usingProjection {
+                Button { projectionPanel = true } label: { Label("投屏线路 · 选择设备或返回本机",systemImage:"airplayvideo") }
+            } else { TrackSummary(engine:engine) }
             ChapterList(engine:engine,segments:segments)
             if !tags.isEmpty {
                 ScrollView(.horizontal) {
@@ -490,7 +496,12 @@ struct Listen: View {
                             Text(entry.name).font(.subheadline).foregroundStyle(.secondary)
                             if engine.busy || engine.buffering { ProgressView() }
                             if let error = engine.error { Text(error).foregroundStyle(.secondary).font(.footnote) }
-                            TrackSummary(engine:engine)
+                            HStack {
+                                TrackSummary(engine:engine)
+                                Spacer()
+                                Text("音频输出").font(.footnote)
+                                SystemRoutePicker(video:false).frame(width:44,height:44)
+                            }
                             if !engine.audioOptions.isEmpty || !engine.languages.isEmpty {
                                 Menu("音质与配音") { TrackControls(engine:engine) }
                             }
@@ -633,7 +644,12 @@ extension DetailPlayer {
                                           stored.audio.map({ CacheTransfer.size($0) }) == 726830 else {
                                         PlaybackCheck.report("Fixture size or offline routing failed",name:"fixture"); return
                                     }
-                                    PlaybackCheck.report("Fixture passed: BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume and 1.25x seek. " + engine.playbackDiagnostics,name:"fixture")
+                                    do { try await engine.exerciseLocalProjection() }
+                                    catch {
+                                        PlaybackCheck.report("Fixture projection failed " + ((error as? Failure)?.message ?? "media") + " " + engine.playbackDiagnostics,name:"fixture")
+                                        return
+                                    }
+                                    PlaybackCheck.report("Fixture passed: BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, 1.25x seek, projection and local restore. " + engine.playbackDiagnostics,name:"fixture")
                                     return
                                 }
                                 PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)

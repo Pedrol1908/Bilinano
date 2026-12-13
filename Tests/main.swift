@@ -952,4 +952,25 @@ let wireSMSForm = WBI.form(webSMSSubmit).split(separator:"&").map(String.init)
 check(wireSMSForm.contains("cid=86") && wireSMSForm.contains("source=main_web") && wireSMSForm.contains("code=000012"),"verify encoded mainland form with leading zeroes")
 check(hdTrialForm["cid"] == hdTrialSend["cid"] && hdTrialForm["tel"] == hdTrialSend["tel"] && hdTrialForm["source"] == nil,"retain verified HD flow")
 
+// VideoCastPolicy. No account, actual media request or physical receiver.
+var castItem = selectedPart
+castItem.aid = 103
+let castGuest = try Projection.fields(castItem,quality:0,access:nil,timestamp:1234)
+check(castGuest["object_id"] == "103" && castGuest["cid"] == "2" && castGuest["playurl_type"] == "1","TV cast regular item")
+check(castGuest["qn"] == "80" && castGuest["ts"] == "1234" && castGuest["is_proj"] == "1","cast default quality")
+check(castGuest["sign"]?.count == 32 && castGuest["appkey"] == Pai.tvApp && castGuest["access_key"] == nil && castGuest["mobile_access_key"] == nil,"no app credential for guest")
+castItem.episode = 905
+let castEpisode = try Projection.fields(castItem,quality:64,access:"synthetic",timestamp:1234)
+check(castEpisode["object_id"] == "905" && castEpisode["playurl_type"] == "2" && castEpisode["qn"] == "64","series cast uses episode id")
+check(castEpisode["appkey"] == Pai.hdApp && castEpisode["mobi_app"] == "android_hd" && castEpisode["access_key"] == castEpisode["mobile_access_key"],"match HD app authorization")
+castItem.cid = 0
+check((try? Projection.fields(castItem,quality:80,access:nil)) == nil,"no TV request for unknown part")
+let singleCast = try Projection(Wire(["quality":64,"durl":[["url":"https://v.bilivideo.com/file","backup_url":["https://v.bilivideo.com/file","https://v.bilivideo.cn/file"]]]]))
+check(singleCast.urls.count == 2 && singleCast.quality == 64 && singleCast.urls[0].host == "v.bilivideo.com","TV single file and distinct backups")
+check((try? Projection(Wire(["dash":["video":[["baseUrl":"https://v.bilivideo.com/video"]]]]))) == nil,"never hand separate DASH video to a receiver as a complete title")
+check((try? Projection(Wire(["durl":[["url":"https://v.bilivideo.com/a"],["url":"https://v.bilivideo.com/b"]]]))) == nil,"no partial multi-segment cast")
+check((try? Projection(Wire(["durl":[["url":"https://v.bilivideo.com/a?access_key=fixture"]]]))) == nil,"no API access key in receiver URL")
+check((try? Projection(Wire(["durl":[["url":"https://bilivideo.com.example.org/a"]]]))) == nil,"reject media lookalike domain")
+check((try? Projection(Wire(["v_voucher":"challenge","durl":[["url":"https://v.bilivideo.com/file"]]]))) == nil,"respect verification before projecting")
+
 print("Passed \(checks) BiliPai policy and model checks.")

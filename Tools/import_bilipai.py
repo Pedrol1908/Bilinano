@@ -53,6 +53,8 @@ app_sign = kotlin("AppSignUtils")
 phone = kotlin("LoginPhonePolicy")
 regions = re.findall(r'phoneRegion\(cid = (\d+), countryId = "(\d+)", name = localizedString\([^,]+, "([^"]+)"', phone)
 assert len(regions) >= 10
+tv_key = extract(app_sign, r'val TV_APP_KEY = "(\w+)"')
+tv_salt = extract(app_sign, r'val TV_APP_SEC = "(\w+)"')
 app_key = extract(app_sign, r'val ANDROID_HD_APP_KEY = "(\w+)"')
 app_sec = extract(app_sign, r'val ANDROID_HD_APP_SEC = "(\w+)"')
 screens = re.findall(r'object (\w+)\s*:\s*ScreenRoutes\("([^"]+)"', kotlin("ScreenRoutes"))
@@ -81,7 +83,7 @@ resume = kotlin("ResumePlaybackPolicy")
 # Resolve Retrofit annotations by method name, retaining the HTTP method.
 names = """
 getNavInfo getSpi getRecommendParams getPopularVideos getRankingVideos getRegionVideos getVideoInfo
-getRelatedVideos getPlayUrl getPlayUrlLegacy getDanmakuSeg getReplyListLegacy getPlayerInfo getInteractEdgeInfo
+getRelatedVideos getPlayUrl getPlayUrlLegacy getTvPlayUrl getDanmakuSeg getReplyListLegacy getPlayerInfo getInteractEdgeInfo
 getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getHistoryList
 getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
 getWatchLaterPage deleteMultipleFromWatchLater clearWatchLater copyWatchLaterToFavorite moveWatchLaterToFavorite
@@ -142,6 +144,8 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "    static let partitions: [(Int,String)] = [" + ", ".join(f'({i},"{name}")' for i,name in partitions) + "]",
         "    static let seasonTypes: [Int:Int] = [" + ", ".join(f'{i}:{v}' for i,v in special.items()) + "]",
         "    static let regions: [(Int,String,String)] = [" + ", ".join(f'({cid},"{dial}","{label}")' for cid,dial,label in regions) + "]",
+        '    static let tvApp = "' + tv_key + '"',
+        '    static let tvSalt = "' + tv_salt + '"',
         '    static let hdApp = "' + app_key + '"',
         '    static let hdSalt = "' + app_sec + '"',
         '    static let revision = "' + SHA + '"',
@@ -213,12 +217,13 @@ ports = {
     "App.swift Design.swift": "HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens",
     "Policies.swift": "HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
     "Models.swift": "FeedBatchDownload FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",
-    "Network.swift Account.swift": "FeedBatchDownload ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
+    "Network.swift Account.swift": "VideoCastPolicy FeedBatchDownload ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
     "DashPolicy.swift TrackControls.swift": "VideoQuality VideoResponse PlayerSettingsStore AudioStreamModels AudioStreamSelectionPolicy AdaptiveDashTrackPolicy VideoLoadPolicy BottomControlBar VideoSettingsPanel DownloadPreferenceControls",
     "Catalog.swift Explore.swift": "CdnUrlClassifier VideoResponse VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
     "Library.swift": "PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
+    "Projection.swift ProjectionPanel.swift": "VideoCastPolicy VideoRepository AppSignUtils DownloadTrackMuxer",
     "Recovery.swift": "VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
-    "Transport.swift PlaybackUI.swift": "PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
+    "Transport.swift PlaybackUI.swift": "VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
     "Danmaku.swift": "DanmakuProto DanmakuParser",

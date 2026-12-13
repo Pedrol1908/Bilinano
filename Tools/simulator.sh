@@ -69,6 +69,7 @@ for page in fixture recovery branch subtitles sms password discovery settings ai
     xcodebuild test-without-building -project BiliPai.xcodeproj -scheme PlayerChecks \
       -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/sim \
       -parallel-testing-enabled NO -only-testing:BiliPaiUITests/PlayerTests/testBilingualFullScreen \
+      -only-testing:BiliPaiUITests/PlayerTests/testSMSInput \
       > build/player-tests.log 2>&1 &
     test_pid=$!
     captured=0

@@ -14,7 +14,9 @@ struct BiliPaiApp: App {
         WindowGroup {
             Group {
                 #if DEBUG && targetEnvironment(simulator)
-                if ProcessInfo.processInfo.arguments.contains("--discovery") {
+                if ProcessInfo.processInfo.arguments.contains("--sms-input-check") {
+                    LoginPage()
+                } else if ProcessInfo.processInfo.arguments.contains("--discovery") {
                     NavigationStack { Discovery().destinations() }
                 } else if ProcessInfo.processInfo.arguments.contains("--settings") {
                     SettingsPage()
@@ -46,7 +48,12 @@ struct BiliPaiApp: App {
                 .tint(skin ? Color.sakura("bottomBarSelectedTint") : Color(pai:tint))
                 .preferredColorScheme(style == 1 ? .light : style == 2 ? .dark : nil)
                 .onChange(of:phase) { if phase == .background { library.privacy.lock() } }
-                .task { await library.restore() }
+                .task {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if ProcessInfo.processInfo.arguments.contains("--sms-input-check") { return }
+                    #endif
+                    await library.restore()
+                }
         }
     }
 }

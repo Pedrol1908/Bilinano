@@ -315,6 +315,7 @@
     "app/src/main/java/com/android/purebilibili/feature/login/LoginViewModel.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/LoginActivityRequestPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SessionRepository.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/LoginModels.kt"
   ],
   "DashPolicy.swift TrackControls.swift": [
@@ -352,6 +353,12 @@
     "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoRoutingPolicy.kt"
   ],
+  "Projection.swift ProjectionPanel.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/AppSignUtils.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt"
+  ],
   "Recovery.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
@@ -359,8 +366,10 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicy.kt"
   ],
   "Transport.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",

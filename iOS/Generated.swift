@@ -13,6 +13,7 @@ struct Endpoint: Sendable {
     static let getRelatedVideos = Endpoint(url: "https://api.bilibili.com/x/web-interface/archive/related", post: false)
     static let getPlayUrl = Endpoint(url: "https://api.bilibili.com/x/player/wbi/playurl", post: false)
     static let getPlayUrlLegacy = Endpoint(url: "https://api.bilibili.com/x/player/playurl", post: false)
+    static let getTvPlayUrl = Endpoint(url: "https://api.bilibili.com/x/tv/playurl", post: false)
     static let getDanmakuSeg = Endpoint(url: "https://api.bilibili.com/x/v2/dm/web/seg.so", post: false)
     static let getReplyListLegacy = Endpoint(url: "https://api.bilibili.com/x/v2/reply", post: false)
     static let getPlayerInfo = Endpoint(url: "https://api.bilibili.com/x/player/wbi/v2", post: false)
@@ -185,6 +186,8 @@ enum Pai {
     static let partitions: [(Int,String)] = [(1,"动画"), (13,"番剧"), (167,"国创"), (3,"音乐"), (129,"舞蹈"), (4,"游戏"), (36,"知识"), (188,"科技"), (234,"运动"), (223,"汽车"), (160,"生活"), (211,"美食"), (217,"动物圈"), (119,"鬼畜"), (155,"时尚"), (202,"资讯"), (5,"娱乐"), (23,"电影"), (11,"电视剧"), (177,"纪录片"), (181,"影视")]
     static let seasonTypes: [Int:Int] = [13:1, 167:4, 23:2, 11:5, 177:3]
     static let regions: [(Int,String,String)] = [(1,"86","中国大陆"), (5,"852","中国香港特别行政区"), (2,"853","中国澳门特别行政区"), (3,"886","中国台湾"), (4,"1","美国"), (9,"1","加拿大"), (10,"81","日本"), (12,"82","韩国"), (11,"65","新加坡"), (13,"60","马来西亚"), (7,"61","澳大利亚"), (14,"44","英国"), (8,"33","法国"), (16,"49","德国")]
+    static let tvApp = "4409e2ce8ffd12b8"
+    static let tvSalt = "59b43e04ad6965f34319062b478f83dd"
     static let hdApp = "dfca71928277209b"
     static let hdSalt = "b5475a8825547a4fc26c7d518eaaa02e"
     static let revision = "1df2f37e78d8c64a4238fecf0f6eb38934241d8b"
