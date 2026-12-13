@@ -185,6 +185,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "ChapterControls.swift ChapterPolicy.swift": "ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",
     "Push.swift PushSettings.swift": "PushCrypto PushConfigTransfer PushConfigStore PushPayload PushIngressRouter CustomPushSettingsScreen BiliPaiNotificationDispatcher",
@@ -196,7 +197,7 @@ ports = {
     "Transfer.swift Scanner.swift": "BiliPaiTransferCrypto BiliPaiTransferChunks BiliPaiTransferSession QrTransferModels BiliPaiSessionBundle BiliPaiTransferScanner OfficialQrAuthorizationContent",
     "History.swift": "HistoryRepository PersonalRecapScreen",
     "Watch.swift PlayerTools.swift": "VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
-    "Space.swift": "SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",
+    "Space.swift ProfileImages.swift": "SpaceBannerPullConnection ProfileAvatarExpansion SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",
     "Browse.swift Discovery.swift": "PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "Social.swift Discussion.swift Activity.swift": "CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",
     "Mail.swift Inbox.swift": "MessageResponse MessageRepository MessageSendPayloadFactory AccountLedgerRepository AccountLedgerResponse AccountLoginActivityResponse AccountLoginActivityRepository",

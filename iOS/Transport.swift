@@ -21,6 +21,7 @@ import MediaPlayer
     private(set) var duration = 0.0
     private(set) var quality = 0
     private(set) var rate: Float = 1
+    private(set) var volume:Float = 1
     private(set) var countdown: Date?
     private(set) var afterCurrent = false
     private(set) var captionRows: [Subtitle] = []
@@ -214,8 +215,8 @@ import MediaPlayer
         if let countdown {
             let left = countdown.timeIntervalSinceNow
             let scale = ProgressPolicy.fade(remaining: left)
-            player.volume = scale
-            sound.volume = scale
+            player.volume = volume * scale
+            sound.volume = volume * scale
             if left <= 0 { pause(); setTimer(0) }
         }
         if hasPlayed && abs(Int(clock) - lastSaved) >= 10 {
@@ -267,8 +268,13 @@ import MediaPlayer
     func setTimer(_ minutes: Int) {
         countdown = minutes > 0 ? Date.now.addingTimeInterval(Double(minutes * 60)) : nil
         afterCurrent = minutes == -1
-        player.volume = 1
-        sound.volume = 1
+        adjustVolume(0)
+    }
+    func adjustVolume(_ delta:Float) {
+        volume = min(1,max(0,volume+delta))
+        let factor = countdown.map { ProgressPolicy.fade(remaining:$0.timeIntervalSinceNow) } ?? 1
+        player.volume = volume * factor
+        sound.volume = volume * factor
     }
     func play() {
         guard ready else { return }

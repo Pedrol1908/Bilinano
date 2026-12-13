@@ -4,7 +4,14 @@ import SwiftUI
 struct SpacePanel: View {
     let person: Media
     @Environment(Library.self) private var library
+    @Environment(\.colorScheme) private var scheme
     @State private var card = Wire()
+    private var banners:[String] {
+        var urls = card["top_images"].list.map { $0.first("fullCover","header") }
+        urls.append(scheme == .dark ? card.first("night_top_photo","top_photo") : card["top_photo"].text)
+        var seen = Set<String>()
+        return urls.filter { $0.secureURL != nil && seen.insert($0).inserted }
+    }
     @State private var stats = Wire()
     @State private var relation: Int?
     @State private var action = 0
@@ -23,8 +30,9 @@ struct SpacePanel: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            ProfileImages(images:banners)
             HStack(spacing: 12) {
-                Cover(card["face"].text.or(person.avatar), symbol: "person.fill").frame(width: 68,height: 68).clipShape(Circle())
+                ProfileImages(images:[card["face"].text.or(person.avatar)],avatar:true)
                 VStack(alignment: .leading,spacing: 6) {
                     Text(card["name"].text.or(person.name)).font(.title3.bold())
                     Text("UID \(String(person.mid))").font(.caption).foregroundStyle(.secondary)
@@ -39,6 +47,12 @@ struct SpacePanel: View {
                         }.buttonStyle(.borderedProminent)
                     }
                 }
+            }
+            if !card["official"]["title"].text.isEmpty {
+                Label(card["official"]["title"].text,systemImage:"checkmark.seal.fill").font(.footnote).foregroundStyle(.orange)
+            }
+            if card["live_room"]["liveStatus"].int == 1,let live = Media(card["live_room"],kind:.live) {
+                NavigationLink(value:live) { Label("正在直播 · " + live.title,systemImage:"dot.radiowaves.left.and.right") }
             }
             if !card["sign"].text.isEmpty { Text(card["sign"].text).font(.subheadline).foregroundStyle(.secondary) }
             HStack {
@@ -76,7 +90,10 @@ struct SpacePanel: View {
     }
     private func load() async {
         let mid = String(person.mid)
-        if let data = try? await Service.shared.request(.getUserCard, ["mid":mid,"photo":"true"]) {
+        if let info = try? await Service.shared.request(.getSpaceInfo,["mid":mid],signed:true),info["mid"].text == mid {
+            card = info
+            if info["is_followed"].exists { relation = info["is_followed"].yes ? 2 : 0 }
+        } else if !Task.isCancelled, let data = try? await Service.shared.request(.getUserCard, ["mid":mid,"photo":"true"]) {
             card = data["card"]
             if data["following"].exists { relation = data["following"].yes ? 2 : 0 }
         }

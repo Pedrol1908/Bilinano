@@ -226,4 +226,21 @@ check(PaiScript.playable("file:///var/fake.mov") == nil && PaiScript.playable("h
 let sampleStream = "https://example.org/video.m4v"
 check(PaiScript.streams(Wire(["videoUrl":sampleStream,"streams":[["url":sampleStream],["url":"bad"]]])).count == 1,"deduplicate script streams")
 
+
+let chapterSegments = Chapter.normalized([
+    Wire(["from":12,"to":45,"content":"中篇"]),Wire(["from":-10,"to":15,"content":"序章"]),
+    Wire(["from":21,"to":32,"content":"包含"]),Wire(["from":60,"to":130,"content":"末章"]),
+    Wire(["from":49,"to":50,"content":"  "])], duration:100)
+check(chapterSegments.count == 3 && chapterSegments[0].start == 0 && chapterSegments[2].end == 100,"clip, sort, discard empty or covered chapters")
+check(chapterSegments[1].start == 15 && chapterSegments[1].seek == 12,"display cropped overlap but seek original start")
+check(Chapter.at(14.99,in:chapterSegments)?.text == "序章" && Chapter.at(15,in:chapterSegments)?.text == "中篇","chapter boundary")
+check(Chapter.at(52,in:chapterSegments) == nil && Chapter.at(100,in:chapterSegments)?.text == "末章","chapter gaps and end")
+check(chapterSegments[1].fraction(30) == 0.5 && chapterSegments[1].fraction(110) == 1,"animated segment fill")
+check(TwoFingerRate.target(1,axis:1,x:78,y:0,width:600,height:300) == nil,"reject perpendicular speed gesture")
+check(TwoFingerRate.target(1,axis:1,x:0,y:73,width:600,height:300) == 0.75,"vertical down decreases rate")
+check(TwoFingerRate.target(1,axis:2,x:118,y:0,width:1000,height:500) == 1,"proportional drag threshold")
+check(TwoFingerRate.target(1,axis:2,x:120,y:0,width:1000,height:500) == 1.25,"horizontal right increases rate")
+check(TwoFingerRate.target(1,axis:2,x:-9000,y:0,width:1000,height:500) == Pai.speeds.first,"speed lower bound")
+check(TwoFingerRate.target(1,axis:0,x:100,y:-100,width:100,height:100) == nil,"gesture disabled")
+
 print("Passed \(checks) BiliPai policy and model checks.")

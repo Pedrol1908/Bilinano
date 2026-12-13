@@ -15,7 +15,7 @@
 | TopicDetail | 部分 | 从搜索或动态进入话题动态分页，缺少多种话题排序 | Activity.swift |
 | Settings | 部分 | 首页右上角或我的设置，具体项目见下文 | Account.swift |
 | Login | 部分 | 短信、密码、TV 与网页扫码、本人 Cookie、官方网页、多账号、加密传输。授权另一台设备时打开官方确认页。部分安全中心流程仍需官网处理 | Login.swift |
-| Profile | 部分 | 账号资料与个人入口，未提供所有个人资料编辑与会员功能 | Account.swift |
+| Profile | 部分 | 账号资料、下拉查看头像与个人入口，未提供所有个人资料编辑与会员功能 | Account.swift |
 | AccountLedger | 有实现 | 我的账号记录中查看硬币和经验记录 | Inbox.swift |
 | AicuQuery | 部分 | 我的和 UP 主空间可进入 Aicu，单独同意后可按 UID、关键词、日期和层级查询评论与弹幕，支持排队、热搜、翻页和原内容跳转，未定位具体楼层 | AicuPage.swift |
 | History | 部分 | 本机与云端视频记录、搜索已加载记录、翻页和单项删除，云端暂限视频，进度同步默认关闭 | History.swift |
@@ -43,7 +43,7 @@
 | OpenSourceLicenses | 有实现 | 设置中查看 GPLv3 和原作者声明 | Account.swift |
 | AppearanceSettings | 部分 | 跟随系统、浅色、深色、主题色和液态玻璃，未覆盖 Android 皮肤 | Account.swift |
 | HomeSettings | 部分 | 首页频道排序、列数与缩放，缺少全部推荐过滤选项 | Account.swift |
-| PlaybackSettings | 部分 | 画质、自动播放、续播、倍速和弹幕样式，未移植所有解码器和高级手势 | PlayerTools.swift |
+| PlaybackSettings | 部分 | 画质、自动播放、续播、倍速和弹幕样式，分段章节、双指横向或纵向调速、鼠标滚轮，未移植所有解码器和高级手势 | PlayerTools.swift |
 | SpacePrivacySettings | 有实现 | 按服务器提供的字段展示开关，处理反向字段，仅提交变化 | SettingsTools.swift |
 | LoginActivitySettings | 部分 | 硬币、经验与登录记录中可查看登录日志。未实现完整设备列表 | Inbox.swift |
 | PermissionSettings | 系统 | 查看相机授权状态，进入系统设置管理权限 | SettingsTools.swift |
@@ -62,8 +62,8 @@
 | CommentFraudHistorySettings | 部分 | 可选保存本人近期评论，手动核对访客接口的返回页，未命中不能推断删除或屏蔽 | Management.swift |
 | IconSettings | 部分 | 系统切换 8 款上游图标，明暗与着色交由 iOS，Monet 使用默认配色，无自定义色板 | IconSettings.swift |
 | AnimationSettings | 部分 | 减少应用内动画和底栏收起，缺少精细动画参数 | SettingsTools.swift |
-| VideoPlayer | 部分 | 播放、选集、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。缺少互动分支、完整投屏、字幕编辑等 | PlaybackUI.swift |
-| Space | 部分 | 作者资料、投稿、动态、合集、专栏、音频、关注与粉丝。未覆盖商店、支持者和勋章墙 | Space.swift |
+| VideoPlayer | 部分 | 播放、分段章节、横屏选集、大屏侧栏、视频标签、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。缺少互动分支、完整投屏、字幕编辑等 | PlaybackUI.swift |
+| Space | 部分 | 作者资料、可下拉的空间头图、开播入口、投稿、动态、合集、专栏、音频、关注与粉丝。未覆盖商店、支持者和勋章墙 | Space.swift |
 | SeasonSeriesDetail | 有实现 | 合集和系列分别查询并分页 | Browse.swift |
 | Live | 部分 | HLS、近期弹幕每十秒轮询、手动发送和关键词过滤。没有实时长连接、礼物、投票、勋章与房管工具 | PlayerTools.swift |
 | AudioMode | 部分 | 听视频、后台音频和系统播放控制，需真机验证耳机与锁屏 | Transport.swift |

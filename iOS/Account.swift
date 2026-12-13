@@ -11,7 +11,7 @@ struct Profile: View {
             List {
                 Section {
                     HStack(spacing: 14) {
-                        Cover(library.account?.face ?? "", symbol: "person.fill").frame(width: 62, height: 62).clipShape(Circle())
+                        ProfileImages(images:[library.account?.face ?? ""],avatar:true,size:62)
                         VStack(alignment: .leading, spacing: 6) {
                             Text(library.account?.name ?? "未登录").font(.title3.bold())
                             if let user = library.account {
@@ -214,6 +214,7 @@ struct SettingsPage: View {
                     Toggle("自动播放", isOn: $autoplay)
                     Toggle("记忆播放进度", isOn: $remember)
                     Toggle("显示弹幕", isOn: $danmaku)
+                    NavigationLink("章节与播放手势") { PlaybackGestures() }
                     NavigationLink("键盘和手柄") { PlayerInputSettings() }
                     NavigationLink("弹幕样式与屏蔽") { BulletPreferences() }
                 }

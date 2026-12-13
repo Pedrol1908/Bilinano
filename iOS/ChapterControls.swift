@@ -1,0 +1,201 @@
+// GPL-3.0 · ViewPointSegmentBar, TwoFingerSpeedFeedbackOverlay and player gesture policy
+import SwiftUI
+import AVKit
+
+struct ChapterRibbon: View {
+    let engine: Transport
+    let segments:[Chapter]
+    @AppStorage("sakura") private var skin = false
+    private var highlight:Color { skin ? .sakura("seekbarAccent") : .accentColor }
+    var body: some View {
+        let total = max(1,engine.duration)
+        let position = engine.clock
+        GeometryReader { size in
+            let width = max(1,size.width)
+            Canvas { context, bounds in
+                for segment in segments {
+                    let x = width * segment.start/total
+                    let length = max(1,width * (segment.end-segment.start)/total - 2)
+                    let rect = CGRect(x:x,y:9,width:length,height:5)
+                    let fill = segment.fraction(position)
+                    context.fill(Path(roundedRect:rect,cornerRadius:2),with:.color(.gray.opacity(0.35)))
+                    if fill > 0 {
+                        let played = CGRect(x:x,y:9,width:length*fill,height:5)
+                        context.fill(Path(roundedRect:played,cornerRadius:2),with:.color(highlight))
+                    }
+                }
+                let cx = min(width-5,max(5,width*position/total))
+                context.fill(Path(ellipseIn:CGRect(x:cx-5,y:6.5,width:10,height:10)),with:.color(highlight))
+            }.contentShape(Rectangle())
+                .onTapGesture { point in
+                    if let chapter = Chapter.at(point.x/width*total,in:segments) { engine.seek(chapter.seek) }
+                }
+        }.frame(height:23).padding(.horizontal,14)
+            .accessibilityElement().accessibilityLabel("章节进度")
+            .accessibilityValue(Chapter.at(position,in:segments)?.text ?? "章节间隙")
+            .accessibilityAdjustableAction { direction in
+                if direction == .increment, let next = segments.first(where:{ $0.start > position }) { engine.seek(next.seek) }
+                if direction == .decrement, let prev = segments.last(where:{ $0.start < position - 1 }) { engine.seek(prev.seek) }
+            }
+    }
+}
+
+struct ChapterList: View {
+    let engine:Transport
+    let segments:[Chapter]
+    var body: some View {
+        if !segments.isEmpty {
+            DisclosureGroup {
+                ForEach(segments) { part in
+                    Button { engine.seek(part.seek) } label: {
+                        HStack {
+                            if !part.image.isEmpty {
+                                Cover(part.image).frame(width:80,height:45).clipShape(.rect(cornerRadius:6))
+                            }
+                            Text(Format.clock(Int(part.seek))).monospacedDigit()
+                            Text(part.text).foregroundStyle(.primary).lineLimit(2)
+                            Spacer()
+                            if Chapter.at(engine.clock,in:segments)?.id == part.id { Image(systemName:"waveform") }
+                        }.font(.subheadline).padding(.vertical,3)
+                    }
+                }
+            } label: {
+                Label("章节 · " + (Chapter.at(engine.clock,in:segments)?.text ?? "\(segments.count) 节"),systemImage:"list.bullet.rectangle")
+                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+            }
+        }
+    }
+}
+
+struct PlaybackGestures: View {
+    @AppStorage("chapterPosition") private var position = 1
+    @AppStorage("speedGesture") private var axis = 0
+    @AppStorage("pointerControl") private var pointer = false
+    @AppStorage("wideSidePanel") private var side = true
+    var body: some View {
+        Form {
+            Section {
+                Picker("章节进度条",selection:$position) {
+                    Text("隐藏").tag(0); Text("底部").tag(1); Text("顶部").tag(2)
+                }
+                Toggle("大屏横向显示详情侧栏",isOn:$side)
+            } footer: { Text("有章节的视频可点按分段跳转，详情中也可展开完整章节列表。") }
+            Section {
+                Picker("双指滑动调速",selection:$axis) {
+                    Text("关闭").tag(0); Text("上下滑动").tag(1); Text("左右滑动").tag(2)
+                }
+                Toggle("鼠标滚轮控制",isOn:$pointer)
+            } footer: { Text("横屏或全屏且未放大时，双指向上或向右滑动加速，反向减速。滚轮上下调整播放器音量，左右滑动调整进度。直播不支持调速和跳转。") }
+        }.navigationTitle("章节与播放手势")
+    }
+}
+
+struct NativePlayer: UIViewControllerRepresentable {
+    let engine: Transport
+    let landscape: Bool
+    @AppStorage("speedGesture") private var axis = 0
+    @AppStorage("pointerControl") private var pointer = false
+    func makeCoordinator() -> Coordinator { Coordinator(engine) }
+    func makeUIViewController(context:Context) -> AVPlayerViewController {
+        let native = AVPlayerViewController()
+        native.player = engine.player
+        native.allowsPictureInPicturePlayback = true
+        native.canStartPictureInPictureAutomaticallyFromInline = true
+        native.videoGravity = .resizeAspect
+        native.delegate = context.coordinator
+        context.coordinator.install(native)
+        return native
+    }
+    func updateUIViewController(_ controller:AVPlayerViewController,context:Context) {
+        if controller.player !== engine.player { controller.player = engine.player }
+        context.coordinator.landscape = landscape
+        context.coordinator.axis = axis
+        context.coordinator.pointer = pointer
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate, AVPlayerViewControllerDelegate {
+        let engine:Transport
+        var axis = 0
+        var pointer = false
+        var landscape = false
+        private var full = false
+        private var base:Float = 1
+        private var locked = false
+        private var lastDistance:CGFloat = 0
+        private weak var controller:AVPlayerViewController?
+        private let status = UILabel()
+        private var dismiss:Task<Void,Never>?
+        private let pan = UIPanGestureRecognizer()
+        private let wheel = UIPanGestureRecognizer()
+        init(_ engine:Transport) { self.engine = engine }
+        func install(_ view:AVPlayerViewController) {
+            controller = view
+            pan.minimumNumberOfTouches = 2; pan.maximumNumberOfTouches = 2
+            pan.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+            wheel.allowedScrollTypesMask = [.continuous,.discrete]
+            wheel.allowedTouchTypes = []
+            for gesture in [pan,wheel] {
+                gesture.addTarget(self,action:#selector(move(_:)))
+                gesture.delegate = self; gesture.cancelsTouchesInView = false
+                view.view.addGestureRecognizer(gesture)
+            }
+            if let overlay = view.contentOverlayView {
+                status.backgroundColor = UIColor.black.withAlphaComponent(0.72)
+                status.textColor = .white
+                status.font = .monospacedDigitSystemFont(ofSize:18,weight:.semibold)
+                status.layer.cornerRadius = 12; status.clipsToBounds = true
+                status.textAlignment = .center; status.isHidden = true
+                status.translatesAutoresizingMaskIntoConstraints = false
+                overlay.addSubview(status)
+                NSLayoutConstraint.activate([status.centerXAnchor.constraint(equalTo:overlay.centerXAnchor),
+                    status.centerYAnchor.constraint(equalTo:overlay.centerYAnchor),status.widthAnchor.constraint(equalToConstant:124),
+                    status.heightAnchor.constraint(equalToConstant:48)])
+            }
+        }
+        func playerViewController(_ playerViewController:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
+            full = true
+        }
+        func playerViewController(_ playerViewController:AVPlayerViewController,willEndFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
+            full = false
+        }
+        func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
+            guard engine.ready else { return false }
+            if gestureRecognizer === wheel { return pointer }
+            return axis != 0 && !engine.live && (landscape || full) && controller?.videoGravity == .resizeAspect
+        }
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool { true }
+        @objc private func move(_ gesture:UIPanGestureRecognizer) {
+            guard let view = gesture.view else { return }
+            let delta = gesture.translation(in:view)
+            if gesture.state == .began { base = engine.rate; locked = false; lastDistance = 0 }
+            guard gesture.state == .changed || gesture.state == .began else { return }
+            if gesture === wheel {
+                if abs(delta.x) > abs(delta.y) && !engine.live {
+                    let step = (delta.x-lastDistance)/3
+                    if abs(step) >= 1 {
+                        lastDistance = delta.x
+                        engine.seek(engine.clock + step)
+                        show(Format.clock(Int(engine.clock)))
+                    }
+                } else if abs(delta.y) > abs(delta.x) {
+                    engine.adjustVolume(Float(-delta.y/350))
+                    show("音量 \(Int(engine.volume*100))%")
+                    gesture.setTranslation(.zero,in:view)
+                    lastDistance = 0
+                }
+            } else if let speed = TwoFingerRate.target(base,axis:axis,x:delta.x,y:delta.y,width:view.bounds.width,height:view.bounds.height,locked:locked) {
+                locked = true
+                if engine.rate != speed { engine.speed(speed) }
+                show(String(format:"%g×",speed))
+            }
+        }
+        private func show(_ value:String) {
+            status.text = value; status.isHidden = false
+            dismiss?.cancel()
+            dismiss = Task { [weak self] in
+                do { try await Task.sleep(for:.seconds(1)) } catch { return }
+                self?.status.isHidden = true
+            }
+        }
+    }
+}

@@ -82,21 +82,6 @@ private struct RateAction: View {
     }
 }
 
-private struct NativePlayer: UIViewControllerRepresentable {
-    let player: AVPlayer
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let native = AVPlayerViewController()
-        native.player = player
-        native.allowsPictureInPicturePlayback = true
-        native.canStartPictureInPictureAutomaticallyFromInline = true
-        native.videoGravity = .resizeAspect
-        return native
-    }
-    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        if controller.player !== player { controller.player = player }
-    }
-}
-
 struct Detail: View {
     let item: Media
     var jump: Int? = nil
@@ -104,6 +89,10 @@ struct Detail: View {
     @State private var engine = Transport()
     @State private var area = 0
     @State private var related: [Media] = []
+    @State private var segments:[Chapter] = []
+    @State private var tags:[String] = []
+    @AppStorage("wideSidePanel") private var widePanel = true
+    @AppStorage("chapterPosition") private var chapterPosition = 1
     @State private var relatedError: String?
     @State private var memoText = ""
     @State private var noteMoment: Int?
@@ -123,50 +112,18 @@ struct Detail: View {
     var body: some View {
         @Bindable var model = engine
         GeometryReader { geo in
-            let sideways = geo.size.width > geo.size.height * 1.35
-            VStack(spacing: 0) {
-                ZStack {
-                    Color.black
-                    NativePlayer(player: engine.player)
-                    if danmaku && !engine.bullets.isEmpty { BulletOverlay(entries: engine.bullets, time: engine.clock) }
-                    if let text = engine.caption {
-                        Text(text).font(.subheadline.bold()).foregroundStyle(.white).padding(4).background(.black.opacity(0.65))
-                            .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 32).allowsHitTesting(false)
-                    }
-                    if engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
-                    if let error = engine.error {
-                        VStack(spacing: 12) {
-                            Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
-                            Button("重新播放") { start() }.buttonStyle(.bordered)
-                            if let link = entry.link { Link("打开官方页面", destination: link) }
-                        }.padding().foregroundStyle(.white).background(.black.opacity(0.88))
-                    }
-                }.frame(height: sideways ? geo.size.height : min(geo.size.height * 0.48, geo.size.width * 9 / 16))
-                if !sideways {
-                    controlBar
-                    ScrollView {
-                        if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1),seek:engine.seek) }
-                        else if area == 2 { noteList }
-                        else {
-                            VStack(alignment: .leading, spacing: 14) {
-                                summary
-                                if engine.live { LiveMessages(room:entry.room) }
-                                if !engine.live && !engine.offline {
-                                    if entry.episode == 0 { actionBar }
-                                    partList
-                                    if !related.isEmpty {
-                                        Text("相关推荐").font(.headline)
-                                        LazyVStack(spacing: 8) {
-                                            ForEach(related) { VideoCard(item: $0, compact: true) }
-                                        }
-                                    } else if let relatedError {
-                                        Text(relatedError).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }.padding(14)
-                        }
-                    }
-                }
+            let landscape = geo.size.width > geo.size.height * 1.15
+            let split = landscape && geo.size.width >= 900 && widePanel
+            HStack(spacing:0) {
+                VStack(spacing:0) {
+                    let height = landscape ? geo.size.height : min(geo.size.height * 0.48, geo.size.width * 9/16)
+                    let bar = chapterPosition != 0 && !segments.isEmpty
+                    if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
+                    screen(landscape).frame(height:max(1,height - (bar ? 23 : 0)))
+                    if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }
+                    if !landscape { details }
+                }.frame(maxWidth:.infinity)
+                if split { details.frame(width:min(430,geo.size.width * 0.36)) }
             }
         }
         .background(Color.canvas)
@@ -181,6 +138,23 @@ struct Detail: View {
         .modifier(PlaybackInputs(engine:engine,enabled:area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
         .onAppear { if engine.original == nil { start() } }
         .onDisappear { engine.stop() }
+        .task(id: engine.ready ? entry.key : "") {
+            segments = []
+            guard engine.ready, !engine.live, !engine.offline, !entry.bv.isEmpty,entry.cid > 0 else { return }
+            let key = entry.key
+            if let data = try? await Service.shared.request(.getPlayerInfo,["bvid":entry.bv,"cid":String(entry.cid)],signed:true),
+               !Task.isCancelled, entry.key == key {
+                segments = Chapter.normalized(data["view_points"].list,duration:engine.duration)
+            }
+        }
+        .task(id: entry.bv) {
+            tags = []
+            guard entry.episode == 0, !entry.bv.isEmpty, !engine.offline, !library.stored.contains(where: { $0.id == entry.key }) else { return }
+            if let list = try? await Service.shared.request(.getVideoTags,["bvid":entry.bv]), !Task.isCancelled {
+                var seen = Set<String>()
+                tags = list.list.map { $0["tag_name"].text.trimmed }.filter { !$0.isEmpty && seen.insert($0).inserted }
+            }
+        }
         .task(id: entry.aid) {
             guard entry.aid > 0, !engine.live, !engine.offline else { return }
             if library.account != nil {
@@ -221,6 +195,67 @@ struct Detail: View {
                     }
                 }
             }.presentationDetents([.medium])
+        }
+    }
+    private func screen(_ landscape:Bool) -> some View {
+        ZStack {
+            Color.black
+            NativePlayer(engine:engine,landscape:landscape)
+            if danmaku && !engine.bullets.isEmpty { BulletOverlay(entries: engine.bullets, time: engine.clock) }
+            if let text = engine.caption {
+                Text(text).font(.subheadline.bold()).foregroundStyle(.white).padding(4).background(.black.opacity(0.65))
+                    .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 32).allowsHitTesting(false)
+            }
+            if engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
+            if let error = engine.error {
+                VStack(spacing: 12) {
+                    Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
+                    Button("重新播放") { start() }.buttonStyle(.bordered)
+                    if let link = entry.link { Link("打开官方页面", destination: link) }
+                }.padding().foregroundStyle(.white).background(.black.opacity(0.88))
+            }
+        }
+        .overlay(alignment:.topTrailing) {
+            if landscape && engine.parts.count > 1 {
+                Menu {
+                    ForEach(engine.parts) { part in
+                        Button(part.title) { engine.start(item,library:library,part:part.id) }
+                    }
+                } label: {
+                    Image(systemName:"list.number").padding(10).background(.ultraThinMaterial,in:Circle())
+                }.padding(10).accessibilityLabel("横屏选集")
+            }
+        }
+        .overlay {
+            Color.black.opacity(engine.busy && landscape ? 0.5 : 0)
+                .animation(.easeInOut(duration:0.25),value:engine.busy).allowsHitTesting(false)
+        }
+    }
+    private var details:some View {
+        VStack(spacing:0) {
+            controlBar
+            ScrollView {
+                if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1),seek:engine.seek) }
+                else if area == 2 { noteList }
+                else {
+                    VStack(alignment: .leading, spacing: 14) {
+                        summary
+                        if engine.live { LiveMessages(room:entry.room) }
+                        if !engine.live && !engine.offline {
+                            if entry.episode == 0 { actionBar }
+                            partList
+                            if !related.isEmpty {
+                                Text("相关推荐").font(.headline)
+                                LazyVStack(spacing: 8) {
+                                    ForEach(related) { VideoCard(item: $0, compact: true) }
+                                }
+                            } else if let relatedError {
+                                Text(relatedError).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }.padding(14)
+                }
+            }
         }
     }
     private func start() { engine.start(item, library: library, jump: jump) }
@@ -292,6 +327,19 @@ struct Detail: View {
                 Label(Format.count(entry.danmaku), systemImage: "text.bubble")
                 Text(Format.age(entry.date))
             }.font(.caption).foregroundStyle(.secondary)
+            ChapterList(engine:engine,segments:segments)
+            if !tags.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(tags,id:\.self) { tag in
+                            NavigationLink { TagVideos(tag:tag) } label: {
+                                Text("#" + tag).lineLimit(1).font(.footnote).padding(.horizontal,10).padding(.vertical,6)
+                                    .background(.quaternary,in:Capsule())
+                            }
+                        }
+                    }
+                }.scrollIndicators(.hidden)
+            }
             if !entry.details.isEmpty {
                 DisclosureGroup("简介", isExpanded: $showSummary) {
                     Text(entry.details).frame(maxWidth: .infinity,alignment: .leading).textSelection(.enabled)
