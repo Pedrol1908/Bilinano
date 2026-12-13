@@ -33,6 +33,7 @@ struct LoginPage: View {
     @State private var qr: UIImage?
     @State private var status = ""
     @State private var web = false
+    @State private var continuation: LoginContinuation?
     private var address: String { "\(region.id):\(phone)" }
     private var validCode: Bool { Passport.validCode(code) && ticket != "" && sentTo == address }
 
@@ -69,7 +70,10 @@ struct LoginPage: View {
                 if let error { Text(error).font(.callout).foregroundStyle(.red) }
                 Section {
                     NavigationLink { TransferScreen(sending:false) } label: { Label("从另一台 BiliPai 接收登录",systemImage:"iphone.gen3.radiowaves.left.and.right") }.disabled(busy)
-                    Button("使用哔哩哔哩官方网页登录") { web = true }.disabled(busy)
+                    if continuation != nil {
+                        Button("继续官方安全验证") { web = true }.disabled(busy)
+                    }
+                    Button("使用哔哩哔哩官方网页登录") { continuation = nil; web = true }.disabled(busy)
                 } footer: {
                     Text("仅登录自己的账号。登录成功后，会话保存在本机钥匙串中。额外身份验证可在官方网页完成。")
                 }
@@ -80,7 +84,7 @@ struct LoginPage: View {
             .interactiveDismissDisabled(busy)
             .onChange(of: mode) {
                 error = nil
-                password = ""; cookie = ""; code = ""
+                password = ""; cookie = ""; code = ""; continuation = nil
             }
             .sheet(item: $challenge) { puzzle in
                 NavigationStack {
@@ -92,8 +96,8 @@ struct LoginPage: View {
                     .toolbar { Button("取消") { challenge = nil } }
                 }
             }
-            .sheet(isPresented: $web) {
-                OfficialLogin { account in
+            .sheet(isPresented: $web, onDismiss:{ continuation = nil }) {
+                OfficialLogin(target:continuation?.url) { account in
                     web = false
                     finish(account)
                 }
@@ -141,10 +145,15 @@ struct LoginPage: View {
     }
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
-        error = nil; busy = true
+        error = nil; busy = true; continuation = nil
         work = Task { @MainActor in
             defer { busy = false }
             do { try await action() }
+            catch let verification as LoginContinuation {
+                guard !Task.isCancelled else { return }
+                continuation = verification
+                self.error = "本次登录需要额外验证，请点下方按钮在官方安全中心继续。"
+            }
             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
@@ -263,6 +272,7 @@ private struct Verification: UIViewRepresentable {
 }
 
 private struct OfficialLogin: View {
+    let target:URL?
     let finish: (Account) -> Void
     @Environment(\.dismiss) private var close
     @State private var store = WKWebsiteDataStore.nonPersistent()
@@ -271,7 +281,7 @@ private struct OfficialLogin: View {
     var body: some View {
         NavigationStack {
             VStack {
-                OfficialSite(store: store)
+                OfficialSite(store: store,target:target)
                 if let message { Text(message).foregroundStyle(.red).font(.caption) }
                 Button("已在官网登录，验证并返回") {
                     working = true
@@ -295,13 +305,14 @@ private struct OfficialLogin: View {
 
 private struct OfficialSite: UIViewRepresentable {
     let store: WKWebsiteDataStore
+    let target:URL?
     func makeCoordinator() -> Policy { Policy() }
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
-        web.load(URLRequest(url: URL(string: "https://passport.bilibili.com/login")!))
+        web.load(URLRequest(url: target ?? URL(string: "https://passport.bilibili.com/login")!))
         return web
     }
     func updateUIView(_ web: WKWebView, context: Context) {}
@@ -311,7 +322,7 @@ private struct OfficialSite: UIViewRepresentable {
             guard navigationAction.targetFrame?.isMainFrame != false else { decisionHandler(.allow); return }
             let url = navigationAction.request.url
             let host = url?.host ?? ""
-            decisionHandler(url?.scheme == "https" && (host == "bilibili.com" || host.hasSuffix(".bilibili.com")) ? .allow : .cancel)
+            decisionHandler(url?.scheme == "https" && url?.user == nil && url?.password == nil && (url?.port ?? 443) == 443 && (host == "bilibili.com" || host.hasSuffix(".bilibili.com")) ? .allow : .cancel)
         }
     }
 }

@@ -181,7 +181,7 @@ struct CatalogPage: View {
                 if let parent, !parent.details.isEmpty {
                     Text(parent.details).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ForEach(page.items) { VideoCard(item: $0, compact: true) }
+                ForEach(page.items) { VideoCard(item: $0, compact: true,playlist:parent?.kind == .season ? page.items : []) }
                 PagerFooter(page: page) { await load(false) }
                 if let link = parent?.link { Link("在哔哩哔哩打开", destination: link).font(.footnote).padding() }
             }.padding(12)

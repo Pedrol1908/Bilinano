@@ -161,7 +161,7 @@ struct ShelfBrowser:View {
                 }
             }.disabled(item.aid <= 0 || busy)
         } else {
-            VideoCard(item:item,compact:true,later:later)
+            VideoCard(item:item,compact:true,later:later,playlist:listed)
                 .swipeActions(allowsFullSwipe:false) {
                     Button("移除",role:.destructive) { prepare(.delete,ids:[item.aid]) }
                 }

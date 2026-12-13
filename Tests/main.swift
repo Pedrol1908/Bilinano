@@ -331,4 +331,17 @@ check((try? ShelfEdit.move.request(user:12,source:13,target:13,ids:[42])) == nil
 check((try? ShelfEdit.reorder([1,2,3,4],[4,1,3,2])) == "0:0:4:2,1:2:3:2","minimal ordered predecessor payload")
 check((try? ShelfEdit.reorder([1,2,3],[1,1,3])) == nil,"reject stale or duplicate order")
 
+
+let officialGuide = "https://passport.bilibili.com/security?tmp_token=sample&request_id=test"
+check(LoginContinuation(Wire(["url":officialGuide,"status":2])) != nil,"official secondary login challenge")
+check(LoginContinuation(Wire(["url":officialGuide,"status":0])) == nil,"ignore completed login response URL")
+check(LoginContinuation(Wire(["url":officialGuide + "&tmp_token=b","status":2])) == nil,"ambiguous login continuation")
+check(LoginContinuation(Wire(["url":officialGuide.replacingOccurrences(of:"passport.bilibili.com",with:"example.org"),"status":2])) == nil,"reject outside challenge")
+check(CompletionChoice.automatic.next(current:2,parts:[2,4],index:0,count:2,autoParts:true,autoList:true) == .part(4),"play next part before switching video")
+check(CompletionChoice.automatic.next(current:4,parts:[2,4],index:0,count:2,autoParts:true,autoList:false) == .stop,"respect disabled external continuation")
+check(CompletionChoice.loop.next(current:4,parts:[2,4],index:1,count:2,autoParts:false,autoList:false) == .entry(0),"playlist loop")
+check(CompletionChoice.repeatOne.next(current:4,parts:[2,4],index:nil,count:0,autoParts:true,autoList:true,interacting:true) == .stop,"do not interrupt comment editing")
+check(PlayerTap.action(x:0.29,isPlaying:true,step:10) == .seek(-10) && PlayerTap.action(x:0.71,isPlaying:true,step:10) == .seek(10),"two seek zones")
+check(PlayerTap.action(x:0.9,isPlaying:false,step:10) == .toggle,"resume from pause")
+
 print("Passed \(checks) BiliPai policy and model checks.")

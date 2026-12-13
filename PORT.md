@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.3.0 功能对照
+# BiliPai 0.13.2 与 iOS 0.3.1 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -14,7 +14,7 @@
 | SearchTrending | 有实现 | 搜索框下方的热搜与本机记录 | Explore.swift |
 | TopicDetail | 部分 | 从搜索或动态进入话题动态分页，缺少多种话题排序 | Activity.swift |
 | Settings | 部分 | 首页右上角或我的设置，具体项目见下文 | Account.swift |
-| Login | 部分 | 短信、密码、TV 与网页扫码、本人 Cookie、官方网页、多账号、加密传输。授权另一台设备时打开官方确认页。部分安全中心流程仍需官网处理 | Login.swift |
+| Login | 部分 | 短信、密码、TV 与网页扫码、本人 Cookie、官方网页、多账号、加密传输。授权另一台设备时打开官方确认页。符合上游状态和地址规则的二次验证可转入官方安全中心，尚未接入全部原生验证步骤 | Login.swift |
 | Profile | 部分 | 账号资料、下拉查看头像与个人入口，未提供所有个人资料编辑与会员功能 | Account.swift |
 | AccountLedger | 有实现 | 我的账号记录中查看硬币和经验记录 | Inbox.swift |
 | AicuQuery | 部分 | 我的和 UP 主空间可进入 Aicu，单独同意后可按 UID、关键词、日期和层级查询评论与弹幕，支持排队、热搜、翻页和原内容跳转，未定位具体楼层 | AicuPage.swift |
@@ -24,7 +24,7 @@
 | FavoriteSubscribed | 部分 | 我的追番与订阅中浏览订阅收藏夹及合集 | Space.swift |
 | Subscriptions | 部分 | 已关注的番剧和影视，缺少批量状态操作 | Space.swift |
 | LikedVideos | 有实现 | 我的点赞视频，受平台可见性限制 | Browse.swift |
-| WatchLater | 部分 | 加入、移出、分页、搜索、未看完筛选、排序、批量移动、复制到收藏夹和清理，缺少外部连续播放列表 | ShelfBrowser.swift |
+| WatchLater | 部分 | 加入、移出、分页、搜索、未看完筛选、排序、批量移动、复制到收藏夹和清理，可连续播放当前已加载列表，未自动补加载后续页 | ShelfBrowser.swift |
 | LiveList | 部分 | 首页直播频道及推荐，限哔哩哔哩 | Catalog.swift |
 | LiveSearch | 有实现 | 分区与发现中搜索直播间 | Discovery.swift |
 | LiveArea | 有实现 | 直播父分区与子分区 | Discovery.swift |
@@ -43,7 +43,7 @@
 | OpenSourceLicenses | 有实现 | 设置中查看 GPLv3 和原作者声明 | Account.swift |
 | AppearanceSettings | 部分 | 跟随系统、浅色、深色、主题色和液态玻璃，未覆盖 Android 皮肤 | Account.swift |
 | HomeSettings | 部分 | 首页频道排序、列数与缩放，缺少全部推荐过滤选项 | Account.swift |
-| PlaybackSettings | 部分 | 画质、自动播放、续播、倍速和弹幕样式，分段章节、双指横向或纵向调速、鼠标滚轮，未移植所有解码器和高级手势 | PlayerTools.swift |
+| PlaybackSettings | 部分 | 画质、自动播放、续播、倍速和弹幕样式，分段章节、双指横向或纵向调速、全屏双击跳转、顺序和循环播放、鼠标滚轮，未移植所有解码器和高级手势 | PlayerTools.swift |
 | SpacePrivacySettings | 有实现 | 按服务器提供的字段展示开关，处理反向字段，仅提交变化 | SettingsTools.swift |
 | LoginActivitySettings | 部分 | 硬币、经验与登录记录中可查看登录日志。未实现完整设备列表 | Inbox.swift |
 | PermissionSettings | 系统 | 查看相机授权状态，进入系统设置管理权限 | SettingsTools.swift |

@@ -66,3 +66,44 @@ struct EpisodeCut:Hashable,Codable,Sendable {
         return until
     }
 }
+
+// PlaybackCompletionPolicy and FullscreenDoubleTapPolicy, with independent playlist and multipart preferences.
+enum CompletionChoice:Int,CaseIterable {
+    case automatic, stop, ordered, repeatOne, loop
+    var title:String {
+        switch self {
+        case .automatic: return "跟随续播设置"
+        case .stop: return "播完暂停"
+        case .ordered: return "顺序播放"
+        case .repeatOne: return "单集循环"
+        case .loop: return "列表循环"
+        }
+    }
+    enum Action:Equatable { case stop, repeatCurrent, part(Int), entry(Int) }
+    func next(current:Int,parts:[Int],index:Int?,count:Int,autoParts:Bool,autoList:Bool,
+              interacting:Bool = false) -> Action {
+        guard !interacting,self != .stop else { return .stop }
+        if self == .repeatOne { return .repeatCurrent }
+        if let i = parts.firstIndex(of:current),i+1 < parts.count {
+            return self != .automatic || autoParts ? .part(parts[i+1]) : .stop
+        }
+        if let index,index >= 0,index < count, index+1 < count {
+            return self != .automatic || autoList ? .entry(index+1) : .stop
+        }
+        guard self == .loop else { return .stop }
+        if count > 1,index != nil { return .entry(0) }
+        if parts.count > 1,let first = parts.first { return .part(first) }
+        return .repeatCurrent
+    }
+}
+
+enum PlayerTap:Equatable {
+    case seek(Int), toggle
+    static func action(x:Double,isPlaying:Bool,step:Int) -> Self {
+        guard isPlaying,x.isFinite else { return .toggle }
+        let seconds = min(60,max(5,step))
+        if x < 0.3 { return .seek(-seconds) }
+        if x > 0.7 { return .seek(seconds) }
+        return .toggle
+    }
+}

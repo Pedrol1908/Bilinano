@@ -85,6 +85,7 @@ private struct RateAction: View {
 struct DetailPlayer: View {
     let item: Media
     var jump: Int? = nil
+    var playlist:[Media] = []
     @Environment(Library.self) private var library
     @State private var engine = Transport()
     @State private var chat = LiveChat()
@@ -140,7 +141,9 @@ struct DetailPlayer: View {
             }
         }
         .modifier(PlaybackInputs(engine:engine,enabled:area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
-        .onAppear { if engine.original == nil { start() } }
+        .onAppear { engine.playlist = playlist; if engine.original == nil { start() } }
+        .onChange(of:area) { engine.interacting = area == 1 }
+        .onChange(of:entry.id) { related = []; relatedError = nil; liked = false; area = 0 }
         .onDisappear { engine.stop() }
         #if DEBUG && targetEnvironment(simulator)
         .task { await exercisePlayback() }
@@ -231,7 +234,7 @@ struct DetailPlayer: View {
             if landscape && engine.parts.count > 1 {
                 Menu {
                     ForEach(engine.parts) { part in
-                        Button(part.title) { engine.start(item,library:library,part:part.id) }
+                        Button(part.title) { engine.start(engine.original ?? item,library:library,part:part.id) }
                     }
                 } label: {
                     Image(systemName:"list.number").padding(10).background(.ultraThinMaterial,in:Circle())
@@ -271,7 +274,7 @@ struct DetailPlayer: View {
             }
         }
     }
-    private func start() { engine.start(item, library: library, jump: jump) }
+    private func start() { engine.start(engine.source ?? item, library: library, jump: engine.original == nil ? jump : nil) }
     private var controlBar: some View {
         HStack(spacing: 12) {
             if !engine.live {
@@ -414,14 +417,14 @@ struct DetailPlayer: View {
     @ViewBuilder private var partList: some View {
         if let resume = engine.suggestion, let index = engine.parts.firstIndex(where: { $0.id == resume.cid }) {
             Button("继续观看 P\(index + 1) · \(Format.clock(resume.position))") {
-                engine.start(item, library: library, jump: resume.position, part: resume.cid)
+                engine.start(engine.original ?? item, library: library, jump: resume.position, part: resume.cid)
             }.buttonStyle(.bordered)
         }
         if engine.parts.count > 1 {
             ScrollView(.horizontal) {
                 LazyHStack {
                     ForEach(engine.parts) { part in
-                        Button(part.title) { engine.start(item, library: library, part: part.id) }
+                        Button(part.title) { engine.start(engine.original ?? item, library: library, part: part.id) }
                             .buttonStyle(.bordered).tint(part.id == entry.cid ? Color.accentColor : .secondary)
                             .lineLimit(1).font(.footnote).frame(maxWidth: 240)
                     }

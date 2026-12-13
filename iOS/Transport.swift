@@ -34,6 +34,9 @@ import MediaPlayer
     private(set) var suggestion: (cid: Int, position: Int)?
     private(set) var errorCode = 0
     private var stage = "start"
+    @ObservationIgnored var playlist:[Media] = []
+    @ObservationIgnored var interacting = false
+    @ObservationIgnored private var continuing = false
     var error: String?
     var notice: String?
     var captions = false
@@ -59,7 +62,7 @@ import MediaPlayer
 
     private var startedAt = 0
     private var owner: Int?
-    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil) {
+    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false) {
         if !audioOnly { library.listener.pause() }
         let deadline = countdown
         let stopAtEnd = afterCurrent
@@ -68,6 +71,7 @@ import MediaPlayer
         startedAt = Int(Date.now.timeIntervalSince1970)
         owner = library.account?.id
         self.audioOnly = audioOnly
+        self.continuing = continuing
         original = input
         var chosen = input
         if let part { chosen.cid = part; chosen.progress = 0; chosen.viewedAt = 0 }
@@ -105,7 +109,7 @@ import MediaPlayer
         let defaults = UserDefaults.standard
         let preferred = defaults.integer(forKey: "quality")
         let target = preferred > 0 ? preferred : 80
-        let autoplay = audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true)
+        let autoplay = continuing || audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true)
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
         if !library.privacy.locked, let copy = library.stored.first(where: { $0.id == input.key }) {
             guard CacheJob.valid(copy.item),FileManager.default.isReadableFile(atPath:copy.video.path),
@@ -383,7 +387,26 @@ import MediaPlayer
         clock = duration
         pause()
         if afterCurrent { setTimer(0); return }
-        if audioOnly && (library?.queue.count ?? 0) > 1 { library?.next(1) }
+        guard !live,let library,let source,owner == library.account?.id else { return }
+        if audioOnly {
+            if library.queue.count > 1 { library.next(1) }
+            return
+        }
+        let prefs = UserDefaults.standard
+        let mode = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
+        let current = playlist.firstIndex { $0.id == source.id }
+        let advance = source.episode > 0 ? "continueParts" : "continueList"
+        let next = mode.next(current:source.cid,parts:parts.map(\.id),index:current,count:playlist.count,
+                             autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:advance),
+                             interacting:interacting)
+        switch next {
+        case .stop: return
+        case .repeatCurrent: consumedCuts = []; seek(0); play()
+        case .part(let cid): start(original ?? source,library:library,jump:0,part:cid,continuing:true)
+        case .entry(let index):
+            guard playlist.indices.contains(index),!library.privacy.locked else { return }
+            start(playlist[index],library:library,jump:0,continuing:true)
+        }
     }
     func stop() {
         iteration = UUID()

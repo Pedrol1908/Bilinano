@@ -72,8 +72,21 @@ struct PlaybackGestures: View {
     @AppStorage("speedGesture") private var axis = 0
     @AppStorage("pointerControl") private var pointer = false
     @AppStorage("wideSidePanel") private var side = true
+    @AppStorage("completionChoice") private var completion = 0
+    @AppStorage("continueParts") private var parts = false
+    @AppStorage("continueList") private var list = false
+    @AppStorage("doubleTapSeek") private var doubleTap = false
     var body: some View {
         Form {
+            Section {
+                Picker("播放结束时",selection:$completion) {
+                    ForEach(CompletionChoice.allCases,id:\.rawValue) { choice in Text(choice.title).tag(choice.rawValue) }
+                }
+                if completion == 0 {
+                    Toggle("自动续播分 P 与番剧",isOn:$parts)
+                    Toggle("自动续播稍后再看和收藏列表",isOn:$list)
+                }
+            } footer: { Text("按打开视频时已加载的列表续播。查看评论或设置了播完暂停时会停止。") }
             Section {
                 Picker("章节进度条",selection:$position) {
                     Text("隐藏").tag(0); Text("底部").tag(1); Text("顶部").tag(2)
@@ -84,6 +97,7 @@ struct PlaybackGestures: View {
                 Picker("双指滑动调速",selection:$axis) {
                     Text("关闭").tag(0); Text("上下滑动").tag(1); Text("左右滑动").tag(2)
                 }
+                Toggle("全屏双击两侧快退或快进",isOn:$doubleTap)
                 Toggle("鼠标滚轮控制",isOn:$pointer)
             } footer: { Text("横屏或全屏且未放大时，双指向上或向右滑动加速，反向减速。滚轮上下调整播放器音量，左右滑动调整进度。直播不支持调速和跳转。") }
         }.navigationTitle("章节与播放手势")
@@ -127,9 +141,14 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var dismiss:Task<Void,Never>?
         private let pan = UIPanGestureRecognizer()
         private let wheel = UIPanGestureRecognizer()
+        private let twice = UITapGestureRecognizer()
         init(_ engine:Transport) { self.engine = engine }
         func install(_ view:AVPlayerViewController) {
             controller = view
+            twice.numberOfTapsRequired = 2
+            twice.delegate = self
+            twice.addTarget(self,action:#selector(doubleTap(_:)))
+            view.view.addGestureRecognizer(twice)
             pan.minimumNumberOfTouches = 2; pan.maximumNumberOfTouches = 2
             pan.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
             wheel.allowedScrollTypesMask = [.continuous,.discrete]
@@ -160,10 +179,24 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
             guard engine.ready else { return false }
+            if gestureRecognizer === twice {
+                return !engine.live && (landscape || full) && UserDefaults.standard.bool(forKey:"doubleTapSeek")
+            }
             if gestureRecognizer === wheel { return pointer }
             return axis != 0 && !engine.live && (landscape || full) && controller?.videoGravity == .resizeAspect
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool { true }
+        @objc private func doubleTap(_ gesture:UITapGestureRecognizer) {
+            guard let view = gesture.view,view.bounds.width > 0 else { return }
+            let step = UserDefaults.standard.integer(forKey:"jumpSeconds")
+            let x = gesture.location(in:view).x / view.bounds.width
+            switch PlayerTap.action(x:Double(x),isPlaying:engine.playing || engine.buffering,step:step == 0 ? 10 : step) {
+            case .toggle: engine.toggle()
+            case .seek(let seconds):
+                engine.seek(engine.clock + Double(seconds))
+                show("\(seconds > 0 ? "+" : "")\(seconds) 秒")
+            }
+        }
         @objc private func move(_ gesture:UIPanGestureRecognizer) {
             guard let view = gesture.view else { return }
             let delta = gesture.translation(in:view)

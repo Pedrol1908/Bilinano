@@ -171,3 +171,21 @@ final class SameOrigin: NSObject, URLSessionTaskDelegate {
         completionHandler(allowed ? request : nil)
     }
 }
+
+// LoginRiskPolicy. Keep the challenge in memory and let the official site validate the user.
+struct LoginContinuation:Error,Sendable {
+    let url:URL
+    init?(_ data:Wire) {
+        let value = data["url"].text.trimmed
+        guard data["status"].int == 2, value.utf8.count <= 4096,
+              let parts = URLComponents(string:value),parts.scheme == "https",
+              let host = parts.host?.lowercased(),["passport.bilibili.com","account.bilibili.com","www.bilibili.com"].contains(host),
+              parts.user == nil, parts.password == nil, parts.port == nil || parts.port == 443,
+              let url = parts.url,let query = parts.queryItems else { return nil }
+        for name in ["tmp_token","request_id"] {
+            let fields = query.filter { $0.name == name }
+            guard fields.count == 1,let text = fields[0].value,!text.trimmed.isEmpty else { return nil }
+        }
+        self.url = url
+    }
+}

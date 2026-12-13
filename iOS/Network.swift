@@ -299,6 +299,7 @@ actor Service {
         form["go_url"] = "https://www.bilibili.com"
         let (data, response) = try await exchange(method, form)
         let info = try decode(data)
+        if let security = LoginContinuation(info) { throw security }
         guard info["status"].int == 0 else { throw Failure("账号需额外验证，请用官方网页登录或扫码登录") }
         return try await accept(Passport.cookies(from: response, data: info))
     }

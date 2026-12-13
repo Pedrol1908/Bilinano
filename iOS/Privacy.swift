@@ -93,10 +93,11 @@ struct PrivacyControls: View {
 struct Detail: View {
     let item:Media
     var jump:Int? = nil
+    var playlist:[Media] = []
     @Environment(Library.self) private var library
     var body:some View {
-        PrivacyGate(required:library.stored.contains(where:{ $0.id == item.key })) {
-            DetailPlayer(item:item,jump:jump)
+        PrivacyGate(required:!playlist.isEmpty || library.stored.contains(where:{ $0.id == item.key })) {
+            DetailPlayer(item:item,jump:jump,playlist:playlist)
         }
     }
 }

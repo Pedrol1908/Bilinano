@@ -99,6 +99,7 @@ struct VideoCard: View {
     var aspect: CGFloat = 1.6
     var compact = false
     var later = false
+    var playlist:[Media] = []
     @Environment(Library.self) private var library
     private var thumb: some View {
         let seconds = later ? item.progress : library.savedPosition(item)
@@ -153,7 +154,20 @@ struct VideoCard: View {
         }
     }
     var body: some View {
-        NavigationLink(value: item) {
+        Group {
+            if playlist.isEmpty { NavigationLink(value:item) { cardLabel } }
+            else { NavigationLink { Detail(item:item,playlist:playlist) } label: { cardLabel } }
+        }
+        .buttonStyle(.plain)
+        .contextMenu { VideoMenu(item: item) }
+        .overlay(alignment: .bottomTrailing) {
+            Menu { VideoMenu(item: item) } label: {
+                Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary).frame(width: 34,height: 34).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("更多操作")
+        }
+    }
+    private var cardLabel: some View {
             Group {
                 if compact {
                     HStack(spacing: 10) {
@@ -167,14 +181,5 @@ struct VideoCard: View {
                     }
                 }
             }.background(Color.paper).clipShape(.rect(cornerRadius: 12)).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu { VideoMenu(item: item) }
-        .overlay(alignment: .bottomTrailing) {
-            Menu { VideoMenu(item: item) } label: {
-                Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary).frame(width: 34,height: 34).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("更多操作")
-        }
     }
 }
