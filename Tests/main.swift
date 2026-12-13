@@ -973,4 +973,50 @@ check((try? Projection(Wire(["durl":[["url":"https://v.bilivideo.com/a?access_ke
 check((try? Projection(Wire(["durl":[["url":"https://bilivideo.com.example.org/a"]]]))) == nil,"reject media lookalike domain")
 check((try? Projection(Wire(["v_voucher":"challenge","durl":[["url":"https://v.bilivideo.com/file"]]]))) == nil,"respect verification before projecting")
 
+// Track the last host even if AVPlayer remains in .playing without advancing time.
+var lastURLWatch = PlaybackDeadline()
+check(!lastURLWatch.expired(now:1,time:.nan,wantsPlay:true) && !lastURLWatch.expired(now:10.999,time:0,wantsPlay:true),"startup final host grace period")
+check(lastURLWatch.expired(now:11,time:0,wantsPlay:true),"startup final host deadline")
+check(!lastURLWatch.expired(now:12,time:0,wantsPlay:true) && !lastURLWatch.expired(now:13,time:1,wantsPlay:true),"playing frames reset final host timer")
+check(!lastURLWatch.expired(now:32.99,time:1,wantsPlay:true) && lastURLWatch.expired(now:33,time:1,wantsPlay:true),"frozen playing clock has a bounded recovery")
+check(!lastURLWatch.expired(now:50,time:4,wantsPlay:true) && !lastURLWatch.expired(now:75,time:4,wantsPlay:false),"never retry while paused")
+check(!lastURLWatch.expired(now:90,time:4,wantsPlay:true) && !lastURLWatch.expired(now:85,time:4,wantsPlay:true),"restart timers after pause or clock reset")
+lastURLWatch.interrupt()
+check(!lastURLWatch.expired(now:200,time:15,wantsPlay:true),"seeking starts a new window")
+check(SoundSync.correct(video:16,sound:1,playing:false,rate:1,elapsed:0.3),"native seek updates sound while paused")
+check(!SoundSync.correct(video:16,sound:15.95,playing:false,rate:1,elapsed:2),"ignore small paused jitter")
+check(!SoundSync.correct(video:16,sound:15.7,playing:true,rate:1,elapsed:0.4),"avoid back to back correction seeks")
+check(SoundSync.correct(video:16,sound:15.7,playing:true,rate:1,elapsed:2),"correct sustained sound drift")
+check(!SoundSync.correct(video:.nan,sound:0,playing:true,rate:1,elapsed:1),"no invalid clock seeks")
+
+let guideData = try Wire(data:Data(#"""
+{"bvid":"BV0000000010","cid":3,"copyright":2,"owner":{"mid":10,"name":"Host"},
+"staff":[{"mid":20,"title":"Music","name":"M"},{"mid":10,"title":"Lead"},{"mid":20},{"mid":0}],
+"is_upower_exclusive":true,"is_upower_preview":true,
+"pages":[{"page":1,"cid":2,"part":"First","first_frame":"cover"},{"cid":3,"part":"Second"},{"cid":3}],
+"ugc_season":{"title":"Alpha","intro":"Intro","cover":"album","sections":[
+{"episodes":[]},{"title":"One","episodes":[{"bvid":"BV0000000010","cid":2,"arc":{"title":"First","stat":{"view":0}}}]},
+{"title":"Two","episodes":[{"bvid":"BV0000000010","cid":2,"title":"Chapter","pages":[{"cid":2},{"cid":3,"part":"Wanted","first_frame":"frame","duration":42}]},
+{"bvid":"BV0000000011","cid":4,"aid":17,"arc":{"duration":100,"stat":{"view":58,"danmaku":0},"rights":{"pay":1}}},{"bvid":"bad"}]}]}}
+"""#.utf8))
+let guideMetadata = try VideoMetadata(guideData,expected:"BV0000000010")
+let menuGuide = guideMetadata.guide
+let guideCurrent = guideMetadata.media
+check(menuGuide.groups.count == 3 && menuGuide.hasParts && menuGuide.hasCollection,"retain both parts and nonempty collection sections")
+check(menuGuide.current(guideCurrent,collection:false)?.number == "P2" && menuGuide.groups.first?.rows.first?.cover == "cover","part numbering fallback and first frame")
+let guideFound = menuGuide.current(guideCurrent,collection:true)
+check(guideFound?.number == "1 · P2" && guideFound?.item.cid == 3 && guideFound?.item.duration == 42 && guideFound?.cover == "frame","prefer the exact CID across sections")
+check(menuGuide.visible(collection:true,query:"wanTed",reversed:true).first?.rows.first?.id == guideFound?.id,"search nested parts")
+check(menuGuide.visible(collection:true,query:"",reversed:true).last?.rows.first?.item.aid == 17,"reverse within each section and skip malformed entries")
+check(menuGuide.groups[1].rows.first?.views == 0 && menuGuide.groups[1].rows.first?.bullets == nil,"unknown and zero counts are distinct")
+check(menuGuide.groups.last?.rows.last?.access == "付费" && menuGuide.groups.last?.rows.last?.item.duration == 100,"use episode rights and duration")
+check(menuGuide.badges == ["充电专属 · 可试看","联合投稿"] && menuGuide.coinLimit == 1,"cooperation and reprint limits")
+check(menuGuide.team.map(\.id) == [10,20] && menuGuide.team.first?.role == "Lead","owner comes first without duplicate contributors")
+check(menuGuide.continuation(guideCurrent).map(\.cid) == [2,4],"avoid playing a nested part twice when advancing a collection")
+check(EpisodeGuide.playlist([guideCurrent]).available == false,"hide singleton playlists")
+check(WatchingNow(guideCurrent,enabled:true,active:true,ready:true,offline:false)?.cid == 3,"watching count binds to current part")
+check(WatchingNow(guideCurrent,enabled:false,active:true,ready:true,offline:false) == nil && WatchingNow(guideCurrent,enabled:true,active:false,ready:true,offline:false) == nil,"skip disabled and offscreen polling")
+check(WatchingNow(guideCurrent,enabled:true,active:true,ready:true,offline:true) == nil && WatchingNow(guideCurrent,enabled:true,active:true,ready:false,offline:false) == nil,"no polling when offline or loading")
+check(WatchingNow.label(Wire(["total":"9.4万+","count":"20"])) == "9.4万+ 人正在看" && WatchingNow.label(Wire(["count":"10"])) == nil,"only use all-platform count")
+
 print("Passed \(checks) BiliPai policy and model checks.")

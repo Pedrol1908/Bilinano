@@ -111,6 +111,8 @@ struct DetailPlayer: View {
     @State private var pickingCache = false
     @State private var showingCaptions = false
     @State private var projectionPanel = false
+    @State private var selectingEpisode = false
+    @State private var showCollection = false
     @State private var tools = false
     @State private var soundtrack = false
     @State private var showingSummary = false
@@ -144,9 +146,10 @@ struct DetailPlayer: View {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
         }
-        .modifier(PlaybackInputs(engine:engine,enabled:!showingCaptions && engine.storyPrompt == nil && area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
+        .modifier(PlaybackInputs(engine:engine,enabled:!selectingEpisode && !projectionPanel && !pickingCache && !showingCaptions && engine.storyPrompt == nil && area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
         .onAppear { if engine.original == nil { engine.playlist = playlist; engine.watchLater = watchLater; start() } }
-        .onChange(of:area) { engine.interacting = area == 1 }
+        .onChange(of:area) { engine.interacting = area == 1 || selectingEpisode }
+        .onChange(of:selectingEpisode) { engine.interacting = area == 1 || selectingEpisode }
         .onChange(of:entry.id) { related = []; relatedError = nil; liked = false; area = 0 }
         .onDisappear { if !engine.inFullScreen { engine.stop() } }
         #if DEBUG && targetEnvironment(simulator)
@@ -189,9 +192,10 @@ struct DetailPlayer: View {
         .sheet(isPresented:$showingCaptions) {
             CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
         }
+        .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine,collection:showCollection) }
         .sheet(isPresented:$projectionPanel) { ProjectionPanel(engine:engine) }
         .sheet(isPresented:$pickingCache) { PrivacyGate { CachePicker(item:entry,parts:engine.parts) } }
-        .sheet(isPresented:$showCoin) { CoinSheet(item:entry) }
+        .sheet(isPresented:$showCoin) { CoinSheet(item:entry,limit:engine.episodeGuide.coinLimit) }
         .sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
         .sheet(isPresented:$tools) {
             NavigationStack { BulletPreferences().toolbar { Button("完成") { tools = false } } }
@@ -246,11 +250,10 @@ struct DetailPlayer: View {
             }
         }
         .overlay(alignment:.topTrailing) {
-            if landscape && engine.parts.count > 1 && engine.storyPrompt == nil {
-                Menu {
-                    ForEach(engine.parts) { part in
-                        Button(part.title) { engine.start(engine.original ?? item,library:library,part:part.id) }
-                    }
+            if landscape && engine.episodeGuide.available && engine.storyPrompt == nil {
+                Button {
+                    showCollection = !engine.episodeGuide.hasParts
+                    selectingEpisode = true
                 } label: {
                     Image(systemName:"list.number").padding(10).background(.ultraThinMaterial,in:Circle())
                 }.padding(10).accessibilityLabel("横屏选集")
@@ -369,11 +372,8 @@ struct DetailPlayer: View {
                 if engine.countdown != nil || engine.afterCurrent { TimerAction(engine: engine).font(.caption) }
             }
             Text(entry.title).font(.headline).textSelection(.enabled)
-            HStack(spacing: 15) {
-                Label(Format.count(entry.views), systemImage: "play.circle")
-                Label(Format.count(entry.danmaku), systemImage: "text.bubble")
-                Text(Format.age(entry.date))
-            }.font(.caption).foregroundStyle(.secondary)
+            PlaybackCounts(item:entry,engine:engine)
+            CreatorTeam(guide:engine.episodeGuide)
             if engine.usingProjection {
                 Button { projectionPanel = true } label: { Label("投屏线路 · 选择设备或返回本机",systemImage:"airplayvideo") }
             } else { TrackSummary(engine:engine) }
@@ -453,11 +453,32 @@ struct DetailPlayer: View {
                 engine.start(engine.original ?? item, library: library, jump: resume.position, part: resume.cid)
             }.buttonStyle(.bordered)
         }
+        if engine.episodeGuide.available {
+            HStack(spacing:10) {
+                if engine.episodeGuide.hasParts {
+                    Button {
+                        showCollection = false
+                        selectingEpisode = true
+                    } label: { Label("选集 · \(engine.parts.count) P",systemImage:"list.number") }
+                }
+                if engine.episodeGuide.hasCollection {
+                    Button {
+                        showCollection = true
+                        selectingEpisode = true
+                    } label: {
+                        Label(engine.episodeGuide.title,systemImage:"rectangle.stack").lineLimit(1)
+                    }
+                }
+                Spacer(minLength:0)
+            }.font(.subheadline.bold()).disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)
+        }
         if engine.parts.count > 1 {
             ScrollView(.horizontal) {
                 LazyHStack {
                     ForEach(engine.parts) { part in
-                        Button(part.title) { engine.start(engine.original ?? item, library: library, part: part.id) }
+                        Button(part.title) {
+                            if part.id != entry.cid { engine.start(engine.original ?? item,library:library,part:part.id,continuing:true) }
+                        }.disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)
                             .buttonStyle(.bordered).tint(part.id == entry.cid ? Color.accentColor : .secondary)
                             .lineLimit(1).font(.footnote).frame(maxWidth: 240)
                     }
@@ -485,6 +506,7 @@ struct DetailPlayer: View {
 struct Listen: View {
     @Environment(Library.self) private var library
     private var engine: Transport { library.listener }
+    @State private var selectingEpisode = false
     var body: some View {
         NavigationStack {
             List {
@@ -501,6 +523,10 @@ struct Listen: View {
                                 Spacer()
                                 Text("音频输出").font(.footnote)
                                 SystemRoutePicker(video:false).frame(width:44,height:44)
+                            }
+                            if engine.ready && engine.episodeGuide.available && !library.listeningLater {
+                                Button { selectingEpisode = true } label: { Label("选集与合集",systemImage:"list.number") }
+                                    .buttonStyle(.borderless)
                             }
                             if !engine.audioOptions.isEmpty || !engine.languages.isEmpty {
                                 Menu("音质与配音") { TrackControls(engine:engine) }
@@ -540,6 +566,7 @@ struct Listen: View {
                 }
             }
             .navigationTitle("听视频")
+            .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine) }
             .toolbar { if engine.original != nil { Button("停止") { engine.stop() } } }
         }
     }
@@ -687,7 +714,7 @@ struct RecoveryCheck:View {
             do {
                 try await engine.exerciseRecovery(library)
                 result = "备用视频和音频线路已恢复"
-                PlaybackCheck.report("Recovery passed: delayed video, missing audio, paused seek and synchronized resume. " + engine.playbackDiagnostics,name:"recovery")
+                PlaybackCheck.report("Recovery passed: delayed video, missing audio, native rapid paused seeks, mute and synchronized 1.5x resume. " + engine.playbackDiagnostics,name:"recovery")
             } catch {
                 result = error.localizedDescription
                 PlaybackCheck.report("Recovery failed: " + result + " " + engine.playbackDiagnostics,name:"recovery")

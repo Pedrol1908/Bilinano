@@ -150,6 +150,7 @@ struct Endpoint: Sendable {
     static let sendLiveDanmaku = Endpoint(url: "https://api.live.bilibili.com/msg/send", post: true)
     static let getLiveRoomInit = Endpoint(url: "https://api.live.bilibili.com/room/v1/Room/room_init", post: false)
     static let getVideoTags = Endpoint(url: "https://api.bilibili.com/x/tag/archive/tags", post: false)
+    static let getOnlineCount = Endpoint(url: "https://api.bilibili.com/x/player/online/total", post: false)
     static let searchArticle = Endpoint(url: "https://api.bilibili.com/x/web-interface/wbi/search/type", post: false)
     static let searchTopic = Endpoint(url: "https://api.bilibili.com/x/web-interface/wbi/search/type", post: false)
     static let getStoryFeed = Endpoint(url: "https://app.bilibili.com/x/v2/feed/index/story", post: false)

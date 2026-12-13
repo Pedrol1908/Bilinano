@@ -91,6 +91,7 @@ import MediaPlayer
     private(set) var source: Media?
     private(set) var original: Media?
     private(set) var parts: [Part] = []
+    private(set) var episodeGuide = EpisodeGuide()
     private(set) var busy = false
     private(set) var buffering = false
     private(set) var playing = false
@@ -139,6 +140,9 @@ import MediaPlayer
     @ObservationIgnored private var failureTokens:[NSObjectProtocol] = []
     @ObservationIgnored private var videoWatch = StallWatch()
     @ObservationIgnored private var audioWatch = StallWatch()
+    @ObservationIgnored private var mainDeadline = PlaybackDeadline()
+    @ObservationIgnored private var soundDeadline = PlaybackDeadline()
+    @ObservationIgnored private var mutedByUser = false
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
     @ObservationIgnored private var recovery = SourceRecovery()
     private(set) var recoveryHint:String?
@@ -217,6 +221,7 @@ import MediaPlayer
                 subtitles.prepare(copy.resources?.availableCaptions ?? [],preferred:"",saved:copy,muted:volume == 0)
             }
             parts = OfflineParts.group(copy.item,all:library.stored.map(\.item))
+            episodeGuide = EpisodeGuide(Wire(),media:copy.item,parts:parts)
             source = copy.item
             duration = Double(copy.item.duration)
             let position = startPosition(copy.item)
@@ -233,7 +238,11 @@ import MediaPlayer
             let detail = try await Service.shared.videoDetail(input.bv)
             try Task.checkCancellation()
             parts = detail.parts
+            episodeGuide = detail.guide
             let full = detail.resolve(input)
+            if explicitPart,full.cid != input.cid {
+                throw Failure("所选分 P 已不在当前列表，请重新选集")
+            }
             if remember && !watchLater && !explicitPart && jump == nil {
                 let positions = parts.map { p -> (Int, Int) in
                     var entry = full
@@ -246,6 +255,7 @@ import MediaPlayer
             }
             item = full
         }
+        if item.episode > 0 { episodeGuide = EpisodeGuide.playlist(playlist) }
         source = item
         guard item.cid > 0 else { throw Failure("分集编号不可用") }
         stage = "playurl"
@@ -437,7 +447,10 @@ import MediaPlayer
         let now = ProcessInfo.processInfo.systemUptime
         let mainSound = audioOnly && !audioHosts.isEmpty
         let mainCandidates = mainSound ? audioHosts.count : videoHosts.count
-        let active = requestedPlay && player.timeControlStatus != .paused
+        let active = requestedPlay && (player.timeControlStatus != .paused || main.status == .unknown)
+        if mainDeadline.expired(now:now,time:player.currentTime().seconds,wantsPlay:active) {
+            return scheduleSwitch(main,video:true)
+        }
         let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || main.status == .unknown || main.isPlaybackBufferEmpty
         let videoRetry = videoWatch.check(now:now,waiting:waiting,wantsPlay:active,
                                           advanced:!waiting && player.timeControlStatus == .playing,
@@ -451,7 +464,8 @@ import MediaPlayer
                                               advanced:!stalled && sound.timeControlStatus == .playing,
                                               forward:stalled && playingMain ? Self.forward(audio) : 0,
                                               hasAlternative:audioHosts.count > 1)
-            if audioRetry { return scheduleSwitch(main,video:false) }
+            let expired = soundDeadline.expired(now:now,time:sound.currentTime().seconds,wantsPlay:playingMain)
+            if audioRetry || expired { return scheduleSwitch(main,video:false) }
         }
         return false
     }
@@ -467,7 +481,8 @@ import MediaPlayer
             if self.owner != self.library?.account?.id {
                 self.finishRecovery("账号已更换，请重新打开视频",code:0)
             } else if !self.retryMedia(video:video,sound:!video) {
-                self.finishRecovery("线路长时间无响应，请重试",code:0)
+                // No alternate URL left. Use the network-recovery budget, then surface a retry.
+                self.handleFailure(video:video,sound:!video,error:URLError(.timedOut) as NSError,status:0)
             }
         }
         return true
@@ -537,9 +552,9 @@ import MediaPlayer
             install(video:video,audio:next.track.url,jump:clock,autoplay:resume)
         } else {
             sound.pause()
-            player.isMuted = true
             clearFailureObservers()
             audioWatch = StallWatch()
+            soundDeadline = PlaybackDeadline()
             let item = asset(next.track.url)
             sound.replaceCurrentItem(with:item)
             if let main = player.currentItem { monitorFailure(main,audio:false) }
@@ -584,6 +599,8 @@ import MediaPlayer
         clearFailureObservers()
         videoWatch = StallWatch()
         audioWatch = StallWatch()
+        mainDeadline = PlaybackDeadline()
+        soundDeadline = PlaybackDeadline()
         lastCorrection = .distantPast
         requestedTime = jump
         requestedPlay = autoplay
@@ -593,14 +610,20 @@ import MediaPlayer
         try? session.setActive(true)
         monitor?.cancel()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
-        player.pause()
-        sound.pause()
+        for previous in [player,sound] {
+            previous.pause()
+            previous.currentItem?.cancelPendingSeeks()
+            previous.cancelPendingPrerolls()
+        }
         let separate = !audioOnly && audio != nil
         player.allowsExternalPlayback = !separate
         sound.allowsExternalPlayback = false
         let main = prepared ?? asset(audioOnly ? audio ?? video : video)
         player.replaceCurrentItem(with: main)
-        player.isMuted = separate
+        // DASH has a video-only main item. AVKit's mute button controls the
+        // primary player, so relay its state to the audio player as well.
+        player.isMuted = mutedByUser
+        sound.isMuted = mutedByUser
         sound.replaceCurrentItem(with: separate ? audio.map(asset) : nil)
         monitorFailure(main,audio:false)
         if let audio = sound.currentItem { monitorFailure(audio,audio:true) }
@@ -661,15 +684,20 @@ import MediaPlayer
                 refreshAudio()
             }
         }
-        if sound.currentItem != nil {
-            if player.timeControlStatus != .playing { sound.pause() }
-            else {
-                let delta = sound.currentTime().seconds - clock
-                if abs(delta) > 0.32 && Date.now.timeIntervalSince(lastCorrection) > 1 {
+        if player.isMuted != mutedByUser { mutedByUser = player.isMuted }
+        if let audio = sound.currentItem {
+            if sound.isMuted != mutedByUser { sound.isMuted = mutedByUser }
+            if sound.volume != player.volume { sound.volume = player.volume }
+            let running = player.timeControlStatus == .playing
+            if !running && sound.rate != 0 { sound.pause() }
+            if main.status == .readyToPlay,audio.status == .readyToPlay {
+                // A native AVKit scrub only seeks the main AVPlayer, including while paused.
+                if SoundSync.correct(video:clock,sound:sound.currentTime().seconds,playing:running,rate:rate,
+                                     elapsed:Date.now.timeIntervalSince(lastCorrection)) {
                     lastCorrection = .now
-                    sound.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+                    sound.seek(to:player.currentTime(),toleranceBefore:.zero,toleranceAfter:.zero)
                 }
-                if sound.rate != rate { sound.playImmediately(atRate: rate) }
+                if running && sound.rate != rate { sound.playImmediately(atRate:rate) }
             }
         }
         if let countdown {
@@ -870,6 +898,7 @@ import MediaPlayer
     }
     func pause() {
         videoWatch.interrupt(); audioWatch.interrupt()
+        mainDeadline.interrupt(); soundDeadline.interrupt()
         requestedPlay = false
         player.pause()
         sound.pause()
@@ -881,6 +910,8 @@ import MediaPlayer
     func seek(_ value: Double) {
         guard !live, value.isFinite else { return }
         videoWatch.interrupt(); audioWatch.interrupt()
+        mainDeadline.interrupt(); soundDeadline.interrupt()
+        lastCorrection = .now
         clock = max(0, duration > 0 ? min(duration, value) : value)
         requestedTime = clock
         let position = CMTime(seconds: clock, preferredTimescale: 600)
@@ -917,9 +948,11 @@ import MediaPlayer
         let prefs = UserDefaults.standard
         let configured = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
         let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
-        let current = playlist.firstIndex { $0.id == source.id }
+        let entries = playlist.isEmpty && !offline && !watchLater && source.interactive != true
+            ? episodeGuide.continuation(source) : playlist
+        let current = entries.firstIndex { $0.id == source.id }
         let advance = source.episode > 0 ? "continueParts" : "continueList"
-        let next = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:current,count:playlist.count,
+        let next = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:current,count:entries.count,
                              autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:advance),
                              interacting:interacting)
         switch next {
@@ -927,8 +960,8 @@ import MediaPlayer
         case .repeatCurrent: consumedCuts = []; seek(0); play()
         case .part(let cid): start(original ?? source,library:library,jump:0,part:cid,continuing:true)
         case .entry(let index):
-            guard playlist.indices.contains(index),!library.privacy.locked else { return }
-            start(playlist[index],library:library,jump:0,continuing:true)
+            guard entries.indices.contains(index),playlist.isEmpty || !library.privacy.locked else { return }
+            start(entries[index],library:library,jump:0,continuing:true)
         }
     }
     func stop() {
@@ -951,8 +984,11 @@ import MediaPlayer
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         finishToken = nil
         pause()
-        player.replaceCurrentItem(with: nil)
-        sound.replaceCurrentItem(with: nil)
+        for old in [player,sound] {
+            old.currentItem?.cancelPendingSeeks()
+            old.cancelPendingPrerolls()
+            old.replaceCurrentItem(with:nil)
+        }
         if audioOnly {
             for (command,target) in commands { command.removeTarget(target) }
             commands = []
@@ -963,7 +999,7 @@ import MediaPlayer
         projectionExport?.discard(); projectionExport = nil
         videoHosts = []; audioHosts = []; requestedTime = 0
         source = nil; original = nil; streams = nil; suggestion = nil
-        parts = []; subtitles.reset(); bullets = []
+        parts = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
         setTimer(0)
@@ -1079,6 +1115,27 @@ extension Transport {
             try await Task.sleep(for:.milliseconds(150))
         }
         guard hasAdvancingTracks,clock >= 14 else { throw Failure("切线后双轨未同步") }
+        // Scrub the *primary* AVPlayer just like AVKit, without calling our own seek().
+        pause()
+        for second in [19,4,16] {
+            player.seek(to:CMTime(seconds:Double(second),preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
+        }
+        player.isMuted = true
+        for _ in 0..<60 {
+            try await Task.sleep(for:.milliseconds(120))
+            if sound.isMuted && abs(clock-16) < 0.25 && abs(sound.currentTime().seconds-16) < 0.25 { break }
+        }
+        guard sound.isMuted,sound.rate == 0,player.rate == 0,abs(clock-16) < 0.25,
+              abs(sound.currentTime().seconds-16) < 0.25 else { throw Failure("系统暂停拖动或静音未传递到音轨") }
+        player.isMuted = false
+        speed(1.5)
+        play()
+        for _ in 0..<60 {
+            try await Task.sleep(for:.milliseconds(120))
+            if !sound.isMuted && hasAdvancingTracks && clock >= 17 && abs(sound.currentTime().seconds-clock) < 0.32 { break }
+        }
+        guard !sound.isMuted,hasAdvancingTracks,clock >= 17,abs(sound.currentTime().seconds-clock) < 0.32,
+              abs(sound.rate-1.5) < 0.01 else { throw Failure("连续拖动后恢复倍速和声音失败") }
     }
     func beginBranchTest(_ library:Library) throws {
         guard BranchPreview.enabled else { throw Failure("未启用测试") }

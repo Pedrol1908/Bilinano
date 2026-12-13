@@ -240,14 +240,25 @@ actor Service {
         }
         #if DEBUG && targetEnvironment(simulator)
         // This isolated UI fixture never connects to Passport or returns a login session.
-        // It accepts one synthetic HD send payload and rejects every other request.
         if ProcessInfo.processInfo.arguments.contains("--sms-input-check") {
-            guard api.url == Endpoint.sendSmsCodeByApp.url,request.httpMethod == "POST",
+            guard request.httpMethod == "POST",url.query == nil,
+                  request.value(forHTTPHeaderField:"Cookie") == nil,
                   let body = request.httpBody.flatMap({ String(data:$0,encoding:.utf8) }),
-                  body.split(separator:"&").contains("cid=86"),
-                  body.split(separator:"&").contains("tel=17300000000"),
                   let response = HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:nil)
             else { throw CancellationError() }
+            let fields = body.split(separator:"&").map(String.init)
+            guard fields.contains("cid=86"),fields.contains("tel=17300000000"),
+                  Set(fields.map { String($0.prefix { $0 != "=" }) }).count == fields.count else { throw CancellationError() }
+            if ProcessInfo.processInfo.arguments.contains("--sms-web-error") {
+                guard fields.contains("source=main_web") else { throw CancellationError() }
+                if api.url == Endpoint.loginBySms.url {
+                    guard fields.contains("code=000012"),fields.contains("captcha_key=offline-unit-test"),
+                          !fields.contains(where:{ $0.hasPrefix("validate=") }) else { throw CancellationError() }
+                    return (Data(#"{"code":86005,"message":"fixture"}"#.utf8),response)
+                }
+                guard api.url == Endpoint.sendSmsCode.url,fields.contains("validate=offline-proof"),
+                      !fields.contains(where:{ $0.hasPrefix("code=") }) else { throw CancellationError() }
+            } else if api.url != Endpoint.sendSmsCodeByApp.url { throw CancellationError() }
             return (Data(#"{"code":0,"data":{"captcha_key":"offline-unit-test"}}"#.utf8),response)
         }
         #endif

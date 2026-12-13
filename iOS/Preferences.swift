@@ -24,7 +24,7 @@ enum PrivacyFields {
 enum ConfigProfile {
     static let sections = [
         "appearance":["glass","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
-        "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","skipOpEd","completionChoice","continueParts","continueList","doubleTapSeek","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel"],
+        "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","doubleTapSeek","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel"],
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]

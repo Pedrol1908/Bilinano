@@ -70,6 +70,7 @@ for page in fixture recovery branch subtitles sms password discovery settings ai
       -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/sim \
       -parallel-testing-enabled NO -only-testing:BiliPaiUITests/PlayerTests/testBilingualFullScreen \
       -only-testing:BiliPaiUITests/PlayerTests/testSMSInput \
+      -only-testing:BiliPaiUITests/PlayerTests/testWebSMSSubmit \
       > build/player-tests.log 2>&1 &
     test_pid=$!
     captured=0

@@ -60,3 +60,39 @@ struct SourceRecovery {
         return .stop
     }
 }
+
+// AVPlayer may still report .playing when the timeline is frozen. Bound that
+// wait even after the last URL, using the same startup/stall limits as BiliPai.
+struct PlaybackDeadline {
+    private var last:Double?
+    private var since:TimeInterval?
+    private var started = false
+    mutating func interrupt() { last = nil; since = nil }
+    mutating func expired(now:TimeInterval,time:Double,wantsPlay:Bool) -> Bool {
+        guard wantsPlay,now.isFinite else { interrupt(); return false }
+        let position = time.isFinite && time >= 0 ? time : nil
+        if let old = last,let position,abs(position-old) > 0.025 {
+            started = true
+            since = now
+            last = position
+            return false
+        }
+        if last == nil { last = position }
+        guard let since,now >= since else { self.since = now; return false }
+        // Allow a second window for seek/preroll before renewing the final source.
+        let limit = Double(started ? Pai.stallTimeoutMS : Pai.startTimeoutMS) * 2 / 1000
+        guard now-since >= limit else { return false }
+        interrupt()
+        return true
+    }
+}
+
+enum SoundSync {
+    static func correct(video:Double,sound:Double,playing:Bool,rate:Float,elapsed:TimeInterval) -> Bool {
+        guard video.isFinite,sound.isFinite,video >= 0,sound >= 0 else { return false }
+        let skew = abs(video-sound)
+        if skew > max(0.7,0.4 * Double(rate)) { return elapsed >= 0.22 }
+        if !playing { return skew > 0.09 && elapsed >= 0.3 }
+        return skew > 0.16 && elapsed >= 1
+    }
+}

@@ -84,7 +84,7 @@ struct PlaybackGestures: View {
                 }
                 if completion == 0 {
                     Toggle("自动续播分 P 与番剧",isOn:$parts)
-                    Toggle("自动续播稍后再看和收藏列表",isOn:$list)
+                    Toggle("自动续播合集、稍后再看和收藏列表",isOn:$list)
                 }
             } footer: { Text("按打开视频时已加载的列表续播。查看评论或设置了播完暂停时会停止。") }
             Section {

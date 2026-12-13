@@ -170,6 +170,7 @@ extension Service {
 struct VideoMetadata: Sendable {
     let media: Media
     let parts: [Part]
+    let guide:EpisodeGuide
     init(_ data:Wire, expected:String) throws {
         guard data["redirect_url"].text.trimmed.isEmpty else { throw Failure("该内容请在番剧详情页打开") }
         guard let item = Media(data), item.bv == expected else { throw Failure("视频信息不可用") }
@@ -177,11 +178,15 @@ struct VideoMetadata: Sendable {
         let pages = data["pages"].list.compactMap { page -> Part? in
             let cid = page["cid"].int
             guard cid > 0, seen.insert(cid).inserted else { return nil }
-            return Part(id:cid,title:"P\(page["page"].int)  \(page["part"].text)",duration:max(0,page["duration"].int))
+            let number = page["page"].int > 0 ? page["page"].int : seen.count
+            let label = page["part"].text.trimmed.or("第\(number)P")
+            return Part(id:cid,title:"P\(number)  \(label)",duration:max(0,page["duration"].int),
+                        number:number,cover:page["first_frame"].text)
         }
         guard item.cid > 0 || !pages.isEmpty else { throw Failure("分集编号不可用") }
         media = item
         parts = pages
+        guide = EpisodeGuide(data,media:item,parts:pages)
     }
 
     func resolve(_ requested:Media) -> Media {

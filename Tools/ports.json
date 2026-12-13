@@ -1,4 +1,18 @@
 {
+  "EpisodeGuide.swift EpisodePanel.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoDisplayPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/OnlineCountPolling.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackAncillaryTaskPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoOnlineCountVisibilityEffect.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenu.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSelectionSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionRow.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionEpisodePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSortTransition.kt"
+  ],
   "CacheExportPolicy.swift CacheExport.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadStoragePolicy.kt",
@@ -366,6 +380,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicy.kt"
   ],
   "Transport.swift PlaybackUI.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
@@ -375,7 +390,6 @@
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SharedContentRepository.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/audio/screen/ListenVideoScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerDanmakuLoadPolicy.kt",

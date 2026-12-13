@@ -198,6 +198,8 @@ struct Part: Identifiable, Hashable, Sendable {
     let id: Int
     let title: String
     let duration: Int
+    var number = 0
+    var cover = ""
 }
 
 struct Subtitle: Sendable, Codable, Equatable {

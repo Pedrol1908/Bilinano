@@ -169,6 +169,7 @@ struct SettingsPage: View {
     @AppStorage("autoplay") private var autoplay = true
     @AppStorage("skipOpEd") private var skipOpEd = false
     @AppStorage("remember") private var remember = true
+    @AppStorage("showOnlineCount") private var online = false
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("searchHints") private var hints = true
@@ -209,6 +210,7 @@ struct SettingsPage: View {
                     Toggle("自动播放", isOn: $autoplay)
                     Toggle("自动跳过番剧片头和片尾",isOn:$skipOpEd)
                     Toggle("记忆播放进度", isOn: $remember)
+                    Toggle("播放页显示在线人数",isOn:$online)
                     Toggle("显示弹幕", isOn: $danmaku)
                     NavigationLink("音质与视频编码") { TrackSettings() }
                     NavigationLink("字幕偏好与样式") { CaptionAppearance() }

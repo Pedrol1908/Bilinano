@@ -27,7 +27,11 @@ struct LoginPage: View {
     @State private var cookie = ""
     @State private var code = ""
     @State private var sms = SMSLogin()
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var smsHD = !ProcessInfo.processInfo.arguments.contains("--sms-web-error")
+    #else
     @State private var smsHD = true
+    #endif
     @State private var passwordHD = false
     private var appLogin:Bool { mode == .sms ? smsHD : passwordHD }
     @State private var tv = true
@@ -93,7 +97,9 @@ struct LoginPage: View {
                         }
                     }.textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
                     if busy { ProgressView().frame(maxWidth: .infinity) }
-                    if let error { Text(error).font(.callout).foregroundStyle(.red) }
+                    if let error {
+                        Text(error).font(.callout).foregroundStyle(.red).accessibilityIdentifier("passport-error")
+                    }
                     Section {
                         Button { receiving = true } label: { Label("从另一台 BiliPai 接收登录",systemImage:"iphone.gen3.radiowaves.left.and.right") }.disabled(busy)
                         Button("使用哔哩哔哩官方网页登录") { continuation = nil; web = true }.disabled(busy)
@@ -238,6 +244,14 @@ struct LoginPage: View {
             code = ""
         }
         if appLogin { submitHD(nil); return }
+        #if DEBUG && targetEnvironment(simulator)
+        // The isolated UI test starts at the proof callback. Service refuses all network requests.
+        if mode == .sms,ProcessInfo.processInfo.arguments.contains("--sms-input-check"),
+           ProcessInfo.processInfo.arguments.contains("--sms-web-error") {
+            verified(["token":"fixture","challenge":"fixture","validate":"offline-proof","seccode":"fixture"])
+            return
+        }
+        #endif
         run {
             let raw = try await Service.shared.request(.getCaptcha, ["source":"main_web"])
             let puzzle = try await Puzzle.prepare(raw)

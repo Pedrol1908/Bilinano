@@ -39,6 +39,7 @@ struct BulletPreferences: View {
 
 struct CoinSheet: View {
     let item: Media
+    var limit = 2
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var count = 1
@@ -54,10 +55,11 @@ struct CoinSheet: View {
                 Text(item.title).lineLimit(2)
                 if let paid {
                     LabeledContent("已投硬币",value:String(paid))
-                    if paid < 2 && !done {
+                    if limit == 1 { Text("转载视频最多投 1 枚硬币").font(.footnote).foregroundStyle(.secondary) }
+                    if paid < limit && !done {
                         Picker("投币数量",selection:$count) {
                             Text("1 枚").tag(1)
-                            if paid == 0 { Text("2 枚").tag(2) }
+                            if paid == 0 && limit == 2 { Text("2 枚").tag(2) }
                         }.pickerStyle(.segmented)
                         Toggle("同时点赞",isOn:$like)
                         Button("投币") { confirm = true }.disabled(sending)
@@ -78,7 +80,7 @@ struct CoinSheet: View {
             }
     }
     private func send() async {
-        guard let me = library.account, !sending, !done, let previous = paid, previous + count <= 2 else { return }
+        guard let me = library.account, !sending, !done, let previous = paid, previous >= 0, (1...limit).contains(count), previous <= limit-count else { return }
         sending = true; error = nil
         defer { sending = false }
         do {

@@ -34,6 +34,30 @@ final class PlayerTests:XCTestCase {
         XCTAssertFalse(app.staticTexts["sms-ticket-accepted"].exists)
     }
 
+    @MainActor func testWebSMSSubmit() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--sms-input-check","--sms-web-error"]
+        app.launch()
+        let phone = app.textFields["sms-phone"]
+        XCTAssertTrue(phone.waitForExistence(timeout:30))
+        phone.tap()
+        phone.typeText("17300000000")
+        app.buttons["sms-send"].tap()
+        XCTAssertTrue(app.staticTexts["sms-ticket-accepted"].waitForExistence(timeout:15))
+        let code = app.textFields["sms-code"]
+        code.tap()
+        code.typeText("000012")
+        let submit = app.buttons["passport-submit"]
+        XCTAssertTrue(submit.isEnabled)
+        submit.tap()
+        let error = app.staticTexts["passport-error"]
+        XCTAssertTrue(error.waitForExistence(timeout:15))
+        XCTAssertTrue(error.label.contains("网页提交验证码") && error.label.contains("86005"))
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertFalse(app.buttons["sms-send"].isEnabled)
+    }
+
     @MainActor func testBilingualFullScreen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
