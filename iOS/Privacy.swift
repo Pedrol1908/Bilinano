@@ -42,11 +42,12 @@ import LocalAuthentication
 struct PrivacyGate<Content: View>: View {
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
+    var required = true
     @ViewBuilder var content: () -> Content
     @State private var failure:String?
     var body: some View {
         let privacy = library.privacy
-        if privacy.locked {
+        if required && privacy.locked {
             ContentUnavailableView {
                 Label("隐私内容已锁定",systemImage:"lock.fill")
             } description: {
@@ -61,7 +62,7 @@ struct PrivacyGate<Content: View>: View {
                     }
                 }.buttonStyle(.borderedProminent).disabled(privacy.busy || phase != .active)
             }
-        } else if privacy.enabled && phase != .active {
+        } else if required && privacy.enabled && phase != .active {
             Color.canvas.overlay { Image(systemName:"lock.fill").font(.title) }.ignoresSafeArea()
         } else { content() }
     }
@@ -94,8 +95,8 @@ struct Detail: View {
     var jump:Int? = nil
     @Environment(Library.self) private var library
     var body:some View {
-        if library.stored.contains(where:{ $0.id == item.key }) {
-            PrivacyGate { DetailPlayer(item:item,jump:jump) }
-        } else { DetailPlayer(item:item,jump:jump) }
+        PrivacyGate(required:library.stored.contains(where:{ $0.id == item.key })) {
+            DetailPlayer(item:item,jump:jump)
+        }
     }
 }

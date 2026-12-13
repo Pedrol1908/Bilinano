@@ -115,7 +115,7 @@ struct SavedList: View {
                         }
                     }
                 case .offline:
-                    if !library.downloading.isEmpty { ProgressView("正在缓存 \(library.downloading.count) 个视频") }
+                    CacheQueue()
                     if library.stored.isEmpty && library.downloading.isEmpty { Empty("暂无离线视频", "arrow.down.circle") }
                     ForEach(library.stored) { video in
                         VStack(alignment: .leading) {

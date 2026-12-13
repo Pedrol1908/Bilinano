@@ -267,4 +267,21 @@ check(LiveLine(message:scFixture,now:100) == nil && LiveLine(message:scFixture,n
 
 check(!ConfigProfile.allowed.contains("privacyLock") && !ConfigProfile.allowed.contains("aicuConsent"),"never overwrite local device consent from a backup")
 check(!ConfigProfile.allowed.contains("apnsOptIn") && !ConfigProfile.allowed.contains("activeRules"),"imports cannot grant push or plugin permissions")
+
+let chunk = try ChunkRange.parse("bytes 120-149/150",offset:120,bytes:30)
+check(chunk.last == 149 && chunk.total == 150,"valid resumed CDN range")
+check((try? ChunkRange.parse("bytes 0-29/150",offset:120,bytes:30)) == nil,"refuse partial restart at wrong offset")
+check((try? ChunkRange.parse("bytes 120-150/150",offset:120,bytes:31)) == nil,"past last byte")
+check((try? ChunkRange.parse("bytes 120-149/150",offset:120,bytes:25)) == nil,"truncated transfer")
+check((try? ChunkRange.parse("bytes 0-9223372036854775807/25",offset:0,bytes:1)) == nil,"hostile bounds")
+let assetIdentity = CacheIdentity(path:"/track.m4s",entity:"\"v1\"",length:128)
+let exampleTrack = URL(string:"https://example.org/track.m4s?expires=123")!
+check(assetIdentity.resume(exampleTrack,bytes:12) && !assetIdentity.resume(exampleTrack,bytes:256),"resume within source length")
+check(!CacheIdentity(path:"/track.m4s",entity:"",length:128).resume(exampleTrack,bytes:12),"unverified partial bytes restart")
+let batch = CacheJob.candidates(longClip,parts:[Part(id:2,title:"A",duration:32),Part(id:3,title:"B",duration:42),Part(id:2,title:"C",duration:85)])
+check(batch.map(\.cid) == [2,3],"batch cache deduplicates parts")
+let pendingCache = batch.map { CacheJob(item:$0,owner:8,quality:64) }
+check(CacheJob.next(pendingCache,owner:8,running:[batch[0].key]).first?.item.cid == 3,"queue slot selection")
+check(CacheJob.next(pendingCache,owner:0,running:[]).isEmpty,"do not resume under another identity")
+
 print("Passed \(checks) BiliPai policy and model checks.")

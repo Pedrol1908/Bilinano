@@ -33,8 +33,8 @@
 | MatchInfo | 部分 | 队名、比分、阶段、直播间和可用回放 | Discovery.swift |
 | LiveFollowing | 部分 | 关注的正在直播账号，未展示全部未开播预约 | Browse.swift |
 | Following | 部分 | 关注、粉丝、关注与取消关注，缺少完整分组和粉丝管理 | Space.swift |
-| DownloadList | 部分 | 普通视频前台缓存和删除，尚无批量队列、断点续传或后台下载 | Library.swift |
-| OfflineVideoPlayer | 部分 | 沙盒内音视频与进度，离线缓存为本机账号共用，不支持离线番剧 | Transport.swift |
+| DownloadList | 部分 | 分集选择、批量队列、并发、暂停、续传、轨道检查和删除。进程退出后可手动恢复，尚无持续后台下载或合并导出 | CacheViews.swift |
+| OfflineVideoPlayer | 部分 | 沙盒内音视频与进度，允许的番剧可缓存，离线缓存为本机账号共用，未缓存离线字幕和弹幕 | Transport.swift |
 | Dynamic | 部分 | 动态翻页、视频筛选、文字发布、关闭评论、点赞、转发和删除本人动态。缺少图文上传、投票、预约和编辑 | Activity.swift |
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及评论回复，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |

@@ -66,7 +66,118 @@ private struct Shelf: Codable {
     }
     var message: String?
     var stored = LibraryFiles.read([SavedVideo].self, name: "offline.json") ?? []
-    private(set) var downloading = Set<String>()
+    private(set) var cacheJobs:[CacheJob] = {
+        let jobs = LibraryFiles.read([CacheJob].self,name:"cache-queue.json") ?? []
+        var seen = Set<String>()
+        return jobs.compactMap { job in
+            guard CacheJob.valid(job.item),seen.insert(job.id).inserted else { return nil }
+            var interrupted = job
+            if job.state == .active || job.state == .queued { interrupted.state = .paused }
+            return interrupted
+        }
+    }()
+    @ObservationIgnored private var running = [String:Task<Void,Never>]()
+    private(set) var discarding = Set<String>()
+    var downloading:Set<String> { Set(cacheJobs.map(\.id)) }
+    private func saveQueue() {
+        do { try LibraryFiles.write(cacheJobs,name:"cache-queue.json") }
+        catch { message = "未能保存缓存队列" }
+    }
+    func enqueueCache(_ items:[Media], quality:Int) {
+        let owner = account?.id ?? 0
+        var known = Set(stored.map(\.id)).union(downloading)
+        let batch = items.filter { CacheJob.valid($0) && known.insert($0.key).inserted }
+        guard !batch.isEmpty else { message = "所选内容已缓存或已在队列中"; return }
+        cacheJobs += batch.map { CacheJob(item:$0,owner:owner,quality:Pai.quality[quality] == nil ? 80 : quality) }
+        saveQueue(); schedule()
+    }
+    func pauseCache(_ id:String) {
+        guard let i = cacheJobs.firstIndex(where:{ $0.id == id }) else { return }
+        cacheJobs[i].state = .paused
+        running[id]?.cancel()
+        saveQueue()
+    }
+    func pauseAllCache() {
+        for i in cacheJobs.indices where [.active,.queued].contains(cacheJobs[i].state) {
+            cacheJobs[i].state = .paused
+        }
+        for task in running.values { task.cancel() }
+        saveQueue()
+    }
+    func resumeCache(_ id:String,first:Bool = false) {
+        guard let i = cacheJobs.firstIndex(where:{ $0.id == id }),!discarding.contains(id),cacheJobs[i].state != .active else { return }
+        guard cacheJobs[i].owner == (account?.id ?? 0) else { message = "请切换到添加该任务的账号"; return }
+        cacheJobs[i].state = .queued; cacheJobs[i].issue = ""
+        if first {
+            let job = cacheJobs.remove(at:i)
+            cacheJobs.insert(job,at:0)
+        }
+        saveQueue(); schedule()
+    }
+    func discardCache(_ id:String) {
+        guard let job = cacheJobs.first(where:{ $0.id == id }),CacheJob.valid(job.item),discarding.insert(id).inserted else { return }
+        pauseCache(id)
+        let task = running[id]
+        Task {
+            await task?.value
+            defer { discarding.remove(id) }
+            do {
+                let folder = CacheTransfer.folder(job)
+                if FileManager.default.fileExists(atPath:folder.path) { try FileManager.default.removeItem(at:folder) }
+                cacheJobs.removeAll { $0.id == id }; saveQueue()
+            } catch { message = "无法清理未完成的缓存" }
+        }
+    }
+    private func schedule() {
+        let prefs = UserDefaults.standard
+        let limit = prefs.object(forKey:"cacheParallel") as? Int ?? 2
+        let wifi = prefs.bool(forKey:"cacheWifi")
+        let jobs = CacheJob.next(cacheJobs,owner:account?.id ?? 0,running:Set(running.keys),limit:limit)
+        for job in jobs {
+            guard let i = cacheJobs.firstIndex(where:{ $0.id == job.id }) else { continue }
+            cacheJobs[i].state = .active
+            running[job.id] = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.running[job.id] = nil
+                    self.saveQueue()
+                    self.schedule()
+                }
+                do {
+                    let result = try await CacheTransfer.run(job,wifi:wifi) { [weak self] title,position,total in
+                        guard let self,let idx = self.cacheJobs.firstIndex(where:{ $0.id == job.id }),
+                              self.cacheJobs[idx].state == .active else { return }
+                        self.cacheJobs[idx].track = title
+                        self.cacheJobs[idx].offset = position
+                        self.cacheJobs[idx].total = total
+                    }
+                    try Task.checkCancellation()
+                    guard job.owner == (self.account?.id ?? 0) else { throw Failure("账号变化，任务已暂停") }
+                    try self.installCache(job,result)
+                } catch {
+                    if !Task.isCancelled,let index = self.cacheJobs.firstIndex(where:{ $0.id == job.id }) {
+                        self.cacheJobs[index].state = .failed
+                        self.cacheJobs[index].issue = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+    private func installCache(_ job:CacheJob,_ entry:SavedVideo) throws {
+        let storage = FileManager.default, folder = CacheTransfer.folder(job)
+        guard !stored.contains(where:{ $0.id == job.id }) else {
+            cacheJobs.removeAll { $0.id == job.id }
+            return
+        }
+        if storage.fileExists(atPath:entry.folder.path) {
+            throw Failure("发现同名离线目录，已保留原文件")
+        }
+        try storage.moveItem(at:folder,to:entry.folder)
+        do { try LibraryFiles.write([entry] + stored,name:"offline.json") }
+        catch { try? storage.moveItem(at:entry.folder,to:folder); throw error }
+        stored.insert(entry,at:0)
+        cacheJobs.removeAll { $0.id == job.id }
+    }
     var later: [Media] = []
     private(set) var changing = Set<String>()
     let listener = Transport()
@@ -78,6 +189,7 @@ private struct Shelf: Codable {
         select(account)
     }
     func select(_ user: Account?) {
+        if account?.id != user?.id { pauseAllCache() }
         privacy.lock()
         listener.stop()
         account = user
@@ -85,6 +197,7 @@ private struct Shelf: Codable {
         unread = 0
         posted = user.map { LibraryFiles.read([PostReceipt].self,name:"comments-\($0.id).json") ?? [] } ?? []
         ready = true
+        cacheJobs.removeAll { job in stored.contains { $0.id == job.id } }
         shelf = LibraryFiles.read(Shelf.self, name: shelfName) ?? Shelf()
         later = []
         changing = []
@@ -171,48 +284,8 @@ private struct Shelf: Codable {
         } catch is CancellationError {} catch { message = error.localizedDescription }
     }
 
-    func download(_ item: Media) async {
-        guard item.cid > 0, item.kind == .video, item.episode == 0,
-              !stored.contains(where: { $0.id == item.key }), downloading.insert(item.key).inserted else { return }
-        defer { downloading.remove(item.key) }
-        let path = LibraryFiles.folder.appendingPathComponent(item.key, isDirectory: true)
-        do {
-            let quality = UserDefaults.standard.integer(forKey: "quality")
-            let media = try await Service.shared.streams(for: item, quality: quality == 0 ? 80 : quality)
-            let video = media.select(quality == 0 ? 80 : quality)
-            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
-            var target = path
-            var attrs = URLResourceValues()
-            attrs.isExcludedFromBackup = true
-            try target.setResourceValues(attrs)
-            var count = try await fetch(video.url, to: path.appendingPathComponent("video.mp4"))
-            if let audio = media.audio {
-                let size = try await fetch(audio, to: path.appendingPathComponent("audio.m4a"))
-                count += size
-            }
-            let saved = SavedVideo(item: item, separateAudio: media.audio != nil, bytes: count)
-            try LibraryFiles.write([saved] + stored, name: "offline.json")
-            stored.insert(saved, at: 0)
-        } catch {
-            try? FileManager.default.removeItem(at: path)
-            message = "离线缓存失败 · " + error.localizedDescription
-        }
-    }
-    private func fetch(_ url: URL, to target: URL) async throws -> Int64 {
-        var request = URLRequest(url: url)
-        request.setValue(Service.ua, forHTTPHeaderField: "User-Agent")
-        request.setValue(Service.site, forHTTPHeaderField: "Referer")
-        let (file, response) = try await URLSession.shared.download(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.mimeType?.hasPrefix("text/") != true,
-              let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size > 0, http.expectedContentLength < 0 || http.expectedContentLength == Int64(size)
-        else { throw Failure("资源不完整") }
-        if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
-        try FileManager.default.moveItem(at: file, to: target)
-        return Int64(size)
-    }
     func removeDownload(_ entry: SavedVideo) {
+        guard CacheJob.valid(entry.item) else { message = "无效的缓存路径"; return }
         do {
             if FileManager.default.fileExists(atPath: entry.folder.path) { try FileManager.default.removeItem(at: entry.folder) }
             stored.removeAll { $0.id == entry.id }

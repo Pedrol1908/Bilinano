@@ -105,6 +105,7 @@ struct DetailPlayer: View {
     @State private var folders: [CollectionFolder] = []
     @State private var showSummary = false
     @State private var showCoin = false
+    @State private var pickingCache = false
     @State private var tools = false
     @State private var soundtrack = false
     @State private var showingSummary = false
@@ -174,6 +175,7 @@ struct DetailPlayer: View {
             catch { if !Task.isCancelled { relatedError = "相关推荐暂不可用" } }
         }
         .problem($model.notice)
+        .sheet(isPresented:$pickingCache) { PrivacyGate { CachePicker(item:entry,parts:engine.parts) } }
         .sheet(isPresented:$showCoin) { CoinSheet(item:entry) }
         .sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
         .sheet(isPresented:$tools) {
@@ -309,6 +311,7 @@ struct DetailPlayer: View {
                         Button("发送弹幕") {
                             if library.account == nil { library.showLogin = true } else { sendingDM = true }
                         }
+                        Button("选择缓存分集") { pickingCache = true }
                         Button("视频配乐") { soundtrack = true }
                         Button("弹幕样式与屏蔽") { tools = true }
                         if entry.episode == 0 { Button("AI 视频总结") { showingSummary = true } }
@@ -387,8 +390,8 @@ struct DetailPlayer: View {
             }.disabled(library.changing.contains(entry.id))
             action("笔记", "square.and.pencil") { noteMoment = Int(engine.clock) }
             action(saved ? "已缓存" : fetching ? "缓存中" : "缓存", saved ? "checkmark.circle" : "arrow.down.to.line") {
-                Task { await library.download(entry) }
-            }.disabled(fetching || saved)
+                pickingCache = true
+            }.disabled((fetching || saved) && engine.parts.count < 2)
         }.disabled(entry.aid <= 0 || !engine.ready)
     }
     private func action(_ title: String, _ icon: String, _ tap: @escaping () -> Void) -> some View {
