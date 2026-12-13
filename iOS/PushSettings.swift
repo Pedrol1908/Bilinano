@@ -66,7 +66,7 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         PushCenter.shared.token = ""
         PushCenter.shared.status = "注册失败，请检查签名是否包含推送权限。" + error.localizedDescription
     }
-    func application(_ application:UIApplication,didReceiveRemoteNotification info:[AnyHashable:Any]) async -> UIBackgroundFetchResult {
+    nonisolated func application(_ application:UIApplication,didReceiveRemoteNotification info:[AnyHashable:Any]) async -> UIBackgroundFetchResult {
         guard let payload = info["bilipai"] else { return .noData }
         do {
             let raw:Data

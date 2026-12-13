@@ -10,8 +10,8 @@ struct ChapterRibbon: View {
     var body: some View {
         let total = max(1,engine.duration)
         let position = engine.clock
-        GeometryReader { size in
-            let width = max(1,size.width)
+        GeometryReader { proxy in
+            let width = max(1,proxy.size.width)
             Canvas { context, bounds in
                 for segment in segments {
                     let x = width * segment.start/total
@@ -113,7 +113,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         context.coordinator.pointer = pointer
     }
 
-    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate, AVPlayerViewControllerDelegate {
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate, @preconcurrency AVPlayerViewControllerDelegate {
         let engine:Transport
         var axis = 0
         var pointer = false
