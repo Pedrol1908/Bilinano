@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.4.7 功能对照
+# BiliPai 0.13.2 与 iOS 0.4.8 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -35,8 +35,8 @@
 | Following | 部分 | 关注、粉丝、关注与取消关注，缺少完整分组和粉丝管理 | Space.swift |
 | DownloadList | 部分 | 分集选择、批量队列、并发、暂停、续传、音质偏好、实际轨道信息、轨道检查和删除。可批量导出 MP4、独立音轨和多语言 SRT，保留特殊格式分轨 ZIP。进程退出后可手动恢复，尚无持续后台下载或自动补导出 | CacheViews.swift |
 | OfflineVideoPlayer | 部分 | 沙盒内选集、音视频与进度，允许的番剧可缓存，可选逐轨缓存字幕及普通弹幕，可切换语言与双语字幕并读取旧版单轨文件。缓存由本机账号共用，未支持特殊弹幕 | Transport.swift |
-| Dynamic | 部分 | 动态翻页、视频筛选、文字发布、关闭评论、点赞、转发和删除本人动态。缺少图文上传、投票、预约和编辑 | Activity.swift |
-| DynamicDetail | 部分 | 动态详情、原动态、图片浏览及评论回复，部分复杂卡片会简化 | Activity.swift |
+| Dynamic | 部分 | 动态翻页、视频筛选、文字与图文发布、标题、关闭评论、点赞、转发和删除本人动态。最多选 18 张静态图片。缺少投票、预约和编辑 | Activity.swift |
+| DynamicDetail | 部分 | 动态详情、原动态、图片浏览及图片评论回复，一级评论可手动同步到动态，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |
 | ArticleDetail | 部分 | 正文、图片、文集、作者、赞、收藏和评论。复杂富文本可打开官方排版 | Reading.swift |
 | Story | 部分 | 分区与发现中上下翻页播放短视频，可选音质与 AI 配音，未涵盖全部手势 | ShortVideo.swift |
@@ -79,7 +79,7 @@
 | AtMe | 部分 | 提及通知、翻页和原文链接 | Inbox.swift |
 | LikeMe | 部分 | 合并最新和累计赞列表，缺少逐项通知开关 | Mail.swift |
 | SystemNotice | 部分 | 系统通知和翻页，缺少删除与同步已读进度 | Inbox.swift |
-| Chat | 部分 | 历史翻页、文字发送、图片展示、已读、置顶、免打扰。无图片发送和完整撤回能力 | Inbox.swift |
+| Chat | 部分 | 历史翻页、文字和单张图片发送、图片展示、本人消息撤回、已读、置顶、免打扰。缺少举报和完整群聊管理，发送与撤回需本人账号实测 | Inbox.swift |
 | Web | 系统 | 官方文章排版使用 Safari，登录使用临时隔离的网页会话 | Reading.swift |
 | WeeklySeries | 有实现 | 每周必看期数和视频列表 | Discovery.swift |
 | BgmDetail | 部分 | 配乐详情、关联 MV 与相关推荐，未实现全部互动 | Audio.swift |
@@ -98,4 +98,5 @@
 - [模型与策略测试](Tests/main.swift) 使用构造数据，覆盖登录校验、加密、消息、分页、进度、历史、分区、隐私和配置导入等。测试数量不等于真机验收的功能数量。
 - [设备包检查](Tools/check_ipa.py) 检查 ZIP、Info.plist、ARM64 可执行文件、设备 SDK、最低系统、图标和许可文件。[模拟器脚本](Tools/simulator.sh) 使用独立 Debug 构建检查界面、上游脚本、断点续传、线上双轨播放及缓存后的本机回放。上游两份 30 秒样本从 Android 的 debug 目录直接注入模拟器沙盒，未打进真机包。公开接口可能临时返回 HTTP 412，测试结果以对应运行记录为准。
 - 音质选项根据当前平台返回的音轨列出，自动模式仅选普通音轨。AV1、HEVC 和杜比视界依赖设备支持。杜比、无损和配音还需用符合条件的视频、设备和音响实测，选中音轨不能证明实际音频输出格式。
+- 私信、评论、动态通过系统照片选择器取图，单张上限 15 MB，转换为最长边 4096 像素的静态 JPEG 后提交，动图只发首帧。只有点击发布或发送才上传到平台，若后续提交失败，已上传的图片仍可能保留在平台。
 - 未使用真实账号发送验证码、私信、评论、投币、清理列表或修改收藏。还需验证平台风控、跨设备传输、弱网、长时间双轨同步、外设、后台音频、WebDAV 和实际签名安装。watchOS、tvOS、小组件、Android Auto、独立插件生态及其他直播平台均不在当前 iOS 应用中。

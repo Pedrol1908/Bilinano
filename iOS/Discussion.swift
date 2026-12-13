@@ -48,6 +48,9 @@ struct Discussion: View {
     @State private var sort = 1
     @State private var target: Remark?
     @State private var draft = ""
+    @State private var pictures = PictureDraft()
+    @State private var syncDynamic = false
+    @State private var publishing:Task<Void,Never>?
     @State private var working = false
     @State private var failure: String?
     @State private var removing: Remark?
@@ -103,6 +106,10 @@ struct Discussion: View {
             }
         }
         .problem($failure)
+        .onChange(of:library.account?.id) {
+            publishing?.cancel(); pictures.clear(); syncDynamic = false; draft = ""; target = nil
+        }
+        .onDisappear { publishing?.cancel() }
         .confirmationDialog("删除这条评论？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
             Button("删除评论", role: .destructive) { Task { await change(item, action: .deleteReply) } }
         }
@@ -116,13 +123,19 @@ struct Discussion: View {
                     Button("取消回复") { self.target = nil }.font(.caption)
                 }
             }
+            if library.account != nil {
+                PicturePicker(draft:pictures,use:.comment)
+                if root == nil && target == nil && (editing || !draft.trimmed.isEmpty || !pictures.photos.isEmpty) {
+                    Toggle("同时公开发布到动态",isOn:$syncDynamic).font(.footnote)
+                }
+            }
             HStack(alignment: .bottom) {
                 TextField("写下评论", text: $draft, axis: .vertical).lineLimit(1...6)
                     .textFieldStyle(.roundedBorder).focused($editing)
-                Button("发布") { Task { await post() } }.buttonStyle(.borderedProminent)
-                    .disabled(working || draft.trimmed.isEmpty)
+                Button("发布") { publishing = Task { await post() } }.buttonStyle(.borderedProminent)
+                    .disabled(working || pictures.loading || (draft.trimmed.isEmpty && pictures.photos.isEmpty))
             }
-        }
+        }.disabled(working)
     }
     private func row(_ item: Remark) -> some View {
         HStack(alignment: .top, spacing: 10) {
@@ -177,14 +190,20 @@ struct Discussion: View {
         await page.fetch(reset) { try await Service.shared.comments(subject, root: root?.id, sort: sort, cursor: $0) }
     }
     private func post() async {
-        guard library.account != nil else { library.showLogin = true; return }
-        guard !working, !draft.trimmed.isEmpty else { return }
+        guard let me = library.account else { library.showLogin = true; return }
+        guard !working,!pictures.loading, !draft.trimmed.isEmpty || !pictures.photos.isEmpty else { return }
         working = true
         let message = draft
         defer { working = false }
         do {
-            let params = subject.post(message, root: root?.id, parent: target?.id ?? root?.id)
-            let data = try await Service.shared.request(.addReply, params)
+            let imageList = try pictures.snapshot(for:me.id)
+            let uploads = try await Service.shared.upload(imageList,for:.comment,user:me.id)
+            try Task.checkCancellation()
+            let params = subject.post(message,root:root?.id,parent:target?.id ?? root?.id,
+                                      pictures:try UploadedPicture.comments(uploads),sync:syncDynamic)
+            let data = try await Service.shared.owned(.addReply,params,user:me.id)
+            guard library.account?.id == me.id,!Task.isCancelled else { return }
+            pictures.clear(); syncDynamic = false
             if draft == message { draft = "" }
             editing = false; target = nil
             if let fresh = Remark(data["reply"]) {

@@ -196,10 +196,27 @@
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/TopicRepository.kt"
   ],
-  "Mail.swift Inbox.swift": [
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/MessageResponse.kt",
+  "PictureUpload.swift PicturePicker.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/ChatViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/ChatMessageMutationPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/MessageRepository.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/MessageSendPayloadFactory.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/MessageResponse.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ResponseModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicPublishComposer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt"
+  ],
+  "Mail.swift Inbox.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/message/ChatViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/ChatMessageMutationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageRepository.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageSendPayloadFactory.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/MessageResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/ChatScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/AccountLedgerRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/AccountLedgerResponse.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/AccountLoginActivityResponse.kt",

@@ -84,6 +84,8 @@ struct Endpoint: Sendable {
     static let getAccountExperienceLedger = Endpoint(url: "https://api.bilibili.com/x/member/web/exp/log", post: false)
     static let getReplyReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/reply", post: false)
     static let addReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/add", post: true)
+    static let uploadCommentImage = Endpoint(url: "https://api.bilibili.com/x/dynamic/feed/draw/upload_bfs", post: true)
+    static let uploadPrivateMessageImage = Endpoint(url: "https://api.bilibili.com/x/dynamic/feed/draw/upload_bfs", post: true)
     static let likeReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/action", post: true)
     static let hateReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/hate", post: true)
     static let deleteReply = Endpoint(url: "https://api.bilibili.com/x/v2/reply/del", post: true)

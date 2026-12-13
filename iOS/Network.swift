@@ -162,7 +162,7 @@ actor Service {
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
-    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
         let login = api.url.hasPrefix("https://passport.bilibili.com/")
@@ -202,7 +202,13 @@ actor Service {
         if api.post {
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            if let json {
+            if let image {
+                guard api.url == Endpoint.uploadCommentImage.url || api.url == Endpoint.uploadPrivateMessageImage.url else {
+                    throw Failure("图片上传位置异常")
+                }
+                request.setValue("multipart/form-data; boundary=" + image.boundary,forHTTPHeaderField:"Content-Type")
+                request.httpBody = image.body
+            } else if let json {
                 request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
                 request.httpBody = json
             } else if !asQuery { request.httpBody = Data(body.utf8) }
@@ -284,6 +290,22 @@ actor Service {
     func owned(_ api: Endpoint, _ fields: [String:String], user: Int) async throws -> Wire {
         guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
         return try await request(api, fields)
+    }
+    func upload(_ photos:[DraftPhoto],for use:PictureUse,user:Int) async throws -> [UploadedPicture] {
+        guard photos.count <= use.limit else { throw Failure("选择的图片过多") }
+        let snapshot = generation
+        var result:[UploadedPicture] = []
+        for photo in photos {
+            try Task.checkCancellation()
+            guard generation == snapshot,user > 0,cookies["DedeUserID"] == String(user),let token = cookies["bili_jct"] else {
+                throw Failure("账号已切换，请重新登录")
+            }
+            let form = try ImageForm(bytes:photo.read(),use:use,csrf:token)
+            let response = try await exchange(use.endpoint,[:],image:form)
+            try Task.checkCancellation()
+            result.append(try UploadedPicture(decode(response.0)))
+        }
+        return result
     }
     func sendJSON(_ api: Endpoint, params: [String:String], json: Data, user: Int) async throws -> Wire {
         guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }

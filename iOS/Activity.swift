@@ -195,6 +195,9 @@ struct PublishSheet: View {
     @Environment(\.dismiss) private var close
     @Environment(Library.self) private var library
     @State private var draft = ""
+    @State private var title = ""
+    @State private var pictures = PictureDraft()
+    @State private var request:Task<Void,Never>?
     @State private var closed = false
     @State private var sending = false
     @State private var failure: String?
@@ -202,26 +205,39 @@ struct PublishSheet: View {
         NavigationStack {
             Form {
                 Section {
+                    if repost == nil {
+                        TextField("标题（选填，最多 20 字）",text:$title)
+                            .onChange(of:title) { title = String(title.prefix(20)) }
+                    }
                     TextField(repost == nil ? "分享新鲜事" : "说说你的想法", text: $draft, axis: .vertical).lineLimit(6...14)
-                    if repost == nil { Toggle("关闭评论", isOn: $closed) }
+                    if repost == nil {
+                        PicturePicker(draft:pictures,use:.dynamic)
+                        Toggle("关闭评论", isOn:$closed)
+                    }
+                    if sending { ProgressView("正在提交") }
                 } footer: { Text("将以 \(library.account?.name ?? "") 的身份公开发布。") }
-            }.navigationTitle(repost == nil ? "发布动态" : "转发动态").navigationBarTitleDisplayMode(.inline)
+            }.disabled(sending).navigationTitle(repost == nil ? "发布动态" : "转发动态").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { close() }.disabled(sending) }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(repost == nil ? "发布" : "转发") {
                             guard let me = library.account, !sending else { return }
                             sending = true
-                            Task {
+                            request = Task {
                                 defer { sending = false }
                                 do {
-                                    try await Service.shared.publish(draft, user: me.id, repost: repost, closed: closed)
+                                    let images = try pictures.snapshot(for:me.id)
+                                    try await Service.shared.publish(draft,user:me.id,repost:repost,closed:closed,title:title,photos:images)
+                                    guard library.account?.id == me.id,!Task.isCancelled else { return }
+                                    pictures.clear()
                                     done(); close()
                                 } catch { failure = error.localizedDescription }
                             }
-                        }.disabled(sending || (repost == nil && draft.trimmed.isEmpty))
+                        }.disabled(sending || pictures.loading || (repost == nil && draft.trimmed.isEmpty && pictures.photos.isEmpty))
                     }
                 }.problem($failure)
-        }.interactiveDismissDisabled(sending || !draft.isEmpty)
+        }.interactiveDismissDisabled(sending || !draft.isEmpty || !title.isEmpty || !pictures.photos.isEmpty)
+        .onChange(of:library.account?.id) { request?.cancel(); pictures.clear(); close() }
+        .onDisappear { request?.cancel() }
     }
 }

@@ -13,10 +13,12 @@ struct Subject: Hashable {
         type = basic["comment_type"].int > 0 ? basic["comment_type"].int : (aid.isEmpty ? 17 : 1)
         id = basic.first("comment_id_str","comment_id").or(aid).or(dynamic["id_str"].text)
     }
-    func post(_ text: String, root: String?, parent: String?) -> [String:String] {
+    func post(_ text: String, root: String?, parent: String?,pictures:String? = nil,sync:Bool = false) -> [String:String] {
         var params = fields
         params["message"] = text
         params["plat"] = "1"
+        params["pictures"] = pictures
+        if sync && root == nil && parent == nil { params["sync_to_dynamic"] = "1" }
         if let parent { params["root"] = root ?? parent; params["parent"] = parent }
         return params
     }
@@ -54,11 +56,18 @@ enum TimelineKind: Hashable {
     case subscriptions, user(Int), topic(Int)
 }
 enum PostBody {
-    static func build(_ text: String, user: Int, repost: String?, closed: Bool = false) throws -> Data {
-        let parts: [[String:Any]] = text.trimmed.isEmpty ? [] : [["type":1, "raw_text":text,"biz_id":""]]
-        var content: [String:Any] = ["content":["contents":parts],"scene":repost == nil ? 1 : 4]
+    static func build(_ text:String,user:Int,repost:String?,closed:Bool = false,title:String = "",pictures:[UploadedPicture] = []) throws -> Data {
+        guard user > 0, pictures.count <= PictureUse.dynamic.limit, title.trimmed.count <= 20,
+              repost == nil || (pictures.isEmpty && title.trimmed.isEmpty) else { throw Failure("请检查动态标题或图片数量") }
+        var parts:[[String:Any]] = text.trimmed.isEmpty ? [] : [["type":1,"raw_text":text,"biz_id":""]]
+        if parts.isEmpty && !pictures.isEmpty { parts = [["type":1,"raw_text":" ","biz_id":""]] }
+        var body:[String:Any] = ["contents":parts]
+        if !title.trimmed.isEmpty { body["title"] = title.trimmed }
+        let scene = repost != nil ? 4 : pictures.isEmpty ? 1 : 2
+        var content:[String:Any] = ["content":body,"scene":scene]
         if repost == nil {
             guard !parts.isEmpty else { throw Failure("内容不能为空") }
+            if !pictures.isEmpty { content["pics"] = pictures.map(\.fields) }
             content["meta"] = ["app_meta":["from":"create.dynamic.web","mobi_app":"web"]]
             content["upload_id"] = "\(user)_\(Int(Date.now.timeIntervalSince1970))_\(Int.random(in: 1000...9999))"
             if closed { content["option"] = ["close_comment":1] }
@@ -114,8 +123,11 @@ extension Service {
         guard let item = Update(data["item"]) else { throw Failure("动态内容不可用") }
         return item
     }
-    func publish(_ content: String, user: Int, repost: String?, closed: Bool) async throws {
-        let json = try PostBody.build(content, user: user, repost: repost, closed: closed)
+    func publish(_ content:String,user:Int,repost:String?,closed:Bool,title:String = "",photos:[DraftPhoto] = []) async throws {
+        guard title.trimmed.count <= 20,repost == nil || photos.isEmpty else { throw Failure("请检查动态内容") }
+        let pictures = try await upload(photos,for:.dynamic,user:user)
+        try Task.checkCancellation()
+        let json = try PostBody.build(content,user:user,repost:repost,closed:closed,title:title,pictures:pictures)
         let params = ["platform":"web","x-bili-device-req-json":#"{"platform":"web","device":"pc"}"#,
                       "x-bili-web-req-json": repost == nil ? #"{"spm_id":"333.999"}"# : #"{"spm_id":"333.1330"}"#]
         _ = try await sendJSON(repost == nil ? .createFeedDynamic : .repostDynamic, params: params, json: json, user: user)

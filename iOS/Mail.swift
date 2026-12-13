@@ -98,10 +98,29 @@ struct Conversation: Identifiable {
 struct Letter: Identifiable {
     let id: String
     let sender, time, seq: Int
-    let text, image: String
-    let url: URL?
+    let key:String
+    let withdrawnKey:String?
+    private(set) var withdrawn:Bool
+    private(set) var text,image:String
+    private(set) var url:URL?
+    func mayWithdraw(user:Int) -> Bool {
+        sender == user && user > 0 && !withdrawn && (Int64(key) ?? 0) > 0
+    }
+    mutating func markWithdrawn() {
+        withdrawn = true; text = "已撤回一条消息"; image = ""; url = nil
+    }
+    static func applyWithdrawals(_ input:[Letter]) -> [Letter] {
+        let keys = Set(input.compactMap(\.withdrawnKey))
+        return input.compactMap { row in
+            if let target = row.withdrawnKey, input.contains(where:{ $0.key == target && $0.withdrawnKey == nil }) { return nil }
+            guard keys.contains(row.key) else { return row }
+            var copy = row
+            copy.markWithdrawn()
+            return copy
+        }
+    }
     static func preview(_ message: Wire) -> String {
-        if message["sys_cancel"].yes || message["msg_type"].int == 5 { return "已撤回一条消息" }
+        if message["msg_status"].int == 1 || message["sys_cancel"].yes || message["msg_type"].int == 5 { return "已撤回一条消息" }
         let raw = message["content"], value = raw.decoded
         switch message["msg_type"].int {
         case 1: return value["content"].text.or(raw.text)
@@ -110,8 +129,15 @@ struct Letter: Identifiable {
         }
     }
     init?(_ row: Wire) {
-        id = row.first("msg_key","msg_seqno")
-        guard !id.isEmpty else { return nil }
+        let raw = row["msg_key"].text
+        let stable = (Int64(raw) ?? 0) > 0 ? raw : ""
+        let number = row["msg_seqno"].int
+        guard !stable.isEmpty || number > 0 else { return nil }
+        key = stable
+        id = stable.isEmpty ? "seq-\(number)" : stable
+        withdrawn = row["msg_status"].int == 1 || row["sys_cancel"].yes || row["msg_type"].int == 5
+        let target = row["content"].decoded.text
+        withdrawnKey = row["msg_type"].int == 5 && (Int64(target) ?? 0) > 0 ? target : nil
         sender = row["sender_uid"].int
         time = row["timestamp"].int
         seq = row["msg_seqno"].int
@@ -119,8 +145,8 @@ struct Letter: Identifiable {
         let parsed = row["content"].decoded
         let resource = parsed["url"].text
         let host = resource.secureURL?.host ?? ""
-        image = text == "[图片]" && host.hasSuffix(".hdslb.com") ? resource : ""
-        url = row["sys_cancel"].yes ? nil : parsed.first("jump_url","url").biliLink
+        image = !withdrawn && text == "[图片]" && host.hasSuffix(".hdslb.com") ? resource : ""
+        url = withdrawn ? nil : parsed.first("jump_url","url").biliLink
     }
     static func payload(_ value: String) throws -> String {
         String(decoding: try JSONEncoder().encode(["content":value]), as: UTF8.self)
@@ -152,10 +178,25 @@ extension Service {
     }
     func send(_ text: String, to chat: Conversation, from sender: Int) async throws {
         guard !text.trimmed.isEmpty, sender > 0, chat.peer > 0 else { throw Failure("消息内容无效") }
+        try await deliver(try Letter.payload(text),type:1,to:chat,from:sender)
+    }
+    func send(_ picture:DraftPhoto,to chat:Conversation,from sender:Int) async throws {
+        guard sender > 0, chat.peer > 0,chat.type == 2 || chat.peer != sender else { throw Failure("请选择其他收件人") }
+        let uploaded = try await upload([picture],for:.letter,user:sender)
+        guard let item = uploaded.first else { throw Failure("未取得图片地址") }
+        try Task.checkCancellation()
+        try await deliver(try item.message(),type:2,to:chat,from:sender)
+    }
+    func withdraw(_ row:Letter,from chat:Conversation,user:Int) async throws {
+        guard row.mayWithdraw(user:user) else { throw Failure("只能撤回本人发送且未撤回的消息") }
+        try await deliver(row.key,type:5,to:chat,from:user)
+    }
+    private func deliver(_ body:String,type:Int,to chat:Conversation,from sender:Int) async throws {
+        guard chat.type == 2 || chat.peer != sender else { throw Failure("不能给自己发消息") }
         let params = ["msg[sender_uid]":String(sender),"msg[receiver_id]":String(chat.peer),"msg[receiver_type]":String(chat.type),
-                      "msg[msg_type]":"1","msg[content]":try Letter.payload(text),"msg[dev_id]":Self.deviceID,
+                      "msg[msg_type]":String(type),"msg[content]":body,"msg[dev_id]":Self.deviceID,
                       "msg[new_face_version]":"1","msg[timestamp]":String(Int(Date.now.timeIntervalSince1970))]
-        let data = try await request(.sendMsg, params)
+        let data = try await owned(.sendMsg,params,user:sender)
         if !data["key_hit_infos"]["toast"].text.isEmpty { throw Failure(data["key_hit_infos"]["toast"].text) }
     }
 }
