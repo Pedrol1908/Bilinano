@@ -1,0 +1,71 @@
+// GPL-3.0 · PiliPlaybackInformationDialog and PlayerAudioBluetoothDialog.
+import SwiftUI
+
+struct PlaybackInformation {
+    struct Row:Identifiable {
+        let id,value:String
+    }
+    private(set) var rows:[Row] = []
+    mutating func add(_ title:String,_ value:String?) {
+        guard let value,!value.isEmpty else { return }
+        rows.append(Row(id:title,value:value))
+    }
+    var summary:String {
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+        return (["BiliPai iOS " + version] + rows.map { $0.id + "  " + $0.value }).joined(separator:"\n")
+    }
+}
+
+struct PlaybackInformationPanel:View {
+    let engine:Transport
+    @Environment(\.dismiss) private var close
+    @State private var copied = false
+    @State private var snapshot = PlaybackInformation()
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if engine.checkingMP4 { ProgressView("正在检查画面与声音") }
+                    else if engine.compatible { Button("切回原线路") { engine.returnFromMP4(); close() } }
+                    else if engine.canTryMP4 {
+                        Button("改用兼容播放 · 公开 MP4") { engine.switchToMP4(); close() }
+                    }
+                    if engine.hasSeparateAudio {
+                        Button("立即重新对齐音轨") { engine.calibrate(engine.syncOffset) }
+                        Stepper(value:Binding(get:{ engine.syncOffset },set:engine.calibrate),in:-300...300,step:25) {
+                            Text(SoundCalibration.label(engine.syncOffset)).monospacedDigit()
+                        }
+                        Button("恢复默认同步") { engine.calibrate(0) }.disabled(engine.syncOffset == 0)
+                    } else if !engine.checkingMP4 && !engine.compatible && !engine.canTryMP4 {
+                        Text("音画校准仅适用于分别加载画面和声音的视频。").foregroundStyle(.secondary)
+                    }
+                } header: { Text("音画同步") } footer: {
+                    if engine.hasSeparateAudio {
+                        Text("声音慢时按减号，声音快时按加号，每次调整 25 毫秒。校准值按输出类型保存在本机。同类耳机共用一个设置。")
+                    }
+                }
+                Section {
+                    ForEach(snapshot.rows) { row in
+                        LabeledContent(row.id,value:row.value).monospacedDigit()
+                    }
+                } header: { Text("播放信息") } footer: {
+                    Text("时间差来自两个播放时钟，未包含耳机和扬声器的实际输出延迟。复制的信息不含播放地址、视频名称、设备名称和账号。")
+                }
+                Button(copied ? "已复制播放信息" : "复制播放信息") {
+                    UIPasteboard.general.string = snapshot.summary
+                    copied = true
+                }
+                .disabled(snapshot.rows.isEmpty)
+            }
+            .navigationTitle("播放信息与同步")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { close() } }
+            .task {
+                while !Task.isCancelled {
+                    snapshot = engine.information
+                    do { try await Task.sleep(for:.milliseconds(500)) } catch { return }
+                }
+            }
+        }.presentationDetents([.medium,.large])
+    }
+}

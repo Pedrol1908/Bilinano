@@ -122,3 +122,25 @@ enum CompatiblePlayback {
         return try Streams(Wire(["durl":[segment]]))
     }
 }
+
+// BluetoothAudioExperiencePolicy schedules the picture relative to the sound.
+// On iOS the video clock stays primary, so apply the inverse to a separate audio track.
+enum SoundCalibration {
+    static func normalize(_ value:Int) -> Int {
+        Int((Double(min(300,max(-300,value)))/25).rounded())*25
+    }
+    static func position(_ clock:Double,offset:Int,duration:Double) -> Double {
+        guard clock.isFinite else { return 0 }
+        let adjusted = max(0,clock-Double(normalize(offset))/1000)
+        return duration.isFinite && duration > 0 ? min(adjusted,duration) : adjusted
+    }
+    static func label(_ value:Int) -> String {
+        let n = normalize(value)
+        guard n != 0 else { return "默认同步" }
+        return n < 0 ? "画面延后 \(-n) ms" : "画面提前 \(n) ms"
+    }
+    static func delta(video:Double,audio:Double) -> Int? {
+        guard video.isFinite,audio.isFinite,video >= 0,audio >= 0,abs(audio-video) < 86400 else { return nil }
+        return Int(((audio-video)*1000).rounded())
+    }
+}

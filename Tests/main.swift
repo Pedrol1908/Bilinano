@@ -1049,4 +1049,13 @@ check((try? CompatiblePlayback.read(Wire(["durl":[["url":"https://test.bilivideo
 check((try? CompatiblePlayback.read(Wire(["durl":[["url":"https://not-bilibili.invalid/one.mp4"]]]))) == nil,"do not trust arbitrary fallback hosts")
 check((try? CompatiblePlayback.read(Wire(["v_voucher":"required","durl":[["url":"https://test.bilivideo.com/one.mp4"]]]))) == nil,"respect playback verification")
 
+// Per-output calibration keeps the primary video clock unchanged.
+check(SoundCalibration.normalize(-999) == -300 && SoundCalibration.normalize(999) == 300,"clamp sound calibration")
+check(SoundCalibration.normalize(13) == 25 && SoundCalibration.normalize(-12) == 0,"25 ms calibration increments")
+check(SoundCalibration.position(5,offset:250,duration:60) == 4.75,"advance picture relative to audio")
+check(SoundCalibration.position(5,offset:-250,duration:60) == 5.25,"delay picture relative to audio")
+check(SoundCalibration.position(0.1,offset:300,duration:60) == 0 && SoundCalibration.position(59.9,offset:-300,duration:60) == 60,"bound audio target at media edges")
+check(SoundCalibration.position(.nan,offset:-25,duration:60) == 0 && SoundCalibration.delta(video:5,audio:.nan) == nil,"skip unknown playback times")
+check(SoundCalibration.delta(video:1.5,audio:1.6) == 100 && SoundCalibration.delta(video:5,audio:4.9) == -100,"signed audio versus picture difference")
+
 print("Passed \(checks) BiliPai policy and model checks.")

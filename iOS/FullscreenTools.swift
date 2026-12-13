@@ -48,6 +48,7 @@ import AVKit
         button.layer.cornerRadius = 22
         button.accessibilityIdentifier = "full-screen-tools"
         button.accessibilityLabel = "全屏播放设置"
+        button.accessibilityValue = String(format:"%g×",engine.rate)
         button.showsMenuAsPrimaryAction = true
         button.menu = UIMenu(children:[UIDeferredMenuElement.uncached { [weak self] reply in
             guard let self else { reply([]); return }
@@ -109,6 +110,7 @@ import AVKit
             UIAction(title:title,state:checked ? .on : .off) { [weak self] _ in
                 guard let self,self.engine.source?.key == entry,self.engine.storyPrompt == nil else { return }
                 run(self.engine)
+                self.button.accessibilityValue = String(format:"%g×",self.engine.rate)
                 self.showTools()
             }
         }

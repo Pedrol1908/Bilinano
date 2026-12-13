@@ -220,6 +220,60 @@ import MediaPlayer
     @ObservationIgnored private var mainDeadline = PlaybackDeadline()
     @ObservationIgnored private var soundDeadline = PlaybackDeadline()
     @ObservationIgnored private var mutedByUser = false
+    @ObservationIgnored private var routeToken:NSObjectProtocol?
+    private(set) var syncOffset = 0
+    private(set) var routeLabel = "未识别"
+    private var calibrationKey:String?
+    var hasSeparateAudio:Bool { ready && sound.currentItem != nil && !audioOnly }
+    private func audioTarget(_ video:Double) -> Double {
+        SoundCalibration.position(video,offset:syncOffset,duration:duration)
+    }
+    private func syncToPicture() {
+        guard hasSeparateAudio,clock.isFinite else { return }
+        lastCorrection = .now
+        soundDeadline.interrupt()
+        sound.seek(to:CMTime(seconds:audioTarget(clock),preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
+    }
+    func calibrate(_ value:Int) {
+        guard hasSeparateAudio else { return }
+        syncOffset = SoundCalibration.normalize(value)
+        if let calibrationKey { UserDefaults.standard.set(syncOffset,forKey:calibrationKey) }
+        syncToPicture()
+    }
+    private func updateRoute(_ session:AVAudioSession) {
+        // Use only a route class, never a personal device name or identifier.
+        let port = session.currentRoute.outputs.first?.portType
+        switch port {
+        case .bluetoothA2DP: routeLabel = "蓝牙 A2DP"
+        case .bluetoothHFP: routeLabel = "蓝牙通话"
+        case .bluetoothLE: routeLabel = "蓝牙 LE"
+        case .headphones: routeLabel = "有线耳机"
+        case .usbAudio: routeLabel = "USB 音频"
+        case .airPlay: routeLabel = "AirPlay"
+        case .builtInSpeaker: routeLabel = "扬声器"
+        case .builtInReceiver: routeLabel = "听筒"
+        case .HDMI: routeLabel = "HDMI"
+        default: routeLabel = "其他输出"
+        }
+        let key = port.map { "playerOffset."+$0.rawValue }
+        guard key != calibrationKey else { return }
+        calibrationKey = key
+        syncOffset = SoundCalibration.normalize(key.map { UserDefaults.standard.integer(forKey:$0) } ?? 0)
+        syncToPicture()
+    }
+    private func observeOutput(_ session:AVAudioSession) {
+        updateRoute(session)
+        guard routeToken == nil else { return }
+        let token = iteration
+        routeToken = NotificationCenter.default.addObserver(forName:AVAudioSession.routeChangeNotification,object:session,queue:.main) { [weak self] note in
+            let raw = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue
+            Task { @MainActor in
+                guard let self,self.iteration == token else { return }
+                if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self.pause() }
+                self.updateRoute(AVAudioSession.sharedInstance())
+            }
+        }
+    }
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
     @ObservationIgnored private var recovery = SourceRecovery()
     private(set) var recoveryHint:String?
@@ -359,6 +413,7 @@ import MediaPlayer
         if ProcessInfo.processInfo.arguments.contains("--recovery"),url.host == "fixture.invalid" {
             if url.lastPathComponent == SampleTransfer.video { return AVPlayerItem(url:SampleTransfer.file(SampleTransfer.video)) }
             if url.lastPathComponent == SampleTransfer.audio { return AVPlayerItem(url:SampleTransfer.file(SampleTransfer.audio)) }
+            return AVPlayerItem(url:SampleTransfer.file("unknown-sample"))
         }
         if url == DelayedSample.address && ProcessInfo.processInfo.arguments.contains("--recovery") {
             let sample = AVURLAsset(url:url)
@@ -644,8 +699,7 @@ import MediaPlayer
             sound.replaceCurrentItem(with:item)
             if let main = player.currentItem { monitorFailure(main,audio:false) }
             monitorFailure(item,audio:true)
-            sound.seek(to:CMTime(seconds:clock,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
-            lastCorrection = .distantPast
+            syncToPicture()
         }
     }
 
@@ -693,6 +747,7 @@ import MediaPlayer
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: audioOnly ? .default : .moviePlayback)
         try? session.setActive(true)
+        observeOutput(session)
         monitor?.cancel()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         for previous in [player,sound] {
@@ -722,6 +777,7 @@ import MediaPlayer
         ready = true
         clock = 0
         if jump > 0 { seek(jump) }
+        else if separate && syncOffset < 0 { syncToPicture() }
         if autoplay { play() }
         if audioOnly { configureRemote() }
         monitor = Task { [weak self] in
@@ -777,12 +833,17 @@ import MediaPlayer
             if !running && sound.rate != 0 { sound.pause() }
             if main.status == .readyToPlay,audio.status == .readyToPlay {
                 // A native AVKit scrub only seeks the main AVPlayer, including while paused.
-                if SoundSync.correct(video:clock,sound:sound.currentTime().seconds,playing:running,rate:rate,
-                                     elapsed:Date.now.timeIntervalSince(lastCorrection)) {
+                let audioTime = sound.currentTime().seconds
+                let target = audioTarget(clock)
+                let correction = SoundSync.correct(video:target,sound:audioTime,playing:running,rate:rate,
+                                                    elapsed:Date.now.timeIntervalSince(lastCorrection))
+                let restarting = running && sound.rate == 0 && abs(target-audioTime) > 0.035
+                if correction || restarting {
                     lastCorrection = .now
-                    sound.seek(to:player.currentTime(),toleranceBefore:.zero,toleranceAfter:.zero)
+                    sound.seek(to:CMTime(seconds:target,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
                 }
-                if running && sound.rate != rate { sound.playImmediately(atRate:rate) }
+                if running && target > 0 && sound.rate != rate { sound.playImmediately(atRate:rate) }
+                if running && target == 0 && syncOffset > 0 && sound.rate != 0 { sound.pause() }
             }
         }
         if let countdown {
@@ -1011,7 +1072,7 @@ import MediaPlayer
         requestedTime = clock
         let position = CMTime(seconds: clock, preferredTimescale: 600)
         player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
-        if sound.currentItem != nil { sound.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero) }
+        if sound.currentItem != nil { syncToPicture() }
     }
     private func save() {
         guard hasPlayed, let source, !live, UserDefaults.standard.object(forKey: "remember") as? Bool != false else { return }
@@ -1061,6 +1122,8 @@ import MediaPlayer
     }
     func stop() {
         iteration = UUID()
+        if let routeToken { NotificationCenter.default.removeObserver(routeToken) }
+        routeToken = nil
         runner?.cancel()
         runner = nil
         clearFailureObservers()
@@ -1101,6 +1164,51 @@ import MediaPlayer
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
         setTimer(0)
     }
+    var information:PlaybackInformation {
+        func number(_ value:Double) -> String { value.isFinite && value >= 0 ? String(format:"%.2f 秒",value) : "未知" }
+        func bitrate(_ value:Int?) -> String? {
+            guard let value,value > 0 else { return nil }
+            return "\(value/1000) kbps"
+        }
+        let main = player.currentItem
+        let audio = sound.currentItem
+        let size = main?.presentationSize ?? .zero
+        let stageName = ["start":"准备","view":"视频详情","playurl":"获取线路","refresh":"更新线路","media":"媒体加载","offline":"本机文件"][stage] ?? "播放器"
+        let state = error != nil ? "失败" : busy || main?.status == .unknown ? "加载中" : buffering ? "缓冲中" : playing ? "播放中" : ready ? "已暂停" : "等待"
+        let route = usingProjection ? "AirPlay 单文件" : compatible ? "兼容 MP4" : live ? "直播" : offline ? "本机缓存" : audio != nil ? "DASH 双轨" : main != nil ? "单文件" : "未就绪"
+        var data = PlaybackInformation()
+        data.add("状态",state)
+        data.add("阶段",stageName)
+        data.add("错误码",errorCode == 0 ? nil : String(errorCode))
+        data.add("线路",route)
+        data.add("画质",Pai.quality[projectionQuality ?? quality])
+        if size.width > 0 && size.height > 0 && size.width < 100000 && size.height < 100000 {
+            data.add("画面尺寸","\(Int(size.width)) × \(Int(size.height))")
+        }
+        if !usingProjection && !compatible {
+            data.add("视频编码",codecName)
+            data.add("视频标称码率",bitrate(currentVideo?.bandwidth))
+            data.add("音质",audioName)
+            data.add("音频标称码率",bitrate(currentAudio?.track.bandwidth))
+        }
+        data.add("当前输出",routeLabel)
+        data.add("应用音量",player.isMuted ? "静音" : "\(Int(player.volume*100))%")
+        data.add("倍速",String(format:"%g×",rate))
+        if let main {
+            data.add("主播放进度",number(main.currentTime().seconds))
+            data.add("前方缓冲",number(Self.forward(main)))
+            if let audio {
+                data.add("音轨进度",number(audio.currentTime().seconds))
+                data.add("音轨缓冲",number(Self.forward(audio)))
+                if let ms = SoundCalibration.delta(video:main.currentTime().seconds,audio:audio.currentTime().seconds) {
+                    data.add("音轨减画面","\(ms) ms")
+                }
+                data.add("同步校准",SoundCalibration.label(syncOffset))
+            }
+        }
+        return data
+    }
+
     private func updateNowPlaying() {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: label,
@@ -1237,6 +1345,16 @@ extension Transport {
         // replacement and timing rather than claiming a change of resolution.
         pause()
         let anchor = clock
+        for offset in [-250,250,0] {
+            calibrate(offset)
+            for _ in 0..<50 {
+                try await Task.sleep(for:.milliseconds(110))
+                if abs(sound.currentTime().seconds-audioTarget(anchor)) < 0.05 { break }
+            }
+            guard abs(clock-anchor) < 0.12,abs(sound.currentTime().seconds-audioTarget(anchor)) < 0.05,sound.rate == 0 else {
+                throw Failure("暂停校准音轨时画面进度或声音偏移错误")
+            }
+        }
         let videoURL = SampleTransfer.origin + SampleTransfer.video
         let audioURL = SampleTransfer.origin + SampleTransfer.audio
         let matrix = try Streams(Wire(["dash":["duration":30,

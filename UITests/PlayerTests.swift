@@ -84,5 +84,17 @@ final class PlayerTests:XCTestCase {
             sleep(1)
         }
         XCTAssertEqual(app.state,.runningForeground)
+        if !fullTools.exists {
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.35,dy:0.55)).tap()
+        }
+        XCTAssertTrue(fullTools.waitForExistence(timeout:8))
+        fullTools.tap()
+        let speeds = app.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "播放倍速")).firstMatch
+        XCTAssertTrue(speeds.waitForExistence(timeout:10))
+        speeds.tap()
+        let rate = app.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "1.25×")).firstMatch
+        XCTAssertTrue(rate.waitForExistence(timeout:8))
+        rate.tap()
+        XCTAssertEqual(fullTools.value as? String,"1.25×")
     }
 }

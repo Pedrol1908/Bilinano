@@ -111,6 +111,7 @@ struct DetailPlayer: View {
     @State private var pickingCache = false
     @State private var showingCaptions = false
     @State private var projectionPanel = false
+    @State private var showInformation = false
     @State private var selectingEpisode = false
     @State private var showCollection = false
     @State private var tools = false
@@ -146,7 +147,7 @@ struct DetailPlayer: View {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
         }
-        .modifier(PlaybackInputs(engine:engine,enabled:!selectingEpisode && !projectionPanel && !pickingCache && !showingCaptions && engine.storyPrompt == nil && area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
+        .modifier(PlaybackInputs(engine:engine,enabled:!selectingEpisode && !projectionPanel && !showInformation && !pickingCache && !showingCaptions && engine.storyPrompt == nil && area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
         .onAppear { if engine.original == nil { engine.playlist = playlist; engine.watchLater = watchLater; start() } }
         .onChange(of:area) { engine.interacting = area == 1 || selectingEpisode }
         .onChange(of:selectingEpisode) { engine.interacting = area == 1 || selectingEpisode }
@@ -193,6 +194,7 @@ struct DetailPlayer: View {
             CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
         }
         .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine,collection:showCollection) }
+        .sheet(isPresented:$showInformation) { PlaybackInformationPanel(engine:engine) }
         .sheet(isPresented:$projectionPanel) { ProjectionPanel(engine:engine) }
         .sheet(isPresented:$pickingCache) { PrivacyGate { CachePicker(item:entry,parts:engine.parts) } }
         .sheet(isPresented:$showCoin) { CoinSheet(item:entry,limit:engine.episodeGuide.coinLimit) }
@@ -250,7 +252,10 @@ struct DetailPlayer: View {
                         if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() }.buttonStyle(.bordered) }
                         if engine.checkingMP4 { ProgressView().tint(.white) }
                     }
-                    if let link = entry.link { Link("打开官方页面", destination: link) }
+                    HStack(spacing:18) {
+                        Button("播放信息") { showInformation = true }
+                        if let link = entry.link { Link("打开官方页面", destination: link) }
+                    }.font(.footnote)
                 }.padding().foregroundStyle(.white).background(.black.opacity(0.88))
             }
         }
@@ -326,6 +331,7 @@ struct DetailPlayer: View {
             }
             if !engine.live { RateAction(engine: engine) }
             Menu {
+                Button { showInformation = true } label: { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
                 Button { projectionPanel = true } label: { Label("投屏与 AirPlay",systemImage:"airplayvideo") }
                     .disabled(!engine.ready)
                 if engine.compatible {
@@ -728,7 +734,7 @@ struct RecoveryCheck:View {
             do {
                 try await engine.exerciseRecovery(library)
                 result = "备用视频和音频线路已恢复"
-                PlaybackCheck.report("Recovery passed: delayed video, missing audio, native rapid paused seeks, mute, paused and playing track replacement, synchronized 1.5x resume. " + engine.playbackDiagnostics,name:"recovery")
+                PlaybackCheck.report("Recovery passed: delayed video, missing audio, native rapid paused seeks, mute, sync calibration, paused and playing track replacement, synchronized 1.5x resume. " + engine.playbackDiagnostics,name:"recovery")
             } catch {
                 result = error.localizedDescription
                 PlaybackCheck.report("Recovery failed: " + result + " " + engine.playbackDiagnostics,name:"recovery")

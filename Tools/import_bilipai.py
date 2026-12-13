@@ -190,6 +190,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "PlaybackInformation.swift": "PiliPlaybackInformationDialog BluetoothAudioExperiencePolicy PlayerAudioBluetoothDialog VideoDecoderDiagnostics",
     "FullscreenTools.swift": "VideoPlayerSectionPolicy FullscreenPlayerOverlay PlayerGestureHandler GestureLevelOverlayPolicy VideoControlCenterMotion BottomControlBar TopControlBar PlayerEpisodeMenuPolicy",
     "EpisodeGuide.swift EpisodePanel.swift": "VideoDetailResponse VideoInfoDisplayPolicy VideoInfoSection OnlineCountPolling PlaybackAncillaryTaskPolicy VideoOnlineCountVisibilityEffect PlayerEpisodeMenuPolicy PlayerEpisodeMenu EpisodeSelectionSheet CollectionRow CollectionEpisodePolicy EpisodeSortTransition",
     "CacheExportPolicy.swift CacheExport.swift": "DownloadTrackMuxer DownloadStoragePolicy DownloadSplitArchive DownloadManager DownloadListScreen DownloadSubtitleAssetService",
@@ -225,7 +226,7 @@ ports = {
     "Library.swift": "PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Projection.swift ProjectionPanel.swift": "VideoCastPolicy VideoRepository AppSignUtils DownloadTrackMuxer",
     "Recovery.swift": "VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
-    "Transport.swift PlaybackUI.swift": "VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
+    "Transport.swift PlaybackUI.swift": "BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
     "Danmaku.swift": "DanmakuProto DanmakuParser",
