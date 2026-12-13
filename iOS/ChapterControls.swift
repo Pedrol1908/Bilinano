@@ -104,6 +104,42 @@ struct PlaybackGestures: View {
     }
 }
 
+// AVKit keeps contentOverlayView with the video when it changes presentation.
+// Layout of these non-interactive views is independent of the inline detail page.
+private struct PlaybackLayers:View {
+    let engine:Transport
+    let landscape:Bool
+    @AppStorage("danmaku") private var danmaku = true
+    var body:some View {
+        ZStack {
+            if danmaku && !engine.bullets.isEmpty {
+                BulletOverlay(entries:engine.bullets,time:engine.clock)
+            }
+            if engine.subtitles.mode != .off {
+                CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape || engine.inFullScreen)
+            }
+        }.allowsHitTesting(false)
+    }
+}
+
+// AVKit's passive content overlay cannot host buttons. Only claim touches in a
+// full-screen presentation while a choice is actually visible.
+private final class BranchSurface:UIView {
+    weak var engine:Transport?
+    override func point(inside point:CGPoint,with event:UIEvent?) -> Bool {
+        guard let engine, engine.ready, engine.storyPrompt != nil else { return false }
+        return super.point(inside:point,with:event)
+    }
+}
+private struct FullScreenChoices:View {
+    let engine:Transport
+    var body:some View {
+        if let question = engine.storyPrompt, engine.ready {
+            BranchOverlay(engine:engine,question:question).id(question.id)
+        }
+    }
+}
+
 struct NativePlayer: UIViewControllerRepresentable {
     let engine: Transport
     let landscape: Bool
@@ -116,6 +152,9 @@ struct NativePlayer: UIViewControllerRepresentable {
         native.allowsPictureInPicturePlayback = true
         native.canStartPictureInPictureAutomaticallyFromInline = true
         native.videoGravity = .resizeAspect
+        #if DEBUG && targetEnvironment(simulator)
+        native.entersFullScreenWhenPlaybackBegins = ProcessInfo.processInfo.arguments.contains("--subtitles")
+        #endif
         native.delegate = context.coordinator
         context.coordinator.install(native)
         return native
@@ -127,12 +166,24 @@ struct NativePlayer: UIViewControllerRepresentable {
         context.coordinator.pointer = pointer
     }
 
+    static func dismantleUIViewController(_ controller:AVPlayerViewController,coordinator:Coordinator) {
+        controller.delegate = nil
+        coordinator.uninstall()
+    }
+
     @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate, @preconcurrency AVPlayerViewControllerDelegate {
         let engine:Transport
         var axis = 0
         var pointer = false
-        var landscape = false
-        private var full = false
+        var landscape = false {
+            didSet {
+                if oldValue != landscape { layers?.rootView = PlaybackLayers(engine:engine,landscape:landscape) }
+            }
+        }
+        private var full:Bool { engine.inFullScreen }
+        private var layers:UIHostingController<PlaybackLayers>?
+        private var choices:UIHostingController<FullScreenChoices>?
+        private var surface:BranchSurface?
         private var base:Float = 1
         private var locked = false
         private var lastDistance:CGFloat = 0
@@ -159,6 +210,10 @@ struct NativePlayer: UIViewControllerRepresentable {
                 view.view.addGestureRecognizer(gesture)
             }
             if let overlay = view.contentOverlayView {
+                let host = UIHostingController(rootView:PlaybackLayers(engine:engine,landscape:landscape))
+                host.view.isUserInteractionEnabled = false
+                embed(host,in:overlay,parent:view)
+                layers = host
                 status.backgroundColor = UIColor.black.withAlphaComponent(0.72)
                 status.textColor = .white
                 status.font = .monospacedDigitSystemFont(ofSize:18,weight:.semibold)
@@ -171,14 +226,61 @@ struct NativePlayer: UIViewControllerRepresentable {
                     status.heightAnchor.constraint(equalToConstant:48)])
             }
         }
+        private func embed(_ host:UIViewController,in box:UIView,parent:UIViewController) {
+            parent.addChild(host)
+            host.view.backgroundColor = .clear
+            host.view.frame = box.bounds
+            host.view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+            box.addSubview(host.view)
+            host.didMove(toParent:parent)
+        }
+        private func detach(_ host:UIViewController?) {
+            host?.willMove(toParent:nil)
+            host?.view.removeFromSuperview()
+            host?.removeFromParent()
+        }
+        private func attachChoices(_ parent:UIViewController) {
+            guard choices == nil else { return }
+            let box = BranchSurface(frame:parent.view.bounds)
+            box.engine = engine
+            box.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+            parent.view.addSubview(box)
+            let host = UIHostingController(rootView:FullScreenChoices(engine:engine))
+            embed(host,in:box,parent:parent)
+            surface = box
+            choices = host
+        }
+        private func leaveFullScreen() {
+            detach(choices)
+            choices = nil
+            surface?.removeFromSuperview()
+            surface = nil
+            engine.inFullScreen = false
+        }
+        func uninstall() {
+            dismiss?.cancel()
+            leaveFullScreen()
+            detach(layers)
+            layers = nil
+        }
         func playerViewController(_ playerViewController:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
-            full = true
+            engine.inFullScreen = true
+            let target = coordinator.viewController(forKey:.to) ?? playerViewController
+            let scheduled = coordinator.animate(alongsideTransition:nil) { [weak self,weak target] context in
+                guard let self, self.full else { return }
+                if context.isCancelled { self.leaveFullScreen() }
+                else if let target { self.attachChoices(target) }
+            }
+            if !scheduled { attachChoices(target) }
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,willEndFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
-            full = false
+            let scheduled = coordinator.animate(alongsideTransition:nil) { [weak self] context in
+                if !context.isCancelled { self?.leaveFullScreen() }
+            }
+            if !scheduled { leaveFullScreen() }
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
-            guard engine.ready else { return false }
+            guard engine.ready, engine.storyPrompt == nil else { return false }
             if gestureRecognizer === twice {
                 return !engine.live && (landscape || full) && UserDefaults.standard.bool(forKey:"doubleTapSeek")
             }

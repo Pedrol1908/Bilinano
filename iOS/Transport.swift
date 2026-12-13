@@ -37,6 +37,7 @@ import MediaPlayer
     private(set) var storySeconds: Int?
     private(set) var storySwitching = false
     private(set) var storyIssue:String?
+    private(set) var choiceFailure:String?
     private(set) var story:StoryGraph?
     @ObservationIgnored private var branchWork:Task<Void,Never>?
     @ObservationIgnored private var storyDeadline:TimeInterval?
@@ -48,6 +49,7 @@ import MediaPlayer
     @ObservationIgnored private var continuing = false
     var error: String?
     var notice: String?
+    var inFullScreen = false
     var audioOnly = false
     @ObservationIgnored private var runner: Task<Void,Never>?
     @ObservationIgnored private var monitor: Task<Void,Never>?
@@ -328,6 +330,7 @@ import MediaPlayer
         guard ready, !storySwitching, let question = story?.question, storyPrompt == nil else { return }
         handledQuestion = question.id
         storyPrompt = question
+        choiceFailure = nil
         resumeAfterQuestion = requestedPlay || playing
         if question.pause && resumeAfterQuestion { pause() }
         storyDeadline = question.countdown.map { ProcessInfo.processInfo.systemUptime + $0 }
@@ -347,7 +350,7 @@ import MediaPlayer
     func dismissStory() {
         guard !storySwitching, storyPrompt != nil else { return }
         let resume = resumeAfterQuestion && !playing
-        storyPrompt = nil; storyDeadline = nil; storySeconds = nil; resumeAfterQuestion = false
+        storyPrompt = nil; storyDeadline = nil; storySeconds = nil; resumeAfterQuestion = false; choiceFailure = nil
         if resume && (duration <= 0 || clock < duration - 0.2) { play() }
     }
 
@@ -358,6 +361,7 @@ import MediaPlayer
         let token = iteration
         let wanted = quality > 0 ? quality : 80
         let resume = resumeAfterQuestion || playing || (duration > 0 && clock >= duration - 0.2)
+        choiceFailure = nil
         storySwitching = true
         storyDeadline = nil; storySeconds = nil
         if playing { pause() }
@@ -409,7 +413,7 @@ import MediaPlayer
             } catch {
                 guard let self, self.iteration == token, !Task.isCancelled else { return }
                 self.resumeAfterQuestion = resume
-                self.notice = "互动分支切换失败，可重新选择。\(error.localizedDescription)"
+                self.choiceFailure = "互动分支切换失败，可重新选择。\(error.localizedDescription)"
             }
         }
     }
@@ -535,7 +539,7 @@ import MediaPlayer
         branchWork?.cancel(); branchWork = nil
         story = nil; storyPrompt = nil; handledQuestion = nil
         storyDeadline = nil; storySeconds = nil; storySwitching = false
-        resumeAfterQuestion = false; storyIssue = nil
+        resumeAfterQuestion = false; storyIssue = nil; choiceFailure = nil
         comments?.cancel()
         monitor?.cancel()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }

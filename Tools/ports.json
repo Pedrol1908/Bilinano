@@ -31,6 +31,8 @@
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt"
   ],
   "ChapterControls.swift ChapterPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailCommonOverlayAdapter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/InteractiveChoiceOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenDoubleTapPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/policy/BangumiEpisodeSkipPolicy.kt",
@@ -291,12 +293,12 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerSubtitleSettingsPanel.kt"
   ],
   "Interactive.swift BranchOverlay.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/InteractiveChoiceOverlay.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoChoicePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoVariablePolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/InteractVideoResponse.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/InteractiveChoiceOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt"
   ],
   "Danmaku.swift": [

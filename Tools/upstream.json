@@ -154,6 +154,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlayerKeyboardPolicy.kt": "bb6a4a9e26c3d6e5cff3248ad16a02b0693a3b08f24042170b84770032688abc",
     "app/src/main/java/com/android/purebilibili/feature/video/policy/ResumePlaybackPolicy.kt": "a6fad0ac0f9ec7231e161a3f2cb81e3c9b30e2a321ce9873c2b6af0471ebfd7e",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicy.kt": "bbbbad42cd620ad3ed733d5101c04bb0d590885898d7b1215c726fbb44a9e32f",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailCommonOverlayAdapter.kt": "e932cd83efe83b3dc93721b94b19b3466d23f43da64a362322f0b0f5ffe657ca",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreen.kt": "a554f063cddce8853391aac77bf9dd3255fff4f554c697567ed67c9e312ca442",
     "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt": "3a2046ec3020ed23f758ff4ff5b3ba23f549a744cea5ff2ea846eac2abc53e9a",
     "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt": "470a6d48d3c9a85d4c68d2996be82716f4df80af85da7195ccba2525860b1bc5",

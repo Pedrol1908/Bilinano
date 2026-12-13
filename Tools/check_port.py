@@ -65,6 +65,8 @@ for columns in rows:
     seen.add(name)
     statuses[state] += 1
 require(seen == set(routes), f"Missing PORT.md routes: {set(routes) - seen}")
+summary = f"{len(seen)} 个上游导航入口中，{statuses['有实现']} 个有对应实现、{statuses['部分']} 个部分实现、{statuses['系统']} 个交给系统处理"
+require(summary in read("README.md"), "Update the README route totals from PORT.md")
 print("Checked", len(seen), "ScreenRoutes entries:", dict(statuses))
 endpoints = re.findall(r"static let (\w+) = Endpoint\(", read("iOS/Generated.swift"))
 require(len(set(endpoints)) == len(endpoints), "Duplicate generated endpoint")

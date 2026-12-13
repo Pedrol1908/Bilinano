@@ -353,3 +353,65 @@ struct CaptionPanel:View {
         return try CaptionDocument.decode(data,name:url.lastPathComponent)
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// A second process reopens the actual manifest and files saved by --fixture.
+struct SubtitlePreview:View {
+    @Environment(Library.self) private var library
+    @State private var engine = Transport()
+    @State private var launched = false
+    var body:some View {
+        VStack {
+            NativePlayer(engine:engine,landscape:false).aspectRatio(16/9,contentMode:.fit)
+            Text("离线双语字幕测试").font(.headline)
+            Spacer()
+        }.onAppear {
+            guard !launched else { return }
+            launched = true
+            // A full-screen transition can suspend the inline view's .task.
+            Task { await run() }
+        }
+    }
+    private func run() async {
+        do {
+            try await Task.sleep(for:.seconds(1))
+            guard let entry = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }),
+                  let saved = entry.resources?.availableCaptions, saved.count == 2,
+                  saved.allSatisfy({ $0.url == nil && $0.file != nil }) else { throw Failure("字幕缓存清单异常") }
+            engine.start(entry.item,library:library,jump:3)
+            let session = engine.subtitles
+            for _ in 0..<90 {
+                if engine.ready || engine.error != nil { break }
+                try await Task.sleep(for:.milliseconds(150))
+            }
+            guard engine.offline, engine.ready, let zh = session.primary, zh.chinese,
+                  let en = session.secondary, en.language == "en-US" else { throw Failure("默认语言错误") }
+            session.display(.bilingual)
+            session.display(.off)
+            session.display(.bilingual)
+            for _ in 0..<90 {
+                if !session.busy { break }
+                try await Task.sleep(for:.milliseconds(140))
+            }
+            guard session.message == nil, session.rows(zh).first?.words?.first?.text == "双语字幕",
+                  session.rows(en).first?.text == "Bilingual subtitles" else { throw Failure("离线字幕内容错误") }
+            session.swap(en,first:true)
+            guard session.primary == en,session.secondary == zh,session.mode == .bilingual else { throw Failure("交换失败") }
+            session.swap(zh,first:true)
+            session.offset = 0.5
+            for _ in 0..<96 {
+                try await Task.sleep(for:.milliseconds(150))
+                if engine.inFullScreen,engine.hasAdvancingTracks,engine.clock >= 5,session.mode == .bilingual,
+                   CaptionDocument.row(session.rows(zh),at:engine.clock,delay:session.offset) != nil,
+                   CaptionDocument.row(session.rows(en),at:engine.clock,delay:session.offset) != nil {
+                    PlaybackCheck.report("Subtitles passed: cached zh/en, word spans, cancellation, swap, offset, full screen. " + engine.playbackDiagnostics,name:"subtitles")
+                    return
+                }
+            }
+            throw Failure("未能确认双轨全屏播放")
+        } catch {
+            PlaybackCheck.report("Subtitles failed: \(error.localizedDescription) full=\(engine.inFullScreen) " + engine.playbackDiagnostics,name:"subtitles")
+        }
+    }
+}
+#endif

@@ -24,6 +24,8 @@ struct BiliPaiApp: App {
                     NavigationStack { PushSettings() }
                 } else if ProcessInfo.processInfo.arguments.contains("--plugins") {
                     NavigationStack { PluginSettings() }.task { await ScriptRuntime.verifyCookbook() }
+                } else if ProcessInfo.processInfo.arguments.contains("--subtitles") {
+                    SubtitlePreview()
                 } else if BranchPreview.enabled {
                     BranchPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("--fixture") {

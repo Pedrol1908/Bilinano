@@ -323,12 +323,28 @@ extension Service {
     }
 
     func captionTracks(for item:Media) async throws -> [CaptionTrack] {
+        #if DEBUG && targetEnvironment(simulator)
+        if SampleTransfer.enabled, item.key == SampleTransfer.sample.key {
+            return CaptionTrack.read([
+                Wire(["id":1,"lan":"zh-Hans","lan_doc":"中文","subtitle_url":"https://i0.hdslb.com/subtitle/sample-zh.json"]),
+                Wire(["id":2,"lan":"en-US","lan_doc":"English","subtitle_url":"https://i0.hdslb.com/subtitle/sample-en.json"])
+            ])
+        }
+        #endif
         let data = try await request(.getPlayerInfo,["bvid":item.bv,"cid":String(item.cid)],signed:true)
         return CaptionTrack.read(data["subtitle"]["subtitles"].list)
     }
 
     func captionLines(_ track:CaptionTrack,wifi:Bool = false) async throws -> [Subtitle] {
         guard let url = track.url, CaptionTrack.trusted(url) else { throw Failure("字幕地址无效") }
+        #if DEBUG && targetEnvironment(simulator)
+        if SampleTransfer.enabled {
+            let body = track.chinese ?
+                #"{"body":[{"from":1,"to":28,"content":"上游样本 · 双语字幕测试","words":[{"word":"双语字幕","start":2,"end":22}]}]}"# :
+                #"{"body":[{"from":1,"to":28,"content":"Bilingual subtitles"}]}"#
+            return try CaptionDocument.decode(Data(body.utf8),name:"subtitle.json")
+        }
+        #endif
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil

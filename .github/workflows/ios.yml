@@ -86,4 +86,5 @@ jobs:
             build/offline-check.txt
             build/fixture-check.txt
             build/branch-check.txt
+            build/subtitles-check.txt
           if-no-files-found: warn

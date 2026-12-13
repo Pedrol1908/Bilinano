@@ -205,7 +205,14 @@ enum CaptionDocument {
         let rows = CacheInventory.filter(cues)
         guard !rows.isEmpty else { throw Failure("没有可导出的字幕") }
         if format == .json {
-            let values:[[String:Any]] = rows.map { ["from":$0.start,"to":$0.end,"content":$0.text] }
+            let values:[[String:Any]] = rows.map { row in
+                var item:[String:Any] = ["from":row.start,"to":row.end,"content":row.text]
+                if let words = row.words, !words.isEmpty {
+                    let spans:[[String:Any]] = words.map { ["word":$0.text,"start":$0.start,"end":$0.end] }
+                    item["words"] = spans
+                }
+                return item
+            }
             return try JSONSerialization.data(withJSONObject:["body":values],options:[.sortedKeys])
         }
         var output = format == .vtt ? "WEBVTT\n\n" : ""

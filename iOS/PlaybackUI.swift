@@ -146,7 +146,7 @@ struct DetailPlayer: View {
         .onAppear { engine.playlist = playlist; if engine.original == nil { start() } }
         .onChange(of:area) { engine.interacting = area == 1 }
         .onChange(of:entry.id) { related = []; relatedError = nil; liked = false; area = 0 }
-        .onDisappear { engine.stop() }
+        .onDisappear { if !engine.inFullScreen { engine.stop() } }
         #if DEBUG && targetEnvironment(simulator)
         .task { await exercisePlayback() }
         #endif
@@ -225,12 +225,8 @@ struct DetailPlayer: View {
         ZStack {
             Color.black
             NativePlayer(engine:engine,landscape:landscape)
-            if danmaku && !engine.bullets.isEmpty { BulletOverlay(entries: engine.bullets, time: engine.clock) }
-            if engine.subtitles.mode != .off {
-                CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape)
-            }
             if engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
-            if let prompt = engine.storyPrompt, engine.ready {
+            if let prompt = engine.storyPrompt, engine.ready, !engine.inFullScreen {
                 BranchOverlay(engine:engine,question:prompt).id(prompt.id)
             }
             if let error = engine.error {
@@ -657,11 +653,11 @@ struct LocalPlaybackCheck:View {
                 let item = SampleTransfer.sample
                 guard library.account == nil,!library.stored.contains(where:{ $0.id == item.key }) else { throw Failure("请使用全新的模拟器") }
                 try SampleTransfer.seed()
-                library.enqueueCache([item],quality:16)
+                library.enqueueCache([item],quality:16,resources:CacheOptions(captions:true))
                 for _ in 0..<125 {
                     try await Task.sleep(for:.milliseconds(200))
                     if let entry = library.stored.first(where:{ $0.id == item.key }) {
-                        guard let sound = entry.audio,try Data(contentsOf:sound) == Data(contentsOf:SampleTransfer.file(SampleTransfer.audio)),
+                        guard entry.resources?.availableCaptions.count == 2,let sound = entry.audio,try Data(contentsOf:sound) == Data(contentsOf:SampleTransfer.file(SampleTransfer.audio)),
                               try Data(contentsOf:entry.video) == Data(contentsOf:SampleTransfer.file(SampleTransfer.video))
                         else { throw Failure("缓存校验失败") }
                         sample = entry.item; return

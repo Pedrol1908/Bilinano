@@ -23,7 +23,7 @@ struct BranchOverlay: View {
                 }
                 VStack {
                     HStack(spacing:10) {
-                        Text(question.title).font(.subheadline.bold()).lineLimit(2)
+                        Text(engine.choiceFailure ?? question.title).font(.subheadline.bold()).lineLimit(2)
                         Spacer(minLength:2)
                         if let value = engine.storySeconds {
                             Text("\(value) 秒").monospacedDigit().font(.caption.bold())
@@ -80,7 +80,7 @@ struct BranchPreview: View {
 
     static func first() throws -> Wire {
         try Wire(data:Data(#"""
-        {"edge_id":1,"edges":{"questions":[{"title":"接下来看哪一段？","start_time_r":1450,"duration":15000,"pause_video":1,"choices":[{"id":2,"option":"从头播放"},{"id":3,"is_default":1,"option":"跳到第 12 秒","native_action":"$score=2"}]}]}}
+        {"edge_id":1,"edges":{"questions":[{"title":"接下来看哪一段？","start_time_r":1450,"duration":15000,"pause_video":1,"choices":[{"id":2,"option":"从头播放","native_action":"$score=9"},{"id":3,"is_default":1,"option":"跳到第 12 秒","native_action":"$score=2"}]}]}}
         """#.utf8))
     }
     static func destination(_ edge:Int) -> Wire {
@@ -90,7 +90,7 @@ struct BranchPreview: View {
     var body:some View {
         VStack {
             ZStack {
-                VideoPlayer(player:engine.player)
+                NativePlayer(engine:engine,landscape:false)
                 if let question = engine.storyPrompt { BranchOverlay(engine:engine,question:question) }
             }.aspectRatio(16/9,contentMode:.fit)
             Text("互动视频 · 分支回放测试").font(.headline)
@@ -102,14 +102,26 @@ struct BranchPreview: View {
             do {
                 try engine.beginBranchTest(library)
                 var paused = false
+                var rejected = false
+                var retried = false
                 for _ in 0..<240 {
                     try await Task.sleep(for:.milliseconds(160))
                     if engine.error != nil { break }
                     if let prompt = engine.storyPrompt, engine.storySeconds != nil, engine.player.rate == 0,
                        engine.clock >= 1.4 && engine.clock < 5, prompt.preferred?.edge == 3 { paused = true }
-                    if paused && engine.story?.edge == 3 && engine.story?.variables["score"] == 2 &&
+                    if paused, !rejected, let prompt = engine.storyPrompt, let invalid = prompt.choices.first(where:{ $0.edge == 2 }) {
+                        rejected = true
+                        engine.choose(invalid,question:prompt.id)
+                    } else if rejected, !retried, !engine.storySwitching, engine.choiceFailure != nil {
+                        guard engine.story?.edge == 1, engine.storyPrompt != nil,
+                              engine.story?.variables["score"] == nil, engine.player.rate == 0 else { break }
+                        engine.dismissStory()
+                        engine.presentStory()
+                        retried = engine.storySeconds != nil && engine.choiceFailure == nil
+                    }
+                    if retried && engine.story?.edge == 3 && engine.story?.variables["score"] == 2 &&
                        engine.storyPrompt == nil && engine.hasAdvancingTracks && engine.clock >= 12.2 {
-                        PlaybackCheck.report("Branch passed: pause, countdown, default, variable, leaf and seek. " + engine.playbackDiagnostics,name:"branch")
+                        PlaybackCheck.report("Branch passed: pause, failed choice, retry, countdown, default, variable, leaf and seek. " + engine.playbackDiagnostics,name:"branch")
                         return
                     }
                 }

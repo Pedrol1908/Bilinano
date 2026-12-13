@@ -460,6 +460,7 @@ let trackOptions = CaptionTrack.read([
 check(trackOptions.count == 3 && trackOptions[0].language == "zh-CN" && trackOptions.last?.ai == true,"order native tracks, strip untrusted hosts and duplicates")
 check(trackOptions[0].url?.scheme == "https" && !trackOptions[0].id.contains("sign="),"secure subtitle URL and stable key")
 let captionChoice = CaptionTrack.defaults(trackOptions,preferred:"en-US")
+check(captionChoice.1?.offline(0).url == nil && captionChoice.1?.offline(0).language == "en-US","offline tracks retain languages only")
 check(captionChoice.0?.language == "zh-CN" && captionChoice.1?.language == "en-US","upstream bilingual default")
 check(CaptionAuto.chinese.mode(trackOptions.last,nil,muted:false) == .primary,"allow AI Chinese")
 check(CaptionAuto.withoutAI.mode(trackOptions.last,captionChoice.1,muted:false) == .secondary,"non-AI second track")
@@ -473,6 +474,8 @@ let subtitleLines = try CaptionDocument.decode(subtitleJSON,name:"test.bcc")
 check(subtitleLines.count == 2 && subtitleLines[0].words?.count == 2 && subtitleLines[0].words?.last?.end == 3.1,"time units, word clipping and invalid cues")
 check(CaptionDocument.row(subtitleLines,at:3.25)?.text == "甲乙" && CaptionDocument.row(subtitleLines,at:3.3)?.text == "后","fill a short gap only up to the next line")
 check(CaptionDocument.row(subtitleLines,at:4.29) == nil && CaptionDocument.row(subtitleLines,at:1.1,delay:0.2) == nil,"subtitle gap limit and positive delay")
+let wordFile = try CaptionDocument.encode(subtitleLines,format:.json)
+check((try? CaptionDocument.decode(wordFile,name:"words.json")) == subtitleLines,"preserve word timing through JSON export")
 let bilingualCues = [Subtitle(start:0.25,end:12.123,text:"你好\nhello"),Subtitle(start:3721.95,end:3723,text:"end")]
 for format in CaptionDocument.Format.allCases {
     let encoded = try CaptionDocument.encode(bilingualCues,format:format)
