@@ -677,4 +677,40 @@ check(pictureRequest["content"]["title"].text == "标题" && pictureRequest["con
 check((try? PostBody.build("hi",user:1,repost:"2",pictures:[bfsImage])) == nil && (try? PostBody.build("a",user:1,repost:nil,pictures:Array(repeating:bfsImage,count:19))) == nil,"do not attach images to reposts or exceed upstream count")
 check((try? PostBody.build("a",user:1,repost:nil,title:String(repeating:"字",count:21))) == nil,"dynamic title limit")
 
+let mailSystemData = Wire([["id":315,"cursor":"90000000000000333","content":#"{"web":"公告 #{规则}{https://www.bilibili.com/read/cv21}","app":"other"}"#] as [String:Any]])
+let mailSystem = Mailbox.system.parse(mailSystemData)
+let mailRow = mailSystem.items[0]
+check(mailRow.content == "公告 #{规则}{https://www.bilibili.com/read/cv21}", "system content uses web string")
+check(mailSystem.next?["cursor"] == "90000000000000333", "system server cursor advances on short pages")
+let mailRead = try Notice.readFields(mailRow.cursor,token:"test")
+check(mailRead["cursor"] == "90000000000000333" && mailRead["has_up"] == "0" && mailRead["csrf"] == "test", "system read cursor")
+let mailDelete = try Wire(data:mailRow.systemDeletion(token:"test"))
+check(mailDelete["ids"].list.map(\.int) == [315] && mailDelete["station_ids"].list.isEmpty, "deleting uses row ID, never read cursor")
+check(mailDelete["mobi_app"].text == "android" && mailDelete["type"].int == 4 && mailDelete["csrf"].text == "test", "system deletion envelope")
+let cursorOnly = Notice(Wire(["cursor":"345"]),box:.system)!
+check((try? cursorOnly.systemDeletion(token:"test")) == nil && (try? mailRow.deletion()) == nil, "reject deletion with missing id or wrong endpoint")
+check((try? Notice.readFields(0,token:"test")) == nil && (try? mailRow.systemDeletion(token:"")) == nil, "missing read position or token")
+let linkedText = NoticeText.parse(mailRow.content + " av1234 BV1xx411c7XD")
+check(String(linkedText.characters) == "公告 规则 av1234 BV1xx411c7XD", "system link label")
+check(linkedText.runs.compactMap { $0.link?.path } == ["/read/cv21","/video/av1234","/video/BV1xx411c7XD"], "system link destinations")
+check(NoticeText.resolve(#"https:\/\/www.bilibili.com\/?x=1\u0026y=2"#)?.query == "x=1&y=2", "escaped link")
+check(NoticeText.resolve("javascript:alert(1)") == nil && NoticeText.resolve("http://example.com@host.com") == nil, "invalid scheme or user info")
+let doubleLike = Mailbox.like.parse(Wire(["latest":["items":[["id":55,"notice_state":1]]],"total":["items":[["id":55]]]]))
+check(doubleLike.items.count == 2 && doubleLike.items[0].id != doubleLike.items[1].id && doubleLike.items[0].muted, "same card id is valid in both like buckets")
+let muteFields = try doubleLike.items[0].preference(mute:true)
+let enableFields = try doubleLike.items[1].preference(mute:false)
+check(muteFields["tp"] == "0" && muteFields["notice_state"] == "1" && enableFields["notice_state"] == "0", "like reminder state")
+check(muteFields["id"] == "55" && enableFields["id"] == "55", "both like buckets use the numeric server id")
+for (box,tp) in [(Mailbox.reply,"1"),(.like,"0"),(.at,"2")] {
+    let fields = try Notice(Wire(["id":85]),box:box)!.deletion()
+    check(fields["tp"] == tp && fields["id"] == "85", "feed delete type " + tp)
+}
+let likePage = Wire(["items":[["user":["mid":"122","nickname":"小明"],"like_time":111] as [String:Any]],"page":["is_end":false]] as [String:Any])
+let firstLikes = LikeRecord.parse(likePage,page:1,last:0)
+check(firstLikes.items.first?.profile.name == "小明" && firstLikes.next == ["pn":"2","last_mid":"122"], "like detail continuation")
+check(LikeRecord.parse(likePage,page:2,last:122).next == nil && LikeRecord.parse(Wire(),page:1,last:0).next == nil, "like detail stops on repeated cursor")
+let newContact = Conversation(contact:firstLikes.items[0].profile)!
+check(newContact.sessionFields == ["talker_id":"122","session_type":"1"] && newContact.name == "小明", "person conversation fields")
+check(Endpoint.removeSession.post && Endpoint.removeSession.url.contains("api.vc.bilibili.com") && Endpoint.deleteSystemNotice.post && !Endpoint.updateSystemNoticeCursor.post, "pinned notification endpoints")
+
 print("Passed \(checks) BiliPai policy and model checks.")

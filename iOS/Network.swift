@@ -171,7 +171,10 @@ actor Service {
         if api.post && !login {
             guard let csrf = session["bili_jct"], !csrf.isEmpty else { throw Failure("请先登录", -101) }
             fields["csrf"] = csrf
-            if api.url.contains("api.vc.bilibili.com/") || api.url == Endpoint.likeDynamic.url || api.url == Endpoint.sendLiveDanmaku.url { fields["csrf_token"] = csrf }
+            if api.url.contains("api.vc.bilibili.com/") ||
+                [Endpoint.likeDynamic.url,Endpoint.sendLiveDanmaku.url,Endpoint.deleteFeedItem.url,Endpoint.setFeedNotice.url].contains(api.url) {
+                fields["csrf_token"] = csrf
+            }
             if let uid = fields["msg[sender_uid]"], uid != session["DedeUserID"] { throw Failure("账号已切换") }
         }
         let body = WBI.form(fields)
@@ -290,6 +293,19 @@ actor Service {
     func owned(_ api: Endpoint, _ fields: [String:String], user: Int) async throws -> Wire {
         guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
         return try await request(api, fields)
+    }
+    func readNotices(to cursor:Int,user:Int) async throws {
+        guard let token = cookies["bili_jct"], !token.isEmpty else { throw Failure("请先登录") }
+        _ = try await owned(.updateSystemNoticeCursor,Notice.readFields(cursor,token:token),user:user)
+    }
+    func deleteNotice(_ notice:Notice,user:Int) async throws {
+        if notice.box == .system {
+            guard let token = cookies["bili_jct"], !token.isEmpty else { throw Failure("请先登录") }
+            let body = try notice.systemDeletion(token:token)
+            _ = try await sendJSON(.deleteSystemNotice,params:["mobi_app":"android"],json:body,user:user)
+        } else {
+            _ = try await owned(.deleteFeedItem,notice.deletion(),user:user)
+        }
     }
     func upload(_ photos:[DraftPhoto],for use:PictureUse,user:Int) async throws -> [UploadedPicture] {
         guard photos.count <= use.limit else { throw Failure("选择的图片过多") }

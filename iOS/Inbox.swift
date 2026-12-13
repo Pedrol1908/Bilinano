@@ -44,6 +44,18 @@ struct CursorFooter<Item: Identifiable>: View {
 
 struct Inbox: View {
     @Environment(Library.self) private var library
+    var body:some View {
+        if let owner = library.account?.id {
+            InboxHome(owner:owner).id(owner)
+        } else { LoginPrompt().navigationTitle("消息中心") }
+    }
+}
+private struct InboxHome:View {
+    let owner:Int
+    @Environment(Library.self) private var library
+    @State private var removing:Conversation?
+    @State private var working = false
+    @State private var failure:String?
     @State private var page = CursorPage<Conversation>()
     @State private var unread = Wire()
     @State private var filter = ""
@@ -54,9 +66,14 @@ struct Inbox: View {
                 List {
                     Section {
                         ForEach(Mailbox.allCases, id: \.self) { box in
-                            NavigationLink { Notices(box: box) } label: {
+                            NavigationLink { Notices(box:box,owner:owner) } label: {
                                 Label(box.rawValue, systemImage: box.icon).badge(unread[box.key].int)
                             }
+                        }
+                    }
+                    Section {
+                        NavigationLink { MailContacts(owner:owner) } label: {
+                            Label("通讯录",systemImage:"person.crop.rectangle.stack")
                         }
                     }
                     Section("私信") {
@@ -74,49 +91,44 @@ struct Inbox: View {
                                     }
                                 }.padding(.vertical, 4).badge(chat.unread)
                             }
+                            .swipeActions(allowsFullSwipe:false) {
+                                Button("移除",role:.destructive) { removing = chat }.disabled(working || page.busy)
+                            }
                         }
-                        CursorFooter(page: page, empty: "暂无私信", load: load)
+                        CursorFooter(page: page, empty: "暂无私信", load: load).disabled(working)
                     }
                 }
                 .searchable(text: $filter, prompt: "搜索已加载的会话")
-                .task { if !page.started { await load(true) } }
+                .task {
+                    if !page.started { await load(true) }
+                    else { await counts() }
+                }
                 .refreshable { await load(true) }
             }
         }.navigationTitle("消息中心")
+        .problem($failure)
+        .confirmationDialog("从会话列表移除？",isPresented:Binding(get:{ removing != nil },set:{ if !$0 { removing = nil } }),titleVisibility:.visible,presenting:removing) { chat in
+            Button("移除会话",role:.destructive) { Task { await remove(chat) } }
+        } message: { chat in Text(chat.name) }
+    }
+    private func remove(_ chat:Conversation) async {
+        guard library.account?.id == owner,!working,!page.busy,page.items.contains(where:{ $0.id == chat.id }) else { return }
+        working = true
+        defer { working = false }
+        do {
+            _ = try await Service.shared.owned(.removeSession,chat.sessionFields,user:owner)
+            guard library.account?.id == owner else { return }
+            page.items.removeAll { $0.id == chat.id }
+        } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+    }
+    private func counts() async {
+        if let current = try? await Service.shared.owned(.getFeedUnread,["build":"0","mobi_app":"web","web_location":"333.1365"],user:owner),
+           library.account?.id == owner { unread = current }
     }
     private func load(_ reset: Bool) async {
-        if reset {
-            unread = (try? await Service.shared.request(.getFeedUnread, ["build":"0","mobi_app":"web","web_location":"333.1365"])) ?? Wire()
-        }
-        await page.fetch(reset) { try await Service.shared.conversations($0) }
-    }
-}
-
-private struct Notices: View {
-    let box: Mailbox
-    @State private var page = CursorPage<Notice>()
-    var body: some View {
-        List {
-            ForEach(page.items) { row in
-                HStack(alignment: .top, spacing: 10) {
-                    if !row.face.isEmpty { Cover(row.face).frame(width: 36,height: 36).clipShape(Circle()) }
-                    VStack(alignment: .leading, spacing: 7) {
-                        if !row.author.isEmpty { Text(row.author).font(.subheadline.bold()) }
-                        if !row.title.isEmpty { Text(row.title).font(.headline) }
-                        if !row.content.isEmpty { Text(row.content).textSelection(.enabled) }
-                        HStack {
-                            Text(row.time).foregroundStyle(.secondary)
-                            if let url = row.url { Link("查看原文", destination: url) }
-                        }.font(.caption)
-                    }
-                }.padding(.vertical, 5)
-            }
-            CursorFooter(page: page, load: load)
-        }.navigationTitle(box.rawValue).listStyle(.plain)
-            .task { await load(true) }.refreshable { await load(true) }
-    }
-    private func load(_ reset: Bool) async {
-        await page.fetch(reset) { try await Service.shared.notifications(box, cursor: $0) }
+        guard !working,library.account?.id == owner else { return }
+        await page.fetch(reset) { try await Service.shared.conversations($0,user:owner) }
+        if reset { await counts() }
     }
 }
 

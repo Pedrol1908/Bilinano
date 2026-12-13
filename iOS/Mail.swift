@@ -43,37 +43,6 @@ enum Mailbox: String, CaseIterable {
         case .system: return "sys_msg"
         }
     }
-    func parse(_ data: Wire) -> Batch<Notice> {
-        if self == .system {
-            let last = data.list.last?["cursor"].text ?? ""
-            return Batch(items: data.list.compactMap { Notice($0, type: self) },
-                         next: !last.isEmpty && data.list.count >= 20 ? ["cursor":last] : nil)
-        }
-        let bucket = self == .like ? data["total"] : data
-        let cursor = bucket["cursor"]
-        let rows = data["latest"]["items"].list + bucket["items"].list
-        let more = cursor["id"].exists && !cursor["is_end"].yes && !rows.isEmpty
-        return Batch(items: rows.compactMap { Notice($0, type: self) },
-                     next: more ? ["id":cursor["id"].text,key+"_time":cursor["time"].text] : nil)
-    }
-}
-struct Notice: Identifiable {
-    let id: String
-    let author, title, content, face, time: String
-    let url: URL?
-    init?(_ row: Wire, type: Mailbox) {
-        id = row.first("id","cursor")
-        guard !id.isEmpty else { return nil }
-        let person = row["users"].list.first ?? row["user"]
-        let item = row["item"]
-        let count = row["counts"].int
-        author = person.first("nickname","uname").plain + (count > 1 ? " 等 \(count) 人" : "")
-        face = person["avatar"].text
-        title = row["title"].text.or(item.first("title","business")).plain
-        content = row["content"].text.or(item.first("source_content","target_reply_content","root_reply_content")).plain
-        time = row["time_at"].text.or(Format.age(row[type.key+"_time"].int))
-        url = item["uri"].text.biliLink
-    }
 }
 struct Conversation: Identifiable {
     var id: String { "\(type):\(peer)" }
@@ -153,17 +122,18 @@ struct Letter: Identifiable {
     }
 }
 extension Service {
-    func notifications(_ box: Mailbox, cursor: [String:String]) async throws -> Batch<Notice> {
+    func notifications(_ box: Mailbox, cursor: [String:String],user:Int) async throws -> Batch<Notice> {
         var params = ["mobi_app":"web","build":"0"]
         if box == .system { params["page_size"] = "20" }
         else { params["platform"] = "web"; params["web_location"] = "333.40164" }
-        return try await box.parse(request(box.api, params.merging(cursor) { _,new in new }))
+        let data = try await owned(box.api,params.merging(cursor) { _,new in new },user:user)
+        return box.parse(data)
     }
-    func conversations(_ cursor: [String:String]) async throws -> Batch<Conversation> {
+    func conversations(_ cursor: [String:String],user:Int) async throws -> Batch<Conversation> {
         let page = Int(cursor["pn"] ?? "1") ?? 1
         let params = ["session_type":"4","group_fold":"1","unfollow_fold":"0","sort_rule":"2","size":"50",
                       "build":"0","mobi_app":"web","web_location":"333.999","pn":String(page),"end_ts":cursor["end_ts"] ?? "0"]
-        let data = try await request(.getSessions, params)
+        let data = try await owned(.getSessions,params,user:user)
         let rows = data["session_list"].list
         let time = rows.last?["session_ts"].text ?? ""
         return Batch(items: rows.compactMap(Conversation.init),

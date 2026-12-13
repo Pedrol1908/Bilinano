@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.4.9 功能对照
+# BiliPai 0.13.2 与 iOS 0.4.10 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -74,11 +74,11 @@
 | Partition | 有实现 | 由上游提取 21 个分区和 5 类影视映射 | Discovery.swift |
 | Category | 部分 | 分区内容、分页和排行榜，未覆盖全部排序 | Browse.swift |
 | Onboarding | 部分 | 首次运行展示使用须知和三种可选预设，设置中可重放，未覆盖 Android 服务与公告渠道 | Welcome.swift |
-| Inbox | 部分 | 消息分类和会话列表，未覆盖全部分组和垃圾箱 | Inbox.swift |
-| ReplyMe | 部分 | 回复通知、翻页和原文链接，无全部原生定位与批量操作 | Inbox.swift |
-| AtMe | 部分 | 提及通知、翻页和原文链接 | Inbox.swift |
-| LikeMe | 部分 | 合并最新和累计赞列表，缺少逐项通知开关 | Mail.swift |
-| SystemNotice | 部分 | 系统通知和翻页，缺少删除与同步已读进度 | Inbox.swift |
+| Inbox | 部分 | 消息分类、会话列表、确认移除、关注与粉丝通讯录、搜索关注的人和黑名单入口。未覆盖全部分组和垃圾箱 | Inbox.swift |
+| ReplyMe | 部分 | 回复通知、翻页、用户主页、原文链接和单条删除，未支持全部楼层定位与快捷回复 | Inbox.swift |
+| AtMe | 部分 | 提及通知、翻页、用户主页、原文链接和单条删除，未支持全部楼层定位与快捷回复 | Inbox.swift |
+| LikeMe | 部分 | 最新与累计独立显示、点赞用户分页、用户主页、原文、逐项开关和删除。复杂评论链接定位待补 | NoticeFeed.swift |
+| SystemNotice | 有实现 | 系统通知分页、正文链接与视频编号、进入与刷新时同步已读、失败重试和删除确认。账号行为需实测 | NoticeFeed.swift |
 | Chat | 部分 | 历史翻页、文字和单张图片发送、图片展示、本人消息撤回、已读、置顶、免打扰。缺少举报和完整群聊管理，发送与撤回需本人账号实测 | Inbox.swift |
 | Web | 系统 | 官方文章排版使用 Safari，登录使用临时隔离的网页会话 | Reading.swift |
 | WeeklySeries | 有实现 | 每周必看期数和视频列表 | Discovery.swift |
