@@ -363,7 +363,7 @@ struct SubtitlePreview:View {
     var body:some View {
         VStack {
             NativePlayer(engine:engine,landscape:false).aspectRatio(16/9,contentMode:.fit)
-            Text("离线双语字幕测试").font(.headline)
+            Text("离线双语字幕测试").font(.headline).accessibilityIdentifier("subtitle-probe")
             Spacer()
         }.onAppear {
             guard !launched else { return }
@@ -399,11 +399,13 @@ struct SubtitlePreview:View {
             guard session.primary == en,session.secondary == zh,session.mode == .bilingual else { throw Failure("交换失败") }
             session.swap(zh,first:true)
             session.offset = 0.5
-            for _ in 0..<96 {
+            for _ in 0..<160 {
                 try await Task.sleep(for:.milliseconds(150))
                 if engine.inFullScreen,engine.hasAdvancingTracks,engine.clock >= 5,session.mode == .bilingual,
                    CaptionDocument.row(session.rows(zh),at:engine.clock,delay:session.offset) != nil,
                    CaptionDocument.row(session.rows(en),at:engine.clock,delay:session.offset) != nil {
+                    try await Task.sleep(for:.seconds(1))
+                    guard engine.inFullScreen,engine.hasAdvancingTracks else { continue }
                     PlaybackCheck.report("Subtitles passed: cached zh/en, word spans, cancellation, swap, offset, full screen. " + engine.playbackDiagnostics,name:"subtitles")
                     return
                 }

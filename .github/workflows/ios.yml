@@ -55,9 +55,9 @@ jobs:
           persist-credentials: false
       - name: Compile SwiftUI for the simulator
         run: |
-          xcodebuild -project BiliPai.xcodeproj -scheme BiliPai -configuration Debug \
+          xcodebuild -project BiliPai.xcodeproj -scheme PlayerChecks -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing
       - name: Get pinned BiliPai simulator samples
         run: git submodule update --init --depth 1 Android
       - name: Select an iOS 27 iPhone
@@ -87,4 +87,5 @@ jobs:
             build/fixture-check.txt
             build/branch-check.txt
             build/subtitles-check.txt
+            build/player-tests.log
           if-no-files-found: warn

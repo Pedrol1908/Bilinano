@@ -61,7 +61,37 @@ ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
 grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
-for page in fixture subtitles branch sms password discovery settings aicu push welcome plugins playback; do
+local_status=0
+for page in fixture branch subtitles sms password discovery settings aicu push welcome plugins playback; do
+  if [[ "$page" == "subtitles" ]]; then
+    # The XCUITest starts the same app on the same device so the previous queue
+    # and the bilingual files are retained across launches.
+    xcodebuild test-without-building -project BiliPai.xcodeproj -scheme PlayerChecks \
+      -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/sim \
+      -parallel-testing-enabled NO -only-testing:BiliPaiUITests/PlayerTests/testBilingualFullScreen \
+      > build/player-tests.log 2>&1 &
+    test_pid=$!
+    captured=0
+    for n in {1..160}; do
+      if ! kill -0 "$test_pid" 2>/dev/null; then break; fi
+      result="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)/tmp/subtitles-check.txt"
+      if [[ -s "$result" ]]; then
+        cat "$result" | tee build/subtitles-check.txt
+        sleep 2
+        capture_screen build/subtitles.png
+        if ps -axo pid=,comm= | grep 'BiliPai.app/BiliPai$' | tee -a build/jobs.txt; then captured=1; fi
+        break
+      fi
+      sleep 1
+    done
+    if ! wait "$test_pid"; then local_status=1; fi
+    tail -40 build/player-tests.log
+    if [[ "$captured" != 1 ]]; then
+      local_status=1
+      capture_screen build/subtitles-diagnostic.png
+    fi
+    continue
+  fi
   if [[ "$page" == "fixture" ]]; then
     temp="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp"
     mkdir -p "$temp"
@@ -78,7 +108,7 @@ for page in fixture subtitles branch sms password discovery settings aicu push w
     cat "$result" | tee build/plugin-check.txt
     grep -Fx 'BPX and BiliPaiPlugin checks passed' build/plugin-check.txt
   fi
-  if [[ "$page" == "fixture" || "$page" == "subtitles" ]]; then
+  if [[ "$page" == "fixture" ]]; then
     result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/$page-check.txt"
     for n in {1..130}; do
       [[ -s "$result" ]] && break
@@ -107,7 +137,6 @@ for page in fixture subtitles branch sms password discovery settings aicu push w
   [[ "$next_pid" =~ ^[0-9]+$ ]]
   ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
 done
-local_status=0
 grep -F 'Branch passed:' build/branch-check.txt || local_status=1
 grep -F 'Fixture passed:' build/fixture-check.txt || local_status=1
 grep -F 'Subtitles passed:' build/subtitles-check.txt || local_status=1

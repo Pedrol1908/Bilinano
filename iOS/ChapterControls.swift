@@ -152,9 +152,6 @@ struct NativePlayer: UIViewControllerRepresentable {
         native.allowsPictureInPicturePlayback = true
         native.canStartPictureInPictureAutomaticallyFromInline = true
         native.videoGravity = .resizeAspect
-        #if DEBUG && targetEnvironment(simulator)
-        native.entersFullScreenWhenPlaybackBegins = ProcessInfo.processInfo.arguments.contains("--subtitles")
-        #endif
         native.delegate = context.coordinator
         context.coordinator.install(native)
         return native

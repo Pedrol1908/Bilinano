@@ -65,6 +65,7 @@ with zipfile.ZipFile(ipa) as bundle:
 pages = "home sms password discovery settings aicu push welcome plugins fixture subtitles branch playback offline".split()
 for page in pages:
     check_png(preview / (page + ".png"))
+check("** TEST SUCCEEDED **" in read(preview / "player-tests.log"), "AVKit UI test did not pass")
 processes = read(preview / "jobs.txt").splitlines()
 check(len(processes) >= len(pages) and all("BiliPai.app/BiliPai" in line for line in processes), "Missing process evidence")
 for name, marker in [("plugin", "BPX and BiliPaiPlugin checks passed"), ("fixture", "Fixture passed:"), ("branch", "Branch passed:"), ("subtitles","Subtitles passed:"),

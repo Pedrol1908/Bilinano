@@ -26,7 +26,7 @@ enum VideoCodec:String,CaseIterable,Sendable {
         var supported:Set<Self> = [.avc]
         if VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) {
             supported.insert(.hevc)
-            if AVPlayer.availableHDRModes.contains(.dolbyVision) { supported.insert(.dolby) }
+            if AVPlayer.eligibleForHDRPlayback { supported.insert(.dolby) }
         }
         if VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) { supported.insert(.av1) }
         return supported
