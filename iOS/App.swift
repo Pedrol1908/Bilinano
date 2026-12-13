@@ -30,6 +30,8 @@ struct BiliPaiApp: App {
                     SubtitlePreview()
                 } else if BranchPreview.enabled {
                     BranchPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("--recovery") {
+                    RecoveryCheck()
                 } else if ProcessInfo.processInfo.arguments.contains("--fixture") {
                     LocalPlaybackCheck()
                 } else if ProcessInfo.processInfo.arguments.contains("--playback") {

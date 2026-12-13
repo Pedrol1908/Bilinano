@@ -62,7 +62,7 @@ grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
 local_status=0
-for page in fixture branch subtitles sms password discovery settings aicu notices push welcome plugins playback; do
+for page in fixture recovery branch subtitles sms password discovery settings aicu notices push welcome plugins playback; do
   if [[ "$page" == "subtitles" ]]; then
     # The XCUITest starts the same app on the same device so the previous queue
     # and the bilingual files are retained across launches.
@@ -117,7 +117,7 @@ for page in fixture branch subtitles sms password discovery settings aicu notice
     cat "$result" | tee build/plugin-check.txt
     grep -Fx 'BPX and BiliPaiPlugin checks passed' build/plugin-check.txt
   fi
-  if [[ "$page" == "fixture" ]]; then
+  if [[ "$page" == "fixture" || "$page" == "recovery" ]]; then
     result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/$page-check.txt"
     for n in {1..130}; do
       [[ -s "$result" ]] && break
@@ -146,6 +146,7 @@ for page in fixture branch subtitles sms password discovery settings aicu notice
   [[ "$next_pid" =~ ^[0-9]+$ ]]
   ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
 done
+grep -F 'Recovery passed:' build/recovery-check.txt || local_status=1
 grep -F 'Branch passed:' build/branch-check.txt || local_status=1
 grep -F 'Fixture passed:' build/fixture-check.txt || local_status=1
 grep -F 'Subtitles passed:' build/subtitles-check.txt || local_status=1

@@ -62,13 +62,15 @@ with zipfile.ZipFile(ipa) as bundle:
                          ("MinimumOSVersion","IPHONEOS_DEPLOYMENT_TARGET")]:
         check(info[key] == config[setting], f"{key} does not match this checkout")
 
-pages = "home sms password discovery settings aicu push welcome plugins fixture subtitles branch playback offline".split()
+pages = "home sms password discovery settings aicu notices push welcome plugins fixture recovery subtitles branch playback offline".split()
 for page in pages:
     check_png(preview / (page + ".png"))
-check("** TEST SUCCEEDED **" in read(preview / "player-tests.log"), "AVKit UI test did not pass")
+player_log = read(preview / "player-tests.log")
+check(any(marker in player_log for marker in ("** TEST SUCCEEDED **", "** TEST EXECUTE SUCCEEDED **"))
+      and "testBilingualFullScreen]' passed" in player_log, "AVKit UI test did not pass")
 processes = read(preview / "jobs.txt").splitlines()
 check(len(processes) >= len(pages) and all("BiliPai.app/BiliPai" in line for line in processes), "Missing process evidence")
-for name, marker in [("plugin", "BPX and BiliPaiPlugin checks passed"), ("fixture", "Fixture passed:"), ("branch", "Branch passed:"), ("subtitles","Subtitles passed:"),
+for name, marker in [("plugin", "BPX and BiliPaiPlugin checks passed"), ("fixture", "Fixture passed:"), ("recovery","Recovery passed:"), ("branch", "Branch passed:"), ("subtitles","Subtitles passed:"),
                      ("playback", "Playback passed:"), ("offline", "Offline passed:")]:
     result = read(preview / f"{name}-check.txt")
     check(result.startswith(marker), f"{name} check did not pass")

@@ -650,6 +650,31 @@ extension DetailPlayer {
 #endif
 
 #if DEBUG && targetEnvironment(simulator)
+struct RecoveryCheck:View {
+    @Environment(Library.self) private var library
+    @State private var engine = Transport()
+    @State private var result = "正在验证播放线路恢复"
+    var body:some View {
+        VStack {
+            NativePlayer(engine:engine,landscape:false).aspectRatio(16/9,contentMode:.fit)
+            Text(result).font(.headline)
+            Text(engine.playbackDiagnostics).font(.caption.monospacedDigit())
+            Spacer()
+        }
+        .task {
+            do {
+                try await engine.exerciseRecovery(library)
+                result = "备用视频和音频线路已恢复"
+                PlaybackCheck.report("Recovery passed: delayed video, missing audio, paused seek and synchronized resume. " + engine.playbackDiagnostics,name:"recovery")
+            } catch {
+                result = error.localizedDescription
+                PlaybackCheck.report("Recovery failed: " + result + " " + engine.playbackDiagnostics,name:"recovery")
+            }
+        }
+        .onDisappear { engine.stop() }
+    }
+}
+
 struct LocalPlaybackCheck:View {
     @Environment(Library.self) private var library
     @State private var sample:Media?

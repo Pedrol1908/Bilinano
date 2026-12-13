@@ -85,6 +85,7 @@ jobs:
             build/playback-check.txt
             build/offline-check.txt
             build/fixture-check.txt
+            build/recovery-check.txt
             build/branch-check.txt
             build/subtitles-check.txt
             build/player-tests.log

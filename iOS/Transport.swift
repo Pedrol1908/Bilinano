@@ -195,7 +195,17 @@ import MediaPlayer
         install(track:track,streams:result,jump:Double(jump ?? saved),autoplay:autoplay)
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private let delayedSample = DelayedSample()
+    #endif
     private func asset(_ url: URL) -> AVPlayerItem {
+        #if DEBUG && targetEnvironment(simulator)
+        if url == DelayedSample.address && ProcessInfo.processInfo.arguments.contains("--recovery") {
+            let sample = AVURLAsset(url:url)
+            sample.resourceLoader.setDelegate(delayedSample,queue:.main)
+            return AVPlayerItem(asset:sample)
+        }
+        #endif
         if url.isFileURL { return AVPlayerItem(url: url) }
         let options: [String:Any] = [
             AVURLAssetHTTPUserAgentKey: Service.ua,
@@ -246,8 +256,25 @@ import MediaPlayer
     }
 
     private func recover(video:Bool,sound:Bool,error:NSError?) {
-        let item = video ? player.currentItem : self.sound.currentItem
-        let status = item?.errorLog()?.events.last?.errorStatusCode ?? 0
+        guard ready,let item = video ? player.currentItem : self.sound.currentItem else { return }
+        let token = iteration
+        clearFailureObservers()
+        languageWork?.cancel()
+        if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
+        finishToken = nil
+        ready = false; busy = true; playing = false; buffering = false
+        player.pause(); self.sound.pause()
+        item.fetchErrorLog { [weak self,weak item] log in
+            let status = log?.events.last?.errorStatusCode ?? 0
+            Task { @MainActor in
+                guard let self,let item,self.iteration == token,
+                      (video ? self.player : self.sound).currentItem === item else { return }
+                self.busy = false
+                self.handleFailure(video:video,sound:sound,error:error,status:status)
+            }
+        }
+    }
+    private func handleFailure(video:Bool,sound:Bool,error:NSError?,status:Int) {
         let fault = SourceRecovery.classify(status:status,error:error)
         if fault == .denied {
             finishRecovery("平台限制了媒体请求，请稍后重试或在官方页面验证",code:status)
@@ -255,6 +282,12 @@ import MediaPlayer
         }
         if !storySwitching,storyPrompt == nil,owner == library?.account?.id {
             if retryMedia(video:video,sound:sound) { return }
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--recovery") {
+                finishRecovery("模拟器备用轨道不可用",code:status)
+                return
+            }
+            #endif
             if !offline,!live,let media = source,let streams {
                 let next = recovery.next(fault,quality:quality,choices:qualities,audioOnly:audioOnly || (!video && sound))
                 switch next {
@@ -673,7 +706,7 @@ import MediaPlayer
 
     private func fetchBullets() {
         #if DEBUG && targetEnvironment(simulator)
-        if BranchPreview.enabled { return }
+        if BranchPreview.enabled || ProcessInfo.processInfo.arguments.contains("--recovery") { return }
         #endif
         guard let item = source, item.cid > 0 else { return }
         let segment = Int(clock / 360) + 1
@@ -852,7 +885,61 @@ import MediaPlayer
 }
 
 #if DEBUG && targetEnvironment(simulator)
+// The request remains pending until the test player switches to the file URL.
+private final class DelayedSample:NSObject,AVAssetResourceLoaderDelegate {
+    static let address = URL(string:"bilipai-sample://fixture/video.mp4")!
+    private(set) var requested = false
+    func resourceLoader(_ resourceLoader:AVAssetResourceLoader,shouldWaitForLoadingOfRequestedResource loadingRequest:AVAssetResourceLoadingRequest) -> Bool {
+        requested = true
+        return true
+    }
+}
+
 extension Transport {
+    func exerciseRecovery(_ library:Library) async throws {
+        guard ProcessInfo.processInfo.arguments.contains("--recovery"),library.account == nil else {
+            throw Failure("只能在空白模拟器中运行")
+        }
+        self.library = library
+        source = SampleTransfer.sample; original = source; duration = 30
+        streams = try SampleTransfer.sources()
+        let slow = DelayedSample.address
+        let good = SampleTransfer.file(SampleTransfer.video)
+        let missing = SampleTransfer.file("missing.m4a")
+        let audio = SampleTransfer.file(SampleTransfer.audio)
+        videoHosts = [slow,good]; audioHosts = [audio]
+        let start = ProcessInfo.processInfo.systemUptime
+        install(video:slow,audio:audio,jump:3,autoplay:true)
+        for _ in 0..<130 {
+            try await Task.sleep(for:.milliseconds(150))
+            if error != nil || videoHosts.count == 1 { break }
+        }
+        let timeout = ProcessInfo.processInfo.systemUptime-start
+        guard delayedSample.requested,videoHosts == [good],timeout >= 5,timeout < 30,error == nil else {
+            throw Failure("起播切线失败，等待 \(Int(timeout)) 秒，视频线路 \(videoHosts.count)，状态 \(player.timeControlStatus.rawValue)")
+        }
+        for _ in 0..<95 {
+            if error != nil || (hasAdvancingTracks && clock >= 4) { break }
+            try await Task.sleep(for:.milliseconds(150))
+        }
+        guard hasAdvancingTracks,clock >= 4,audioHosts == [audio] else { throw Failure("视频切线后未能恢复双轨") }
+        pause()
+        audioHosts = [missing,audio]
+        install(video:good,audio:missing,jump:12,autoplay:false)
+        for _ in 0..<140 {
+            try await Task.sleep(for:.milliseconds(150))
+            if error != nil || (audioHosts == [audio] && sound.currentItem?.status == .readyToPlay &&
+                                player.currentItem?.status == .readyToPlay && abs(clock-12) < 0.6) { break }
+        }
+        guard error == nil,audioHosts == [audio],videoHosts == [good],!playing,
+              sound.rate == 0,abs(clock-12) < 0.6 else { throw Failure("暂停时音频切线未保留暂停和进度") }
+        play()
+        for _ in 0..<90 {
+            if error != nil || (hasAdvancingTracks && clock >= 14) { break }
+            try await Task.sleep(for:.milliseconds(150))
+        }
+        guard hasAdvancingTracks,clock >= 14 else { throw Failure("切线后双轨未同步") }
+    }
     func beginBranchTest(_ library:Library) throws {
         guard BranchPreview.enabled else { throw Failure("未启用测试") }
         self.library = library
