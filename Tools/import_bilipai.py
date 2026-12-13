@@ -185,10 +185,10 @@ ports = {
     "App.swift Design.swift": "HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens",
     "Policies.swift": "HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
     "Models.swift": "FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",
-    "Network.swift Account.swift": "LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
+    "Network.swift Account.swift": "ApiClient LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
     "Catalog.swift Explore.swift": "VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
     "Library.swift": "HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
-    "Transport.swift PlaybackUI.swift": "AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
+    "Transport.swift PlaybackUI.swift": "VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
     "Danmaku.swift": "DanmakuProto DanmakuParser",
 }
 mapping = {}

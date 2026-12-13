@@ -344,4 +344,33 @@ check(CompletionChoice.repeatOne.next(current:4,parts:[2,4],index:nil,count:0,au
 check(PlayerTap.action(x:0.29,isPlaying:true,step:10) == .seek(-10) && PlayerTap.action(x:0.71,isPlaying:true,step:10) == .seek(10),"two seek zones")
 check(PlayerTap.action(x:0.9,isPlaying:false,step:10) == .toggle,"resume from pause")
 
+let videoPage = WebContext(URL(string:Endpoint.getVideoInfo.url + "?bvid=BV1234567890")!)
+check(videoPage.referer == "https://www.bilibili.com/video/BV1234567890" && videoPage.origin == "https://www.bilibili.com","video view context")
+check(WebContext(URL(string:Endpoint.getPlayUrl.url+"?bvid=BV1234567890&cid=10")!) == videoPage,"playback and detail refer to same page")
+check(WebContext(URL(string:Endpoint.getVideoInfo.url+"?bvid=x%0Ay")!).referer == videoPage.origin,"invalid video id does not enter request headers")
+check(WebContext(URL(string:Endpoint.getDynamicFeed.url)!).origin == "https://t.bilibili.com","dynamic feed origin")
+check(WebContext(URL(string:Endpoint.getFavoriteList.url+"?media_id=8")!).referer == videoPage.origin+"/list/ml8","folder page origin")
+check(WebContext(URL(string:Endpoint.getFavFolders.url)!,owner:"42").referer == "https://space.bilibili.com/42/favlist","owner folder list")
+check(WebContext(URL(string:Endpoint.getDanmakuSeg.url)!).referer == videoPage.origin+"/video/","danmaku page")
+check(WebContext(URL(string:Endpoint.getLivePlayUrl.url+"?room_id=10")!).referer == "https://live.bilibili.com/10","room origin")
+let selectedPart = Media(Wire(["bvid":"BV1234567890","cid":2,"progress":17,"view_at":19]))!
+let metadata = try VideoMetadata(Wire(["bvid":selectedPart.bv,"cid":3,"pages":[["cid":2,"duration":61],["cid":3,"duration":87],["cid":2],["cid":0]]]),expected:selectedPart.bv)
+check(metadata.parts.map(\.id) == [2,3],"discard duplicate or missing CIDs")
+check(metadata.resolve(selectedPart).cid == 2 && metadata.resolve(selectedPart).progress == 17 && metadata.resolve(selectedPart).duration == 61,"confirmed part resumes correctly")
+var missingPart = selectedPart
+missingPart.cid = 99
+check(metadata.resolve(missingPart).cid == 3 && metadata.resolve(missingPart).progress == 0,"do not resume a removed part in the default part")
+let noPages = try VideoMetadata(Wire(["bvid":selectedPart.bv,"cid":3]),expected:selectedPart.bv)
+check(noPages.resolve(selectedPart).cid == 2,"requested CID survives omitted pages")
+check((try? VideoMetadata(Wire(["bvid":"BV0000000000","cid":2]),expected:selectedPart.bv)) == nil,"mismatched BV")
+check((try? VideoMetadata(Wire(["bvid":selectedPart.bv,"cid":2,"redirect_url":"https://www.bilibili.com/"]),expected:selectedPart.bv)) == nil,"never play a redirected detail as a regular video")
+var viewCache = VideoDetailCache()
+viewCache.insert(metadata,now:10)
+check(viewCache.cached(selectedPart.bv,now:129)?.media.cid == 3 && viewCache.cached(selectedPart.bv,now:130) == nil,"unselected metadata has two-minute lifetime")
+for index in 0..<48 {
+    let key = String(format:"BV%010d",index)
+    viewCache.insert(try VideoMetadata(Wire(["bvid":key,"cid":1]),expected:key),now:Double(index + 11))
+}
+check(viewCache.cached(selectedPart.bv,now:70) == nil && viewCache.cached("BV0000000047",now:70) != nil,"evict oldest after 48 entries")
+
 print("Passed \(checks) BiliPai policy and model checks.")

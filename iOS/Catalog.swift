@@ -156,13 +156,61 @@ extension Service {
     }
     func setLater(_ item: Media, add: Bool, owner:Int) async throws {
         var aid = item.aid
-        if aid <= 0 { aid = try await request(.getVideoInfo, ["bvid":item.bv])["aid"].int }
+        if aid <= 0 { aid = try await videoDetail(item.bv).media.aid }
         guard aid > 0 else { throw Failure("视频编号不可用") }
         _ = try await owned(add ? .addToWatchLater : .deleteFromWatchLater, ["aid":"\(aid)"],user:owner)
     }
     func related(_ bv: String) async throws -> [Media] {
         let data = try await request(.getRelatedVideos, ["bvid":bv])
         return data.list.compactMap { Media($0) }.filter { $0.bv != bv }.distinct()
+    }
+}
+
+// SharedContentRepository.detail and VideoLoadPolicy. Only unselected metadata is cached.
+struct VideoMetadata: Sendable {
+    let media: Media
+    let parts: [Part]
+    init(_ data:Wire, expected:String) throws {
+        guard data["redirect_url"].text.trimmed.isEmpty else { throw Failure("该内容请在番剧详情页打开") }
+        guard let item = Media(data), item.bv == expected else { throw Failure("视频信息不可用") }
+        var seen = Set<Int>()
+        let pages = data["pages"].list.compactMap { page -> Part? in
+            let cid = page["cid"].int
+            guard cid > 0, seen.insert(cid).inserted else { return nil }
+            return Part(id:cid,title:"P\(page["page"].int)  \(page["part"].text)",duration:max(0,page["duration"].int))
+        }
+        guard item.cid > 0 || !pages.isEmpty else { throw Failure("分集编号不可用") }
+        media = item
+        parts = pages
+    }
+
+    func resolve(_ requested:Media) -> Media {
+        var full = media
+        if requested.cid > 0 && (parts.isEmpty || parts.contains(where:{ $0.id == requested.cid })) {
+            full.cid = requested.cid
+        } else if full.cid <= 0, let first = parts.first {
+            full.cid = first.id
+        }
+        if let part = parts.first(where:{ $0.id == full.cid }), part.duration > 0 { full.duration = part.duration }
+        if requested.cid <= 0 || requested.cid == full.cid {
+            full.progress = requested.progress
+            full.viewedAt = requested.viewedAt
+        }
+        return full
+    }
+}
+
+struct VideoDetailCache {
+    private var entries:[String:(time:TimeInterval, value:VideoMetadata)] = [:]
+    func cached(_ bv:String, now:TimeInterval = ProcessInfo.processInfo.systemUptime) -> VideoMetadata? {
+        guard let entry = entries[bv], now >= entry.time, now - entry.time < 120 else { return nil }
+        return entry.value
+    }
+    mutating func insert(_ item:VideoMetadata, now:TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        entries[item.media.bv] = (now,item)
+        if entries.count > 48, let oldest = entries.min(by:{ $0.value.time < $1.value.time }) {
+            entries[oldest.key] = nil
+        }
     }
 }
 

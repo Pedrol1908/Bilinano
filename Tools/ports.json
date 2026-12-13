@@ -229,6 +229,7 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/FavoriteModels.kt"
   ],
   "Network.swift Account.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginViewModel.kt",
@@ -253,6 +254,11 @@
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoRoutingPolicy.kt"
   ],
   "Transport.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/SharedContentRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/audio/screen/ListenVideoScreen.kt",

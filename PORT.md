@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.3.1 功能对照
+# BiliPai 0.13.2 与 iOS 0.3.2 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -62,7 +62,7 @@
 | CommentFraudHistorySettings | 部分 | 可选保存本人近期评论，手动核对访客接口的返回页，未命中不能推断删除或屏蔽 | Management.swift |
 | IconSettings | 按要求移除 | 仅保留 BiliPai 蓝作为主屏幕图标，不打包额外图标和切换菜单 | — |
 | AnimationSettings | 部分 | 减少应用内动画和底栏收起，缺少精细动画参数 | SettingsTools.swift |
-| VideoPlayer | 部分 | 播放、音视频备用地址切换、分段章节、横屏选集、大屏侧栏、视频标签、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。缺少互动分支、完整投屏、字幕编辑等 | PlaybackUI.swift |
+| VideoPlayer | 部分 | 按分集编号并行请求并核对详情、音视频备用地址切换、分段章节、横屏选集、大屏侧栏、视频标签、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。缺少互动分支、完整投屏、字幕编辑等 | PlaybackUI.swift |
 | Space | 部分 | 作者资料、可下拉的空间头图、开播入口、投稿、动态、合集、专栏、音频、关注与粉丝。未覆盖商店、支持者和勋章墙 | Space.swift |
 | SeasonSeriesDetail | 有实现 | 合集和系列分别查询并分页 | Browse.swift |
 | Live | 部分 | HLS、WSS 实时弹幕、历史回退、发送、醒目留言、勋章与账号级过滤。缺礼物、投票与房管工具 | PlayerTools.swift |

@@ -187,7 +187,7 @@ extension Array where Element == Media {
     }
 }
 
-struct Part: Identifiable, Hashable {
+struct Part: Identifiable, Hashable, Sendable {
     let id: Int
     let title: String
     let duration: Int

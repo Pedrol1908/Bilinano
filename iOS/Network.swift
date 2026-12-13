@@ -24,6 +24,49 @@ enum WBI {
     }
 }
 
+// ApiClient.kt chooses the page that initiated each type of request.
+struct WebContext: Equatable {
+    let origin: String
+    let referer: String
+
+    init(_ url: URL, owner: String? = nil) {
+        let query = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems ?? []
+        func field(_ key:String) -> String? { query.first { $0.name == key }?.value }
+        func number(_ value:String?) -> String? {
+            guard let value, let n = Int(value), n > 0 else { return nil }
+            return String(n)
+        }
+        let path = url.path
+        let www = "https://www.bilibili.com"
+        if path.hasPrefix("/x/v3/fav/") || path.hasPrefix("/x/space/fav/") {
+            if let id = number(field("media_id")) {
+                origin = www
+                referer = www + "/list/ml" + id
+            } else {
+                origin = "https://space.bilibili.com"
+                referer = origin + "/" + (number(field("up_mid") ?? owner).map { $0 + "/favlist" } ?? "")
+            }
+        } else if path.hasPrefix("/x/polymer/web-dynamic/") || path.hasPrefix("/x/dynamic/") {
+            origin = "https://t.bilibili.com"
+            referer = origin + "/"
+        } else if url.host == "api.live.bilibili.com" {
+            origin = "https://live.bilibili.com"
+            referer = origin + (number(field("room_id") ?? field("id")).map { "/" + $0 } ?? "")
+        } else {
+            origin = www
+            if path.contains("/dm/list.so") || path.hasPrefix("/x/v1/dm/") {
+                referer = www + "/video/"
+            } else if path.hasPrefix("/x/space/"), let mid = number(field("mid") ?? field("vmid")) {
+                referer = "https://space.bilibili.com/" + mid
+            } else if let bv = field("bvid"), bv.utf8.count == 12, bv.range(of:"^BV[A-Za-z0-9]{10}$",options:.regularExpression) != nil {
+                referer = www + "/video/" + bv
+            } else {
+                referer = www
+            }
+        }
+    }
+}
+
 private struct Profiles: Codable {
     struct Entry: Codable {
         let user: Account
@@ -75,6 +118,33 @@ actor Service {
     private var cookies = (try? SessionVault.read().current) ?? [:]
     private var generation = 0
     private var wbi = ""
+    private var details = VideoDetailCache()
+    private var fetching: [String: (id:UUID, task:Task<VideoMetadata,Error>)] = [:]
+
+    func videoDetail(_ bv:String) async throws -> VideoMetadata {
+        try Task.checkCancellation()
+        let version = generation
+        if let result = details.cached(bv) { return result }
+        if let job = fetching[bv] {
+            let result = try await job.task.value
+            guard generation == version else { throw CancellationError() }
+            try Task.checkCancellation()
+            return result
+        }
+        let id = UUID()
+        let task = Task {
+            let data = try await request(.getVideoInfo, ["bvid":bv])
+            try Task.checkCancellation()
+            return try VideoMetadata(data, expected:bv)
+        }
+        fetching[bv] = (id,task)
+        defer { if fetching[bv]?.id == id { fetching[bv] = nil } }
+        let result = try await task.value
+        guard generation == version else { throw CancellationError() }
+        details.insert(result)
+        try Task.checkCancellation()
+        return result
+    }
     private var keyTime = Date.distantPast
     private var pendingKey: Task<String, Error>?
     private let http: URLSession
@@ -106,9 +176,13 @@ actor Service {
         var request = URLRequest(url: url)
         if api.url == Endpoint.getSearchSuggest.url { request.timeoutInterval = 1.8 }
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
-        request.setValue(Self.site, forHTTPHeaderField: "Referer")
+        let page = WebContext(url,owner:session["DedeUserID"])
+        request.setValue(page.referer, forHTTPHeaderField: "Referer")
+        request.setValue(page.origin, forHTTPHeaderField: "Origin")
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
-        request.setValue(session.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        if !session.isEmpty {
+            request.setValue(session.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        }
         if api.post {
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -237,6 +311,9 @@ actor Service {
     private func change(to values: [String:String]) {
         generation += 1
         pendingKey?.cancel()
+        for job in fetching.values { job.task.cancel() }
+        fetching = [:]
+        details = VideoDetailCache()
         cookies = values
         wbi = ""
     }

@@ -125,21 +125,17 @@ import MediaPlayer
             install(video: copy.video, audio: copy.audio, jump: Double(position), autoplay: autoplay)
             return
         }
+        // VideoPlaybackUseCase starts both calls when the feed already supplied a CID.
+        // Do not install a speculative stream before the server confirms the selected part.
+        let early = input.episode == 0 && input.cid > 0 && input.bv.hasPrefix("BV")
+        async let initial: Streams? = early ? Service.shared.streams(for:input,quality:target) : nil
         var item = input
         if item.episode == 0 {
             stage = "view"
-            let detail = try await Service.shared.request(.getVideoInfo, ["bvid":input.bv])
+            let detail = try await Service.shared.videoDetail(input.bv)
             try Task.checkCancellation()
-            guard var full = Media(detail) else { throw Failure("视频信息不可用") }
-            parts = detail["pages"].list.filter { $0["cid"].int > 0 }.map {
-                Part(id: $0["cid"].int, title: "P\($0["page"].int)  \($0["part"].text)", duration: $0["duration"].int)
-            }
-            if let part = parts.first(where: { $0.id == input.cid }) ?? parts.first {
-                full.cid = part.id
-                full.duration = part.duration
-            }
-            full.progress = input.progress
-            full.viewedAt = input.viewedAt
+            parts = detail.parts
+            let full = detail.resolve(input)
             if remember && !explicitPart && jump == nil {
                 let positions = parts.map { p -> (Int, Int) in
                     var entry = full
@@ -155,7 +151,12 @@ import MediaPlayer
         source = item
         guard item.cid > 0 else { throw Failure("分集编号不可用") }
         stage = "playurl"
-        let result = try await Service.shared.streams(for: item, quality: target)
+        let result:Streams
+        if early, item.cid == input.cid, let fetched = try await initial {
+            result = fetched
+        } else {
+            result = try await Service.shared.streams(for: item, quality: target)
+        }
         try Task.checkCancellation()
         streams = result
         let track = result.select(target)
