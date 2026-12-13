@@ -188,7 +188,6 @@ struct SettingsPage: View {
                     Picker("主题色", selection: $tint) {
                         Text("经典蓝").tag(Pai.iOSSystemBlue); Text("哔哩粉").tag(Pai.BiliPink); Text("紫色").tag(Pai.iOSPurple)
                     }
-                    NavigationLink("应用图标") { IconSettings() }
                     NavigationLink("底栏与动画") { NavigationPreferences() }
                     NavigationLink("首页频道") { ChannelSettings(saved: $channels) }
                     NavigationLink("首页列数") {

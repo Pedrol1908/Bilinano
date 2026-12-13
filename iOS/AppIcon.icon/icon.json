@@ -1,13 +1,27 @@
 {
-  "fill" : { "solid" : "srgb:0.95294,0.93333,0.90196,1.00000" },
-  "groups" : [
+  "fill": {
+    "solid": "srgb:0.05490,0.56078,0.91765,1.00000"
+  },
+  "groups": [
     {
-      "layers" : [
-        { "image-name" : "mark.png", "name" : "BiliPai", "glass" : false }
+      "layers": [
+        {
+          "image-name": "mark.png",
+          "name": "BiliPai",
+          "glass": false
+        }
       ],
-      "shadow" : { "kind" : "neutral", "opacity" : 0.12 },
-      "translucency" : { "enabled" : false, "value" : 0.5 }
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.12
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
     }
   ],
-  "supported-platforms" : { "squares" : "shared" }
+  "supported-platforms": {
+    "squares": "shared"
+  }
 }

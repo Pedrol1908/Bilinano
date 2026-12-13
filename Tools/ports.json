@@ -71,9 +71,6 @@
     "app/src/main/java/com/android/purebilibili/core/push/BiliPaiNotificationDispatcher.kt",
     "tools/push-test/send_push.py"
   ],
-  "IconSettings.swift": [
-    "app/src/main/java/com/android/purebilibili/feature/settings/screen/IconSettingsScreen.kt"
-  ],
   "Aicu.swift AicuPage.swift": [
     "app/src/main/java/com/android/purebilibili/data/repository/AicuRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/AicuModels.kt",

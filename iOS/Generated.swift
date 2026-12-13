@@ -188,7 +188,6 @@ enum Pai {
     static let BiliBackground = 0xF1F2F3
     static let DarkBackground = 0x0D0D0D
     static let DarkSurface = 0x1A1A1A
-    static let icons: [(String,String)] = [("AppIcon","弹幕播放窗"), ("PaiBlue","BiliPai"), ("PaiPink","BiliPai 粉"), ("PaiWhite","BiliPai 白"), ("PaiMonet","BiliPai Monet"), ("Snow","蓝雪女仆"), ("SnowFront","蓝雪女仆·正面"), ("SnowSpeaker","蓝雪女仆·喇叭")]
     static let samples: [String:String] = [
         "keyword_filter.json": "{\n    \"id\": \"keyword_filter\",\n    \"name\": \"标题关键词过滤\",\n    \"description\": \"过滤包含指定关键词的视频\",\n    \"version\": \"1.0.0\",\n    \"author\": \"BiliPai\",\n    \"type\": \"feed\",\n    \"rules\": [\n        {\n            \"field\": \"title\",\n            \"op\": \"contains\",\n            \"value\": \"广告\",\n            \"action\": \"hide\"\n        },\n        {\n            \"field\": \"title\",\n            \"op\": \"regex\",\n            \"value\": \"震惊.*必看\",\n            \"action\": \"hide\"\n        },\n        {\n            \"field\": \"title\",\n            \"op\": \"contains\",\n            \"value\": \"恰饭\",\n            \"action\": \"hide\"\n        }\n    ]\n}",
         "short_video_filter.json": "{\n    \"id\": \"short_video_filter\",\n    \"name\": \"短视频过滤\",\n    \"description\": \"隐藏时长小于60秒的视频\",\n    \"version\": \"1.0.0\",\n    \"author\": \"BiliPai\",\n    \"type\": \"feed\",\n    \"rules\": [\n        {\n            \"field\": \"duration\",\n            \"op\": \"lt\",\n            \"value\": 60,\n            \"action\": \"hide\"\n        }\n    ]\n}",

@@ -15,7 +15,7 @@
 1. 在独立目录克隆 https://github.com/Pedrol1908/Bilinano.git 并核对 git remote get-url origin、git status 和 git branch --show-current。只操作这个仓库的 main 与已获授权的 fork。不要复用同名旧目录，不要强推或覆盖本机未提交的修改。
 2. 用 git ls-tree HEAD Android 获取旧 SHA，用 git ls-remote https://github.com/jay3-yy/BiliPai.git refs/heads/main 查询最新 SHA。通过 GitHub 的 Sync fork 或 Git 快进更新 Pedrol1908/BiliPai 的 main。若出现分叉，保留独有提交，先检查差异。不要推送至 jay3-yy 的仓库。
 3. 运行 git submodule update --init Android。Android 默认为浅克隆，可按需用 git -C Android fetch --unshallow origin 补齐历史。确认新提交在 fork 中，比较两个版本的 Kotlin、接口、模型、资源、导航、测试和授权声明。使用 git -C Android checkout --detach 新SHA 后同步修改 Tools/import_bilipai.py 的 SHA、NOTICE.md 和 README.md 中的来源版本。
-4. 更新接口和配置提取规则，运行 python3 Tools/import_bilipai.py。Kotlin 和 Compose 不会自动转换为 SwiftUI。新增业务逻辑、交互与 Apple 平台适配要手动完成。维护生成器中 ports 对应的上游文件名，更新 PORT.md 的每个受影响入口和 Tests/main.swift。新增可独立测试的 Swift 文件时同步更新工作流的 swiftc 文件列表。
+4. 保持唯一主图标为上游 BiliPai 蓝色图标，不添加备选图标或切换菜单。更新接口和配置提取规则，运行 python3 Tools/import_bilipai.py。Kotlin 和 Compose 不会自动转换为 SwiftUI。新增业务逻辑、交互与 Apple 平台适配要手动完成。维护生成器中 ports 对应的上游文件名，更新 PORT.md 的每个受影响入口和 Tests/main.swift。新增可独立测试的 Swift 文件时同步更新工作流的 swiftc 文件列表。
 5. 更新 BiliPai.xcconfig 的版本和构建号。检查 git diff 和 git status，按文件暂存 Android 指针、来源清单、iOS、工程、文档与测试。运行 python3 Tools/check_port.py 检查映射和上游文件哈希，重复运行生成器并确认没有新的未暂存差异。运行 git diff --cached --check 后提交并普通推送到 origin main。
 6. 主分支正式构建的提交说明不要带 [device]，该标记用于中间版本单独跑设备作业。手动运行工作流会跑两个作业。只有文档改动时无需改变版本号。
 
@@ -42,7 +42,7 @@ python3 Tools/verify_delivery.py build build/preview
 - fixture-check.txt 使用上游 player_speed_video.mp4 和 player_speed_standard.m4a。模拟首个媒体源不可用和音轨缺少后续分段，检查从 65536 字节处续传、双轨原文件比对、离线播放、暂停、跳转与 1.25 倍速。
 - playback-check.txt 通过访客接口读取公开视频，检查画面、时间推进、独立音轨同步、暂停、跳转和 1.25 倍速。HTTP 412 意味着请求受限，请保留失败证据，等平台允许后再测。不要将本地样本成功当成网络验证成功。
 - offline-check.txt 检查同一公开样本的下载、存储清单和本机文件回放。字幕只在平台提供时检查，弹幕以成功保存的分段为准。
-- 核对 home、sms、password、discovery、icons、aicu、push、welcome、plugins、fixture、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。
+- 核对 home、sms、password、discovery、settings、aicu、push、welcome、plugins、fixture、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。
 
 ## 远程通知可选配置
 

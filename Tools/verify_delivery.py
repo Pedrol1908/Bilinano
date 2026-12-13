@@ -62,7 +62,7 @@ with zipfile.ZipFile(ipa) as bundle:
                          ("MinimumOSVersion","IPHONEOS_DEPLOYMENT_TARGET")]:
         check(info[key] == config[setting], f"{key} does not match this checkout")
 
-pages = "home sms password discovery icons aicu push welcome plugins fixture playback offline".split()
+pages = "home sms password discovery settings aicu push welcome plugins fixture playback offline".split()
 for page in pages:
     check_png(preview / (page + ".png"))
 processes = read(preview / "jobs.txt").splitlines()

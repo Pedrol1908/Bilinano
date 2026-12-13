@@ -61,7 +61,7 @@ ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
 grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
-for page in fixture sms password discovery icons aicu push welcome plugins playback; do
+for page in fixture sms password discovery settings aicu push welcome plugins playback; do
   if [[ "$page" == "fixture" ]]; then
     temp="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp"
     mkdir -p "$temp"

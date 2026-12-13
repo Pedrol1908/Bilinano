@@ -24,6 +24,11 @@ sha = source["commit"]
 require(git("ls-files", "--stage", "Android").decode().split()[1] == sha,
         "Stage the intended submodule pin before checking")
 require(sha in read("iOS/Generated.swift") and sha in read("NOTICE.md"), "Source attribution mismatch")
+blue = "app/src/main/res/mipmap-xxxhdpi/ic_launcher_bilipai_foreground.png"
+require([p.name for p in (root / "iOS").glob("*.icon")] == ["AppIcon.icon"], "Expected a single app icon")
+require(hashlib.sha256((root / "iOS/AppIcon.icon/Assets/mark.png").read_bytes()).hexdigest() == source["sha256"][blue],
+        "BiliPai blue foreground differs from pinned source")
+require("ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES" not in read("BiliPai.xcconfig"), "Unexpected alternate icons")
 swift = {p.name for p in (root / "iOS").glob("*.swift")}
 mapped = {file for group in ports for file in group.split()}
 require(mapped | {"Generated.swift"} == swift, f"Swift source map mismatch: {mapped ^ (swift - {'Generated.swift'})}")
@@ -55,8 +60,8 @@ for columns in rows:
     require(len(columns) == 4, "Invalid PORT.md row " + str(columns))
     name, state, detail, file = [cell.strip() for cell in columns]
     require(name in routes and name not in seen, "Unknown or repeated route " + name)
-    require(state in {"有实现", "部分", "系统", "未移植"} and detail, "Missing scope for " + name)
-    require(file in swift if state != "未移植" else file == "—", "Unexpected implementation reference for " + name)
+    require(state in {"有实现", "部分", "系统", "未移植", "按要求移除"} and detail, "Missing scope for " + name)
+    require(file in swift if state not in {"未移植","按要求移除"} else file == "—", "Unexpected implementation reference for " + name)
     seen.add(name)
     statuses[state] += 1
 require(seen == set(routes), f"Missing PORT.md routes: {set(routes) - seen}")

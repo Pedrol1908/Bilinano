@@ -148,38 +148,10 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "    static let quality = [" + ", ".join(f'{k}: "{v}"' for k,v in qualities) + "]"]
 for key in ["BiliPink","iOSSystemBlue","iOSPurple","BiliBackground","DarkBackground","DarkSurface"]:
     rows.append("    static let " + key + " = 0x" + extract(colors, rf'val {key} = Color\(0xFF(\w+)\)'))
-out("iOS/AppIcon.icon/Assets/mark.png", original("artwork/app-icon/bilipai-play-window-neutral-foreground.png"))
+# Keep the selected BiliPai blue artwork as the only iOS launcher icon.
+blue = "app/src/main/res/mipmap-xxxhdpi/ic_launcher_bilipai_foreground.png"
+out("iOS/AppIcon.icon/Assets/mark.png", original(blue))
 out("LICENSE", original("LICENSE"))
-# Xcode Icon Composer uses the original foregrounds unchanged.
-art = "artwork/app-icon/"
-mipmap = "app/src/main/res/mipmap-xxxhdpi/ic_launcher_"
-names_xml = original("app/src/main/res/values/strings.xml").decode()
-icons = [
-    ("AppIcon", "3d", None, None),
-    ("PaiBlue", "bilipai", mipmap + "bilipai_foreground.png", "0E8FEA"),
-    ("PaiPink", "bilipai_pink", mipmap + "bilipai_pink_foreground.png", "FF86BC"),
-    ("PaiWhite", "bilipai_white", art + "bilipai_white_foreground_master_1254.png", "FFFFFF"),
-    ("PaiMonet", "bilipai_monet", mipmap + "bilipai_monet_foreground.png", "D3E4FF"),
-    ("Snow", "blue_snow_maid", art + "blue_snow_maid_frameless_foreground.png", "E6F3FF"),
-    ("SnowFront", "blue_snow_maid_front", art + "blue_snow_maid_front_frameless_foreground.png", "E6F3FF"),
-    ("SnowSpeaker", "blue_snow_maid_announcement", mipmap + "shared_ec2cb38cd907ff92.png", "E6F3FF"),
-]
-# Alternate icons in Assets.car are unavailable via UIImage(named:).
-aliases = {a["original"]:a["target"] for a in json.loads(original(art + "launcher-image-aliases.json"))}
-labels = []
-for name, key, path, color in icons:
-    label = extract(names_xml, f'<string name="icon_{key}">([^<]+)</string>')
-    labels.append(f'("{name}","{label}")')
-    if path:
-        template = json.loads((ROOT / "iOS/AppIcon.icon/icon.json").read_text(encoding="utf8"))
-        rgb = ",".join(format(v/255, ".5f") for v in bytes.fromhex(color))
-        template["fill"]["solid"] = "srgb:" + rgb + ",1.00000"
-        template["groups"][0]["layers"][0]["image-name"] = name + ".png"
-        out(f"iOS/{name}.icon/Assets/{name}.png", original(path))
-        preview = mipmap + key + ".png"
-        out(f"iOS/PaiPreview-{name}.png",original(aliases.get(preview,preview)))
-        out(f"iOS/{name}.icon/icon.json", json.dumps(template, indent=2))
-rows.append("    static let icons: [(String,String)] = [" + ", ".join(labels) + "]")
 samples = ["plugins/samples/" + name + ".json" for name in ("keyword_filter","short_video_filter","advanced_filter","danmaku_cleaner")]
 samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js")]
 rows.append("    static let samples: [String:String] = [")
@@ -198,7 +170,6 @@ ports = {
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",
     "Push.swift PushSettings.swift": "PushCrypto PushConfigTransfer PushConfigStore PushPayload PushIngressRouter CustomPushSettingsScreen BiliPaiNotificationDispatcher",
-    "IconSettings.swift": "IconSettingsScreen",
     "Aicu.swift AicuPage.swift": "AicuRepository AicuModels AicuViewModel AicuScreen AicuResponsePolicy AicuConsentPolicy AicuNavigationPolicy",
     "Controls.swift Management.swift": "PlayerKeyboardPolicy GamepadControlEngine KeyboardShortcutsSettingsScreen FavoriteManagementPolicy FavoriteFolderEditorDialog MessageNotificationSettingsScreen ForegroundMessageSync CommentFraudRepository",
     "Preferences.swift SettingsTools.swift": "SpacePrivacyPolicy SpacePrivacyRepository WebDavBackupPolicy WebDavBackupService SettingsShareModels SettingsSharePolicy SettingsShareService BottomBarSettingsScreen OnboardingScreen AnimationSettingsScreen",

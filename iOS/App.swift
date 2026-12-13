@@ -16,8 +16,8 @@ struct BiliPaiApp: App {
                 #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("--discovery") {
                     NavigationStack { Discovery().destinations() }
-                } else if ProcessInfo.processInfo.arguments.contains("--icons") {
-                    NavigationStack { IconSettings() }
+                } else if ProcessInfo.processInfo.arguments.contains("--settings") {
+                    SettingsPage()
                 } else if ProcessInfo.processInfo.arguments.contains("--aicu") {
                     NavigationStack { AicuPage() }
                 } else if ProcessInfo.processInfo.arguments.contains("--push") {

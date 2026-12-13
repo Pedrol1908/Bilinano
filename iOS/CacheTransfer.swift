@@ -7,7 +7,9 @@ enum CacheTransfer {
         LibraryFiles.folder.appendingPathComponent(job.folderName,isDirectory:true)
     }
     static func size(_ file: URL) -> Int64 {
-        Int64((try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)
+        // URL resource values may still report the pre-append size after a resumed transfer.
+        let attributes = try? FileManager.default.attributesOfItem(atPath:file.path)
+        return (attributes?[.size] as? NSNumber)?.int64Value ?? 0
     }
     static func run(_ job: CacheJob, wifi:Bool, update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> SavedVideo {
         guard CacheJob.valid(job.item) else { throw Failure("视频编号无效") }
@@ -177,7 +179,8 @@ enum CacheTransfer {
                 try output.synchronize()
             }
             offset += received
-            guard size(target) == offset,offset <= total else { throw Failure("写入缓存不完整") }
+            let actual = size(target)
+            guard actual == offset,offset <= total else { throw Failure("\(title)写入不完整，预期 \(offset) 字节，实际 \(actual) 字节") }
             await update(title,offset,total)
         }
         try Task.checkCancellation()

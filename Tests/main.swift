@@ -146,7 +146,7 @@ check(Endpoint.setMsgDnd.url.hasPrefix("https://api.vc.bilibili.com/link_setting
 check(Endpoint.createFavFolder.post && Endpoint.editFavFolder.post && Endpoint.deleteFavFolders.post, "favorite mutation routes")
 check(!ConfigProfile.allowed.contains("logComments") && !ConfigProfile.allowed.contains("syncHistory"), "protect privacy choices on import")
 
-check(Pai.icons.count == 8 && Set(Pai.icons.map(\.0)).count == 8, "distinct launcher variants")
+check(CacheInventory.count(duration:0) == 1, "unknown duration requests just one initial segment")
 let suggestions = Wire(["result":["tag":[["term":" <em>推荐</em> "],["value":"推荐"],["name":"测试"],["term":" ","value":"补全"]]]])
 check(suggestions.suggestions == ["推荐","测试","补全"], "web suggestions strip markup and retain order")
 check(Endpoint.getSearchSuggest.url == "https://s.search.bilibili.com/main/suggest", "upstream suggestion host")

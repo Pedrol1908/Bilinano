@@ -4,7 +4,7 @@
 
 ## 如何读这份表
 
-[导航清单](Tools/routes.json) 取自 ScreenRoutes.kt。下表逐项说明 iOS 端现有入口。**有实现**表示已在 Swift 代码中找到对应功能，**部分**列出已知差异，**系统**表示交由 iOS 服务处理，**未移植**表示没有该功能。每行只说明实现范围，不代表已通过全部联网、登录和真机测试。上游一个入口往往还有多个子功能，导航清单也不包含全部后台服务、插件和其他设备端。
+[导航清单](Tools/routes.json) 取自 ScreenRoutes.kt。下表逐项说明 iOS 端现有入口。**有实现**表示已在 Swift 代码中找到对应功能，**部分**列出已知差异，**系统**表示交由 iOS 服务处理，**按要求移除**表示有意省去的功能。每行只说明实现范围，不代表已通过全部联网、登录和真机测试。上游一个入口往往还有多个子功能，导航清单也不包含全部后台服务、插件和其他设备端。
 
 | 上游入口 | 进度 | iOS 入口与差异 | 对应代码 |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@
 | GamepadControlSettings | 部分 | 配对的扩展手柄 A、方向键及 Y 操作，需真机联调 | Controls.swift |
 | BlockedListSettings | 部分 | 设置中的黑名单，UP 主空间可拉黑与解除 | Space.swift |
 | CommentFraudHistorySettings | 部分 | 可选保存本人近期评论，手动核对访客接口的返回页，未命中不能推断删除或屏蔽 | Management.swift |
-| IconSettings | 部分 | 系统切换 8 款上游图标，明暗与着色交由 iOS，Monet 使用默认配色，无自定义色板 | IconSettings.swift |
+| IconSettings | 按要求移除 | 仅保留 BiliPai 蓝作为主屏幕图标，不打包额外图标和切换菜单 | — |
 | AnimationSettings | 部分 | 减少应用内动画和底栏收起，缺少精细动画参数 | SettingsTools.swift |
 | VideoPlayer | 部分 | 播放、音视频备用地址切换、分段章节、横屏选集、大屏侧栏、视频标签、倍速、字幕、点赞、投币、收藏、笔记、弹幕、评论、配乐、AI 总结和相关视频。缺少互动分支、完整投屏、字幕编辑等 | PlaybackUI.swift |
 | Space | 部分 | 作者资料、可下拉的空间头图、开播入口、投稿、动态、合集、专栏、音频、关注与粉丝。未覆盖商店、支持者和勋章墙 | Space.swift |

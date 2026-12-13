@@ -33,6 +33,7 @@ import MediaPlayer
     private(set) var bullets: [Bullet] = []
     private(set) var suggestion: (cid: Int, position: Int)?
     private(set) var errorCode = 0
+    private var stage = "start"
     var error: String?
     var notice: String?
     var captions = false
@@ -74,6 +75,7 @@ import MediaPlayer
         busy = true
         error = nil
         errorCode = 0
+        stage = "start"
         countdown = deadline
         afterCurrent = stopAtEnd
         let token = iteration
@@ -121,6 +123,7 @@ import MediaPlayer
         }
         var item = input
         if item.episode == 0 {
+            stage = "view"
             let detail = try await Service.shared.request(.getVideoInfo, ["bvid":input.bv])
             try Task.checkCancellation()
             guard var full = Media(detail) else { throw Failure("视频信息不可用") }
@@ -147,6 +150,7 @@ import MediaPlayer
         }
         source = item
         guard item.cid > 0 else { throw Failure("分集编号不可用") }
+        stage = "playurl"
         let result = try await Service.shared.streams(for: item, quality: target)
         try Task.checkCancellation()
         streams = result
@@ -186,6 +190,7 @@ import MediaPlayer
     }
 
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool) {
+        stage = offline ? "offline" : "media"
         requestedTime = jump
         requestedPlay = autoplay
         error = nil
@@ -443,7 +448,7 @@ extension Transport {
     var playbackDiagnostics:String {
         let videoError = (player.currentItem?.error as NSError?)?.code ?? 0
         let audioError = (sound.currentItem?.error as NSError?)?.code ?? 0
-        return "api=\(errorCode) video=\(videoError) audio=\(audioError) separate=\(sound.currentItem != nil) quality=\(quality) duration=\(Int(duration)) clock=\(Int(clock))"
+        return "stage=\(stage) api=\(errorCode) video=\(videoError) audio=\(audioError) separate=\(sound.currentItem != nil) quality=\(quality) duration=\(Int(duration)) clock=\(Int(clock))"
     }
 }
 #endif
