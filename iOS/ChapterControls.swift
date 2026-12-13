@@ -174,12 +174,20 @@ struct NativePlayer: UIViewControllerRepresentable {
         var pointer = false
         var landscape = false {
             didSet {
-                if oldValue != landscape { layers?.rootView = PlaybackLayers(engine:engine,landscape:landscape) }
+                if oldValue != landscape { layers?.configuration = layerConfiguration() }
             }
         }
         private var full:Bool { engine.inFullScreen }
-        private var layers:UIHostingController<PlaybackLayers>?
-        private var choices:UIHostingController<FullScreenChoices>?
+        // AVKit can move its content overlay to a different controller when
+        // entering full screen. Use standalone content views so that UIKit
+        // never has to reparent a child controller during the transition.
+        private var layers:(UIView & UIContentView)?
+        private func layerConfiguration() -> some UIContentConfiguration {
+            let playback = engine
+            let wide = landscape
+            return UIHostingConfiguration { PlaybackLayers(engine:playback,landscape:wide) }
+                .margins(.all,0)
+        }
         private var surface:BranchSurface?
         private var base:Float = 1
         private var locked = false
@@ -207,10 +215,10 @@ struct NativePlayer: UIViewControllerRepresentable {
                 view.view.addGestureRecognizer(gesture)
             }
             if let overlay = view.contentOverlayView {
-                let host = UIHostingController(rootView:PlaybackLayers(engine:engine,landscape:landscape))
-                host.view.isUserInteractionEnabled = false
-                embed(host,in:overlay,parent:view)
-                layers = host
+                let content = layerConfiguration().makeContentView()
+                content.isUserInteractionEnabled = false
+                embed(content,in:overlay)
+                layers = content
                 status.backgroundColor = UIColor.black.withAlphaComponent(0.72)
                 status.textColor = .white
                 status.font = .monospacedDigitSystemFont(ofSize:18,weight:.semibold)
@@ -223,33 +231,25 @@ struct NativePlayer: UIViewControllerRepresentable {
                     status.heightAnchor.constraint(equalToConstant:48)])
             }
         }
-        private func embed(_ host:UIViewController,in box:UIView,parent:UIViewController) {
-            parent.addChild(host)
-            host.view.backgroundColor = .clear
-            host.view.frame = box.bounds
-            host.view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
-            box.addSubview(host.view)
-            host.didMove(toParent:parent)
-        }
-        private func detach(_ host:UIViewController?) {
-            host?.willMove(toParent:nil)
-            host?.view.removeFromSuperview()
-            host?.removeFromParent()
+        private func embed(_ content:UIView,in box:UIView) {
+            content.backgroundColor = .clear
+            content.frame = box.bounds
+            content.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+            box.addSubview(content)
         }
         private func attachChoices(_ parent:UIViewController) {
-            guard choices == nil else { return }
+            guard surface == nil else { return }
             let box = BranchSurface(frame:parent.view.bounds)
             box.engine = engine
             box.autoresizingMask = [.flexibleWidth,.flexibleHeight]
             parent.view.addSubview(box)
-            let host = UIHostingController(rootView:FullScreenChoices(engine:engine))
-            embed(host,in:box,parent:parent)
+            let playback = engine
+            let choices = UIHostingConfiguration { FullScreenChoices(engine:playback) }
+                .margins(.all,0).makeContentView()
+            embed(choices,in:box)
             surface = box
-            choices = host
         }
         private func leaveFullScreen() {
-            detach(choices)
-            choices = nil
             surface?.removeFromSuperview()
             surface = nil
             engine.inFullScreen = false
@@ -257,7 +257,8 @@ struct NativePlayer: UIViewControllerRepresentable {
         func uninstall() {
             dismiss?.cancel()
             leaveFullScreen()
-            detach(layers)
+            layers?.removeFromSuperview()
+            status.removeFromSuperview()
             layers = nil
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {

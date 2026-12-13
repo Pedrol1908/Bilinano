@@ -88,4 +88,6 @@ jobs:
             build/branch-check.txt
             build/subtitles-check.txt
             build/player-tests.log
+            build/player-failure.log
+            build/player-crash.ips
           if-no-files-found: warn

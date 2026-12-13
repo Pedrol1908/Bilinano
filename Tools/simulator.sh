@@ -84,7 +84,16 @@ for page in fixture branch subtitles sms password discovery settings aicu push w
       fi
       sleep 1
     done
-    if ! wait "$test_pid"; then local_status=1; fi
+    if ! wait "$test_pid"; then
+      local_status=1
+      # Preserve the app exception and stack if the simulator terminated it.
+      for report in "$HOME"/Library/Logs/DiagnosticReports/BiliPai-*.ips; do
+        if [[ -f "$report" ]]; then cp "$report" build/player-crash.ips; fi
+      done
+      xcrun simctl spawn "$udid" log show --last 6m --style compact \
+        --predicate 'process == "BiliPai" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "exception")' \
+        > build/player-failure.log 2>&1 || true
+    fi
     tail -40 build/player-tests.log
     if [[ "$captured" != 1 ]]; then
       local_status=1

@@ -89,14 +89,15 @@ struct PicturePicker:View {
     @Environment(Library.self) private var library
 
     var body:some View {
+        let count = draft.photos.count
         HStack(spacing:10) {
-            if draft.photos.count < use.limit {
-                PhotosPicker(selection:$selection,maxSelectionCount:max(1,use.limit - draft.photos.count),
+            if count < use.limit {
+                PhotosPicker(selection:$selection,maxSelectionCount:max(1,use.limit - count),
                              selectionBehavior:.ordered,matching:.images,preferredItemEncoding:.current) {
                     if use == .letter {
                         Image(systemName:"photo").font(.title3).frame(minWidth:32,minHeight:38)
                     } else {
-                        Label("配图 \(draft.photos.count)/\(use.limit)",systemImage:"photo.on.rectangle")
+                        Label("配图 \(count)/\(use.limit)",systemImage:"photo.on.rectangle")
                             .font(.subheadline)
                     }
                 }.disabled(draft.loading || library.account == nil).accessibilityLabel("选择图片")
