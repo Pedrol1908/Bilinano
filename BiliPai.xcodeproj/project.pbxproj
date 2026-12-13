@@ -77,6 +77,7 @@
 		BB0000000000000000000010 = { isa = PBXTargetDependency; target = AA0000000000000000000006; targetProxy = BB0000000000000000000009; };
 		BB0000000000000000000012 = { isa = XCConfigurationList; buildConfigurations = (BB0000000000000000000013, BB0000000000000000000014,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		BB0000000000000000000013 = { isa = XCBuildConfiguration; buildSettings = {
+			ALWAYS_SEARCH_USER_PATHS = NO;
 			GENERATE_INFOPLIST_FILE = YES;
 			IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 			PRODUCT_BUNDLE_IDENTIFIER = io.github.pedrol1908.bilipai.tests;
@@ -86,6 +87,7 @@
 			TEST_TARGET_NAME = BiliPai;
 		}; name = Debug; };
 		BB0000000000000000000014 = { isa = XCBuildConfiguration; buildSettings = {
+			ALWAYS_SEARCH_USER_PATHS = NO;
 			GENERATE_INFOPLIST_FILE = YES;
 			IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 			PRODUCT_BUNDLE_IDENTIFIER = io.github.pedrol1908.bilipai.tests;

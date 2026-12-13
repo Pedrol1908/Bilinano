@@ -1,6 +1,9 @@
 // GPL-3.0 · PiliSubtitleSession, PiliSubtitleTools and PlayerSubtitleSettingsPanel
 import SwiftUI
 import UniformTypeIdentifiers
+#if DEBUG && targetEnvironment(simulator)
+import AVFoundation
+#endif
 
 @MainActor @Observable final class CaptionSession {
     private(set) var identity = UUID()
@@ -360,10 +363,12 @@ struct SubtitlePreview:View {
     @Environment(Library.self) private var library
     @State private var engine = Transport()
     @State private var launched = false
+    @State private var prepared = false
     var body:some View {
         VStack {
             NativePlayer(engine:engine,landscape:false).aspectRatio(16/9,contentMode:.fit)
-            Text("离线双语字幕测试").font(.headline).accessibilityIdentifier("subtitle-probe")
+            if prepared { Text("离线双语字幕测试").font(.headline).accessibilityIdentifier("subtitle-probe") }
+            else { ProgressView() }
             Spacer()
         }.onAppear {
             guard !launched else { return }
@@ -399,8 +404,16 @@ struct SubtitlePreview:View {
             guard session.primary == en,session.secondary == zh,session.mode == .bilingual else { throw Failure("交换失败") }
             session.swap(zh,first:true)
             session.offset = 0.5
-            for _ in 0..<160 {
+            for _ in 0..<80 {
+                if engine.hasAdvancingTracks,engine.clock >= 3.5 { break }
                 try await Task.sleep(for:.milliseconds(150))
+            }
+            guard engine.hasAdvancingTracks else { throw Failure("双轨启动失败") }
+            engine.pause()
+            prepared = true
+            for _ in 0..<200 {
+                try await Task.sleep(for:.milliseconds(150))
+                if engine.inFullScreen,engine.player.rate == 0 { engine.play() }
                 if engine.inFullScreen,engine.hasAdvancingTracks,engine.clock >= 5,session.mode == .bilingual,
                    CaptionDocument.row(session.rows(zh),at:engine.clock,delay:session.offset) != nil,
                    CaptionDocument.row(session.rows(en),at:engine.clock,delay:session.offset) != nil {
