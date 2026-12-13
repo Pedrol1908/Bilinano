@@ -35,7 +35,7 @@ struct Discovery: View {
                 NavigationLink { StoryFeed() } label: { Label("竖屏短视频",systemImage:"rectangle.portrait.on.rectangle.portrait") }
                 NavigationLink { LocalPlayer() } label: { Label("打开本机媒体",systemImage:"folder") }
                 NavigationLink { MusicLookup() } label: { Label("音频与歌词",systemImage:"waveform") }
-                NavigationLink { ReadingSearch() } label: { Label("专栏与话题",systemImage:"newspaper") }
+                NavigationLink { PrivacyGate { ReadingSearch() } } label: { Label("专栏与话题",systemImage:"newspaper") }
             }
             Section("热门") {
                 NavigationLink { BrowsePage(source: .rank(0,"全站")) } label: { Label("全站排行榜",systemImage:"chart.bar") }

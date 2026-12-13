@@ -265,4 +265,6 @@ check(liveComment.allows(owner:15,words:liveFilter,blocked:[15],minLevel:8,forma
 let scFixture = Wire(["cmd":"SUPER_CHAT_MESSAGE","data":["id":1,"message":"置顶","end_time":99]])
 check(LiveLine(message:scFixture,now:100) == nil && LiveLine(message:scFixture,now:80)?.id == "sc-1","paid message expiry")
 
+check(!ConfigProfile.allowed.contains("privacyLock") && !ConfigProfile.allowed.contains("aicuConsent"),"never overwrite local device consent from a backup")
+check(!ConfigProfile.allowed.contains("apnsOptIn") && !ConfigProfile.allowed.contains("activeRules"),"imports cannot grant push or plugin permissions")
 print("Passed \(checks) BiliPai policy and model checks.")

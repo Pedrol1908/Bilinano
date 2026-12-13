@@ -82,7 +82,7 @@ private struct RateAction: View {
     }
 }
 
-struct Detail: View {
+struct DetailPlayer: View {
     let item: Media
     var jump: Int? = nil
     @Environment(Library.self) private var library
@@ -141,6 +141,9 @@ struct Detail: View {
         .modifier(PlaybackInputs(engine:engine,enabled:area != 1 && noteMoment == nil && !showCoin && !tools && !sendingDM && !soundtrack && !showingSummary))
         .onAppear { if engine.original == nil { start() } }
         .onDisappear { engine.stop() }
+        #if DEBUG && targetEnvironment(simulator)
+        .task { await exercisePlayback() }
+        #endif
         .task(id:"\(entry.room)-\(phase)-\(realtime)-\(library.account?.id ?? 0)") {
             guard entry.kind == .live,phase == .active else { return }
             await chat.run(room:entry.room,owner:library.account?.id ?? 0,enabled:realtime)
@@ -487,3 +490,67 @@ struct Listen: View {
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// Exercise the same detail and AVPlayer instance as a user. No test account or signed media URL in logs.
+struct PlaybackCheck: View {
+    @State private var sample:Media?
+    @State private var problemText:String?
+    var body:some View {
+        NavigationStack {
+            Group {
+                if let sample { Detail(item:sample) }
+                else if let problemText { Empty(problemText) }
+                else { ProgressView("读取公开热门视频") }
+            }.destinations()
+        }.task {
+            do {
+                let list = try await Service.shared.channel(.popular,index:0)
+                guard let item = list.first(where:{ $0.duration > 60 && !$0.portrait }) else { throw Failure("无可用样本") }
+                sample = item
+            } catch {
+                problemText = "公开列表请求失败"
+                Self.report("No public video sample available")
+            }
+        }
+    }
+    static func report(_ text:String) {
+        try? (text + "\n").write(to:FileManager.default.temporaryDirectory.appendingPathComponent("playback-check.txt"),atomically:true,encoding:.utf8)
+    }
+}
+extension DetailPlayer {
+    private func exercisePlayback() async {
+        guard ProcessInfo.processInfo.arguments.contains("--playback") else { return }
+        for _ in 0..<300 {
+            if engine.error != nil {
+                PlaybackCheck.report("Playback failed " + engine.playbackDiagnostics)
+                return
+            }
+            if engine.hasAdvancingTracks && engine.clock >= 1.5 {
+                engine.pause()
+                guard engine.player.rate == 0 else { PlaybackCheck.report("Pause failed"); return }
+                engine.seek(8)
+                for _ in 0..<75 {
+                    do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+                    if abs(engine.player.currentTime().seconds - 8) < 0.5 {
+                        engine.speed(1.25); engine.play()
+                        for _ in 0..<75 {
+                            do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+                            if engine.clock >= 9 && engine.hasAdvancingTracks && abs(engine.player.rate - 1.25) < 0.01 {
+                                PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)
+                                return
+                            }
+                        }
+                        PlaybackCheck.report("Resume failed " + engine.playbackDiagnostics)
+                        return
+                    }
+                }
+                PlaybackCheck.report("Seek failed " + engine.playbackDiagnostics)
+                return
+            }
+            do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+        }
+        PlaybackCheck.report("Playback timed out " + engine.playbackDiagnostics)
+    }
+}
+#endif

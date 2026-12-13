@@ -66,14 +66,18 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         PushCenter.shared.token = ""
         PushCenter.shared.status = "注册失败，请检查签名是否包含推送权限。" + error.localizedDescription
     }
-    nonisolated func application(_ application:UIApplication,didReceiveRemoteNotification info:[AnyHashable:Any]) async -> UIBackgroundFetchResult {
-        guard let payload = info["bilipai"] else { return .noData }
+    func application(_ application:UIApplication,didReceiveRemoteNotification info:[AnyHashable:Any],
+                     fetchCompletionHandler done:@escaping (UIBackgroundFetchResult)->Void) {
+        guard let payload = info["bilipai"] else { done(.noData); return }
         do {
             let raw:Data
             if let text = payload as? String { raw = Data(text.utf8) }
             else { raw = try JSONSerialization.data(withJSONObject:payload,options:.fragmentsAllowed) }
-            return try await PushCenter.shared.receive(raw) ? .newData : .noData
-        } catch { return .failed }
+            Task { @MainActor in
+                do { done(try await PushCenter.shared.receive(raw) ? .newData : .noData) }
+                catch { done(.failed) }
+            }
+        } catch { done(.failed) }
     }
     nonisolated func userNotificationCenter(_ center:UNUserNotificationCenter,willPresent notification:UNNotification) async -> UNNotificationPresentationOptions {
         [.banner,.list,.sound]

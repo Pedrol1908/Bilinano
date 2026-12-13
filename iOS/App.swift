@@ -5,6 +5,7 @@ import SwiftUI
 struct BiliPaiApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notifications
     @State private var library = Library()
+    @Environment(\.scenePhase) private var phase
     @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage("style") private var style = 0
     @AppStorage("sakura") private var skin = false
@@ -23,6 +24,8 @@ struct BiliPaiApp: App {
                     NavigationStack { PushSettings() }
                 } else if ProcessInfo.processInfo.arguments.contains("--plugins") {
                     NavigationStack { PluginSettings() }.task { await ScriptRuntime.verifyCookbook() }
+                } else if ProcessInfo.processInfo.arguments.contains("--playback") {
+                    PlaybackCheck()
                 } else { Root() }
                 #else
                 Root()
@@ -32,12 +35,15 @@ struct BiliPaiApp: App {
                 .transaction { if reduceMotion { $0.disablesAnimations = true } }
                 .tint(skin ? Color.sakura("bottomBarSelectedTint") : Color(pai:tint))
                 .preferredColorScheme(style == 1 ? .light : style == 2 ? .dark : nil)
+                .onChange(of:phase) { if phase == .background { library.privacy.lock() } }
                 .task { await library.restore() }
         }
     }
 }
 
 private struct Root: View {
+    @State private var showWelcome = false
+    @AppStorage("guideVersion") private var guide = 0
     @AppStorage("tabActivity") private var activity = true
     @AppStorage("tabHistory") private var history = true
     @AppStorage("tabListen") private var listen = true
@@ -48,10 +54,10 @@ private struct Root: View {
         TabView(selection: $library.tab) {
             Tab("首页", systemImage: "house.fill", value: 0) { Home() }
             if activity { Tab("动态", systemImage: "bell", value: 1) { ActivityFeed() } }
-            if history { Tab("历史", systemImage: "clock.arrow.circlepath", value: 2) { History() } }
+            if history { Tab("历史", systemImage: "clock.arrow.circlepath", value: 2) { PrivacyGate { History() } } }
             if listen { Tab("听视频", systemImage: "music.note.square.stack", value: 3) { Listen() } }
             Tab("我的", systemImage: "person.fill", value: 4) { Profile() }.badge(library.unread)
-            Tab(value: 5, role: .search) { Search() }
+            Tab(value: 5, role: .search) { PrivacyGate { Search() } }
         }
         .id(library.account?.id ?? 0)
         .modifier(FeedBadges())
@@ -59,6 +65,15 @@ private struct Root: View {
         .onChange(of: activity) { if !activity && library.tab == 1 { library.tab = 0 } }
         .onChange(of: history) { if !history && library.tab == 2 { library.tab = 0 } }
         .onChange(of: listen) { if !listen && library.tab == 3 { library.tab = 0 } }
+        .onAppear {
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--welcome") { showWelcome = true }
+            else if !ProcessInfo.processInfo.arguments.contains("--ci-preview") { showWelcome = guide == 0 }
+            #else
+            showWelcome = guide == 0
+            #endif
+        }
+        .sheet(isPresented:$showWelcome) { Welcome() }
         .sheet(isPresented: $library.showLogin) { LoginPage() }
         .problem($library.message)
         #if DEBUG && targetEnvironment(simulator)

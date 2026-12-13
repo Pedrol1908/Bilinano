@@ -22,24 +22,24 @@ struct Profile: View {
                 }
                 Section {
                     NavigationLink { Discovery() } label: { Label("分区与发现", systemImage: "square.grid.2x2") }
-                    NavigationLink { Inbox() } label: { Label("消息中心", systemImage: "envelope").badge(library.unread) }
-                    NavigationLink { SavedList(mode: .later) } label: { Label("稍后再看", systemImage: "clock") }
-                    NavigationLink { SavedList(mode: .favorites) } label: { Label("我的收藏", systemImage: "star") }
+                    NavigationLink { PrivacyGate { Inbox() } } label: { Label("消息中心", systemImage: "envelope").badge(library.unread) }
+                    NavigationLink { PrivacyGate { SavedList(mode: .later) } } label: { Label("稍后再看", systemImage: "clock") }
+                    NavigationLink { PrivacyGate { SavedList(mode: .favorites) } } label: { Label("我的收藏", systemImage: "star") }
                     if let user = library.account {
                         NavigationLink { BrowsePage(source: .people(user.id, .following)) } label: { Label("我的关注", systemImage: "person.2") }
                         NavigationLink { BrowsePage(source: .people(user.id, .fans)) } label: { Label("我的粉丝", systemImage: "person.2.wave.2") }
                         NavigationLink { BrowsePage(source: .liked(user.id)) } label: { Label("点赞视频", systemImage: "hand.thumbsup") }
-                        NavigationLink { Subscriptions(mid: user.id) } label: { Label("追番与订阅", systemImage: "heart") }
+                        NavigationLink { PrivacyGate { Subscriptions(mid: user.id) } } label: { Label("追番与订阅", systemImage: "heart") }
                     }
                     NavigationLink { BangumiIndex() } label: { Label("番剧", systemImage: "tv") }
-                    NavigationLink { SavedList(mode: .offline) } label: { Label("离线缓存", systemImage: "arrow.down.circle") }
-                    NavigationLink { SavedList(mode: .notes) } label: { Label("本机笔记", systemImage: "note.text") }
+                    NavigationLink { PrivacyGate { SavedList(mode: .offline) } } label: { Label("离线缓存", systemImage: "arrow.down.circle") }
+                    NavigationLink { PrivacyGate { SavedList(mode: .notes) } } label: { Label("本机笔记", systemImage: "note.text") }
                 }
                 Section {
                     NavigationLink { AicuPage() } label: { Label("Aicu 公开记录查询", systemImage: "text.magnifyingglass") }
                     Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
                     if library.account != nil {
-                        NavigationLink { LedgerPage() } label: { Label("硬币、经验与登录记录", systemImage: "list.bullet.rectangle") }
+                        NavigationLink { PrivacyGate { LedgerPage() } } label: { Label("硬币、经验与登录记录", systemImage: "list.bullet.rectangle") }
                     }
                     if library.account != nil {
                         NavigationLink { TransferScreen(sending:true) } label: { Label("传输登录到本人设备", systemImage:"iphone.gen3.radiowaves.left.and.right") }
@@ -184,6 +184,7 @@ struct SettingsPage: View {
     @AppStorage("tallColumns") private var tall = 0
     @State private var clear = false
     @State private var license = false
+    @State private var welcome = false
     var body: some View {
         NavigationStack {
             Form {
@@ -219,6 +220,7 @@ struct SettingsPage: View {
                     NavigationLink("弹幕样式与屏蔽") { BulletPreferences() }
                 }
                 Section("隐私") {
+                    PrivacyControls()
                     if let user = library.account {
                         NavigationLink("空间隐私") { SpacePrivacy(mid:user.id) }
                         NavigationLink("黑名单") { BrowsePage(source: .people(user.id, .blocked)) }
@@ -236,11 +238,12 @@ struct SettingsPage: View {
                 Section("工具") {
                     NavigationLink("插件与规则") { PluginSettings() }
                     NavigationLink("消息提醒") { NotificationOptions() }
-                    if library.account != nil { NavigationLink("评论可见性记录") { CommentLog() } }
+                    if library.account != nil { NavigationLink("评论可见性记录") { PrivacyGate { CommentLog() } } }
                     NavigationLink("配置导入与分享") { SettingsArchive() }
                     NavigationLink("WebDAV 备份与恢复") { CloudArchive() }
                     NavigationLink("权限与系统设置") { PermissionPage() }
                     NavigationLink("使用指南") { UserGuide() }
+                    Button("重新查看初次使用向导") { welcome = true }
                 }
                 Section("关于") {
                     LabeledContent("BiliPai for iOS", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
@@ -253,6 +256,7 @@ struct SettingsPage: View {
             .navigationTitle("设置")
             .toolbar { Button("完成") { close() } }
             .destinations()
+            .sheet(isPresented:$welcome) { Welcome() }
             .sheet(isPresented: $license) {
                 ScrollView {
                     ForEach(["NOTICE.md", "LICENSE"], id: \.self) { file in

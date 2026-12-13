@@ -35,7 +35,7 @@ fi
 id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
 if [[ "$stage" == "launch" || "$stage" == "all" ]]; then
   xcrun simctl ui "$udid" appearance dark
-  xcrun simctl launch "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN | tee build/launch.txt
+  xcrun simctl launch "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN --ci-preview | tee build/launch.txt
   if [[ "$stage" == "launch" ]]; then exit 0; fi
 fi
 sleep 15
@@ -47,17 +47,25 @@ ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
 grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
-for page in sms password discovery icons aicu push plugins; do
-  xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "--$page" | tee "build/$page-pid.txt"
+for page in sms password discovery icons aicu push welcome plugins playback; do
+  xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN --ci-preview "--$page" | tee "build/$page-pid.txt"
   sleep 9
   if [[ "$page" == "plugins" ]]; then
     result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/plugin-check.txt"
-    for n in {1..30}; do
+    for n in {1..90}; do
       [[ -s "$result" ]] && break
       sleep 1
     done
     cat "$result" | tee build/plugin-check.txt
     grep -Fx 'BPX and BiliPaiPlugin checks passed' build/plugin-check.txt
+  fi
+  if [[ "$page" == "playback" ]]; then
+    result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/playback-check.txt"
+    for n in {1..105}; do
+      [[ -s "$result" ]] && break
+      sleep 1
+    done
+    cat "$result" | tee build/playback-check.txt
   fi
   xcrun simctl io "$udid" screenshot "build/$page.png"
   test -s "build/$page.png"
@@ -65,3 +73,4 @@ for page in sms password discovery icons aicu push plugins; do
   [[ "$next_pid" =~ ^[0-9]+$ ]]
   ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
 done
+grep -F 'Playback passed:' build/playback-check.txt

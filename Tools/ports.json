@@ -1,4 +1,10 @@
 {
+  "Privacy.swift Welcome.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/privacy/PrivacyAuthenticationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/privacy/PrivacyAuthenticationPrompt.kt",
+    "app/src/main/java/com/android/purebilibili/feature/onboarding/OnboardingScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/onboarding/OnboardingSettingsGuidePolicy.kt"
+  ],
   "LiveChat.swift LiveProtocol.swift": [
     "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
     "app/src/main/java/com/android/purebilibili/core/network/socket/LiveDanmakuClient.kt",
@@ -72,6 +78,7 @@
   ],
   "Preferences.swift SettingsTools.swift": [
     "app/src/main/java/com/android/purebilibili/feature/settings/SpacePrivacyPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/onboarding/OnboardingScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/SpacePrivacyRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupService.kt",
@@ -79,7 +86,6 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsSharePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsShareService.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/BottomBarSettingsScreen.kt",
-    "app/src/main/java/com/android/purebilibili/feature/onboarding/OnboardingScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/AnimationSettingsScreen.kt"
   ],
   "Reading.swift Audio.swift ShortVideo.swift": [

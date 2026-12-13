@@ -106,6 +106,12 @@ import WebKit
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !loaded else { return }
         loaded = true
+        // Limit execution independently from cold start of the WebKit process.
+        limit?.cancel()
+        limit = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(8)) } catch { return }
+            self?.finish(.failure(Failure("脚本执行超时")))
+        }
         webView.callAsyncJavaScript(body,arguments:arguments,in:nil,in:.defaultClient) { [weak self] response in
             do {
                 guard let value = try response.get() as? String,value.utf8.count <= 1_048_576 else { throw Failure("脚本结果过大或无效") }
@@ -154,8 +160,8 @@ import WebKit
             try await withCheckedThrowingContinuation { continuation in
                 self.continuation = continuation
                 limit = Task { [weak self] in
-                    do { try await Task.sleep(for:.seconds(8)) } catch { return }
-                    self?.finish(.failure(Failure("脚本运行超时")))
+                    do { try await Task.sleep(for:.seconds(35)) } catch { return }
+                    self?.finish(.failure(Failure("脚本环境启动超时")))
                 }
                 view.loadHTMLString(#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">"#,baseURL:nil)
             }

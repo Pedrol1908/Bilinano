@@ -73,7 +73,7 @@
 | BangumiPlayer | 部分 | 播放平台允许的剧集，缺少跳过片头片尾与全部特殊播放策略 | Transport.swift |
 | Partition | 有实现 | 由上游提取 21 个分区和 5 类影视映射 | Discovery.swift |
 | Category | 部分 | 分区内容、分页和排行榜，未覆盖全部排序 | Browse.swift |
-| Onboarding | 部分 | 设置中提供新手指南，未复刻首次进入的向导 | SettingsTools.swift |
+| Onboarding | 部分 | 首次运行展示使用须知和三种可选预设，设置中可重放，未覆盖 Android 服务与公告渠道 | Welcome.swift |
 | Inbox | 部分 | 消息分类和会话列表，未覆盖全部分组和垃圾箱 | Inbox.swift |
 | ReplyMe | 部分 | 回复通知、翻页和原文链接，无全部原生定位与批量操作 | Inbox.swift |
 | AtMe | 部分 | 提及通知、翻页和原文链接 | Inbox.swift |

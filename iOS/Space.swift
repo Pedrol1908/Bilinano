@@ -74,7 +74,7 @@ struct SpacePanel: View {
                 HStack {
                     if let chat = Conversation(Wire(["talker_id":person.mid,"session_type":1,
                         "account_info":["name":person.name,"face":person.avatar]])), me.id != chat.peer {
-                        NavigationLink { Chat(chat: chat) } label: { Label("发私信", systemImage: "envelope") }
+                        NavigationLink { PrivacyGate { Chat(chat: chat) } } label: { Label("发私信", systemImage: "envelope") }
                     }
                     Spacer()
                     if !blocked { Button("加入黑名单", role: .destructive) { action = 5 } }

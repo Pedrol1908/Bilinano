@@ -40,6 +40,7 @@ private struct Shelf: Codable {
 }
 
 @MainActor @Observable final class Library {
+    let privacy = PrivacySession()
     private(set) var account: Account?
     private(set) var ready = false
     private var shelf = Shelf()
@@ -77,6 +78,7 @@ private struct Shelf: Codable {
         select(account)
     }
     func select(_ user: Account?) {
+        privacy.lock()
         listener.stop()
         account = user
         syncFailure = nil

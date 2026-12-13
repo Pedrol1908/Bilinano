@@ -48,7 +48,7 @@ jobs:
   simulator:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[device]')
     runs-on: xcode-27
-    timeout-minutes: 24
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v6
         with:
@@ -67,7 +67,7 @@ jobs:
         timeout-minutes: 8
         run: bash Tools/simulator.sh launch
       - name: Capture home screen and verify launched process
-        timeout-minutes: 7
+        timeout-minutes: 9
         run: bash Tools/simulator.sh verify
       - name: Collect launch evidence
         if: always()
@@ -80,4 +80,5 @@ jobs:
             build/launch.txt
             build/jobs.txt
             build/plugin-check.txt
+            build/playback-check.txt
           if-no-files-found: warn

@@ -9,7 +9,7 @@ struct ActivityFeed: View {
                 if library.account == nil { LoginPrompt() }
                 else { Timeline(source: .subscriptions) }
             }.navigationTitle("动态").destinations()
-                .toolbar { NavigationLink { Inbox() } label: { Label("消息中心", systemImage: "envelope") } }
+                .toolbar { NavigationLink { PrivacyGate { Inbox() } } label: { Label("消息中心", systemImage: "envelope") } }
         }
     }
 }

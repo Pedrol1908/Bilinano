@@ -27,7 +27,7 @@ extension View {
         navigationDestination(for: Media.self) { item in
             switch item.kind {
             case .user, .season: CatalogPage(parent: item)
-            case .live, .video: Detail(item: item)
+            case .live, .video: Detail(item:item)
             }
         }
     }

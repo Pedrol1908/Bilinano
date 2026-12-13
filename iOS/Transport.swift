@@ -94,7 +94,7 @@ import MediaPlayer
         let target = preferred > 0 ? preferred : 80
         let autoplay = audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true)
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
-        if let copy = library.stored.first(where: { $0.id == input.key }),
+        if !library.privacy.locked, let copy = library.stored.first(where: { $0.id == input.key }),
            FileManager.default.fileExists(atPath: copy.video.path) {
             offline = true
             source = copy.item
@@ -368,3 +368,19 @@ import MediaPlayer
         updateNowPlaying()
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+extension Transport {
+    var hasAdvancingTracks:Bool {
+        guard player.currentItem?.status == .readyToPlay,player.timeControlStatus == .playing,
+              let item = player.currentItem,item.presentationSize.width > 0 else { return false }
+        guard let audio = sound.currentItem else { return true }
+        return audio.status == .readyToPlay && sound.rate > 0 && abs(audio.currentTime().seconds - item.currentTime().seconds) < 0.65
+    }
+    var playbackDiagnostics:String {
+        let videoError = (player.currentItem?.error as NSError?)?.code ?? 0
+        let audioError = (sound.currentItem?.error as NSError?)?.code ?? 0
+        return "video=\(videoError) audio=\(audioError) separate=\(sound.currentItem != nil) quality=\(quality) duration=\(Int(duration)) clock=\(Int(clock))"
+    }
+}
+#endif
