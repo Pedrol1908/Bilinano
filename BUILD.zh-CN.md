@@ -40,7 +40,7 @@ python3 Tools/verify_delivery.py build build/preview
 
 - plugin-check.txt 验证上游 BPX 示例和隔离的 JS 内容模块。
 - branch-check.txt 在同一组上游音视频上运行构造的互动剧情，检查选项触发、暂停和倒计时、选择失败后的状态保留与重试、默认选择、变量更新、结束节点及双轨跳转。
-- fixture-check.txt 使用上游 player_speed_video.mp4 和 player_speed_standard.m4a。模拟首个媒体源不可用和音轨缺少后续分段，检查从 65536 字节处续传、双轨原文件比对、离线播放、暂停、跳转与 1.25 倍速。
+- fixture-check.txt 使用上游 player_speed_video.mp4 和 player_speed_standard.m4a。模拟首个媒体源不可用和音轨缺少后续分段，检查从 65536 字节处续传、双轨原文件比对、30 秒 MP4 合并、M4A 和双语 SRT 导出、离线播放、暂停、跳转与 1.25 倍速。
 - subtitles-check.txt 由 PlayerChecks 的 XCUITest 点击 AVKit 的全屏按钮。用新进程读取 fixture 保存的构造字幕，检查中英文默认顺序、切换、取消、时间偏移、逐字时间和进入全屏后的双轨播放。核对 player-tests.log 的测试结果和截图中的中英文字及高亮。字幕文件不来自线上视频。
 - playback-check.txt 通过访客接口读取公开视频，检查画面、时间推进、独立音轨同步、暂停、跳转和 1.25 倍速。HTTP 412 意味着请求受限，请保留失败证据，等平台允许后再测。不要将本地样本成功当成网络验证成功。
 - offline-check.txt 检查同一公开样本的下载、存储清单和本机文件回放。字幕只在平台提供时检查，弹幕以成功保存的分段为准。

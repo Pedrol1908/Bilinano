@@ -52,6 +52,7 @@ enum CacheTransfer {
         var resources = try await extras(job,dir:dir,duration:streams.duration,wifi:wifi,update:update)
         resources.audioLabel = audio?.label
         resources.codecLabel = VideoCodec.family(video.codec)?.title
+        resources.videoQuality = video.id
         return SavedVideo(item:job.item,separateAudio:audio != nil,bytes:count + resources.size,resources:resources)
     }
 

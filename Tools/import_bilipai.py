@@ -174,6 +174,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "CacheExportPolicy.swift CacheExport.swift": "DownloadTrackMuxer DownloadStoragePolicy DownloadSplitArchive DownloadManager DownloadListScreen DownloadSubtitleAssetService",
     "CachePolicy.swift CacheTransfer.swift CacheViews.swift": "DownloadListScreen DownloadResumePolicy DownloadQueuePolicy DownloadTrackIntegrity DownloadAssetPolicy ResumableAssetDownloader BatchDownloadSelectionPolicy DownloadPreferenceControls DownloadCdnPolicy DownloadDanmakuAssetService DownloadSubtitleAssetService OfflineEpisodeQueuePolicy",
     "Privacy.swift Welcome.swift": "PrivacyAuthenticationPolicy PrivacyAuthenticationPrompt OnboardingScreen OnboardingSettingsGuidePolicy",
     "LiveChat.swift LiveProtocol.swift": "DanmakuRepository LiveDanmakuClient LiveDanmakuConnectionHealthPolicy DanmakuProtocol LiveRealtimeMessagePolicy LiveDanmakuFilterPolicy LiveChatSection",

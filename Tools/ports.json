@@ -1,6 +1,15 @@
 {
+  "CacheExportPolicy.swift CacheExport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadStoragePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadSplitArchive.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadListScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt"
+  ],
   "CachePolicy.swift CacheTransfer.swift CacheViews.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadListScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadResumePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadQueuePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackIntegrity.kt",
@@ -10,7 +19,6 @@
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadPreferenceControls.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadCdnPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadDanmakuAssetService.kt",
-    "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineEpisodeQueuePolicy.kt",
     "app/src/debug/assets/player_speed_video.mp4",
     "app/src/debug/assets/player_speed_standard.m4a"
@@ -284,11 +292,11 @@
     "core-data/src/main/java/com/android/purebilibili/data/repository/SubtitleContentRepository.kt"
   ],
   "Library.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadAssetPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryPlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/HomeWatchLaterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
-    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoRoutingPolicy.kt"
   ],
   "Transport.swift PlaybackUI.swift": [

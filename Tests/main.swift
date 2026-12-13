@@ -597,4 +597,42 @@ catch let step as HDChallenge { check(step.data == nil,"request fallback challen
 try HDChallenge.check(Wire(["code":0,"data":["captcha_key":"ok"]]),sending:true,proved:false)
 check((try? HDChallenge.check(Wire(),sending:false,proved:false)) == nil,"reject missing passport status")
 
+check(OfflineNames.clean(" .A/:*?__B  片段... ") == "A_B 片段","sanitize unsafe title and repeated spaces")
+check(OfflineNames.clean(".....") == "" && OfflineNames.clean("../x\\..") == "x","no path traversal through export titles")
+check(OfflineNames.clean(String(repeating:"你",count:200)).utf8.count == 159,"bound export names without splitting characters")
+var safeExports = OfflineNames()
+var namedEpisode = batch[0]
+namedEpisode.title = "片段"; namedEpisode.name = "作者"
+let safeBase = safeExports.media(namedEpisode,quality:"720P")
+check(safeBase == "片段_作者_720P" && safeExports.media(namedEpisode,quality:"720P") == "片段_作者_720P (2)","stable duplicate file names")
+check(safeExports.subtitle(base:safeBase,track:trackOptions[0],count:2) == safeBase+".zh-CN.srt","language suffix when bilingual")
+check(safeExports.subtitle(base:safeBase,track:trackOptions[0],count:2) == safeBase+".zh-CN (2).srt","duplicated subtitles retain extension")
+check(safeExports.subtitle(base:safeBase,track:trackOptions[0],count:1) == safeBase+".srt","single subtitle title")
+check(OfflineNames.separate(video:"DVHE",audio:"aac") && OfflineNames.separate(video:"video/dolby-vision",audio:"mp4a"),"preserve Dolby Vision tracks")
+check(OfflineNames.separate(video:"avc1",audio:"ec-3") && OfflineNames.separate(video:"avc1",audio:"flac"),"non-AAC stays split")
+check(!OfflineNames.separate(video:"hvc1",audio:"aac ") && !OfflineNames.separate(video:"avc1",audio:"audio/mp4a-latm"),"AAC media remux allowed")
+let sampleDir = URL(fileURLWithPath:"Android/app/src/debug/assets",isDirectory:true)
+let splitTestArchive = URL(fileURLWithPath:"build/split-\(UUID().uuidString).zip")
+let sourceVideo = sampleDir.appendingPathComponent("player_speed_video.mp4")
+let sourceSound = sampleDir.appendingPathComponent("player_speed_standard.m4a")
+try DownloadArchive.write(video:sourceVideo,audio:sourceSound,to:splitTestArchive)
+check((try? DownloadArchive.write(video:sourceVideo,audio:sourceSound,to:splitTestArchive)) == nil,"never overwrite an existing archive")
+let damagedArchive = splitTestArchive.appendingPathExtension("incomplete")
+check((try? DownloadArchive.write(video:sourceVideo,audio:sampleDir.appendingPathComponent("missing"),to:damagedArchive)) == nil && !FileManager.default.fileExists(atPath:damagedArchive.path),"remove interrupted export")
+let py = Process()
+py.executableURL = URL(fileURLWithPath:"/usr/bin/env")
+py.arguments = ["python3","-c",#"""
+import sys,zipfile,pathlib
+with zipfile.ZipFile(sys.argv[1]) as z:
+    assert z.namelist() == ['video.mp4','audio.m4a']
+    assert z.testzip() is None
+    for index,name in enumerate(z.namelist()):
+        assert z.getinfo(name).compress_type == zipfile.ZIP_STORED
+        assert z.read(name) == pathlib.Path(sys.argv[index+2]).read_bytes()
+"""#,splitTestArchive.path,sourceVideo.path,sourceSound.path]
+try py.run()
+py.waitUntilExit()
+check(py.terminationStatus == 0,"independent ZIP integrity and byte comparison for BiliPai media")
+try FileManager.default.removeItem(at:splitTestArchive)
+
 print("Passed \(checks) BiliPai policy and model checks.")

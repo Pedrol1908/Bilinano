@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.4.5 功能对照
+# BiliPai 0.13.2 与 iOS 0.4.6 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -33,7 +33,7 @@
 | MatchInfo | 部分 | 队名、比分、阶段、直播间和可用回放 | Discovery.swift |
 | LiveFollowing | 部分 | 关注的正在直播账号，未展示全部未开播预约 | Browse.swift |
 | Following | 部分 | 关注、粉丝、关注与取消关注，缺少完整分组和粉丝管理 | Space.swift |
-| DownloadList | 部分 | 分集选择、批量队列、并发、暂停、续传、音质偏好、实际轨道信息、轨道检查和删除。进程退出后可手动恢复，尚无持续后台下载或合并导出 | CacheViews.swift |
+| DownloadList | 部分 | 分集选择、批量队列、并发、暂停、续传、音质偏好、实际轨道信息、轨道检查和删除。可批量导出 MP4、独立音轨和多语言 SRT，保留特殊格式分轨 ZIP。进程退出后可手动恢复，尚无持续后台下载或自动补导出 | CacheViews.swift |
 | OfflineVideoPlayer | 部分 | 沙盒内选集、音视频与进度，允许的番剧可缓存，可选逐轨缓存字幕及普通弹幕，可切换语言与双语字幕并读取旧版单轨文件。缓存由本机账号共用，未支持特殊弹幕 | Transport.swift |
 | Dynamic | 部分 | 动态翻页、视频筛选、文字发布、关闭评论、点赞、转发和删除本人动态。缺少图文上传、投票、预约和编辑 | Activity.swift |
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及评论回复，部分复杂卡片会简化 | Activity.swift |

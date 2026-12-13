@@ -622,7 +622,7 @@ extension DetailPlayer {
                                           stored.audio.map({ CacheTransfer.size($0) }) == 726830 else {
                                         PlaybackCheck.report("Fixture size or offline routing failed",name:"fixture"); return
                                     }
-                                    PlaybackCheck.report("Fixture passed: BiliPai local video, audio, resume and 1.25x seek. " + engine.playbackDiagnostics,name:"fixture")
+                                    PlaybackCheck.report("Fixture passed: BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume and 1.25x seek. " + engine.playbackDiagnostics,name:"fixture")
                                     return
                                 }
                                 PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)
@@ -666,6 +666,22 @@ struct LocalPlaybackCheck:View {
                         guard entry.resources?.availableCaptions.count == 2,let sound = entry.audio,try Data(contentsOf:sound) == Data(contentsOf:SampleTransfer.file(SampleTransfer.audio)),
                               try Data(contentsOf:entry.video) == Data(contentsOf:SampleTransfer.file(SampleTransfer.video))
                         else { throw Failure("缓存校验失败") }
+                        let output = try await CachedExport.prepare([entry],mode:.video,includeCaptions:true) { _,_ in }
+                        defer { output.discard() }
+                        guard output.errors.isEmpty,let mp4 = output.files.first,mp4.pathExtension == "mp4",
+                              output.files.filter({ $0.pathExtension == "srt" }).count == 2 else { throw Failure("合并或双语字幕导出失败") }
+                        let asset = AVURLAsset(url:mp4)
+                        let seconds = try await asset.load(.duration).seconds
+                        let videoTracks = try await asset.loadTracks(withMediaType:.video)
+                        let audioTracks = try await asset.loadTracks(withMediaType:.audio)
+                        guard abs(seconds-30) < 0.2,videoTracks.count == 1,audioTracks.count == 1 else { throw Failure("合并文件轨道或时长异常") }
+                        for url in output.files where url.pathExtension == "srt" {
+                            let rows = try CaptionDocument.decode(Data(contentsOf:url),name:url.lastPathComponent)
+                            guard rows.count == 1 else { throw Failure("导出字幕损坏") }
+                        }
+                        let music = try await CachedExport.prepare([entry],mode:.audio,includeCaptions:false) { _,_ in }
+                        defer { music.discard() }
+                        guard let m4a = music.files.first,try Data(contentsOf:m4a) == Data(contentsOf:sound) else { throw Failure("独立音轨导出不完整") }
                         sample = entry.item; return
                     }
                     if let job = library.cacheJobs.first(where:{ $0.id == item.key }),job.state == .failed { throw Failure(job.issue) }

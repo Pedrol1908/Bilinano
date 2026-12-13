@@ -74,6 +74,7 @@ struct CacheInventory: Codable,Sendable {
     var expectedCaptions:Int?
     var audioLabel:String?
     var codecLabel:String?
+    var videoQuality:Int?
     var availableCaptions:[CaptionTrack] {
         guard captions else { return [] }
         return captionTracks ?? [.legacy]

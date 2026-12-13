@@ -108,6 +108,9 @@ struct SavedList: View {
                     }
                 case .offline:
                     CacheQueue()
+                    if !library.stored.isEmpty {
+                        NavigationLink { CacheExportView() } label: { Label("导出缓存",systemImage:"square.and.arrow.up") }
+                    }
                     if library.stored.isEmpty && library.downloading.isEmpty { Empty("暂无离线视频", "arrow.down.circle") }
                     ForEach(library.stored) { video in
                         VStack(alignment: .leading) {
