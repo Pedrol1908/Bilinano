@@ -2,7 +2,7 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。界面、功能规则和图标来自 BiliPai 0.13.2 (666)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。界面、功能规则和图标来自 BiliPai 0.13.3 (667)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
 
 ## 安装
 
@@ -12,9 +12,20 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 ### 为什么有的安装包只有扫码
 
-早期 iOS 移植包只接入了二维码登录。上游 [LoginScreen.kt](https://github.com/jay3-yy/BiliPai/blob/1df2f37e78d8c64a4238fecf0f6eb38934241d8b/app/src/main/java/com/android/purebilibili/feature/login/LoginScreen.kt) 默认选中 TV 扫码，同时提供其他入口。iOS 从 0.2.0 起，在“我的 → 登录”顶部可以切到短信、密码、扫码或本人 Cookie。页面下方还可用官方网页和本人设备间的登录传输。弹出额外的安全验证时请使用官方流程。
+早期 iOS 移植包只接入了二维码登录。上游 [LoginScreen.kt](https://github.com/jay3-yy/BiliPai/blob/4c15e8cba6646d227317cc827fc71662164f6e23/app/src/main/java/com/android/purebilibili/feature/login/LoginScreen.kt) 默认选中 TV 扫码，同时提供其他入口。iOS 从 0.2.0 起，在“我的 → 登录”顶部可以切到短信、密码、扫码或本人 Cookie。页面下方还可用官方网页和本人设备间的登录传输。弹出额外的安全验证时请使用官方流程。
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
+
+## 0.4.28 的变化
+
+- 来源固定到上游 v0.13.3（667）。本版先对齐播放恢复与切集，仍需继续移植观看历史账号、封面预热、聊天转场和玻璃设置等变更。
+
+- 全屏遇到播放错误时显示重试和可用的兼容播放操作。等待有效画面时保留封面。进度在走但画面未显示时，前台内嵌播放器先重新连接一次。仍无法显示时尝试备用线路。画中画或外部输出期间不重绑。
+- 当分离音频线路实际没有选中音轨时尝试备用线路。平台没有返回音轨时提示用户，并为符合条件的普通视频提供带声音的公开 MP4 兼容入口。静音不触发切线。
+- 「听视频」不再用纯视频文件代替缺失音轨。只有特殊音质时保留位置并提示选择，未取得任何独立音轨时可主动重试。
+- 来电等音频中断期间同步暂停双轨。系统允许恢复时，只继续播放中断前正在播放的内容，手动暂停和耳机断开会取消自动恢复。非直播音轨使用系统频谱变速算法。
+- 手动切换分 P 时，对已看至最后 5 秒的分集从头播放，其余分集按续播设置恢复。
+- 竖屏视频和播放页共用 AVKit 播放组件、全屏菜单、错误重试和兼容切换。增加上游音视频样本错轨及本机分 P 切换回归测试。
 
 ## 0.4.27 的变化
 
@@ -199,7 +210,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b) 固定到 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/commit/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/4c15e8cba6646d227317cc827fc71662164f6e23) 固定到 [jay3-yy/BiliPai 的 4c15e8c](https://github.com/jay3-yy/BiliPai/commit/4c15e8cba6646d227317cc827fc71662164f6e23)。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

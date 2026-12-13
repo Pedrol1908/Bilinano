@@ -96,6 +96,11 @@ struct TrackSummary:View {
         if !names.isEmpty {
             Text(names.joined(separator:" · ")).font(.footnote).foregroundStyle(.secondary)
         }
-        if let hint = engine.audioHint { Text(hint).font(.footnote).foregroundStyle(.secondary) }
+        if let hint = engine.audioHint {
+            Text(hint).font(.footnote).foregroundStyle(.secondary)
+            if engine.currentAudio == nil && engine.canTryMP4 {
+                Button { engine.switchToMP4() } label: { Label("检查并切换到带声音的 MP4",systemImage:"speaker.wave.2") }
+            }
+        }
     }
 }

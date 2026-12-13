@@ -613,6 +613,7 @@ struct Listen: View {
                                 Menu("音质与配音") { TrackControls(engine:engine) }
                             }
                             Slider(value: Binding(get: { min(engine.clock, max(1,engine.duration)) }, set: engine.seek), in: 0...max(1,engine.duration))
+                                .disabled(!engine.ready)
                             HStack {
                                 Text(Format.clock(Int(engine.clock))); Spacer(); Text(Format.clock(Int(engine.duration)))
                             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -620,7 +621,7 @@ struct Listen: View {
                                 RateAction(engine: engine)
                                 Button { library.next(-1) } label: { Image(systemName: "backward.end.fill") }.accessibilityLabel("上一首")
                                 Button { engine.toggle() } label: { Image(systemName: engine.playing ? "pause.circle.fill" : "play.circle.fill").font(.largeTitle) }
-                                    .accessibilityLabel(engine.playing ? "暂停" : "播放")
+                                    .accessibilityLabel(engine.playing ? "暂停" : "播放").disabled(!engine.ready)
                                 Button { library.next(1) } label: { Image(systemName: "forward.end.fill") }.accessibilityLabel("下一首")
                                 TimerAction(engine: engine).labelStyle(.iconOnly)
                             }.buttonStyle(.borderless).font(.body)
@@ -795,7 +796,7 @@ struct RecoveryCheck:View {
             do {
                 try await engine.exerciseRecovery(library)
                 result = "备用视频和音频线路已恢复"
-                PlaybackCheck.report("Recovery passed: delayed video, missing audio, native rapid paused seeks, mute, sync calibration, paused and playing track replacement, synchronized 1.5x resume, speed lock, unlock and manual override. " + engine.playbackDiagnostics,name:"recovery")
+                PlaybackCheck.report("Recovery passed: delayed video, missing audio, native rapid paused seeks, mute, sync calibration, paused and playing track replacement, synchronized 1.5x resume, speed lock, unlock, manual override, missing picture, wrong audio track, interruptions and offline P1/P2/P1. " + engine.playbackDiagnostics,name:"recovery")
             } catch {
                 result = error.localizedDescription
                 PlaybackCheck.report("Recovery failed: " + result + " " + engine.playbackDiagnostics,name:"recovery")

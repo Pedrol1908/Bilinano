@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "1df2f37e78d8c64a4238fecf0f6eb38934241d8b"
+SHA = "4c15e8cba6646d227317cc827fc71662164f6e23"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -75,6 +75,7 @@ transferLimits = kotlin("BiliPaiTransferCrypto")
 loginScreen = kotlin("LoginScreen")
 
 stalls = kotlin("VideoPlaybackPolicies")
+surface = kotlin("VideoPlayerSectionPolicy")
 fade = kotlin("SleepTimerFadePolicy")
 tabs = kotlin("HomeTopCategoryPolicy")
 grid = kotlin("HomeFeedGridPolicy")
@@ -160,6 +161,8 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "    static let transferLimit = " + extract(transferLimits,r'const val MAX_PAYLOAD_BYTES = ([\d_]+)'),
         "    static let transferRawLimit = " + extract(transferLimits,r'const val MAX_UNCOMPRESSED_BYTES = ([\d_]+)'),
         "    static let transferMinSize = " + extract(transferLimits,r'const val GZIP_MIN_BYTES = ([\d_]+)'),
+        "    static let frameTimeoutMS = " + extract(stalls,r'PLAYBACK_CDN_FIRST_FRAME_FALLBACK_TIMEOUT_MS = ([\d_]+)L'),
+        "    static let surfaceTimeoutMS = " + extract(surface,r'FOREGROUND_SURFACE_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
         "    static let startTimeoutMS = " + extract(stalls,r'PLAYBACK_STARTUP_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
         "    static let stallTimeoutMS = " + extract(stalls,r'PLAYBACK_STALL_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
         "    static let startupBufferMS = " + extract(stalls,r'if \(firstFrameRendered\) 0L else (\d+)L'),
@@ -226,8 +229,8 @@ ports = {
     "Catalog.swift Explore.swift": "CdnUrlClassifier VideoResponse VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
     "Library.swift": "PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Projection.swift ProjectionPanel.swift": "VideoCastPolicy VideoRepository AppSignUtils DownloadTrackMuxer",
-    "Recovery.swift": "VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
-    "Transport.swift PlaybackUI.swift": "BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
+    "Recovery.swift": "PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects VideoPlayerSectionPolicy VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
+    "Transport.swift PlaybackUI.swift": "ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
     "Danmaku.swift": "DanmakuProto DanmakuParser",

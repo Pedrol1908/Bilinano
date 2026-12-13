@@ -162,3 +162,55 @@ enum PlayerRestart {
         return selected.cid
     }
 }
+
+// PlaybackFirstFrameTracker and VideoPlayerSurfaceRecoveryEffects. Each watch
+// belongs to just one AVPlayerItem, even if an automatic switch keeps the CID.
+struct SurfaceWatch {
+    enum Action:Equatable { case wait, rebind, replace }
+    private var since:TimeInterval?
+    private var rebound = false
+    mutating func check(now:TimeInterval,visible:Bool,starting:Bool,hasFrame:Bool,inline:Bool) -> Action {
+        if hasFrame { self = SurfaceWatch(); return .wait }
+        guard visible,starting,now.isFinite else { since = nil; return .wait }
+        guard let start = since,now >= start else { since = now; return .wait }
+        let waited = (now-start)*1000
+        if inline,!rebound,waited >= Double(Pai.surfaceTimeoutMS) {
+            rebound = true
+            since = now
+            return .rebind
+        }
+        if waited >= Double(Pai.frameTimeoutMS) {
+            since = nil
+            return .replace
+        }
+        return .wait
+    }
+}
+
+// An audio AVPlayer can report .playing for a file with only video. The mute
+// and volume controls are deliberately not used as track availability signals.
+struct AudioTrackWatch {
+    private var since:TimeInterval?
+    mutating func missing(now:TimeInterval,expected:Bool,ready:Bool,selected:Bool) -> Bool {
+        guard expected,ready,!selected,now.isFinite else { since = nil; return false }
+        guard let start = since,now >= start else { since = now; return false }
+        return (now-start)*1000 >= Double(Pai.frameTimeoutMS)
+    }
+}
+
+// PlayerLifecyclePlaybackPolicy. An interruption may end after a remote pause,
+// output disconnect, expired sleep timer or navigation to another video.
+struct PlaybackInterruption {
+    private(set) var active = false
+    private var previousIntent = false
+    mutating func begin(playing:Bool,requested:Bool) {
+        guard !active else { return }
+        previousIntent = playing || requested
+        active = true
+    }
+    mutating func cancelResume() { previousIntent = false }
+    mutating func end(allowed:Bool) -> Bool {
+        defer { self = PlaybackInterruption() }
+        return active && previousIntent && allowed
+    }
+}

@@ -196,13 +196,37 @@ private struct PlaybackLayers:View {
     @AppStorage("danmaku") private var danmaku = true
     var body:some View {
         ZStack {
+            if engine.waitingForFrame {
+                ZStack {
+                    Color.black
+                    if let poster = engine.source?.cover,!poster.isEmpty,!engine.offline {
+                        Cover(poster).opacity(0.65)
+                    }
+                    if !engine.busy && !engine.buffering && engine.playing {
+                        ProgressView().tint(.white).accessibilityLabel("正在等待首帧")
+                    }
+                }
+                .transition(.opacity)
+            }
+            if engine.inFullScreen,engine.error == nil {
+                if let hint = engine.recoveryHint {
+                    HStack {
+                        ProgressView().tint(.white)
+                        Text(hint).font(.footnote).foregroundStyle(.white)
+                    }.padding(12).background(.black.opacity(0.78),in:.capsule)
+                } else if engine.busy || engine.checkingMP4 {
+                    ProgressView().tint(.white).padding(12).background(.black.opacity(0.7),in:.circle)
+                }
+            }
             if danmaku && !engine.bullets.isEmpty {
                 BulletOverlay(entries:engine.bullets,time:engine.clock)
             }
             if engine.subtitles.mode != .off {
                 CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape || engine.inFullScreen)
             }
-        }.allowsHitTesting(false)
+        }
+        .animation(.easeOut(duration:0.16),value:engine.firstFrame)
+        .allowsHitTesting(false)
     }
 }
 
@@ -211,14 +235,41 @@ private struct PlaybackLayers:View {
 private final class BranchSurface:UIView {
     weak var engine:Transport?
     override func point(inside point:CGPoint,with event:UIEvent?) -> Bool {
-        guard let engine, engine.ready, engine.storyPrompt != nil else { return false }
+        guard let engine else { return false }
+        if engine.error != nil {
+            // Leave the edges, AVKit's close button and scrubber available.
+            return Self.failureArea(bounds).contains(point)
+        }
+        guard engine.ready,engine.storyPrompt != nil else { return false }
         return super.point(inside:point,with:event)
+    }
+    static func failureArea(_ rect:CGRect) -> CGRect {
+        let w = min(370,max(0,rect.width-32))
+        let h = min(182,max(0,rect.height-96))
+        return CGRect(x:rect.midX-w/2,y:rect.midY-h/2,width:w,height:h)
     }
 }
 private struct FullScreenChoices:View {
     let engine:Transport
     var body:some View {
-        if let question = engine.storyPrompt, engine.ready {
+        if let error = engine.error {
+            GeometryReader { geo in
+                let area = BranchSurface.failureArea(CGRect(origin:.zero,size:geo.size))
+                VStack(spacing:12) {
+                    Text(error).font(.footnote).lineLimit(3).multilineTextAlignment(.center)
+                    HStack {
+                        Button("重新播放") { engine.retry() }
+                            .accessibilityIdentifier("full-screen-retry")
+                        if engine.checkingMP4 { ProgressView().tint(.white) }
+                        else if engine.canTryMP4 { Button("兼容播放") { engine.switchToMP4() } }
+                        else if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() } }
+                    }.buttonStyle(.borderedProminent)
+                }
+                .padding(12).frame(width:area.width,height:area.height)
+                .foregroundStyle(.white).background(.black.opacity(0.88),in:.rect(cornerRadius:18))
+                .position(x:area.midX,y:area.midY)
+            }.ignoresSafeArea()
+        } else if let question = engine.storyPrompt, engine.ready {
             BranchOverlay(engine:engine,question:question).id(question.id)
         }
     }
@@ -257,6 +308,7 @@ struct NativePlayer: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ controller:AVPlayerViewController,coordinator:Coordinator) {
         controller.delegate = nil
+        coordinator.engine.unbindDisplay(controller)
         coordinator.uninstall()
     }
 
@@ -294,6 +346,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         init(_ engine:Transport) { self.engine = engine }
         func install(_ view:AVPlayerViewController) {
             controller = view
+            engine.bindDisplay(view)
             twice.numberOfTapsRequired = 2
             twice.delegate = self
             twice.addTarget(self,action:#selector(doubleTap(_:)))
@@ -358,6 +411,15 @@ struct NativePlayer: UIViewControllerRepresentable {
             layers?.removeFromSuperview()
             status.removeFromSuperview()
             layers = nil
+        }
+        func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController) {
+            engine.pictureInPicture(true,on:playerViewController)
+        }
+        func playerViewControllerDidStopPictureInPicture(_ playerViewController:AVPlayerViewController) {
+            engine.pictureInPicture(false,on:playerViewController)
+        }
+        func playerViewController(_ playerViewController:AVPlayerViewController,failedToStartPictureInPictureWithError error:Error) {
+            engine.pictureInPicture(false,on:playerViewController)
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
             engine.inFullScreen = true

@@ -20,7 +20,7 @@ struct StoryFeed: View {
                     ZStack(alignment:.bottomLeading) {
                         Color.black
                         if selected == row.id {
-                            VideoPlayer(player:player.player)
+                            NativePlayer(engine:player,landscape:false)
                             if player.busy || player.buffering {
                                 ProgressView().tint(.white).frame(maxWidth:.infinity,maxHeight:.infinity).allowsHitTesting(false)
                             }
@@ -28,12 +28,25 @@ struct StoryFeed: View {
                         VStack(alignment:.leading,spacing:9) {
                             Text(row.name).font(.headline)
                             Text(row.title).lineLimit(2)
-                            if selected == row.id,let error = player.error { Text(error).font(.caption) }
+                            if selected == row.id,let error = player.error {
+                                Text(error).font(.caption)
+                                HStack {
+                                    Button("重新播放") { player.retry() }
+                                    if player.canTryMP4 { Button("兼容播放") { player.switchToMP4() } }
+                                    if player.compatible { Button("恢复原线路") { player.returnFromMP4() } }
+                                }.buttonStyle(.bordered)
+                            }
                             HStack {
                                 NavigationLink("详情和评论",value:row).buttonStyle(.borderedProminent)
                                 Spacer()
                                 Menu {
-                                    if selected == row.id { TrackControls(engine:player) }
+                                    if selected == row.id {
+                                        if player.compatible { Button("恢复原线路") { player.returnFromMP4() } }
+                                        else {
+                                            TrackControls(engine:player)
+                                            if player.canTryMP4 { Button("兼容播放 · 公开 MP4") { player.switchToMP4() } }
+                                        }
+                                    }
                                     VideoMenu(item:row)
                                 } label: { Image(systemName:"ellipsis.circle").font(.title2) }
                             }
@@ -56,7 +69,9 @@ struct StoryFeed: View {
         }
         .task { if rows.isEmpty { await next() } }
         .onAppear { visible = true; play() }
-        .onDisappear { visible = false; player.stop() }
+        .onDisappear {
+            if !player.inFullScreen { visible = false; player.stop() }
+        }
         .onChange(of:phase) { play() }
         .onChange(of:selected) {
             play()

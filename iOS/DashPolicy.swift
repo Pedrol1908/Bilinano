@@ -140,6 +140,7 @@ struct Streams: Sendable {
 
     let choices:[Track]
     let variants:[Track]
+    let isDash:Bool
     let sounds:[Sound]
     let duration:Int
     let languages:[Translation]
@@ -172,6 +173,7 @@ struct Streams: Sendable {
             return (a.bandwidth > 0 ? a.bandwidth:Int.max) < (b.bandwidth > 0 ? b.bandwidth:Int.max)
         }
         if !video.isEmpty {
+            isDash = true
             var seen = Set<Int>()
             variants = video
             choices = video.filter { seen.insert($0.id).inserted }
@@ -179,9 +181,14 @@ struct Streams: Sendable {
             duration = dash["duration"].int
         } else if let raw = info["durl"].list.first, let single = Track(raw) {
             guard info["durl"].list.count == 1 else { throw Failure("暂不支持多段 FLV，请在官方页面打开") }
+            isDash = false
             choices = [single]; variants = [single]; sounds = []
             duration = raw["length"].int / 1000
         } else { throw Failure(candidates.isEmpty ? "未取得可用视频流，请检查账号权限或使用官方页面" : "设备不支持提供的视频编码") }
+    }
+    // BackgroundAudioService never hands video-only DASH to an audio player.
+    func needsSound(_ choice:AudioChoice,listen:Bool) -> Bool {
+        listen && isDash && choice.sound == nil
     }
     func select(_ quality:Int) -> Track {
         choices.first { $0.id <= quality } ?? choices[choices.count-1]
