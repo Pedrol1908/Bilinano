@@ -40,42 +40,47 @@ struct LoginPage: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Picker("登录方式", selection: $mode) {
-                        ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented).disabled(busy).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                }
-                Group {
-                    switch mode {
-                    case .sms: smsForm
-                    case .password:
-                        Section {
-                            TextField("手机号或邮箱", text: $username).textContentType(.username)
-                            SecureField("密码", text: $password).textContentType(.password)
-                        } footer: { Text("密码经哔哩哔哩公钥加密，应用不会保存密码。") }
-                        submit(!username.trimmed.isEmpty && !password.isEmpty) { verify() }
-                    case .cookie:
-                        Section {
-                            SecureField("粘贴本人的 Cookie", text: $cookie).privacySensitive()
-                        } footer: {
-                            Text("需含 SESSDATA。缺少 bili_jct 时不能点赞和发送评论。Cookie 等同于登录凭据，请勿分享。")
-                        }
-                        submit(!cookie.trimmed.isEmpty) {
-                            run { finish(try await Service.shared.accept(Passport.parse(cookie))) }
-                        }
-                    case .qr: qrForm
+                if let verification = continuation {
+                    LoginSecurity(verification:verification, finish:finish, cancel:{
+                        continuation = nil
+                        error = nil
+                    }, official:{ web = true })
+                    .id(verification.id)
+                } else {
+                    Section {
+                        Picker("登录方式", selection: $mode) {
+                            ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented).disabled(busy).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     }
-                }.textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
-                if busy { ProgressView().frame(maxWidth: .infinity) }
-                if let error { Text(error).font(.callout).foregroundStyle(.red) }
-                Section {
-                    NavigationLink { TransferScreen(sending:false) } label: { Label("从另一台 BiliPai 接收登录",systemImage:"iphone.gen3.radiowaves.left.and.right") }.disabled(busy)
-                    if continuation != nil {
-                        Button("继续官方安全验证") { web = true }.disabled(busy)
+                    Group {
+                        switch mode {
+                        case .sms: smsForm
+                        case .password:
+                            Section {
+                                TextField("手机号或邮箱", text: $username).textContentType(.username)
+                                SecureField("密码", text: $password).textContentType(.password)
+                            } footer: { Text("密码经哔哩哔哩公钥加密，应用不会保存密码。") }
+                            submit(!username.trimmed.isEmpty && !password.isEmpty) { verify() }
+                        case .cookie:
+                            Section {
+                                SecureField("粘贴本人的 Cookie", text: $cookie).privacySensitive()
+                            } footer: {
+                                Text("需含 SESSDATA。缺少 bili_jct 时不能点赞和发送评论。Cookie 等同于登录凭据，请勿分享。")
+                            }
+                            submit(!cookie.trimmed.isEmpty) {
+                                run { finish(try await Service.shared.accept(Passport.parse(cookie))) }
+                            }
+                        case .qr: qrForm
+                        }
+                    }.textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
+                    if busy { ProgressView().frame(maxWidth: .infinity) }
+                    if let error { Text(error).font(.callout).foregroundStyle(.red) }
+                    Section {
+                        NavigationLink { TransferScreen(sending:false) } label: { Label("从另一台 BiliPai 接收登录",systemImage:"iphone.gen3.radiowaves.left.and.right") }.disabled(busy)
+                        Button("使用哔哩哔哩官方网页登录") { continuation = nil; web = true }.disabled(busy)
+                    } footer: {
+                        Text("仅登录自己的账号。登录成功后，会话保存在本机钥匙串中。额外身份验证可在官方网页完成。")
                     }
-                    Button("使用哔哩哔哩官方网页登录") { continuation = nil; web = true }.disabled(busy)
-                } footer: {
-                    Text("仅登录自己的账号。登录成功后，会话保存在本机钥匙串中。额外身份验证可在官方网页完成。")
                 }
             }
             .navigationTitle(library.account == nil ? "登录哔哩哔哩" : "添加账号")
@@ -96,7 +101,7 @@ struct LoginPage: View {
                     .toolbar { Button("取消") { challenge = nil } }
                 }
             }
-            .sheet(isPresented: $web, onDismiss:{ continuation = nil }) {
+            .sheet(isPresented: $web) {
                 OfficialLogin(target:continuation?.url) { account in
                     web = false
                     finish(account)
@@ -152,7 +157,7 @@ struct LoginPage: View {
             catch let verification as LoginContinuation {
                 guard !Task.isCancelled else { return }
                 continuation = verification
-                self.error = "本次登录需要额外验证，请点下方按钮在官方安全中心继续。"
+                self.error = nil
             }
             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
@@ -225,7 +230,7 @@ struct LoginPage: View {
     }
 }
 
-private struct Verification: UIViewRepresentable {
+struct Verification: UIViewRepresentable {
     let puzzle: Puzzle
     var complete: ([String:String]?) -> Void
     func makeCoordinator() -> Handler { Handler(parent: self) }

@@ -1,4 +1,4 @@
-# BiliPai 0.13.2 与 iOS 0.3.2 功能对照
+# BiliPai 0.13.2 与 iOS 0.3.3 功能对照
 
 上游为 [jay3-yy/BiliPai 的 1df2f37](https://github.com/jay3-yy/BiliPai/tree/1df2f37e78d8c64a4238fecf0f6eb38934241d8b)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -14,7 +14,7 @@
 | SearchTrending | 有实现 | 搜索框下方的热搜与本机记录 | Explore.swift |
 | TopicDetail | 部分 | 从搜索或动态进入话题动态分页，缺少多种话题排序 | Activity.swift |
 | Settings | 部分 | 首页右上角或我的设置，具体项目见下文 | Account.swift |
-| Login | 部分 | 短信、密码、TV 与网页扫码、本人 Cookie、官方网页、多账号、加密传输。授权另一台设备时打开官方确认页。符合上游状态和地址规则的二次验证可转入官方安全中心，尚未接入全部原生验证步骤 | Login.swift |
+| Login | 部分 | 短信、密码、TV 与网页扫码、本人 Cookie、官方网页、多账号、加密传输。授权另一台设备时打开官方确认页。符合上游规则的二次验证可读取脱敏手机号、完成安全验证、发送并验证短信，或在官方安全中心继续。短信与密码初始登录仍走上游网页接口，App 专属挑战与真机互传待验证 | Login.swift |
 | Profile | 部分 | 账号资料、下拉查看头像与个人入口，未提供所有个人资料编辑与会员功能 | Account.swift |
 | AccountLedger | 有实现 | 我的账号记录中查看硬币和经验记录 | Inbox.swift |
 | AicuQuery | 部分 | 我的和 UP 主空间可进入 Aicu，单独同意后可按 UID、关键词、日期和层级查询评论与弹幕，支持排队、热搜、翻页和原内容跳转，未定位具体楼层 | AicuPage.swift |
@@ -45,7 +45,7 @@
 | HomeSettings | 部分 | 首页频道排序、列数与缩放，缺少全部推荐过滤选项 | Account.swift |
 | PlaybackSettings | 部分 | 画质、自动播放、续播、倍速和弹幕样式，分段章节、双指横向或纵向调速、全屏双击跳转、顺序和循环播放、鼠标滚轮，未移植所有解码器和高级手势 | PlayerTools.swift |
 | SpacePrivacySettings | 有实现 | 按服务器提供的字段展示开关，处理反向字段，仅提交变化 | SettingsTools.swift |
-| LoginActivitySettings | 部分 | 硬币、经验与登录记录中可查看登录日志。未实现完整设备列表 | Inbox.swift |
+| LoginActivitySettings | 有实现 | 设置的隐私区和账号记录页可查看本机标记、设备名称、来源、时间、登录 IP 与地区。设备与日志可独立刷新。需要平台签发的 HD 凭据查询设备，网页登录仅可查日志，尚未实测账号 | LoginSecurity.swift |
 | PermissionSettings | 系统 | 查看相机授权状态，进入系统设置管理权限 | SettingsTools.swift |
 | MessageNotificationSettings | 部分 | 前台角标、分类统计、会话免打扰与置顶。无常驻轮询，APNs 需另行配置 | Controls.swift |
 | CustomPushSettings | 部分 | 消息提醒内支持共享密钥、二维码、加密本机通知及 APNs 接收。远程需签名权限及发送端，不能复用 Android UnifiedPush 或 FCM 设备令牌 | PushSettings.swift |

@@ -80,6 +80,7 @@ batchDelFavResource copyFavResources moveFavResources cleanInvalidFavResource so
 likeVideo hasLiked dealFavorite search getSpaceVideos getTrendingList getSearchSuggest
 getBangumiIndex getSeasonDetail getBangumiPlayUrl getBangumiPlayUrlLegacy generateQrCode pollQrCode
 generateHdQrCode pollHdQrCode getCaptcha getCountryList getWebKey sendSmsCode loginBySms loginByPassword
+safeCenterGetInfo safeCenterPreCapture safeCenterSendSms safeCenterVerifySms oauth2AccessToken getAccountLoginDevices
 getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs sendMsg updateAck getFeedUnread getUnreadCount getUserCard getSessionDetail getAccountLoginRecords getAccountCoinLedger getAccountExperienceLedger
 getReplyReply addReply likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
@@ -97,7 +98,7 @@ for name in names:
     verb, expr = re.findall(r'@(?:retrofit2.http.)?(GET|POST)\(([^)\n]+)\)', part[0])[-1]
     path = expr.strip('"') if expr.startswith('"') else extract(api, rf'const val {expr} = "([^"]+)"')
     if not path.startswith("https://"):
-        domain = "passport" if path.startswith(("x/passport-", "web/generic/country/")) else "api"
+        domain = "passport" if path.startswith(("x/passport-", "x/safecenter/", "web/generic/country/")) else "api"
         if path.startswith(("session_svr/", "svr_sync/", "web_im/", "link_setting/")):
             domain = extract(api, r'val messageApi: MessageApi.*?baseUrl\("https://([a-z.]+)\.bilibili.com/')
         if path.startswith("audio/music-service-c/"):
@@ -181,11 +182,11 @@ ports = {
     "Browse.swift Discovery.swift": "PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "Social.swift Discussion.swift Activity.swift": "CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",
     "Mail.swift Inbox.swift": "MessageResponse MessageRepository MessageSendPayloadFactory AccountLedgerRepository AccountLedgerResponse AccountLoginActivityResponse AccountLoginActivityRepository",
-    "Passport.swift Login.swift": "LoginScreen LoginRiskPolicy LoginCookieImportPolicy SessionRepository CaptchaModels LoginPhonePolicy GeetestConfigPolicy CaptchaManager BilibiliLoginQr",
+    "Passport.swift Login.swift LoginSecurity.swift": "LoginViewModel LoginScreen LoginActivitySettingsScreen LoginActivityViewModel AccountLoginActivityRepository LoginActivityRequestPolicy AccountLoginActivityResponse PiliPlusLoginIdentityPolicy PiliPlusLoginIdentityStore AppSignUtils LoginRiskPolicy LoginCookieImportPolicy SessionRepository CaptchaModels LoginPhonePolicy GeetestConfigPolicy CaptchaManager BilibiliLoginQr",
     "App.swift Design.swift": "HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens",
     "Policies.swift": "HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
     "Models.swift": "FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",
-    "Network.swift Account.swift": "ApiClient LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
+    "Network.swift Account.swift": "ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
     "Catalog.swift Explore.swift": "VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
     "Library.swift": "HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Transport.swift PlaybackUI.swift": "VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",

@@ -172,9 +172,13 @@ final class SameOrigin: NSObject, URLSessionTaskDelegate {
     }
 }
 
-// LoginRiskPolicy. Keep the challenge in memory and let the official site validate the user.
+// LoginRiskPolicy. Never persist a verification URL, challenge or SMS.
 struct LoginContinuation:Error,Sendable {
+    let id = UUID()
     let url:URL
+    let temporary:String
+    let requestID:String
+    let source:String
     init?(_ data:Wire) {
         let value = data["url"].text.trimmed
         guard data["status"].int == 2, value.utf8.count <= 4096,
@@ -182,10 +186,93 @@ struct LoginContinuation:Error,Sendable {
               let host = parts.host?.lowercased(),["passport.bilibili.com","account.bilibili.com","www.bilibili.com"].contains(host),
               parts.user == nil, parts.password == nil, parts.port == nil || parts.port == 443,
               let url = parts.url,let query = parts.queryItems else { return nil }
-        for name in ["tmp_token","request_id"] {
+        func field(_ name:String) -> String? {
             let fields = query.filter { $0.name == name }
-            guard fields.count == 1,let text = fields[0].value,!text.trimmed.isEmpty else { return nil }
+            guard fields.count == 1, let text = fields[0].value?.trimmed, !text.isEmpty,
+                  text.rangeOfCharacter(from:.controlCharacters) == nil else { return nil }
+            return text
         }
+        guard let token = field("tmp_token"), let request = field("request_id"),
+              query.filter({ $0.name == "source" }).count <= 1 else { return nil }
+        temporary = token
+        requestID = request
+        source = field("source") ?? "risk"
         self.url = url
+    }
+
+    static func boundPhone(_ info:Wire) throws -> String {
+        let account = info["account_info"]
+        guard account["tel_verify"].yes else { throw Failure("此账号暂不支持手机验证，请使用官方安全中心。") }
+        let masked = account["hide_tel"].text.trimmed
+        return masked.contains("*") && masked.count <= 32 ? masked : "已绑定手机号"
+    }
+
+    static func captcha(_ data:Wire) throws -> Wire {
+        let token = data["recaptcha_token"].text.trimmed
+        let gt = data["gee_gt"].text.trimmed
+        let challenge = data["gee_challenge"].text.trimmed
+        guard !token.isEmpty, !gt.isEmpty, !challenge.isEmpty else { throw Failure("请在官方安全中心完成此项验证。") }
+        return Wire(["token":token,"geetest":["gt":gt,"challenge":challenge]])
+    }
+
+    func sendFields(_ proof:[String:String]) throws -> [String:String] {
+        guard let token = proof["token"], let challenge = proof["challenge"],
+              let validate = proof["validate"], let seccode = proof["seccode"],
+              [token,challenge,validate,seccode].allSatisfy({ !$0.trimmed.isEmpty }) else {
+            throw Failure("请重新完成安全验证")
+        }
+        return Passport.hd(["disable_rcmd":"0","sms_type":"loginTelCheck","tmp_code":temporary,
+                            "gee_challenge":challenge,"gee_validate":validate,"gee_seccode":seccode,
+                            "recaptcha_token":token])
+    }
+
+    func verificationFields(code:String,ticket:String) throws -> [String:String] {
+        guard Passport.validCode(code), !ticket.trimmed.isEmpty else { throw Failure("请先获取并输入正确的短信验证码") }
+        return Passport.hd(["type":"loginTelCheck","code":code,"tmp_code":temporary,"request_id":requestID,
+                            "source":source,"captcha_key":ticket])
+    }
+}
+
+extension Passport {
+    // PiliPlusLoginIdentityStore keeps the app login identity distinct from web cookies.
+    static let loginBuvid:String = {
+        let storage = UserDefaults.standard
+        let key = "passportLoginBuvid"
+        if let stored = storage.string(forKey:key), stored.utf8.count == 37,
+           stored.range(of:"^XY[0-9a-f]{35}$",options:.regularExpression) != nil { return stored }
+        let random = (0..<16).map { _ in UInt8.random(in:0...255) }
+        let hash = Insecure.MD5.hash(data:Data(random)).map { String(format:"%02x",$0) }.joined()
+        let digits = Array(hash)
+        let value = "XY\(digits[2])\(digits[12])\(digits[22])\(hash)"
+        storage.set(value,forKey:key)
+        return value
+    }()
+
+    static func exchangeFields(code:String, buvid:String, timestamp:Int) throws -> [String:String] {
+        guard !code.trimmed.isEmpty, !buvid.isEmpty else { throw Failure("验证已失效，请重新登录") }
+        return hd(["build":"2001100","buvid":buvid,"code":code,"disable_rcmd":"0",
+                   "grant_type":"authorization_code","local_id":buvid,"mobi_app":"android_hd",
+                   "platform":"android","ts":String(timestamp)])
+    }
+
+    static func hdAccess(_ info:Wire) -> String? {
+        let value = info["token_info"]["access_token"].text.or(info["access_token"].text)
+        guard !value.isEmpty, value.utf8.count <= 1024, value.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+        return value
+    }
+
+    static func deviceFields(access:String?, csrf:String, buvid:String, timestamp:Int) throws -> [String:String] {
+        guard let access, !access.trimmed.isEmpty else { throw Failure("当前登录方式未提供设备查询凭据。请在添加账号时使用 TV 扫码重新登录。") }
+        var fields = ["access_key":access,"csrf":csrf,"device_name":"android","device_platform":"android",
+                      "platform":"android","ts":String(timestamp),"mobi_app":"android_hd",
+                      "statistics":#"{"appId":5,"platform":3,"version":"2.0.1","abtest":""}"#]
+        if !buvid.isEmpty { fields["buvid"] = buvid; fields["local_id"] = buvid }
+        return hd(fields)
+    }
+
+    static func activityRows(_ data:Wire, devices:Bool) throws -> [Wire] {
+        let list = data[devices ? "devices":"list"]
+        guard list.isList else { throw Failure(devices ? "登录设备数据不完整，请重试" : "登录记录数据不完整，请重试") }
+        return list.list
     }
 }

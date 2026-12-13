@@ -71,6 +71,8 @@ private struct Profiles: Codable {
     struct Entry: Codable {
         let user: Account
         let values: [String:String]
+        // Not a cookie. Only the HD login devices endpoint may use this credential.
+        var hdAccess: String? = nil
     }
     var active = 0
     var entries: [Entry] = []
@@ -158,7 +160,7 @@ actor Service {
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
-    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
         let login = api.url.hasPrefix("https://passport.bilibili.com/")
@@ -177,8 +179,19 @@ actor Service {
         if api.url == Endpoint.getSearchSuggest.url { request.timeoutInterval = 1.8 }
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         let page = WebContext(url,owner:session["DedeUserID"])
-        request.setValue(page.referer, forHTTPHeaderField: "Referer")
-        request.setValue(page.origin, forHTTPHeaderField: "Origin")
+        let secureFlow = [Endpoint.safeCenterGetInfo.url, Endpoint.safeCenterPreCapture.url,
+                          Endpoint.safeCenterSendSms.url, Endpoint.safeCenterVerifySms.url,
+                          Endpoint.oauth2AccessToken.url].contains(api.url)
+        if secureFlow {
+            request.setValue("android_hd",forHTTPHeaderField:"app-key")
+            request.setValue(Passport.loginBuvid,forHTTPHeaderField:"buvid")
+            if let verification, api.url == Endpoint.safeCenterSendSms.url || api.url == Endpoint.safeCenterVerifySms.url {
+                request.setValue(verification.url.absoluteString,forHTTPHeaderField:"Referer")
+            }
+        } else {
+            request.setValue(page.referer, forHTTPHeaderField: "Referer")
+            request.setValue(page.origin, forHTTPHeaderField: "Origin")
+        }
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
         if !session.isEmpty {
             request.setValue(session.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
@@ -282,7 +295,8 @@ actor Service {
         let saved = try SessionVault.read()
         guard saved.current["SESSDATA"] != nil else { return nil }
         cookies = saved.current
-        return try await accept(cookies, expected: saved.active)
+        let access = saved.entries.first { $0.user.id == saved.active }?.hdAccess
+        return try await accept(cookies, expected:saved.active, hdAccess:access)
     }
     func encryptedTransfer(_ request: TransferRequest, owner: Int) throws -> [String] {
         guard let session = cookies["SESSDATA"], cookies["DedeUserID"] == String(owner) else {
@@ -297,7 +311,7 @@ actor Service {
     func activate(_ user: Account) async throws -> Account {
         let profiles = try SessionVault.read()
         guard let entry = profiles.entries.first(where: { $0.user.id == user.id }) else { throw Failure("请重新添加此账号") }
-        return try await accept(entry.values, expected: user.id)
+        return try await accept(entry.values, expected:user.id, hdAccess:entry.hdAccess)
     }
     func remove(_ id: Int) throws {
         var profiles = try SessionVault.read()
@@ -317,7 +331,7 @@ actor Service {
         cookies = values
         wbi = ""
     }
-    func accept(_ input: [String:String], expected: Int = 0) async throws -> Account {
+    func accept(_ input: [String:String], expected: Int = 0, hdAccess:String? = nil) async throws -> Account {
         var values = Passport.clean(input)
         guard values["SESSDATA"] != nil else { throw Failure("没有取得登录凭据，请完成哔哩哔哩的验证后重试") }
         let result = try await exchange(.getNavInfo, [:], override: values)
@@ -328,13 +342,51 @@ actor Service {
         values["DedeUserID"] = String(account.id)
         var saved = try SessionVault.read()
         saved.entries.removeAll { $0.user.id == account.id }
-        saved.entries.insert(.init(user: account, values: values), at: 0)
+        saved.entries.insert(.init(user: account, values: values, hdAccess:hdAccess), at: 0)
         saved.active = account.id
         saved.legacy = [:]
         try Task.checkCancellation()
         try SessionVault.save(saved)
         change(to: values)
         return account
+    }
+
+    func loginActivity(devices:Bool, owner:Int) async throws -> [Wire] {
+        let profiles = try SessionVault.read()
+        guard owner > 0, profiles.active == owner, cookies["DedeUserID"] == String(owner),
+              let profile = profiles.entries.first(where: { $0.user.id == owner }),
+              let session = cookies["SESSDATA"], session == profile.values["SESSDATA"] else {
+            throw Failure("请重新登录后查看")
+        }
+        let csrf = cookies["bili_jct"] ?? ""
+        let fields = devices
+            ? try Passport.deviceFields(access:profile.hdAccess,csrf:csrf,buvid:cookies["buvid3"] ?? "",
+                                        timestamp:Int(Date.now.timeIntervalSince1970))
+            : ["jsonp":"jsonp","web_location":"333.33"]
+        let raw = try await exchange(devices ? .getAccountLoginDevices : .getAccountLoginRecords,fields,
+                                     override:["SESSDATA":session,"DedeUserID":String(owner),"bili_jct":csrf])
+        return try Passport.activityRows(decode(raw.0),devices:devices)
+    }
+
+    func sendVerification(_ verification:LoginContinuation, proof:[String:String]) async throws -> String {
+        let form = try verification.sendFields(proof)
+        let result = try await exchange(.safeCenterSendSms,form,verification:verification)
+        let key = try decode(result.0)["captcha_key"].text
+        guard !key.trimmed.isEmpty else { throw Failure("未能发送验证短信，请重新获取") }
+        return key
+    }
+
+    func confirmVerification(_ verification:LoginContinuation,code:String,ticket:String) async throws -> Account {
+        let form = try verification.verificationFields(code:code,ticket:ticket)
+        let result = try await exchange(.safeCenterVerifySms,form,verification:verification)
+        let token = try decode(result.0)["code"].text
+        try Task.checkCancellation()
+        let values = try Passport.exchangeFields(code:token,buvid:Passport.loginBuvid,timestamp:Int(Date.now.timeIntervalSince1970))
+        let (raw,response) = try await exchange(.oauth2AccessToken,values)
+        let data = try decode(raw)
+        guard data["status"].int == 0 else { throw Failure("安全中心未完成授权，请在官方页面继续") }
+        return try await accept(Passport.cookies(from:response,data:data),expected:data["token_info"]["mid"].int,
+                                hdAccess:Passport.hdAccess(data))
     }
 
     enum Scan { case waiting, confirm, authorized(Account) }
@@ -358,7 +410,9 @@ actor Service {
         case 86038: throw Failure("二维码已失效，请刷新")
         case 0:
             let fields = Passport.cookies(from: response, data: tv ? state.payload : state)
-            return .authorized(try await accept(fields))
+            let info = state.payload
+            return .authorized(try await accept(fields, expected:tv ? info["mid"].int : 0,
+                                                hdAccess:tv ? Passport.hdAccess(info) : nil))
         default: throw Failure(state["message"].text.or("登录未完成"))
         }
     }

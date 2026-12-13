@@ -219,6 +219,7 @@ struct LedgerPage: View {
             Picker("记录", selection: $kind) {
                 ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
+            if kind == .login { NavigationLink("登录设备与记录") { PrivacyGate { LoginActivityPage() } } }
             if loading { ProgressView() }
             else if let message { Empty(message) { Task { await refresh() } } }
             else if items.isEmpty { Empty("暂无记录") }
@@ -243,7 +244,8 @@ struct LedgerPage: View {
         do {
             let data = try await Service.shared.request(selection.api, ["jsonp":"jsonp","web_location":"333.33"])
             try Task.checkCancellation()
-            items = data["list"].list
-        } catch { if !Task.isCancelled { message = error.localizedDescription } }
+            guard kind == selection else { return }
+            items = try Passport.activityRows(data,devices:false)
+        } catch { if selection == kind && !Task.isCancelled { message = error.localizedDescription } }
     }
 }

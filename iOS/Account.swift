@@ -215,6 +215,7 @@ struct SettingsPage: View {
                     PrivacyControls()
                     if let user = library.account {
                         NavigationLink("空间隐私") { SpacePrivacy(mid:user.id) }
+                        NavigationLink("登录设备与记录") { PrivacyGate { LoginActivityPage() } }
                         NavigationLink("黑名单") { BrowsePage(source: .people(user.id, .blocked)) }
                     }
                     Toggle("隐私模式 · 暂停记录和上报", isOn: $privateMode)
