@@ -351,7 +351,8 @@ check(WebContext(URL(string:Endpoint.getVideoInfo.url+"?bvid=x%0Ay")!).referer =
 check(WebContext(URL(string:Endpoint.getDynamicFeed.url)!).origin == "https://t.bilibili.com","dynamic feed origin")
 check(WebContext(URL(string:Endpoint.getFavoriteList.url+"?media_id=8")!).referer == videoPage.origin+"/list/ml8","folder page origin")
 check(WebContext(URL(string:Endpoint.getFavFolders.url)!,owner:"42").referer == "https://space.bilibili.com/42/favlist","owner folder list")
-check(WebContext(URL(string:Endpoint.getDanmakuSeg.url)!).referer == videoPage.origin+"/video/","danmaku page")
+check(WebContext(URL(string:Endpoint.getDanmakuSeg.url)!).referer == videoPage.origin,"v2 segmented danmaku follows ApiClient default")
+check(WebContext(URL(string:"https://api.bilibili.com/x/v1/dm/list.so")!).referer == videoPage.origin+"/video/","legacy danmaku page")
 check(WebContext(URL(string:Endpoint.getLivePlayUrl.url+"?room_id=10")!).referer == "https://live.bilibili.com/10","room origin")
 let selectedPart = Media(Wire(["bvid":"BV1234567890","cid":2,"progress":17,"view_at":19]))!
 let metadata = try VideoMetadata(Wire(["bvid":selectedPart.bv,"cid":3,"pages":[["cid":2,"duration":61],["cid":3,"duration":87],["cid":2],["cid":0]]]),expected:selectedPart.bv)
