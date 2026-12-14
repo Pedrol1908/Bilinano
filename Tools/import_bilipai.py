@@ -202,6 +202,7 @@ ports = {
     "Privacy.swift Welcome.swift": "PrivacyAuthenticationPolicy PrivacyAuthenticationPrompt OnboardingScreen OnboardingSettingsGuidePolicy",
     "LiveChat.swift LiveProtocol.swift LiveLikeButton.swift": "LiveMessageEmote LiveRepository LiveInteractionSheets LivePlayerViewModel LivePlayerScreen DanmakuRepository LiveDanmakuClient LiveDanmakuConnectionHealthPolicy DanmakuProtocol LiveRealtimeMessagePolicy LiveDanmakuFilterPolicy LiveChatSection",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
+    "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "ChapterControls.swift ChapterPolicy.swift": "VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerOverlay VideoPlayerZoomGestureModifier OfflineVideoPlayerScreen VideoPlayerSectionPolicy FullscreenPlayerOverlay VideoDetailCommonOverlayAdapter InteractiveChoiceOverlay PlaybackCompletionPolicy FullscreenDoubleTapPolicy BangumiEpisodeSkipPolicy ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",

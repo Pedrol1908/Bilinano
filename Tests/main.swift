@@ -1505,4 +1505,30 @@ check(Live.fastest(liveRoom.candidates,active:0,probes:["a.example.org":LiveProb
 check(Live.fastest(liveRoom.candidates,active:0,probes:[:]) == nil,"no probes no target")
 check(Live.host("https://B.example.org/x") == "b.example.org","host extraction")
 
+// SubtitleFontFile: extension, size budget, bare file names and system fallback.
+check((try? SubtitleFont.validate(displayName:"Song.ttf",bytes:1024)) == "ttf" && (try? SubtitleFont.validate(displayName:"Song.TTC",bytes:1024)) == "ttc","font extensions")
+check((try? SubtitleFont.validate(displayName:"Song.exe",bytes:1024)) == nil,"reject other containers")
+check((try? SubtitleFont.validate(displayName:"Song",bytes:1024)) == nil,"reject a missing extension")
+check((try? SubtitleFont.validate(displayName:"Song.otf",bytes:0)) == nil,"reject an empty file")
+check((try? SubtitleFont.validate(displayName:"Song.otf",bytes:SubtitleFont.byteLimit)) == "otf" && (try? SubtitleFont.validate(displayName:"Song.otf",bytes:SubtitleFont.byteLimit+1)) == nil,"32 MiB budget")
+check(SubtitleFont.safeStoredName("a.ttf") && !SubtitleFont.safeStoredName("../a.ttf") && !SubtitleFont.safeStoredName("a/b.ttf") && !SubtitleFont.safeStoredName("") && !SubtitleFont.safeStoredName("."),"bare stored names")
+check(SubtitleFont.storedName("id","ttf") == "id.ttf","stored name")
+let fontA = SubtitleFontFile(id:"1",displayName:"A.ttf",fileName:"1.ttf",postScript:"AFont-Regular",bytes:100,addedAt:1)
+let fontB = SubtitleFontFile(id:"2",displayName:"B.otf",fileName:"2.otf",postScript:"BFont-Bold",bytes:200,addedAt:2)
+var fontList = SubtitleFont.add(fontA,to:[])
+fontList = SubtitleFont.add(fontB,to:fontList)
+check(fontList.map(\.postScript) == ["AFont-Regular","BFont-Bold"],"append imported fonts")
+check(SubtitleFont.add(fontA,to:fontList).count == 2,"the same face is not added twice")
+check(SubtitleFont.remove("1",from:fontList).map(\.id) == ["2"],"remove by id")
+var manyFonts = [SubtitleFontFile]()
+for index in 0..<20 {
+    manyFonts = SubtitleFont.add(SubtitleFontFile(id:"\(index)",displayName:"F\(index).ttf",fileName:"\(index).ttf",postScript:"Face-\(index)",bytes:1,addedAt:Double(index)),to:manyFonts)
+}
+check(manyFonts.count == SubtitleFont.capacity && manyFonts.last?.id == "19","cap the library")
+check(SubtitleFont.current(fontList,postScript:"BFont-Bold")?.id == "2" && SubtitleFont.current(fontList,postScript:"") == nil,"current face")
+check(SubtitleFont.resolve(fontList,postScript:"AFont-Regular",exists:{ _ in false }) == nil,"a missing file falls back to the system face")
+check(SubtitleFont.resolve(fontList,postScript:"AFont-Regular",exists:{ _ in true })?.id == "1","a present file is used")
+check(SubtitleFont.decode(SubtitleFont.encode(fontList)) == fontList,"library round trip")
+check(SubtitleFont.decode(Data()).isEmpty && SubtitleFont.decode(Data("bad".utf8)).isEmpty,"damaged library")
+
 print("Passed \(checks) BiliPai policy and model checks.")

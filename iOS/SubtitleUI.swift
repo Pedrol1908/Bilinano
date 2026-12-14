@@ -1,9 +1,79 @@
 // GPL-3.0 · PiliSubtitleSession, PiliSubtitleTools and PlayerSubtitleSettingsPanel
 import SwiftUI
 import UniformTypeIdentifiers
+import CoreText
 #if DEBUG && targetEnvironment(simulator)
 import AVFoundation
 #endif
+
+// SubtitleFontFile: a font is registered for this process only, so every stored
+// file is re-registered at launch before the overlay asks for its PostScript name.
+enum SubtitleFontRegistry {
+    static func register(_ url:URL) -> String? {
+        guard FileManager.default.fileExists(atPath:url.path) else { return nil }
+        var error:Unmanaged<CFError>?
+        _ = CTFontManagerRegisterFontsForURL(url as CFURL,.process,&error)
+        guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+              let descriptor = descriptors.first,
+              let name = CTFontDescriptorCopyAttribute(descriptor,kCTFontNameAttribute) as? String,
+              !name.isEmpty else { return nil }
+        return name
+    }
+}
+
+@MainActor @Observable final class SubtitleFontStore {
+    private(set) var files:[SubtitleFontFile]
+    private(set) var issue:String?
+    private static let key = "subtitleFontLibrary"
+    static var directory:URL {
+        URL.applicationSupportDirectory.appending(path:SubtitleFont.folder,directoryHint:.isDirectory)
+    }
+    init() {
+        files = SubtitleFont.decode(UserDefaults.standard.data(forKey:Self.key) ?? Data())
+        for file in files { _ = SubtitleFontRegistry.register(Self.directory.appending(path:file.fileName)) }
+    }
+    // importSubtitleFont: validate, copy to a temporary file, register, then publish.
+    // A failure leaves the previous font untouched.
+    func importFont(from url:URL) {
+        issue = nil
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let folder = Self.directory
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath:url.path)
+            let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+            let ext = try SubtitleFont.validate(displayName:url.lastPathComponent,bytes:size)
+            let id = UUID().uuidString
+            let name = SubtitleFont.storedName(id,ext)
+            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+            let temporary = folder.appending(path:"import-" + id + ".tmp")
+            let target = folder.appending(path:name)
+            try FileManager.default.copyItem(at:url,to:temporary)
+            guard let postScript = SubtitleFontRegistry.register(temporary) else {
+                try? FileManager.default.removeItem(at:temporary)
+                throw Failure("这个字体文件无法解析，已保留原字体")
+            }
+            try FileManager.default.moveItem(at:temporary,to:target)
+            files = SubtitleFont.add(SubtitleFontFile(id:id,displayName:url.lastPathComponent,
+                fileName:name,postScript:postScript,bytes:size,
+                addedAt:Date().timeIntervalSince1970),to:files)
+            save()
+        } catch {
+            issue = error.localizedDescription
+        }
+    }
+    func remove(_ file:SubtitleFontFile) {
+        try? FileManager.default.removeItem(at:Self.directory.appending(path:file.fileName))
+        files = SubtitleFont.remove(file.id,from:files)
+        save()
+    }
+    func exists(_ name:String) -> Bool {
+        FileManager.default.fileExists(atPath:Self.directory.appending(path:name).path)
+    }
+    private func save() {
+        UserDefaults.standard.set(SubtitleFont.encode(files),forKey:Self.key)
+    }
+}
 
 @MainActor @Observable final class CaptionSession {
     private(set) var identity = UUID()
@@ -117,6 +187,7 @@ struct CaptionOverlay: View {
     @AppStorage("captionTop") private var top = false
     @AppStorage("captionYellow") private var yellow = false
     @AppStorage("captionWords") private var words = true
+    @AppStorage("captionFont") private var font = ""
     private var fontWeight:Font.Weight {
         let weights:[Font.Weight] = [.ultraLight,.thin,.light,.regular,.medium,.semibold,.bold,.heavy,.black]
         return weights[max(1,min(weight,weights.count))-1]
@@ -136,12 +207,17 @@ struct CaptionOverlay: View {
         if let cue = CaptionDocument.row(session.rows(track),at:clock,delay:session.offset) {
             let base:CGFloat = width >= 840 ? (big ? 26:22) : width >= 600 ? (big ? 24:20) : (big ? 18:16)
             let size = (base - (first ? 0 : (big && width >= 600 ? 3:2))) * CGFloat(min(2.5,max(0.5,landscape ? full:scale)))
-            Text(styled(cue)).font(.system(size:size,weight:fontWeight))
+            Text(styled(cue)).font(captionFont(size))
                 .multilineTextAlignment(.center).foregroundStyle(yellow ? Color.yellow:Color.white)
                 .shadow(color:stroke > 0 ? .black:.clear,radius:stroke)
                 .padding(.vertical,2).padding(.horizontal,6)
                 .background(.black.opacity(min(1,max(0,opacity))),in:.rect(cornerRadius:4))
         }
+    }
+    // An imported font keeps the size and weight sliders; an unknown PostScript
+    // name falls back to the system face instead of an invisible caption.
+    private func captionFont(_ size:CGFloat) -> Font {
+        font.isEmpty ? .system(size:size,weight:fontWeight) : .custom(font,size:size).weight(fontWeight)
     }
     private func styled(_ cue:Subtitle) -> AttributedString {
         var text = AttributedString(cue.text)
@@ -162,6 +238,9 @@ struct CaptionOverlay: View {
 }
 
 struct CaptionAppearance: View {
+    @State private var fonts = SubtitleFontStore()
+    @State private var importing = false
+    @AppStorage("captionFont") private var font = ""
     @AppStorage("captionAuto") private var auto = 0
     @AppStorage("captionBig") private var big = false
     @AppStorage("captionScale") private var scale = 1.0
@@ -203,6 +282,28 @@ struct CaptionAppearance: View {
                     scale = 1; full = 1.5; opacity = 0.67; bottom = 24; padding = 24
                     stroke = 2; weight = 6; big = false; yellow = false; top = false; words = true
                 }
+            }
+            Section("字幕字体") {
+                Picker("字体",selection:$font) {
+                    Text("系统字体").tag("")
+                    ForEach(fonts.files,id:\.id) { file in Text(file.displayName).tag(file.postScript) }
+                }
+                Button("导入 TTF、OTF 或 TTC") { importing = true }
+                ForEach(fonts.files,id:\.id) { file in
+                    LabeledContent(file.displayName,value:SubtitleFont.size(file.bytes))
+                }.onDelete { index in
+                    for position in index where position < fonts.files.count {
+                        fonts.remove(fonts.files[position])
+                    }
+                }
+                if let issue = fonts.issue {
+                    Text(issue).font(.footnote).foregroundStyle(.red)
+                }
+            } footer: {
+                Text("字体只保存在本机，最多 12 个，单个不超过 32 MiB。导入失败会保留原字体；删除当前字体后回到系统字体。")
+            }
+            .fileImporter(isPresented:$importing,allowedContentTypes:[.font]) { result in
+                if case .success(let url) = result { fonts.importFont(from:url) }
             }
         }.navigationTitle("字幕偏好与样式")
     }
