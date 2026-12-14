@@ -112,13 +112,6 @@ struct SavedList: View {
                         NavigationLink { CacheExportView() } label: { Label("导出缓存",systemImage:"square.and.arrow.up") }
                     }
                     if library.stored.isEmpty && library.downloading.isEmpty { Empty("暂无离线视频", "arrow.down.circle") }
-                    ForEach(library.stored) { video in
-                        VStack(alignment: .leading) {
-                            VideoCard(item: video.item, compact: true)
-                            Text(ByteCountFormatter.string(fromByteCount: video.bytes, countStyle: .file) + (video.resources?.summary ?? ""))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }.swipeActions { Button("删除", role: .destructive) { library.removeDownload(video) } }
-                    }
                 case .notes:
                     if library.notes.isEmpty { Empty("可在视频详情中添加时间点笔记", "note.text") }
                     ForEach(library.notes) { note in

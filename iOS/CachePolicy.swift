@@ -14,6 +14,7 @@ struct CacheJob: Identifiable,Codable,Sendable {
     var total:Int64 = 0
     var attempts:Int? = nil
     var notBefore:Double? = nil
+    var createdAt:Double? = nil
     var id:String { item.key }
     var displayName:String { item.title + (item.cid > 0 ? " · \(item.cid)" : "") }
     var folderName:String { "pending-" + id }

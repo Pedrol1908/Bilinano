@@ -88,6 +88,11 @@
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadProgressUpdateGate.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflinePlaybackErrorPolicy.kt"
   ],
+  "DownloadListPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineEpisodeQueuePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadListQueryPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/util/PinyinUtils.kt"
+  ],
   "Privacy.swift Welcome.swift": [
     "app/src/main/java/com/android/purebilibili/feature/privacy/PrivacyAuthenticationPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/privacy/PrivacyAuthenticationPrompt.kt",

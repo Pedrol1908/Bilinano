@@ -15,6 +15,7 @@ struct SavedVideo: Identifiable, Codable {
     let separateAudio: Bool
     let bytes: Int64
     var resources: CacheInventory? = nil
+    var createdAt: Double? = nil
     var id: String { item.key }
     var folder: URL { LibraryFiles.folder.appendingPathComponent(id) }
     var video: URL { folder.appendingPathComponent("video.mp4") }
@@ -128,7 +129,12 @@ private struct Shelf: Codable {
         var known = Set(stored.map(\.id)).union(downloading)
         let batch = items.filter { CacheJob.valid($0) && known.insert($0.key).inserted }
         guard !batch.isEmpty else { message = "所选内容已缓存或已在队列中"; return }
-        cacheJobs += batch.map { CacheJob(item:$0,owner:owner,quality:Pai.quality[quality] == nil ? 80 : quality,resources:resources) }
+        let now = Date().timeIntervalSince1970
+        cacheJobs += batch.map { item in
+            var job = CacheJob(item:item,owner:owner,quality:Pai.quality[quality] == nil ? 80 : quality,resources:resources)
+            job.createdAt = now
+            return job
+        }
         saveQueue(); schedule()
     }
     func pauseCache(_ id:String) {
@@ -234,6 +240,8 @@ private struct Shelf: Codable {
     }
     private func installCache(_ job:CacheJob,_ entry:SavedVideo) throws {
         let storage = FileManager.default, folder = CacheTransfer.folder(job)
+        var saved = entry
+        saved.createdAt = Date().timeIntervalSince1970
         guard !stored.contains(where:{ $0.id == job.id }) else {
             cacheJobs.removeAll { $0.id == job.id }
             return
@@ -241,10 +249,10 @@ private struct Shelf: Codable {
         if storage.fileExists(atPath:entry.folder.path) {
             throw Failure("发现同名离线目录，已保留原文件")
         }
-        try storage.moveItem(at:folder,to:entry.folder)
-        do { try LibraryFiles.write([entry] + stored,name:"offline.json") }
-        catch { try? storage.moveItem(at:entry.folder,to:folder); throw error }
-        stored.insert(entry,at:0)
+        try storage.moveItem(at:folder,to:saved.folder)
+        do { try LibraryFiles.write([saved] + stored,name:"offline.json") }
+        catch { try? storage.moveItem(at:saved.folder,to:folder); throw error }
+        stored.insert(saved,at:0)
         cacheJobs.removeAll { $0.id == job.id }
     }
     var later: [Media] = []

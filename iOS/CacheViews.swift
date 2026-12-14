@@ -180,7 +180,17 @@ struct CacheQueue:View {
     @Environment(Library.self) private var library
     @AppStorage("cacheWifi") private var wifi = false
     @AppStorage("cacheParallel") private var parallel = 2
+    @AppStorage("downloadSort") private var sortKey = "recent_first"
     @State private var confirm:CacheJob?
+    @State private var query = ""
+    @State private var filter = DownloadListFilterMode.all
+    private var rows:[DownloadListRow] {
+        DownloadList.rows(jobs:library.cacheJobs,stored:library.stored)
+    }
+    private var entries:[DownloadListEntry] {
+        let sorted = DownloadList.filterAndSort(rows,query:query,order:DownloadListSortOrder.fromStorageKey(sortKey))
+        return DownloadList.filterEntries(DownloadList.buildEntries(sorted,groupMultiPart:true),mode:filter,allRows:rows)
+    }
     var body:some View {
         Section {
             Toggle("下载媒体文件时禁用蜂窝数据",isOn:$wifi)
@@ -197,38 +207,79 @@ struct CacheQueue:View {
                 }.buttonStyle(.borderless)
             }
         } header: { Text("缓存设置") } footer: {
-            Text("获取分集和播放地址仍可能使用蜂窝数据。更改网络和并发设置时会暂停队列。请在前台完成下载，关闭应用后可手动恢复。服务器不支持续传或资源发生变化时会重新下载。")
+            Text("获取分集和播放地址仍可能使用蜂窝数据。更改网络和并发设置时会暂停队列。请在前台完成下载，关闭应用后可手动恢复，失败会按 30 秒与 60 秒自动重试两次。服务器不支持续传或资源发生变化时会重新下载。")
         }.onChange(of:wifi) { library.pauseAllCache() }.onChange(of:parallel) { library.pauseAllCache() }
-        if !library.cacheJobs.isEmpty {
-            Section("缓存队列") {
-                ForEach(library.cacheJobs) { job in
-                    VStack(alignment:.leading,spacing:7) {
-                        Text(job.item.title).font(.subheadline.bold()).lineLimit(2)
-                        HStack {
-                            Text(job.track)
-                            if job.total > 0 {
-                                ProgressView(value:Double(job.offset),total:Double(job.total))
-                                Text(ByteCountFormatter.string(fromByteCount:job.offset,countStyle:.file))
+        if !rows.isEmpty {
+            Section {
+                TextField("搜索标题、UP 主或 BV 号",text:$query)
+                Picker("筛选",selection:$filter) {
+                    ForEach(DownloadListFilterMode.allCases,id:\.self) { mode in Text(mode.label).tag(mode) }
+                }
+                Picker("排序",selection:$sortKey) {
+                    ForEach(DownloadListSortOrder.allCases,id:\.self) { order in Text(order.label).tag(order.storageKey) }
+                }
+            }
+            Section("下载列表 \(entries.count)") {
+                ForEach(entries,id:\.key) { entry in
+                    switch entry {
+                    case .single(let row):
+                        CacheRow(row:row,confirm:$confirm)
+                    case .group(_,let title,let parts,_,_,let badge):
+                        DisclosureGroup {
+                            ForEach(parts,id:\.id) { row in CacheRow(row:row,confirm:$confirm) }
+                        } label: {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(title).font(.subheadline.bold()).lineLimit(2)
+                                Text("\(badge) · \(parts.count) 项").font(.caption).foregroundStyle(.secondary)
                             }
-                        }.font(.caption)
-                        if !job.issue.isEmpty { Text(job.issue).font(.caption).foregroundStyle(.secondary) }
-                        HStack {
-                            switch job.state {
-                            case .active,.queued:
-                                Text(job.state == .queued ? "等待中" : "缓存中")
-                                if job.state == .queued { Button("优先") { library.resumeCache(job.id,first:true) } }
-                                Button("暂停") { library.pauseCache(job.id) }
-                            case .paused,.failed:
-                                Button(job.state == .paused ? "继续" : "重试") { library.resumeCache(job.id) }
-                            }
-                            Spacer()
-                            Button("移除",role:.destructive) { confirm = job }
-                        }.buttonStyle(.borderless).font(.footnote)
-                    }.disabled(library.discarding.contains(job.id))
+                        }
+                    }
                 }
             }.confirmationDialog("移除任务并清理已下载的分段？",isPresented:Binding(get:{confirm != nil},set:{if !$0 {confirm = nil}}),presenting:confirm) { job in
                 Button("移除",role:.destructive) { library.discardCache(job.id) }
             }
         }
+    }
+}
+
+struct CacheRow:View {
+    let row:DownloadListRow
+    @Binding var confirm:CacheJob?
+    @Environment(Library.self) private var library
+    var body:some View {
+        if let video = library.stored.first(where:{ $0.id == row.id }) {
+            VStack(alignment:.leading,spacing:5) {
+                VideoCard(item:video.item,compact:true)
+                Text(ByteCountFormatter.string(fromByteCount:video.bytes,countStyle:.file) + (video.resources?.summary ?? ""))
+                    .font(.caption).foregroundStyle(.secondary)
+            }.swipeActions { Button("删除",role:.destructive) { library.removeDownload(video) } }
+        } else if let job = library.cacheJobs.first(where:{ $0.id == row.id }) {
+            jobRow(job)
+        }
+    }
+    private func jobRow(_ job:CacheJob) -> some View {
+        VStack(alignment:.leading,spacing:7) {
+            Text(job.item.title).font(.subheadline.bold()).lineLimit(2)
+            HStack {
+                Text(job.track)
+                if job.total > 0 {
+                    ProgressView(value:Double(job.offset),total:Double(job.total))
+                    Text(ByteCountFormatter.string(fromByteCount:job.offset,countStyle:.file))
+                }
+            }.font(.caption)
+            if !job.issue.isEmpty { Text(job.issue).font(.caption).foregroundStyle(.secondary) }
+            HStack {
+                switch job.state {
+                case .active,.queued:
+                    Text(job.state == .queued ? "等待中" : "缓存中")
+                    if job.state == .queued { Button("优先") { library.resumeCache(job.id,first:true) } }
+                    Button("暂停") { library.pauseCache(job.id) }
+                case .paused,.failed:
+                    Button(job.state == .paused ? "继续" : "重试") { library.resumeCache(job.id) }
+                }
+                Spacer()
+                Button("移除",role:.destructive) { confirm = job }
+            }.buttonStyle(.borderless).font(.footnote)
+        }.disabled(library.discarding.contains(job.id))
     }
 }
