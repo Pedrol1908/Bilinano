@@ -328,6 +328,8 @@ private struct EditPostSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(Library.self) private var library
     @State private var text: String
+    @State private var privatePub = false
+    @State private var closeComment = false
     @State private var busy = false
     @State private var failure: String?
     init(id:String,original:String,pictures:[DynamicPicture],topic:DynamicEditTopic? = nil,
@@ -350,6 +352,10 @@ private struct EditPostSheet: View {
                 if !pictures.isEmpty {
                     Section { Text("保存时会保留这 \(pictures.count) 张图片").font(.footnote).foregroundStyle(.secondary) }
                 }
+                Section("发布选项") {
+                    Toggle("仅自己可见", isOn: $privatePub)
+                    Toggle("关闭评论", isOn: $closeComment)
+                }
                 if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
             }
             .navigationTitle("编辑动态").navigationBarTitleDisplayMode(.inline)
@@ -357,7 +363,7 @@ private struct EditPostSheet: View {
                 ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement:.confirmationAction) {
                     Button(busy ? "保存中…" : "保存") { Task { await save() } }
-                        .disabled(busy || text.trimmed.isEmpty || text.trimmed == original.trimmed)
+                        .disabled(busy || text.trimmed.isEmpty || (text.trimmed == original.trimmed && !privatePub && !closeComment))
                 }
             }
         }
@@ -368,11 +374,13 @@ private struct EditPostSheet: View {
         defer { busy = false }
         do {
             let value = text.trimmed
+            let option: DynamicEditOption? = (privatePub || closeComment)
+                ? DynamicEditOption(privatePub: privatePub ? 1 : nil, closeComment: closeComment ? 1 : nil) : nil
             try await Service.shared.editDynamic(dynamicID:id,text:value,title:"",
                                                  csrf:await Service.shared.csrf,
                                                  mid:library.account?.id ?? 0,
                                                  pictures:pictures,
-                                                 topic:topic,voteID:voteID,voteTitle:voteTitle)
+                                                 topic:topic,option:option,voteID:voteID,voteTitle:voteTitle)
             onSaved(value)
             dismiss()
         } catch { failure = error.localizedDescription }

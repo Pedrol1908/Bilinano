@@ -416,12 +416,13 @@ extension Service {
     // DynamicCreateRepository.edit: a text-only edit signs the same query WBI uses.
     func editDynamic(dynamicID:String,text:String,title:String,csrf:String,mid:Int,
                      pictures:[DynamicPicture] = [], topic:DynamicEditTopic? = nil,
+                     option: DynamicEditOption? = nil,
                      voteID:Int = 0, voteTitle:String = "") async throws {
         guard !csrf.trimmed.isEmpty else { throw Failure("请先登录",-101) }
         let upload = DynamicEdit.uploadID(mid:mid,seconds:Int(Date.now.timeIntervalSince1970),
                                           random:Int.random(in:1000...9999))
         let body = try DynamicEdit.body(dynamicID:dynamicID,text:text,title:title,uploadID:upload,
-                                        pictures:pictures,topic:topic,voteID:voteID,voteTitle:voteTitle)
+                                        pictures:pictures,topic:topic,option:option,voteID:voteID,voteTitle:voteTitle)
         _ = try await requestJSON(.editFeedDynamic,DynamicEdit.query(csrf:csrf,uploadID:upload),
                                   body:body,signed:true)
     }

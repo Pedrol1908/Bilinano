@@ -2311,4 +2311,11 @@ let liveVotePlain = Wire(["cmd":"DM_INTERACTION","data":["type":101,"data":#"{"q
 check(LiveVoteRules.interaction(liveVotePlain)?.status == 4,"missing vote status defaults active")
 check(LiveVoteRules.interaction(Wire(["cmd":"DM_INTERACTION","data":["type":101,"data":"not-json"]])) == nil,"invalid nested vote JSON is ignored")
 
+// DynamicEditOption only emits fields that the edit form actually toggled.
+let optionOnlyPrivate = DynamicEditOption(privatePub:1)
+check(optionOnlyPrivate.fields.count == 1 && optionOnlyPrivate.fields["private_pub"] as? Int == 1,"edit option keeps only set fields")
+let optionTimed = DynamicEditOption(timerPubTime:123)
+check(optionTimed.fields["timer_pub_time"] as? Int == 123 && optionTimed.fields["close_comment"] == nil,"edit option timer field")
+check(DynamicEditOption().fields.isEmpty,"empty edit option has no fields")
+
 print("Passed \(checks) BiliPai policy and model checks.")
