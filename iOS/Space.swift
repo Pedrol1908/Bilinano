@@ -71,6 +71,7 @@ struct SpacePanel: View {
             }.font(.subheadline)
             NavigationLink("Aicu 公开记录查询") { AicuPage(initial: person.mid) }.font(.footnote)
             NavigationLink("充电排行") { SpaceUpowerRankPage(mid:person.mid,name:person.name) }.font(.footnote)
+            NavigationLink("大航海") { SpaceGuardPage(mid:person.mid,name:person.name) }.font(.footnote)
             if let me = library.account, !mine {
                 HStack {
                     if let chat = Conversation(Wire(["talker_id":person.mid,"session_type":1,
@@ -156,6 +157,49 @@ private struct SpaceUpowerRankPage: View {
         if let selected { params["privilege_type"] = String(selected) }
         do { page = SpaceShop.upower(try await Service.shared.request(.getUpowerRank,params)) }
         catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct SpaceGuardPage: View {
+    let mid:Int
+    let name:String
+    @State private var items:[SpaceShop.SpaceGuardItem] = []
+    @State private var page = 1
+    @State private var hasMore = false
+    @State private var busy = false
+    @State private var error:String?
+    var body: some View {
+        List {
+            if !items.isEmpty {
+                Section("大航海 · (items.count)") {
+                    ForEach(items) { item in
+                        HStack(spacing:12) {
+                            Cover(item.face,symbol:"person.fill").frame(width:38,height:38).clipShape(Circle())
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(item.username.isEmpty ? "用户(item.uid)" : item.username).lineLimit(1)
+                                if item.guardLevel > 0 { Text("大航海等级 (item.guardLevel)").font(.caption).foregroundStyle(.secondary) }
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+                if hasMore { ProgressView().task { await load() } }
+            } else if let error { Text(error).foregroundStyle(.secondary) }
+            else { ProgressView().task { await load() } }
+        }.navigationTitle("大航海 · " + name)
+    }
+    private func load() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        do {
+            let data = try await Service.shared.request(.getMemberGuard,
+                ["ruid":String(mid),"page":String(page),"page_size":"20"])
+            let result = SpaceShop.guardPage(data)
+            if page == 1 { items = result.items } else { items += result.items }
+            hasMore = result.hasMore
+            if result.hasMore { page += 1 }
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 }
 

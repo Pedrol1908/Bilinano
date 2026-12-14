@@ -90,6 +90,31 @@ enum SpaceShop {
         return SpaceUpowerPage(items:items,levels:levels,selected:selected,total:total)
     }
 
+    struct SpaceGuardItem: Identifiable, Equatable, Sendable {
+        let uid:Int
+        let username:String
+        let face:String
+        let guardLevel:Int
+        var id:Int { uid }
+    }
+
+    struct SpaceGuardPage: Equatable, Sendable {
+        let items:[SpaceGuardItem]
+        let hasMore:Bool
+    }
+
+    // Member guard: guard_top_list uses uid/username/face/guard_level.
+    static func guardPage(_ data:Wire) -> SpaceGuardPage {
+        let root = data["data"].exists ? data["data"] : data
+        var items:[SpaceGuardItem] = []
+        for row in root["guard_top_list"].list {
+            guard row["uid"].int > 0 else { continue }
+            items.append(SpaceGuardItem(uid:row["uid"].int,username:row["username"].text,
+                                        face:row["face"].text,guardLevel:row["guard_level"].int))
+        }
+        return SpaceGuardPage(items:items,hasMore:root["has_more"].int == 1)
+    }
+
     static func webURL(_ raw: String) -> String? {
         let trimmed = raw.trimmed
         guard !trimmed.isEmpty,let url = URL(string: trimmed) else { return nil }
