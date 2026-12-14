@@ -652,6 +652,14 @@ check(SponsorBlockSegments.marker(manualSegments,at:35,behaviors:manualBehaviors
 check(SponsorBlockSegments.marker(manualSegments,at:25,behaviors:manualBehaviors2) == nil,"outside every segment there is no banner")
 check(SponsorBlockSegments.markers(manualSegments,behaviors:manualBehaviors2).map(\.uuid) == ["m1","m2"],"progress markers skip disabled categories")
 check(SponsorBlockSegments.marker(manualSegments,at:15,behaviors:autoBehaviors)?.uuid == "m1","automatic segments also expose a marker")
+// 0.4.83 · progress bar ranges clamp to the duration and keep poi highlights.
+let trackBehaviors: [String: SponsorBehavior] = ["sponsor":.automatic,"intro":.automatic,"poi_highlight":.marker]
+let trackRows = SponsorBlockSegments.tracks(segments,duration:55,behaviors:trackBehaviors)
+check(trackRows.map(\.uuid) == ["a","c"] && trackRows.last?.end == 55,"progress tracks keep drawn categories and clip the tail")
+check(SponsorBlockSegments.tracks(segments,duration:0,behaviors:trackBehaviors).isEmpty,"no duration gives no progress tracks")
+check(SponsorBlockSegments.tracks(segments,duration:55,behaviors:["sponsor":.disabled,"intro":.disabled,"poi_highlight":.disabled]).isEmpty,"disabled categories draw no progress tracks")
+let clippedTrack = SponsorBlockSegments.tracks([SponsorSegment(start:-5,end:10,category:"sponsor",action:"skip",uuid:"n")],duration:20,behaviors:["sponsor":.automatic])
+check(clippedTrack.first?.start == 0 && clippedTrack.first?.end == 10,"a negative start clamps to zero")
 
 
 

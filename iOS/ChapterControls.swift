@@ -7,12 +7,22 @@ struct ChapterRibbon: View {
     let segments:[Chapter]
     @AppStorage("sakura") private var skin = false
     private var highlight:Color { skin ? .sakura("seekbarAccent") : .accentColor }
+    private func sponsorColor(_ key:String) -> Color {
+        Color(paiHex: SponsorBlock.category(key)?.color ?? "#FF8A65")
+    }
     var body: some View {
         let total = max(1,engine.duration)
         let position = engine.clock
+        let sponsors = SponsorBlockSegments.tracks(engine.sponsorSegments,duration:total,behaviors:engine.sponsorBehaviors)
         GeometryReader { proxy in
             let width = max(1,proxy.size.width)
             Canvas { context, bounds in
+                if segments.isEmpty {
+                    let track = CGRect(x:0,y:9,width:width,height:5)
+                    context.fill(Path(roundedRect:track,cornerRadius:2),with:.color(.gray.opacity(0.35)))
+                    let played = CGRect(x:0,y:9,width:width*min(1,max(0,position/total)),height:5)
+                    context.fill(Path(roundedRect:played,cornerRadius:2),with:.color(highlight))
+                }
                 for segment in segments {
                     let x = width * segment.start/total
                     let length = max(1,width * (segment.end-segment.start)/total - 2)
@@ -24,17 +34,27 @@ struct ChapterRibbon: View {
                         context.fill(Path(roundedRect:played,cornerRadius:2),with:.color(highlight))
                     }
                 }
+                for sponsor in sponsors {
+                    let x = width * sponsor.start/total
+                    let length = max(2,width * (sponsor.end-sponsor.start)/total)
+                    let rect = CGRect(x:x,y:9,width:length,height:5)
+                    context.fill(Path(roundedRect:rect,cornerRadius:2),with:.color(sponsorColor(sponsor.category)))
+                }
                 let cx = min(width-5,max(5,width*position/total))
                 context.fill(Path(ellipseIn:CGRect(x:cx-5,y:6.5,width:10,height:10)),with:.color(highlight))
             }.contentShape(Rectangle())
                 .onTapGesture { point in
                     if let chapter = Chapter.at(point.x/width*total,in:segments) { engine.jumpChapter(chapter) }
+                    else if segments.isEmpty { engine.seek(point.x/width*total) }
                 }
         }.frame(height:23).padding(.horizontal,14)
-            .accessibilityElement().accessibilityLabel("章节进度")
-            .accessibilityValue(Chapter.at(position,in:segments)?.text ?? "章节间隙")
+            .accessibilityElement()
+            .accessibilityLabel(segments.isEmpty ? "播放进度" : "章节进度")
+            .accessibilityValue(segments.isEmpty ? Format.clock(Int(position)) : (Chapter.at(position,in:segments)?.text ?? "章节间隙"))
             .accessibilityAdjustableAction { direction in
-                if let target = Chapter.adjacent(position,in:segments,forward:direction == .increment) {
+                if segments.isEmpty {
+                    engine.seek(position + (direction == .increment ? 10 : -10))
+                } else if let target = Chapter.adjacent(position,in:segments,forward:direction == .increment) {
                     engine.jumpChapter(target)
                 }
             }

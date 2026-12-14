@@ -254,8 +254,8 @@ import MediaPlayer
     private(set) var ready = false
     private(set) var offline = false
     private(set) var abLoop = AbLoop()
-    @ObservationIgnored private var sponsorSegments: [SponsorSegment] = []
-    @ObservationIgnored private var sponsorBehaviors: [String: SponsorBehavior] = [:]
+    private(set) var sponsorSegments: [SponsorSegment] = []
+    private(set) var sponsorBehaviors: [String: SponsorBehavior] = [:]
     @ObservationIgnored private var sponsorSkipped = Set<String>()
     private(set) var sponsorMarker: SponsorSegment?
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?

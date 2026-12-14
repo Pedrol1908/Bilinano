@@ -164,7 +164,7 @@ struct DetailPlayer: View {
             HStack(spacing:0) {
                 VStack(spacing:0) {
                     let height = landscape ? geo.size.height : min(geo.size.height * 0.48, geo.size.width * 9/16)
-                    let bar = chapterPosition != 0 && !segments.isEmpty
+                    let bar = chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorSegments.isEmpty)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
                     screen(landscape).frame(height:max(1,height - (bar ? 23 : 0)))
                     if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }

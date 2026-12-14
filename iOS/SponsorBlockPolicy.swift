@@ -271,6 +271,23 @@ enum SponsorBlockSegments {
         })
     }
 
+    // Progress-bar ranges: drawn categories clipped to the duration, empty ranges dropped.
+    static func tracks(_ segments: [SponsorSegment], duration: Double,
+                       behaviors: [String: SponsorBehavior]) -> [SponsorSegment] {
+        guard duration > 0, duration.isFinite else { return [] }
+        var rows: [SponsorSegment] = []
+        for segment in sorted(segments) {
+            guard segment.action == "skip" || segment.action == "full" || segment.action == "poi" else { continue }
+            guard SponsorBlock.behavior(category: segment.category, raw: behaviors, fallback: .disabled) != .disabled else { continue }
+            let start = min(max(segment.start, 0), duration)
+            let end = min(max(segment.end, 0), duration)
+            guard end > start else { continue }
+            rows.append(SponsorSegment(start: start, end: end, category: segment.category,
+                                       action: segment.action, uuid: segment.uuid))
+        }
+        return rows
+    }
+
     // The end of the segment covering the position, for callers that only need the target.
     static func skipTarget(_ segments: [SponsorSegment], at seconds: Double,
                            behaviors: [String: SponsorBehavior],

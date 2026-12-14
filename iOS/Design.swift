@@ -6,6 +6,10 @@ extension Color {
         self.init(.sRGB, red: Double(value >> 16 & 255)/255, green: Double(value >> 8 & 255)/255,
                   blue: Double(value & 255)/255)
     }
+    init(paiHex value: String) {
+        let text = value.hasPrefix("#") ? String(value.dropFirst()) : value
+        self.init(pai: Int(text, radix: 16) ?? 0)
+    }
     static func sakura(_ key:String) -> Color {
         let light = PaiRules.skin(dark:false,key:key) ?? Pai.BiliPink
         let dark = PaiRules.skin(dark:true,key:key) ?? Pai.BiliPink
