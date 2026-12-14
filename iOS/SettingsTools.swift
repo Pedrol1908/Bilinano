@@ -181,7 +181,7 @@ struct CloudArchive: View {
                 TextField("HTTPS WebDAV 目录",text:$address).keyboardType(.URL)
                 TextField("用户名",text:$user)
                 SecureField("应用密码",text:$password)
-            } footer: { Text("凭据仅用于本页的请求。备份位置为 BiliPai/backups/BiliPai-iOS-settings.json，内容与配置分享相同。") }
+            } footer: { Text("凭据仅用于本页的请求。每次上传都会在 BiliPai/backups 下写入一个时间戳快照，默认保留 7 份，内容与配置分享相同。") }
             Section {
                 Button("测试连接") { submit("test") }
                 Button("上传当前配置") { confirm = true }
@@ -220,10 +220,14 @@ struct CloudArchive: View {
             defer { busy = false }
             do {
                 let client = try DAV(address:address,username:user,password:password)
-                let raw = action == "PUT" ? try ConfigProfile.make() : nil
-                let response = try await client.perform(action,data:raw)
-                if action == "GET" { values = try ConfigProfile.inspect(response) }
-                else { message = action == "test" ? "连接成功" : "配置已上传" }
+                if action == "PUT" {
+                    message = "已上传 " + (try await client.upload(try ConfigProfile.make()))
+                } else if action == "GET" {
+                    values = try ConfigProfile.inspect(try await client.fetch(try await client.latest()))
+                } else {
+                    _ = try await client.perform("test")
+                    message = "连接成功"
+                }
                 versions = try await client.list()
             } catch { message = error.localizedDescription }
         }

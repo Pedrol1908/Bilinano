@@ -145,16 +145,33 @@ struct DAV: Sendable {
     }
     // WebDavBackupService: list, restore and prune share the same folder as the
     // manual backup. Directory creation stays with perform("PUT").
-    private func backups() async throws -> URL {
+    private func backups(create:Bool = false) async throws -> URL {
         var folder = root
         let first = try await exchange("PROPFIND",folder)
         guard (200...299).contains(first.0) else { throw Failure("WebDAV 目录不可用，HTTP \(first.0)") }
         for segment in ["BiliPai","backups"] {
             folder = folder.appendingPathComponent(segment,isDirectory:true)
-            let (status,_) = try await exchange("PROPFIND",folder)
+            var (status,_) = try await exchange("PROPFIND",folder)
+            if status == 404 && create { status = try await exchange("MKCOL",folder).0 }
             guard (200...299).contains(status) else { throw Failure("备份目录不可用，HTTP \(status)") }
         }
         return folder
+    }
+    // backupNow: every upload writes a timestamped snapshot, then prunes the rest.
+    func upload(_ data:Data, maxRetained:Int = WebDav.defaultMaxRemote) async throws -> String {
+        let folder = try await backups(create:true)
+        let name = WebDav.fileName(Date.now.timeIntervalSince1970 * 1000)
+        let (status,_) = try await exchange("PUT",folder.appendingPathComponent(name),data:data)
+        guard (200...299).contains(status) else { throw Failure("上传失败，HTTP \(status)") }
+        _ = try? await prune(maxRetained)
+        return name
+    }
+    // restoreLatest: the newest snapshot wins.
+    func latest() async throws -> WebDavBackupEntry {
+        guard let entry = WebDav.selectLatest(try await list()) else {
+            throw Failure("未找到可恢复的备份文件")
+        }
+        return entry
     }
     func list() async throws -> [WebDavBackupEntry] {
         let folder = try await backups()

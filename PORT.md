@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.4.51 功能对照
+# BiliPai 0.13.3 与 iOS 0.4.52 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -58,7 +58,7 @@
 | ExternalMedia | 系统 | 从文件选择器打开系统可解码的本机视频与音频 | Audio.swift |
 | BottomBarSettings | 部分 | 动态、历史、听视频标签的显示与收起行为，未支持任意重排 | SettingsTools.swift |
 | SettingsShare | 部分 | 导入与导出 iOS JSON 选项，校验白名单和数值范围，不承诺 Android 配置兼容 | Preferences.swift |
-| WebDavBackup | 部分 | HTTPS 连接测试、手动上传配置和预览恢复。远端快照的命名、PROPFIND 解析、最新版选择、保留数量与清理、目录探测（已存在/创建/回退确认）、基址与目录规范化、自动备份的完整性与 24 小时周期已按上游移植（WebDavBackupPolicy.swift），远端版本的列出、预览恢复与删除已接 HTTP（Preferences.swift 的 DAV），设置页可刷新列表、点行预览、左滑删除；无自动计划的实际调度、Android ZIP 全量恢复 | Preferences.swift |
+| WebDavBackup | 部分 | HTTPS 连接测试、手动上传配置和预览恢复。远端快照的命名、PROPFIND 解析、最新版选择、保留数量与清理、目录探测（已存在/创建/回退确认）、基址与目录规范化、自动备份的完整性与 24 小时周期已按上游移植（WebDavBackupPolicy.swift），远端版本的列出、预览恢复与删除已接 HTTP（Preferences.swift 的 DAV），设置页可刷新列表、点行预览、左滑删除；上传改为写时间戳快照并按保留数清理，“下载并预览”取最新一份。无自动计划的实际调度、Android ZIP 全量恢复 | Preferences.swift |
 | TipsSettings | 部分 | 设置中的使用指南，无全部分步提示开关 | SettingsTools.swift |
 | KeyboardShortcutsSettings | 部分 | 视频播放暂停、快进快退和弹幕切换，支持调整步长，无自定义键位 | Controls.swift |
 | GamepadControlSettings | 部分 | 配对的扩展手柄 A、方向键及 Y 操作，需真机联调 | Controls.swift |
