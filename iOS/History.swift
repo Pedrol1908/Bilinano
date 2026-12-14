@@ -36,7 +36,11 @@ struct History: View {
                 if online && library.account == nil { LoginPrompt() }
                 else {
                     ForEach(rows, id: \.key) { item in
-                        VideoCard(item: item, compact: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            VideoCard(item: item, compact: true)
+                            Text(ProgressDisplayPolicy.historyLabel(item.progress, duration: item.duration))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
                             .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                             .listRowBackground(Color.clear).listRowSeparator(.hidden)
                             .swipeActions {

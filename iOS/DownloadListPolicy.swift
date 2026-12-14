@@ -418,6 +418,15 @@ enum DownloadList {
         }
     }
 
+    // The offline page offers the cached video that was watched the furthest.
+    static func offlineResume(_ stored: [SavedVideo], position: (SavedVideo) -> Int) -> SavedVideo? {
+        let rows = stored.map { DownloadListRow(stored: $0, position: max(0, position($0))) }
+        guard let pick = mostRecentResume(rows, playable: { row in stored.contains { $0.id == row.id } }) else {
+            return nil
+        }
+        return stored.first { $0.id == pick.id }
+    }
+
     static func rows(jobs: [CacheJob], stored: [SavedVideo], position: (String) -> Int = { _ in 0 }) -> [DownloadListRow] {
         jobs.map { DownloadListRow(job: $0, position: position($0.id)) } +
             stored.map { DownloadListRow(stored: $0, position: position($0.id)) }

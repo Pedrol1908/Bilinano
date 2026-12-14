@@ -16,6 +16,15 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.77 的变化
+
+把两处“策略已移植但没接界面”的地方接上：
+
+- 历史列表每行加一行进度文案：已看完 / 已看 / 时长 / 已看时长（用上一轮移植的 `ProgressDisplayPolicy.historyLabel`），云端与本机记录都显示。
+- 离线页顶部加“继续播放”：从已缓存视频里挑看过最远的一条（至少 5 秒），点开直接跳到上次位置。判定用 `DownloadList.offlineResume`，没有足够进度时不显示入口。
+
+本轮只改界面接线与一个可测试的挑选函数，没有在构建机出包；真实历史与离线页表现仍需真机核对。
+
 ## 0.4.76 的变化
 
 封面上的进度条改用上游规则（`iOS/ProgressDisplayPolicy.swift`，按 `VideoProgressDisplayPolicy` 与 `WatchLaterProgressPolicy` 移植）：

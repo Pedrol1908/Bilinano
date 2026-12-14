@@ -574,6 +574,15 @@ let laterDone = ProgressDisplayPolicy.watchLater(progress:-1,duration:100,viewed
 check(!laterDone.showBar && laterDone.fraction == 0,"a watched later row keeps no bar")
 check(ProgressDisplayPolicy.watchLater(progress:40,duration:100,viewed:false).fraction == 0.4,"watch later keeps its own fraction")
 check(ProgressDisplayPolicy.historyLabel(-1,100) == "已看完" && ProgressDisplayPolicy.historyLabel(0,0) == "已看" && ProgressDisplayPolicy.historyLabel(0,100) == "01:40" && ProgressDisplayPolicy.historyLabel(30,100) == "00:30/01:40","history progress labels")
+// 0.4.77 · the offline page offers the cached video watched the furthest.
+var secondClip = longClip
+secondClip.cid = 4242
+let offlineOne = SavedVideo(item: longClip, separateAudio: false, bytes: 10)
+let offlineTwo = SavedVideo(item: secondClip, separateAudio: false, bytes: 20)
+let pickedOffline = DownloadList.offlineResume([offlineOne,offlineTwo]) { entry in entry.item.cid == 4242 ? 90_000 : 12_000 }
+check(pickedOffline?.item.cid == 4242,"the cached video watched the furthest is offered")
+check(DownloadList.offlineResume([offlineOne]) { _ in 3_000 } == nil,"a position under five seconds is not offered")
+check(DownloadList.offlineResume([offlineOne]) { _ in 12_000 }?.item.cid == longClip.cid,"a single watched video is offered")
 
 
 

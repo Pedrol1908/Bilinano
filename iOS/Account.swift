@@ -84,6 +84,10 @@ struct SavedList: View {
     enum Mode: String { case favorites = "我的收藏", offline = "离线缓存", notes = "本机笔记" }
     let mode: Mode
     @Environment(Library.self) private var library
+    // DownloadListQueryPolicy: the cached video watched the furthest.
+    private var recentOffline: SavedVideo? {
+        DownloadList.offlineResume(library.stored) { max(0, library.savedPosition($0.item)) * 1000 }
+    }
     @State private var folders: [CollectionFolder] = []
     @State private var editor: CollectionFolder?
     @State private var removing: CollectionFolder?
@@ -109,6 +113,11 @@ struct SavedList: View {
                     }
                 case .offline:
                     CacheQueue()
+                    if let resume = recentOffline {
+                        NavigationLink { Detail(item: resume.item, jump: resume.position / 1000) } label: {
+                            Label("继续播放 " + resume.item.title, systemImage: "play.circle")
+                        }.lineLimit(1)
+                    }
                     if !library.stored.isEmpty {
                         NavigationLink { CacheExportView() } label: { Label("导出缓存",systemImage:"square.and.arrow.up") }
                     }
