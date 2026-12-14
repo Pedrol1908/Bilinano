@@ -189,7 +189,8 @@ struct UpdateCard: View {
         .sheet(isPresented: $reposting) { PublishSheet(repost: item.id) {} }
         .sheet(isPresented: $editing) {
             EditPostSheet(id:item.id,original:shownText,pictures:item.pictures,
-                          topic:item.topic["id"].int > 0 ? DynamicEditTopic(id:item.topic["id"].int,name:item.topic["name"].text) : nil) { edited = $0 }
+                          topic:item.topic["id"].int > 0 ? DynamicEditTopic(id:item.topic["id"].int,name:item.topic["name"].text) : nil,
+                          voteID:item.voteSummary?.id ?? 0,voteTitle:item.voteSummary?.title ?? "") { edited = $0 }
                 .presentationDetents([.medium,.large])
         }
         .problem($failure)
@@ -292,17 +293,22 @@ private struct EditPostSheet: View {
     let original: String
     let pictures: [DynamicPicture]
     let topic: DynamicEditTopic?
+    let voteID: Int
+    let voteTitle: String
     let onSaved: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(Library.self) private var library
     @State private var text: String
     @State private var busy = false
     @State private var failure: String?
-    init(id:String,original:String,pictures:[DynamicPicture],topic:DynamicEditTopic? = nil,onSaved:@escaping (String)->Void) {
+    init(id:String,original:String,pictures:[DynamicPicture],topic:DynamicEditTopic? = nil,
+         voteID:Int = 0,voteTitle:String = "",onSaved:@escaping (String)->Void) {
         self.id = id
         self.original = original
         self.pictures = pictures
         self.topic = topic
+        self.voteID = voteID
+        self.voteTitle = voteTitle
         self.onSaved = onSaved
         _text = State(initialValue: original)
     }
@@ -337,7 +343,7 @@ private struct EditPostSheet: View {
                                                  csrf:await Service.shared.csrf,
                                                  mid:library.account?.id ?? 0,
                                                  pictures:pictures,
-                                                 topic:topic)
+                                                 topic:topic,voteID:voteID,voteTitle:voteTitle)
             onSaved(value)
             dismiss()
         } catch { failure = error.localizedDescription }

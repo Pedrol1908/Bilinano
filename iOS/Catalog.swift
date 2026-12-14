@@ -15,6 +15,13 @@ struct Update: Identifiable, Sendable {
     var subject: Subject { Subject(dynamic: raw) }
     var topic: Wire { raw["modules"]["module_dynamic"]["topic"] }
     var stat: Wire { raw["modules"]["module_stat"] }
+    // DynamicAdditional.vote holds the poll; older link cards keep it under major.vote.
+    var voteSummary: (id: Int, title: String)? {
+        let module = raw["modules"]["module_dynamic"]
+        let row = module["additional"]["vote"].exists ? module["additional"]["vote"] : module["major"]["vote"]
+        let id = row["vote_id"].int
+        return id > 0 ? (id, row["title"].text) : nil
+    }
     var images: [String] {
         pictures.map(\.url)
     }
@@ -360,12 +367,13 @@ extension Service {
 
     // DynamicCreateRepository.edit: a text-only edit signs the same query WBI uses.
     func editDynamic(dynamicID:String,text:String,title:String,csrf:String,mid:Int,
-                     pictures:[DynamicPicture] = [], topic:DynamicEditTopic? = nil) async throws {
+                     pictures:[DynamicPicture] = [], topic:DynamicEditTopic? = nil,
+                     voteID:Int = 0, voteTitle:String = "") async throws {
         guard !csrf.trimmed.isEmpty else { throw Failure("请先登录",-101) }
         let upload = DynamicEdit.uploadID(mid:mid,seconds:Int(Date.now.timeIntervalSince1970),
                                           random:Int.random(in:1000...9999))
         let body = try DynamicEdit.body(dynamicID:dynamicID,text:text,title:title,uploadID:upload,
-                                        pictures:pictures,topic:topic)
+                                        pictures:pictures,topic:topic,voteID:voteID,voteTitle:voteTitle)
         _ = try await requestJSON(.editFeedDynamic,DynamicEdit.query(csrf:csrf,uploadID:upload),
                                   body:body,signed:true)
     }

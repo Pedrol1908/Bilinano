@@ -2200,6 +2200,9 @@ check((topicEdit?["topic"] as? [String:Any])?["id"] as? Int == 12 && (topicEdit?
 let optionEdit = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:"",uploadID:"u",
                                           option:DynamicEditOption(privatePub:1,closeComment:1)))?["dyn_req"] as? [String:Any]
 check((optionEdit?["option"] as? [String:Any])?["private_pub"] as? Int == 1 && (optionEdit?["option"] as? [String:Any])?["close_comment"] as? Int == 1,"edit carries the publish options")
+let voteEdit = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:"",uploadID:"u",voteID:77,voteTitle:"投票标题"))?["dyn_req"] as? [String:Any]
+let voteItems = (voteEdit?["content"] as? [String:Any])?["contents"] as? [[String:Any]]
+check(voteItems?.count == 3 && voteItems?[1]["type"] as? Int == 4 && voteItems?[1]["biz_id"] as? String == "77" && voteItems?[1]["raw_text"] as? String == "投票标题","edit keeps the poll item")
 check(DynamicPicture(url:"u",width:1,height:2,size:0).fields["img_size"] as? Double == 0,"picture size can be zero")
 
 // Update.pictures follows the pinned upstream fixtures:
