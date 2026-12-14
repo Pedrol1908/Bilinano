@@ -104,7 +104,10 @@ struct UpdateCard: View {
     @State private var busy = false
     @State private var reposting = false
     @State private var deleting = false
+    @State private var editing = false
+    @State private var edited: String?
     @State private var failure: String?
+    private var shownText: String { edited ?? item.text }
     private var liked: Bool { like ?? item.stat["like"]["status"].yes }
     private var likes: Int {
         max(0, item.stat["like"]["count"].int + (liked ? 1 : 0) - (item.stat["like"]["status"].yes ? 1 : 0))
@@ -128,6 +131,7 @@ struct UpdateCard: View {
                         Link("在哔哩哔哩打开", destination: link)
                     }
                     if library.account?.id == item.mid {
+                        Button("编辑动态") { editing = true }
                         Button("删除动态", role: .destructive) { deleting = true }
                     }
                 } label: { Image(systemName: "ellipsis").frame(width: 32,height: 32) }.accessibilityLabel("更多操作")
@@ -138,11 +142,11 @@ struct UpdateCard: View {
                     Timeline(source: .topic(item.topic["id"].int)).navigationTitle(title)
                 } label: { Text("#\(title)#").font(.subheadline.bold()) }
             }
-            if !item.text.isEmpty {
-                if detail { Text(item.text).textSelection(.enabled) }
+            if !shownText.isEmpty {
+                if detail { Text(shownText).textSelection(.enabled) }
                 else {
                     NavigationLink { PostDetail(item: item) } label: {
-                        Text(item.text).lineLimit(7).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(shownText).lineLimit(7).frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain)
                 }
             }
@@ -183,6 +187,10 @@ struct UpdateCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14).background(Color.paper, in: .rect(cornerRadius: 16))
         .sheet(isPresented: $reposting) { PublishSheet(repost: item.id) {} }
+        .sheet(isPresented: $editing) {
+            EditPostSheet(id:item.id,original:shownText) { edited = $0 }
+                .presentationDetents([.medium,.large])
+        }
         .problem($failure)
         .confirmationDialog("确定删除这条动态？", isPresented: $deleting) {
             Button("删除动态", role: .destructive) { Task { await react(delete: true) } }
@@ -273,6 +281,55 @@ struct VoteCard: View {
             let updated = try await Service.shared.submitVote(request)
             vote = updated
             selected = DynamicVoteRules.initialSelection(updated)
+        } catch { failure = error.localizedDescription }
+    }
+}
+
+// DynamicCreateRepository.edit: a text-only edit keeps the rest of the card.
+private struct EditPostSheet: View {
+    let id: String
+    let original: String
+    let onSaved: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(Library.self) private var library
+    @State private var text: String
+    @State private var busy = false
+    @State private var failure: String?
+    init(id:String,original:String,onSaved:@escaping (String)->Void) {
+        self.id = id
+        self.original = original
+        self.onSaved = onSaved
+        _text = State(initialValue: original)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("正文") {
+                    TextField("写点什么",text:$text,axis:.vertical).lineLimit(6...14)
+                }
+                if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+            }
+            .navigationTitle("编辑动态").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button(busy ? "保存中…" : "保存") { Task { await save() } }
+                        .disabled(busy || text.trimmed.isEmpty || text.trimmed == original.trimmed)
+                }
+            }
+        }
+    }
+    private func save() async {
+        busy = true
+        failure = nil
+        defer { busy = false }
+        do {
+            let value = text.trimmed
+            try await Service.shared.editDynamic(dynamicID:id,text:value,title:"",
+                                                 csrf:await Service.shared.csrf,
+                                                 mid:library.account?.id ?? 0)
+            onSaved(value)
+            dismiss()
         } catch { failure = error.localizedDescription }
     }
 }

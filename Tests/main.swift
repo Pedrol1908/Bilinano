@@ -1796,5 +1796,7 @@ let titledEdit = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:" 标�
 check((titledEdit?["content"] as? [String:Any])?["title"] as? String == "标题","a title is trimmed and kept")
 check((try? DynamicEdit.body(dynamicID:" ",text:"改",title:"",uploadID:"u")) == nil,"a blank dynamic id is rejected")
 check((try? DynamicEdit.body(dynamicID:"900",text:"   ",title:"",uploadID:"u")) == nil,"empty text is rejected")
+let pictureEdit = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:"",uploadID:"u",scene:2))?["dyn_req"] as? [String:Any]
+check(pictureEdit?["scene"] as? Int == 2,"the scene can be overridden for a picture edit")
 
 print("Passed \(checks) BiliPai policy and model checks.")
