@@ -184,6 +184,9 @@ struct SettingsPage: View {
     @AppStorage("tallColumns") private var tall = 0
     @AppStorage("coverRatio") private var ratio = CardRatio.standard.rawValue
     @AppStorage("coverPreload") private var preload = true
+    @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
+    @AppStorage("homeHiddenMids") private var hiddenMids = ""
+    @AppStorage("homeHiddenKeywords") private var hiddenKeywords = ""
     @State private var clear = false
     @State private var license = false
     @State private var welcome = false
@@ -214,6 +217,14 @@ struct SettingsPage: View {
                             Text("也可以在首页双指缩放调整列数。").font(.footnote).foregroundStyle(.secondary)
                         }.navigationTitle("首页列数")
                     }
+                }
+                Section("首页不感兴趣") {
+                    LabeledContent("隐藏视频",value:String(HomeNotInterested.values(hiddenBvids).count))
+                    LabeledContent("隐藏 UP 主",value:String(HomeNotInterested.mids(hiddenMids).count))
+                    LabeledContent("隐藏分区/关键词",value:String(HomeNotInterested.values(hiddenKeywords).count))
+                    Button("清空首页不感兴趣",role:.destructive) {
+                        hiddenBvids = ""; hiddenMids = ""; hiddenKeywords = ""
+                    }.disabled(hiddenBvids.isEmpty && hiddenMids.isEmpty && hiddenKeywords.isEmpty)
                 }
                 Section("播放") {
                     Picker("优先画质", selection: $quality) {

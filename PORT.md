@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.4.99 功能对照
+# BiliPai 0.13.3 与 iOS 0.5.0 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -46,7 +46,7 @@
 | Story | 部分 | 分区与发现中上下翻页播放短视频，可选音质与 AI 配音，与详情页共用首帧、全屏菜单、播放重试和兼容 MP4，未涵盖全部手势 | ShortVideo.swift |
 | OpenSourceLicenses | 有实现 | 设置中查看 GPLv3 和原作者声明 | Account.swift |
 | AppearanceSettings | 部分 | 跟随系统、浅色、深色、主题色和液态玻璃，未覆盖 Android 皮肤 | Account.swift |
-| HomeSettings | 部分 | 首页频道排序、列数与缩放，可选三种全局视频卡片封面比例及首页相邻图片预加载，缺少全部推荐过滤选项 | Account.swift |
+| HomeSettings | 部分 | 首页频道排序、列数与缩放，可选三种全局视频卡片封面比例及首页相邻图片预加载，设置页可查看并清空首页不感兴趣的本机视频/UP/分区列表，缺少全部推荐过滤选项 | Account.swift |
 | PlaybackSettings | 部分 | 画质、优先和备选编码、默认音质、自动播放、续播、倍速和弹幕样式，分段章节（社区片段按类别颜色画在进度条上）、双指双击上一章或下一章、双指横向或纵向调速、全屏双击跳转、顺序和循环播放、鼠标滚轮，支持全屏横滑预览与取消、两侧调暗画面及调整应用内音量、自定义倍速菜单、默认与上次速度、长按分档或连续调速、上下边缘锁速、右侧长按下滑解锁、全屏防误触锁及画面比例记忆。全屏画面比例可选九种并按视频记忆，缩放边界、1×–5× 橡皮筋、贴合吸附与松手阈值已按上游策略实现并有策略测试，实际缩放仍由 AVKit 原生手势处理，尚未合并到自定义手势层。字幕字体可在 SubtitleUI.swift 的“字幕字体”中导入 TTF、OTF、TTC：先校验扩展名与 32 MiB 上限，复制到临时文件并注册成功后才发布，最多保留 12 个，按 PostScript 名去重；文件缺失、被删除或名称不是纯文件名时回到系统字体。仍缺少部分缩放手势和外设联调 | ChapterControls.swift |
 | SpacePrivacySettings | 有实现 | 按服务器提供的字段展示开关，处理反向字段，仅提交变化 | SettingsTools.swift |
 | LoginActivitySettings | 有实现 | 设置的隐私区和账号记录页可查看本机标记、设备名称、来源、时间、登录 IP 与地区。设备与日志可独立刷新。需要平台签发的 HD 凭据查询设备，网页登录仅可查日志，尚未实测账号 | LoginSecurity.swift |
