@@ -23,13 +23,13 @@ enum PrivacyFields {
 
 enum ConfigProfile {
     static let sections = [
-        "appearance":["glass","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
+        "appearance":["glass","coverRatio","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
         "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel"],
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
     static let allowed = Set(sections.values.flatMap { $0 })
-    private static let ranges: [String:ClosedRange<Double>] = ["style":0...2,"completionChoice":0...4,"chapterPosition":0...2,"speedGesture":0...2,"holdSlide":0...2,"fixedSwipeSeconds":0...600,"jumpSeconds":5...60,"compactColumns":0...4,
+    private static let ranges: [String:ClosedRange<Double>] = ["style":0...2,"coverRatio":0...2,"completionChoice":0...4,"chapterPosition":0...2,"speedGesture":0...2,"holdSlide":0...2,"fixedSwipeSeconds":0...600,"jumpSeconds":5...60,"compactColumns":0...4,
         "captionAuto":0...4,"captionScale":0.5...2.5,"captionFullScale":0.5...2.5,"captionOpacity":0...1,"captionPadding":0...100,"captionBottom":0...200,"captionWeight":1...9,"captionStroke":0...5,
         "wideColumns":0...7,"tallColumns":0...6,"opacity":0.2...1,"dmScale":0.6...2,"dmDuration":3...14,"dmArea":0.2...1]
     static func make(_ defaults: UserDefaults = .standard) throws -> Data {

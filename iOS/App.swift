@@ -149,22 +149,23 @@ struct Home: View {
                     if selection == .follow && library.account == nil {
                         LoginPrompt()
                     } else {
+                        let filtered = visibleItems
                         ScrollView {
                             if let fallback {
                                 Text(fallback).font(.caption).foregroundStyle(.secondary).padding(.top, 6)
                             }
-                            let filtered = visibleItems
                             if gems && selection == .recommend {
                                 NavigationLink { GemsLens(items:filtered) } label: { Label("冷门宝藏",systemImage:"diamond.fill").font(.footnote) }
                             }
                             if filtered.isEmpty && !page.items.isEmpty { Text("本页内容已被规则过滤").font(.caption).foregroundStyle(.secondary) }
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7, alignment: .top), count: count), spacing: 8) {
                                 ForEach(filtered) { item in
-                                    VideoCard(item: item, aspect: item.kind == .season ? 0.75 : GridPolicy.aspect(width))
+                                    VideoCard(item:item,aspect:item.kind == .season ? 0.75 : nil)
                                 }
-                            }
+                            }.scrollTargetLayout()
                             PagerFooter(page: page) { await load(reset: false) }
                         }
+                        .modifier(FeedPosterPreload(items:filtered,columns:count,width:width))
                         .id(selection)
                         .contentMargins(.horizontal, 10, for: .scrollContent)
                         .contentMargins(.vertical, 4, for: .scrollContent)

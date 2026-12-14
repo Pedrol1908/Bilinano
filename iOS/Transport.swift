@@ -226,6 +226,10 @@ import MediaPlayer
     @ObservationIgnored private var handledQuestion:UUID?
     @ObservationIgnored private var resumeAfterQuestion = false
     private var stage = "start"
+    var detailConfirmed:Bool {
+        !offline && !live && source != nil && stage != "start" && stage != "view" &&
+            historyScope == library?.historyScope && owner == library?.account?.id
+    }
     @ObservationIgnored var playlist:[Media] = []
     @ObservationIgnored var watchLater = false
     @ObservationIgnored var interacting = false

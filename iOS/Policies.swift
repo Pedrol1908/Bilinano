@@ -17,7 +17,50 @@ enum GridPolicy {
         let auto = max(width >= 300 ? 2 : 1, min(width, Pai.maxWidth) / 180)
         return min(limit(width), stored > 0 ? stored : auto)
     }
-    static func aspect(_ width: Int) -> Double { width < 840 ? 1.6 : 16.0 / 9.0 }
+}
+
+// VideoCardCoverRatio and HomeCoverRequestPolicy, shared by portrait and tablet layouts.
+enum CardRatio:Int,CaseIterable,Sendable {
+    case wide = 0, official = 1, standard = 2
+    var ratio:Double {
+        switch self { case .wide: return 16.0/9; case .official: return 4.0/3; case .standard: return 1.6 }
+    }
+    var label:String {
+        switch self { case .wide: return "16∶9"; case .official: return "4∶3"; case .standard: return "16∶10" }
+    }
+    func sources(_ item:Media) -> [URL] {
+        let variant = self == .official && item.kind == .video ? item.cover43?.secureURL : nil
+        var unique = Set<URL>()
+        return [variant,item.cover.secureURL].compactMap { $0 }.filter { unique.insert($0).inserted }
+    }
+    static func pixels(width:Double,scale:Double) -> Int {
+        guard width.isFinite,scale.isFinite,scale > 0,width > 0 else { return 0 }
+        return Int(ceil(min(1024,width*scale)/64))*64
+    }
+}
+
+// HomeCoverPreloadWindowPolicy budgets decoded RGBA bytes, not compressed file size.
+enum CoverWindow {
+    static let maxBytes = 10 * 1024 * 1024
+    static let maxItems = 12
+    static func budget(width:Int,height:Int) -> Int {
+        guard width > 0,height > 0,width <= maxBytes/4/height else { return 0 }
+        return min(maxItems,maxBytes/4/width/height)
+    }
+    static func range(visible:Set<String>,ids:[String]) -> ClosedRange<Int>? {
+        guard !visible.isEmpty,let first = ids.firstIndex(where:visible.contains),
+              let last = ids.lastIndex(where:visible.contains) else { return nil }
+        return first...last
+    }
+    static func candidates(_ range:ClosedRange<Int>,total:Int,columns:Int,budget:Int,
+                           backwards:Bool,nearOnly:Bool,constrained:Bool) -> [Int] {
+        guard !constrained,total > 0,range.lowerBound >= 0,range.upperBound < total,
+              columns > 0,columns <= maxItems,budget > 0 else { return [] }
+        let visibleRows = 1 + (range.count-1)/columns
+        let rows = 1 + (nearOnly ? 0 : min(3,visibleRows))
+        let count = min(maxItems,budget,rows*columns,backwards ? range.lowerBound : total-1-range.upperBound)
+        return (0..<count).map { backwards ? range.lowerBound-1-$0 : range.upperBound+1+$0 }
+    }
 }
 
 enum ProgressPolicy {

@@ -101,6 +101,13 @@ struct DetailPlayer: View {
     @AppStorage("wideSidePanel") private var widePanel = true
     @AppStorage("chapterPosition") private var chapterPosition = 1
     @State private var relatedError: String?
+    @State private var warmDiscussion:VideoCommentPage?
+    @State private var relatedRetry = 0
+    @State private var preparingRelated = false
+    private var detailKey:String {
+        guard engine.detailConfirmed,entry.aid > 0,!entry.bv.isEmpty else { return "" }
+        return "\(entry.bv)-\(entry.aid)-\(library.historyScope.session)-\(relatedRetry)"
+    }
     @State private var memoText = ""
     @State private var noteMoment: Int?
     @State private var actions:VideoResponseState?
@@ -199,18 +206,7 @@ struct DetailPlayer: View {
                 tags = list.list.map { $0["tag_name"].text.trimmed }.filter { !$0.isEmpty && seen.insert($0).inserted }
             }
         }
-        .task(id:"\(engine.ready)-\(entry.bv)-\(library.account?.id ?? 0)") {
-            let item = entry
-            let owner = library.account?.id
-            related = []; relatedError = nil
-            guard engine.ready,item.aid > 0,!engine.live,!engine.offline,!item.bv.isEmpty,
-                  !library.stored.contains(where:{ $0.id == item.key }) else { return }
-            do {
-                let rows = try await Service.shared.related(item.bv)
-                guard !Task.isCancelled,item.bv == entry.bv,owner == library.account?.id else { return }
-                related = rows
-            } catch { if !Task.isCancelled { relatedError = "相关推荐暂不可用" } }
-        }
+        .task(id:detailKey) { await prepareDiscussionAndRelated() }
         .task(id:"\(target?.id ?? "")-\(reloadActions)") {
             actions = nil; reactionError = nil
             guard let request = target else { return }
@@ -323,7 +319,7 @@ struct DetailPlayer: View {
         VStack(spacing:0) {
             controlBar
             ScrollView {
-                if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1),seek:engine.seek) }
+                if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1),seek:engine.seek,initial:warmDiscussion) }
                 else if area == 2 { noteList }
                 else {
                     VStack(alignment: .leading, spacing: 14) {
@@ -349,12 +345,53 @@ struct DetailPlayer: View {
                                     ForEach(related) { VideoCard(item: $0, compact: true) }
                                 }
                             } else if let relatedError {
-                                Text(relatedError).font(.caption).foregroundStyle(.secondary)
+                                HStack {
+                                    Text(relatedError).font(.caption).foregroundStyle(.secondary)
+                                    Button("重试") { relatedRetry += 1 }.font(.footnote)
+                                }
+                            } else if preparingRelated {
+                                ProgressView("加载相关推荐").font(.footnote).frame(maxWidth:.infinity)
                             }
                         }
                     }.padding(14)
                 }
             }
+        }
+    }
+    // VideoDetailEntryWorkHandoff staggers the two secondary reads after
+    // confirmed metadata, independently of AVKit's first frame.
+    private func prepareDiscussionAndRelated() async {
+        let key = detailKey
+        let current = entry
+        let scope = library.historyScope
+        guard !key.isEmpty,!library.stored.contains(where:{ $0.id == current.key }) else {
+            warmDiscussion = nil; related = []; relatedError = nil; preparingRelated = false
+            return
+        }
+        let subject = Subject(id:String(current.aid),type:1)
+        let first:VideoCommentPage
+        if let old = warmDiscussion,old.session == scope,old.subject == subject { first = old }
+        else {
+            first = VideoCommentPage(aid:current.aid,session:scope)
+            warmDiscussion = first
+        }
+        preparingRelated = true
+        relatedError = nil
+        defer { if key == detailKey { preparingRelated = false } }
+        do {
+            try await Task.sleep(for:.milliseconds(34))
+            guard key == detailKey else { return }
+            async let comments:Void = first.load()
+            try await Task.sleep(for:.milliseconds(34))
+            guard key == detailKey else { return }
+            let rows = try? await Service.shared.related(current.bv)
+            try Task.checkCancellation()
+            guard key == detailKey else { return }
+            if let rows { related = rows } else { relatedError = "相关推荐暂不可用" }
+            preparingRelated = false
+            _ = await comments
+        } catch {
+            if !Task.isCancelled,key == detailKey { relatedError = "相关推荐暂不可用" }
         }
     }
     private func start() { engine.start(engine.source ?? item, library: library, jump: engine.original == nil ? jump : nil) }
@@ -363,9 +400,11 @@ struct DetailPlayer: View {
             if !engine.live {
                 Picker("内容", selection: $area) {
                     Text("简介").tag(0)
-                    if !engine.offline && entry.aid > 0 { Text("评论").tag(1) }
+                    if !engine.offline && entry.aid > 0 {
+                        Text(entry.commentCount.map { "评论 " + Format.count($0) } ?? "评论").tag(1)
+                    }
                     Text("笔记").tag(2)
-                }.pickerStyle(.segmented).frame(maxWidth: 190)
+                }.pickerStyle(.segmented).frame(maxWidth: 224)
             }
             Spacer(minLength: 0)
             if !engine.live {

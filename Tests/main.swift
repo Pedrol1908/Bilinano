@@ -1193,4 +1193,23 @@ check(!permitsRemote(homeHistory,later:true) && permitsRemote(watchHistory,later
 check(HistoryCall.progress.endpoint.url == Endpoint.getPlayerInfo.url && HistoryCall.report.endpoint.post && !HistoryCall.list.endpoint.post,"isolate history sessions to official history and progress endpoints")
 check(!ConfigProfile.allowed.contains("historyOwners") && !ConfigProfile.allowed.contains("cloudResume"),"a shared settings file cannot switch users or turn on cloud history")
 
+let officialCoverVideo = Media(Wire(["bvid":"BV1ab1234CDe","title":"test","pic":"//i.example/normal.webp","pic_4_3":"//i.example/tall.webp","stat":["reply":42]]))!
+check(officialCoverVideo.commentCount == 42 && CardRatio.official.sources(officialCoverVideo).map(\.lastPathComponent) == ["tall.webp","normal.webp"],"official cover with regular fallback and comment count")
+check(CardRatio.standard.sources(officialCoverVideo).map(\.lastPathComponent) == ["normal.webp"] && CardRatio.wide.sources(officialCoverVideo).count == 1,"only 4:3 requests the official variant")
+let otherCoverVideo = Media(Wire(["bvid":"BV1ab1234CDf","title":"test","pic":"https://i.example/v","cover43":"https://i.example/v"]))!
+check(CardRatio.official.sources(otherCoverVideo).count == 1 && otherCoverVideo.commentCount == nil,"deduplicate identical covers and leave unknown counts absent")
+let brokenCover = Media(Wire(["bvid":"BV1ab1234CDg","title":"test","pic":"//i.example/fallback","pic_4_3":"file:///x","cover43":"//i.example/backup"]))!
+check(CardRatio.official.sources(brokenCover).first?.lastPathComponent == "backup","cover43 works when pic_4_3 is not a network image")
+check(CardRatio.standard.ratio == 1.6 && CardRatio.official.ratio == 4.0/3 && CardRatio.wide.ratio == 16.0/9,"upstream global ratios")
+check(CardRatio.pixels(width:171.5,scale:3) == 576 && CardRatio.pixels(width:1000,scale:3) == 1024 && CardRatio.pixels(width:.nan,scale:3) == 0,"bounded pixel widths")
+check(CoverWindow.budget(width:512,height:320) == 12 && CoverWindow.budget(width:1024,height:640) == 4,"decoded RGBA budget")
+check(CoverWindow.budget(width:Int.max,height:Int.max) == 0 && CoverWindow.budget(width:0,height:1) == 0,"invalid cover dimensions do not overflow")
+check(CoverWindow.range(visible:["b","e","gone"],ids:["a","b","c","e","g"]) == 1...3,"visible keys resolve against the current filtered list")
+check(CoverWindow.range(visible:["old"],ids:["new"]) == nil,"do not preload around stale keys")
+check(CoverWindow.candidates(3...8,total:24,columns:2,budget:12,backwards:false,nearOnly:false,constrained:false) == Array(9...16),"one near row plus three far rows")
+check(CoverWindow.candidates(6...9,total:24,columns:2,budget:3,backwards:true,nearOnly:false,constrained:false) == [5,4,3],"backwards prefetch keeps closest items")
+check(CoverWindow.candidates(3...8,total:24,columns:2,budget:12,backwards:false,nearOnly:true,constrained:false) == [9,10],"while scrolling only the near row is eligible")
+check(CoverWindow.candidates(3...8,total:9,columns:2,budget:12,backwards:false,nearOnly:false,constrained:false).isEmpty && CoverWindow.candidates(0...3,total:20,columns:2,budget:12,backwards:true,nearOnly:false,constrained:false).isEmpty,"stop at both boundaries")
+check(CoverWindow.candidates(3...8,total:24,columns:2,budget:12,backwards:false,nearOnly:false,constrained:true).isEmpty,"no speculation in data saver mode")
+
 print("Passed \(checks) BiliPai policy and model checks.")

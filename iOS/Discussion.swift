@@ -35,12 +35,29 @@ struct PictureStrip: View {
     }
 }
 
+// One hot-comment cursor per confirmed video and account. The initial request
+// can outlive a tab change, but never feeds a reply thread or a different sort.
+@MainActor final class VideoCommentPage {
+    let subject:Subject
+    let session:HistoryScope
+    let page = CursorPage<Remark>()
+    init(aid:Int,session:HistoryScope) {
+        self.subject = Subject(id:String(aid),type:1)
+        self.session = session
+    }
+    func load() async {
+        guard !Task.isCancelled,!page.started,!page.busy,page.error == nil else { return }
+        await page.fetch(false) { try await Service.shared.comments(subject,root:nil,sort:1,cursor:$0) }
+    }
+}
+
 struct Discussion: View {
     let subject: Subject
     var root: Remark? = nil
     var highlighted: Remark? = nil
     @State private var removedHighlight = false
     var seek: ((Double)->Void)? = nil
+    var initial:VideoCommentPage? = nil
     @AppStorage("commentRep") private var rep = false
     @State private var pins: [Wire] = []
     @State private var hiddenIDs = Set<String>()
@@ -101,8 +118,14 @@ struct Discussion: View {
         }
         .padding(14)
         .task(id: "\(subject.type)-\(subject.id)-\(sort)-\(root?.id ?? "")") {
-            page = CursorPage()
-            await load(true)
+            if let initial,sort == 1,root == nil,highlighted == nil,
+               initial.subject == subject,initial.session == library.historyScope {
+                page = initial.page
+                await initial.load()
+            } else {
+                page = CursorPage()
+                await load(true)
+            }
         }
         .task(id: rep && root == nil ? page.items.map(\.id) : []) {
             pins = []; hiddenIDs = []; expanded = false

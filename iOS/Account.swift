@@ -179,6 +179,8 @@ struct SettingsPage: View {
     @AppStorage("compactColumns") private var compact = 0
     @AppStorage("wideColumns") private var wide = 0
     @AppStorage("tallColumns") private var tall = 0
+    @AppStorage("coverRatio") private var ratio = CardRatio.standard.rawValue
+    @AppStorage("coverPreload") private var preload = true
     @State private var clear = false
     @State private var license = false
     @State private var welcome = false
@@ -195,6 +197,12 @@ struct SettingsPage: View {
                     }
                     NavigationLink("底栏与动画") { NavigationPreferences() }
                     NavigationLink("首页频道") { ChannelSettings(saved: $channels) }
+                    Picker("视频卡片封面",selection:$ratio) {
+                        ForEach([CardRatio.standard,.wide,.official],id:\.rawValue) { option in
+                            Text(option.label).tag(option.rawValue)
+                        }
+                    }
+                    Toggle("预加载相邻视频封面",isOn:$preload)
                     NavigationLink("首页列数") {
                         Form {
                             column("窄屏", $compact, 4)

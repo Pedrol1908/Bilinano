@@ -114,6 +114,8 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
     var duration = 0
     var views = 0
     var danmaku = 0
+    var commentCount:Int?
+    var cover43:String?
     var date = 0
     var progress = 0
     var viewedAt = 0
@@ -150,6 +152,13 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
         mid = [row["mid"].int, row["uid"].int, row["owner"]["mid"].int, row["upper"]["mid"].int, row["author_mid"].int].first { $0 > 0 } ?? 0
         title = row.first("title","name","uname").plain
         cover = row.first("pic","cover","room_cover","user_cover","system_cover","keyframe","upic","face")
+        if kind == .video {
+            cover43 = [row["pic_4_3"],row["cover43"],row["pic43"],row["cover_4_3"]]
+                .compactMap { $0.text.trimmed.secureURL?.absoluteString }.first
+            if let count = Int(row["stat"].first("reply","comment").or(row.first("reply","review"))),count >= 0 {
+                commentCount = count
+            }
+        }
         name = row["owner"]["name"].text.or(row["upper"]["name"].text).or(row.first("author","uname","author_name","name")).plain
         avatar = row["owner"]["face"].text.or(row.first("face","upic","author_face"))
         details = row.first("desc","description","index_show","index_show_new","badge","usign","sign","area_v2_name","evaluate","pub_index").plain

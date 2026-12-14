@@ -239,6 +239,7 @@
     "app/src/main/java/com/android/purebilibili/feature/following/FollowingListScreen.kt"
   ],
   "Social.swift Discussion.swift Activity.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoff.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/comment/CommentDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicRepository.kt",
@@ -329,7 +330,13 @@
     "app/src/main/java/com/android/purebilibili/feature/login/CaptchaManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/BilibiliLoginQr.kt"
   ],
-  "App.swift Design.swift": [
+  "App.swift Design.swift CardPosters.swift": [
+    "app/src/main/java/com/android/purebilibili/core/ui/VideoCardCoverRatio.kt",
+    "app/src/main/java/com/android/purebilibili/feature/home/HomeCoverPreloadWindowPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/home/HomeFeedCoverPreload.kt",
+    "app/src/main/java/com/android/purebilibili/feature/home/HomeCoverRequestPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/home/components/cards/HorizontalVideoCardLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoItem.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/HomeScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/components/cards/VideoCard.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/HomeFeedMergePolicy.kt",
@@ -423,11 +430,11 @@
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoff.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoff.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadResult.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/usecase/ConfirmedPlaybackData.kt",
     "core-player/src/main/java/com/android/purebilibili/core/player/PlaybackProgressManager.kt",

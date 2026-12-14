@@ -96,7 +96,8 @@ struct VideoMenu: View {
 
 struct VideoCard: View {
     let item: Media
-    var aspect: CGFloat = 1.6
+    var aspect: CGFloat? = nil
+    @AppStorage("coverRatio") private var ratioID = CardRatio.standard.rawValue
     var compact = false
     var later = false
     var playlist:[Media] = []
@@ -104,8 +105,13 @@ struct VideoCard: View {
     private var thumb: some View {
         let seconds = later ? item.progress : library.savedPosition(item)
         let fraction = ProgressPolicy.fraction(seconds, item.duration, later: later)
-        return Cover(item.cover)
-            .aspectRatio(aspect, contentMode: .fit)
+        let ratio = CardRatio(rawValue:ratioID) ?? .standard
+        let isVideo = item.kind == .video && aspect == nil
+        return Group {
+            if isVideo { CardPoster(sources:ratio.sources(item),fit:ratio == .wide) }
+            else { Cover(item.cover) }
+        }
+            .aspectRatio(aspect ?? (isVideo ? ratio.ratio : 1.6),contentMode:.fit)
             .overlay {
                 LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: UnitPoint(x: 0.5, y: 0.62), endPoint: .bottom)
             }
@@ -171,7 +177,7 @@ struct VideoCard: View {
             Group {
                 if compact {
                     HStack(spacing: 10) {
-                        thumb.frame(width: 124).clipShape(.rect(cornerRadius: 9))
+                        thumb.frame(width: 140).clipShape(.rect(cornerRadius: 9))
                         metadata
                     }.padding(9)
                 } else {
