@@ -75,6 +75,42 @@ struct DynamicVoteRequest: Equatable, Sendable {
     }
 }
 
+struct DynamicCreateVoteOption: Equatable, Sendable {
+    let text:String
+    let image:String
+}
+
+struct DynamicCreateVote: Equatable, Sendable {
+    var title:String
+    var desc = ""
+    var type = 0
+    var choiceCount = 1
+    var duration:Int
+    var options:[DynamicCreateVoteOption]
+    var onlyFansLevel = 0
+    var publisher = 0
+    var voteID:Int?
+
+    // DynamicCreateVoteRequest wraps everything under vote_info; vote_id only
+    // appears when an existing poll is being edited.
+    func body() -> [String:Any] {
+        var info:[String:Any] = ["title":title,"desc":desc,"type":type,"choice_cnt":choiceCount,
+            "duration":duration,"only_fans_level":onlyFansLevel,"vote_publisher":publisher,
+            "options":options.map { ["opt_desc":$0.text,"img_url":$0.image] }]
+        if let voteID { info["vote_id"] = voteID }
+        return ["vote_info":info]
+    }
+
+    // DynamicCreateVoteDialog: a title, 2...20 filled options, choices within the
+    // option count, and a duration between one minute and ninety days.
+    var valid:Bool {
+        guard !title.trimmed.isEmpty,(2...20).contains(options.count) else { return false }
+        guard options.allSatisfy({ !$0.text.trimmed.isEmpty }) else { return false }
+        guard (1...options.count).contains(choiceCount) else { return false }
+        return (60...(90*24*60*60)).contains(duration)
+    }
+}
+
 enum DynamicVoteRules {
     // getVoteInfo wraps the payload under data; a missing vote_info resolves to nil.
     static func payload(_ data:Wire) -> DynamicVotePayload {

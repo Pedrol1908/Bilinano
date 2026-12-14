@@ -104,7 +104,7 @@ searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList get
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
 getPrivateVideoNoteIds getPrivateVideoNoteInfo getVideoNoteForbidState saveVideoNote deleteVideoNote getPublicVideoNoteList getPublicVideoNoteInfo
-getVoteInfo
+getVoteInfo doVote createVote updateVote
 """.split()
 routes = []
 for name in names:

@@ -344,6 +344,14 @@ actor Service {
         }
     }
 
+    // JSON body POST: query fields stay in the URL, the object becomes the body.
+    // exchange() already switches Content-Type and skips the form encoding.
+    func requestJSON(_ api: Endpoint, _ params: [String: String] = [:], body: [String: Any]) async throws -> Wire {
+        let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        let raw = try await exchange(api, params, json: data)
+        return try decode(raw.0)
+    }
+
     func publicMP4(_ item:Media,quality:Int) async throws -> Streams {
         let fields = try CompatiblePlayback.fields(item,quality:quality)
         let response = try await exchange(.getPlayUrlLegacy,fields,override:[:])

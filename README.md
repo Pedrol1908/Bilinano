@@ -16,6 +16,16 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.43 的变化
+
+给网络层补了 JSON body POST 通道：查询参数留在 URL，对象编码成请求体，`Content-Type` 切到 `application/json`，不再走表单编码。这条通道复用原有的 CSRF 注入、同源校验、412 与状态码处理，所以和表单请求共用同一套会话与错误逻辑。
+
+接上 `x/vote/do_vote`，投票从“只能读”变成可以提交：CSRF 为空直接拦下，提交后按 `vote_info` 解析回填。接口表从 189 条增加到 190 条。
+
+投票面板的界面入口仍未接，预约、动态编辑和建票（`vote/create`、`vote/update`）还没移植。
+
+本轮只改源码与测试，没有在构建机出包。
+
 ## 0.4.42 的变化
 
 动态投票接上了模型与判定。按上游 DynamicVoteModels 与 DynamicVoteDialog 实现：`vote_info` 解析、外层 `my_votes` 合并（投票自身为空时才用外层）、`vote_id` 为 0 时整体作废、标题回退到描述再回退到“投票”。

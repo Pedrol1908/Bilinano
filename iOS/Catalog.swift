@@ -331,6 +331,28 @@ extension Service {
         return DynamicVoteRules.payload(data["data"]).resolved
     }
 
+    // submitVote posts the JSON body and returns the refreshed poll.
+    func submitVote(_ request:DynamicVoteRequest) async throws -> DynamicVote {
+        guard !request.csrf.trimmed.isEmpty else { throw Failure("请先登录",-101) }
+        let data = try await requestJSON(.doVote,["csrf":request.csrf],body:request.body())
+        guard let vote = DynamicVoteRules.payload(data["data"]).resolved else { throw Failure("投票结果为空") }
+        return vote
+    }
+
+    // createVote / updateVote share one body; the dialog validates before this call.
+    func createVote(_ vote:DynamicCreateVote,csrf:String) async throws -> Int {
+        guard vote.valid else { throw Failure("投票内容不完整") }
+        guard !csrf.trimmed.isEmpty else { throw Failure("请先登录",-101) }
+        let data = try await requestJSON(.createVote,["csrf":csrf],body:vote.body())
+        return data["data"]["vote_id"].int
+    }
+    func updateVote(_ vote:DynamicCreateVote,csrf:String) async throws -> Int {
+        guard vote.valid else { throw Failure("投票内容不完整") }
+        guard !csrf.trimmed.isEmpty else { throw Failure("请先登录",-101) }
+        let data = try await requestJSON(.updateVote,["csrf":csrf],body:vote.body())
+        return data["data"]["vote_id"].int
+    }
+
     func cacheDetails(for item:Media,duration:Int,wifi:Bool) async throws -> (tracks:[CaptionTrack],chapters:[Chapter]) {
         #if DEBUG && targetEnvironment(simulator)
         if SampleTransfer.enabled, item.key == SampleTransfer.sample.key {

@@ -1601,5 +1601,24 @@ let voteBody = DynamicVoteRequest.make(voteID:12,options:[1,2],voter:8,dynamicID
 check(voteBody.status == 1 && voteBody.dynamicID == 42 && voteBody.csrfToken == "token","anonymous vote request")
 check(voteBody.body()["vote_id"] as? Int == 12 && (voteBody.body()["votes"] as? [Int]) == [1,2],"vote body keys")
 check(DynamicVoteRequest.make(voteID:12,options:[1],voter:8,dynamicID:"abc",anonymous:false,csrf:"t").dynamicID == 0,"a non numeric dynamic id becomes zero")
+let voteBodyData = try? JSONSerialization.data(withJSONObject:voteBody.body(),options:[.sortedKeys])
+let voteBodyRound = ((try? JSONSerialization.jsonObject(with:voteBodyData ?? Data())) as? [String:Any]) ?? [:]
+check(voteBodyRound["vote_id"] as? Int == 12 && voteBodyRound["voter_uid"] as? Int == 8 && (voteBodyRound["votes"] as? [Int])?.count == 2,"vote body serialises to JSON")
+check(voteBodyRound["csrf_token"] as? String == "token" && voteBodyRound["status"] as? Int == 1,"vote body keeps csrf and the anonymous status")
+
+// DynamicCreateVoteDialog: title, option count, choices and duration window.
+let newVote = DynamicCreateVote(title:"晚饭",duration:3600,
+    options:[DynamicCreateVoteOption(text:"面",image:""),DynamicCreateVoteOption(text:"饭",image:"")])
+check(newVote.valid && (newVote.body()["vote_info"] as? [String:Any]) != nil,"a filled poll is valid")
+check(!DynamicCreateVote(title:" ",duration:3600,options:[DynamicCreateVoteOption(text:"面",image:""),DynamicCreateVoteOption(text:"饭",image:"")]).valid,"a blank title is rejected")
+check(!DynamicCreateVote(title:"晚饭",duration:30,options:[DynamicCreateVoteOption(text:"面",image:""),DynamicCreateVoteOption(text:"饭",image:"")]).valid,"a duration under a minute is rejected")
+check(!DynamicCreateVote(title:"晚饭",duration:90*24*60*60+1,options:[DynamicCreateVoteOption(text:"面",image:""),DynamicCreateVoteOption(text:"饭",image:"")]).valid,"a duration over ninety days is rejected")
+check(!DynamicCreateVote(title:"晚饭",duration:3600,options:[DynamicCreateVoteOption(text:"面",image:"")]).valid,"a single option is rejected")
+check(!DynamicCreateVote(title:"晚饭",duration:3600,options:[DynamicCreateVoteOption(text:"面",image:""),DynamicCreateVoteOption(text:" ",image:"")]).valid,"a blank option is rejected")
+check(!DynamicCreateVote(title:"晚饭",choiceCount:3,duration:3600,options:[DynamicCreateVoteOption(text:"面",image:""),DynamicCreateVoteOption(text:"饭",image:"")]).valid,"choices above the option count are rejected")
+var editedVote = newVote
+editedVote.voteID = 9
+let editedInfo = (editedVote.body()["vote_info"] as? [String:Any]) ?? [:]
+check(editedInfo["vote_id"] as? Int == 9 && (editedInfo["options"] as? [[String:Any]])?.count == 2,"an edited poll carries its vote id")
 
 print("Passed \(checks) BiliPai policy and model checks.")
