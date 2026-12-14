@@ -92,6 +92,13 @@ enum Live {
         return 80
     }
 
+    // 65/35 EWMA, clamped to 1...15 seconds like the upstream health store.
+    static func ewma(previousMs:Int,sampleMs:Int) -> Int {
+        let sample = min(15_000,max(1,sampleMs))
+        guard previousMs > 0 else { return sample }
+        return (previousMs * 65 + sample * 35) / 100
+    }
+
     // AVFoundation surfaces network and decoder errors as NSError domains.
     static func failure(status:Int,error:NSError?) -> LiveFailure {
         if status > 0 { return .http(status) }

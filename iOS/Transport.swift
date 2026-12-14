@@ -628,6 +628,7 @@ import MediaPlayer
             liveQuality = resolved.currentQuality
             liveLine = pick.candidate
             liveURLIndex = pick.url
+            seedLiveProbes(resolved.candidates)
             guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
             install(video: url, audio: nil, jump: 0, autoplay: forcedPlay ?? true)
             return
@@ -1749,6 +1750,7 @@ import MediaPlayer
                 liveQuality = resolved.currentQuality
                 liveLine = pick.candidate
                 liveURLIndex = pick.url
+                UserDefaults.standard.set(qn,forKey:"liveQuality")
                 guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
                 install(video:url,audio:nil,jump:0,autoplay:playing)
                 notice = "已切换清晰度 " + LiveQuality.label(qn)
@@ -1756,6 +1758,19 @@ import MediaPlayer
                 notice = (error as? Failure)?.message ?? "切换清晰度失败"
             }
         }
+    }
+    private func seedLiveProbes(_ candidates:[LiveCandidate]) {
+        var rows:[String:LiveProbe] = [:]
+        for candidate in candidates where candidate.protocolName.contains("hls") {
+            for url in candidate.urls.prefix(2) {
+                let host = Live.host(url)
+                guard !host.isEmpty,rows[host] == nil,
+                      let saved = UserDefaults.standard.object(forKey:"liveLatency." + host) as? Int,
+                      saved > 0 else { continue }
+                rows[host] = LiveProbe(reachable:true,latencyMS:Double(saved))
+            }
+        }
+        liveProbes = rows
     }
     // Probe every HLS URL once and keep the fastest reachable host per candidate.
     func probeLiveLines() {
@@ -1772,7 +1787,14 @@ import MediaPlayer
                     }
                 }
                 for await (host,probe) in group {
-                    if results[host]?.reachable != true { results[host] = probe }
+                    if probe.reachable,let sample = probe.latencyMS {
+                        let previous = UserDefaults.standard.object(forKey:"liveLatency." + host) as? Int ?? 0
+                        let next = Live.ewma(previousMs:previous,sampleMs:Int(sample))
+                        UserDefaults.standard.set(next,forKey:"liveLatency." + host)
+                        results[host] = LiveProbe(reachable:true,latencyMS:Double(next))
+                    } else if results[host]?.reachable != true {
+                        results[host] = probe
+                    }
                 }
             }
             liveProbes = results
@@ -1793,6 +1815,7 @@ import MediaPlayer
         guard index >= 0,index < lines.count,let url = lines[index].urls.first?.secureURL else { return }
         liveLine = index
         liveURLIndex = 0
+        UserDefaults.standard.set(lines[index].protocolName + "|" + lines[index].formatName + "|" + lines[index].codecName,forKey:"liveLine")
         install(video:url,audio:nil,jump:0,autoplay:playing)
         notice = "已切换直播线路"
     }

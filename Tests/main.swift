@@ -1864,6 +1864,7 @@ check(Live.defaultQuality(video:80) == 400 && Live.defaultQuality(video:64) == 2
 check(LiveQuality.label(10000) == "原画" && LiveQuality.label(123) == "123","quality labels")
 check(Live.recovery(.behindLiveWindow) == .seekToLiveEdge && Live.recovery(.http(404)) == .tryNextSource && Live.recovery(.http(200)) == LiveRecovery.none,"error recovery table")
 check(Live.failure(status:404,error:nil) == .http(404) && Live.failure(status:0,error:NSError(domain:NSURLErrorDomain,code:-1009)) == .connection && Live.failure(status:0,error:NSError(domain:"AVFoundationErrorDomain",code:-11800)) == .decoding,"live failure classification")
+check(Live.ewma(previousMs:0,sampleMs:500) == 500 && Live.ewma(previousMs:1000,sampleMs:2000) == 1350 && Live.ewma(previousMs:1000,sampleMs:20_000) == 5900,"live latency ewma clamps and blends")
 check(Live.recovery(.connection) == .tryNextSource && Live.recovery(.decoding) == .tryNextSource && Live.recovery(.other) == LiveRecovery.none,"io and decoder failures retry")
 check(Live.advance(liveRoom,candidate:0,url:0) == .nextSource(candidate:0,url:1,play:"https://c.example.org/live/b.m3u8?token=3"),"next URL inside the candidate")
 check(Live.advance(liveRoom,candidate:0,url:1) == .nextSource(candidate:1,url:0,play:"https://a.example.org/live/a.flv?token=1"),"next candidate after the last URL")
