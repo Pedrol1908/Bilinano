@@ -24,19 +24,26 @@ struct PlaybackInformationPanel:View {
     var body:some View {
         NavigationStack {
             Form {
-                Section {
-                    if engine.checkingMP4 { ProgressView("正在检查画面与声音") }
-                    else if engine.compatible { Button("切回原线路") { engine.returnFromMP4(); close() } }
-                    else if engine.canTryMP4 {
-                        Button("改用兼容播放 · 公开 MP4") { engine.switchToMP4(); close() }
+                if engine.codecOptions.count > 1 || engine.canTryMP4 || engine.compatible || engine.checkingMP4 {
+                    Section {
+                        VideoCodecMenu(engine:engine)
+                        if engine.checkingMP4 { ProgressView("正在检查画面与声音") }
+                        else if engine.compatible { Button("切回原线路") { engine.returnFromMP4(); close() } }
+                        else if engine.canTryMP4 {
+                            Button("改用兼容播放 · 公开 MP4") { engine.switchToMP4(); close() }
+                        }
+                    } header: { Text("画面异常") } footer: {
+                        Text("出现黑屏、花屏或偏色时，可尝试其他可用编码或公开 MP4。切换编码会更新首选，兼容播放只在本次生效。")
                     }
+                }
+                Section {
                     if engine.hasSeparateAudio {
                         Button("立即重新对齐音轨") { engine.calibrate(engine.syncOffset) }
                         Stepper(value:Binding(get:{ engine.syncOffset },set:engine.calibrate),in:-300...300,step:25) {
                             Text(SoundCalibration.label(engine.syncOffset)).monospacedDigit()
                         }
                         Button("恢复默认同步") { engine.calibrate(0) }.disabled(engine.syncOffset == 0)
-                    } else if !engine.checkingMP4 && !engine.compatible && !engine.canTryMP4 {
+                    } else {
                         Text("音画校准仅适用于分别加载画面和声音的视频。").foregroundStyle(.secondary)
                     }
                 } header: { Text("音画同步") } footer: {

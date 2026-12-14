@@ -39,7 +39,7 @@ struct TrackSettings:View {
                     second = next
                 }))
             } footer: {
-                Text("对下一次播放和新建的下载生效。优先使用设备支持的编码，优先级相同时选择码率较低的版本。")
+                Text("这里的设置对下一次播放和新建的下载生效。播放时也能在播放设置中直接切换当前画质提供的编码，并记为首选。优先使用设备支持的编码，优先级相同时选择码率较低的版本。")
             }
         }.navigationTitle("音质与视频编码")
     }
@@ -53,9 +53,28 @@ struct TrackSettings:View {
     }
 }
 
+struct VideoCodecMenu:View {
+    let engine:Transport
+    var body:some View {
+        if engine.codecOptions.count > 1 {
+            Menu {
+                ForEach(engine.codecOptions,id:\.rawValue) { option in
+                    Button { engine.changeCodec(option) } label: {
+                        if option == engine.currentCodec { Label(option.title,systemImage:"checkmark") }
+                        else { Text(option.title) }
+                    }
+                }
+            } label: {
+                Label("首选视频编码 · " + (engine.codecName ?? "自动"),systemImage:"film.stack")
+            }
+        }
+    }
+}
+
 struct TrackControls:View {
     let engine:Transport
     var body:some View {
+        VideoCodecMenu(engine:engine)
         if !engine.audioOptions.isEmpty {
             Menu {
                 if engine.ordinaryAudio { selection("自动",id:Pai.autoAudio) }

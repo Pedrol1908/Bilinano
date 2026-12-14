@@ -10,6 +10,8 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/ListModels.kt"
   ],
   "PlaybackInformation.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCodecSessionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlaybackInformationDialog.kt",
     "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerAudioBluetoothDialog.kt",
@@ -18,6 +20,8 @@
   "FullscreenTools.swift": [
     "settings-core/src/main/java/com/android/purebilibili/core/store/PlaybackSpeedPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCodecSessionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerAspectRatioSession.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionEffects.kt",
@@ -409,12 +413,13 @@
     "app/src/main/java/com/android/purebilibili/core/store/player/PlayerSettingsStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCodecSessionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadPreferenceControls.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt"
+    "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt"
   ],
   "Catalog.swift Explore.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
@@ -461,6 +466,8 @@
   ],
   "Transport.swift PlaybackUI.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCodecSessionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlaybackInformationDialog.kt",
     "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",

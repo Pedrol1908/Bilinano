@@ -259,6 +259,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/usecase/ConfirmedPlaybackData.kt": "ce5a154373aeaedb0b75c879450914b16676ff8442a4c4d704ca7e68be433051",
     "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt": "e1bea2c0aa244c6561928747940c04d031b3406396d650dd7d2a7eb9af1286a8",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicy.kt": "eed3c924db3b8bfee65168cdec3940e9e072f785ac491d58288f5b090e2709a6",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCodecSessionPolicy.kt": "dcfe20b86ce88417aedeea1c13484d67d07258d21e7168c232dbdfb2111d5406",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt": "11b5352d5dd06c47aa55a4bc5553824b8b50588119a50ffdf7529bcdfbab2bb8",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt": "e634277429f559ba2a4de00ed763e4bb889c30bc258dc906ecc8baee437e2893",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt": "f5646ee93b5bb1852274edce1bc280b410efa9827df82db11cfba7c6b80d6d9a",

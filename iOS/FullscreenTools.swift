@@ -151,6 +151,11 @@ import AVKit
                     action(Pai.quality[id] ?? String(id),checked:engine.quality == id) { $0.changeQuality(id) }
                 }))
             }
+            if engine.codecOptions.count > 1 {
+                result.append(UIMenu(title:"首选视频编码",children:engine.codecOptions.map { option in
+                    action(option.title,checked:option == engine.currentCodec) { $0.changeCodec(option) }
+                }))
+            }
             if !engine.audioOptions.isEmpty {
                 var choices = engine.audioOptions.map { option in
                     action(engine.audioActionLabel(option),checked:engine.audioRequest == option.id) { $0.selectSound(option.id) }

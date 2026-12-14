@@ -77,6 +77,7 @@ import MediaPlayer
                     guard self.iteration == token,self.player.currentItem === from,self.source?.key == media.key,
                           self.owner == self.library?.account?.id,self.ready == wasReady,!self.busy,
                           self.storyPrompt == nil,!self.usingProjection,self.language.isEmpty,!self.changingLanguage else { return }
+                    self.samplePosition()
                     let position = self.ready ? self.clock : self.requestedTime
                     let resume = !self.ready || self.player.rate > 0 || self.buffering
                     self.priorStreams = current
@@ -105,6 +106,7 @@ import MediaPlayer
     }
     func returnFromMP4() {
         guard compatible,let original = priorStreams,owner == library?.account?.id else { return }
+        samplePosition()
         let position = ready ? clock : requestedTime
         let resume = !ready || player.rate > 0 || buffering
         streams = original
@@ -114,7 +116,7 @@ import MediaPlayer
         recoveryHint = nil
         recovery = SourceRecovery()
         discardFailedPlayers()
-        install(track:original.select(priorQuality),streams:original,jump:position,autoplay:resume)
+        install(track:codecs.select(original,priorQuality),streams:original,jump:position,autoplay:resume)
     }
     @ObservationIgnored private var projectionExport:CachedExport?
     var usingProjection:Bool { projectionQuality != nil }
@@ -179,7 +181,33 @@ import MediaPlayer
     }
     @ObservationIgnored private var backupVariants:[Streams.Track] = []
     @ObservationIgnored private var languageWork:Task<Void,Never>?
+    private var codecs = VideoCodecSession()
+    private(set) var codecHint:String?
     private(set) var currentVideo:Streams.Track?
+    var currentCodec:VideoCodec? { currentVideo.flatMap { VideoCodec.family($0.codec) } }
+    var codecOptions:[VideoCodec] {
+        guard ready,!busy,!audioOnly,!live,!offline,!compatible,!checkingMP4,!usingProjection,
+              !inPictureInPicture,!storySwitching,storyPrompt == nil,!changingLanguage,!controlsLocked,
+              let streams,owner == library?.account?.id else { return [] }
+        return codecs.options(streams,quality:quality)
+    }
+    func changeCodec(_ codec:VideoCodec) {
+        guard let streams,codecOptions.contains(codec),codec != currentCodec else { return }
+        var next = codecs
+        next.choose(codec)
+        let track = next.select(streams,quality)
+        guard track.id == quality,VideoCodec.family(track.codec) == codec else { return }
+        samplePosition()
+        let resume = player.rate > 0 || buffering
+        let position = clock
+        let preference = TrackPreference.saved().prioritizing(codec)
+        UserDefaults.standard.set(preference.first.rawValue,forKey:"firstCodec")
+        UserDefaults.standard.set(preference.second.rawValue,forKey:"secondCodec")
+        codecs = next
+        codecHint = nil
+        recovery = SourceRecovery()
+        install(track:track,streams:streams,jump:position,autoplay:resume)
+    }
     private(set) var currentAudio:Streams.Sound?
     private(set) var audioRequest = Pai.autoAudio
     private(set) var audioHint:String?
@@ -618,7 +646,7 @@ import MediaPlayer
         guard scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
         streams = result
         languages = item.episode == 0 ? result.languages : []
-        let track = result.select(target)
+        let track = codecs.select(result,target)
         let choice = result.selection(audioRequest,rate:rate)
         quality = track.id
         duration = Double(result.duration > 0 ? result.duration : item.duration)
@@ -690,7 +718,7 @@ import MediaPlayer
         currentVideo = track
         audioRecovery = AudioRecovery()
         quality = track.id
-        backupVariants = streams.alternatives(for:track)
+        backupVariants = codecs.alternatives(streams,after:track)
         videoHosts = track.urls
         let choice = selection ?? streams.selection(audioRequest,rate:rate)
         audioHint = audioMessage(choice)
@@ -768,6 +796,34 @@ import MediaPlayer
             }
         }
     }
+    private static func decoderFailed(_ error:NSError?) -> Bool {
+        var cause = error
+        for _ in 0..<5 {
+            guard let current = cause else { break }
+            if current.domain == AVFoundationErrorDomain,
+               [AVError.Code.decoderNotFound,.decoderTemporarilyUnavailable,.decodeFailed].contains(where:{ $0.rawValue == current.code }) {
+                return true
+            }
+            cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+    private func recoverDecoder(_ error:NSError?) -> Bool {
+        guard !offline,!live,!compatible,!audioOnly,let streams,streams.isDash,let currentVideo,let broken = currentCodec,
+              Self.decoderFailed(error) else { return false }
+        guard let track = codecs.fallback(streams,after:currentVideo,second:TrackPreference.saved().second),
+              let other = VideoCodec.family(track.codec) else {
+            finishRecovery("无法解码 \(broken.title) 画面，当前画质没有可用的备选编码。请尝试兼容播放或更改编码设置",code:error?.code ?? 0)
+            return true
+        }
+        let resume = requestedPlay
+        let position = requestedTime
+        codecHint = "\(broken.title) 解码失败，改用 \(other.title)"
+        recoveryHint = codecHint
+        discardFailedPlayers()
+        install(track:track,streams:streams,jump:position,autoplay:resume)
+        return true
+    }
     private func handleFailure(video:Bool,sound:Bool,error:NSError?,status:Int) {
         if usingProjection { restoreLocalTracks(failed:true); return }
         let fault = SourceRecovery.classify(status:status,error:error)
@@ -776,6 +832,7 @@ import MediaPlayer
             return
         }
         if !storySwitching,storyPrompt == nil,owner == library?.account?.id {
+            if video,!sound,fault == .other,status != 403,recoverDecoder(error) { return }
             if retryMedia(video:video,sound:sound) { return }
             #if DEBUG && targetEnvironment(simulator)
             if testingMedia {
@@ -796,7 +853,7 @@ import MediaPlayer
                 case .lower(let qn):
                     discardFailedPlayers()
                     recoveryHint = "备用线路不可用，正在尝试较低画质"
-                    install(track:streams.select(qn),streams:streams,jump:requestedTime,autoplay:requestedPlay)
+                    install(track:codecs.select(streams,qn),streams:streams,jump:requestedTime,autoplay:requestedPlay)
                     return
                 case .stop: break
                 }
@@ -842,7 +899,7 @@ import MediaPlayer
                 if !updated.languages.isEmpty { self.languages = updated.languages }
                 self.busy = false
                 self.discardFailedPlayers()
-                self.install(track:updated.select(qn),streams:updated,jump:self.requestedTime,autoplay:self.requestedPlay)
+                self.install(track:self.codecs.select(updated,qn),streams:updated,jump:self.requestedTime,autoplay:self.requestedPlay)
             } catch {
                 guard let self,self.iteration == token,!Task.isCancelled,self.player.currentItem === expected else { return }
                 self.finishRecovery(error.localizedDescription,code:(error as? Failure)?.code ?? (error as NSError).code)
@@ -1080,7 +1137,7 @@ import MediaPlayer
                 let resume = self.player.rate > 0 || self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
                 self.streams = updated
                 if !updated.languages.isEmpty { self.languages = updated.languages }
-                let track = updated.select(qn)
+                let track = self.codecs.select(updated,qn)
                 self.install(track:track,streams:updated,jump:self.clock,autoplay:resume)
             } catch {
                 guard let self, self.iteration == token, !Task.isCancelled else { return }
@@ -1353,7 +1410,7 @@ import MediaPlayer
                     self.recovery = SourceRecovery()
                     self.streams = streams
                     self.languages = streams.languages
-                    let track = streams.select(wanted)
+                    let track = self.codecs.select(streams,wanted)
                     self.quality = track.id
                     self.install(track:track,streams:streams,jump:next.start,autoplay:resume)
                 } else {
@@ -1410,10 +1467,11 @@ import MediaPlayer
     }
 
     func changeQuality(_ q: Int) {
-        guard ready,!usingProjection,!compatible,!checkingMP4,let streams, q != quality, !storySwitching, !changingLanguage else { return }
+        guard ready,!usingProjection,!compatible,!checkingMP4,let streams,q != quality,!storySwitching,
+              !changingLanguage,storyPrompt == nil,!controlsLocked,owner == library?.account?.id else { return }
         recovery = SourceRecovery()
         samplePosition()
-        let track = streams.select(q)
+        let track = codecs.select(streams,q)
         quality = track.id
         install(track:track,streams:streams,jump:clock,autoplay:player.rate > 0 || buffering)
     }
@@ -1573,6 +1631,7 @@ import MediaPlayer
         audioRecovery = AudioRecovery(); audioSeek = nil
         languageWork?.cancel(); languageWork = nil
         projectionQuality = nil
+        codecs = VideoCodecSession(); codecHint = nil
         currentVideo = nil; currentAudio = nil; languages = []; changingLanguage = false
         audioRequest = Pai.autoAudio; audioHint = nil; backupVariants = []; awaitingSound = false
         branchWork?.cancel(); branchWork = nil
@@ -1636,6 +1695,7 @@ import MediaPlayer
         }
         if !usingProjection && !compatible {
             data.add("视频编码",codecName)
+            data.add("编码切换记录",codecHint)
             data.add("视频标称码率",bitrate(currentVideo?.bandwidth))
             data.add("音质",audioName)
             data.add("音频标称码率",bitrate(currentAudio?.track.bandwidth))
@@ -1888,6 +1948,33 @@ extension Transport {
         // replacement and timing rather than claiming a change of resolution.
         let videoURL = SampleTransfer.origin + SampleTransfer.video
         let audioURL = SampleTransfer.origin + SampleTransfer.audio
+        // Inject a decoder error without requiring the simulator to decode AV1.
+        // The fallback must render the real pinned AVC and keep the paused clock.
+        let codecFault = try Streams(Wire(["dash":["duration":30,
+            "video":[["id":16,"baseUrl":SampleTransfer.origin+"failed-av1","codecs":"av01"],
+                     ["id":16,"baseUrl":videoURL,"codecs":"avc1"]],
+            "audio":[["id":30232,"baseUrl":audioURL,"bandwidth":96000]]]]),
+            preference:TrackPreference(first:.av1,second:.avc),available:[.avc,.av1])
+        streams = codecFault
+        currentVideo = codecFault.select(16)
+        videoHosts = currentVideo?.urls ?? []
+        let decodeError = NSError(domain:AVFoundationErrorDomain,code:AVError.Code.decodeFailed.rawValue)
+        let wrapped = NSError(domain:"sample",code:1,userInfo:[NSUnderlyingErrorKey:decodeError])
+        guard currentCodec == .av1,Self.decoderFailed(wrapped),!Self.decoderFailed(URLError(.timedOut) as NSError) else {
+            throw Failure("未区分解码与网络故障")
+        }
+        let failedItem = player.currentItem
+        handleFailure(video:true,sound:false,error:wrapped,status:0)
+        for _ in 0..<90 {
+            try await Task.sleep(for:.milliseconds(140))
+            if error != nil || (firstFrame && pendingSeek == nil && sound.currentItem?.status == .readyToPlay &&
+                abs(sound.currentTime().seconds-anchor) < 0.35) { break }
+        }
+        guard error == nil,currentCodec == .avc,codecs.failed == [.av1],codecHint != nil,
+              player.currentItem !== failedItem,firstFrame,quality == 16,abs(clock-anchor) < 0.35,
+              abs(sound.currentTime().seconds-anchor) < 0.35,player.rate == 0,sound.rate == 0 else {
+            throw Failure("注入解码错误后未能保留暂停进度或切换至 AVC")
+        }
         let matrix = try Streams(Wire(["dash":["duration":30,
             "video":[["id":80,"baseUrl":videoURL,"codecs":"avc1"],["id":16,"baseUrl":videoURL,"codecs":"avc1"]],
             "audio":[["id":30232,"baseUrl":audioURL,"bandwidth":96000]]]]))

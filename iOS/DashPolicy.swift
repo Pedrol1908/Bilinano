@@ -18,7 +18,7 @@ enum VideoCodec:String,CaseIterable,Sendable {
         if value.hasPrefix("dvh1") || value.hasPrefix("dvhe") { return .dolby }
         if value.hasPrefix("av01") { return .av1 }
         if value.hasPrefix("hev") || value.hasPrefix("hvc") { return .hevc }
-        if value.hasPrefix("avc") { return .avc }
+        if value.hasPrefix("avc") || value.hasPrefix("h264") { return .avc }
         return nil
     }
     static var available:Set<Self> {
@@ -51,6 +51,12 @@ struct TrackPreference:Sendable,Codable {
         let remembered = defaults.integer(forKey:"lastAudio")
         return Self(first:first,second:backup == first ? (first == .avc ? .hevc : .avc) : backup,
                     audio:requested(setting,last:remembered))
+    }
+    func prioritizing(_ codec:VideoCodec) -> Self {
+        var next = self
+        if codec == next.second { next.second = first }
+        next.first = codec
+        return next
     }
     func score(_ codec:VideoCodec) -> Int {
         codec.rank + (first == codec ? 10 : second == codec ? 6 : 0)
@@ -214,5 +220,53 @@ struct Streams: Sendable {
             return AudioChoice(sound:dolby,reason:request == 30251 ? .unavailable : nil)
         }
         return AudioChoice(sound:ordinary,reason:ordinary == nil ? .noTrack : .unavailable)
+    }
+}
+
+// VideoCodecSessionPolicy. Only use tracks that survived the original
+// capability, authorization and quality checks. Never fabricate a media URL.
+struct VideoCodecSession:Sendable {
+    private(set) var preferred:VideoCodec?
+    private(set) var failed = Set<VideoCodec>()
+    mutating func choose(_ codec:VideoCodec) {
+        preferred = codec
+        failed.remove(codec)
+    }
+    func options(_ streams:Streams,quality:Int) -> [VideoCodec] {
+        guard streams.isDash else { return [] }
+        var seen = Set<VideoCodec>()
+        return streams.variants.compactMap { track in
+            guard track.id == quality,let codec = VideoCodec.family(track.codec),
+                  !failed.contains(codec),seen.insert(codec).inserted else { return nil }
+            return codec
+        }
+    }
+    func select(_ streams:Streams,_ requested:Int) -> Streams.Track {
+        let standard = streams.select(requested)
+        guard streams.isDash,preferred != nil || !failed.isEmpty else { return standard }
+        let choices = streams.variants.filter { track in
+            guard track.id == standard.id,let codec = VideoCodec.family(track.codec) else { return false }
+            return !failed.contains(codec)
+        }
+        if let preferred,let selected = choices.first(where:{ VideoCodec.family($0.codec) == preferred }) { return selected }
+        return choices.first ?? standard
+    }
+    func alternatives(_ streams:Streams,after current:Streams.Track) -> [Streams.Track] {
+        streams.alternatives(for:current).filter { track in
+            guard let family = VideoCodec.family(track.codec) else { return failed.isEmpty }
+            return !failed.contains(family)
+        }
+    }
+    mutating func fallback(_ streams:Streams,after current:Streams.Track,second:VideoCodec) -> Streams.Track? {
+        guard streams.isDash,let broken = VideoCodec.family(current.codec),streams.variants.contains(current) else { return nil }
+        failed.insert(broken)
+        let choices = alternatives(streams,after:current)
+        for codec in [second,VideoCodec.avc] where codec != .dolby && !failed.contains(codec) {
+            if let track = choices.first(where:{ VideoCodec.family($0.codec) == codec }) {
+                preferred = codec
+                return track
+            }
+        }
+        return nil
     }
 }
