@@ -1,6 +1,79 @@
 // GPL-3.0 · WatchLaterScreen, FavoriteRepository and FavoriteResourceOrderPolicy
 import SwiftUI
 
+// PersonalFavoriteRepository: the four non-video sections share one paged list and
+// a swipe-to-remove action; articles post the opus body instead of a form field.
+struct FavoriteCategoriesPage: View {
+    @Environment(Library.self) private var library
+    @State private var section = FavoriteSection.article
+    @State private var items:[FavoriteCategoryItem] = []
+    @State private var page = 1
+    @State private var more = false
+    @State private var busy = false
+    @State private var failure:String?
+    @State private var removing:FavoriteCategoryItem?
+    var body: some View {
+        List {
+            Picker("分类",selection:$section) {
+                ForEach(FavoriteSection.allCases,id:\.self) { value in Text(value.title).tag(value) }
+            }.pickerStyle(.segmented)
+            ForEach(items) { item in
+                VStack(alignment:.leading,spacing:4) {
+                    Text(item.title).lineLimit(2)
+                    if !item.subtitle.isEmpty {
+                        Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if !item.badge.isEmpty {
+                        Text(item.badge).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .swipeActions { Button("移除",role:.destructive) { removing = item } }
+            }
+            if busy { ProgressView().frame(maxWidth:.infinity) }
+            else if more { Button("加载更多") { Task { await load(reset:false) } } }
+            else if !items.isEmpty { Text("没有更多了").font(.footnote).foregroundStyle(.secondary) }
+        }
+        .navigationTitle("非视频收藏")
+        .task { await load(reset:true) }
+        .onChange(of:section) { _, _ in Task { await load(reset:true) } }
+        .confirmationDialog("确定移除这条收藏？",isPresented:Binding(get:{ removing != nil },set:{ if !$0 { removing = nil } }),presenting:removing) { item in
+            Button("移除",role:.destructive) { Task { await remove(item) } }
+        }
+        .problem($failure)
+    }
+    private func load(reset:Bool) async {
+        guard let user = library.account?.id,!busy else { return }
+        busy = true
+        failure = nil
+        defer { busy = false }
+        let target = reset ? 1 : page + 1
+        do {
+            let result:(items:[FavoriteCategoryItem],more:Bool)
+            switch section {
+            case .article:
+                result = try await Service.shared.favoriteArticles(page:target)
+            case .note,.published:
+                result = try await Service.shared.favoriteNotes(page:target,published:section == .published,
+                                                               csrf:await Service.shared.csrf)
+            case .topic:
+                result = try await Service.shared.favoriteTopics(page:target)
+            case .course:
+                result = try await Service.shared.favoriteCourses(mid:user,page:target)
+            }
+            items = reset ? result.items : items + result.items
+            page = target
+            more = result.more
+        } catch { failure = error.localizedDescription }
+    }
+    private func remove(_ item:FavoriteCategoryItem) async {
+        do {
+            try await Service.shared.removeFavorite(item,csrf:await Service.shared.csrf)
+            items.removeAll { $0.id == item.id && $0.section == item.section }
+            removing = nil
+        } catch { failure = error.localizedDescription }
+    }
+}
+
 private struct ShelfConfirmation {
     let owner:Int
     let title:String
@@ -47,6 +120,7 @@ struct ShelfBrowser:View {
                     if editing { batchControls }
                     else if sorting { Text("拖动右侧把手调整已加载视频的次序。保存后同步到本账号。").font(.footnote) }
                     else { filters }
+                    if !later,!editing,!sorting { NavigationLink("非视频收藏") { FavoriteCategoriesPage() } }
                     if sorting {
                         ForEach(rows) { video in Text(video.title).lineLimit(2) }
                             .onMove { indices,offset in result.items.move(fromOffsets:indices,toOffset:offset) }

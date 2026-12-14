@@ -1683,5 +1683,6 @@ check(((opusRemoval?["entity"] as? [String:Any])?["type"] as? [String:Any])?["bi
 check((try? FavoriteCategory.opusBody(77,favorite:true))?["action"] as? Int == 3,"opus favourite body")
 check((try? FavoriteCategory.opusBody(0,favorite:false)) == nil,"an invalid opus id is rejected")
 check(FavoriteSection.course.pageSize == 20 && FavoriteSection.topic.pageSize == 24 && FavoriteSection.note.pageSize == 10,"category page sizes")
+check(FavoriteSection.allCases.map(\.title) == ["收藏文章","视频笔记","已发布笔记","话题收藏","课程收藏"],"category picker order")
 
 print("Passed \(checks) BiliPai policy and model checks.")
