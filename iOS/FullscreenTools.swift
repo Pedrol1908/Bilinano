@@ -104,6 +104,14 @@ import AVKit
         guard !UIAccessibility.isVoiceOverRunning else { return }
         hide = Task { [weak self] in
             do { try await Task.sleep(for:.seconds(5)) } catch { return }
+            // Keep the control reachable while paused, at the end or during
+            // buffering. Count a fresh interval once playback resumes.
+            while let playback = self?.engine, !playback.playing || playback.buffering {
+                do { try await Task.sleep(for:.milliseconds(500)) } catch { return }
+                guard self?.engine.playing == true,self?.engine.buffering == false else { continue }
+                do { try await Task.sleep(for:.seconds(5)) } catch { return }
+            }
+            guard !Task.isCancelled,!UIAccessibility.isVoiceOverRunning else { return }
             self?.button.isHidden = true
         }
     }

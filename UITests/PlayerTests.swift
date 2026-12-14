@@ -84,11 +84,14 @@ final class PlayerTests:XCTestCase {
             sleep(1)
         }
         XCTAssertEqual(app.state,.runningForeground)
-        if !fullTools.exists {
-            app.coordinate(withNormalizedOffset:CGVector(dx:0.35,dy:0.55)).tap()
+        func openTools() {
+            // Refresh the visibility window even when we found the button
+            // near the end of the previous one. Tap away from AVKit controls.
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.32,dy:0.30)).tap()
+            if !fullTools.exists { XCTAssertTrue(fullTools.waitForExistence(timeout:8)) }
+            fullTools.tap()
         }
-        XCTAssertTrue(fullTools.waitForExistence(timeout:8))
-        fullTools.tap()
+        openTools()
         let speeds = app.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "播放倍速")).firstMatch
         XCTAssertTrue(speeds.waitForExistence(timeout:10))
         speeds.tap()
@@ -96,11 +99,7 @@ final class PlayerTests:XCTestCase {
         XCTAssertTrue(rate.waitForExistence(timeout:8))
         rate.tap()
         XCTAssertEqual(fullTools.value as? String,"1.25×")
-        if !fullTools.exists {
-            app.coordinate(withNormalizedOffset:CGVector(dx:0.35,dy:0.55)).tap()
-        }
-        XCTAssertTrue(fullTools.waitForExistence(timeout:8))
-        fullTools.tap()
+        openTools()
         let chapters = app.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "视频章节")).firstMatch
         XCTAssertTrue(chapters.waitForExistence(timeout:10))
         chapters.tap()
@@ -108,13 +107,6 @@ final class PlayerTests:XCTestCase {
         XCTAssertTrue(middle.waitForExistence(timeout:8))
         middle.tap()
         XCTAssertTrue(middle.waitForNonExistence(timeout:8))
-        func openTools() {
-            if !fullTools.exists {
-                app.coordinate(withNormalizedOffset:CGVector(dx:0.32,dy:0.55)).tap()
-            }
-            XCTAssertTrue(fullTools.waitForExistence(timeout:8))
-            fullTools.tap()
-        }
         func tapOption(_ name:String) {
             let entry = app.descendants(matching:.any).matching(NSPredicate(format:"label == %@",name)).firstMatch
             XCTAssertTrue(entry.waitForExistence(timeout:10))

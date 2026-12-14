@@ -272,7 +272,7 @@ private struct ScreenUnlock:View {
             Color.black.opacity(0.001).ignoresSafeArea().contentShape(.rect)
                 .onTapGesture { visible = true; touch += 1 }
                 .accessibilityHidden(true)
-            if visible || voiceOver {
+            if visible || voiceOver || !engine.playing || engine.buffering {
                 Button { engine.lockControls(false) } label: {
                     Label("解锁",systemImage:"lock.fill").font(.callout.weight(.semibold))
                         .foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:44)
@@ -283,7 +283,9 @@ private struct ScreenUnlock:View {
         }
         .accessibilityAction(.escape) { engine.lockControls(false) }
         .task(id:touch) {
-            do { try await Task.sleep(for:.seconds(2)) } catch { return }
+            // A paused picture, including the end frame, must keep an obvious
+            // way out. VoiceOver always has access to the button.
+            do { try await Task.sleep(for:.seconds(3)) } catch { return }
             visible = false
         }
     }
