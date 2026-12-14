@@ -196,7 +196,7 @@ import AVKit
             }
             result.append(UIMenu(title:"选集与合集",children:groups))
         }
-        result.append(UIMenu(title:"画面比例",children:FrameMode.allCases.map { option in
+        result.append(UIMenu(title:"画面比例",children:FrameMode.menu.map { option in
             action(option.title,checked:engine.frameMode == option) { $0.selectFrame(option) }
         }))
         result.append(action("锁定全屏操作") { $0.lockControls(true) })

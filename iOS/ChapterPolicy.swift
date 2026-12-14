@@ -61,13 +61,36 @@ struct ChapterTap {
 
 // Full-screen choices with an exact native AVLayerVideoGravity equivalent.
 enum FrameMode:Int,CaseIterable,Sendable {
-    case fit, fill, stretch, width, height
-    var title:String { ["自动","裁剪","拉伸","等宽","等高"][rawValue] }
+    // Raw values 0–4 keep every stored `fullFrame` preference stable.
+    case fit, fill, stretch, width, height, ratio16x9, ratio4x3, original, scaleDown
+    var title:String {
+        switch self {
+        case .fit: return "自动"
+        case .fill: return "裁剪"
+        case .stretch: return "拉伸"
+        case .width: return "等宽"
+        case .height: return "等高"
+        case .ratio16x9: return "16:9"
+        case .ratio4x3: return "4:3"
+        case .original: return "原始"
+        case .scaleDown: return "限制"
+        }
+    }
+    // AspectRatioMenu order, not raw-value order.
+    static let menu:[FrameMode] = [.stretch,.fit,.fill,.width,.height,.original,.scaleDown,.ratio4x3,.ratio16x9]
+    // Fixed frames letterbox the outer viewport and fit the source inside it.
+    var target:Double? {
+        if self == .ratio16x9 { return 16.0/9 }
+        if self == .ratio4x3 { return 4.0/3 }
+        return nil
+    }
+    // Only these three own the whole container.
+    var fills:Bool { self == .fit || self == .fill || self == .stretch }
     enum Gravity { case fit, fill, stretch }
     func gravity(full:Bool,pip:Bool,width:Double,height:Double,videoWidth:Double,videoHeight:Double) -> Gravity {
         guard full,!pip else { return .fit }
         switch self {
-        case .fit: return .fit
+        case .fit,.ratio16x9,.ratio4x3,.original,.scaleDown: return .fit
         case .fill: return .fill
         case .stretch: return .stretch
         case .width,.height:
@@ -77,6 +100,43 @@ enum FrameMode:Int,CaseIterable,Sendable {
             guard screen.isFinite,content.isFinite else { return .fit }
             return (self == .width ? screen > content : screen < content) ? .fill : .fit
         }
+    }
+    // VideoAspectRatio.resolveVideoViewportLayout. Source-axis and native-size
+    // modes need an explicit, centred viewport; fixed frames letterbox the container.
+    func viewport(width:Double,height:Double,videoWidth:Double,videoHeight:Double) -> (width:Double,height:Double) {
+        let w = max(1,width), h = max(1,height)
+        if videoWidth > 0,videoHeight > 0 {
+            let source = videoWidth/videoHeight
+            switch self {
+            case .width: return (w,Self.atLeastOne(w/source))
+            case .height: return (Self.atLeastOne(h*source),h)
+            case .original: return (videoWidth,videoHeight)
+            case .scaleDown:
+                let scale = min(1,w/videoWidth,h/videoHeight)
+                return (Self.atLeastOne(videoWidth*scale),Self.atLeastOne(videoHeight*scale))
+            default: break
+            }
+        }
+        guard let target = target,target.isFinite,target > 0 else { return (w,h) }
+        let container = w/h
+        return container > target ? (min(w,Self.atLeastOne(h*target)),h) : (w,min(h,Self.atLeastOne(w/target)))
+    }
+    // Native-size and limit modes render smaller than the container. AVKit owns its
+    // own layout, so the surface is scaled uniformly instead of being resized.
+    func viewportScale(full:Bool,pip:Bool,width:Double,height:Double,videoWidth:Double,videoHeight:Double) -> Double {
+        guard full,!pip,(self == .original || self == .scaleDown) else { return 1 }
+        guard width > 0,height > 0,videoWidth > 0,videoHeight > 0 else { return 1 }
+        let container = width/height, source = videoWidth/videoHeight
+        let fittedWidth = container > source ? height*source : width
+        let fittedHeight = container > source ? height : width/source
+        guard fittedWidth > 0,fittedHeight > 0 else { return 1 }
+        let box = viewport(width:width,height:height,videoWidth:videoWidth,videoHeight:videoHeight)
+        let scale = min(box.width/fittedWidth,box.height/fittedHeight)
+        return scale.isFinite && scale > 0 ? scale : 1
+    }
+    private static func atLeastOne(_ value:Double) -> Double {
+        guard value.isFinite else { return 1 }
+        return max(1,value.rounded())
     }
 }
 
@@ -92,6 +152,68 @@ struct FrameSession {
         order.append(content)
         items[content] = mode
         if order.count > 16 { items[order.removeFirst()] = nil }
+    }
+}
+
+// VideoPlayerZoomGestureModifier.kt, resolvePortraitZoomedPan and the pinch release
+// policy in VideoPlayerSectionPolicy.kt.
+enum PlayerZoom {
+    static let minimum:Double = 0.86
+    static let maximum:Double = 5.35
+    static let ceiling:Double = 5
+    static let resistance:Double = 0.35
+    struct Release:Equatable {
+        let scale:Double
+        let resetPan:Bool
+        let snappedToFill:Bool
+    }
+    static func zoomed(_ scale:Double) -> Bool { scale > 1.01 }
+    // Rubber band only outside 1×–5×; inside that range the raw factor wins.
+    static func rubberBand(current:Double,factor:Double) -> Double {
+        guard current.isFinite,factor.isFinite,factor > 0 else { return 1 }
+        let raw = current*factor
+        if raw < 1 {
+            let damped = current < 1 ? current + (raw-current)*resistance : 1 - (1-raw)*resistance
+            return min(1,max(minimum,damped))
+        }
+        if raw > ceiling {
+            let damped = current > ceiling ? current + (raw-current)*resistance : ceiling + (raw-ceiling)*resistance
+            return min(maximum,max(ceiling,damped))
+        }
+        return raw
+    }
+    // Container-to-source mismatch a fill gesture would have to cover.
+    static func fillScale(width:Double,height:Double,videoWidth:Double,videoHeight:Double) -> Double {
+        guard width > 0,height > 0,videoWidth > 0,videoHeight > 0 else { return 1 }
+        let screen = width/height, content = videoWidth/videoHeight
+        let ratio = max(screen/content,content/screen)
+        return ratio > 1.04 && ratio.isFinite ? min(ratio,3) : 1
+    }
+    static func release(scale:Double,fill:Double,snap:Bool) -> Release {
+        let clamped = min(ceiling,max(1,scale.isFinite ? scale : 1))
+        guard snap else { return Release(scale:clamped,resetPan:clamped <= 1.01,snappedToFill:false) }
+        if clamped < 1.06 { return Release(scale:1,resetPan:true,snappedToFill:false) }
+        if fill > 1.05,abs(clamped-fill) <= 0.14 {
+            return Release(scale:fill,resetPan:true,snappedToFill:true)
+        }
+        return Release(scale:clamped,resetPan:false,snappedToFill:false)
+    }
+    // resolvePortraitZoomedPan: keep the scaled frame covering the viewport.
+    static func pan(x:Double,y:Double,dx:Double,dy:Double,scale:Double,width:Double,height:Double) -> (x:Double,y:Double) {
+        guard scale > 1,width > 0,height > 0,[x,y,dx,dy,scale].allSatisfy(\.isFinite) else { return (0,0) }
+        let limitX = max(0,(width*scale-width)/2), limitY = max(0,(height*scale-height)/2)
+        return (min(limitX,max(-limitX,x+dx)),min(limitY,max(-limitY,y+dy)))
+    }
+    // resolvePlayerPinchPan: zoom around the previous centroid, then clamp.
+    static func pinch(x:Double,y:Double,centroid:(Double,Double)?,dx:Double,dy:Double,
+                      old:Double,new:Double,width:Double,height:Double) -> (x:Double,y:Double) {
+        guard width > 0,height > 0,old > 0,new > 0,[x,y,dx,dy,old,new].allSatisfy(\.isFinite) else { return (0,0) }
+        var anchorX = 0.0, anchorY = 0.0
+        if let centroid {
+            anchorX = (centroid.0 - width/2 - x) * (1 - new/old)
+            anchorY = (centroid.1 - height/2 - y) * (1 - new/old)
+        }
+        return pan(x:x,y:y,dx:dx+anchorX,dy:dy+anchorY,scale:new,width:width,height:height)
     }
 }
 

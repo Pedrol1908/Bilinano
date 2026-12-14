@@ -107,7 +107,7 @@ struct PlaybackGestures: View {
             } footer: { Text("有章节时可在右侧双指双击跳到下一章。左侧双指双击回到本章开头，开始 3 秒内则回到上一章。详情和全屏菜单也可以选章。") }
             Section {
                 Picker("全屏画面比例",selection:$frame) {
-                    ForEach(FrameMode.allCases,id:\.rawValue) { value in
+                    ForEach(FrameMode.menu,id:\.rawValue) { value in
                         Text(value.title).tag(value.rawValue)
                     }
                 }

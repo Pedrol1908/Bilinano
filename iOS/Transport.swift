@@ -302,6 +302,7 @@ import MediaPlayer
     private var frames = FrameSession()
     @ObservationIgnored private weak var screenHost:UIView?
     @ObservationIgnored private var lastGravity:FrameMode.Gravity?
+    @ObservationIgnored private var lastScale:CGFloat = 1
     var frameMode:FrameMode {
         frames.mode(for:source?.id ?? "",default:UserDefaults.standard.integer(forKey:"fullFrame"))
     }
@@ -335,14 +336,21 @@ import MediaPlayer
         let selected = inFullScreen && !live && !audioOnly ? frameMode : .fit
         let next = selected.gravity(full:inFullScreen,pip:inPictureInPicture,width:bounds.width,
             height:bounds.height,videoWidth:video.width,videoHeight:video.height)
+        // Native-size and limit modes are smaller than the container. AVKit keeps its
+        // own layout, so the surface is scaled uniformly instead of being resized.
+        let scale = CGFloat(selected.viewportScale(full:inFullScreen,pip:inPictureInPicture,
+            width:Double(bounds.width),height:Double(bounds.height),
+            videoWidth:Double(video.width),videoHeight:Double(video.height)))
         // AVKit also handles native zoom. Do not overwrite a pinch on every tick.
-        guard force || lastGravity != next else { return }
+        guard force || lastGravity != next || abs(lastScale - scale) > 0.001 else { return }
         lastGravity = next
+        lastScale = scale
         switch next {
         case .fit: display.videoGravity = .resizeAspect
         case .fill: display.videoGravity = .resizeAspectFill
         case .stretch: display.videoGravity = .resize
         }
+        display.view.transform = scale == 1 ? .identity : CGAffineTransform(scaleX:scale,y:scale)
     }
     var audioOnly = false
     @ObservationIgnored private var runner: Task<Void,Never>?
