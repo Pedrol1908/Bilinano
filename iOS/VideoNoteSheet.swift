@@ -17,6 +17,11 @@ struct VideoNoteSheet: View {
     @State private var saving = false
     @State private var removing = false
     @State private var fromSummary = false
+    @State private var publicNotes:[PublicVideoNote] = []
+    @State private var publicTotal = 0
+    @State private var publicEnded = true
+    @State private var loadingMore = false
+    @State private var noteDetail: PublicVideoNote?
     private var loggedIn: Bool { library.account != nil }
 
     var body: some View {
@@ -45,6 +50,31 @@ struct VideoNoteSheet: View {
                                 .disabled(saving || removing)
                         }
                     }
+                    if !publicNotes.isEmpty || !publicEnded {
+                        Section {
+                            ForEach(publicNotes) { note in
+                                Button { noteDetail = note } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(note.title.isEmpty ? "未命名笔记" : note.title)
+                                            .font(.subheadline).foregroundStyle(.primary).lineLimit(2)
+                                        HStack(spacing: 6) {
+                                            Text(note.author?.name ?? "").lineLimit(1)
+                                            Spacer(minLength: 0)
+                                            Text(String(note.likes) + " 赞")
+                                        }.font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            if !publicEnded {
+                                Button(loadingMore ? "加载中" : "加载更多") { Task { await loadPublic() } }
+                                    .disabled(loadingMore)
+                            }
+                        } header: {
+                            Text("公开笔记 \(publicNotes.count)/\(publicTotal)")
+                        } footer: {
+                            Text("公开笔记由其他用户整理，点开可在本机阅读或跳转网页。")
+                        }
+                    }
                 }
             }
             .navigationTitle("视频笔记").navigationBarTitleDisplayMode(.inline)
@@ -56,6 +86,7 @@ struct VideoNoteSheet: View {
                 }
             }
             .task { await load() }
+            .sheet(item:$noteDetail) { note in PublicNoteDetail(note:note) }
         }
     }
 
@@ -127,10 +158,30 @@ struct VideoNoteSheet: View {
                 editor = document
             }
             applyDraft()
+            Task { await loadPublic() }
         } catch {
             issue = error.localizedDescription
             editor = blank()
             applyDraft()
+        }
+    }
+
+    // getPublicVideoNoteList: nextPage = loaded / 10 + 1, ended at the total or an empty page.
+    private func loadPublic() async {
+        guard !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        do {
+            let page = VideoNotePublic.nextPage(loaded: publicNotes.count)
+            let data = try await Service.shared.publicVideoNotes(aid: item.aid, page: page)
+            let parsed = VideoNotePublic.list(data)
+            let known = Set(publicNotes.map(\.cvid))
+            publicNotes += parsed.notes.filter { !known.contains($0.cvid) }
+            publicTotal = max(parsed.page.total, publicNotes.count)
+            publicEnded = VideoNotePublic.ended(loaded: publicNotes.count, total: publicTotal, received: parsed.notes.count)
+        } catch {
+            publicEnded = true
+            if issue == nil { issue = error.localizedDescription }
         }
     }
 
@@ -183,3 +234,50 @@ struct VideoNoteSheet: View {
         }
     }
 }
+struct PublicNoteDetail: View {
+    let note: PublicVideoNote
+    @Environment(\.dismiss) private var close
+    @State private var document: VideoNoteDocument?
+    @State private var issue: String?
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(note.title.isEmpty ? "公开笔记" : note.title).font(.headline)
+                    if !note.summary.isEmpty { Text(note.summary).font(.footnote).foregroundStyle(.secondary) }
+                    if let author = note.author, !author.name.isEmpty { Text(author.name).font(.caption) }
+                    if let url = VideoNotePublic.safeWebURL(note.webURL) { Link("在网页查看", destination: url) }
+                }
+                if let document {
+                    ForEach(Array(document.blocks.enumerated()), id: \.offset) { _, block in row(block) }
+                } else if let issue {
+                    Text(issue).font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                }
+            }
+            .navigationTitle("公开笔记").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("关闭") { close() } }
+            .task { await load() }
+        }
+    }
+    @ViewBuilder private func row(_ block: VideoNoteBlock) -> some View {
+        switch block {
+        case .text(let row):
+            Text(row.text).font(row.bold ? .body.bold() : .body)
+                .underline(row.underline).strikethrough(row.strike).italic(row.italic)
+                .listRowBackground(row.highlight ? Color.yellow.opacity(0.25) : Color.clear)
+        case .quote(let row):
+            Text(row.text).italic().foregroundStyle(.secondary)
+        case .stamp(let row):
+            Label("[" + row.label + "]", systemImage: "clock").font(.caption)
+        }
+    }
+    private func load() async {
+        do {
+            let data = try await Service.shared.publicVideoNote(cvid: note.cvid)
+            document = VideoNoteCodec.decode(title: data["title"].text, content: data["content"].text)
+        } catch { issue = error.localizedDescription }
+    }
+}
+

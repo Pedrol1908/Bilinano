@@ -427,6 +427,24 @@ check(appendedDraft.blocks.contains { block in
     return false
 },"the appended draft marks itself with a highlighted banner")
 check(VideoNoteEditor.draft(title:" ",summary:"",outline:[],cid:0,pageIndex:0,cidCount:0,existing:nil).title == "视频笔记","a blank title falls back to 视频笔记")
+// 0.4.68 · public video note list, paging and link hygiene.
+let publicRowA:[String:Any] = ["cvid":11,"title":"要点","summary":"摘要","pubtime":"2026-01-02",
+    "web_url":"https://www.bilibili.com/video/BV1/note/11","likes":3,"has_like":true,
+    "author":["mid":5,"name":"UP","face":"https://i0.hdslb.com/x.jpg"] as [String:Any]]
+let publicRowB:[String:Any] = ["cvid":12,"title":"无作者"]
+let publicWire = Wire(["data":["list":[publicRowA,publicRowB],
+    "page":["total":12,"size":10,"num":1] as [String:Any],
+    "show_public_note":true,"message":""] as [String:Any]])
+let publicList = VideoNotePublic.list(publicWire)
+check(publicList.notes.count == 2 && publicList.notes.first?.cvid == 11 && publicList.notes.first?.likes == 3 && publicList.notes.first?.hasLike == true,"public notes keep id, likes and like state")
+check(publicList.notes.first?.author?.name == "UP" && publicList.notes.first?.author?.mid == 5,"public notes carry the author")
+check(publicList.notes.last?.author == nil,"a note without an author object has none")
+check(publicList.page.total == 12 && publicList.page.size == 10 && publicList.showPublic,"page totals and the public switch are parsed")
+check(VideoNotePublic.nextPage(loaded:0) == 1 && VideoNotePublic.nextPage(loaded:10) == 2 && VideoNotePublic.nextPage(loaded:25) == 3,"next page follows the loaded count")
+check(!VideoNotePublic.ended(loaded:10,total:12) && VideoNotePublic.ended(loaded:12,total:12),"loading ends at the total")
+check(VideoNotePublic.ended(loaded:10,total:12,received:0) && !VideoNotePublic.ended(loaded:10,total:12,received:10),"an empty page also ends the list")
+check(VideoNotePublic.safeWebURL("https://www.bilibili.com/x") != nil && VideoNotePublic.safeWebURL("http://a.example.org/x") != nil,"http and https note links are accepted")
+check(VideoNotePublic.safeWebURL("javascript:alert(1)") == nil && VideoNotePublic.safeWebURL("") == nil && VideoNotePublic.safeWebURL("https://") == nil,"other or empty note links are rejected")
 
 
 

@@ -135,6 +135,11 @@
     "app/src/main/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoNoteSection.kt"
   ],
+  "VideoNotePublicPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoNoteRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoNoteSection.kt"
+  ],
   "DynamicVotePolicy.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicVoteModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicVoteRepository.kt",
