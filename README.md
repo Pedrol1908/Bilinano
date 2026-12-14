@@ -16,6 +16,16 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.8.0 的变化
+
+本地 SponsorBlock 的 UP 固定片头片尾规则：
+
+- `LocalSponsorPolicy.upRuleSegments` 按 UP 规则生成片头与片尾 SponsorSegment，带稳定 UUID 与 intro/outro 类别。
+- 短于 intro + outro + 5 秒的视频不生成；禁用规则或时长为 0 时不生成。
+- 补充 4 条构造数据断言。
+
+本轮只补 UP 规则片段生成，没有在构建机出包；本地界面与真实投稿数据仍需真机核对。
+
 ## 0.7.0 的变化
 
 本地 SponsorBlock 稿件库模型与导入合并：

@@ -2365,4 +2365,11 @@ let localInvalid = LocalSponsorLibrary(segments:[LocalSponsorSegmentRecord(id:"c
 check(LocalSponsorPolicy.merge(existing:LocalSponsorLibrary(),imported:localInvalid).1 == 0,"local sponsor import drops invalid range")
 check(LocalSponsorPolicy.merge(existing:LocalSponsorLibrary(),imported:LocalSponsorLibrary(upRules:[LocalSponsorUpRule(upMid:3,updatedAtMs:5)])).1 == 1,"local sponsor import adds up rule")
 
+let localUpRule = LocalSponsorUpRule(upMid:7,upName:"UP7",skipIntroSeconds:10,skipOutroSeconds:5,enabled:true)
+let localUpSegments = LocalSponsorPolicy.upRuleSegments(rule:localUpRule,bvid:"BV1",cid:2,videoDurationSeconds:100)
+check(localUpSegments.count == 2 && localUpSegments[0].category == "intro" && localUpSegments[0].start == 0 && localUpSegments[0].end == 10 && localUpSegments[0].uuid == "local_up_intro_7_BV1_2","local up rule intro segment")
+check(localUpSegments[1].category == "outro" && localUpSegments[1].start == 95 && localUpSegments[1].end == 100 && localUpSegments[1].uuid == "local_up_outro_7_BV1_2","local up rule outro segment")
+check(LocalSponsorPolicy.upRuleSegments(rule:LocalSponsorUpRule(upMid:7,skipIntroSeconds:10),bvid:"BV1",cid:2,videoDurationSeconds:10).isEmpty,"local up rule rejects short video")
+check(LocalSponsorPolicy.upRuleSegments(rule:LocalSponsorUpRule(upMid:7,skipIntroSeconds:10,enabled:false),bvid:"BV1",cid:2,videoDurationSeconds:100).isEmpty,"local up rule respects enabled")
+
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -545,4 +545,25 @@ enum LocalSponsorPolicy {
         return (LocalSponsorLibrary(version: 1, segments: Array(segments), upRules: Array(rules),
                                     suppressed: Array(mergedSuppressed)), addedCount)
     }
+
+    static func upRuleSegments(rule: LocalSponsorUpRule, bvid: String, cid: Int, videoDurationSeconds: Double) -> [SponsorSegment] {
+        guard rule.enabled, videoDurationSeconds > 0 else { return [] }
+        let intro = max(0, rule.skipIntroSeconds)
+        let outro = max(0, rule.skipOutroSeconds)
+        if intro == 0 && outro == 0 { return [] }
+        if videoDurationSeconds <= intro + outro + 5 { return [] }
+        var result: [SponsorSegment] = []
+        if intro >= 1 {
+            result.append(SponsorSegment(start: 0, end: intro, category: "intro", action: "skip",
+                                         uuid: "local_up_intro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid)))
+        }
+        if outro >= 1 {
+            let start = max(videoDurationSeconds - outro, intro + 1)
+            if videoDurationSeconds - start >= 1 {
+                result.append(SponsorSegment(start: start, end: videoDurationSeconds, category: "outro", action: "skip",
+                                             uuid: "local_up_outro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid)))
+            }
+        }
+        return result
+    }
 }
