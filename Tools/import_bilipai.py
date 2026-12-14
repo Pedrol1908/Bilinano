@@ -212,6 +212,7 @@ ports = {
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",
+    "VideoNoteEditor.swift VideoNoteSheet.swift": "VideoNoteEditorStatePolicy VideoNoteVisibilityPolicy VideoNoteSharePolicy VideoNoteEmotionPolicy AiSummaryNoteDraftPolicy VideoNoteSection",
     "DynamicVotePolicy.swift": "DynamicVoteModels DynamicVoteRepository DynamicVoteDialog",
     "MessageReportPolicy.swift": "MessageManagementRepository MessageActionDialog",
     "FavoriteCategoryPolicy.swift": "PersonalFavoriteRepository FavoriteModels",

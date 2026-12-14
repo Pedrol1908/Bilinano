@@ -16,6 +16,18 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.65 的变化
+
+播放页菜单新增“视频笔记”，可读写自己在平台上的私有笔记（`iOS/VideoNoteEditor.swift`、`iOS/VideoNoteSheet.swift`，按上游 `VideoNoteEditorStatePolicy.kt`、`VideoNoteVisibilityPolicy.kt`、`VideoNoteSharePolicy.kt`、`VideoNoteEmotionPolicy.kt` 与 `AiSummaryNoteDraftPolicy.kt` 移植）：
+
+- 打开时先查该视频是否禁用笔记入口，再按账号读私有笔记 ID 与正文；正文按上游的 Quill delta 结构解析成段落、引用与时间点，保存时再编码回去，时间点写进 `tags`。
+- 编辑区可直接改标题与各段落，点“插入当前时间点”把播放器当前秒数写成一条时间点；保存走 `saveVideoNote`（12 个字段与顺序按上游），已有笔记带 `note_id`，删除走 `deleteVideoNote`。
+- 错误按上游分三支：未登录、缺少 CSRF、视频不支持笔记，其余原样显示接口信息；空态文案区分“未登录 / 不支持 / 还没有笔记”。
+- 编辑器状态策略决定按钮文案（新建 / 编辑 / 继续编辑）与打开时的初始文档；分享文案按上游拼成“标题 + 正文 + 来自视频 + 链接”，草稿会多一行提示。
+- AI 总结转草稿的策略已移植（标题、摘要、时间点大纲与子要点、追加到已有笔记、空内容兜底），但还没有界面入口。
+
+本轮只改策略与一个弹层，没有在构建机出包；真实登录下的读写、删除与错误码分支仍需真机或模拟器核对。
+
 ## 0.4.64 的变化
 
 下载列表从“按队列顺序铺开”改成可搜索、可筛选、可排序、可分组的列表，按上游 `DownloadListQueryPolicy.kt` 与 `OfflineEpisodeQueuePolicy.kt` 移植（新增 `iOS/DownloadListPolicy.swift`）：

@@ -127,6 +127,7 @@ struct DetailPlayer: View {
     @State private var tools = false
     @State private var soundtrack = false
     @State private var showingSummary = false
+    @State private var videoNotes = false
     @State private var sendingDM = false
     @AppStorage("danmaku") private var danmaku = true
     @Environment(\.dismiss) private var close
@@ -236,6 +237,7 @@ struct DetailPlayer: View {
             NavigationStack { BulletPreferences().toolbar { Button("完成") { tools = false } } }
         }
         .sheet(isPresented:$showingSummary) { VideoSummary(item:entry, engine:engine) }
+        .sheet(isPresented:$videoNotes) { VideoNoteSheet(item:entry,time:Int(engine.clock)) }
         .sheet(isPresented:$sendingDM) { SendBullet(item:entry,time:engine.clock) }
         .sheet(item:$updatingFolders) { request in
             VideoFolderSheet(target:request,engine:engine) { present in
@@ -418,6 +420,7 @@ struct DetailPlayer: View {
             if !engine.live { RateAction(engine: engine) }
             Menu {
                 Button { showInformation = true } label: { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
+                if !engine.live,entry.aid > 0 { Button { videoNotes = true } label: { Label("视频笔记",systemImage:"note.text") } }
                 if engine.canLeaveCache { Button("改用在线播放") { engine.leaveCache() } }
                 Button { projectionPanel = true } label: { Label("投屏与 AirPlay",systemImage:"airplayvideo") }
                     .disabled(!engine.ready)

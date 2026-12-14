@@ -381,6 +381,45 @@ check(DownloadList.episodeIndex("P12 标题") == 12 && DownloadList.episodeIndex
 check(DownloadList.episodeIndex(nil,title:"P4 附录") == 4 && DownloadList.episodeIndex(nil,title:"标题 · P4 附录") == Int.max,"episode index falls back to the title only when the label starts with P")
 let queuedRow = DownloadListRow(job:pendingCache[0])
 check(queuedRow.status == .queued && queuedRow.episodeLabel == "A" && queuedRow.bvid == batch[0].bv,"job adapter keeps the part label and status")
+// 0.4.65 · video note editor state, visibility, share text, messages and AI draft.
+let emptyNote = VideoNoteDocument(title:"t",blocks:[.text(VideoNoteText(text:" "))])
+let textNote = VideoNoteDocument(title:"t",blocks:[.text(VideoNoteText(text:"重点")),.text(VideoNoteText(text:""))])
+let stampNote = VideoNoteDocument(title:"t",blocks:[.stamp(VideoNoteStamp(seconds:5,cid:1,index:1,cidCount:1,label:"00:05"))])
+check(!VideoNoteEditor.hasBody(emptyNote) && VideoNoteEditor.hasBody(textNote) && VideoNoteEditor.hasBody(stampNote),"body needs text or a timestamp")
+check(VideoNoteEditor.hasUnsavedDraft(editor:textNote,saved:nil) && !VideoNoteEditor.hasUnsavedDraft(editor:textNote,saved:textNote) && !VideoNoteEditor.hasUnsavedDraft(editor:emptyNote,saved:nil),"a draft is content that differs from the saved note")
+check(VideoNoteEditor.primaryActionLabel(editor:emptyNote,saved:nil) == "新建" && VideoNoteEditor.primaryActionLabel(editor:textNote,saved:textNote) == "编辑" && VideoNoteEditor.primaryActionLabel(editor:textNote,saved:stampNote) == "继续编辑","primary action label")
+let titled = VideoNoteEditor.editableDocument(editor:VideoNoteDocument(title:" ",blocks:[.text(VideoNoteText(text:"草稿"))]),saved:nil,defaultTitle:"默认标题")
+check(titled.title == "默认标题" && titled.blocks.count == 1,"a blank draft title falls back to the video title")
+check(VideoNoteEditor.editableDocument(editor:emptyNote,saved:stampNote,defaultTitle:"默认").blocks == stampNote.blocks,"an empty draft keeps the saved note")
+let freshNote = VideoNoteEditor.editableDocument(editor:emptyNote,saved:nil,defaultTitle:"默认")
+check(freshNote.title == "默认" && freshNote.blocks.count == 1,"a new note starts with one empty paragraph")
+check(VideoNoteEditor.shouldLoad(enabled:true,aid:5) && !VideoNoteEditor.shouldLoad(enabled:true,aid:0) && !VideoNoteEditor.shouldLoad(enabled:false,aid:5),"load only for an enabled video with an aid")
+check(VideoNoteEditor.shouldShowCard(enabled:true) && !VideoNoteEditor.shouldShowCard(enabled:false),"the card follows the switch")
+check(VideoNoteEditor.shouldShowBody(defaultCollapsed:false,userExpanded:false) && !VideoNoteEditor.shouldShowBody(defaultCollapsed:true,userExpanded:false) && VideoNoteEditor.shouldShowBody(defaultCollapsed:true,userExpanded:true),"a collapsed body needs an explicit expand")
+let sharedNote = VideoNoteEditor.shareText(videoTitle:"视频标题",bvid:"BV1xx411c7mD",document:textNote)
+check(sharedNote.hasPrefix("t\n") && sharedNote.contains("重点") && sharedNote.contains("来自视频：视频标题") && sharedNote.hasSuffix("https://www.bilibili.com/video/BV1xx411c7mD"),"share text ends with the video link")
+check(!sharedNote.contains("AI 整理草稿") && VideoNoteEditor.shareText(videoTitle:"视频标题",bvid:"BV1xx411c7mD",document:textNote,isDraft:true).contains("AI 整理草稿，分享前还可以继续改。"),"a draft share carries the draft header")
+check(VideoNoteEditor.shareText(videoTitle:"视频标题",bvid:"BV1",document:VideoNoteDocument(title:" ",blocks:[.text(VideoNoteText(text:"正文"))])).hasPrefix("视频标题"),"a blank note title falls back to the video title")
+check(VideoNoteEditor.emptyMessage(isLoggedIn:true,forbid:true) == "该视频暂不支持笔记。","forbidden entrance message")
+check(VideoNoteEditor.emptyMessage(isLoggedIn:false,forbid:false) == "登录后可以把这条视频的重点留成笔记。","login prompt message")
+check(VideoNoteEditor.emptyMessage(isLoggedIn:true,forbid:false) == "还没有笔记，可以边看边记下时间点。","empty note hint")
+check(VideoNoteEditor.saveFeedback(fromSummary:true) == "AI 草稿已保存为视频笔记。" && VideoNoteEditor.saveFeedback(fromSummary:false) == "笔记已保存。","save feedback")
+check(VideoNoteEditor.conflictMessage(hasExisting:true).contains("追加") && VideoNoteEditor.conflictMessage(hasExisting:false).contains("确认后再保存"),"conflict messages")
+let noteOutline = [VideoNoteOutline(seconds:30,title:"开场",parts:[VideoNoteOutlinePart(seconds:45,content:"要点一")])]
+let aiDraft = VideoNoteEditor.draft(title:"AI 视频",summary:" 总结内容 ",outline:noteOutline,cid:9,pageIndex:2,cidCount:3,existing:nil)
+check(aiDraft.title == "AI 视频" && aiDraft.blocks.count == 7,"draft has the heading, summary, two stamps, two texts and a spacer")
+check(aiDraft.blocks.first == .text(VideoNoteText(text:"AI 总结\n",bold:true)),"draft starts with the bold heading")
+let draftStamps = aiDraft.blocks.compactMap { block -> VideoNoteStamp? in
+    if case .stamp(let row) = block { return row }
+    return nil
+}
+check(draftStamps.map(\.label) == ["00:30","00:45"] && draftStamps.allSatisfy { $0.cid == 9 && $0.index == 2 && $0.cidCount == 3 },"draft stamps carry the page and cid")
+let appendedDraft = VideoNoteEditor.draft(title:"AI 视频",summary:"",outline:[],cid:1,pageIndex:1,cidCount:1,existing:textNote)
+check(appendedDraft.blocks.count == textNote.blocks.count + 3 && appendedDraft.title == "t","an existing note keeps its blocks and gets the draft appended")
+let encodedDraft = VideoNoteCodec.encode(aiDraft)
+let draftTagRows = (try? JSONSerialization.jsonObject(with:Data(encodedDraft.tags.utf8))) as? [Any]
+check((draftTagRows?.count ?? 0) == 2 && encodedDraft.contentLength > 0,"only timestamps become tags")
+check(VideoNoteCodec.decode(title:aiDraft.title,content:encodedDraft.content).blocks.count == 7,"the draft roundtrips through the codec")
 
 
 
