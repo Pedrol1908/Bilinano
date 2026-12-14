@@ -210,6 +210,11 @@ struct DetailPlayer: View {
                                         }
                                     }
                                 }
+                                Button(engine.probingLive ? "检测中…" : "检测线路") { engine.probeLiveLines() }
+                                    .disabled(engine.probingLive)
+                                if !engine.liveProbes.isEmpty {
+                                    Button("切到最快线路") { engine.switchToFastestLiveLine() }
+                                }
                             }
                         }
                     } label: { Label(LiveQuality.label(engine.liveQuality),systemImage:"4k.tv") }

@@ -512,6 +512,8 @@ import MediaPlayer
     private(set) var liveQualities:[LiveQuality] = []
     private(set) var liveQuality = 0
     private(set) var liveLine = 0
+    private(set) var liveProbes:[String:LiveProbe] = [:]
+    private(set) var probingLive = false
     private var liveURLIndex = 0
     var liveLines:[LiveCandidate] {
         (liveResolved?.candidates ?? []).filter { $0.protocolName.contains("hls") && !$0.urls.isEmpty }
@@ -1755,6 +1757,35 @@ import MediaPlayer
             }
         }
     }
+    // Probe every HLS URL once and keep the fastest reachable host per candidate.
+    func probeLiveLines() {
+        guard live, let resolved = liveResolved, !probingLive else { return }
+        probingLive = true
+        let candidates = resolved.candidates
+        Task {
+            var results:[String:LiveProbe] = [:]
+            await withTaskGroup(of:(String,LiveProbe).self) { group in
+                for candidate in candidates where candidate.protocolName.contains("hls") {
+                    for url in candidate.urls.prefix(2) {
+                        let host = Live.host(url)
+                        group.addTask { (host, await LiveProbe.measure(url)) }
+                    }
+                }
+                for await (host,probe) in group {
+                    if results[host]?.reachable != true { results[host] = probe }
+                }
+            }
+            liveProbes = results
+            probingLive = false
+        }
+    }
+    func switchToFastestLiveLine() {
+        guard let best = Live.fastest(liveLines, active:liveLine, probes:liveProbes) else {
+            notice = "没有可用的检测结果"
+            return
+        }
+        switchLiveLine(best.candidate)
+    }
     // Switch to another HLS line already present in the resolved candidate list.
     func switchLiveLine(_ index:Int) {
         guard live, let resolved = liveResolved else { return }
@@ -1891,6 +1922,7 @@ import MediaPlayer
         preparedInfo = nil
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
         liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
+        liveProbes = [:]; probingLive = false
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorSkipped = []; sponsorMarker = nil
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0

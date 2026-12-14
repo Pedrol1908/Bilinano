@@ -62,6 +62,22 @@ enum LiveRecovery: Equatable { case seekToLiveEdge, tryNextSource, none }
 struct LiveProbe: Equatable, Sendable {
     let reachable:Bool
     let latencyMS:Double?
+
+    // A short HEAD is enough to rank CDN lines without downloading media.
+    static func measure(_ url:String, timeout:TimeInterval = 3) async -> LiveProbe {
+        guard let target = URL(string:url) else { return LiveProbe(reachable:false,latencyMS:nil) }
+        var request = URLRequest(url:target)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = timeout
+        request.setValue("BiliPai", forHTTPHeaderField:"User-Agent")
+        let start = ProcessInfo.processInfo.systemUptime
+        guard let (_,response) = try? await URLSession.shared.data(for:request),
+              let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode) else {
+            return LiveProbe(reachable:false,latencyMS:nil)
+        }
+        let latency = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        return LiveProbe(reachable:true,latencyMS:latency)
+    }
 }
 
 enum Live {
