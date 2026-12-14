@@ -2287,4 +2287,18 @@ check(voteSnapshot.votes.count == 2 && voteSnapshot.votes[0].id == "interaction-
 check(LiveVoteRules.panel(Wire(["code":-1,"data":["vote_info":["question":"x"]]])) == nil,"vote panel honors error code")
 check(LiveVoteRules.history(Wire(["code":0,"data":[]])).isEmpty,"missing vote history is empty")
 
+// LivePeripheral messages follow LiveRealtimeMessagePolicy systemMessage text.
+let liveGiftLine = LiveLine(message: Wire(["cmd":"SEND_GIFT","data":["uname":"小明","giftName":"辣条","num":3,"id":"g1"]]))!
+check(liveGiftLine.system && liveGiftLine.username == "礼物" && liveGiftLine.text == "小明 赠送 辣条 x3","gift message text")
+let liveComboLine = LiveLine(message: Wire(["cmd":"COMBO_SEND","data":["username":"小红","gift_name":"小心心","total_num":2,"id":"g2"]]))!
+check(liveComboLine.text == "小红 赠送 小心心 x2","combo gift fallback fields")
+let liveSpecialGift = LiveLine(message: Wire(["cmd":"SPECIAL_GIFT","data":["uname":"小刚","id":"g3"]]))!
+check(liveSpecialGift.text == "小刚 赠送 特殊礼物 x1","special gift fallback name")
+let liveGuardLine = LiveLine(message: Wire(["cmd":"GUARD_BUY","data":["username":"小王","guard_level":3,"num":2,"id":"u1"]]))!
+check(liveGuardLine.system && liveGuardLine.text == "小王 开通 舰长 x2","guard purchase text")
+let liveGuardRenew = LiveLine(message: Wire(["cmd":"USER_TOAST_MSG","data":["uname":"小李","guardLevel":2,"id":"u2"]]))!
+check(liveGuardRenew.text == "小李 续费 提督","guard renew text")
+let liveFollowLine = LiveLine(message: Wire(["cmd":"INTERACT_WORD","data":["uname":"小张","msg_type":2,"uid":7,"id":"i1"]]))!
+check(liveFollowLine.system && liveFollowLine.text == "小张 关注了主播","interact follow text")
+
 print("Passed \(checks) BiliPai policy and model checks.")

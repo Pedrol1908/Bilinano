@@ -185,6 +185,39 @@ struct LiveLine: Identifiable,Sendable {
             uid = 0
             id = "system-" + UUID().uuidString
             text = command == "ROOM_SILENT_ON" ? "直播间已开启等级禁言" : "直播间已关闭等级禁言"
+        } else if ["SEND_GIFT","COMBO_SEND","SPECIAL_GIFT"].contains(command) {
+            let data = event["data"]
+            system = true
+            username = "礼物"
+            uid = 0
+            let uname = data.first("uname","username").or("有人")
+            let giftName = data.first("giftName","gift_name").or(command == "SPECIAL_GIFT" ? "特殊礼物" : "礼物")
+            let count = max(1,data["num"].int > 0 ? data["num"].int : (data["total_num"].int > 0 ? data["total_num"].int : 1))
+            text = uname + " 赠送 " + giftName + " x" + String(count)
+            id = "gift-" + data.first("id","giftId","gift_id").or(UUID().uuidString)
+        } else if ["GUARD_BUY","USER_TOAST_MSG"].contains(command) {
+            let data = event["data"]
+            system = true
+            username = "舰队"
+            uid = 0
+            let uname = data.first("username","uname").or("有人")
+            let level = data["guard_level"].int > 0 ? data["guard_level"].int : data["guardLevel"].int
+            let guardName = level == 1 ? "总督" : (level == 2 ? "提督" : (level == 3 ? "舰长" : data.first("role_name").or("大航海")))
+            let count = max(1,data["num"].int)
+            let suffix = count > 1 ? " x" + String(count) : ""
+            let verb = command == "USER_TOAST_MSG" ? "续费" : "开通"
+            text = uname + " " + verb + " " + guardName + suffix
+            id = "guard-" + data.first("id","msg_id").or(UUID().uuidString)
+        } else if ["INTERACT_WORD","INTERACT_WORD_V2"].contains(command) {
+            let data = event["data"]
+            let uname = data.first("uname","username")
+            guard !uname.isEmpty else { return nil }
+            system = true
+            username = "互动"
+            uid = data["uid"].int
+            let kind = data["msg_type"].int
+            text = kind == 2 ? uname + " 关注了主播" : (kind == 3 ? uname + " 分享了直播间" : uname + " 进入直播间")
+            id = "interact-" + data.first("id","msg_id").or(UUID().uuidString)
         } else if ["SUPER_CHAT_MESSAGE","SUPER_CHAT_MESSAGE_JPN"].contains(command) {
             let data = event["data"]
             text = data["message"].text
