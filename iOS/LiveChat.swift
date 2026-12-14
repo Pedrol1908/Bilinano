@@ -124,10 +124,19 @@ import SwiftUI
         if removed.count > 512 { removed.removeAll(keepingCapacity:true) }
         removed.formUnion(ids)
     }
+    private func appendNotice(_ text:String,_ username:String) {
+        lines.append(LiveLine(notice:text,username:username))
+        if lines.count > 120 { lines.removeFirst(lines.count - 120) }
+    }
     private func append(_ event:Wire) {
         let cmd = event["cmd"].text
         if cmd == "DM_INTERACTION" {
-            if let vote = LiveVoteRules.interaction(event) { liveVote = vote }
+            if let vote = LiveVoteRules.interaction(event) {
+                liveVote = vote
+                appendNotice(LiveVoteRules.announcement(vote), "投票")
+            } else if let count = LiveVoteRules.followCount(event) {
+                appendNotice("已有 " + String(count) + " 人关注了主播", "关注")
+            }
         } else if cmd == "RECALL_DANMU_MSG" {
             let id = event["data"]["target_id"].text.trimmed
             guard !id.isEmpty else { return }

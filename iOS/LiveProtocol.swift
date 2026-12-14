@@ -143,6 +143,13 @@ struct LiveLikeTarget:Equatable,Hashable,Sendable {
 struct LiveLine: Identifiable,Sendable {
     let id, username, text:String
     let uid:Int
+    init(notice: String, username: String = "系统") {
+        self.id = "notice-" + UUID().uuidString
+        self.username = username
+        self.text = notice
+        self.uid = 0
+        self.system = true
+    }
     var level:Int?
     var rank:Int?
     var privileged = false

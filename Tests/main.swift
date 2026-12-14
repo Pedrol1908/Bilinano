@@ -2337,4 +2337,12 @@ check(liveCutOff2.text == "违规","cutoff data message")
 let livePreparing = LiveLine(message: Wire(["cmd":"PREPARING"]))!
 check(livePreparing.text == "主播暂未开播","preparing message")
 
+// DM_INTERACTION announcement text and follow count follow LiveRealtimeMessagePolicy.
+check(LiveVoteRules.announcement(voteInfo) == "投票：今晚看什么｜A 75% / B 0%｜剩余 45s","vote announcement includes options and remaining time")
+let followCountEvent = Wire(["cmd":"DM_INTERACTION","data":["type":103,"data":#"{"cnt":12}"#]])
+check(LiveVoteRules.followCount(followCountEvent) == 12,"follow interaction count")
+check(LiveVoteRules.followCount(Wire(["cmd":"DM_INTERACTION","data":["type":103,"data":#"{"cnt":0}"#]])) == nil,"zero follow count is ignored")
+let noticeLine = LiveLine(notice: "测试公告", username: "投票")
+check(noticeLine.system && noticeLine.text == "测试公告" && noticeLine.username == "投票","live notice line")
+
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -67,6 +67,20 @@ enum LiveVoteRules {
                             interactionID: nested["interaction_id"].int)
     }
 
+    static func announcement(_ vote: LiveVoteInfo) -> String {
+        let options = vote.options.map { $0.description + " " + String(Int(($0.percent * 100).rounded())) + "%" }.joined(separator: " / ")
+        let suffix = vote.remainingMillis > 0 ? "｜剩余 " + String(vote.remainingMillis / 1000) + "s" : ""
+        return "投票：" + vote.question + "｜" + options + suffix
+    }
+
+    static func followCount(_ event: Wire) -> Int? {
+        guard event["cmd"].text == "DM_INTERACTION", event["data"]["type"].int == 103 else { return nil }
+        let raw = event["data"]["data"].text
+        guard !raw.isEmpty, let nested = try? Wire(data: Data(raw.utf8)) else { return nil }
+        let count = nested["cnt"].int
+        return count > 0 ? count : nil
+    }
+
     static func info(_ row: Wire) -> LiveVoteInfo? {
         let question = row["question"].text.trimmed
         guard !question.isEmpty else { return nil }

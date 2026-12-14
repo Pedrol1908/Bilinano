@@ -16,6 +16,16 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.6.7 的变化
+
+直播互动事件补充公告：
+
+- `LiveVoteRules.announcement` 生成“投票：问题｜选项 百分比 / ...｜剩余 Ns”的投票公告，`LiveChat` 收到投票事件时追加系统行。
+- `LiveVoteRules.followCount` 解析 DM_INTERACTION type 103 的 `cnt`，显示“已有 N 人关注了主播”系统提示。
+- `LiveLine` 新增 notice 初始化；补充 4 条构造数据断言。
+
+本轮只补直播互动公告，没有在构建机出包；真实直播间互动事件仍需真机核对。
+
 ## 0.6.6 的变化
 
 直播房间提示消息：
