@@ -18,9 +18,12 @@ struct Search: View {
     }
     @State private var duration = 0
     @State private var region = 0
+    @State private var pubTime = SearchPubTime.all
     @State private var submission = 0
     @FocusState private var focused: Bool
-    private let sortOptions = [("", "综合排序"), ("click", "播放多"), ("pubdate", "新发布"), ("dm", "弹幕多"), ("stow", "收藏多"), ("scores", "评论多")]
+    private var activeFilters: Bool {
+        SearchFilters.hasActive(durations: SearchFilters.durationSelection(duration), tid: region, pubTime: pubTime)
+    }
 
     var body: some View {
         NavigationStack {
@@ -84,18 +87,19 @@ struct Search: View {
                             HStack(spacing: 18) {
                                 Menu {
                                     Picker("时长", selection:$duration) {
-                                        Text("不限时长").tag(0); Text("10 分钟以下").tag(1); Text("10 至 30 分钟").tag(2)
-                                        Text("30 至 60 分钟").tag(3); Text("60 分钟以上").tag(4)
+                                        ForEach(SearchFilters.durations, id:\.0) { option in Text(option.1).tag(option.0) }
+                                    }
+                                    Picker("发布时间", selection:$pubTime) {
+                                        ForEach(SearchPubTime.allCases, id:\.self) { option in Text(option.label).tag(option) }
                                     }
                                     Picker("分区",selection:$region) {
-                                        Text("全部分区").tag(0)
-                                        ForEach(Pai.partitions, id:\.0) { option in Text(option.1).tag(option.0) }
+                                        ForEach(SearchFilters.zones, id:\.0) { option in Text(option.1).tag(option.0) }
                                     }
-                                    Button("重置筛选") { duration = 0; region = 0 }
+                                    Button("重置筛选") { duration = 0; region = 0; pubTime = .all }
                                 } label: {
-                                    Label("筛选",systemImage:duration == 0 && region == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill").font(.caption)
+                                    Label("筛选",systemImage:activeFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").font(.caption)
                                 }
-                                ForEach(sortOptions, id: \.0) { option in
+                                ForEach(SearchFilters.orders, id: \.0) { option in
                                     Button(option.1) { order = option.0 }
                                         .foregroundStyle(order == option.0 ? Color.accentColor : .secondary)
                                         .font(.caption.weight(.medium))
@@ -163,7 +167,12 @@ struct Search: View {
     }
     private func load(_ reset: Bool) async {
         let (word, filter, sort) = (query, kind, order)
-        await page.fetch(reset: reset) { try await Service.shared.search(word, kind: filter, order: sort, page: $0 + 1, duration: duration, region: region) }
+        let range = SearchFilters.pubTimeRange(pubTime, now: Date())
+        await page.fetch(reset: reset) {
+            try await Service.shared.search(word, kind: filter, order: sort, page: $0 + 1,
+                                             duration: duration, region: region,
+                                             begin: range.begin ?? 0, end: range.end ?? 0)
+        }
     }
 }
 

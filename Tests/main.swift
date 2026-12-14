@@ -511,6 +511,25 @@ check(HistoryFilter.apply(historyRows,filter:.all).count == 4 && HistoryFilter.a
 check(HistoryFilter.apply(historyRows,filter:.pgc).map(\.kind) == [.season] && HistoryFilter.apply(historyRows,filter:.live).map(\.kind) == [.live] && HistoryFilter.apply(historyRows,filter:.article).isEmpty,"bangumi, live and article filters keep only their own kind")
 check(!HistoryFilter.shouldLoadMore(filter:.all,filtered:0,hasMore:true,loading:false) && HistoryFilter.shouldLoadMore(filter:.video,filtered:0,hasMore:true,loading:false),"an empty filtered page keeps paging except for all")
 check(!HistoryFilter.shouldLoadMore(filter:.video,filtered:1,hasMore:true,loading:false) && !HistoryFilter.shouldLoadMore(filter:.video,filtered:0,hasMore:false,loading:false) && !HistoryFilter.shouldLoadMore(filter:.video,filtered:0,hasMore:true,loading:true),"paging stops on rows, end of list or an active request")
+// 0.4.73 · search filters: publish time, zones, order and duration labels.
+check(SearchPubTime.allCases.map(\.label) == ["不限","最近一天","最近一周","最近半年","自定义"],"five publish-time filters keep their labels")
+let searchNow = Date(timeIntervalSince1970: 1_781_000_000)
+let dayRange = SearchFilters.pubTimeRange(.day,now:searchNow)
+check(dayRange.begin != nil && dayRange.end != nil && dayRange.end! - dayRange.begin! == 86_399,"one day spans from midnight to 23:59:59")
+let weekRange = SearchFilters.pubTimeRange(.week,now:searchNow)
+check(weekRange.end! - weekRange.begin! == 6 * 86_400 + 86_399,"one week starts six days back")
+let halfYearRange = SearchFilters.pubTimeRange(.halfYear,now:searchNow)
+let halfYearSpan = halfYearRange.end! - halfYearRange.begin!
+check(abs(halfYearSpan - (179 * 86_400 + 86_399)) <= 3_600,"half a year starts 179 days back within a daylight-saving hour")
+check(SearchFilters.pubTimeRange(.all,now:searchNow) == SearchPubTimeRange(begin:nil,end:nil),"no range for all")
+check(SearchFilters.pubTimeRange(.custom,now:searchNow,customBegin:100,customEnd:200) == SearchPubTimeRange(begin:100,end:200),"a custom range passes through")
+check(SearchFilters.zones.count == 22 && SearchFilters.zoneLabel(0) == "全部" && SearchFilters.zoneLabel(13) == "番剧" && SearchFilters.zoneLabel(221) == "美食" && SearchFilters.zoneLabel(115) == "时尚","the zone table matches the upstream ids")
+check(SearchFilters.zoneLabel(999) == "分区999","an unknown zone keeps its id")
+check(SearchFilters.orderLabel("") == "默认排序" && SearchFilters.orderLabel("click") == "播放多" && SearchFilters.orderLabel("nope") == "默认排序","order chips fall back to the default")
+check(SearchFilters.durations.map(\.1) == ["全部时长","0-10分钟","10-30分钟","30-60分钟","60分钟+"],"duration labels follow the request values")
+check(SearchFilters.durationSelection(0).isEmpty && SearchFilters.durationSelection(2) == [2] && SearchFilters.selectedDuration([]) == 0 && SearchFilters.selectedDuration([3]) == 3,"only one duration is kept")
+check(!SearchFilters.hasActive(durations:[],tid:0,pubTime:.all) && SearchFilters.hasActive(durations:[1],tid:0,pubTime:.all) && SearchFilters.hasActive(durations:[],tid:4,pubTime:.all) && SearchFilters.hasActive(durations:[],tid:0,pubTime:.day),"active filters follow duration, zone and publish time")
+check(SearchFilters.landingSections == ["热门","历史","发现"],"the landing sections keep their order")
 
 
 

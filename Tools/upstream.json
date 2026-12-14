@@ -186,6 +186,8 @@
     "app/src/main/java/com/android/purebilibili/feature/privacy/PrivacyAuthenticationPrompt.kt": "e20f629942820a5e7817a9ec1a1502a075f1c4815db700509a5ad9155303eea1",
     "app/src/main/java/com/android/purebilibili/feature/profile/ProfileAvatarExpansion.kt": "7015e0435213c1e6c68f929891118d9d8958fa64763d369d75a8195a86dc60fb",
     "app/src/main/java/com/android/purebilibili/feature/search/SearchScreen.kt": "e9cf1cb737f83b6d3dbf9940736fac16df6468b2d40574e2513d8afead82768a",
+    "app/src/main/java/com/android/purebilibili/feature/search/SearchVideoFilterPolicy.kt": "3c46be4752d865fc2c7b2d16698e0288529d38cf1300e01bf3693deee94d0ff8",
+    "app/src/main/java/com/android/purebilibili/feature/search/SearchVideoFilterSheet.kt": "b2fe92cc7e45a684ba21adea24e6d71c3eaa9096885ee01eb18f09ac48e9e2b2",
     "app/src/main/java/com/android/purebilibili/feature/search/TopicDetailScreen.kt": "86167891835fdc46337822f4861b0619d103cec9e56bf28e0ae81e74c56ffdf3",
     "app/src/main/java/com/android/purebilibili/feature/settings/LoginActivityViewModel.kt": "28f772dd09f433dc3675551f4da41ddd430efd1c0cafe990b69bacf794259868",
     "app/src/main/java/com/android/purebilibili/feature/settings/SpacePrivacyPolicy.kt": "f5ab718839f1013463a8c6afc186828b7a14e4302f695db6902eb8e37e9c71a6",

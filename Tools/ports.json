@@ -123,6 +123,10 @@
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryFilterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryFilterTabChromePolicy.kt"
   ],
+  "SearchFilterPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/search/SearchVideoFilterPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/search/SearchVideoFilterSheet.kt"
+  ],
   "LivePlaybackPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPreferencesPolicy.kt",

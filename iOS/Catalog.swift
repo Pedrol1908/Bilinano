@@ -115,12 +115,15 @@ extension Service {
         return data["items"].list.compactMap(Update.init)
     }
 
-    func search(_ text: String, kind: SearchKind, order: String, page: Int, duration: Int = 0, region: Int = 0) async throws -> [Media] {
+    func search(_ text: String, kind: SearchKind, order: String, page: Int, duration: Int = 0, region: Int = 0,
+                begin: Int = 0, end: Int = 0) async throws -> [Media] {
         var fields = ["keyword":text, "search_type":kind.rawValue,"page":"\(page)","page_size":"30"]
         if kind == .video {
             fields["order"] = order
             if (1...4).contains(duration) { fields["duration"] = String(duration) }
             if region > 0 { fields["tids"] = String(region) }
+            if begin > 0 { fields["pubtime_begin_s"] = String(begin) }
+            if end > 0 { fields["pubtime_end_s"] = String(end) }
         }
         let root = try await request(.search, fields, signed: true)
         let list = root["result"]

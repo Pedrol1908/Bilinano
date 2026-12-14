@@ -212,6 +212,7 @@ ports = {
     "AbLoopPolicy.swift": "VideoAbLoopPolicy",
     "DanmakuRulePolicy.swift": "DanmakuKeywordFilterPolicy",
     "HistoryFilterPolicy.swift": "HistoryFilterPolicy HistoryFilterTabChromePolicy",
+    "SearchFilterPolicy.swift": "SearchVideoFilterPolicy SearchVideoFilterSheet",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",
