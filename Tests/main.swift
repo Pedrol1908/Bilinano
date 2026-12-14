@@ -640,6 +640,18 @@ let groupedJSON = Data("""
 let grouped = SponsorBlockSegments.parseGrouped(groupedJSON,bvid:"BV1xx411c7mD")
 check(grouped.count == 1 && grouped.first?.uuid == "g1","only the matching video keeps its segments")
 check(SponsorBlockSegments.parseGrouped(groupedJSON,bvid:"BVNONE").isEmpty,"an unknown video gives no segments")
+// 0.4.82 · manual and marker behaviors get a banner instead of a silent skip.
+let manualSegments = SponsorBlockSegments.parse(Data("""
+[{"segment":[10,20],"UUID":"m1","category":"sponsor","actionType":"skip"},
+ {"segment":[30,40],"UUID":"m2","category":"intro","actionType":"skip"},
+ {"segment":[50,60],"UUID":"m3","category":"outro","actionType":"skip"}]
+""".utf8))
+let manualBehaviors2: [String: SponsorBehavior] = ["sponsor":.manual,"intro":.marker,"outro":.disabled]
+check(SponsorBlockSegments.marker(manualSegments,at:15,behaviors:manualBehaviors2)?.uuid == "m1","a manual segment still offers the banner")
+check(SponsorBlockSegments.marker(manualSegments,at:35,behaviors:manualBehaviors2)?.uuid == "m2" && SponsorBlockSegments.marker(manualSegments,at:55,behaviors:manualBehaviors2) == nil,"marker shows and disabled stays hidden")
+check(SponsorBlockSegments.marker(manualSegments,at:25,behaviors:manualBehaviors2) == nil,"outside every segment there is no banner")
+check(SponsorBlockSegments.markers(manualSegments,behaviors:manualBehaviors2).map(\.uuid) == ["m1","m2"],"progress markers skip disabled categories")
+check(SponsorBlockSegments.marker(manualSegments,at:15,behaviors:autoBehaviors)?.uuid == "m1","automatic segments also expose a marker")
 
 
 

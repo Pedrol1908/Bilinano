@@ -249,6 +249,28 @@ enum SponsorBlockSegments {
         return nil
     }
 
+    // Any covering segment the user can act on: manual, marker and automatic alike.
+    static func marker(_ segments: [SponsorSegment], at seconds: Double,
+                       behaviors: [String: SponsorBehavior]) -> SponsorSegment? {
+        guard seconds >= 0 else { return nil }
+        for segment in segments {
+            guard segment.action == "skip" || segment.action == "full" else { continue }
+            guard seconds >= segment.start, seconds < segment.end else { continue }
+            if SponsorBlock.behavior(category: segment.category, raw: behaviors, fallback: .disabled) != .disabled {
+                return segment
+            }
+        }
+        return nil
+    }
+
+    // Every segment worth drawing on the progress bar, in start order.
+    static func markers(_ segments: [SponsorSegment], behaviors: [String: SponsorBehavior]) -> [SponsorSegment] {
+        sorted(segments.filter { segment in
+            guard segment.action == "skip" || segment.action == "full" else { return false }
+            return SponsorBlock.behavior(category: segment.category, raw: behaviors, fallback: .disabled) != .disabled
+        })
+    }
+
     // The end of the segment covering the position, for callers that only need the target.
     static func skipTarget(_ segments: [SponsorSegment], at seconds: Double,
                            behaviors: [String: SponsorBehavior],

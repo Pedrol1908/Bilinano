@@ -257,6 +257,7 @@ import MediaPlayer
     @ObservationIgnored private var sponsorSegments: [SponsorSegment] = []
     @ObservationIgnored private var sponsorBehaviors: [String: SponsorBehavior] = [:]
     @ObservationIgnored private var sponsorSkipped = Set<String>()
+    private(set) var sponsorMarker: SponsorSegment?
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
     private var fadeSeconds: Int {
         SleepTimer.normalizeFade(UserDefaults.standard.object(forKey: "sleepFade") as? Int ?? SleepTimer.defaultFade)
@@ -1309,6 +1310,11 @@ import MediaPlayer
             seek(segment.end)
             notice = "已跳过" + (SponsorBlock.category(segment.category)?.title ?? "社区片段")
         }
+        // Only publish a change so the overlay is not invalidated every tick.
+        let marker = live || offline || sponsorSegments.isEmpty
+            ? nil
+            : SponsorBlockSegments.marker(sponsorSegments, at: clock, behaviors: sponsorBehaviors)
+        if marker != sponsorMarker { sponsorMarker = marker }
         let total = main.duration.seconds
         if !live && total.isFinite && total > 0 { duration = total }
         playing = player.rate > 0
@@ -1665,6 +1671,13 @@ import MediaPlayer
         abLoop = AbLoop()
         notice = "已关闭 AB 循环"
     }
+    // The manual/marker banner action.
+    func skipSponsorNow() {
+        guard let marker = sponsorMarker else { return }
+        sponsorSkipped.insert(marker.uuid)
+        seek(marker.end)
+        notice = "已跳过" + (SponsorBlock.category(marker.category)?.title ?? "社区片段")
+    }
     func seek(_ value: Double) {
         guard !live, value.isFinite else { return }
         videoWatch.interrupt(); audioWatch.interrupt()
@@ -1783,7 +1796,7 @@ import MediaPlayer
         historyScope = nil
         preparedInfo = nil
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
-        sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorSkipped = []
+        sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorSkipped = []; sponsorMarker = nil
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false

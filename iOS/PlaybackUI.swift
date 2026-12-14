@@ -296,6 +296,14 @@ struct DetailPlayer: View {
             if let prompt = engine.storyPrompt, engine.ready, !engine.inFullScreen {
                 BranchOverlay(engine:engine,question:prompt).id(prompt.id)
             }
+            if let marker = engine.sponsorMarker {
+                HStack(spacing: 10) {
+                    Text(SponsorBlock.category(marker.category)?.title ?? "社区片段")
+                        .font(.caption).foregroundStyle(.white)
+                    Button("跳过") { engine.skipSponsorNow() }.buttonStyle(.bordered)
+                }.padding(8).background(.black.opacity(0.72),in:.rect(cornerRadius:10))
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing).padding()
+            }
             if let error = engine.error {
                 VStack(spacing: 12) {
                     Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
