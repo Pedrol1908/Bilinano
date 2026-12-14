@@ -379,6 +379,11 @@ extension Service {
     }
 
     // FollowGroupOrderRepository: the sortable group ids and their new order.
+    func updateBangumiFollowStatus(seasonID:Int,status:Int) async throws {
+        guard BangumiFollowStatus(rawValue: status) != nil else { throw Failure("追番状态无效") }
+        _ = try await request(.updateBangumiFollowStatus,
+                              ["season_id":String(seasonID),"status":String(status),"csrf":csrf])
+    }
     func followGroups() async throws -> [FollowGroup] {
         try FollowGroupOrder.items(try await request(.getSortableFollowGroups))
     }

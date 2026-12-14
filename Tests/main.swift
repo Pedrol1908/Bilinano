@@ -2174,6 +2174,7 @@ check(SpaceShop.webURL("bilibili://mall?url=javascript:alert(1)") == nil && Spac
 
 // DynamicCreateRepository.edit: upload id format, signed query and the text body.
 check(DynamicEdit.uploadID(mid:8,seconds:1_700_000_000,random:1234) == "8_1700000000_1234","edit upload id")
+check(BangumiFollowStatus.want.label == "想看" && BangumiFollowStatus.watching.label == "在看" && BangumiFollowStatus.watched.label == "看过" && BangumiFollowStatus.label(0) == "已追" && BangumiFollowStatus(rawValue:4) == nil,"bangumi follow status labels")
 check(DynamicEdit.uploadID(mid:8,seconds:1,random:99).hasSuffix("_1000") && DynamicEdit.uploadID(mid:8,seconds:1,random:99999).hasSuffix("_9999"),"upload id random is clamped")
 let editQuery = DynamicEdit.query(csrf:"t",uploadID:"u")
 check(editQuery.count == 5 && editQuery["platform"] == "web" && editQuery["csrf"] == "t" && editQuery["w_dyn_req.upload_id"] == "u","edit query fields")

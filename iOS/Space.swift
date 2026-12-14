@@ -174,6 +174,7 @@ struct SeasonPanel: View {
     let season: Media
     @Environment(Library.self) private var library
     @State private var follow = false
+    @State private var status = 0
     @State private var busy = false
     @State private var data = Wire()
     @State private var failure: String?
@@ -192,6 +193,13 @@ struct SeasonPanel: View {
                             else if follow { confirm = true }
                             else { Task { await update() } }
                         }.buttonStyle(.borderedProminent).disabled(busy || !data.exists)
+                        if follow {
+                            Menu("状态 · " + BangumiFollowStatus.label(status)) {
+                                ForEach(BangumiFollowStatus.allCases,id:\.rawValue) { option in
+                                    Button(option.label) { Task { await updateStatus(option.rawValue) } }
+                                }
+                            }.buttonStyle(.bordered).disabled(busy)
+                        }
                         if data["media_id"].int > 0 {
                             NavigationLink("剧评") { Reviews(media: data["media_id"].int) }.buttonStyle(.bordered)
                         }
@@ -207,17 +215,27 @@ struct SeasonPanel: View {
                 do {
                     data = try await Service.shared.request(.getSeasonDetail, ["season_id":String(season.season)])
                     follow = data["user_status"]["follow"].yes
+                    status = data["user_status"]["follow_status"].int
                 } catch { if !Task.isCancelled { failure = error.localizedDescription } }
             }
             .confirmationDialog("取消追番？",isPresented:$confirm) {
                 Button("取消追番",role:.destructive) { Task { await update() } }
             }.problem($failure)
     }
+    private func updateStatus(_ value:Int) async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        do {
+            try await Service.shared.updateBangumiFollowStatus(seasonID:season.season,status:value)
+            status = value
+        } catch { failure = error.localizedDescription }
+    }
     private func update() async {
         guard !busy else { return }
         busy = true; defer { busy = false }
         do {
-            _ = try await Service.shared.request(follow ? .unfollowBangumi : .followBangumi, ["season_id":String(season.season)])
+            _ = try await Service.shared.request(follow ? .unfollowBangumi : .followBangumi,
+                                                 ["season_id":String(season.season),"csrf":Service.shared.csrf])
             follow.toggle()
         } catch { failure = error.localizedDescription }
     }

@@ -1,6 +1,20 @@
 // GPL-3.0 · BangumiReviewRepository, BangumiReviewModels
 import Foundation
 
+enum BangumiFollowStatus: Int, CaseIterable, Sendable {
+    case want = 1, watching = 2, watched = 3
+    var label: String {
+        switch self {
+        case .want: return "想看"
+        case .watching: return "在看"
+        case .watched: return "看过"
+        }
+    }
+    static func label(_ raw: Int) -> String {
+        BangumiFollowStatus(rawValue: raw)?.label ?? "已追"
+    }
+}
+
 enum BangumiReviewType: String, Sendable {
     case short, long
     var endpoint: Endpoint { self == .short ? .getBangumiShortReviews : .getBangumiLongReviews }
