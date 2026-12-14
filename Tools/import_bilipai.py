@@ -85,7 +85,7 @@ resume = kotlin("ResumePlaybackPolicy")
 names = """
 getNavInfo getSpi getRecommendParams getPopularVideos getRankingVideos getRegionVideos getVideoInfo
 getRelatedVideos getPlayUrl getPlayUrlLegacy getTvPlayUrl getDanmakuSeg getReplyListLegacy getPlayerInfo getInteractEdgeInfo
-getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getHistoryList
+getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getDynamicAuthorUpdatesPortal getDynamicAuthorUpdatesPage getDynamicUplist getHistoryList
 getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
 getWatchLaterPage deleteMultipleFromWatchLater clearWatchLater copyWatchLaterToFavorite moveWatchLaterToFavorite
 batchDelFavResource copyFavResources moveFavResources cleanInvalidFavResource sortFavResources
@@ -214,7 +214,8 @@ ports = {
     "Watch.swift PlayerTools.swift ShelfBrowser.swift": "FeedBatchDownload PlaylistManager WatchLaterPlaybackPolicy WatchLaterRepository WatchLaterScreen FavoriteDetailPolicy FavoriteManagementPolicy FavoriteResourceOrderPolicy FavoriteRepository VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
     "Space.swift ProfileImages.swift": "SpaceBannerPullConnection ProfileAvatarExpansion SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",
     "Browse.swift Discovery.swift": "PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
-    "Social.swift Discussion.swift Activity.swift": "VideoDetailEntryWorkHandoff CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",
+    "AuthorUpdates.swift AuthorPanel.swift": "DynamicAuthorUpdatesApi DynamicModels DynamicViewModel DynamicScreenStatePolicy DynamicSidebar DynamicScreen",
+    "Social.swift Discussion.swift Activity.swift": "DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",
     "PictureUpload.swift PicturePicker.swift": "ChatViewModel ChatMessageMutationPolicy MessageRepository MessageSendPayloadFactory MessageResponse ResponseModels DynamicCreateRepository DynamicCreateModels DynamicPublishComposer CommentRepository CommentInputDialog VideoCommentViewModel",
     "CommentAnchor.swift LocatedDiscussion.swift": "MessageFeedCommon AicuNavigationPolicy CommentThreadLocation CommentRepository CommentDetailViewModel ResponseModels ApiClient",
     "NoticePolicy.swift NoticeFeed.swift": "MessageResponse MessageManagementModels MessageManagementRepository MessageRepository MessageAuxiliaryPages MessageFeedCommon AtMeScreen ReplyMeScreen LikeMeScreen LikeDetailScreen SystemNoticeScreen SystemNoticeContentPolicy ApiClient",

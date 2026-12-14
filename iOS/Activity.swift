@@ -7,7 +7,7 @@ struct ActivityFeed: View {
         NavigationStack {
             Group {
                 if library.account == nil { LoginPrompt() }
-                else { Timeline(source: .subscriptions) }
+                else { Timeline(source: .subscriptions).id(library.historyScope) }
             }.navigationTitle("动态").destinations()
                 .toolbar { NavigationLink { PrivacyGate { Inbox() } } label: { Label("消息中心", systemImage: "envelope") } }
         }
@@ -15,6 +15,13 @@ struct ActivityFeed: View {
 }
 struct Timeline: View {
     let source: TimelineKind
+    @Environment(Library.self) private var library
+    @State private var directory = AuthorDirectory()
+    private var filter:TimelineKind {
+        if source == .subscriptions,let selected = directory.selected { return .user(selected) }
+        return source
+    }
+    private struct Request:Hashable { let kind:TimelineKind; let videos:Bool }
     @State private var page = CursorPage<Update>()
     @State private var videoOnly = false
     @State private var composing = false
@@ -22,7 +29,8 @@ struct Timeline: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                if source == .subscriptions {
+                if source == .subscriptions,let me = library.account {
+                    AuthorPanel(me:me,directory:directory)
                     Picker("动态筛选", selection: $videoOnly) {
                         Text("全部").tag(false); Text("视频").tag(true)
                     }.pickerStyle(.segmented)
@@ -35,13 +43,19 @@ struct Timeline: View {
                 }
                 CursorFooter(page: page, empty: "暂无动态", load: load)
             }.padding(14).frame(maxWidth: 720)
-        }.background(Color.canvas).refreshable { await load(true) }
+        }.background(Color.canvas).refreshable {
+            await load(true)
+            if source == .subscriptions,let me = library.account { await directory.load(me.id,refresh:true) }
+        }
+            .task {
+                if source == .subscriptions,let me = library.account { await directory.load(me.id,refresh:true) }
+            }
             .toolbar {
                 if source == .subscriptions {
                     Button { composing = true } label: { Label("发布动态", systemImage: "square.and.pencil") }
                 }
             }
-            .task(id: videoOnly) {
+            .task(id:Request(kind:filter,videos:videoOnly)) {
                 page = CursorPage()
                 await load(true)
             }
@@ -56,7 +70,12 @@ struct Timeline: View {
             }
     }
     private func load(_ reset: Bool) async {
-        await page.fetch(reset) { try await Service.shared.timeline(source, cursor: $0, videos: videoOnly) }
+        let requested = filter, videos = videoOnly
+        let target = page
+        await target.fetch(reset) { try await Service.shared.timeline(requested,cursor:$0,videos:videos) }
+        guard source == .subscriptions,!Task.isCancelled,target === page,filter == requested,videos == videoOnly,
+              target.started,!target.busy,target.error == nil else { return }
+        directory.observe(target.items)
     }
 }
 

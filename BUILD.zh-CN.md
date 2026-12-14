@@ -50,7 +50,7 @@ python3 Tools/verify_delivery.py build build/preview
 - 检查 player-tests.log 的 testSMSInput、testWebSMSSubmit 与 testBilingualFullScreen。网页测试从验证组件回调开始，离线模拟提交失败，检查 86005 的错误阶段。不会接触真实账号。
 - playback-check.txt 通过访客接口读取公开视频，检查画面、时间推进、独立音轨同步、暂停、跳转和 1.25 倍速。HTTP 412 意味着请求受限，请保留失败证据，等平台允许后再测。不要将本地样本成功当成网络验证成功。
 - offline-check.txt 检查同一公开样本的下载、存储清单和本机文件回放。字幕只在平台提供时检查，弹幕以成功保存的分段为准。
-- 核对 home、sms、password、discovery、settings、aicu、notices、push、welcome、plugins、fixture、recovery、subtitles、branch、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。
+- 核对 home、sms、password、discovery、settings、aicu、authors（构造的动态头像栏）、notices、push、welcome、plugins、fixture、recovery、subtitles、branch、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。
 
 ## 跨设备登录复查
 

@@ -1288,4 +1288,51 @@ stickerHeader[13] = ["emoticon_url":"https://i.example/e"]
 check(LiveLine(message:Wire(["cmd":"DANMU_MSG","info":[stickerHeader,"直播表情",[1,"用户"]] as [Any]]))?.imageOnly == true,"modern live direct sticker")
 check(LiveLine(message:Wire(["cmd":"ROOM_SILENT_ON"]))?.allows(owner:9,words:liveFilter,blocked:[0],minLevel:60,formal:true,hideImages:true) == true && LiveLine(message:scFixture,now:80)?.allows(owner:9,words:liveFilter,blocked:[0],minLevel:60,formal:true,hideImages:true) == true,"never hide system or active paid notices as stickers")
 
+func samplePost(_ id:String,_ stamp:Int,mid:Int = 33) -> Update {
+    Update(Wire(["id_str":id,"modules":["module_author":["mid":mid,"name":"测试作者","pub_ts":stamp],
+         "module_dynamic":["desc":["text":"测试动态"]]]]))!
+}
+let knownPost = DynamicPostMark(id:"18446744073709551613",date:100)
+check(DynamicPostMark(id:"18446744073709551614",date:100).newer(than:knownPost),"tie break uses unsigned dynamic identifiers")
+check(!DynamicPostMark(id:knownPost.id,date:111).newer(than:knownPost),"an edit does not turn the same post unread")
+check(!DynamicPostMark(id:"draft2",date:0).newer(than:knownPost),"do not assume opaque id changes mean a newer post")
+check(DynamicPostMark(id:"11",date:101).newer(than:knownPost),"timestamps take precedence over unequal numeric ids")
+var authorReadProbe = AuthorReadState()
+authorReadProbe.refresh([33:true,44:true,55:false],selected:nil)
+check(authorReadProbe.visible == [33,44],"initial unread dots")
+authorReadProbe.collect([samplePost("999",50),samplePost("41",130),samplePost("30",70)],selected:33)
+authorReadProbe.read(33)
+check(authorReadProbe.seen[33]?.id == "41" && authorReadProbe.visible == [44],"older pinned and category posts cannot move a read snapshot back")
+authorReadProbe.refresh([44:true],selected:nil)
+check(authorReadProbe.dismissed.contains(33),"a missing author is not a cleared flag")
+authorReadProbe.refresh([33:true,44:false],selected:nil)
+check(authorReadProbe.visible.isEmpty,"no stale read dot on refresh")
+authorReadProbe.collect([samplePost("44",130)],selected:nil)
+check(authorReadProbe.visible == [33] && !authorReadProbe.dismissed.contains(33),"a higher same-second id reactivates a read author")
+authorReadProbe.read(44)
+authorReadProbe.refresh([33:true,44:false],selected:33)
+check(authorReadProbe.visible.isEmpty && !authorReadProbe.dismissed.contains(44),"clear explicit server zeros and hide currently selected author")
+authorReadProbe.refresh([33:true,44:true],selected:nil)
+check(authorReadProbe.visible == [33,44],"returning to all restores unselected updates")
+var authorPages = AuthorSnapshot()
+let portalCursor = try authorPages.add(Wire(["has_more":true,"items":[["mid":1,"has_update":true],["mid":2,"has_update":false]],"offset":"next"]))
+check(portalCursor == "next" && authorPages.flags == [1:true,2:false],"parse joined author pages")
+let endAuthors = try authorPages.add(Wire(["has_more":false,"items":[["mid":2,"has_update":false],["mid":3,"has_update":true]]]))
+check(endAuthors == nil && authorPages.flags == [1:true,2:false,3:true],"merge repeated authors when flags agree")
+func rejectsAuthorPage(_ row:Wire) -> Bool {
+    var copy = authorPages
+    do { _ = try copy.add(row); return false } catch { return true }
+}
+check(rejectsAuthorPage(Wire(["items":[]])) && rejectsAuthorPage(Wire(["has_more":false])),"reject missing page fields")
+check(rejectsAuthorPage(Wire(["items":[["mid":1,"has_update":0]],"has_more":false])),"reject conflicting snapshots")
+check(rejectsAuthorPage(Wire(["items":[["mid":4,"has_update":true]],"has_more":true,"offset":"next"])),"stop a repeated offset")
+check(rejectsAuthorPage(Wire(["items":[["mid":2,"has_update":false]],"has_more":true,"offset":"other"])),"stop if pagination added no authors")
+let legacyAuthorFlags = try AuthorSnapshot.legacy(Wire(["items":[["user_profile":["info":["uid":88]],"has_update":1],["user_profile":["info":["uid":89]],"has_update":7]]]))
+check(legacyAuthorFlags == [88:true],"accept only valid legacy author flags")
+let authorProbeMe = Account(Wire(["isLogin":true,"mid":1,"uname":"本人"]))!
+let authorListProbe = [FollowedAuthor(id:1,name:"重复",face:""),FollowedAuthor(id:33,name:"乙",face:""),FollowedAuthor(id:45,name:"甲",face:""),FollowedAuthor(id:46,name:"丙",face:"")]
+check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.updates,pinned:[46],hidden:[],showHidden:false,living:[45],activity:authorReadProbe).map(\.id) == [1,46,45,33],"self once then pinned, live and unread authors")
+check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.unread,pinned:[],hidden:[1,46],showHidden:false,living:[45],activity:authorReadProbe).map(\.id) == [33,45],"hide self and prefer unread over live in updates-only sorting")
+check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.recent,pinned:[],hidden:[1,46],showHidden:true,living:[45],activity:authorReadProbe).map(\.id) == [1,45,33,46],"reveal hidden users without losing settings")
+
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -251,7 +251,18 @@
     "app/src/main/java/com/android/purebilibili/data/repository/LikedVideosRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/following/FollowingListScreen.kt"
   ],
+  "AuthorUpdates.swift AuthorPanel.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/DynamicAuthorUpdatesApi.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicScreenStatePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicSidebar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicScreen.kt"
+  ],
   "Social.swift Discussion.swift Activity.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicScreenStatePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoff.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/comment/CommentDetailScreen.kt",
@@ -366,8 +377,8 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/FavoriteModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
-    "core-data/src/main/java/com/android/purebilibili/core/util/FormatUtils.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicModels.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/util/FormatUtils.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SearchModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/HistoryModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/LiveModels.kt"
