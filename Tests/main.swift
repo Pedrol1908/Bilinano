@@ -1573,4 +1573,33 @@ check(!VideoNotePayload(aid:12,noteID:nil,title:"",summary:"",content:"[]",tags:
 check(VideoNote.firstNoteID(["","  ","42"]) == "42" && VideoNote.firstNoteID([""," "]) == nil,"first archive id")
 check(VideoNote.forbid(Wire(["forbid_note_entrance":true])) && !VideoNote.forbid(Wire([String:String]())),"forbid state defaults to false")
 
+// DynamicVoteModels: payload merge, gating, selection rules and the request body.
+let votePayload = DynamicVoteRules.payload(Wire(["vote_info":[
+    "vote_id":12,"title":"今晚吃什么","desc":"","end_time":100,"join_num":9,"choice_cnt":2,
+    "options":[["opt_idx":1,"opt_desc":"面","cnt":6],["opt_idx":2,"opt_desc":"饭","cnt":3]]],
+    "my_votes":[1]]))
+let resolvedVote = votePayload.resolved!
+check(resolvedVote.voteID == 12 && resolvedVote.myVotes == [1],"payload merges the outer my_votes")
+check(resolvedVote.heading == "今晚吃什么" && resolvedVote.maxChoices == 2 && resolvedVote.multi,"vote heading and multi flag")
+check(resolvedVote.option(2)?.count == 3 && resolvedVote.option(9) == nil,"vote options parse")
+check(DynamicVoteRules.payload(Wire(["vote_info":["title":"无效"]])).resolved == nil,"a zero vote id is rejected")
+check(DynamicVoteRules.payload(Wire([String:String]())).resolved == nil,"a missing vote payload is rejected")
+let singleVote = DynamicVote(voteID:3,title:"",desc:"说明",endTime:0,joinCount:1,choiceCount:0,myVotes:[],options:[])
+check(singleVote.heading == "说明" && singleVote.maxChoices == 1 && !singleVote.multi,"single choice defaults")
+check(DynamicVote(voteID:3,title:"",desc:"",endTime:0,joinCount:0,choiceCount:0,myVotes:[],options:[]).heading == "投票","empty heading fallback")
+check(!resolvedVote.ended(now:99) && resolvedVote.ended(now:100),"vote end boundary")
+check(!singleVote.ended(now:1_000_000_000_000),"a zero end time never closes")
+check(DynamicVoteRules.toggle([],index:2,limit:1) == [2] && DynamicVoteRules.toggle([2],index:2,limit:1).isEmpty,"single choice replaces")
+check(DynamicVoteRules.toggle([],index:2,limit:2) == [2] && DynamicVoteRules.toggle([2],index:3,limit:2) == [2,3],"multi choice adds")
+check(DynamicVoteRules.toggle([2,3],index:4,limit:2) == [2,3] && DynamicVoteRules.toggle([2,3],index:2,limit:2) == [3],"multi choice caps and removes")
+check(DynamicVoteRules.canSubmit(resolvedVote,selected:[1],now:99,csrf:"token") && !DynamicVoteRules.canSubmit(resolvedVote,selected:[1],now:99,csrf:" ") && !DynamicVoteRules.canSubmit(resolvedVote,selected:[1],now:100,csrf:"token"),"canSubmit checks csrf and the end time")
+check(!DynamicVoteRules.canSubmit(resolvedVote,selected:[9],now:99,csrf:"token") && !DynamicVoteRules.canSubmit(resolvedVote,selected:[],now:99,csrf:"token"),"unknown or empty selection is rejected")
+var votedVote = resolvedVote
+votedVote.myVotes = [1]
+check(!DynamicVoteRules.canSubmit(votedVote,selected:[2],now:99,csrf:"token") && DynamicVoteRules.initialSelection(votedVote) == [1],"an already voted poll is locked")
+let voteBody = DynamicVoteRequest.make(voteID:12,options:[1,2],voter:8,dynamicID:" 42 ",anonymous:true,csrf:"token")
+check(voteBody.status == 1 && voteBody.dynamicID == 42 && voteBody.csrfToken == "token","anonymous vote request")
+check(voteBody.body()["vote_id"] as? Int == 12 && (voteBody.body()["votes"] as? [Int]) == [1,2],"vote body keys")
+check(DynamicVoteRequest.make(voteID:12,options:[1],voter:8,dynamicID:"abc",anonymous:false,csrf:"t").dynamicID == 0,"a non numeric dynamic id becomes zero")
+
 print("Passed \(checks) BiliPai policy and model checks.")

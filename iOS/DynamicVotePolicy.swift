@@ -1,0 +1,114 @@
+// GPL-3.0 · DynamicVoteModels, DynamicVoteRepository, DynamicVoteDialog
+import Foundation
+
+struct DynamicVoteOption: Equatable, Sendable {
+    let index:Int
+    let text:String
+    let count:Int
+    let image:String
+}
+
+struct DynamicVote: Equatable, Sendable {
+    let voteID:Int
+    let title:String
+    let desc:String
+    let endTime:Int
+    let joinCount:Int
+    let choiceCount:Int
+    var myVotes:[Int]
+    var options:[DynamicVoteOption]
+
+    // The dialog falls back from the title to the description, then to “投票”.
+    var heading:String {
+        let name = title.trimmed
+        if !name.isEmpty { return name }
+        let detail = desc.trimmed
+        return detail.isEmpty ? "投票" : detail
+    }
+    var maxChoices:Int { max(1,choiceCount) }
+    var multi:Bool { maxChoices > 1 }
+    var voted:Bool { !myVotes.isEmpty }
+
+    // end_time is in seconds; a zero end time means the vote never closes.
+    func ended(now:Double) -> Bool {
+        endTime > 0 && Double(endTime) <= now
+    }
+    func option(_ index:Int) -> DynamicVoteOption? {
+        options.first { $0.index == index }
+    }
+}
+
+struct DynamicVotePayload: Equatable, Sendable {
+    var vote:DynamicVote?
+    var myVotes:[Int]
+
+    // toResolvedVoteInfo: reject a missing or zero vote id, then prefer the
+    // vote's own my_votes and fall back to the payload copy.
+    var resolved:DynamicVote? {
+        guard var vote,vote.voteID > 0 else { return nil }
+        if vote.myVotes.isEmpty,!myVotes.isEmpty { vote.myVotes = myVotes }
+        return vote
+    }
+}
+
+struct DynamicVoteRequest: Equatable, Sendable {
+    let voteID:Int
+    let votes:[Int]
+    let voterUID:Int
+    var status = 0
+    var opBit = 0
+    var dynamicID:Int = 0
+    var csrf = ""
+    var csrfToken = ""
+
+    // DynamicDoVoteRequest: anonymous voting only flips status to 1.
+    static func make(voteID:Int,options:[Int],voter:Int,dynamicID:String,
+                     anonymous:Bool,csrf:String) -> DynamicVoteRequest {
+        DynamicVoteRequest(voteID:voteID,votes:options,voterUID:voter,
+            status:anonymous ? 1 : 0,opBit:0,
+            dynamicID:Int(dynamicID.trimmed) ?? 0,csrf:csrf,csrfToken:csrf)
+    }
+
+    func body() -> [String:Any] {
+        ["vote_id":voteID,"votes":votes,"voter_uid":voterUID,"status":status,"op_bit":opBit,
+         "dynamic_id":dynamicID,"csrf":csrf,"csrf_token":csrfToken]
+    }
+}
+
+enum DynamicVoteRules {
+    // getVoteInfo wraps the payload under data; a missing vote_info resolves to nil.
+    static func payload(_ data:Wire) -> DynamicVotePayload {
+        let row = data["vote_info"]
+        var options = [DynamicVoteOption]()
+        for option in row["options"].list {
+            options.append(DynamicVoteOption(index:option["opt_idx"].int,text:option["opt_desc"].text,
+                count:option["cnt"].int,image:option["img_url"].text))
+        }
+        let vote = DynamicVote(voteID:row["vote_id"].int,title:row["title"].text,desc:row["desc"].text,
+            endTime:row["end_time"].int,joinCount:row["join_num"].int,choiceCount:row["choice_cnt"].int,
+            myVotes:row["my_votes"].list.map(\.int),options:options)
+        return DynamicVotePayload(vote:vote,myVotes:data["my_votes"].list.map(\.int))
+    }
+
+    // A single-choice vote replaces the selection; a multi-choice vote caps at
+    // choice_cnt and ignores an extra tap once the limit is reached.
+    static func toggle(_ selected:Set<Int>,index:Int,limit:Int) -> Set<Int> {
+        let cap = max(1,limit)
+        if cap == 1 { return selected.contains(index) ? [] : [index] }
+        if selected.contains(index) {
+            var next = selected
+            next.remove(index)
+            return next
+        }
+        guard selected.count < cap else { return selected }
+        return selected.union([index])
+    }
+
+    static func canSubmit(_ vote:DynamicVote,selected:Set<Int>,now:Double,csrf:String) -> Bool {
+        guard !csrf.trimmed.isEmpty,!vote.ended(now:now),!vote.voted else { return false }
+        let known = selected.filter { index in vote.options.contains { $0.index == index } }
+        return !known.isEmpty && known.count <= vote.maxChoices
+    }
+
+    static func initialSelection(_ vote:DynamicVote) -> Set<Int> { Set(vote.myVotes) }
+}

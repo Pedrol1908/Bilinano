@@ -191,6 +191,7 @@ struct Endpoint: Sendable {
     static let deleteVideoNote = Endpoint(url: "https://api.bilibili.com/x/note/del", post: true)
     static let getPublicVideoNoteList = Endpoint(url: "https://api.bilibili.com/x/note/publish/list/archive", post: false)
     static let getPublicVideoNoteInfo = Endpoint(url: "https://api.bilibili.com/x/note/publish/info", post: false)
+    static let getVoteInfo = Endpoint(url: "https://api.bilibili.com/x/vote/vote_info", post: false)
 }
 
 enum Pai {

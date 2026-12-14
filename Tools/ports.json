@@ -117,6 +117,11 @@
     "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoNoteRepository.kt"
   ],
+  "DynamicVotePolicy.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicVoteModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicVoteRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicVoteDialog.kt"
+  ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",

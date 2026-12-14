@@ -319,6 +319,18 @@ extension Service {
         if code != 0 { throw VideoNoteError.classify(code:code,message:data["message"].text) }
     }
 
+    // DynamicVoteRepository: the poll payload is resolved through the shared rules.
+    // Submitting a vote needs a JSON body POST, which this client does not send yet.
+    func dynamicVote(voteID:Int) async throws -> DynamicVote? {
+        let data = try await request(.getVoteInfo,["vote_id":String(voteID)])
+        let code = data["code"].int
+        if code != 0 {
+            let message = data["message"].text
+            throw Failure(message.isEmpty ? "投票信息加载失败" : message)
+        }
+        return DynamicVoteRules.payload(data["data"]).resolved
+    }
+
     func cacheDetails(for item:Media,duration:Int,wifi:Bool) async throws -> (tracks:[CaptionTrack],chapters:[Chapter]) {
         #if DEBUG && targetEnvironment(simulator)
         if SampleTransfer.enabled, item.key == SampleTransfer.sample.key {
