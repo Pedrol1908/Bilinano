@@ -115,6 +115,40 @@ enum SpaceShop {
         return SpaceGuardPage(items:items,hasMore:root["has_more"].int == 1)
     }
 
+    struct SpaceMedalItem: Identifiable, Equatable, Sendable {
+        let id:Int
+        let targetName:String
+        let targetIcon:String
+        let link:String
+        let liveStatus:Int
+        let medalName:String
+        let medalLevel:Int
+        let wearing:Bool
+    }
+
+    struct SpaceMedalPage: Equatable, Sendable {
+        let items:[SpaceMedalItem]
+        let count:Int
+        let name:String
+    }
+
+    // Medal wall: target_name/target_icon plus uinfo_medal and medal_info.wearing_status.
+    static func medalPage(_ data:Wire) -> SpaceMedalPage {
+        let root = data["data"].exists ? data["data"] : data
+        var items:[SpaceMedalItem] = []
+        for row in root["list"].list {
+            let medal = row["uinfo_medal"]
+            let id = medal["id"].int > 0 ? medal["id"].int : medal["ruid"].int
+            guard id > 0 else { continue }
+            items.append(SpaceMedalItem(id:id,targetName:row["target_name"].text,
+                                        targetIcon:row["target_icon"].text,link:row["link"].text,
+                                        liveStatus:row["live_status"].int,
+                                        medalName:medal["name"].text,medalLevel:medal["level"].int,
+                                        wearing:row["medal_info"]["wearing_status"].int == 1))
+        }
+        return SpaceMedalPage(items:items,count:root["count"].int,name:root["name"].text)
+    }
+
     static func webURL(_ raw: String) -> String? {
         let trimmed = raw.trimmed
         guard !trimmed.isEmpty,let url = URL(string: trimmed) else { return nil }

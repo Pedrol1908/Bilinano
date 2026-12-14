@@ -72,6 +72,7 @@ struct SpacePanel: View {
             NavigationLink("Aicu 公开记录查询") { AicuPage(initial: person.mid) }.font(.footnote)
             NavigationLink("充电排行") { SpaceUpowerRankPage(mid:person.mid,name:person.name) }.font(.footnote)
             NavigationLink("大航海") { SpaceGuardPage(mid:person.mid,name:person.name) }.font(.footnote)
+            NavigationLink("勋章墙") { SpaceMedalWallPage(mid:person.mid,name:person.name) }.font(.footnote)
             if let me = library.account, !mine {
                 HStack {
                     if let chat = Conversation(Wire(["talker_id":person.mid,"session_type":1,
@@ -222,6 +223,40 @@ private struct SpaceGuardPage: View {
             if result.hasMore { page += 1 }
             error = nil
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct SpaceMedalWallPage: View {
+    let mid:Int
+    let name:String
+    @State private var page:SpaceShop.SpaceMedalPage?
+    @State private var error:String?
+    var body: some View {
+        List {
+            if let page {
+                if page.items.isEmpty { Text("暂无勋章").foregroundStyle(.secondary) }
+                ForEach(page.items) { item in
+                    HStack(spacing:12) {
+                        Cover(item.targetIcon,symbol:"medal.fill").frame(width:44,height:44).clipShape(Circle())
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(item.medalName.isEmpty ? item.targetName : item.medalName).lineLimit(1)
+                            HStack(spacing:6) {
+                                if item.medalLevel > 0 { Text("Lv." + String(item.medalLevel)) }
+                                if item.wearing { Text("佩戴中") }
+                                if item.liveStatus == 1 { Text("直播中") }
+                            }.font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let url = item.link.secureURL { Link("打开",destination:url).font(.caption) }
+                    }
+                }
+            } else if let error { Text(error).foregroundStyle(.secondary) }
+            else { ProgressView().task { await load() } }
+        }.navigationTitle("勋章墙 · " + name)
+    }
+    private func load() async {
+        do { page = SpaceShop.medalPage(try await Service.shared.request(.getSpaceMedalWall,["target_id":String(mid)])) }
+        catch { self.error = error.localizedDescription }
     }
 }
 

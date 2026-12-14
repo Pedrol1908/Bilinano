@@ -2175,6 +2175,8 @@ let upowerPage = SpaceShop.upower(Wire(["data":["privilege_type":2,"rank_info":[
 check(upowerPage.items.first?.mid == 3 && upowerPage.levels.count == 2 && upowerPage.selected == 2 && upowerPage.total == 7,"space upower rank parses items and levels")
 let guardPage = SpaceShop.guardPage(Wire(["data":["guard_top_list":[["uid":9,"username":"舰长","face":"f","guard_level":3]],"has_more":1]]))
 check(guardPage.items.first?.uid == 9 && guardPage.items.first?.guardLevel == 3 && guardPage.hasMore,"space guard parses members and more flag")
+let medalPage = SpaceShop.medalPage(Wire(["data":["count":1,"name":"勋章墙","list":[["target_name":"主播","target_icon":"i","link":"https://live.bilibili.com/1","live_status":1,"medal_info":["wearing_status":1],"uinfo_medal":["id":5,"ruid":9,"name":"粉丝牌","level":12]]]]]))
+check(medalPage.items.first?.medalName == "粉丝牌" && medalPage.items.first?.medalLevel == 12 && medalPage.items.first?.wearing == true && medalPage.count == 1,"space medal wall parses medal identity")
 
 // DynamicCreateRepository.edit: upload id format, signed query and the text body.
 check(DynamicEdit.uploadID(mid:8,seconds:1_700_000_000,random:1234) == "8_1700000000_1234","edit upload id")
