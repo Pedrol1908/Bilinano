@@ -492,6 +492,10 @@ check(xmlImport.rules == ["y"] && xmlImport.skippedDisabled == 1 && xmlImport.ca
 let prefixImport = DanmakuRules.parseImport("t=普通\nr=abc\nu=hash1")
 check(prefixImport.rules == ["普通","regex:abc","uid:hash1"],"t= r= u= prefixes are normalised")
 check(DanmakuRules.parseImport("re:[").invalid == ["re:["],"an invalid regex is reported instead of imported")
+// 0.4.71 · the import sheet only enables apply when something parsed.
+check(DanmakuRules.parseImport("a").canImport && !DanmakuRules.parseImport("  ").canImport,"apply needs at least one rule")
+let importedRules = DanmakuRules.parseImport("re:a,b\nc")
+check(importedRules.rules == ["re:a,b","c"] && importedRules.sections.regex == ["re:a,b"] && importedRules.sections.keyword == ["c"],"imported rules keep their kind")
 
 
 

@@ -11,6 +11,7 @@ struct BulletPreferences: View {
     @AppStorage("dmScale") private var scale = 1.0
     @AppStorage("dmDuration") private var duration = 7.0
     @AppStorage("dmArea") private var area = 1.0
+    @State private var importing = false
     var body: some View {
         Form {
             Section("样式") {
@@ -25,15 +26,78 @@ struct BulletPreferences: View {
                 Toggle("底部",isOn:$bottom)
                 Toggle("彩色",isOn:$color)
                 TextField("屏蔽关键词，用逗号或换行分隔",text:$words,axis:.vertical).lineLimit(2...6)
+                Button("导入屏蔽规则") { importing = true }
+                Text("关键词 \(counts.keyword.count) · 正则 \(counts.regex.count) · 用户 \(counts.userHash.count)")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Button("恢复默认样式") { scale = 1; duration = 7; area = 1; opacity = 0.9 }
         }.navigationTitle("弹幕设置")
+            .sheet(isPresented:$importing) { DanmakuRuleImportSheet(words:$words) }
     }
+    private var counts: DanmakuRuleSections { DanmakuRules.partition(DanmakuRules.parse(words)) }
     private func control(_ title: String,_ value: Binding<Double>,_ range: ClosedRange<Double>) -> some View {
         VStack {
             LabeledContent(title,value:value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
             Slider(value:value,in:range,step:0.05)
         }
+    }
+}
+
+struct DanmakuRuleImportSheet: View {
+    @Binding var words: String
+    @Environment(\.dismiss) private var close
+    @State private var text = ""
+    @State private var message: String?
+    private var parsed: DanmakuRuleImport { DanmakuRules.parseImport(text) }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $text).frame(minHeight: 140).font(.footnote)
+                } header: { Text("粘贴规则") } footer: {
+                    Text("支持纯文本、JSON 与 XML。每行一条；t= 关键词、r= 正则、u= 用户；正则可用 re: 或 /…/，括号里的逗号不会被切开。")
+                }
+                if text.trimmed.isEmpty {
+                    Section { Text("粘贴后会自动解析。").font(.footnote).foregroundStyle(.secondary) }
+                } else if let error = parsed.error {
+                    Section { Text(error).font(.footnote).foregroundStyle(.secondary) }
+                } else {
+                    Section {
+                        LabeledContent("可导入", value: String(parsed.rules.count))
+                        LabeledContent("关键词", value: String(parsed.sections.keyword.count))
+                        LabeledContent("正则", value: String(parsed.sections.regex.count))
+                        LabeledContent("用户", value: String(parsed.sections.userHash.count))
+                        if parsed.skippedDisabled > 0 {
+                            LabeledContent("已跳过禁用", value: String(parsed.skippedDisabled))
+                        }
+                    }
+                    if !parsed.invalid.isEmpty {
+                        Section("无法识别") {
+                            ForEach(parsed.invalid, id: \.self) { row in
+                                Text(row).font(.caption).lineLimit(2)
+                            }
+                        }
+                    }
+                }
+                if let message {
+                    Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                }
+            }
+            .navigationTitle("导入屏蔽规则").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { close() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("应用") { apply() }.disabled(!parsed.canImport)
+                }
+            }
+        }
+    }
+    private func apply() {
+        var merged = words
+        for rule in parsed.rules { merged = DanmakuRules.append(merged, rule: rule) }
+        words = merged
+        message = "已加入 " + String(parsed.rules.count) + " 条规则"
+        text = ""
     }
 }
 
