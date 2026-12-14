@@ -92,12 +92,62 @@ extension Wire {
     }
 }
 
+// LiveMessageEmote and LiveDanmakuFilterPolicy match the longest named
+// resource first. A bracket pair or a Unicode emoji alone is not evidence.
+enum LiveEmotes {
+    private static func containsImage(_ value:Wire) -> Bool {
+        !value["url"].text.trimmed.isEmpty || !value["emoticon_url"].text.trimmed.isEmpty
+    }
+    static func only(_ text:String,direct:Wire,inline:Wire) -> Bool {
+        if containsImage(direct) { return true }
+        guard let dictionary = inline.valueMap,!dictionary.isEmpty,dictionary.count <= 512,text.utf8.count <= 16384 else { return false }
+        let tags = dictionary.compactMap { key,raw -> String? in
+            guard !key.trimmed.isEmpty,containsImage(Wire(raw)),text.contains(key) else { return nil }
+            return key
+        }.sorted { $0.utf16.count > $1.utf16.count }
+        guard !tags.isEmpty else { return false }
+        var remainder = text[...]
+        var matched = false
+        while !remainder.isEmpty {
+            if let tag = tags.first(where:{ remainder.hasPrefix($0) }) {
+                remainder = remainder.dropFirst(tag.count)
+                matched = true
+            } else if remainder.first?.isWhitespace == true {
+                remainder.removeFirst()
+            } else { return false }
+        }
+        return matched
+    }
+}
+
+struct LiveLikeTarget:Equatable,Hashable,Sendable {
+    let room:Int
+    let anchor:Int
+    let scope:HistoryScope
+    func fields(count:Int,csrf:String) -> [String:String]? {
+        guard room > 0,scope.primary > 0,count > 0,count <= Int(Int32.max),!csrf.isEmpty else { return nil }
+        var form = ["room_id":String(room),"uid":String(scope.primary),"click_time":String(count),
+                    "web_location":"444.8","csrf":csrf]
+        if anchor > 0 { form["anchor_id"] = String(anchor) }
+        return form
+    }
+    // LiveChatSection counts touch-down once, then repeats after 650 ms.
+    static func count(held:TimeInterval) -> Int {
+        guard held.isFinite,held >= 0.65 else { return 1 }
+        let ms = Int(min(held,Double(Int32.max)/1000)*1000 + 0.0001)
+        return 2 + (ms - 650)/80
+    }
+    static let mergeDelay = 800
+}
+
 struct LiveLine: Identifiable,Sendable {
     let id, username, text:String
     let uid:Int
     var level:Int?
     var rank:Int?
     var privileged = false
+    var imageOnly = false
+    var system = false
     var medal = ""
     var amount:Int?
     var expiry:Int?
@@ -111,6 +161,7 @@ struct LiveLine: Identifiable,Sendable {
         level = Int(row["user_level"][0].text) ?? Int(user["level"].text)
         rank = Int(row["user_rank"].text)
         privileged = row["isadmin"].yes || row["guard_level"].int > 0
+        imageOnly = LiveEmotes.only(text,direct:row["emoticon"],inline:row["emots"])
     }
     init?(message event:Wire,now:Int = Int(Date.now.timeIntervalSince1970)) {
         let command = event["cmd"].text
@@ -126,7 +177,14 @@ struct LiveLine: Identifiable,Sendable {
             privileged = user[2].yes || info[7].int > 0
             medal = modern["medal"]["name"].text.or(info[3][1].text)
             let extra = try? Wire(data:Data(meta[15]["extra"].text.utf8))
+            imageOnly = LiveEmotes.only(text,direct:meta[13],inline:extra?["emots"] ?? Wire())
             id = (extra?["id_str"].text ?? "").or(meta[4].text + "-" + String(uid) + "-" + text)
+        } else if command == "ROOM_SILENT_ON" || command == "ROOM_SILENT_OFF" {
+            system = true
+            username = "系统"
+            uid = 0
+            id = "system-" + UUID().uuidString
+            text = command == "ROOM_SILENT_ON" ? "直播间已开启等级禁言" : "直播间已关闭等级禁言"
         } else if ["SUPER_CHAT_MESSAGE","SUPER_CHAT_MESSAGE_JPN"].contains(command) {
             let data = event["data"]
             text = data["message"].text
@@ -141,8 +199,9 @@ struct LiveLine: Identifiable,Sendable {
             guard (expiry ?? 0) > now else { return nil }
         } else { return nil }
     }
-    func allows(owner:Int,words:BulletFilter,blocked:Set<Int>,minLevel:Int,formal:Bool) -> Bool {
-        if amount != nil || uid > 0 && uid == owner { return true }
+    func allows(owner:Int,words:BulletFilter,blocked:Set<Int>,minLevel:Int,formal:Bool,hideImages:Bool = false) -> Bool {
+        if system || amount != nil || uid > 0 && uid == owner { return true }
+        if hideImages && imageOnly { return false }
         if blocked.contains(uid) || !words.allows(Bullet(text:text)) { return false }
         if privileged { return true }
         if let level, level >= 0, level < minLevel { return false }

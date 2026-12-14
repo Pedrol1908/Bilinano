@@ -3,6 +3,11 @@ import SwiftUI
 
 @MainActor @Observable final class LiveChat {
     private(set) var room = 0
+    private(set) var resolved = 0
+    private(set) var anchor = 0
+    private(set) var online = 0
+    private(set) var title = ""
+    private(set) var removed = Set<String>()
     private(set) var lines:[LiveLine] = []
     private(set) var status = ""
     private(set) var connected = false
@@ -14,10 +19,13 @@ import SwiftUI
         let current = UUID()
         token = current
         room = 0; connected = false; lines = []; status = ""; viewers = ""
+        resolved = 0; anchor = 0; online = 0; title = ""; removed = []
         guard input > 0 else { return }
-        let resolved = try? await Service.shared.request(.getLiveRoomInit,["id":String(input)])["room_id"].int
+        let details = try? await Service.shared.request(.getLiveRoomInit,["id":String(input)])
         guard token == current,!Task.isCancelled else { return }
-        room = (resolved ?? 0) > 0 ? resolved ?? input : input
+        resolved = max(0,details?["room_id"].int ?? 0)
+        anchor = max(0,details?["uid"].int ?? 0)
+        room = resolved > 0 ? resolved : input
         await history()
         guard enabled else { return }
         while token == current && !Task.isCancelled {
@@ -110,13 +118,27 @@ import SwiftUI
     nonisolated private static func decode(_ frame:Data) async throws -> [LivePacket] {
         try LivePacket.decode(frame)
     }
+    private func remove(_ ids:Set<String>) {
+        lines.removeAll { ids.contains($0.id) }
+        if removed.count > 512 { removed.removeAll(keepingCapacity:true) }
+        removed.formUnion(ids)
+    }
     private func append(_ event:Wire) {
         let cmd = event["cmd"].text
-        if cmd == "SUPER_CHAT_MESSAGE_DELETE" {
+        if cmd == "RECALL_DANMU_MSG" {
+            let id = event["data"]["target_id"].text.trimmed
+            guard !id.isEmpty else { return }
+            remove([id])
+        } else if cmd == "ONLINE_RANK_COUNT" {
+            if let count = Int(event["data"]["count"].text),count >= 0 { online = count }
+        } else if cmd == "ROOM_CHANGE" || cmd == "ROOM_REAL_TIME_MESSAGE_UPDATE" {
+            let name = event["data"]["title"].text.trimmed
+            if !name.isEmpty { title = name }
+        } else if cmd == "SUPER_CHAT_MESSAGE_DELETE" {
             let ids = Set(event["data"]["ids"].list.map { "sc-" + $0.text })
-            lines.removeAll { ids.contains($0.id) }
+            remove(ids)
         } else if cmd == "WATCHED_CHANGE" { viewers = event["data"].first("text_large","text_small") }
-        else if let line = LiveLine(message:event), !lines.contains(where:{ $0.id == line.id }) {
+        else if let line = LiveLine(message:event), !removed.contains(line.id),!lines.contains(where:{ $0.id == line.id }) {
             lines.append(line)
             if lines.count > 120 { lines.removeFirst(lines.count - 120) }
         }
@@ -130,6 +152,7 @@ struct LiveMessages: View {
     @AppStorage("dmWords") private var words = ""
     @AppStorage private var level:Int
     @AppStorage private var members:Bool
+    @AppStorage private var hideImages:Bool
     @AppStorage private var blocked:String
     @State private var draft = ""
     @State private var error:String?
@@ -139,25 +162,36 @@ struct LiveMessages: View {
         self.chat = chat
         _level = AppStorage(wrappedValue:0,"liveLevel-\(owner)")
         _members = AppStorage(wrappedValue:false,"liveMembers-\(owner)")
+        _hideImages = AppStorage(wrappedValue:false,"liveHideImages-\(owner)")
         _blocked = AppStorage(wrappedValue:"","liveBlocked-\(owner)")
     }
     private var feed:[LiveLine] {
         let filter = BulletFilter(words,top:false,bottom:false,scroll:false,color:false)
         let excluded = Set(blocked.split(separator:",").compactMap { Int($0) })
         let owner = library.account?.id ?? 0
-        return (paused ?? chat.lines).filter { $0.allows(owner:owner,words:filter,blocked:excluded,minLevel:level,formal:members) }
+        let now = Int(Date.now.timeIntervalSince1970)
+        return (paused ?? chat.lines).filter {
+            !chat.removed.contains($0.id) && ($0.expiry ?? Int.max) > now &&
+                $0.allows(owner:owner,words:filter,blocked:excluded,minLevel:level,formal:members,hideImages:hideImages)
+        }
     }
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
-            Toggle("实时直播弹幕",isOn:$refresh).font(.subheadline.bold())
+            if !chat.title.isEmpty { Text(chat.title).font(.headline).lineLimit(2) }
             HStack {
-                Text([chat.status,chat.viewers].filter { !$0.isEmpty }.joined(separator:" · ")).foregroundStyle(.secondary)
+                Toggle("实时直播弹幕",isOn:$refresh).font(.subheadline.bold())
+                let target = LiveLikeTarget(room:chat.resolved,anchor:chat.anchor,scope:library.historyScope)
+                LiveLikeButton(target:target,message:$error).id(target)
+            }
+            HStack {
+                Text([chat.status,chat.viewers,chat.online > 0 ? "在线榜 \(chat.online)" : ""].filter { !$0.isEmpty }.joined(separator:" · ")).foregroundStyle(.secondary)
                 Spacer()
                 Button(paused == nil ? "暂停滚动" : "回到最新") { paused = paused == nil ? chat.lines : nil }
             }.font(.caption)
             DisclosureGroup("弹幕过滤") {
                 Stepper("最低等级 \(level)",value:$level,in:0...60)
                 Toggle("仅正式会员",isOn:$members)
+                Toggle("屏蔽纯表情弹幕",isOn:$hideImages)
                 TextField("关键词（与普通视频共用）",text:$words)
                 if !blocked.isEmpty { Button("清空本机直播屏蔽名单") { blocked = "" } }
             }.font(.footnote)
@@ -178,11 +212,15 @@ struct LiveMessages: View {
                         if line.uid > 0 && line.uid != library.account?.id {
                             Button("本机屏蔽该用户",role:.destructive) { blocked += ",\(line.uid)" }
                         }
-                        Button("回复") { draft = "@" + line.username + " " }
+                        if !line.system { Button("回复") { draft = "@" + line.username + " " } }
                     }
                 }
             }
         }.onChange(of:refresh) { paused = nil }
+        .onChange(of:chat.room) { paused = nil; draft = ""; error = nil }
+        .onChange(of:chat.removed) {
+            if paused != nil { paused?.removeAll { chat.removed.contains($0.id) } }
+        }
     }
     private func send() async {
         guard let me = library.account else { library.showLogin = true; return }

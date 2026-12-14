@@ -1259,4 +1259,33 @@ var aliasAudioCheck = AudioRecovery()
 let aliasedSound = Streams.Sound(Wire(["id":30232,"baseUrl":allStreams.ordinary!.track.url.absoluteString]))!
 check(aliasAudioCheck.next(after:aliasedSound,options:allStreams.sounds)?.id == 30216,"skip a different quality that points to the same failed resource")
 
+let likeScopeProbe = HistoryScope(primary:321,history:987)
+let likeRoomProbe = LiveLikeTarget(room:123,anchor:999,scope:likeScopeProbe)
+check(LiveLikeTarget.count(held:0) == 1 && LiveLikeTarget.count(held:0.6499) == 1,"one tap before the hold threshold")
+check(LiveLikeTarget.count(held:0.65) == 2 && LiveLikeTarget.count(held:0.7299) == 2,"first hold tick at 650 ms")
+check(LiveLikeTarget.count(held:0.73) == 3 && LiveLikeTarget.count(held:1.45) == 12 && LiveLikeTarget.mergeDelay == 800,"repeat 80 ms with an 800 ms merge window")
+check(LiveLikeTarget.count(held:.infinity) == 1 && LiveLikeTarget.count(held:-0.5) == 1,"invalid durations never generate repeats")
+let likeFieldsProbe = likeRoomProbe.fields(count:5,csrf:"fixture")!
+check(likeFieldsProbe == ["room_id":"123","anchor_id":"999","uid":"321","click_time":"5","csrf":"fixture","web_location":"444.8"],"room likes always use primary login and resolved room")
+check(LiveLikeTarget(room:999,anchor:0,scope:likeScopeProbe).fields(count:1,csrf:"x")?["anchor_id"] == nil,"omit unknown anchor")
+check(likeRoomProbe.fields(count:0,csrf:"x") == nil && likeRoomProbe.fields(count:1,csrf:"") == nil && likeRoomProbe.fields(count:Int.max,csrf:"x") == nil,"do not post empty or overflowed batches")
+check(LiveLikeTarget(room:0,anchor:99,scope:likeScopeProbe).fields(count:1,csrf:"x") == nil && LiveLikeTarget(room:1,anchor:0,scope:HistoryScope()).fields(count:1,csrf:"x") == nil,"no likes to unconfirmed rooms or from guests")
+check(Endpoint.clickLikeLiveRoom.post && Endpoint.clickLikeLiveRoom.url.hasSuffix("/likeReportV3") && WBI.signed(likeFieldsProbe,secret:String(repeating:"a",count:64),time:100)["w_rid"]?.count == 32,"include the live CSRF field in the signed form")
+let likeSwitchProbe = LiveLikeTarget(room:123,anchor:999,scope:HistoryScope(primary:321,history:987))
+check(likeSwitchProbe != likeRoomProbe && LiveLikeTarget(room:124,anchor:999,scope:likeScopeProbe) != likeRoomProbe,"do not share like batches across login sessions or rooms")
+let stickerMap = Wire(["[赞]":["url":"https://i.example/one"],"[赞]好":["emoticon_url":"https://i.example/two"],"[无]":["url":""]])
+check(LiveEmotes.only("[赞]好 [赞]",direct:Wire(),inline:stickerMap),"longest sticker wins over a prefix")
+check(!LiveEmotes.only("这是[赞]",direct:Wire(),inline:stickerMap) && !LiveEmotes.only("[无]",direct:Wire(),inline:stickerMap),"keep mixed messages and unresolved tags")
+check(!LiveEmotes.only("[捂脸] 😄",direct:Wire(),inline:Wire()),"plain emoji and square brackets have no resource")
+let historicalSticker = LiveLine(Wire(["uid":23,"text":"表情","emoticon":["url":"//i.example/e"],"isadmin":1]))!
+check(historicalSticker.imageOnly && historicalSticker.allows(owner:1,words:liveFilter,blocked:[],minLevel:0,formal:false),"off by default, including history")
+check(!historicalSticker.allows(owner:1,words:liveFilter,blocked:[],minLevel:0,formal:false,hideImages:true) && historicalSticker.allows(owner:23,words:liveFilter,blocked:[23],minLevel:0,formal:true,hideImages:true),"privileged image-only comments filtered but never one's own")
+var stickerHeader = [Any](repeating:0,count:16)
+stickerHeader[15] = ["extra":#"{"id_str":"m17","emots":{"[赞]":{"url":"https://i.example/e"}}}"#]
+let liveStickerEvent = Wire(["cmd":"DANMU_MSG:4","info":[stickerHeader,"[赞] [赞]",[15,"用户"]] as [Any]])
+check(LiveLine(message:liveStickerEvent)?.imageOnly == true && LiveLine(message:liveStickerEvent)?.id == "m17","live extra carries id and inline resource map")
+stickerHeader[13] = ["emoticon_url":"https://i.example/e"]
+check(LiveLine(message:Wire(["cmd":"DANMU_MSG","info":[stickerHeader,"直播表情",[1,"用户"]] as [Any]]))?.imageOnly == true,"modern live direct sticker")
+check(LiveLine(message:Wire(["cmd":"ROOM_SILENT_ON"]))?.allows(owner:9,words:liveFilter,blocked:[0],minLevel:60,formal:true,hideImages:true) == true && LiveLine(message:scFixture,now:80)?.allows(owner:9,words:liveFilter,blocked:[0],minLevel:60,formal:true,hideImages:true) == true,"never hide system or active paid notices as stickers")
+
 print("Passed \(checks) BiliPai policy and model checks.")

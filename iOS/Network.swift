@@ -358,6 +358,21 @@ actor Service {
         guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
         return try await request(api, fields)
     }
+    // The account, CSRF and the fields covered by WBI must belong to one session.
+    func likeRoom(_ target:LiveLikeTarget,count:Int) async throws {
+        let snapshot = generation
+        guard target.scope.primary > 0,cookies["DedeUserID"] == String(target.scope.primary),
+              try SessionVault.read().scope == target.scope,let csrf = cookies["bili_jct"],
+              let form = target.fields(count:count,csrf:csrf) else { throw Failure("登录状态已变化，请重新打开直播间") }
+        let key = try await getKey()
+        try Task.checkCancellation()
+        guard generation == snapshot,try SessionVault.read().scope == target.scope,
+              cookies["bili_jct"] == csrf,cookies["DedeUserID"] == form["uid"] else { throw CancellationError() }
+        let fields = WBI.signed(form,secret:key,time:Int(Date.now.timeIntervalSince1970))
+        guard fields["csrf"] == csrf,fields["w_rid"]?.isEmpty == false else { throw Failure("无法验证直播点赞请求") }
+        let response = try await exchange(.clickLikeLiveRoom,fields)
+        _ = try decode(response.0)
+    }
     func readNotices(to cursor:Int,user:Int) async throws {
         guard let token = cookies["bili_jct"], !token.isEmpty else { throw Failure("请先登录") }
         _ = try await owned(.updateSystemNoticeCursor,Notice.readFields(cursor,token:token),user:user)

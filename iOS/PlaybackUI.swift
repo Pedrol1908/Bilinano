@@ -335,7 +335,7 @@ struct DetailPlayer: View {
                                 Label(question.title,systemImage:"arrow.triangle.branch")
                             }.disabled(engine.clock < question.trigger || engine.storyPrompt != nil)
                         }
-                        if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0) }
+                        if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0).id(library.historyScope) }
                         if engine.offline { partList }
                         if !engine.live && !engine.offline {
                             if entry.episode == 0 { actionBar }

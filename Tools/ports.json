@@ -80,7 +80,12 @@
     "app/src/main/java/com/android/purebilibili/feature/onboarding/OnboardingScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/onboarding/OnboardingSettingsGuidePolicy.kt"
   ],
-  "LiveChat.swift LiveProtocol.swift": [
+  "LiveChat.swift LiveProtocol.swift LiveLikeButton.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/LiveMessageEmote.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/LiveRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/components/LiveInteractionSheets.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlayerViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlayerScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
     "app/src/main/java/com/android/purebilibili/core/network/socket/LiveDanmakuClient.kt",
     "app/src/main/java/com/android/purebilibili/core/network/socket/LiveDanmakuConnectionHealthPolicy.kt",
@@ -370,6 +375,7 @@
   "Network.swift Account.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/LiveRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginRiskPolicy.kt",
@@ -393,11 +399,11 @@
   ],
   "Catalog.swift Explore.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/LiveRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
     "network-core/src/main/java/com/android/purebilibili/core/network/cdn/CdnUrlClassifier.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoCatalogRepository.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
-    "app/src/main/java/com/android/purebilibili/data/repository/LiveRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SearchRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SuggestionRequests.kt",
     "app/src/main/java/com/android/purebilibili/feature/search/SearchScreen.kt",
