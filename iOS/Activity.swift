@@ -38,6 +38,17 @@ struct Timeline: View {
                     }.pickerStyle(.segmented)
                 }
                 if let topic = topicInfo {
+                    if !topic.sharePic.isEmpty {
+                        Cover(topic.sharePic).aspectRatio(16.0/9,contentMode:.fit)
+                            .clipShape(.rect(cornerRadius:12))
+                    }
+                    if topic.creatorMID > 0 {
+                        HStack(spacing:8) {
+                            Cover(topic.creatorFace,symbol:"person.fill").frame(width:24,height:24).clipShape(Circle())
+                            Text("话题创建者 · " + (topic.creatorName.isEmpty ? String(topic.creatorMID) : topic.creatorName))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     if !topic.description.isEmpty {
                         Text(topic.description).font(.subheadline).foregroundStyle(.secondary)
                     }

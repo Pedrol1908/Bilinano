@@ -2190,7 +2190,7 @@ let topicSorts = TopicSortOption.list(Wire(["topic_card_list":["topic_sort_by_co
 check(topicSorts.map(\.sortBy) == [0,1] && topicSorts.last?.sortName == "最新","topic sort options deduplicate and keep names")
 let topicInfo = TopicInfo.read(Wire(["topic_info":["topic_item":["id":9,"name":"测试话题","description":"说明","share_pic":"p","share_url":"https://t.example/9","view":12,"discuss":3,"dynamics":4],"topic_creator":["uid":7,"name":"作者","face":"f"]]]))
 check(topicInfo?.id == 9 && topicInfo?.name == "测试话题" && topicInfo?.view == 12 && topicInfo?.discuss == 3 && topicInfo?.dynamics == 4,"topic detail reads item stats")
-check(topicInfo?.shareURL == "https://t.example/9" && topicInfo?.creatorMID == 7 && topicInfo?.creatorName == "作者","topic detail keeps share target and creator")
+check(topicInfo?.shareURL == "https://t.example/9" && topicInfo?.sharePic == "p" && topicInfo?.creatorMID == 7 && topicInfo?.creatorName == "作者","topic detail keeps share target and creator")
 check(DynamicEdit.uploadID(mid:8,seconds:1,random:99).hasSuffix("_1000") && DynamicEdit.uploadID(mid:8,seconds:1,random:99999).hasSuffix("_9999"),"upload id random is clamped")
 let editQuery = DynamicEdit.query(csrf:"t",uploadID:"u")
 check(editQuery.count == 5 && editQuery["platform"] == "web" && editQuery["csrf"] == "t" && editQuery["w_dyn_req.upload_id"] == "u","edit query fields")
