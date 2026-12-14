@@ -115,6 +115,8 @@ struct Home: View {
     @AppStorage("hiddenGems") private var gems = false
     @AppStorage("activeRules") private var activeRules = ""
     @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
+    @AppStorage("homeHiddenMids") private var hiddenMids = ""
+    @AppStorage("homeHiddenKeywords") private var hiddenKeywords = ""
     @AppStorage("sakura") private var sakura = false
     @State private var selected: HomeSection = .recommend
     @State private var configure = false
@@ -126,7 +128,9 @@ struct Home: View {
             let filters = PaiRules.active(scope:"feed")
             items = items.compactMap { filters.transform($0) }
         }
-        return HomeNotInterested.filter(items,bvids:HomeNotInterested.values(hiddenBvids))
+        return HomeNotInterested.filter(items,bvids:HomeNotInterested.values(hiddenBvids),
+                                          mids:HomeNotInterested.mids(hiddenMids),
+                                          keywords:HomeNotInterested.values(hiddenKeywords))
     }
     private var tabs: [HomeSection] { HomeSection.resolve(visible) }
     private var selection: HomeSection { tabs.contains(selected) ? selected : tabs[0] }

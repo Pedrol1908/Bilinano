@@ -2178,8 +2178,11 @@ check(BangumiFollowStatus.want.label == "想看" && BangumiFollowStatus.watching
 check(BangumiFollowStatus.allCases.map(\.rawValue) == [1,2,3],"bangumi follow status has three filters")
 let hiddenHomeBvids = HomeNotInterested.values(" BV1, BV2, ,BV1 ")
 let hiddenHomeMedia = Media(Wire(["bvid":"BV1xx411c7mD","title":"x"]))!
+let hiddenHomeCreator = Media(Wire(["bvid":"BV1xx411c7mE","title":"y","mid":12,"tname":"美食"]))!
 check(hiddenHomeBvids == ["BV1","BV2"] && HomeNotInterested.add(" BV3 ",to:"BV1,BV2") == "BV1,BV2,BV3","home not interested list trims and deduplicates")
 check(HomeNotInterested.filter([hiddenHomeMedia],bvids:["BV1xx411c7mD"]).isEmpty && HomeNotInterested.filter([hiddenHomeMedia],bvids:[]).count == 1,"home not interested hides by bvid")
+check(HomeNotInterested.mids("12, 13, x, 0") == [12,13] && HomeNotInterested.add(mid:14,to:"12") == "12,14","home not interested parses creator ids")
+check(HomeNotInterested.filter([hiddenHomeCreator],bvids:[],mids:[12]).isEmpty && HomeNotInterested.filter([hiddenHomeCreator],bvids:[],keywords:["美食"]).isEmpty && HomeNotInterested.filter([hiddenHomeCreator],bvids:[],keywords:["游戏"]).count == 1,"home not interested hides by creator and partition")
 let topicSorts = TopicSortOption.list(Wire(["topic_card_list":["topic_sort_by_conf":["all_sort_by":[
     ["sort_by":0,"sort_name":"默认"],["sort_by":1,"sort_name":"最新"],["sort_by":1,"sort_name":"重复"]]]]]))
 check(topicSorts.map(\.sortBy) == [0,1] && topicSorts.last?.sortName == "最新","topic sort options deduplicate and keep names")

@@ -85,6 +85,9 @@ enum HomeNotInterested {
     static func values(_ raw:String) -> Set<String> {
         Set(raw.split(separator: ",").map { String($0).trimmed }.filter { !$0.isEmpty })
     }
+    static func mids(_ raw:String) -> Set<Int> {
+        Set(raw.split(separator: ",").compactMap { Int(String($0).trimmed) }.filter { $0 > 0 })
+    }
     static func add(_ value:String,to raw:String) -> String {
         var set = values(raw)
         let trimmed = value.trimmed
@@ -92,15 +95,32 @@ enum HomeNotInterested {
         set.insert(trimmed)
         return set.sorted().joined(separator:",")
     }
-    static func filter(_ items:[Media],bvids:Set<String>) -> [Media] {
-        guard !bvids.isEmpty else { return items }
-        return items.filter { $0.bv.isEmpty || !bvids.contains($0.bv) }
+    static func add(mid:Int,to raw:String) -> String {
+        guard mid > 0 else { return raw }
+        var set = mids(raw)
+        set.insert(mid)
+        return set.sorted().map(String.init).joined(separator:",")
+    }
+    static func filter(_ items:[Media],bvids:Set<String>,mids:Set<Int> = [],keywords:Set<String> = []) -> [Media] {
+        guard !bvids.isEmpty || !mids.isEmpty || !keywords.isEmpty else { return items }
+        return items.filter { item in
+            if !item.bv.isEmpty,bvids.contains(item.bv) { return false }
+            if mids.contains(item.mid) { return false }
+            let partition = item.pluginFields?["tname"] ?? ""
+            for keyword in keywords where !keyword.isEmpty {
+                if item.title.localizedCaseInsensitiveContains(keyword) ||
+                    partition.localizedCaseInsensitiveContains(keyword) { return false }
+            }
+            return true
+        }
     }
 }
 
 struct VideoMenu: View {
     @Environment(Library.self) private var library
     @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
+    @AppStorage("homeHiddenMids") private var hiddenMids = ""
+    @AppStorage("homeHiddenKeywords") private var hiddenKeywords = ""
     let item: Media
     var body: some View {
         if item.kind == .video {
@@ -111,8 +131,12 @@ struct VideoMenu: View {
                 }.disabled(library.changing.contains(item.id))
             }
             Button { library.enqueue(item) } label: { Label("加入听视频", systemImage: "headphones") }
-            Button { hiddenBvids = HomeNotInterested.add(item.bv,to:hiddenBvids) } label: {
-                Label("首页不感兴趣", systemImage:"eye.slash")
+            Menu("首页不感兴趣") {
+                Button("这个视频") { hiddenBvids = HomeNotInterested.add(item.bv,to:hiddenBvids) }
+                if item.mid > 0 { Button("这个 UP 主") { hiddenMids = HomeNotInterested.add(mid:item.mid,to:hiddenMids) } }
+                if let partition = item.pluginFields?["tname"],!partition.isEmpty {
+                    Button("分区：" + partition) { hiddenKeywords = HomeNotInterested.add(partition,to:hiddenKeywords) }
+                }
             }
         }
         if let url = item.link { ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") } }
