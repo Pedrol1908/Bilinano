@@ -229,6 +229,7 @@ struct SettingsPage: View {
                     NavigationLink("章节与播放手势") { PlaybackGestures() }
                     NavigationLink("键盘和手柄") { PlayerInputSettings() }
                     NavigationLink("弹幕样式与屏蔽") { BulletPreferences() }
+                    NavigationLink("社区片段（SponsorBlock）") { SponsorBlockSettings() }
                 }
                 Section("隐私") {
                     PrivacyControls()

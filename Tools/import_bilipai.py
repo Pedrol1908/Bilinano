@@ -216,6 +216,7 @@ ports = {
     "ResumePlaybackPolicy.swift": "ResumePlaybackPolicy VideoPlaybackViewModel",
     "ProgressDisplayPolicy.swift": "VideoProgressDisplayPolicy WatchLaterProgressPolicy",
     "SleepTimerPolicy.swift": "SleepTimerFadePolicy",
+    "SponsorBlockPolicy.swift SponsorBlockSettings.swift": "SponsorBlockCommunityPolicy SponsorBlockRepository SponsorBlockConfigStore",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",

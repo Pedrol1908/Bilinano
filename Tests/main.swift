@@ -596,6 +596,31 @@ check(!SleepTimer.isLateNight(hour:22,minute:29) && SleepTimer.isLateNight(hour:
 check(!SleepTimer.isLateNight(hour:24) && !SleepTimer.isLateNight(hour:-1),"invalid hours are never late night")
 check(SleepTimer.windDownMessage(afterCurrent:true,lateNight:true) == "本集已播完，晚安好梦" && SleepTimer.windDownMessage(afterCurrent:false,lateNight:true) == "晚安，今晚就先到这里啦","late night messages")
 check(SleepTimer.windDownMessage(afterCurrent:true,lateNight:false) == "当前内容已播完，已暂停播放" && SleepTimer.windDownMessage(afterCurrent:false,lateNight:false) == "定时结束，已轻柔暂停播放","daytime messages")
+// 0.4.79 · SponsorBlock: categories, behaviors, server and segment rules.
+check(SponsorBlock.categories.count == 12 && SponsorBlock.category("sponsor")?.title == "赞助" && SponsorBlock.category("poi_highlight")?.actions == ["poi"],"twelve categories keep their titles and actions")
+check(SponsorBlock.skipCategories.count == 11 && !SponsorBlock.skipCategories.contains("poi_highlight"),"only eleven categories skip")
+let autoBehaviors = SponsorBlock.defaults()
+check(autoBehaviors["sponsor"] == .automatic && autoBehaviors["intro"] == .automatic && autoBehaviors["padding"] == .automatic,"auto skip fills every skipping category")
+let manualBehaviors = SponsorBlock.defaults(autoSkip:false,sponsor:false)
+check(manualBehaviors["sponsor"] == .disabled && manualBehaviors["intro"] == .manual,"a disabled category is ignored and the rest stay manual")
+check(SponsorBehavior.automatic.skips && SponsorBehavior.skipOnce.skips && !SponsorBehavior.manual.skips && !SponsorBehavior.marker.skips && !SponsorBehavior.disabled.skips,"only two behaviors skip on their own")
+check(SponsorBlock.normalizeServerURL("https://dav.example.org") == "https://dav.example.org/api" && SponsorBlock.normalizeServerURL("https://dav.example.org/api/") == "https://dav.example.org/api","a bare host gains the api suffix")
+check(SponsorBlock.normalizeServerURL("ftp://x") == nil && SponsorBlock.normalizeServerURL("https://x/?q=1") == nil && SponsorBlock.normalizeServerURL("https://user@x") == nil && SponsorBlock.normalizeServerURL("  ") == nil,"other schemes, queries and credentials are rejected")
+check(SponsorBlock.resolveServerURL("https://bsbsb.top/api") == SponsorBlock.defaultBase && SponsorBlock.resolveServerURL("") == SponsorBlock.defaultBase && SponsorBlock.resolveServerURL("https://ok.example.org/api") == "https://ok.example.org/api","retired or empty hosts fall back to the default")
+let generatedUserID = SponsorBlock.generateUserID()
+check(generatedUserID.count == 32 && SponsorBlock.validateUserID(generatedUserID) == nil,"a generated user id is thirty two letters and digits")
+check(SponsorBlock.validateUserID("short") == "用户 ID 至少需要 30 个字符" && SponsorBlock.validateUserID(String(repeating:"a",count:30) + "-") == "用户 ID 只能包含字母和数字","user id rules")
+let segmentJSON = Data("""
+[{"segment":[10.5,20],"UUID":"a","category":"sponsor","actionType":"skip"},
+ {"segment":[30,40],"UUID":"b","category":"intro","actionType":"mute"},
+ {"segment":[50,60],"UUID":"c","category":"poi_highlight","actionType":"poi"}]
+""".utf8)
+let segments = SponsorBlockSegments.parse(segmentJSON)
+check(segments.count == 3 && segments.first?.start == 10.5 && segments.first?.end == 20,"segments parse and sort by start")
+check(SponsorBlockSegments.skipTarget(segments,at:15,behaviors:autoBehaviors) == 20,"a covered sponsor segment skips to its end")
+check(SponsorBlockSegments.skipTarget(segments,at:35,behaviors:autoBehaviors) == nil && SponsorBlockSegments.skipTarget(segments,at:55,behaviors:autoBehaviors) == nil,"mute and poi segments never seek")
+check(SponsorBlockSegments.skipTarget(segments,at:15,behaviors:["sponsor":.manual]) == nil,"a manual category waits for the user")
+check(SponsorBlockSegments.parse(Data("nope".utf8)).isEmpty && SponsorBlockSegments.parse(Data("[]".utf8)).isEmpty,"broken or empty payloads give no segments")
 
 
 

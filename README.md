@@ -16,6 +16,17 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.79 的变化
+
+新增社区片段（SponsorBlock）的设置与判定（`iOS/SponsorBlockPolicy.swift`、`iOS/SponsorBlockSettings.swift`，按上游 `SponsorBlockCommunityPolicy.kt` 移植）：
+
+- 设置页“播放 → 社区片段（SponsorBlock）”：开关、服务器地址（裸主机自动补 `/api`，带查询/锚点/账号或非 http(s) 会被拒，旧域名回落到默认服务器）、用户 ID（至少 30 位字母数字，可随机生成），以及 12 个类别各自的 5 种行为。
+- 行为里只有“总是跳过”和“跳过一次”会自动 seek；“手动跳过”“仅显示”“忽略”不会自己动。
+- 段解析支持 SponsorBlock v2 的 `segment` 数组，按开始时间排序；只有 `skip`/`full` 动作且类别行为会自动跳过时才给出目标位置。
+- 配置以 JSON 存在本机，重开保留。
+
+本轮只做设置与判定策略，取段请求与播放器里的自动跳过还没接（已在设置页与功能表写明）。
+
 ## 0.4.78 的变化
 
 睡眠定时加上可配置淡出（`iOS/SleepTimerPolicy.swift`，按上游 `SleepTimerFadePolicy.kt` 移植）：

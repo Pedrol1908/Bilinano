@@ -138,6 +138,11 @@
   "SleepTimerPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/audio/player/SleepTimerFadePolicy.kt"
   ],
+  "SponsorBlockPolicy.swift SponsorBlockSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockConfigStore.kt"
+  ],
   "LivePlaybackPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPreferencesPolicy.kt",
