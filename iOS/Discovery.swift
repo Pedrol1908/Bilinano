@@ -79,6 +79,7 @@ struct BrowsePage: View {
     private var rows: [Media] {
         page.items.filter { filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) || $0.name.localizedCaseInsensitiveContains(filter) }
     }
+    private var seasonSeasons: [Int] { BangumiBatchSelection.seasons(rows) }
     var body: some View {
         VStack(spacing: 0) {
             if case .following(_, _) = source {
@@ -119,6 +120,10 @@ struct BrowsePage: View {
                         if !selecting { selected.removeAll() }
                     }
                     if selecting {
+                        let ids = seasonSeasons
+                        Button(BangumiBatchSelection.isAll(selected:selected,ids:ids) ? "取消全选" : "全选") {
+                            selected = BangumiBatchSelection.toggle(selected:selected,ids:ids)
+                        }.disabled(ids.isEmpty)
                         Menu("设为…") {
                             ForEach(BangumiFollowStatus.allCases,id:\.rawValue) { option in
                                 Button(option.label) { Task { await batch(option.rawValue) } }
@@ -301,5 +306,21 @@ private struct MatchDetail: View {
                 if let link = row.replay.or(match.replay).biliLink { Link("查看回放",destination: link) }
             }
         }.navigationTitle("比赛详情")
+    }
+}
+
+enum BangumiBatchSelection {
+    static func seasons(_ rows:[Media]) -> [Int] {
+        var seen = Set<Int>()
+        return rows.compactMap { row -> Int? in
+            guard row.kind == .season, row.season > 0, seen.insert(row.season).inserted else { return nil }
+            return row.season
+        }
+    }
+    static func isAll(selected:Set<Int>,ids:[Int]) -> Bool {
+        !ids.isEmpty && ids.allSatisfy { selected.contains($0) }
+    }
+    static func toggle(selected:Set<Int>,ids:[Int]) -> Set<Int> {
+        isAll(selected:selected,ids:ids) ? [] : Set(ids)
     }
 }

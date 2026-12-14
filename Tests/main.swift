@@ -2318,4 +2318,11 @@ let optionTimed = DynamicEditOption(timerPubTime:123)
 check(optionTimed.fields["timer_pub_time"] as? Int == 123 && optionTimed.fields["close_comment"] == nil,"edit option timer field")
 check(DynamicEditOption().fields.isEmpty,"empty edit option has no fields")
 
+// BrowsePage batch follow selection: only positive season rows count, duplicate ids collapse.
+let batchSeason = Media(Wire(["season_id":5]), kind: .season)!
+let batchVideo = Media(Wire(["bvid":"BV0000000201"]))!
+check(BangumiBatchSelection.seasons([batchSeason,batchSeason,batchVideo]) == [5],"batch selection dedupes season ids")
+check(BangumiBatchSelection.isAll(selected:Set([5]),ids:[5]) && !BangumiBatchSelection.isAll(selected:Set(),ids:[5]) && !BangumiBatchSelection.isAll(selected:Set(),ids:[]),"batch selection all-state requires a nonempty selection")
+check(BangumiBatchSelection.toggle(selected:Set(),ids:[5,9]) == Set([5,9]) && BangumiBatchSelection.toggle(selected:Set([5,9]),ids:[5,9]).isEmpty,"batch selection toggle selects all or clears")
+
 print("Passed \(checks) BiliPai policy and model checks.")
