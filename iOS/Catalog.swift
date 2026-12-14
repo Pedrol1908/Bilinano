@@ -16,9 +16,25 @@ struct Update: Identifiable, Sendable {
     var topic: Wire { raw["modules"]["module_dynamic"]["topic"] }
     var stat: Wire { raw["modules"]["module_stat"] }
     var images: [String] {
+        pictures.map(\.url)
+    }
+    // resolveDynamicEditDraft: draw items carry no size, opus pics do; dedupe by url.
+    var pictures: [DynamicPicture] {
         let major = raw["modules"]["module_dynamic"]["major"]
-        let gallery = major["opus"]["pics"].list + major["draw"]["items"].list
-        return gallery.map { $0.first("url","src") }.filter { !$0.isEmpty }
+        var rows = [DynamicPicture]()
+        for item in major["draw"]["items"].list {
+            let url = item.first("src","url")
+            guard !url.isEmpty else { continue }
+            rows.append(DynamicPicture(url:url,width:item["width"].int,height:item["height"].int,size:0))
+        }
+        for item in major["opus"]["pics"].list {
+            let url = item.first("url","src")
+            guard !url.isEmpty else { continue }
+            rows.append(DynamicPicture(url:url,width:item["width"].int,height:item["height"].int,
+                                       size:item["size"].real))
+        }
+        var seen = Set<String>()
+        return rows.filter { seen.insert($0.url).inserted }
     }
     init?(_ raw: Wire) {
         self.raw = raw
@@ -340,11 +356,13 @@ extension Service {
     }
 
     // DynamicCreateRepository.edit: a text-only edit signs the same query WBI uses.
-    func editDynamic(dynamicID:String,text:String,title:String,csrf:String,mid:Int) async throws {
+    func editDynamic(dynamicID:String,text:String,title:String,csrf:String,mid:Int,
+                     pictures:[DynamicPicture] = []) async throws {
         guard !csrf.trimmed.isEmpty else { throw Failure("请先登录",-101) }
         let upload = DynamicEdit.uploadID(mid:mid,seconds:Int(Date.now.timeIntervalSince1970),
                                           random:Int.random(in:1000...9999))
-        let body = try DynamicEdit.body(dynamicID:dynamicID,text:text,title:title,uploadID:upload)
+        let body = try DynamicEdit.body(dynamicID:dynamicID,text:text,title:title,uploadID:upload,
+                                        pictures:pictures)
         _ = try await requestJSON(.editFeedDynamic,DynamicEdit.query(csrf:csrf,uploadID:upload),
                                   body:body,signed:true)
     }

@@ -131,11 +131,7 @@ struct UpdateCard: View {
                         Link("在哔哩哔哩打开", destination: link)
                     }
                     if library.account?.id == item.mid {
-                        if DynamicEdit.canEdit(imageCount: item.images.count) {
-                            Button("编辑动态") { editing = true }
-                        } else {
-                            Button("编辑动态（暂不支持含图动态）") {}.disabled(true)
-                        }
+                        Button("编辑动态") { editing = true }
                         Button("删除动态", role: .destructive) { deleting = true }
                     }
                 } label: { Image(systemName: "ellipsis").frame(width: 32,height: 32) }.accessibilityLabel("更多操作")
@@ -192,7 +188,7 @@ struct UpdateCard: View {
         .padding(14).background(Color.paper, in: .rect(cornerRadius: 16))
         .sheet(isPresented: $reposting) { PublishSheet(repost: item.id) {} }
         .sheet(isPresented: $editing) {
-            EditPostSheet(id:item.id,original:shownText) { edited = $0 }
+            EditPostSheet(id:item.id,original:shownText,pictures:item.pictures) { edited = $0 }
                 .presentationDetents([.medium,.large])
         }
         .problem($failure)
@@ -293,15 +289,17 @@ struct VoteCard: View {
 private struct EditPostSheet: View {
     let id: String
     let original: String
+    let pictures: [DynamicPicture]
     let onSaved: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(Library.self) private var library
     @State private var text: String
     @State private var busy = false
     @State private var failure: String?
-    init(id:String,original:String,onSaved:@escaping (String)->Void) {
+    init(id:String,original:String,pictures:[DynamicPicture],onSaved:@escaping (String)->Void) {
         self.id = id
         self.original = original
+        self.pictures = pictures
         self.onSaved = onSaved
         _text = State(initialValue: original)
     }
@@ -310,6 +308,9 @@ private struct EditPostSheet: View {
             Form {
                 Section("正文") {
                     TextField("写点什么",text:$text,axis:.vertical).lineLimit(6...14)
+                }
+                if !pictures.isEmpty {
+                    Section { Text("保存时会保留这 \(pictures.count) 张图片").font(.footnote).foregroundStyle(.secondary) }
                 }
                 if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
             }
@@ -331,7 +332,8 @@ private struct EditPostSheet: View {
             let value = text.trimmed
             try await Service.shared.editDynamic(dynamicID:id,text:value,title:"",
                                                  csrf:await Service.shared.csrf,
-                                                 mid:library.account?.id ?? 0)
+                                                 mid:library.account?.id ?? 0,
+                                                 pictures:pictures)
             onSaved(value)
             dismiss()
         } catch { failure = error.localizedDescription }

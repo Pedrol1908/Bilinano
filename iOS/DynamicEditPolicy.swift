@@ -1,6 +1,17 @@
 // GPL-3.0 · DynamicCreateRepository (edit path), DynamicCreateModels
 import Foundation
 
+// DynamicCreatePic: the edit path must carry the existing pictures or they are lost.
+struct DynamicPicture: Equatable, Sendable {
+    let url: String
+    let width: Int
+    let height: Int
+    let size: Double
+    var fields: [String: Any] {
+        ["img_src": url, "img_width": width, "img_height": height, "img_size": size]
+    }
+}
+
 enum DynamicEdit {
     // upload_id is "{mid}_{epochSeconds}_{1000...9999}".
     static func uploadID(mid: Int, seconds: Int, random: Int) -> String {
@@ -15,20 +26,18 @@ enum DynamicEdit {
          "w_dyn_req.meta": "{\"app_meta\":{\"from\":\"create.dynamic.web\",\"mobi_app\":\"web\"}}"]
     }
 
-    // This port only sends text, so a picture dynamic must not be edited: the
-    // create path would carry the existing pics through and drop them here.
-    static func canEdit(imageCount: Int) -> Bool { imageCount == 0 }
-
-    // A text-only edit keeps the create path's dyn_req shape; a text dynamic uses scene 1.
-    static func body(dynamicID: String, text: String, title: String,
-                     uploadID: String, scene: Int = 1) throws -> [String: Any] {
+    // The create path uses scene 1 for text and 2 when pictures are attached.
+    static func body(dynamicID: String, text: String, title: String, uploadID: String,
+                     pictures: [DynamicPicture] = [], scene: Int? = nil) throws -> [String: Any] {
         guard !dynamicID.trimmed.isEmpty else { throw Failure("无法识别该动态") }
         let raw = text.trimmed
         guard !raw.isEmpty else { throw Failure("内容不能为空") }
         var content: [String: Any] = ["contents": [["type": 1, "raw_text": raw, "biz_id": ""]]]
         let name = title.trimmed
         if !name.isEmpty { content["title"] = name }
-        return ["dyn_req": ["content": content, "scene": scene, "upload_id": uploadID],
+        if !pictures.isEmpty { content["pics"] = pictures.map(\.fields) }
+        return ["dyn_req": ["content": content, "scene": scene ?? (pictures.isEmpty ? 1 : 2),
+                            "upload_id": uploadID],
                 "dyn_id_str": dynamicID]
     }
 }

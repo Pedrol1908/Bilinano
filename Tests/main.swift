@@ -1798,6 +1798,13 @@ check((try? DynamicEdit.body(dynamicID:" ",text:"改",title:"",uploadID:"u")) ==
 check((try? DynamicEdit.body(dynamicID:"900",text:"   ",title:"",uploadID:"u")) == nil,"empty text is rejected")
 let pictureEdit = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:"",uploadID:"u",scene:2))?["dyn_req"] as? [String:Any]
 check(pictureEdit?["scene"] as? Int == 2,"the scene can be overridden for a picture edit")
-check(DynamicEdit.canEdit(imageCount:0) && !DynamicEdit.canEdit(imageCount:1),"a picture dynamic is not editable by this port")
+let pictureList = [DynamicPicture(url:"https://i0.hdslb.com/a.jpg",width:1200,height:900,size:2048)]
+let pictureBody = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:"",uploadID:"u",
+                                         pictures:pictureList))?["dyn_req"] as? [String:Any]
+let picturePics = pictureBody?["content"] as? [String:Any]
+check(pictureBody?["scene"] as? Int == 2,"pictures switch the scene to 2")
+check((picturePics?["pics"] as? [[String:Any]])?.first?["img_src"] as? String == "https://i0.hdslb.com/a.jpg","edit keeps the existing picture")
+check((picturePics?["pics"] as? [[String:Any]])?.first?["img_width"] as? Int == 1200 && (picturePics?["pics"] as? [[String:Any]])?.first?["img_height"] as? Int == 900,"edit keeps the picture size fields")
+check(DynamicPicture(url:"u",width:1,height:2,size:0).fields["img_size"] as? Double == 0,"picture size can be zero")
 
 print("Passed \(checks) BiliPai policy and model checks.")
