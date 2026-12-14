@@ -189,10 +189,27 @@ struct DetailPlayer: View {
             if engine.live,!engine.liveQualities.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        ForEach(engine.liveQualities,id:\.qn) { row in
-                            Button { engine.switchLiveQuality(row.qn) } label: {
-                                if row.qn == engine.liveQuality { Label(row.desc,systemImage:"checkmark") }
-                                else { Text(row.desc) }
+                        if !engine.liveQualities.isEmpty {
+                            Section("清晰度") {
+                                ForEach(engine.liveQualities,id:\.qn) { row in
+                                    Button { engine.switchLiveQuality(row.qn) } label: {
+                                        if row.qn == engine.liveQuality { Label(row.desc,systemImage:"checkmark") }
+                                        else { Text(row.desc) }
+                                    }
+                                }
+                            }
+                        }
+                        if engine.liveLines.count > 1 {
+                            Section("线路") {
+                                ForEach(Array(engine.liveLines.enumerated()),id:\.offset) { pair in
+                                    Button { engine.switchLiveLine(pair.offset) } label: {
+                                        if pair.offset == engine.liveLine {
+                                            Label(pair.element.protocolName + " · " + pair.element.formatName,systemImage:"checkmark")
+                                        } else {
+                                            Text(pair.element.protocolName + " · " + pair.element.formatName)
+                                        }
+                                    }
+                                }
                             }
                         }
                     } label: { Label(LiveQuality.label(engine.liveQuality),systemImage:"4k.tv") }

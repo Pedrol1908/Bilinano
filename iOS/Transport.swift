@@ -511,6 +511,10 @@ import MediaPlayer
     var live: Bool { source?.kind == .live }
     private(set) var liveQualities:[LiveQuality] = []
     private(set) var liveQuality = 0
+    private(set) var liveLine = 0
+    var liveLines:[LiveCandidate] {
+        (liveResolved?.candidates ?? []).filter { $0.protocolName.contains("hls") && !$0.urls.isEmpty }
+    }
     @ObservationIgnored private var liveResolved:LiveResolved?
     var label: String { source?.title ?? "" }
     private var startedAt = 0
@@ -619,6 +623,7 @@ import MediaPlayer
             liveResolved = resolved
             liveQualities = resolved.qualityList
             liveQuality = resolved.currentQuality
+            liveLine = pick.candidate
             guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
             install(video: url, audio: nil, jump: 0, autoplay: forcedPlay ?? true)
             return
@@ -1714,6 +1719,7 @@ import MediaPlayer
                 liveResolved = resolved
                 liveQualities = resolved.qualityList
                 liveQuality = resolved.currentQuality
+                liveLine = pick.candidate
                 guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
                 install(video:url,audio:nil,jump:0,autoplay:playing)
                 notice = "已切换清晰度 " + LiveQuality.label(qn)
@@ -1721,6 +1727,15 @@ import MediaPlayer
                 notice = (error as? Failure)?.message ?? "切换清晰度失败"
             }
         }
+    }
+    // Switch to another HLS line already present in the resolved candidate list.
+    func switchLiveLine(_ index:Int) {
+        guard live, let resolved = liveResolved else { return }
+        let lines = resolved.candidates.filter { $0.protocolName.contains("hls") && !$0.urls.isEmpty }
+        guard index >= 0,index < lines.count,let url = lines[index].urls.first?.secureURL else { return }
+        liveLine = index
+        install(video:url,audio:nil,jump:0,autoplay:playing)
+        notice = "已切换直播线路"
     }
     // The manual/marker banner action.
     func skipSponsorNow() {
@@ -1847,7 +1862,7 @@ import MediaPlayer
         historyScope = nil
         preparedInfo = nil
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
-        liveResolved = nil; liveQualities = []; liveQuality = 0
+        liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorSkipped = []; sponsorMarker = nil
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
