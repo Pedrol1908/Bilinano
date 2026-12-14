@@ -1,7 +1,7 @@
 // GPL-3.0 · ViewPointSegmentBarPolicy, TwoFingerSpeedGesturePolicy
 import Foundation
 
-struct Chapter: Identifiable, Equatable {
+struct Chapter: Identifiable, Equatable, Codable, Sendable {
     let start, end, seek:Double
     let text, image:String
     var id:Double { start }
@@ -12,7 +12,7 @@ struct Chapter: Identifiable, Equatable {
     static func normalized(_ points:[Wire], duration:Double) -> [Self] {
         guard duration.isFinite,duration > 0 else { return [] }
         var chapters = [Self]()
-        for row in points.sorted(by:{ $0["from"].real < $1["from"].real }) {
+        for row in points.filter({ $0["from"].real.isFinite && $0["to"].real.isFinite }).sorted(by:{ $0["from"].real < $1["from"].real }) {
             let raw = row["from"].real, text = row["content"].text.trimmed
             let seek = max(0,min(duration,raw))
             let start = max(seek,chapters.last?.end ?? 0)
@@ -23,10 +23,39 @@ struct Chapter: Identifiable, Equatable {
         }
         return chapters
     }
+    // VideoPlayerSectionPolicy uses the original start, including overlaps.
+    static func adjacent(_ position:Double, in list:[Self], forward:Bool) -> Self? {
+        guard position.isFinite,position >= 0 else { return nil }
+        if forward { return list.first { $0.seek > position + 1.5 } }
+        guard let i = list.lastIndex(where:{ $0.seek <= position }) else { return nil }
+        return list[i == 0 || position - list[i].seek > 3 ? i : i-1]
+    }
+    static func tapSide(_ fraction:Double) -> Bool? {
+        guard (0...1).contains(fraction) else { return nil }
+        return fraction > 0.55 ? true : (fraction < 0.45 ? false : nil)
+    }
+    // Offline playback must not fetch chapter stills or persist signed picture URLs.
+    var offline:Self {
+        Self(start:start,end:end,seek:seek,text:text,image:"")
+    }
     static func at(_ position:Double, in list:[Self]) -> Self? {
         guard let last = list.last else { return nil }
         if position >= last.end { return last }
         return list.last { position >= $0.start && position < $0.end }
+    }
+}
+
+// Two short, same-side two-finger taps on a single part, with a centre dead zone.
+struct ChapterTap {
+    private var last:(key:String,forward:Bool,time:Double)?
+    mutating func take(key:String,x:Double,at now:Double) -> Bool? {
+        guard !key.isEmpty,now.isFinite,let forward = Chapter.tapSide(x) else { last = nil; return nil }
+        if let last,last.key == key,last.forward == forward,now >= last.time,now-last.time <= 0.420 {
+            self.last = nil
+            return forward
+        }
+        last = (key,forward,now)
+        return nil
     }
 }
 

@@ -196,6 +196,7 @@ import MediaPlayer
     private(set) var source: Media?
     private(set) var original: Media?
     private(set) var parts: [Part] = []
+    private(set) var chapters:[Chapter] = []
     private(set) var episodeGuide = EpisodeGuide()
     private(set) var busy = false
     private(set) var buffering = false
@@ -472,6 +473,7 @@ import MediaPlayer
             offline = true
             localCopy = copy
             if !audioOnly {
+                chapters = copy.resources?.chapters ?? []
                 subtitles.prepare(copy.resources?.availableCaptions ?? [],preferred:"",saved:copy,muted:volume == 0)
             }
             parts = OfflineParts.group(copy.item,all:library.stored.map(\.item))
@@ -1200,6 +1202,7 @@ import MediaPlayer
                     self.save()
                     self.comments?.cancel()
                     self.bullets = []; self.currentSegment = 0
+                    self.chapters = []
                     self.subtitles.reset()
                     self.hasPlayed = false; self.lastSaved = 0
                     self.startedAt = Int(Date.now.timeIntervalSince1970)
@@ -1242,8 +1245,15 @@ import MediaPlayer
             if !Task.isCancelled { self?.bullets = rows ?? [] }
         }
     }
-    func setTracks(_ data:Wire, for key:String) {
-        guard source?.key == key, !offline, !audioOnly else { return }
+    func jumpChapter(_ chapter:Chapter) {
+        guard ready,!live,!audioOnly,!storySwitching,storyPrompt == nil,chapters.contains(chapter),
+              chapter.seek.isFinite,chapter.seek >= 0,chapter.seek < duration else { return }
+        seek(chapter.seek)
+    }
+    func setPlayerDetails(_ info:Wire, for key:String) {
+        guard source?.key == key, !offline, !audioOnly,historyScope == library?.historyScope else { return }
+        chapters = Chapter.normalized(info["view_points"].list,duration:duration)
+        let data = info["subtitle"]
         subtitles.prepare(CaptionTrack.read(data["subtitles"].list),preferred:data["lan"].text,
                           saved:nil,muted:volume == 0)
     }
@@ -1449,7 +1459,7 @@ import MediaPlayer
         historyScope = nil
         preparedInfo = nil
         source = nil; original = nil; streams = nil; suggestion = nil
-        parts = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
+        parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
         setTimer(0)

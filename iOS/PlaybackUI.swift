@@ -95,7 +95,7 @@ struct DetailPlayer: View {
     @Environment(\.scenePhase) private var phase
     @State private var area = 0
     @State private var related: [Media] = []
-    @State private var segments:[Chapter] = []
+    private var segments:[Chapter] { engine.chapters }
     @State private var storyRetry = 0
     @State private var tags:[String] = []
     @AppStorage("wideSidePanel") private var widePanel = true
@@ -186,13 +186,11 @@ struct DetailPlayer: View {
             await chat.run(room:entry.room,owner:library.account?.id ?? 0,enabled:realtime)
         }
         .task(id: engine.ready ? "\(entry.key)-\(storyRetry)" : "") {
-            segments = []
             guard engine.ready, !engine.live, !engine.offline, !entry.bv.isEmpty,entry.cid > 0 else { return }
             let key = entry.key
             if let data = try? await engine.playerInfo(for:entry),
                !Task.isCancelled, entry.key == key {
-                segments = Chapter.normalized(data["view_points"].list,duration:engine.duration)
-                engine.setTracks(data["subtitle"],for:entry.key)
+                engine.setPlayerDetails(data,for:key)
                 await engine.loadStory(data["interaction"],for:entry)
             } else if !Task.isCancelled {
                 engine.storyUnavailable(for:key)
@@ -775,7 +773,13 @@ extension DetailPlayer {
             if engine.hasAdvancingTracks && engine.clock >= 1.5 {
                 engine.pause()
                 guard engine.player.rate == 0 else { PlaybackCheck.report("Pause failed",name:fixture ? "fixture":"playback"); return }
-                engine.seek(8)
+                if fixture {
+                    guard engine.chapters.count == 3,engine.chapters.allSatisfy({ $0.image.isEmpty }),
+                          let next = Chapter.adjacent(engine.clock,in:engine.chapters,forward:true),next.seek == 8 else {
+                        PlaybackCheck.report("Offline chapters not restored",name:"fixture"); return
+                    }
+                    engine.jumpChapter(next)
+                } else { engine.seek(8) }
                 for _ in 0..<75 {
                     do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
                     if abs(engine.player.currentTime().seconds - 8) < 0.5 {
@@ -794,7 +798,7 @@ extension DetailPlayer {
                                         PlaybackCheck.report("Fixture projection failed " + ((error as? Failure)?.message ?? "media") + " " + engine.playbackDiagnostics,name:"fixture")
                                         return
                                     }
-                                    PlaybackCheck.report("Fixture passed: BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, 1.25x seek, projection and local restore. " + engine.playbackDiagnostics,name:"fixture")
+                                    PlaybackCheck.report("Fixture passed: BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump and 1.25x seek, projection and local restore. " + engine.playbackDiagnostics,name:"fixture")
                                     return
                                 }
                                 PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)

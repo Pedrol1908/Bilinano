@@ -150,6 +150,14 @@ import AVKit
                 result.append(UIMenu(title:"音质",children:choices))
             }
         }
+        if !engine.chapters.isEmpty {
+            let active = Chapter.at(engine.clock,in:engine.chapters)
+            let rows:[UIMenuElement] = engine.chapters.map { chapter in
+                let title = Format.clock(Int(chapter.seek)) + "  " + chapter.text
+                return action(title,checked:chapter == active) { $0.jumpChapter(chapter) }
+            }
+            result.append(pagedMenu("视频章节",rows))
+        }
         let subtitles = engine.subtitles
         if subtitles.primary != nil || subtitles.secondary != nil {
             let modes = CaptionMode.allCases.filter { (!$0.first || subtitles.primary != nil) && (!$0.second || subtitles.secondary != nil) }
@@ -167,16 +175,19 @@ import AVKit
                         if active != row.id { $0.selectEpisode(row) }
                     }
                 }
-                if rows.count <= 50 { return UIMenu(title:section.name,children:rows) }
-                let ranges:[UIMenuElement] = stride(from:0,to:rows.count,by:50).map { index in
-                    let end = min(index+50,rows.count)
-                    return UIMenu(title:"\(index+1) – \(end)",children:Array(rows[index..<end]))
-                }
-                return UIMenu(title:section.name,children:ranges)
+                return pagedMenu(section.name,rows)
             }
             result.append(UIMenu(title:"选集与合集",children:groups))
         }
         return result
+    }
+    private func pagedMenu(_ title:String,_ rows:[UIMenuElement]) -> UIMenu {
+        if rows.count <= 50 { return UIMenu(title:title,children:rows) }
+        let ranges:[UIMenuElement] = stride(from:0,to:rows.count,by:50).map { index in
+            let end = min(index+50,rows.count)
+            return UIMenu(title:"\(index+1) – \(end)",children:Array(rows[index..<end]))
+        }
+        return UIMenu(title:title,children:ranges)
     }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
         var node = touch.view

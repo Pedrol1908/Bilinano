@@ -18,6 +18,7 @@
   "FullscreenTools.swift": [
     "settings-core/src/main/java/com/android/purebilibili/core/store/PlaybackSpeedPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerZoomGestureModifier.kt",
     "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerGestureFeedback.kt",
@@ -52,8 +53,11 @@
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt"
   ],
   "CachePolicy.swift CacheTransfer.swift CacheViews.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadListScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadTask.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadResumePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadQueuePolicy.kt",
@@ -85,7 +89,9 @@
   ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerZoomGestureModifier.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailCommonOverlayAdapter.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/InteractiveChoiceOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicy.kt",
@@ -384,6 +390,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt"
   ],
   "Catalog.swift Explore.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
     "network-core/src/main/java/com/android/purebilibili/core/network/cdn/CdnUrlClassifier.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoCatalogRepository.kt",
@@ -424,10 +431,12 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicy.kt"
   ],
   "Transport.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlaybackInformationDialog.kt",
     "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoff.kt",

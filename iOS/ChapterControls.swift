@@ -28,14 +28,15 @@ struct ChapterRibbon: View {
                 context.fill(Path(ellipseIn:CGRect(x:cx-5,y:6.5,width:10,height:10)),with:.color(highlight))
             }.contentShape(Rectangle())
                 .onTapGesture { point in
-                    if let chapter = Chapter.at(point.x/width*total,in:segments) { engine.seek(chapter.seek) }
+                    if let chapter = Chapter.at(point.x/width*total,in:segments) { engine.jumpChapter(chapter) }
                 }
         }.frame(height:23).padding(.horizontal,14)
             .accessibilityElement().accessibilityLabel("章节进度")
             .accessibilityValue(Chapter.at(position,in:segments)?.text ?? "章节间隙")
             .accessibilityAdjustableAction { direction in
-                if direction == .increment, let next = segments.first(where:{ $0.start > position }) { engine.seek(next.seek) }
-                if direction == .decrement, let prev = segments.last(where:{ $0.start < position - 1 }) { engine.seek(prev.seek) }
+                if let target = Chapter.adjacent(position,in:segments,forward:direction == .increment) {
+                    engine.jumpChapter(target)
+                }
             }
     }
 }
@@ -47,7 +48,7 @@ struct ChapterList: View {
         if !segments.isEmpty {
             DisclosureGroup {
                 ForEach(segments) { part in
-                    Button { engine.seek(part.seek) } label: {
+                    Button { engine.jumpChapter(part) } label: {
                         HStack {
                             if !part.image.isEmpty {
                                 Cover(part.image).frame(width:80,height:45).clipShape(.rect(cornerRadius:6))
@@ -76,6 +77,7 @@ struct PlaybackGestures: View {
     @AppStorage("continueParts") private var parts = false
     @AppStorage("continueList") private var list = false
     @AppStorage("doubleTapSeek") private var doubleTap = false
+    @AppStorage("twoFingerChapter") private var twoFingerChapter = true
     @AppStorage("screenDrags") private var screenDrags = true
     @AppStorage("fixedSwipeSeconds") private var fixed = 0
     @AppStorage("holdToSpeed") private var holdToSpeed = true
@@ -98,8 +100,9 @@ struct PlaybackGestures: View {
                 Picker("章节进度条",selection:$position) {
                     Text("隐藏").tag(0); Text("底部").tag(1); Text("顶部").tag(2)
                 }
+                Toggle("双指双击切章节",isOn:$twoFingerChapter)
                 Toggle("大屏横向显示详情侧栏",isOn:$side)
-            } footer: { Text("有章节的视频可点按分段跳转，详情中也可展开完整章节列表。") }
+            } footer: { Text("有章节时可在右侧双指双击跳到下一章。左侧双指双击回到本章开头，开始 3 秒内则回到上一章。详情和全屏菜单也可以选章。") }
             Section {
                 Toggle("全屏单指滑动",isOn:$screenDrags)
                 if screenDrags {
@@ -343,6 +346,16 @@ struct NativePlayer: UIViewControllerRepresentable {
         private let pan = UIPanGestureRecognizer()
         private let wheel = UIPanGestureRecognizer()
         private let twice = UITapGestureRecognizer()
+        private let chapters = UITapGestureRecognizer()
+        private var chapterTaps = ChapterTap()
+        private var inputGestures:[UIGestureRecognizer] { [twice,chapters,pan,wheel] }
+        private func moveGestures(to host:UIView) {
+            chapterTaps = ChapterTap()
+            for item in inputGestures where item.view !== host {
+                item.view?.removeGestureRecognizer(item)
+                host.addGestureRecognizer(item)
+            }
+        }
         init(_ engine:Transport) { self.engine = engine }
         func install(_ view:AVPlayerViewController) {
             controller = view
@@ -350,7 +363,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             twice.numberOfTapsRequired = 2
             twice.delegate = self
             twice.addTarget(self,action:#selector(doubleTap(_:)))
-            view.view.addGestureRecognizer(twice)
+            chapters.numberOfTouchesRequired = 2
+            chapters.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+            chapters.delegate = self
+            chapters.cancelsTouchesInView = false
+            chapters.addTarget(self,action:#selector(chapterTap(_:)))
             pan.minimumNumberOfTouches = 2; pan.maximumNumberOfTouches = 2
             pan.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
             wheel.allowedScrollTypesMask = [.continuous,.discrete]
@@ -358,8 +375,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             for gesture in [pan,wheel] {
                 gesture.addTarget(self,action:#selector(move(_:)))
                 gesture.delegate = self; gesture.cancelsTouchesInView = false
-                view.view.addGestureRecognizer(gesture)
             }
+            moveGestures(to:view.view)
             if let overlay = view.contentOverlayView {
                 let content = layerConfiguration().makeContentView()
                 content.isUserInteractionEnabled = false
@@ -370,10 +387,11 @@ struct NativePlayer: UIViewControllerRepresentable {
                 status.font = .monospacedDigitSystemFont(ofSize:18,weight:.semibold)
                 status.layer.cornerRadius = 12; status.clipsToBounds = true
                 status.textAlignment = .center; status.isHidden = true
+                status.adjustsFontSizeToFitWidth = true; status.minimumScaleFactor = 0.65
                 status.translatesAutoresizingMaskIntoConstraints = false
                 overlay.addSubview(status)
                 NSLayoutConstraint.activate([status.centerXAnchor.constraint(equalTo:overlay.centerXAnchor),
-                    status.centerYAnchor.constraint(equalTo:overlay.centerYAnchor),status.widthAnchor.constraint(equalToConstant:124),
+                    status.centerYAnchor.constraint(equalTo:overlay.centerYAnchor),status.widthAnchor.constraint(lessThanOrEqualTo:overlay.widthAnchor,multiplier:0.9),
                     status.heightAnchor.constraint(equalToConstant:48)])
             }
         }
@@ -385,6 +403,9 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         private func attachChoices(_ parent:UIViewController) {
             guard surface == nil else { return }
+            // AVKit may present on a different host. Move our own recognizers
+            // as a group so a double tap is never handled by both views.
+            moveGestures(to:parent.view)
             let box = BranchSurface(frame:parent.view.bounds)
             box.engine = engine
             box.autoresizingMask = [.flexibleWidth,.flexibleHeight]
@@ -403,11 +424,13 @@ struct NativePlayer: UIViewControllerRepresentable {
             tools = nil
             surface?.removeFromSuperview()
             surface = nil
+            if let host = controller?.viewIfLoaded { moveGestures(to:host) }
             engine.inFullScreen = false
         }
         func uninstall() {
             dismiss?.cancel()
             leaveFullScreen()
+            for item in inputGestures { item.view?.removeGestureRecognizer(item) }
             layers?.removeFromSuperview()
             status.removeFromSuperview()
             layers = nil
@@ -446,7 +469,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             return true
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
-            guard engine.ready, engine.storyPrompt == nil else { return false }
+            guard engine.ready,!engine.inPictureInPicture,!engine.storySwitching,engine.storyPrompt == nil else { return false }
+            if gestureRecognizer === chapters {
+                return !engine.live && !engine.chapters.isEmpty && !UIAccessibility.isVoiceOverRunning &&
+                    UserDefaults.standard.object(forKey:"twoFingerChapter") as? Bool != false
+            }
             if gestureRecognizer === twice {
                 return !engine.live && (landscape || full) && UserDefaults.standard.bool(forKey:"doubleTapSeek")
             }
@@ -454,6 +481,14 @@ struct NativePlayer: UIViewControllerRepresentable {
             return axis != 0 && !engine.live && (landscape || full) && controller?.videoGravity == .resizeAspect
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool { true }
+        @objc private func chapterTap(_ gesture:UITapGestureRecognizer) {
+            guard let view = gesture.view,view.bounds.width > 0,let key = engine.source?.key,
+                  let forward = chapterTaps.take(key:key,x:gesture.location(in:view).x/view.bounds.width,
+                                                 at:ProcessInfo.processInfo.systemUptime),
+                  let target = Chapter.adjacent(engine.clock,in:engine.chapters,forward:forward) else { return }
+            engine.jumpChapter(target)
+            show((forward ? "下一章 " : "上一章 ") + String(target.text.prefix(12)))
+        }
         @objc private func doubleTap(_ gesture:UITapGestureRecognizer) {
             guard let view = gesture.view,view.bounds.width > 0 else { return }
             let step = UserDefaults.standard.integer(forKey:"jumpSeconds")
@@ -491,7 +526,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
         }
         private func show(_ value:String) {
-            status.text = value; status.isHidden = false
+            status.text = "  " + value + "  "; status.isHidden = false
             dismiss?.cancel()
             dismiss = Task { [weak self] in
                 do { try await Task.sleep(for:.seconds(1)) } catch { return }

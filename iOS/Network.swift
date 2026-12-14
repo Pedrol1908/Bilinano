@@ -194,7 +194,7 @@ actor Service {
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
-    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
         let login = api.url.hasPrefix("https://passport.bilibili.com/")
@@ -213,6 +213,7 @@ actor Service {
         guard let url = URL(string: api.url + ((api.post && !asQuery) || body.isEmpty ? "" : "?" + body)),
               url.scheme == "https", let host = url.host, host.hasSuffix(".bilibili.com") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
+        request.allowsCellularAccess = !wifi
         if api.url == Endpoint.getSearchSuggest.url { request.timeoutInterval = 1.8 }
         if api.url == Endpoint.getPlayerInfo.url,override != nil { request.timeoutInterval = 3 }
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
@@ -302,17 +303,17 @@ actor Service {
         return try Wire(data:data).suggestions
     }
 
-    private func getKey() async throws -> String {
+    private func getKey(wifi:Bool = false) async throws -> String {
         if !wbi.isEmpty && Date.now.timeIntervalSince(keyTime) < 1800 { return wbi }
         if let pendingKey { return try await pendingKey.value }
         let task = Task {
-            if cookies["buvid3"] == nil, let result = try? await exchange(.getSpi, [:]),
+            if cookies["buvid3"] == nil, let result = try? await exchange(.getSpi, [:],wifi:wifi),
                let identifiers = try? decode(result.0) {
                 for (name, field) in [("buvid3","b_3"),("buvid4","b_4")] where !identifiers[field].text.isEmpty {
                     cookies[name] = identifiers[field].text
                 }
             }
-            let response = try await exchange(.getNavInfo, [:])
+            let response = try await exchange(.getNavInfo, [:],wifi:wifi)
             let item = try decode(response.0, guest: true)["wbi_img"]
             let keys = ["img_url", "sub_url"].compactMap { item[$0].text.secureURL?.deletingPathExtension().lastPathComponent }
             guard keys.count == 2, keys.joined().utf8.count >= 64 else { throw Failure("未取得 WBI 参数，请刷新重试") }
@@ -326,16 +327,16 @@ actor Service {
         return key
     }
 
-    func request(_ api: Endpoint, _ params: [String: String] = [:], signed: Bool = false) async throws -> Wire {
+    func request(_ api: Endpoint, _ params: [String: String] = [:], signed: Bool = false, wifi:Bool = false) async throws -> Wire {
         let snapshot = generation
         var fields = params
         if signed {
-            let key = try await getKey()
+            let key = try await getKey(wifi:wifi)
             fields = WBI.signed(params, secret: key, time: Int(Date.now.timeIntervalSince1970))
         }
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
-        let raw = try await exchange(api, fields)
+        let raw = try await exchange(api, fields,wifi:wifi)
         do { return try decode(raw.0) }
         catch let e as Failure {
             if signed && e.code == -403 { wbi = "" }
@@ -392,8 +393,8 @@ actor Service {
         return try decode(raw.0)
     }
 
-    func segment(cid: Int, number: Int) async throws -> Data {
-        try await exchange(.getDanmakuSeg, ["type":"1","oid":"\(cid)","segment_index":"\(number)"]).0
+    func segment(cid: Int, number: Int, wifi:Bool = false) async throws -> Data {
+        try await exchange(.getDanmakuSeg, ["type":"1","oid":"\(cid)","segment_index":"\(number)"],wifi:wifi).0
     }
     func current() async throws -> Account? {
         let saved = try SessionVault.read()

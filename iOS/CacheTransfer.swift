@@ -53,17 +53,24 @@ enum CacheTransfer {
         resources.audioLabel = audio?.label
         resources.codecLabel = VideoCodec.family(video.codec)?.title
         resources.videoQuality = video.id
-        return SavedVideo(item:job.item,separateAudio:audio != nil,bytes:count + resources.size,resources:resources)
+        var saved = job.item
+        if streams.duration > 0 { saved.duration = streams.duration }
+        return SavedVideo(item:saved,separateAudio:audio != nil,bytes:count + resources.size,resources:resources)
     }
 
     private static func extras(_ job:CacheJob,dir:URL,duration:Int,wifi:Bool,
                                update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> CacheInventory {
         let options = job.resources ?? CacheOptions()
         var output = CacheInventory(requested:options)
-        if options.captions {
+        // DownloadManager shares playerInfo between the chapter and subtitle reads.
+        await update("章节",0,0)
+        let length = duration > 0 ? duration : job.item.duration
+        let details = try? await Service.shared.cacheDetails(for:job.item,duration:length,wifi:wifi)
+        try Task.checkCancellation()
+        output.chapters = details?.chapters.map(\.offline)
+        if options.captions,let tracks = details?.tracks {
             await update("字幕",0,0)
             do {
-                let tracks = try await Service.shared.captionTracks(for:job.item)
                 output.expectedCaptions = tracks.count
                 var saved:[CaptionTrack] = []
                 for (i,track) in tracks.enumerated() {
@@ -98,7 +105,7 @@ enum CacheTransfer {
                        (try? Danmaku.parse(previous)) != nil {
                         data = previous
                     } else {
-                        data = try await Service.shared.segment(cid:job.item.cid,number:n)
+                        data = try await Service.shared.segment(cid:job.item.cid,number:n,wifi:wifi)
                         guard !data.isEmpty,data.count <= ChunkRange.size else { throw Failure("无可用弹幕分段") }
                         _ = try Danmaku.parse(data)
                         try data.write(to:url,options:.atomic)

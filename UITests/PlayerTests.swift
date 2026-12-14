@@ -96,5 +96,18 @@ final class PlayerTests:XCTestCase {
         XCTAssertTrue(rate.waitForExistence(timeout:8))
         rate.tap()
         XCTAssertEqual(fullTools.value as? String,"1.25×")
+        if !fullTools.exists {
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.35,dy:0.55)).tap()
+        }
+        XCTAssertTrue(fullTools.waitForExistence(timeout:8))
+        fullTools.tap()
+        let chapters = app.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "视频章节")).firstMatch
+        XCTAssertTrue(chapters.waitForExistence(timeout:10))
+        chapters.tap()
+        let middle = app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@ AND label CONTAINS %@", "00:08","中段")).firstMatch
+        XCTAssertTrue(middle.waitForExistence(timeout:8))
+        middle.tap()
+        XCTAssertTrue(middle.waitForNonExistence(timeout:8))
+        XCTAssertEqual(app.state,.runningForeground)
     }
 }

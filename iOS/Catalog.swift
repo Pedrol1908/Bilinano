@@ -287,17 +287,22 @@ extension Service {
         throw Failure("该直播间未提供 HLS 播放地址")
     }
 
-    func captionTracks(for item:Media) async throws -> [CaptionTrack] {
+    func cacheDetails(for item:Media,duration:Int,wifi:Bool) async throws -> (tracks:[CaptionTrack],chapters:[Chapter]) {
         #if DEBUG && targetEnvironment(simulator)
         if SampleTransfer.enabled, item.key == SampleTransfer.sample.key {
-            return CaptionTrack.read([
+            let chapters = Chapter.normalized([
+                Wire(["from":0,"to":8,"content":"开场"]), Wire(["from":8,"to":20,"content":"中段"]),
+                Wire(["from":20,"to":30,"content":"结尾"])
+            ],duration:Double(duration))
+            return (CaptionTrack.read([
                 Wire(["id":1,"lan":"zh-Hans","lan_doc":"中文","subtitle_url":"https://i0.hdslb.com/subtitle/sample-zh.json"]),
                 Wire(["id":2,"lan":"en-US","lan_doc":"English","subtitle_url":"https://i0.hdslb.com/subtitle/sample-en.json"])
-            ])
+            ]),chapters)
         }
         #endif
-        let data = try await request(.getPlayerInfo,["bvid":item.bv,"cid":String(item.cid)],signed:true)
-        return CaptionTrack.read(data["subtitle"]["subtitles"].list)
+        let data = try await request(.getPlayerInfo,["bvid":item.bv,"cid":String(item.cid)],signed:true,wifi:wifi)
+        let chapters = Chapter.normalized(data["view_points"].list,duration:Double(duration))
+        return (CaptionTrack.read(data["subtitle"]["subtitles"].list),chapters)
     }
 
     func captionLines(_ track:CaptionTrack,wifi:Bool = false) async throws -> [Subtitle] {

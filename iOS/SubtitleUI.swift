@@ -389,6 +389,7 @@ struct SubtitlePreview:View {
                 if engine.ready || engine.error != nil { break }
                 try await Task.sleep(for:.milliseconds(150))
             }
+            guard engine.chapters.map(\.seek) == [0,8,20] else { throw Failure("离线章节重载失败") }
             guard engine.offline, engine.ready, let zh = session.primary, zh.chinese,
                   let en = session.secondary, en.language == "en-US" else { throw Failure("默认语言错误") }
             session.display(.bilingual)
@@ -419,7 +420,7 @@ struct SubtitlePreview:View {
                    CaptionDocument.row(session.rows(en),at:engine.clock,delay:session.offset) != nil {
                     try await Task.sleep(for:.seconds(1))
                     guard engine.inFullScreen,engine.hasAdvancingTracks else { continue }
-                    PlaybackCheck.report("Subtitles passed: cached zh/en, word spans, cancellation, swap, offset, full screen. " + engine.playbackDiagnostics,name:"subtitles")
+                    PlaybackCheck.report("Subtitles passed: reopened 3 chapters, cached zh/en, word spans, cancellation, swap, offset, full screen. " + engine.playbackDiagnostics,name:"subtitles")
                     return
                 }
             }
