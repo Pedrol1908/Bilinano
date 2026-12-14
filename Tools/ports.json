@@ -83,6 +83,11 @@
     "app/src/debug/assets/player_speed_hires.flac",
     "app/src/debug/assets/player_parity_en.mp4"
   ],
+  "DownloadRecoveryPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadRetryPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadProgressUpdateGate.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflinePlaybackErrorPolicy.kt"
+  ],
   "Privacy.swift Welcome.swift": [
     "app/src/main/java/com/android/purebilibili/feature/privacy/PrivacyAuthenticationPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/privacy/PrivacyAuthenticationPrompt.kt",

@@ -135,7 +135,7 @@ import AVKit
             }
         }
         var result:[UIMenuElement] = []
-        if engine.error != nil { result.append(action("重新播放") { $0.retry() }) }
+        if engine.error != nil,engine.offlineRetry || !engine.offline { result.append(action("重新播放") { $0.retry() }) }
         if engine.canLeaveCache { result.append(action("改用在线播放") { $0.leaveCache() }) }
         if engine.compatible { result.append(action("恢复原线路") { $0.returnFromMP4() }) }
         if engine.canTryMP4 { result.append(action("兼容播放 · 公开 MP4") { $0.switchToMP4() }) }

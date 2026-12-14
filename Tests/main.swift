@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 var checks = 0
@@ -302,6 +303,32 @@ let chaptersToCache = CacheJob.candidates(longClip,parts:[Part(id:4,title:"P11  
 check(OfflineParts.group(chaptersToCache[0],all:chaptersToCache).map(\.id) == [11,4],"offline picker keeps episode ordering")
 let legacyQueue = try JSONDecoder().decode(CacheJob.self,from:JSONEncoder().encode(pendingCache[0]))
 check(legacyQueue.resources == nil && legacyQueue.id == pendingCache[0].id,"queue without optional assets remains readable")
+// 0.4.63 · automatic retry, progress gate and offline failure classification.
+check(DownloadRetry.delay(attempts:0) == 30 && DownloadRetry.delay(attempts:1) == 60 && DownloadRetry.delay(attempts:2) == nil,"two automatic retries, then a manual one")
+let firstRetry = DownloadRetry.schedule(attempts:0,now:1_000)
+check(firstRetry?.attempts == 1 && firstRetry?.notBefore == 1_030,"first automatic retry waits thirty seconds")
+check(DownloadRetry.schedule(attempts:2,now:1_000) == nil,"no third automatic retry")
+check(!DownloadRetry.ready(notBefore:1_030,now:1_029) && DownloadRetry.ready(notBefore:1_030,now:1_030),"a waiting retry starts at its deadline")
+check(DownloadRetry.retryable(status:503) && DownloadRetry.retryable(status:429) && DownloadRetry.retryable(status:408) && !DownloadRetry.retryable(status:404),"transient status codes are retried")
+check(DownloadRetry.retryable(URLError(.timedOut)) && !DownloadRetry.retryable(URLError(.cancelled)),"only transient transport errors are retried")
+check(!DownloadRetry.retryable(Failure("视频编号无效")) && DownloadRetry.retryable(Failure("轨道未通过检查，重试将重建文件",DownloadRetry.transient)),"an explicitly transient failure is retried")
+var waitingCache = pendingCache[0]
+waitingCache.notBefore = 1_030
+check(CacheJob.next([waitingCache],owner:8,running:[],now:1_029).isEmpty,"a waiting retry is not started early")
+check(CacheJob.next([waitingCache],owner:8,running:[],now:1_030).count == 1,"a due retry is started")
+var gate = ProgressGate()
+check(gate.emit(0,total:100,now:10)?.downloaded == 0,"the first progress update passes")
+check(gate.emit(0,total:100,now:10) == nil,"a repeated progress update is dropped")
+check(gate.emit(40,total:100,now:10.05) == nil,"progress is throttled inside the interval")
+check(gate.emit(100,total:100,now:10.06)?.downloaded == 100,"completion always passes")
+check(gate.emit(60,total:100,now:11) == nil,"progress never moves backwards")
+check(gate.emit(60,total:120,now:12)?.total == 120,"a changed total passes")
+check(OfflinePlaybackFailure.classify(nil) == .other && OfflinePlaybackFailure.classify(nil).canRetry,"an unknown local failure may be retried")
+check(OfflinePlaybackFailure.classify(NSError(domain:NSCocoaErrorDomain,code:NSFileNoSuchFileError)) == .missing,"a missing local file asks for a new download")
+check(!OfflinePlaybackFailure.classify(NSError(domain:NSCocoaErrorDomain,code:NSFileReadNoPermissionError)).canRetry,"an unreadable local file is not retried")
+check(OfflinePlaybackFailure.classify(NSError(domain:AVFoundationErrorDomain,code:AVError.Code.fileFormatNotRecognized.rawValue)) == .corrupt,"an unsupported container asks for a new download")
+check(OfflinePlaybackFailure.classify(NSError(domain:AVFoundationErrorDomain,code:AVError.Code.decodeFailed.rawValue)) == .decode,"a decoder failure may be retried")
+
 
 
 let cuts = EpisodeCut.read(Wire(["op":["start":-100,"end":90200],"ed":["start":110000,"end":150000]]))!

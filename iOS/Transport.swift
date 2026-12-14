@@ -266,6 +266,7 @@ import MediaPlayer
     private(set) var bullets: [Bullet] = []
     private(set) var suggestion: (cid: Int, position: Int)?
     private(set) var errorCode = 0
+    private(set) var offlineRetry = false
     private(set) var storyPrompt: StoryQuestion? {
         didSet { if storyPrompt != nil { controlsLocked = false } }
     }
@@ -873,6 +874,12 @@ import MediaPlayer
                 finishRecovery("兼容线路播放失败，请切回原线路",code:error?.code ?? status)
                 return
             }
+            if offline,!compatible {
+                let failure = OfflinePlaybackFailure.classify(error)
+                finishRecovery(failure.message,code:error?.code ?? status)
+                offlineRetry = failure.canRetry
+                return
+            }
             if !offline,!live,let media = source,let streams {
                 let next = recovery.next(fault,quality:quality,choices:qualities,audioOnly:audioOnly || (!video && sound))
                 switch next {
@@ -894,7 +901,7 @@ import MediaPlayer
     private func finishRecovery(_ reason:String,code:Int) {
         clearFailureObservers()
         languageWork?.cancel()
-        recoveryHint = nil
+        recoveryHint = nil; offlineRetry = false
         error = reason; errorCode = code
         pause()
         busy = false; ready = false; buffering = false

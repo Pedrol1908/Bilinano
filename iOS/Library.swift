@@ -115,6 +115,8 @@ private struct Shelf: Codable {
         }
     }()
     @ObservationIgnored private var running = [String:Task<Void,Never>]()
+    @ObservationIgnored private var gates = [String:ProgressGate]()
+    @ObservationIgnored private var wakes = [String:Task<Void,Never>]()
     private(set) var discarding = Set<String>()
     var downloading:Set<String> { Set(cacheJobs.map(\.id)) }
     private func saveQueue() {
@@ -132,7 +134,9 @@ private struct Shelf: Codable {
     func pauseCache(_ id:String) {
         guard let i = cacheJobs.firstIndex(where:{ $0.id == id }) else { return }
         cacheJobs[i].state = .paused
+        cacheJobs[i].notBefore = nil
         running[id]?.cancel()
+        wakes[id]?.cancel(); wakes[id] = nil
         saveQueue()
     }
     func pauseAllCache() {
@@ -146,6 +150,7 @@ private struct Shelf: Codable {
         guard let i = cacheJobs.firstIndex(where:{ $0.id == id }),!discarding.contains(id),cacheJobs[i].state != .active else { return }
         guard cacheJobs[i].owner == (account?.id ?? 0) else { message = "请切换到添加该任务的账号"; return }
         cacheJobs[i].state = .queued; cacheJobs[i].issue = ""
+        cacheJobs[i].attempts = nil; cacheJobs[i].notBefore = nil
         if first {
             let job = cacheJobs.remove(at:i)
             cacheJobs.insert(job,at:0)
@@ -170,14 +175,16 @@ private struct Shelf: Codable {
         let prefs = UserDefaults.standard
         let limit = prefs.object(forKey:"cacheParallel") as? Int ?? 2
         let wifi = prefs.bool(forKey:"cacheWifi")
-        let jobs = CacheJob.next(cacheJobs,owner:account?.id ?? 0,running:Set(running.keys),limit:limit)
+        let jobs = CacheJob.next(cacheJobs,owner:account?.id ?? 0,running:Set(running.keys),limit:limit,now:Date().timeIntervalSince1970)
         for job in jobs {
             guard let i = cacheJobs.firstIndex(where:{ $0.id == job.id }) else { continue }
             cacheJobs[i].state = .active
+            gates[job.id] = ProgressGate()
             running[job.id] = Task { [weak self] in
                 guard let self else { return }
                 defer {
                     self.running[job.id] = nil
+                    self.gates[job.id] = nil
                     self.saveQueue()
                     self.schedule()
                 }
@@ -186,19 +193,43 @@ private struct Shelf: Codable {
                         guard let self,let idx = self.cacheJobs.firstIndex(where:{ $0.id == job.id }),
                               self.cacheJobs[idx].state == .active else { return }
                         self.cacheJobs[idx].track = title
-                        self.cacheJobs[idx].offset = position
-                        self.cacheJobs[idx].total = total
+                        guard let update = self.gates[job.id,default:ProgressGate()].emit(position,total:total,now:ProcessInfo.processInfo.systemUptime) else { return }
+                        self.cacheJobs[idx].offset = update.downloaded
+                        self.cacheJobs[idx].total = update.total
                     }
                     try Task.checkCancellation()
                     guard job.owner == (self.account?.id ?? 0) else { throw Failure("账号变化，任务已暂停") }
                     try self.installCache(job,result)
                 } catch {
                     if !Task.isCancelled,let index = self.cacheJobs.firstIndex(where:{ $0.id == job.id }) {
-                        self.cacheJobs[index].state = .failed
                         self.cacheJobs[index].issue = error.localizedDescription
+                        var retry: (attempts: Int, notBefore: Double)? = nil
+                        if DownloadRetry.retryable(error) {
+                            retry = DownloadRetry.schedule(attempts:self.cacheJobs[index].attempts ?? 0,now:Date().timeIntervalSince1970)
+                        }
+                        if let retry {
+                            self.cacheJobs[index].state = .queued
+                            self.cacheJobs[index].attempts = retry.attempts
+                            self.cacheJobs[index].notBefore = retry.notBefore
+                            self.wake(retry.notBefore,id:job.id)
+                        } else {
+                            self.cacheJobs[index].state = .failed
+                            self.cacheJobs[index].notBefore = nil
+                        }
                     }
                 }
             }
+        }
+    }
+    private func wake(_ deadline: Double,id: String) {
+        wakes[id]?.cancel()
+        wakes[id] = Task { [weak self] in
+            let wait = deadline - Date().timeIntervalSince1970
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled,let self else { return }
+            self.wakes[id] = nil
+            self.saveQueue()
+            self.schedule()
         }
     }
     private func installCache(_ job:CacheJob,_ entry:SavedVideo) throws {

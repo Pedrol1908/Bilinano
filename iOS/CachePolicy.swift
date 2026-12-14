@@ -12,6 +12,8 @@ struct CacheJob: Identifiable,Codable,Sendable {
     var track = ""
     var offset:Int64 = 0
     var total:Int64 = 0
+    var attempts:Int? = nil
+    var notBefore:Double? = nil
     var id:String { item.key }
     var displayName:String { item.title + (item.cid > 0 ? " · \(item.cid)" : "") }
     var folderName:String { "pending-" + id }
@@ -36,8 +38,8 @@ struct CacheJob: Identifiable,Codable,Sendable {
             return valid(row) && seen.insert(row.cid).inserted ? row : nil
         }
     }
-    static func next(_ jobs:[Self],owner:Int,running:Set<String>,limit:Int = 2) -> [Self] {
-        Array(jobs.filter { $0.state == .queued && $0.owner == owner && !running.contains($0.id) }
+    static func next(_ jobs:[Self],owner:Int,running:Set<String>,limit:Int = 2,now:Double = 0) -> [Self] {
+        Array(jobs.filter { $0.state == .queued && $0.owner == owner && !running.contains($0.id) && ($0.notBefore ?? 0) <= now }
             .prefix(max(0,min(4,limit) - running.count)))
     }
 }

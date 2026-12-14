@@ -196,7 +196,7 @@ enum CacheTransfer {
                 total = bytes.total
                 if let active = identity,active.length != total || active.entity != entity {
                     try? manager.removeItem(at:meta)
-                    throw Failure("媒体版本已变化，请重试以重新下载")
+                    throw Failure("媒体版本已变化，请重试以重新下载",DownloadRetry.transient)
                 }
             }
             if offset == 0 {
@@ -214,7 +214,7 @@ enum CacheTransfer {
             }
             offset += received
             let actual = size(target)
-            guard actual == offset,offset <= total else { throw Failure("\(title)写入不完整，预期 \(offset) 字节，实际 \(actual) 字节") }
+            guard actual == offset,offset <= total else { throw Failure("\(title)写入不完整，预期 \(offset) 字节，实际 \(actual) 字节",DownloadRetry.transient) }
             await update(title,offset,total)
         }
         try Task.checkCancellation()
@@ -228,7 +228,7 @@ enum CacheTransfer {
         } catch {
             try Task.checkCancellation()
             try? manager.removeItem(at:meta)
-            throw Failure(title + "轨道未通过检查，重试将重建文件")
+            throw Failure(title + "轨道未通过检查，重试将重建文件",DownloadRetry.transient)
         }
         return offset
     }
