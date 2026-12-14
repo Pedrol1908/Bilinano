@@ -151,6 +151,13 @@ struct SponsorSegment: Equatable, Sendable {
     var uuid: String
 }
 
+struct SponsorSegmentDraft: Equatable, Sendable {
+    var startMs: Int
+    var endMs: Int
+    var category: String
+    var actionType: String
+}
+
 // SponsorBlockClient: best effort segment lookup; failures stay silent.
 enum SponsorBlockClient {
     // sponsorBlockVideoHashPrefix: sha256 of the BV id, lowercase hex, first four.
@@ -192,6 +199,22 @@ enum SponsorBlockClient {
         if let voteType = voteType { payload["type"] = voteType }
         if let category = category { payload["category"] = category }
         return try? JSONSerialization.data(withJSONObject: payload)
+    }
+
+    static func submit(base: String, bvid: String, cid: Int, userID: String,
+                       duration: Double, drafts: [SponsorSegmentDraft]) async -> [SponsorSegment]? {
+        guard let body = SponsorBlockContribution.body(bvid: bvid, cid: cid, userID: userID,
+                                                       duration: duration, drafts: drafts),
+              let url = URL(string: base.trimmed + "/skipSegments") else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.timeoutInterval = 8
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+        return SponsorBlockSegments.parse(data)
     }
 
     static func vote(base: String, body: Data) async -> Bool {
@@ -335,5 +358,79 @@ enum SponsorBlockSegments {
         if let number = value as? NSNumber { return number.doubleValue }
         if let text = value as? String { return Double(text) }
         return nil
+    }
+}
+
+// SponsorBlockContribution: local draft validation, time parsing and the submission body.
+enum SponsorBlockContribution {
+    static func actions(_ category: String) -> [String] {
+        switch category {
+        case "sponsor", "selfpromo": return ["skip", "mute", "full"]
+        case "exclusive_access": return ["full"]
+        case "poi_highlight": return ["poi"]
+        case "interaction", "intro", "outro", "preview", "filler": return ["skip", "mute"]
+        case "padding", "music_offtopic": return ["skip"]
+        case "jumpscare": return ["mute"]
+        default: return ["skip"]
+        }
+    }
+
+    static func actionTitle(_ action: String) -> String {
+        switch action {
+        case "skip": return "跳过"
+        case "mute": return "静音"
+        case "full": return "整个视频"
+        case "poi": return "精彩时刻"
+        default: return action
+        }
+    }
+
+    static func parseTime(_ raw: String) -> Int? {
+        let parts = raw.trimmed.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard (1...3).contains(parts.count), parts.allSatisfy({ !$0.isEmpty && $0.count <= 15 }) else { return nil }
+        let secondsText = parts[parts.count - 1]
+        let pieces = secondsText.split(separator: ".", omittingEmptySubsequences: false)
+        guard pieces.count <= 2, (pieces.count == 1 || pieces[1].count <= 3),
+              !secondsText.contains("+"), !secondsText.contains("-"),
+              let seconds = Double(secondsText), seconds >= 0 else { return nil }
+        if parts.count > 1, seconds >= 60 { return nil }
+        var whole: [Int] = []
+        for part in parts.dropLast() {
+            guard let value = Int(part), value >= 0, value <= 1_000_000 else { return nil }
+            whole.append(value)
+        }
+        if whole.count == 2, whole[1] >= 60 { return nil }
+        let offset = whole.reduce(0) { $0 * 60 + $1 } * 60
+        let value = Double(offset) * 1000 + seconds * 1000
+        guard value.isFinite, value >= 0, value <= Double(Int.max) else { return nil }
+        return Int(value.rounded())
+    }
+
+    static func formatTime(_ milliseconds: Int) -> String {
+        let value = max(0, milliseconds)
+        return String(format: "%02d:%02d.%03d", value / 60000, value / 1000 % 60, value % 1000)
+    }
+
+    static func valid(_ draft: SponsorSegmentDraft, durationMs: Int) -> Bool {
+        guard durationMs > 0, actions(draft.category).contains(draft.actionType) else { return false }
+        if draft.actionType == "full" { return draft.startMs == 0 && draft.endMs == 0 }
+        guard draft.startMs >= 0, draft.startMs < durationMs, draft.endMs <= durationMs else { return false }
+        return draft.actionType == "poi" ? draft.endMs == draft.startMs : draft.endMs > draft.startMs
+    }
+
+    static func body(bvid: String, cid: Int, userID: String, duration: Double,
+                     drafts: [SponsorSegmentDraft]) -> Data? {
+        guard !bvid.isEmpty, cid > 0, !userID.isEmpty, duration > 0, duration.isFinite,
+              duration * 1000 <= Double(Int.max), !drafts.isEmpty,
+              drafts.allSatisfy({ valid($0, durationMs: Int(duration * 1000)) }) else { return nil }
+        let segments = drafts.map { draft -> [String: Any] in
+            ["segment": [Double(draft.startMs) / 1000, Double(draft.endMs) / 1000],
+             "category": draft.category,
+             "actionType": draft.actionType]
+        }
+        let payload: [String: Any] = ["videoID": bvid, "cid": String(cid), "userID": userID,
+                                      "videoDuration": duration, "userAgent": "BiliPai",
+                                      "segments": segments]
+        return try? JSONSerialization.data(withJSONObject: payload)
     }
 }

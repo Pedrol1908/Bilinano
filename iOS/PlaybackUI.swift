@@ -140,6 +140,7 @@ struct DetailPlayer: View {
     @State private var soundtrack = false
     @State private var showingSummary = false
     @State private var videoNotes = false
+    @State private var sponsorCompose = false
     @State private var sendingDM = false
     @AppStorage("danmaku") private var danmaku = true
     @Environment(\.dismiss) private var close
@@ -180,6 +181,10 @@ struct DetailPlayer: View {
         .toolbar {
             if let url = entry.link {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { sponsorCompose = true } label: { Image(systemName:"plus.rectangle.on.rectangle") }
+                    .accessibilityLabel("标记社区片段")
             }
         }
         .modifier(PlaybackInputs(engine:engine,enabled:!engine.controlsLocked && !editing && !showInformation && !showingCaptions && engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary))
@@ -233,6 +238,7 @@ struct DetailPlayer: View {
         .sheet(isPresented:$showingCaptions) {
             CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
         }
+        .sheet(isPresented:$sponsorCompose) { SponsorBlockCompose(engine:engine) }
         .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine,collection:showCollection) }
         .sheet(isPresented:$showInformation) { PlaybackInformationPanel(engine:engine) }
         .sheet(isPresented:$projectionPanel) { ProjectionPanel(engine:engine) }

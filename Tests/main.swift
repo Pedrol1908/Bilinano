@@ -671,6 +671,20 @@ check(SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-3",voteType:1
 check(SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-4",voteType:2,category:nil) == nil,"vote types are limited to zero, one and twenty")
 check(SponsorBlockClient.voteURL(base:"https://bsb.prts.cc/api/")?.absoluteString == "https://bsb.prts.cc/api/voteOnSponsorTime" && SponsorBlockClient.voteURL(base:"  ") == nil,"the vote URL joins the server path")
 check(SponsorBlockVote.up.rawValue == 1 && SponsorBlockVote.down.rawValue == 0 && SponsorBlockVote.undo.rawValue == 20,"vote types keep their upstream values")
+// 0.4.85 · contribution parsing, validation and request shape.
+check(SponsorBlockContribution.parseTime("01:02.345") == 62345 && SponsorBlockContribution.parseTime("1:02:03.5") == 3723500,"contribution times parse minutes and hours")
+check(SponsorBlockContribution.parseTime("1:60") == nil && SponsorBlockContribution.parseTime("1.2345") == nil && SponsorBlockContribution.parseTime("  ") == nil,"invalid contribution times are rejected")
+check(SponsorBlockContribution.formatTime(62345) == "01:02.345","contribution times format with milliseconds")
+let contributionDraft = SponsorSegmentDraft(startMs:10_500,endMs:20_000,category:"sponsor",actionType:"skip")
+check(SponsorBlockContribution.valid(contributionDraft,durationMs:60_000) && !SponsorBlockContribution.valid(contributionDraft,durationMs:15_000),"draft times stay inside the video")
+check(SponsorBlockContribution.valid(SponsorSegmentDraft(startMs:0,endMs:0,category:"exclusive_access",actionType:"full"),durationMs:60_000) && SponsorBlockContribution.valid(SponsorSegmentDraft(startMs:5_000,endMs:5_000,category:"poi_highlight",actionType:"poi"),durationMs:60_000),"full and poi drafts use their special shapes")
+check(!SponsorBlockContribution.valid(SponsorSegmentDraft(startMs:0,endMs:5_000,category:"padding",actionType:"mute"),durationMs:60_000),"category action pairs are enforced")
+let contributionBody = SponsorBlockContribution.body(bvid:"BV1xx411c7mD",cid:42,userID:"user123",duration:120.5,drafts:[contributionDraft])
+let contributionText = contributionBody.flatMap { String(data:$0,encoding:.utf8) } ?? ""
+check(contributionText.contains("\"videoID\":\"BV1xx411c7mD\"") && contributionText.contains("\"cid\":\"42\"") && contributionText.contains("\"userID\":\"user123\"") && contributionText.contains("\"videoDuration\":120.5"),"submission body carries video, user and duration")
+check(contributionText.contains("\"segment\":[10.5,20]") && contributionText.contains("\"category\":\"sponsor\"") && contributionText.contains("\"actionType\":\"skip\""),"submission body carries the segment in seconds")
+check(SponsorBlockContribution.body(bvid:"BV1xx411c7mD",cid:42,userID:"user123",duration:120.5,drafts:[]) == nil && SponsorBlockContribution.body(bvid:"",cid:42,userID:"user123",duration:120.5,drafts:[contributionDraft]) == nil,"submission bodies reject empty fields")
+check(SponsorBlockContribution.actions("jumpscare") == ["mute"] && SponsorBlockContribution.actions("poi_highlight") == ["poi"] && SponsorBlockContribution.actions("sponsor") == ["skip","mute","full"],"submission actions follow the upstream category table")
 
 
 
