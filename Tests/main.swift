@@ -2325,4 +2325,16 @@ check(BangumiBatchSelection.seasons([batchSeason,batchSeason,batchVideo]) == [5]
 check(BangumiBatchSelection.isAll(selected:Set([5]),ids:[5]) && !BangumiBatchSelection.isAll(selected:Set(),ids:[5]) && !BangumiBatchSelection.isAll(selected:Set(),ids:[]),"batch selection all-state requires a nonempty selection")
 check(BangumiBatchSelection.toggle(selected:Set(),ids:[5,9]) == Set([5,9]) && BangumiBatchSelection.toggle(selected:Set([5,9]),ids:[5,9]).isEmpty,"batch selection toggle selects all or clears")
 
+// LiveRealtimeMessagePolicy room notice and blocking messages become system lines.
+let liveBlockMessage = LiveLine(message: Wire(["cmd":"ROOM_BLOCK_MSG","data":["uid":1]]))!
+check(liveBlockMessage.system && liveBlockMessage.text == "有用户被禁言","room block message")
+let liveWarning = LiveLine(message: Wire(["cmd":"WARNING"]))!
+check(liveWarning.text == "直播间收到警告","warning fallback")
+let liveCutOff = LiveLine(message: Wire(["cmd":"CUT_OFF","msg":"已结束"]))!
+check(liveCutOff.text == "已结束","cutoff explicit message")
+let liveCutOff2 = LiveLine(message: Wire(["cmd":"CUT_OFF_V2","data":["msg":"违规"]]))!
+check(liveCutOff2.text == "违规","cutoff data message")
+let livePreparing = LiveLine(message: Wire(["cmd":"PREPARING"]))!
+check(livePreparing.text == "主播暂未开播","preparing message")
+
 print("Passed \(checks) BiliPai policy and model checks.")

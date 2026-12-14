@@ -230,6 +230,25 @@ struct LiveLine: Identifiable,Sendable {
             let lifetime = min(86400,max(1,Int(data.first("time","duration")) ?? 60))
             expiry = data["end_time"].int > 0 ? data["end_time"].int : now + lifetime
             guard (expiry ?? 0) > now else { return nil }
+        } else if command == "ROOM_BLOCK_MSG" {
+            system = true
+            username = "系统"
+            uid = 0
+            text = "有用户被禁言"
+            id = "block-" + UUID().uuidString
+        } else if command == "WARNING" || command == "CUT_OFF" || command == "CUT_OFF_V2" {
+            system = true
+            username = "系统"
+            uid = 0
+            let explicit = event.first("msg","message").trimmed.or(event["data"]["msg"].text.trimmed)
+            text = !explicit.isEmpty ? explicit : (command == "WARNING" ? "直播间收到警告" : "直播间已被切断")
+            id = "notice-" + UUID().uuidString
+        } else if command == "PREPARING" {
+            system = true
+            username = "系统"
+            uid = 0
+            text = "主播暂未开播"
+            id = "preparing-" + UUID().uuidString
         } else { return nil }
     }
     func allows(owner:Int,words:BulletFilter,blocked:Set<Int>,minLevel:Int,formal:Bool,hideImages:Bool = false) -> Bool {
