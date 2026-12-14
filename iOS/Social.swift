@@ -52,6 +52,21 @@ extension Media {
         Media(Wire(["mid":id,"uname":name,"face":face]), kind: .user)
     }
 }
+struct TopicInfo: Equatable, Sendable {
+    let id:Int
+    let name,description,sharePic:String
+    let view,discuss,dynamics:Int
+    static func read(_ data:Wire) -> TopicInfo? {
+        let root = data["topic_info"].exists ? data["topic_info"] : data
+        let item = root["topic_item"].exists ? root["topic_item"] : root
+        let name = item["name"].text
+        guard !name.isEmpty || item["id"].int > 0 else { return nil }
+        return TopicInfo(id:item["id"].int,name:name,description:item["description"].text,
+                         sharePic:item["share_pic"].text,view:item["view"].int,
+                         discuss:item["discuss"].int,dynamics:item["dynamics"].int)
+    }
+}
+
 struct TopicSortOption: Identifiable, Equatable, Sendable {
     let sortBy: Int
     let sortName: String
@@ -129,6 +144,10 @@ extension Service {
         let offset = data["offset"].text
         let more = !offset.isEmpty && (!data["has_more"].exists || data["has_more"].yes)
         return Batch(items: entries, next: more ? ["offset":offset] : nil)
+    }
+    func topicInfo(topicID:Int) async throws -> TopicInfo? {
+        let data = try await request(.getTopicDetail, ["topic_id":String(topicID),"source":"Web","web_location":"333.1036"])
+        return TopicInfo.read(data)
     }
     func topicSorts(topicID:Int) async throws -> [TopicSortOption] {
         let data = try await request(.getTopicFeed, ["topic_id":String(topicID),"source":"Web",

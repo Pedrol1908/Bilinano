@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.5.1 功能对照
+# BiliPai 0.13.3 与 iOS 0.5.2 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -16,7 +16,7 @@
 | ListenVideo | 部分 | 听视频队列、上下首、缺失音轨时暂停并等待选音质、音频中断恢复、可用音轨与 AI 配音、系统媒体控制、定时与淡出，未覆盖所有音效和音频路由 | PlaybackUI.swift |
 | Search | 部分 | 视频、UP 主、番剧、影视、直播间以及专栏与话题。支持网页联想，视频可筛时长（五档）、分区（22 项，分区号按上游搜索表修正美食 221 与时尚 115）、发布时间（不限/一天/一周/半年/自定义，起止按当天 23:59:59 与本日或 N 天前 00:00 计算，HistoryFilterPolicy 同批的 SearchFilterPolicy.swift）与六种排序，筛选生效时图标变实心；缺少 gRPC 联想及部分高级筛选 | Explore.swift |
 | SearchTrending | 有实现 | 搜索框下方的热搜与本机记录 | Explore.swift |
-| TopicDetail | 部分 | 从搜索或动态进入话题动态分页，按服务端 all_sort_by 显示排序段并切换 sort_by；缺少更多话题详情字段 | Activity.swift |
+| TopicDetail | 部分 | 从搜索或动态进入话题动态分页，显示描述与浏览/讨论/动态计数，按服务端 all_sort_by 显示排序段并切换 sort_by；缺少更多话题详情字段 | Activity.swift |
 | Settings | 部分 | 首页右上角或我的设置，具体项目见下文 | Account.swift |
 | Login | 部分 | 短信、密码、TV 与网页扫码、本人 Cookie、官方网页、多账号、加密传输。可在单台手机上主动保存官方登录码，在哔哩哔哩中从相册扫码并返回确认。授权另一台设备时打开官方确认页。符合上游规则的二次验证可读取脱敏手机号、完成安全验证、发送并验证短信，或在官方安全中心继续。短信默认 HD，密码默认网页，两者均可切换。网页短信已统一提交拨号区号与来源，需复测 86005。已接入 App 安全验证。验证码绑定手机号、地区、接口和本次请求。发码响应成功不代表手机已收到短信。HD 表单使用本机 Apple 型号和系统版本，需验证平台兼容性、真实登录与设备互传 | Login.swift |
 | Profile | 部分 | 账号资料、下拉查看头像与个人入口，未提供所有个人资料编辑与会员功能 | Account.swift |

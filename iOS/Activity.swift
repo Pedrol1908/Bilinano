@@ -25,7 +25,7 @@ struct Timeline: View {
     @State private var page = CursorPage<Update>()
     @State private var videoOnly = false
     @State private var composing = false
-    @State private var topic = Wire()
+    @State private var topicInfo: TopicInfo?
     @State private var topicSorts:[TopicSortOption] = []
     @State private var topicSort = 0
     var body: some View {
@@ -37,8 +37,15 @@ struct Timeline: View {
                         Text("全部").tag(false); Text("视频").tag(true)
                     }.pickerStyle(.segmented)
                 }
-                if !topic["description"].text.isEmpty {
-                    Text(topic["description"].text).font(.subheadline).foregroundStyle(.secondary)
+                if let topic = topicInfo {
+                    if !topic.description.isEmpty {
+                        Text(topic.description).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing:14) {
+                        Label(Format.count(topic.view) + " 浏览",systemImage:"eye")
+                        Label(Format.count(topic.discuss) + " 讨论",systemImage:"bubble.left")
+                        Label(Format.count(topic.dynamics) + " 动态",systemImage:"rectangle.stack")
+                    }.font(.caption).foregroundStyle(.secondary)
                 }
                 if case .topic(_) = source,topicSorts.count > 1 {
                     Picker("话题排序",selection:$topicSort) {
@@ -68,8 +75,7 @@ struct Timeline: View {
             }
             .task {
                 if case .topic(let id) = source {
-                    let data = try? await Service.shared.request(.getTopicDetail, ["topic_id":String(id),"source":"Web","web_location":"333.1036"])
-                    topic = data?["topic_info"] ?? Wire()
+                    if let info = try? await Service.shared.topicInfo(topicID:id) { topicInfo = info }
                     if let sorts = try? await Service.shared.topicSorts(topicID:id),!sorts.isEmpty {
                         topicSorts = sorts
                         topicSort = sorts.first?.sortBy ?? 0
