@@ -21,11 +21,13 @@ struct Timeline: View {
         if source == .subscriptions,let selected = directory.selected { return .user(selected) }
         return source
     }
-    private struct Request:Hashable { let kind:TimelineKind; let videos:Bool }
+    private struct Request:Hashable { let kind:TimelineKind; let videos:Bool; let sort:Int }
     @State private var page = CursorPage<Update>()
     @State private var videoOnly = false
     @State private var composing = false
     @State private var topic = Wire()
+    @State private var topicSorts:[TopicSortOption] = []
+    @State private var topicSort = 0
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
@@ -37,6 +39,11 @@ struct Timeline: View {
                 }
                 if !topic["description"].text.isEmpty {
                     Text(topic["description"].text).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if case .topic(_) = source,topicSorts.count > 1 {
+                    Picker("话题排序",selection:$topicSort) {
+                        ForEach(topicSorts) { option in Text(option.sortName.isEmpty ? String(option.sortBy) : option.sortName).tag(option.sortBy) }
+                    }.pickerStyle(.segmented)
                 }
                 ForEach(page.items) { item in
                     UpdateCard(item: item, detail: false) { page.items.removeAll { $0.id == item.id } }
@@ -55,7 +62,7 @@ struct Timeline: View {
                     Button { composing = true } label: { Label("发布动态", systemImage: "square.and.pencil") }
                 }
             }
-            .task(id:Request(kind:filter,videos:videoOnly)) {
+            .task(id:Request(kind:filter,videos:videoOnly,sort:topicSort)) {
                 page = CursorPage()
                 await load(true)
             }
@@ -63,6 +70,10 @@ struct Timeline: View {
                 if case .topic(let id) = source {
                     let data = try? await Service.shared.request(.getTopicDetail, ["topic_id":String(id),"source":"Web","web_location":"333.1036"])
                     topic = data?["topic_info"] ?? Wire()
+                    if let sorts = try? await Service.shared.topicSorts(topicID:id),!sorts.isEmpty {
+                        topicSorts = sorts
+                        topicSort = sorts.first?.sortBy ?? 0
+                    }
                 }
             }
             .sheet(isPresented: $composing) {
@@ -72,7 +83,7 @@ struct Timeline: View {
     private func load(_ reset: Bool) async {
         let requested = filter, videos = videoOnly
         let target = page
-        await target.fetch(reset) { try await Service.shared.timeline(requested,cursor:$0,videos:videos) }
+        await target.fetch(reset) { try await Service.shared.timeline(requested,cursor:$0,videos:videos,sortBy:topicSort) }
         guard source == .subscriptions,!Task.isCancelled,target === page,filter == requested,videos == videoOnly,
               target.started,!target.busy,target.error == nil else { return }
         directory.observe(target.items)

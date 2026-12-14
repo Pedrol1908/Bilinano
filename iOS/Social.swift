@@ -52,6 +52,21 @@ extension Media {
         Media(Wire(["mid":id,"uname":name,"face":face]), kind: .user)
     }
 }
+struct TopicSortOption: Identifiable, Equatable, Sendable {
+    let sortBy: Int
+    let sortName: String
+    var id: Int { sortBy }
+    static func list(_ data: Wire) -> [Self] {
+        var rows:[Self] = []
+        for row in data["topic_card_list"]["topic_sort_by_conf"]["all_sort_by"].list {
+            let value = row["sort_by"].int
+            guard value >= 0,!rows.contains(where:{ $0.sortBy == value }) else { continue }
+            rows.append(TopicSortOption(sortBy:value,sortName:row["sort_name"].text))
+        }
+        return rows
+    }
+}
+
 enum TimelineKind: Hashable {
     case subscriptions, user(Int), topic(Int)
 }
@@ -91,7 +106,7 @@ extension Service {
         let more = !raw.isEmpty && (total > 0 ? page*20 < total : raw.count >= 20)
         return Batch(items: rows, next: more ? ["pn":String(page + 1)] : nil)
     }
-    func timeline(_ source: TimelineKind, cursor: [String:String], videos: Bool) async throws -> Batch<Update> {
+    func timeline(_ source: TimelineKind, cursor: [String:String], videos: Bool, sortBy: Int = 0) async throws -> Batch<Update> {
         var params = ["offset":cursor["offset"] ?? "","features":Pai.features,"timezone_offset":"-480","platform":"web"]
         let data: Wire
         switch source {
@@ -105,7 +120,7 @@ extension Service {
             data = try await request(.getUserDynamicFeed, params)
         case .topic(let id):
             params["topic_id"] = String(id)
-            params["source"] = "Web"; params["sort_by"] = "0"; params["page_size"] = "20"
+            params["source"] = "Web"; params["sort_by"] = String(sortBy); params["page_size"] = "20"
             data = try await request(.getTopicFeed, params)["topic_card_list"]
         }
         let entries = data["items"].list.compactMap { item in
@@ -114,6 +129,11 @@ extension Service {
         let offset = data["offset"].text
         let more = !offset.isEmpty && (!data["has_more"].exists || data["has_more"].yes)
         return Batch(items: entries, next: more ? ["offset":offset] : nil)
+    }
+    func topicSorts(topicID:Int) async throws -> [TopicSortOption] {
+        let data = try await request(.getTopicFeed, ["topic_id":String(topicID),"source":"Web",
+                                                     "sort_by":"0","page_size":"1"])
+        return TopicSortOption.list(data)
     }
     func dynamic(_ id: String) async throws -> Update {
         let params = ["id":id,"features":Pai.detailFeatures,"timezone_offset":"-480","gaia_source":"Athena","web_location":"333.1330"]

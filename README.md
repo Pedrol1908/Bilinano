@@ -16,6 +16,16 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.97 的变化
+
+话题动态排序：
+
+- `TopicSortOption` 解析 `topic_card_list.topic_sort_by_conf.all_sort_by`，按 `sort_by` 去重并保留名称。
+- 话题动态页在服务端返回多个排序时显示分段选择，切换后按 `sort_by` 重新请求 `getTopicFeed`。
+- `Service.timeline` 增加 `sortBy` 参数；非话题来源忽略。
+
+本轮只接话题排序，没有在构建机出包；真实话题的排序选项与切换效果仍需真机核对。
+
 ## 0.4.96 的变化
 
 我的追番批量状态：
