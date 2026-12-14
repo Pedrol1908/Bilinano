@@ -347,6 +347,20 @@ extension Service {
         return url
     }
 
+    // LiveRepository vote panel and history: both endpoints return data.vote_info
+    // or data.history; LiveVoteRules applies the same optional-field rules as upstream.
+    func liveVotePanel(room:Int) async throws -> LiveVoteInfo? {
+        LiveVoteRules.panel(try await request(.getLiveVotePanel, ["room_id":String(room)]))
+    }
+    func liveVoteHistory(room:Int) async throws -> [LiveVoteInfo] {
+        LiveVoteRules.history(try await request(.getLiveVoteHistory, ["room_id":String(room)]))
+    }
+    func liveVoteSnapshot(room:Int) async throws -> LiveVoteSnapshot {
+        let current = try await liveVotePanel(room:room)
+        let history = try await liveVoteHistory(room:room)
+        return LiveVoteSnapshot(current:current,history:history)
+    }
+
     // VideoNoteRepository: parameters come from the pinned ApiClient. Responses stay
     // Wire so the note screen can read whichever fields it needs; the playback page
     // still writes local notes, so no user path reaches these yet.

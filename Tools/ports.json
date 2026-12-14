@@ -113,6 +113,10 @@
     "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt"
   ],
+  "LiveVotePolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/live/components/LiveVotePanel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/LiveInteractionModels.kt"
+  ],
   "AbLoopPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/VideoAbLoopPolicy.kt"
   ],

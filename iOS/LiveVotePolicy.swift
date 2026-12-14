@@ -1,0 +1,156 @@
+// GPL-3.0 · LiveVotePanel and LiveInteractionModels vote snapshot.
+import SwiftUI
+
+struct LiveVoteOption: Identifiable, Equatable, Sendable {
+    let id: Int
+    let description: String
+    let percent: Double
+}
+
+struct LiveVoteInfo: Identifiable, Equatable, Sendable {
+    let status: Int
+    let question: String
+    let options: [LiveVoteOption]
+    let durationMillis: Int
+    let remainingMillis: Int
+    let resultText: String
+    let endTimeText: String
+    let interactionID: Int
+
+    var id: String {
+        interactionID > 0 ? "interaction-" + String(interactionID) : "question-" + question
+    }
+    var isActive: Bool { status == 4 }
+}
+
+struct LiveVoteSnapshot: Equatable, Sendable {
+    let current: LiveVoteInfo?
+    let history: [LiveVoteInfo]
+
+    var votes: [LiveVoteInfo] {
+        var seen = Set<String>()
+        var result: [LiveVoteInfo] = []
+        if let current, seen.insert(current.id).inserted { result.append(current) }
+        for vote in history where seen.insert(vote.id).inserted { result.append(vote) }
+        return result
+    }
+}
+
+enum LiveVoteRules {
+    static func panel(_ data: Wire) -> LiveVoteInfo? {
+        guard data["code"].int == 0 else { return nil }
+        return info(data["data"]["vote_info"])
+    }
+
+    static func history(_ data: Wire) -> [LiveVoteInfo] {
+        guard data["code"].int == 0 else { return [] }
+        return data["data"]["history"].list.compactMap(info)
+    }
+
+    static func info(_ row: Wire) -> LiveVoteInfo? {
+        let question = row["question"].text.trimmed
+        guard !question.isEmpty else { return nil }
+        let options = row["options"].list.compactMap { option -> LiveVoteOption? in
+            let description = option["desc"].text.trimmed
+            guard !description.isEmpty else { return nil }
+            let percent = min(1, max(0, option["percent"].real))
+            return LiveVoteOption(id: option["idx"].int, description: description, percent: percent)
+        }
+        return LiveVoteInfo(status: row["status"].int, question: question, options: options,
+                            durationMillis: row["duration"].int, remainingMillis: row["left_duration"].int,
+                            resultText: row["result_text"].text, endTimeText: row["etime_str"].text,
+                            interactionID: row["interaction_id"].int)
+    }
+}
+
+struct LiveVotePanel: View {
+    let room: Int
+    @Environment(\.dismiss) private var dismiss
+    @State private var snapshot = LiveVoteSnapshot(current: nil, history: [])
+    @State private var loading = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if loading && snapshot.votes.isEmpty {
+                    ProgressView("加载投票")
+                } else if snapshot.votes.isEmpty {
+                    ContentUnavailableView("暂无投票", systemImage: "chart.bar.xaxis",
+                                           description: Text(error ?? "主播发起投票后会显示在这里"))
+                } else {
+                    List {
+                        ForEach(snapshot.votes) { vote in
+                            LiveVoteCard(vote: vote)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("直播投票")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
+                        .disabled(loading || room == 0)
+                }
+            }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        guard room > 0 else { error = "房间号不可用"; return }
+        loading = true
+        error = nil
+        defer { loading = false }
+        do {
+            snapshot = try await Service.shared.liveVoteSnapshot(room: room)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct LiveVoteCard: View {
+    let vote: LiveVoteInfo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(vote.question).font(.headline)
+                Spacer()
+                Text(vote.isActive ? "进行中" : (vote.resultText.isEmpty ? "已结束" : vote.resultText))
+                    .font(.caption).foregroundStyle(vote.isActive ? .orange : .secondary)
+            }
+            if vote.options.isEmpty {
+                Text("暂无选项").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                ForEach(vote.options) { option in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(option.description).font(.subheadline)
+                            Spacer()
+                            Text(String(Int((option.percent * 100).rounded())) + "%")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        ProgressView(value: option.percent).tint(.orange)
+                    }
+                }
+            }
+            let timing = timingLine
+            if !timing.isEmpty {
+                Text(timing).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var timingLine: String {
+        if vote.isActive, vote.remainingMillis > 0 {
+            return "剩余 " + String(vote.remainingMillis / 1000) + " 秒"
+        }
+        if !vote.endTimeText.isEmpty { return "结束于 " + vote.endTimeText }
+        return ""
+    }
+}

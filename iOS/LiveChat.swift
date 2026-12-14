@@ -157,6 +157,7 @@ struct LiveMessages: View {
     @State private var draft = ""
     @State private var error:String?
     @State private var sending = false
+    @State private var votes = false
     @State private var paused:[LiveLine]?
     init(chat:LiveChat,owner:Int) {
         self.chat = chat
@@ -182,6 +183,9 @@ struct LiveMessages: View {
                 Toggle("实时直播弹幕",isOn:$refresh).font(.subheadline.bold())
                 let target = LiveLikeTarget(room:chat.resolved,anchor:chat.anchor,scope:library.historyScope)
                 LiveLikeButton(target:target,message:$error).id(target)
+                Button { votes = true } label: {
+                    Label("投票",systemImage:"chart.bar.xaxis")
+                }.disabled(chat.room == 0)
             }
             HStack {
                 Text([chat.status,chat.viewers,chat.online > 0 ? "在线榜 \(chat.online)" : ""].filter { !$0.isEmpty }.joined(separator:" · ")).foregroundStyle(.secondary)
@@ -221,6 +225,7 @@ struct LiveMessages: View {
         .onChange(of:chat.removed) {
             if paused != nil { paused?.removeAll { chat.removed.contains($0.id) } }
         }
+        .sheet(isPresented:$votes) { LiveVotePanel(room:chat.room) }
     }
     private func send() async {
         guard let me = library.account else { library.showLogin = true; return }

@@ -2267,4 +2267,24 @@ check(seasonGroups.count == 2 && seasonGroups[0].title == "正片" && seasonGrou
 check(seasonGroups[1].items[0].episode == 1003 && seasonGroups[1].items[0].title == "第SP1集 幕后","chapter episodes keep episode id and fallback title")
 check(SeasonSection.read(Wire(["episodes":[],"section":[]]), parent: seasonParentFixture).isEmpty,"empty season detail has no sections")
 
+// Live vote panel follows LiveRepository.parseLiveVoteInfo: trim text, drop empty
+// questions/options and clamp percentages before the SwiftUI card renders them.
+let votePanelFixture = Wire(["code":0,"data":["vote_info":[
+    "status":4,"question":"  今晚看什么  ","duration":60000,"left_duration":45000,
+    "result_text":"","etime_str":"20:30","interaction_id":88,
+    "options":[["idx":1,"desc":"A","percent":0.75],
+               ["idx":2,"desc":"   ","percent":2.0],
+               ["idx":3,"desc":"B","percent":-1.0]]]]])
+let voteInfo = LiveVoteRules.panel(votePanelFixture)!
+check(voteInfo.isActive && voteInfo.question == "今晚看什么" && voteInfo.options.count == 2,"vote panel trims question and skips blank options")
+check(voteInfo.options[0].percent == 0.75 && voteInfo.options[1].percent == 0 && voteInfo.interactionID == 88,"vote percentages clamp to zero through one")
+let voteHistory = LiveVoteRules.history(Wire(["code":0,"data":["history":[
+    ["question":"旧投票","status":2,"options":[["idx":1,"desc":"X","percent":1.0]]],
+    ["question":"   ","status":0]]]]))
+check(voteHistory.count == 1 && voteHistory[0].question == "旧投票","vote history skips blank questions")
+let voteSnapshot = LiveVoteSnapshot(current:voteInfo,history:[voteInfo,voteHistory[0]])
+check(voteSnapshot.votes.count == 2 && voteSnapshot.votes[0].id == "interaction-88" && voteSnapshot.votes[1].id == "question-旧投票","vote snapshot puts current first and de-duplicates")
+check(LiveVoteRules.panel(Wire(["code":-1,"data":["vote_info":["question":"x"]]])) == nil,"vote panel honors error code")
+check(LiveVoteRules.history(Wire(["code":0,"data":[]])).isEmpty,"missing vote history is empty")
+
 print("Passed \(checks) BiliPai policy and model checks.")
