@@ -1335,4 +1335,21 @@ check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.updates,pinn
 check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.unread,pinned:[],hidden:[1,46],showHidden:false,living:[45],activity:authorReadProbe).map(\.id) == [33,45],"hide self and prefer unread over live in updates-only sorting")
 check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.recent,pinned:[],hidden:[1,46],showHidden:true,living:[45],activity:authorReadProbe).map(\.id) == [1,45,33,46],"reveal hidden users without losing settings")
 
+let frameOptions = FrameMode.allCases
+check(frameOptions.count == 5 && frameOptions.allSatisfy { $0.gravity(full:false,pip:false,width:900,height:410,videoWidth:90,videoHeight:160) == .fit },"always fit when returning inline")
+check(frameOptions.allSatisfy { $0.gravity(full:true,pip:true,width:900,height:410,videoWidth:90,videoHeight:160) == .fit },"never force a crop in system picture in picture")
+check(FrameMode.width.gravity(full:true,pip:false,width:800,height:400,videoWidth:90,videoHeight:160) == .fill,"match width by cropping the tall source")
+check(FrameMode.height.gravity(full:true,pip:false,width:800,height:400,videoWidth:90,videoHeight:160) == .fit,"match height by fitting the tall source")
+check(FrameMode.width.gravity(full:true,pip:false,width:320,height:690,videoWidth:640,videoHeight:360) == .fit,"fit width for a wide source on a phone")
+check(FrameMode.height.gravity(full:true,pip:false,width:320,height:690,videoWidth:640,videoHeight:360) == .fill,"fill height for a wide source on a phone")
+check(FrameMode.width.gravity(full:true,pip:false,width:320,height:690,videoWidth:0,videoHeight:0) == .fit && FrameMode.height.gravity(full:true,pip:false,width:.nan,height:300,videoWidth:90,videoHeight:160) == .fit,"use fit until both geometries are known")
+check(FrameMode.stretch.gravity(full:true,pip:false,width:400,height:800,videoWidth:800,videoHeight:450) == .stretch && FrameMode.fill.gravity(full:true,pip:false,width:400,height:800,videoWidth:800,videoHeight:450) == .fill,"direct full-screen native modes")
+var frameChoices = FrameSession()
+frameChoices.set(.height,for:"a")
+check(frameChoices.mode(for:"a",default:0) == .height && frameChoices.mode(for:"b",default:0) == .fit,"session choice is local to a video")
+check(frameChoices.mode(for:"b",default:1) == .fill && frameChoices.mode(for:"b",default:99) == .fit,"safe default and corrupt setting fallback")
+for number in 0..<16 { frameChoices.set(.width,for:"v\(number)") }
+check(frameChoices.mode(for:"a",default:0) == .fit && frameChoices.mode(for:"v0",default:0) == .width,"bound remembered temporary modes to 16 items")
+check(ConfigProfile.allowed.contains("fullFrame") && ConfigProfile.allowed.contains("rememberFrame") && !ConfigProfile.allowed.contains("controlsLocked"),"share only persistent full-screen choices")
+
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -34,7 +34,7 @@ struct BiliPaiApp: App {
                     SubtitlePreview()
                 } else if BranchPreview.enabled {
                     BranchPreview()
-                } else if ProcessInfo.processInfo.arguments.contains("--recovery") {
+                } else if ProcessInfo.processInfo.arguments.contains("--recovery") || ProcessInfo.processInfo.arguments.contains("--loopback") {
                     RecoveryCheck()
                 } else if ProcessInfo.processInfo.arguments.contains("--fixture") {
                     LocalPlaybackCheck()

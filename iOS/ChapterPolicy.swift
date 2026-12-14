@@ -59,6 +59,42 @@ struct ChapterTap {
     }
 }
 
+// Full-screen choices with an exact native AVLayerVideoGravity equivalent.
+enum FrameMode:Int,CaseIterable,Sendable {
+    case fit, fill, stretch, width, height
+    var title:String { ["自动","裁剪","拉伸","等宽","等高"][rawValue] }
+    enum Gravity { case fit, fill, stretch }
+    func gravity(full:Bool,pip:Bool,width:Double,height:Double,videoWidth:Double,videoHeight:Double) -> Gravity {
+        guard full,!pip else { return .fit }
+        switch self {
+        case .fit: return .fit
+        case .fill: return .fill
+        case .stretch: return .stretch
+        case .width,.height:
+            guard [width,height,videoWidth,videoHeight].allSatisfy({ $0.isFinite && $0 > 0 }) else { return .fit }
+            let screen = width/height
+            let content = videoWidth/videoHeight
+            guard screen.isFinite,content.isFinite else { return .fit }
+            return (self == .width ? screen > content : screen < content) ? .fill : .fit
+        }
+    }
+}
+
+struct FrameSession {
+    private var items:[String:FrameMode] = [:]
+    private var order = [String]()
+    func mode(for content:String,default fallback:Int) -> FrameMode {
+        items[content] ?? FrameMode(rawValue:fallback) ?? .fit
+    }
+    mutating func set(_ mode:FrameMode,for content:String) {
+        guard !content.isEmpty else { return }
+        order.removeAll { $0 == content }
+        order.append(content)
+        items[content] = mode
+        if order.count > 16 { items[order.removeFirst()] = nil }
+    }
+}
+
 enum TwoFingerRate {
     static func target(_ original:Float, axis:Int, x:Double, y:Double, width:Double, height:Double,
                        locked:Bool = false, rates:[Float] = Pai.speeds) -> Float? {

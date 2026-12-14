@@ -26,6 +26,8 @@ import MediaPlayer
     func pictureInPicture(_ active:Bool,on controller:AVPlayerViewController) {
         guard controller === display else { return }
         inPictureInPicture = active
+        if active { controlsLocked = false }
+        applyFrame(force:true)
         surfaceWatch = SurfaceWatch()
     }
     func unbindDisplay(_ controller:AVPlayerViewController) {
@@ -236,7 +238,9 @@ import MediaPlayer
     private(set) var bullets: [Bullet] = []
     private(set) var suggestion: (cid: Int, position: Int)?
     private(set) var errorCode = 0
-    private(set) var storyPrompt: StoryQuestion?
+    private(set) var storyPrompt: StoryQuestion? {
+        didSet { if storyPrompt != nil { controlsLocked = false } }
+    }
     private(set) var storySeconds: Int?
     private(set) var storySwitching = false
     private(set) var storyIssue:String?
@@ -255,9 +259,58 @@ import MediaPlayer
     @ObservationIgnored var watchLater = false
     @ObservationIgnored var interacting = false
     @ObservationIgnored private var continuing = false
-    var error: String?
+    var error: String? {
+        didSet { if error != nil { controlsLocked = false } }
+    }
     var notice: String?
-    var inFullScreen = false
+    var inFullScreen = false {
+        didSet {
+            if !inFullScreen { controlsLocked = false; screenHost = nil }
+            applyFrame(force:true)
+        }
+    }
+    private(set) var controlsLocked = false
+    private var frames = FrameSession()
+    @ObservationIgnored private weak var screenHost:UIView?
+    @ObservationIgnored private var lastGravity:FrameMode.Gravity?
+    var frameMode:FrameMode {
+        frames.mode(for:source?.id ?? "",default:UserDefaults.standard.integer(forKey:"fullFrame"))
+    }
+    func mountScreen(_ host:UIView) {
+        screenHost = host
+        applyFrame(force:true)
+    }
+    func lockControls(_ value:Bool) {
+        guard value else { controlsLocked = false; return }
+        guard inFullScreen,!inPictureInPicture,ready,!live,!audioOnly,storyPrompt == nil,
+              !storySwitching,error == nil else { return }
+        releaseSpeed(force:true)
+        controlsLocked = true
+    }
+    func selectFrame(_ mode:FrameMode) {
+        guard let source,inFullScreen,!inPictureInPicture,!controlsLocked,!live,!audioOnly else { return }
+        frames.set(mode,for:source.id)
+        if UserDefaults.standard.bool(forKey:"rememberFrame") {
+            UserDefaults.standard.set(mode.rawValue,forKey:"fullFrame")
+        }
+        applyFrame(force:true)
+    }
+    private func applyFrame(force:Bool = false) {
+        guard let display else { return }
+        let bounds = screenHost?.bounds.size ?? .zero
+        let video = player.currentItem?.presentationSize ?? .zero
+        let selected = inFullScreen && !live && !audioOnly ? frameMode : .fit
+        let next = selected.gravity(full:inFullScreen,pip:inPictureInPicture,width:bounds.width,
+            height:bounds.height,videoWidth:video.width,videoHeight:video.height)
+        // AVKit also handles native zoom. Do not overwrite a pinch on every tick.
+        guard force || lastGravity != next else { return }
+        lastGravity = next
+        switch next {
+        case .fit: display.videoGravity = .resizeAspect
+        case .fill: display.videoGravity = .resizeAspectFill
+        case .stretch: display.videoGravity = .resize
+        }
+    }
     var audioOnly = false
     @ObservationIgnored private var runner: Task<Void,Never>?
     @ObservationIgnored private var monitor: Task<Void,Never>?
@@ -593,9 +646,22 @@ import MediaPlayer
 
     #if DEBUG && targetEnvironment(simulator)
     private let delayedSample = DelayedSample()
+    private var testingMedia:Bool {
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("--recovery") || args.contains("--loopback")
+    }
+    @ObservationIgnored private var samplePort:UInt16?
     #endif
     private func asset(_ url: URL) -> AVPlayerItem {
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--loopback") {
+            let files = ["missing.mp4","low.mp4","high.mp4","sound.m4a"]
+            guard let samplePort,let file = files.first(where:{ url.absoluteString == SampleTransfer.origin + $0 }),
+                  let local = URL(string:"http://127.0.0.1:\(samplePort)/\(file)") else {
+                return AVPlayerItem(url:SampleTransfer.file("unknown-sample"))
+            }
+            return streamedItem(local)
+        }
         if ProcessInfo.processInfo.arguments.contains("--recovery"),url.host == "fixture.invalid" {
             if url.lastPathComponent == SampleTransfer.video { return AVPlayerItem(url:SampleTransfer.file(SampleTransfer.video)) }
             if url.lastPathComponent == SampleTransfer.audio { return AVPlayerItem(url:SampleTransfer.file(SampleTransfer.audio)) }
@@ -609,6 +675,9 @@ import MediaPlayer
         }
         #endif
         if url.isFileURL { return AVPlayerItem(url: url) }
+        return streamedItem(url)
+    }
+    private func streamedItem(_ url:URL) -> AVPlayerItem {
         let options: [String:Any] = [
             AVURLAssetHTTPUserAgentKey: Service.ua,
             "AVURLAssetHTTPHeaderFieldsKey": ["Referer": Service.site]
@@ -709,7 +778,7 @@ import MediaPlayer
         if !storySwitching,storyPrompt == nil,owner == library?.account?.id {
             if retryMedia(video:video,sound:sound) { return }
             #if DEBUG && targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("--recovery") {
+            if testingMedia {
                 finishRecovery("模拟器备用轨道不可用",code:status)
                 return
             }
@@ -1099,6 +1168,7 @@ import MediaPlayer
             recover(video:failedVideo,sound:failedAudio,error:failure)
             return false
         }
+        if inFullScreen { applyFrame() }
         if inspectOutput(main) || switchStalledTrack(main) { return false }
         if live {
             let elapsed = player.currentTime().seconds
@@ -1300,7 +1370,7 @@ import MediaPlayer
 
     private func fetchBullets() {
         #if DEBUG && targetEnvironment(simulator)
-        if BranchPreview.enabled || ProcessInfo.processInfo.arguments.contains("--recovery") { return }
+        if BranchPreview.enabled || testingMedia { return }
         #endif
         guard let item = source, item.cid > 0 else { return }
         let segment = Int(clock / 360) + 1
@@ -1485,6 +1555,7 @@ import MediaPlayer
         }
     }
     func stop() {
+        controlsLocked = false
         iteration = UUID()
         if let saved = heldRate.release(force:true) { rate = saved; player.defaultRate = saved }
         if let routeToken { NotificationCenter.default.removeObserver(routeToken) }
@@ -1655,6 +1726,65 @@ extension Transport {
         guard hasAdvancingTracks,clock > back+0.65,separateSound,!player.allowsExternalPlayback,
               !FileManager.default.fileExists(atPath:path.path) else { throw Failure("本机分轨恢复或清理失败") }
     }
+    func exerciseLoopback(_ library:Library) async throws {
+        guard ProcessInfo.processInfo.arguments.contains("--loopback"),library.account == nil,
+              let text = try? String(contentsOf:SampleTransfer.file("http-port.txt"),encoding:.ascii),
+              let port = UInt16(text),port >= 1024 else { throw Failure("未找到本机样本服务") }
+        self.library = library
+        samplePort = port
+        source = SampleTransfer.sample; original = source; duration = 30
+        let low = SampleTransfer.origin + "low.mp4"
+        let high = SampleTransfer.origin + "high.mp4"
+        let missing = SampleTransfer.origin + "missing.mp4"
+        let audio = SampleTransfer.origin + "sound.m4a"
+        func sources(failFirst:Bool) throws -> Streams {
+            let videos:[[String:Any]] = [
+                ["id":80,"baseUrl":high,"codecs":"avc1"],
+                ["id":16,"baseUrl":failFirst ? missing : low,"backupUrl":failFirst ? [low] : [],"codecs":"avc1"]
+            ]
+            let dash:[String:Any] = ["duration":30,"video":videos,
+                                     "audio":[["id":30232,"baseUrl":audio,"bandwidth":96000]]]
+            return try Streams(Wire(["dash":dash]))
+        }
+        let small = CGSize(width:160,height:90), large = CGSize(width:320,height:180)
+        func verify(_ size:CGSize,at time:Double,paused:Bool = false) async throws {
+            for _ in 0..<105 {
+                try await Task.sleep(for:.milliseconds(150))
+                if error != nil { break }
+                guard let video = player.currentItem,video.status == .readyToPlay,
+                      let audio = sound.currentItem,audio.status == .readyToPlay,
+                      video.presentationSize == size,firstFrame,pendingSeek == nil else { continue }
+                if paused {
+                    if !requestedPlay,player.rate == 0,sound.rate == 0,abs(clock-time) < 0.35,
+                       abs(video.currentTime().seconds-time) < 0.35,abs(audio.currentTime().seconds-time) < 0.35 { return }
+                } else if hasAdvancingTracks,clock >= time+0.6,clock < time+10 { return }
+            }
+            let actual = player.currentItem?.presentationSize ?? .zero
+            throw Failure("画质验证失败 expected=\(size) actual=\(actual) paused=\(paused) first=\(firstFrame) anchor=\(time)")
+        }
+        let initial = try sources(failFirst:true)
+        let first = initial.select(16)
+        guard first.urls.map(\.absoluteString) == [missing,low] else { throw Failure("未选择预期的首选和备用地址") }
+        streams = initial
+        install(track:first,streams:initial,jump:2,autoplay:true)
+        try await verify(small,at:2)
+        guard videoHosts.map(\.absoluteString) == [low],quality == 16 else { throw Failure("未走同档备用线路") }
+        pause()
+        seek(13)
+        try await verify(small,at:13,paused:true)
+        // Only the initial request should take the failing route.
+        streams = try sources(failFirst:false)
+        changeQuality(80)
+        try await verify(large,at:13,paused:true)
+        guard quality == 80 else { throw Failure("暂停时未选中高档") }
+        play()
+        try await verify(large,at:13)
+        let anchor = clock
+        changeQuality(16)
+        try await verify(small,at:anchor)
+        guard quality == 16 else { throw Failure("播放中未恢复低档") }
+    }
+
     func exerciseRecovery(_ library:Library) async throws {
         guard ProcessInfo.processInfo.arguments.contains("--recovery"),library.account == nil else {
             throw Failure("只能在空白模拟器中运行")

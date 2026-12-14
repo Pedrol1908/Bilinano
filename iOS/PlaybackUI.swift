@@ -169,7 +169,7 @@ struct DetailPlayer: View {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
         }
-        .modifier(PlaybackInputs(engine:engine,enabled:!editing && !showInformation && !showingCaptions && engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary))
+        .modifier(PlaybackInputs(engine:engine,enabled:!engine.controlsLocked && !editing && !showInformation && !showingCaptions && engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary))
         .onAppear { if engine.original == nil { engine.playlist = playlist; engine.watchLater = watchLater; start() } }
         .onChange(of:editing) { engine.interacting = editing }
         .onChange(of:entry.id) { related = []; relatedError = nil; area = 0 }
@@ -836,6 +836,18 @@ struct RecoveryCheck:View {
             Spacer()
         }
         .task {
+            if ProcessInfo.processInfo.arguments.contains("--loopback") {
+                result = "正在验证本机 HTTP 分段播放与画质切换"
+                do {
+                    try await engine.exerciseLoopback(library)
+                    result = "备用线路已恢复，160×90 → 320×180 → 160×90"
+                    PlaybackCheck.report("Loopback passed: 404 fallback, 160x90, paused seek and change to 320x180, playing switch to 160x90, first frames and synchronized audio. " + engine.playbackDiagnostics,name:"loopback")
+                } catch {
+                    result = error.localizedDescription
+                    PlaybackCheck.report("Loopback failed: " + result + " " + engine.playbackDiagnostics,name:"loopback")
+                }
+                return
+            }
             do {
                 try await engine.exerciseRecovery(library)
                 result = "备用视频和音频线路已恢复"

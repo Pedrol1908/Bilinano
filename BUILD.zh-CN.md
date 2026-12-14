@@ -47,10 +47,12 @@ python3 Tools/verify_delivery.py build build/preview
 - subtitles-check.txt 由 PlayerChecks 的 XCUITest 点击 AVKit 的全屏按钮。用新进程读取 fixture 保存的构造字幕，检查中英文默认顺序、切换、取消、时间偏移、逐字时间和进入全屏后的双轨播放。核对 player-tests.log 的测试结果和截图中的中英文字及高亮。字幕文件不来自线上视频。
 - 检查 recovery-check.txt 中的原生暂停拖动、静音传递、音画校准、1.5 倍速恢复和两次换轨。0.4.27 增加锁速和手动覆盖。0.4.28 起还会用纯音频作为错误的视频源、纯视频作为错误的音频源，检查带画面和声音的双轨恢复、音频中断后的继续和取消恢复，以及同一上游样本的本机 P1 → P2 → P1 快速切换。画质切换测试使用两个指向同一上游视频的模拟档位，不能据此确认不同分辨率或编码的设备兼容性。真机应再测正常线路与兼容播放的切换、前后台、蓝牙、长视频、横竖屏、长按临时倍速和横滑取消。
 - 0.4.31 起检查 fixture 的离线跳章、subtitles 的重启读章和全屏选章。0.4.32 起还要核对延迟和错轨恢复时视频播放项是否保留、普通音质回退、96 kHz FLAC → 48 kHz AAC → FLAC、3 秒 H.264/AAC 单文件。输入文件采样率无法代表系统和扬声器最终输出采样率。
+- 0.4.35 起，单独核对 loopback-check.txt 的 404 备用线路、暂停拖动、高低画质、首帧和同步。Tools/rendition.swift 用 AVFoundation 将锁定的 160×90 样本等比放大到 320×180。Tools/sample_http.py 只监听构建机 127.0.0.1 的临时端口。http-trace.txt 中应有 missing 404 和 low.mp4、high.mp4、sound.m4a 各自的 206。检查实际解码尺寸，仍需用平台提供的高清源测试码率、编码、权限和外网。不要修改设备包网络安全策略。
+- 0.4.35 起，testBilingualFullScreen 还要核对“画面比例 → 等高”、锁定操作和解锁后重新打开工具。真机另测按视频记忆、切到画中画、旋转、报错和剧情弹出时能否恢复操作。
 - 检查 player-tests.log 的 testSMSInput、testWebSMSSubmit 与 testBilingualFullScreen。网页测试从验证组件回调开始，离线模拟提交失败，检查 86005 的错误阶段。不会接触真实账号。
 - playback-check.txt 通过访客接口读取公开视频，检查画面、时间推进、独立音轨同步、暂停、跳转和 1.25 倍速。HTTP 412 意味着请求受限，请保留失败证据，等平台允许后再测。不要将本地样本成功当成网络验证成功。
 - offline-check.txt 检查同一公开样本的下载、存储清单和本机文件回放。字幕只在平台提供时检查，弹幕以成功保存的分段为准。
-- 核对 home、sms、password、discovery、settings、aicu、authors（构造的动态头像栏）、notices、push、welcome、plugins、fixture、recovery、subtitles、branch、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。
+- 核对 home、sms、password、discovery、settings、aicu、authors（构造的动态头像栏）、notices、push、welcome、plugins、fixture、recovery、loopback、subtitles、branch、playback、offline。界面截图只能证明截图时的状态，真实登录、远程通知、账号操作和弱网需要另行验证。
 
 ## 跨设备登录复查
 

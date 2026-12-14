@@ -100,7 +100,7 @@ import AVKit
         let needsSound = engine.missingVideoSound
         button.setImage(UIImage(systemName:needsSound ? "speaker.slash.fill" : "slider.horizontal.3"),for:.normal)
         button.accessibilityLabel = needsSound ? "选择声音与全屏播放设置" : "全屏播放设置"
-        button.isHidden = engine.storyPrompt != nil || engine.live
+        button.isHidden = engine.storyPrompt != nil || engine.live || engine.controlsLocked
         guard !UIAccessibility.isVoiceOverRunning else { return }
         hide = Task { [weak self] in
             do { try await Task.sleep(for:.seconds(5)) } catch { return }
@@ -120,7 +120,7 @@ import AVKit
         let entry = engine.source?.key
         func action(_ title:String,checked:Bool = false,run:@escaping @MainActor (Transport)->Void) -> UIAction {
             UIAction(title:title,state:checked ? .on : .off) { [weak self] _ in
-                guard let self,self.engine.source?.key == entry,self.engine.storyPrompt == nil else { return }
+                guard let self,self.engine.source?.key == entry,self.engine.storyPrompt == nil,!self.engine.controlsLocked,self.engine.inFullScreen else { return }
                 run(self.engine)
                 self.button.accessibilityValue = String(format:"%g×",self.engine.rate)
                 self.showTools()
@@ -182,6 +182,10 @@ import AVKit
             }
             result.append(UIMenu(title:"选集与合集",children:groups))
         }
+        result.append(UIMenu(title:"画面比例",children:FrameMode.allCases.map { option in
+            action(option.title,checked:engine.frameMode == option) { $0.selectFrame(option) }
+        }))
+        result.append(action("锁定全屏操作") { $0.lockControls(true) })
         return result
     }
     private func pagedMenu(_ title:String,_ rows:[UIMenuElement]) -> UIMenu {
@@ -204,7 +208,7 @@ import AVKit
         gestureRecognizer === reveal
     }
     func gestureRecognizerShouldBegin(_ gesture:UIGestureRecognizer) -> Bool {
-        guard engine.inFullScreen,engine.storyPrompt == nil,!engine.storySwitching,let view = gesture.view else { return false }
+        guard engine.inFullScreen,!engine.controlsLocked,!engine.inPictureInPicture,engine.storyPrompt == nil,!engine.storySwitching,let view = gesture.view else { return false }
         if gesture === reveal { return !engine.live }
         guard engine.ready,!engine.live,gesture.numberOfTouches == 1 else { return false }
         let size = view.bounds.size

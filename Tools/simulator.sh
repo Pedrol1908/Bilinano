@@ -62,7 +62,66 @@ grep -F 'BiliPai' build/jobs.txt
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
 local_status=0
-for page in fixture recovery branch subtitles sms password discovery settings aicu authors notices push welcome plugins playback; do
+sample_pid=""
+stop_samples() {
+  if [[ -n "$sample_pid" ]]; then
+    kill "$sample_pid" 2>/dev/null || true
+    wait "$sample_pid" || true
+    sample_pid=""
+  fi
+}
+trap stop_samples EXIT
+prepare_samples() {
+  local temp
+  temp="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp" || return 1
+  mkdir -p "$temp" || return 1
+  rm -f build/http-port.txt "$temp/loopback-check.txt" || return 1
+  xcrun swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0" \
+    Tools/rendition.swift -o build/rendition || return 1
+  build/rendition || return 1
+  python3 -u Tools/sample_http.py > build/http-trace.txt 2>&1 &
+  sample_pid=$!
+  for n in {1..15}; do
+    kill -0 "$sample_pid" 2>/dev/null || return 1
+    if [[ -s build/http-port.txt ]]; then
+      cp build/http-port.txt "$temp/http-port.txt" || return 1
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+check_samples() {
+  local result next_pid
+  prepare_samples || return 1
+  xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' \
+    -AppleLocale zh_CN --ci-preview --loopback | tee build/loopback-pid.txt || return 1
+  result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/loopback-check.txt" || return 1
+  for n in {1..105}; do
+    [[ -s "$result" ]] && break
+    sleep 1
+  done
+  capture_screen build/loopback.png || return 1
+  cat "$result" | tee build/loopback-check.txt || return 1
+  next_pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' build/loopback-pid.txt | tail -1)
+  [[ "$next_pid" =~ ^[0-9]+$ ]] || return 1
+  ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai || return 1
+  grep -F 'Loopback passed:' build/loopback-check.txt || return 1
+  grep -Fx 'missing 404' build/http-trace.txt || return 1
+  for asset in low.mp4 high.mp4 sound.m4a; do
+    grep -F "/$asset 206 " build/http-trace.txt || return 1
+  done
+}
+for page in fixture recovery loopback branch subtitles sms password discovery settings aicu authors notices push welcome plugins playback; do
+  if [[ "$page" == "loopback" ]]; then
+    : > build/loopback-check.txt
+    if ! check_samples; then
+      echo "Loopback failed: check simulator report, rendition build and HTTP trace" | tee -a build/loopback-check.txt
+      local_status=1
+    fi
+    stop_samples
+    continue
+  fi
   if [[ "$page" == "subtitles" ]]; then
     # The XCUITest starts the same app on the same device so the previous queue
     # and the bilingual files are retained across launches.

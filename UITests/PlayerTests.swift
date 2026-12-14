@@ -108,6 +108,33 @@ final class PlayerTests:XCTestCase {
         XCTAssertTrue(middle.waitForExistence(timeout:8))
         middle.tap()
         XCTAssertTrue(middle.waitForNonExistence(timeout:8))
+        func openTools() {
+            if !fullTools.exists {
+                app.coordinate(withNormalizedOffset:CGVector(dx:0.32,dy:0.55)).tap()
+            }
+            XCTAssertTrue(fullTools.waitForExistence(timeout:8))
+            fullTools.tap()
+        }
+        func tapOption(_ name:String) {
+            let entry = app.descendants(matching:.any).matching(NSPredicate(format:"label == %@",name)).firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout:10))
+            entry.tap()
+        }
+        openTools()
+        tapOption("画面比例")
+        tapOption("等高")
+        XCTAssertTrue(fullTools.waitForExistence(timeout:8))
+        openTools()
+        tapOption("锁定全屏操作")
+        XCTAssertTrue(fullTools.waitForNonExistence(timeout:8))
+        let unlock = app.buttons["full-screen-unlock"]
+        // A tap on the shield shows the unlock affordance again after its timeout.
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.64,dy:0.57)).tap()
+        XCTAssertTrue(unlock.waitForExistence(timeout:5))
+        unlock.tap()
+        XCTAssertTrue(unlock.waitForNonExistence(timeout:8))
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.32,dy:0.55)).tap()
+        XCTAssertTrue(fullTools.waitForExistence(timeout:8))
         XCTAssertEqual(app.state,.runningForeground)
     }
 }

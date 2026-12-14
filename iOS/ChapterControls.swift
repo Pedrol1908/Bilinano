@@ -78,6 +78,8 @@ struct PlaybackGestures: View {
     @AppStorage("continueList") private var list = false
     @AppStorage("doubleTapSeek") private var doubleTap = false
     @AppStorage("twoFingerChapter") private var twoFingerChapter = true
+    @AppStorage("fullFrame") private var frame = FrameMode.fit.rawValue
+    @AppStorage("rememberFrame") private var rememberFrame = false
     @AppStorage("screenDrags") private var screenDrags = true
     @AppStorage("fixedSwipeSeconds") private var fixed = 0
     @AppStorage("holdToSpeed") private var holdToSpeed = true
@@ -103,6 +105,14 @@ struct PlaybackGestures: View {
                 Toggle("双指双击切章节",isOn:$twoFingerChapter)
                 Toggle("大屏横向显示详情侧栏",isOn:$side)
             } footer: { Text("有章节时可在右侧双指双击跳到下一章。左侧双指双击回到本章开头，开始 3 秒内则回到上一章。详情和全屏菜单也可以选章。") }
+            Section {
+                Picker("全屏画面比例",selection:$frame) {
+                    ForEach(FrameMode.allCases,id:\.rawValue) { value in
+                        Text(value.title).tag(value.rawValue)
+                    }
+                }
+                Toggle("记住全屏画面调整",isOn:$rememberFrame)
+            } footer: { Text("退出全屏后恢复自动适配。关闭记忆时，全屏菜单里的调整只用于当前视频及其分 P。") }
             Section {
                 Toggle("全屏单指滑动",isOn:$screenDrags)
                 if screenDrags {
@@ -234,7 +244,7 @@ private struct PlaybackLayers:View {
 }
 
 // AVKit's passive content overlay cannot host buttons. Only claim touches in a
-// full-screen presentation while a choice is actually visible.
+// full-screen presentation for errors, story choices or the deliberate lock.
 private final class BranchSurface:UIView {
     weak var engine:Transport?
     override func point(inside point:CGPoint,with event:UIEvent?) -> Bool {
@@ -243,13 +253,39 @@ private final class BranchSurface:UIView {
             // Leave the edges, AVKit's close button and scrubber available.
             return Self.failureArea(bounds).contains(point)
         }
-        guard engine.ready,engine.storyPrompt != nil else { return false }
+        guard engine.controlsLocked || (engine.ready && engine.storyPrompt != nil) else { return false }
         return super.point(inside:point,with:event)
     }
     static func failureArea(_ rect:CGRect) -> CGRect {
         let w = min(370,max(0,rect.width-32))
         let h = min(182,max(0,rect.height-96))
         return CGRect(x:rect.midX-w/2,y:rect.midY-h/2,width:w,height:h)
+    }
+}
+private struct ScreenUnlock:View {
+    let engine:Transport
+    @State private var visible = true
+    @State private var touch = 0
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    var body:some View {
+        ZStack(alignment:.leading) {
+            Color.black.opacity(0.001).ignoresSafeArea().contentShape(.rect)
+                .onTapGesture { visible = true; touch += 1 }
+                .accessibilityHidden(true)
+            if visible || voiceOver {
+                Button { engine.lockControls(false) } label: {
+                    Label("解锁",systemImage:"lock.fill").font(.callout.weight(.semibold))
+                        .foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:44)
+                        .background(.black.opacity(0.75),in:.capsule)
+                }.buttonStyle(.plain).padding(.leading,24)
+                    .accessibilityIdentifier("full-screen-unlock")
+            }
+        }
+        .accessibilityAction(.escape) { engine.lockControls(false) }
+        .task(id:touch) {
+            do { try await Task.sleep(for:.seconds(2)) } catch { return }
+            visible = false
+        }
     }
 }
 private struct FullScreenChoices:View {
@@ -274,6 +310,8 @@ private struct FullScreenChoices:View {
             }.ignoresSafeArea()
         } else if let question = engine.storyPrompt, engine.ready {
             BranchOverlay(engine:engine,question:question).id(question.id)
+        } else if engine.controlsLocked {
+            ScreenUnlock(engine:engine)
         }
     }
 }
@@ -406,6 +444,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             // AVKit may present on a different host. Move our own recognizers
             // as a group so a double tap is never handled by both views.
             moveGestures(to:parent.view)
+            engine.mountScreen(parent.view)
             let box = BranchSurface(frame:parent.view.bounds)
             box.engine = engine
             box.autoresizingMask = [.flexibleWidth,.flexibleHeight]
@@ -469,7 +508,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             return true
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
-            guard engine.ready,!engine.inPictureInPicture,!engine.storySwitching,engine.storyPrompt == nil else { return false }
+            guard engine.ready,!engine.controlsLocked,!engine.inPictureInPicture,!engine.storySwitching,engine.storyPrompt == nil else { return false }
             if gestureRecognizer === chapters {
                 return !engine.live && !engine.chapters.isEmpty && !UIAccessibility.isVoiceOverRunning &&
                     UserDefaults.standard.object(forKey:"twoFingerChapter") as? Bool != false
