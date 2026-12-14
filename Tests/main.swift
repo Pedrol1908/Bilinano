@@ -420,6 +420,13 @@ let encodedDraft = VideoNoteCodec.encode(aiDraft)
 let draftTagRows = (try? JSONSerialization.jsonObject(with:Data(encodedDraft.tags.utf8))) as? [Any]
 check((draftTagRows?.count ?? 0) == 2 && encodedDraft.contentLength > 0,"only timestamps become tags")
 check(VideoNoteCodec.decode(title:aiDraft.title,content:encodedDraft.content).blocks.count == 7,"the draft roundtrips through the codec")
+// 0.4.66 · the AI draft opens in the note editor and merges into the saved note.
+check(appendedDraft.blocks.first == textNote.blocks.first,"an appended draft keeps the existing blocks first")
+check(appendedDraft.blocks.contains { block in
+    if case .text(let row) = block { return row.highlight && row.bold }
+    return false
+},"the appended draft marks itself with a highlighted banner")
+check(VideoNoteEditor.draft(title:" ",summary:"",outline:[],cid:0,pageIndex:0,cidCount:0,existing:nil).title == "视频笔记","a blank title falls back to 视频笔记")
 
 
 

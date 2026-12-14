@@ -16,6 +16,17 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.66 的变化
+
+AI 视频总结弹层新增“存为笔记”，把总结直接变成可编辑的笔记草稿（用上一轮移植的 `AiSummaryNoteDraftPolicy`）：
+
+- 草稿结构按上游：加粗的“AI 总结”标题、摘要段，然后每条大纲是“时间点 + 加粗标题”，每条子要点是“时间点 + 列表项”，每条之间空一行；完全没有内容时写一段兜底说明。
+- 这条视频已经有私有笔记时，草稿会追加到原笔记末尾，前面加一条高亮横幅“来自 AI 总结的草稿，尚未保存：”，打开时会显示“会追加到当前笔记末尾”的提示。
+- 草稿只是打开编辑器，不会自动保存；保存按钮仍是同一套 `saveVideoNote`，保存成功后提示“AI 草稿已保存为视频笔记”。
+- 为了让总结弹层能拿到解析后的数据，`RemoteBlock` 增加一个可选的 `onData` 回调（默认 nil，原有调用点不受影响）。
+
+本轮只改界面接线，没有在构建机出包；真实 AI 总结数据与保存仍需真机或模拟器核对。
+
 ## 0.4.65 的变化
 
 播放页菜单新增“视频笔记”，可读写自己在平台上的私有笔记（`iOS/VideoNoteEditor.swift`、`iOS/VideoNoteSheet.swift`，按上游 `VideoNoteEditorStatePolicy.kt`、`VideoNoteVisibilityPolicy.kt`、`VideoNoteSharePolicy.kt`、`VideoNoteEmotionPolicy.kt` 与 `AiSummaryNoteDraftPolicy.kt` 移植）：

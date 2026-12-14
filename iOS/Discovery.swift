@@ -5,6 +5,7 @@ struct RemoteBlock<Content: View>: View {
     let api: Endpoint
     var params: [String:String] = [:]
     var signed = false
+    var onData: ((Wire) -> Void)? = nil
     @ViewBuilder let content: (Wire) -> Content
     @State private var data: Wire?
     @State private var message: String?
@@ -23,6 +24,7 @@ struct RemoteBlock<Content: View>: View {
             let result = try await Service.shared.request(api, params, signed: signed)
             try Task.checkCancellation()
             data = result
+            onData?(result)
         } catch { if !Task.isCancelled { data = nil; message = error.localizedDescription } }
     }
 }

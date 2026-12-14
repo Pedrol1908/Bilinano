@@ -4,6 +4,8 @@ import SwiftUI
 struct VideoNoteSheet: View {
     let item: Media
     var time: Int = 0
+    var aiSummary: String? = nil
+    var aiOutline:[VideoNoteOutline] = []
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var loading = true
@@ -14,6 +16,7 @@ struct VideoNoteSheet: View {
     @State private var issue: String?
     @State private var saving = false
     @State private var removing = false
+    @State private var fromSummary = false
     private var loggedIn: Bool { library.account != nil }
 
     var body: some View {
@@ -115,22 +118,35 @@ struct VideoNoteSheet: View {
             let archive = try await Service.shared.videoNoteArchive(aid: item.aid, csrf: csrf)
             let node = archive["data"]
             let list = node["note_ids"].exists ? node["note_ids"].list : node["noteIds"].list
-            guard let id = VideoNote.firstNoteID(list.map(\.text)) else {
-                editor = VideoNoteEditor.editableDocument(editor: editor, saved: nil, defaultTitle: item.title)
-                return
+            if let id = VideoNote.firstNoteID(list.map(\.text)) {
+                noteID = id
+                let info = try await Service.shared.videoNoteInfo(aid: item.aid, noteID: id)
+                let data = info["data"]
+                let document = VideoNoteCodec.decode(title: data["title"].text, content: data["content"].text)
+                saved = document
+                editor = document
             }
-            noteID = id
-            let info = try await Service.shared.videoNoteInfo(aid: item.aid, noteID: id)
-            let data = info["data"]
-            let document = VideoNoteCodec.decode(title: data["title"].text, content: data["content"].text)
-            saved = document
-            editor = document
-            if editor.title.trimmed.isEmpty { editor.title = item.title }
-            if editor.blocks.isEmpty { editor.blocks = [.text(VideoNoteText(text: ""))] }
+            applyDraft()
         } catch {
             issue = error.localizedDescription
             editor = blank()
+            applyDraft()
         }
+    }
+
+    // AiSummaryNoteDraftPolicy: an AI draft is appended to the saved note.
+    private func applyDraft() {
+        if let aiSummary {
+            editor = VideoNoteEditor.draft(title: item.title, summary: aiSummary, outline: aiOutline,
+                                           cid: item.cid, pageIndex: 1, cidCount: 1, existing: saved)
+            fromSummary = true
+            issue = VideoNoteEditor.conflictMessage(hasExisting: saved != nil)
+            return
+        }
+        if editor.blocks.isEmpty {
+            editor = VideoNoteEditor.editableDocument(editor: editor, saved: saved, defaultTitle: item.title)
+        }
+        if editor.title.trimmed.isEmpty { editor.title = item.title }
     }
 
     private func save() async {
@@ -146,7 +162,7 @@ struct VideoNoteSheet: View {
             let id = try await Service.shared.saveVideoNote(payload, csrf: await Service.shared.csrf)
             if !id.isEmpty { noteID = id }
             saved = editor
-            issue = VideoNoteEditor.saveFeedback(fromSummary: false)
+            issue = VideoNoteEditor.saveFeedback(fromSummary: fromSummary)
         } catch {
             issue = error.localizedDescription
         }

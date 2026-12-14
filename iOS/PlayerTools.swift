@@ -145,9 +145,19 @@ struct VideoSummary: View {
     let item: Media
     let engine: Transport
     @Environment(\.dismiss) private var close
+    @State private var summaryText = ""
+    @State private var outline:[VideoNoteOutline] = []
+    @State private var savingNote = false
     var body: some View {
         NavigationStack {
-            RemoteBlock(api:.getAiConclusion,params:["bvid":item.bv,"cid":String(item.cid),"up_mid":String(item.mid)],signed:true) { data in
+            RemoteBlock(api:.getAiConclusion,params:["bvid":item.bv,"cid":String(item.cid),"up_mid":String(item.mid)],signed:true,onData:{ data in
+                let result = data["model_result"]
+                summaryText = result["summary"].text
+                outline = result["outline"].list.map { row in
+                    VideoNoteOutline(seconds:row["timestamp"].int,title:row["title"].text,
+                        parts:row["part_outline"].list.map { VideoNoteOutlinePart(seconds:$0["timestamp"].int,content:$0["content"].text) })
+                }
+            }) { data in
                 let result = data["model_result"]
                 List {
                     if result["summary"].text.isEmpty { Empty("哔哩哔哩暂未提供本视频的总结") }
@@ -166,7 +176,16 @@ struct VideoSummary: View {
                     }
                 }
             }.navigationTitle("AI 视频总结").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("关闭") { close() } }
+                .toolbar {
+                    ToolbarItem(placement:.cancellationAction) { Button("关闭") { close() } }
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("存为笔记") { savingNote = true }
+                            .disabled(summaryText.trimmed.isEmpty && outline.isEmpty)
+                    }
+                }
+                .sheet(isPresented:$savingNote) {
+                    VideoNoteSheet(item:item,time:Int(engine.clock),aiSummary:summaryText,aiOutline:outline)
+                }
         }
     }
     private func jump(_ text: String,_ second: Int) -> some View {
