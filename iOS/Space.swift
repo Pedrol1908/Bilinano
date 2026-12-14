@@ -136,11 +136,11 @@ private struct SpaceUpowerRankPage: View {
                         }.pickerStyle(.segmented)
                     }
                 }
-                Section("充电排行 · (page.total)") {
+                Section("充电排行 · " + String(page.total)) {
                     ForEach(page.items) { item in
                         HStack(spacing:12) {
                             Cover(item.avatar,symbol:"person.fill").frame(width:38,height:38).clipShape(Circle())
-                            Text(item.nickname.isEmpty ? "用户(item.mid)" : item.nickname).lineLimit(1)
+                            Text(item.nickname.isEmpty ? "用户" + String(item.mid) : item.nickname).lineLimit(1)
                             Spacer()
                             if item.day > 0 { Text("(item.day) 天").font(.caption).foregroundStyle(.secondary) }
                         }
@@ -168,18 +168,40 @@ private struct SpaceGuardPage: View {
     @State private var hasMore = false
     @State private var busy = false
     @State private var error:String?
+    private var tops:[SpaceShop.SpaceGuardItem] { Array(items.prefix(3)) }
+    private var rest:[SpaceShop.SpaceGuardItem] { Array(items.dropFirst(3)) }
+    private func podiumColor(_ rank:Int) -> Color {
+        rank == 0 ? .orange : (rank == 1 ? .gray : .brown)
+    }
     var body: some View {
         List {
             if !items.isEmpty {
-                Section("大航海 · (items.count)") {
-                    ForEach(items) { item in
-                        HStack(spacing:12) {
-                            Cover(item.face,symbol:"person.fill").frame(width:38,height:38).clipShape(Circle())
-                            VStack(alignment:.leading,spacing:3) {
-                                Text(item.username.isEmpty ? "用户(item.uid)" : item.username).lineLimit(1)
-                                if item.guardLevel > 0 { Text("大航海等级 (item.guardLevel)").font(.caption).foregroundStyle(.secondary) }
+                if !tops.isEmpty {
+                    Section("领奖台") {
+                        ForEach(Array(tops.enumerated()),id:\.element.id) { row in
+                            HStack(spacing:12) {
+                                Text(String(row.offset + 1)).font(.title2.bold()).foregroundStyle(podiumColor(row.offset)).frame(width:28)
+                                Cover(row.element.face,symbol:"person.fill").frame(width:52,height:52).clipShape(Circle())
+                                VStack(alignment:.leading,spacing:3) {
+                                    Text(row.element.username.isEmpty ? "用户" + String(row.element.uid) : row.element.username).font(.headline).lineLimit(1)
+                                    if row.element.guardLevel > 0 { Text("大航海等级 " + String(row.element.guardLevel)).font(.caption).foregroundStyle(.secondary) }
+                                }
+                                Spacer()
                             }
-                            Spacer()
+                        }
+                    }
+                }
+                if !rest.isEmpty {
+                    Section("大航海 · " + String(items.count)) {
+                        ForEach(rest) { item in
+                            HStack(spacing:12) {
+                                Cover(item.face,symbol:"person.fill").frame(width:38,height:38).clipShape(Circle())
+                                VStack(alignment:.leading,spacing:3) {
+                                    Text(item.username.isEmpty ? "用户" + String(item.uid) : item.username).lineLimit(1)
+                                    if item.guardLevel > 0 { Text("大航海等级 " + String(item.guardLevel)).font(.caption).foregroundStyle(.secondary) }
+                                }
+                                Spacer()
+                            }
                         }
                     }
                 }
