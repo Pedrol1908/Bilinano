@@ -2183,6 +2183,8 @@ check(hiddenHomeBvids == ["BV1","BV2"] && HomeNotInterested.add(" BV3 ",to:"BV1,
 check(HomeNotInterested.filter([hiddenHomeMedia],bvids:["BV1xx411c7mD"]).isEmpty && HomeNotInterested.filter([hiddenHomeMedia],bvids:[]).count == 1,"home not interested hides by bvid")
 check(HomeNotInterested.mids("12, 13, x, 0") == [12,13] && HomeNotInterested.add(mid:14,to:"12") == "12,14","home not interested parses creator ids")
 check(HomeNotInterested.filter([hiddenHomeCreator],bvids:[],mids:[12]).isEmpty && HomeNotInterested.filter([hiddenHomeCreator],bvids:[],keywords:["美食"]).isEmpty && HomeNotInterested.filter([hiddenHomeCreator],bvids:[],keywords:["游戏"]).count == 1,"home not interested hides by creator and partition")
+let titleKeywords = HomeNotInterested.extractKeywords("美食视频 真的 好吃 Cooking2026")
+check(titleKeywords.contains("cooking2026") && !titleKeywords.contains("真的") && HomeNotInterested.add(keywords:["美食"],to:"游戏") == "游戏,美食","home not interested extracts title keywords")
 let topicSorts = TopicSortOption.list(Wire(["topic_card_list":["topic_sort_by_conf":["all_sort_by":[
     ["sort_by":0,"sort_name":"默认"],["sort_by":1,"sort_name":"最新"],["sort_by":1,"sort_name":"重复"]]]]]))
 check(topicSorts.map(\.sortBy) == [0,1] && topicSorts.last?.sortName == "最新","topic sort options deduplicate and keep names")

@@ -101,6 +101,36 @@ enum HomeNotInterested {
         set.insert(mid)
         return set.sorted().map(String.init).joined(separator:",")
     }
+    static func add(keywords:Set<String>,to raw:String) -> String {
+        var set = values(raw)
+        for keyword in keywords {
+            let trimmed = keyword.trimmed
+            if !trimmed.isEmpty { set.insert(trimmed) }
+        }
+        return set.sorted().joined(separator:",")
+    }
+    // Keep the same short-token shape as the upstream keyword extractor.
+    private static let stopWords:Set<String> = ["视频","合集","最新","一个","我们","你们","今天","真的","这个"]
+    static func extractKeywords(_ title:String) -> Set<String> {
+        let normalized = title.lowercased()
+        var result = Set<String>()
+        if let regex = try? NSRegularExpression(pattern:"[\u4e00-\u9fa5]{2,6}") {
+            let range = NSRange(normalized.startIndex...,in:normalized)
+            for match in regex.matches(in:normalized,range:range) {
+                guard let slice = Range(match.range,in:normalized) else { continue }
+                let token = String(normalized[slice])
+                if !stopWords.contains(token) { result.insert(token) }
+            }
+        }
+        if let regex = try? NSRegularExpression(pattern:"[a-z0-9]{3,}") {
+            let range = NSRange(normalized.startIndex...,in:normalized)
+            for match in regex.matches(in:normalized,range:range) {
+                guard let slice = Range(match.range,in:normalized) else { continue }
+                result.insert(String(normalized[slice]))
+            }
+        }
+        return result
+    }
     static func filter(_ items:[Media],bvids:Set<String>,mids:Set<Int> = [],keywords:Set<String> = []) -> [Media] {
         guard !bvids.isEmpty || !mids.isEmpty || !keywords.isEmpty else { return items }
         return items.filter { item in
@@ -122,6 +152,7 @@ struct VideoMenu: View {
     @AppStorage("homeHiddenMids") private var hiddenMids = ""
     @AppStorage("homeHiddenKeywords") private var hiddenKeywords = ""
     let item: Media
+    private var titleKeywords:Set<String> { HomeNotInterested.extractKeywords(item.title) }
     var body: some View {
         if item.kind == .video {
             if item.episode == 0 {
@@ -136,6 +167,9 @@ struct VideoMenu: View {
                 if item.mid > 0 { Button("这个 UP 主") { hiddenMids = HomeNotInterested.add(mid:item.mid,to:hiddenMids) } }
                 if let partition = item.pluginFields?["tname"],!partition.isEmpty {
                     Button("分区：" + partition) { hiddenKeywords = HomeNotInterested.add(partition,to:hiddenKeywords) }
+                }
+                if !titleKeywords.isEmpty {
+                    Button("这类标题") { hiddenKeywords = HomeNotInterested.add(keywords:titleKeywords,to:hiddenKeywords) }
                 }
             }
         }
