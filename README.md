@@ -16,6 +16,16 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.7.0 的变化
+
+本地 SponsorBlock 稿件库模型与导入合并：
+
+- 新增 LocalSponsorSegmentRecord、LocalSponsorUpRule、SuppressedSponsorSegment、LocalSponsorLibrary 模型。
+- LocalSponsorPolicy 实现 2 秒指纹分桶、按 fingerprint / segmentId / cid 的屏蔽判断以及导入合并规则（去重、时间范围校验、upRule 时间比较、数量限额）。
+- 补充 7 条构造数据断言。
+
+本轮只补稿件库模型与合并策略，没有在构建机出包；本地界面与真实投稿数据仍需真机核对。
+
 ## 0.6.9 的变化
 
 直播投票面板自动刷新：

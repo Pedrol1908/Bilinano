@@ -434,3 +434,115 @@ enum SponsorBlockContribution {
         return try? JSONSerialization.data(withJSONObject: payload)
     }
 }
+
+struct LocalSponsorSegmentRecord: Equatable, Sendable {
+    var id: String
+    var bvid: String
+    var cid: Int = 0
+    var videoTitle: String = ""
+    var upMid: Int = 0
+    var upName: String = ""
+    var startMs: Int
+    var endMs: Int
+    var category: String = "sponsor"
+    var actionType: String = "skip"
+    var source: String = "local_manual"
+    var note: String = ""
+    var createdAtMs: Int = 0
+    var updatedAtMs: Int = 0
+    func toSponsorSegment() -> SponsorSegment {
+        SponsorSegment(start: Double(startMs) / 1000, end: Double(endMs) / 1000,
+                       category: category, action: actionType, uuid: id)
+    }
+}
+
+struct LocalSponsorUpRule: Equatable, Sendable {
+    var upMid: Int
+    var upName: String = ""
+    var skipIntroSeconds: Double = 0
+    var skipOutroSeconds: Double = 0
+    var enabled: Bool = true
+    var updatedAtMs: Int = 0
+}
+
+struct SuppressedSponsorSegment: Equatable, Sendable {
+    var bvid: String
+    var cid: Int = 0
+    var segmentId: String = ""
+    var fingerprint: String
+    var createdAtMs: Int = 0
+}
+
+struct LocalSponsorLibrary: Equatable, Sendable {
+    var version: Int = 1
+    var segments: [LocalSponsorSegmentRecord] = []
+    var upRules: [LocalSponsorUpRule] = []
+    var suppressed: [SuppressedSponsorSegment] = []
+}
+
+// LocalSponsorStore: fingerprint buckets, suppression and import merge rules.
+enum LocalSponsorPolicy {
+    static let segmentLimit = 2000
+    static let upRuleLimit = 500
+    static let suppressedLimit = 1000
+
+    static func fingerprint(category: String, startMs: Int, endMs: Int) -> String {
+        let startBucket = max(0, startMs) / 2000 * 2000
+        let endBucket = max(0, endMs) / 2000 * 2000
+        return category + ":" + String(startBucket) + ":" + String(endBucket)
+    }
+
+    static func isSuppressed(_ suppressed: [SuppressedSponsorSegment], bvid: String, cid: Int, segment: SponsorSegment) -> Bool {
+        if suppressed.isEmpty { return false }
+        let value = fingerprint(category: segment.category,
+                                startMs: Int((segment.start * 1000).rounded()),
+                                endMs: Int((segment.end * 1000).rounded()))
+        return suppressed.contains { item in
+            item.bvid == bvid && (item.cid == 0 || cid == 0 || item.cid == cid) &&
+                (item.segmentId == segment.uuid || item.fingerprint == value)
+        }
+    }
+
+    static func merge(existing: LocalSponsorLibrary, imported: LocalSponsorLibrary) -> (LocalSponsorLibrary, Int) {
+        var addedCount = 0
+        var mergedSegments = existing.segments
+        let categories = Set(SponsorBlock.categories.map(\.key))
+        for candidate in imported.segments {
+            if candidate.bvid.isEmpty { continue }
+            let wholeVideo = candidate.actionType == "full" && candidate.startMs == 0 && candidate.endMs == 0
+            if !wholeVideo && (candidate.startMs < 0 || candidate.endMs <= candidate.startMs) { continue }
+            if !categories.contains(candidate.category) { continue }
+            let duplicate = mergedSegments.contains { cur in
+                cur.id == candidate.id || (cur.bvid == candidate.bvid && cur.cid == candidate.cid &&
+                    cur.category == candidate.category && cur.actionType == candidate.actionType &&
+                    abs(cur.startMs - candidate.startMs) <= 1000 && abs(cur.endMs - candidate.endMs) <= 1000)
+            }
+            if !duplicate {
+                var copy = candidate
+                if copy.id.isEmpty { copy.id = UUID().uuidString }
+                mergedSegments.insert(copy, at: 0)
+                addedCount += 1
+            }
+        }
+        var mergedUpRules = Dictionary(uniqueKeysWithValues: existing.upRules.map { ($0.upMid, $0) })
+        for rule in imported.upRules where rule.upMid > 0 {
+            if let current = mergedUpRules[rule.upMid] {
+                if rule.updatedAtMs > current.updatedAtMs { mergedUpRules[rule.upMid] = rule }
+            } else {
+                mergedUpRules[rule.upMid] = rule
+                addedCount += 1
+            }
+        }
+        let existingKeys = Set(existing.suppressed.map { $0.bvid + ":" + String($0.cid) + ":" + $0.fingerprint })
+        var seen = Set<String>()
+        let mergedSuppressed = (existing.suppressed + imported.suppressed)
+            .sorted { $0.createdAtMs > $1.createdAtMs }
+            .filter { seen.insert($0.bvid + ":" + String($0.cid) + ":" + $0.fingerprint).inserted }
+            .prefix(suppressedLimit)
+        addedCount += mergedSuppressed.filter { !existingKeys.contains($0.bvid + ":" + String($0.cid) + ":" + $0.fingerprint) }.count
+        let segments = mergedSegments.sorted { max($0.updatedAtMs, $0.createdAtMs) > max($1.updatedAtMs, $1.createdAtMs) }.prefix(segmentLimit)
+        let rules = mergedUpRules.values.sorted { $0.updatedAtMs > $1.updatedAtMs }.prefix(upRuleLimit)
+        return (LocalSponsorLibrary(version: 1, segments: Array(segments), upRules: Array(rules),
+                                    suppressed: Array(mergedSuppressed)), addedCount)
+    }
+}

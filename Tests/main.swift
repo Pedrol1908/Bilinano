@@ -2350,4 +2350,19 @@ check(DynamicEditOption(upChooseComment:1).fields["up_choose_comment"] as? Int =
 
 check(LiveVoteRules.refreshSeconds == 10,"vote panel refresh interval")
 
+// LocalSponsorStore: 2-second fingerprint buckets, suppression and import merge.
+let localRecord = LocalSponsorSegmentRecord(id:"a",bvid:"BV1",cid:1,startMs:3999,endMs:5999,category:"sponsor",actionType:"skip")
+check(LocalSponsorPolicy.fingerprint(category:"sponsor",startMs:3999,endMs:5999) == "sponsor:2000:4000","local sponsor fingerprint buckets")
+let localSegment = localRecord.toSponsorSegment()
+let localSuppress = [SuppressedSponsorSegment(bvid:"BV1",cid:1,fingerprint:"sponsor:2000:4000")]
+check(LocalSponsorPolicy.isSuppressed(localSuppress,bvid:"BV1",cid:1,segment:localSegment),"local sponsor suppression by fingerprint")
+check(!LocalSponsorPolicy.isSuppressed(localSuppress,bvid:"BV1",cid:2,segment:localSegment),"local sponsor suppression respects cid")
+let localMerged = LocalSponsorPolicy.merge(existing:LocalSponsorLibrary(),imported:LocalSponsorLibrary(segments:[localRecord]))
+check(localMerged.0.segments.count == 1 && localMerged.1 == 1,"local sponsor import adds a valid segment")
+let localDuplicate = LocalSponsorLibrary(segments:[LocalSponsorSegmentRecord(id:"b",bvid:"BV1",cid:1,startMs:4500,endMs:6500)])
+check(LocalSponsorPolicy.merge(existing:LocalSponsorLibrary(segments:[localRecord]),imported:localDuplicate).1 == 0,"local sponsor import merges near duplicate")
+let localInvalid = LocalSponsorLibrary(segments:[LocalSponsorSegmentRecord(id:"c",bvid:"BV1",startMs:100,endMs:100)])
+check(LocalSponsorPolicy.merge(existing:LocalSponsorLibrary(),imported:localInvalid).1 == 0,"local sponsor import drops invalid range")
+check(LocalSponsorPolicy.merge(existing:LocalSponsorLibrary(),imported:LocalSponsorLibrary(upRules:[LocalSponsorUpRule(upMid:3,updatedAtMs:5)])).1 == 1,"local sponsor import adds up rule")
+
 print("Passed \(checks) BiliPai policy and model checks.")
