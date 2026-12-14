@@ -94,7 +94,7 @@ import AVKit
         for gesture in [track,hold,reveal] as [UIGestureRecognizer] { gesture.view?.removeGestureRecognizer(gesture) }
         for view in [feedback,button,dim] as [UIView] { view.removeFromSuperview() }
     }
-    @objc private func showTools() {
+    @objc func showTools() {
         hide?.cancel()
         button.accessibilityValue = String(format:"%g×",engine.rate)
         let needsSound = engine.missingVideoSound
@@ -136,6 +136,7 @@ import AVKit
         }
         var result:[UIMenuElement] = []
         if engine.error != nil { result.append(action("重新播放") { $0.retry() }) }
+        if engine.canLeaveCache { result.append(action("改用在线播放") { $0.leaveCache() }) }
         if engine.compatible { result.append(action("恢复原线路") { $0.returnFromMP4() }) }
         if engine.canTryMP4 { result.append(action("兼容播放 · 公开 MP4") { $0.switchToMP4() }) }
         guard engine.ready,!engine.live else { return result }

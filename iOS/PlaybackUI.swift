@@ -198,7 +198,7 @@ struct DetailPlayer: View {
         }
         .task(id: engine.ready ? entry.bv : "") {
             tags = []
-            guard engine.ready,entry.episode == 0, !entry.bv.isEmpty, !engine.offline, !library.stored.contains(where: { $0.id == entry.key }) else { return }
+            guard engine.ready,entry.episode == 0, !entry.bv.isEmpty, !engine.offline else { return }
             if let list = try? await Service.shared.request(.getVideoTags,["bvid":entry.bv]), !Task.isCancelled {
                 var seen = Set<String>()
                 tags = list.list.map { $0["tag_name"].text.trimmed }.filter { !$0.isEmpty && seen.insert($0).inserted }
@@ -287,6 +287,7 @@ struct DetailPlayer: View {
                     Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
                     HStack {
                         Button("重新播放") { engine.retry() }.buttonStyle(.bordered)
+                        if engine.canLeaveCache { Button("在线播放") { engine.leaveCache() }.buttonStyle(.bordered) }
                         if engine.canTryMP4 { Button("兼容播放") { engine.switchToMP4() }.buttonStyle(.bordered) }
                         if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() }.buttonStyle(.bordered) }
                         if engine.checkingMP4 { ProgressView().tint(.white) }
@@ -365,7 +366,7 @@ struct DetailPlayer: View {
         let key = detailKey
         let current = entry
         let scope = library.historyScope
-        guard !key.isEmpty,!library.stored.contains(where:{ $0.id == current.key }) else {
+        guard !key.isEmpty,!engine.offline else {
             warmDiscussion = nil; related = []; relatedError = nil; preparingRelated = false
             return
         }
@@ -417,6 +418,7 @@ struct DetailPlayer: View {
             if !engine.live { RateAction(engine: engine) }
             Menu {
                 Button { showInformation = true } label: { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
+                if engine.canLeaveCache { Button("改用在线播放") { engine.leaveCache() } }
                 Button { projectionPanel = true } label: { Label("投屏与 AirPlay",systemImage:"airplayvideo") }
                     .disabled(!engine.ready)
                 if engine.compatible {

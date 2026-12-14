@@ -297,6 +297,7 @@ import MediaPlayer
             applyFrame(force:true)
         }
     }
+    @ObservationIgnored weak var fullscreenTools:FullscreenTools?
     private(set) var controlsLocked = false
     private var frames = FrameSession()
     @ObservationIgnored private weak var screenHost:UIView?
@@ -309,7 +310,11 @@ import MediaPlayer
         applyFrame(force:true)
     }
     func lockControls(_ value:Bool) {
-        guard value else { controlsLocked = false; return }
+        guard value else {
+            controlsLocked = false
+            if inFullScreen { fullscreenTools?.showTools() }
+            return
+        }
         guard inFullScreen,!inPictureInPicture,ready,!live,!audioOnly,storyPrompt == nil,
               !storySwitching,error == nil else { return }
         releaseSpeed(force:true)
@@ -492,11 +497,25 @@ import MediaPlayer
         }
         return try await Service.shared.request(.getPlayerInfo,["bvid":media.bv,"cid":String(media.cid)],signed:true)
     }
+    private(set) var onlineRequested = false
+    var canLeaveCache:Bool {
+        guard offline,!busy,!live,!audioOnly,!inPictureInPicture,!usingProjection,!storySwitching,
+              !controlsLocked,let source,let library,!library.privacy.locked,
+              historyScope == library.historyScope,owner == library.account?.id else { return false }
+        return CacheJob.canPlayOnline(source)
+    }
+    func leaveCache() {
+        guard canLeaveCache,let source,let library else { return }
+        samplePosition()
+        let at = PlayerRestart.position(max(clock,requestedTime),duration:duration) ?? 0
+        let resume = ready ? playing || buffering : true
+        start(source,library:library,jump:at,part:source.cid,continuing:true,forcedPlay:resume,online:true)
+    }
     func retry() {
         guard !busy,let library,let selected = source,owner == library.account?.id else { return }
         let samePart = PlayerRestart.part(selected,confirmed:stage != "view" && stage != "start")
         let at = selected.interactive == true || live ? nil : PlayerRestart.position(max(clock,requestedTime),duration:duration)
-        start(selected,library:library,audioOnly:audioOnly,jump:at,part:samePart,continuing:true)
+        start(selected,library:library,audioOnly:audioOnly,jump:at,part:onlineRequested ? selected.cid : samePart,continuing:true,online:onlineRequested)
     }
     func reloadAfterLogin() -> Bool {
         guard let library,let selected = source else { return true }
@@ -510,11 +529,11 @@ import MediaPlayer
         let at = live ? nil : PlayerRestart.position(max(clock,requestedTime),duration:duration) ?? (ready ? 0 : nil)
         let part = PlayerRestart.part(selected,confirmed:stage != "view" && stage != "start")
         let autoplay:Bool? = ready ? playing || buffering : nil
-        start(selected,library:library,jump:at,part:part,forcedPlay:autoplay)
+        start(selected,library:library,jump:at,part:part,forcedPlay:autoplay,online:onlineRequested)
         return true
     }
 
-    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil) {
+    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false) {
         if !audioOnly { library.listener.pause() }
         let deadline = countdown
         let stopAtEnd = afterCurrent
@@ -531,6 +550,7 @@ import MediaPlayer
         else if !continuing { rate = RateChoices.preferred() }
         player.defaultRate = rate
         self.continuing = continuing
+        onlineRequested = online
         original = input
         var chosen = input
         if let part { chosen.cid = part; chosen.progress = 0; chosen.viewedAt = 0 }
@@ -581,12 +601,13 @@ import MediaPlayer
             if explicitPart { return PlayerRestart.position(Double(saved),duration:Double(resolved.duration)) ?? 0 }
             return saved
         }
-        if !library.privacy.locked, let copy = library.stored.first(where: { $0.id == input.key }) {
+        if !onlineRequested,!library.privacy.locked,let copy = library.stored.first(where: { $0.id == input.key }) {
+            offline = true
+            stage = "offline"
             guard CacheJob.valid(copy.item),FileManager.default.isReadableFile(atPath:copy.video.path),
                   copy.audio.map({ FileManager.default.isReadableFile(atPath:$0.path) }) ?? true else {
-                throw Failure("离线文件缺失。请移除损坏的缓存后重试。")
+                throw Failure(CacheJob.canPlayOnline(input) ? "离线文件缺失，可保留缓存并改用在线播放" : "离线文件缺失，请检查缓存")
             }
-            offline = true
             localCopy = copy
             if !audioOnly {
                 chapters = copy.resources?.chapters ?? []
@@ -1655,6 +1676,7 @@ import MediaPlayer
         }
         consumedCuts = []
         localCopy = nil
+        onlineRequested = false
         projectionExport?.discard(); projectionExport = nil
         videoHosts = []; audioHosts = []; requestedTime = 0; pendingSeek = nil
         firstFrame = false

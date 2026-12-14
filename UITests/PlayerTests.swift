@@ -125,8 +125,10 @@ final class PlayerTests:XCTestCase {
         XCTAssertTrue(unlock.waitForExistence(timeout:5))
         unlock.tap()
         XCTAssertTrue(unlock.waitForNonExistence(timeout:8))
-        app.coordinate(withNormalizedOffset:CGVector(dx:0.32,dy:0.55)).tap()
+        // Unlock must restore the settings button without a second tap.
         XCTAssertTrue(fullTools.waitForExistence(timeout:8))
+        fullTools.tap()
+        XCTAssertTrue(speeds.waitForExistence(timeout:8))
         XCTAssertEqual(app.state,.runningForeground)
     }
 }

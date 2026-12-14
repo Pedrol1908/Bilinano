@@ -301,6 +301,7 @@ private struct FullScreenChoices:View {
                     HStack {
                         Button("重新播放") { engine.retry() }
                             .accessibilityIdentifier("full-screen-retry")
+                        if engine.canLeaveCache { Button("在线播放") { engine.leaveCache() } }
                         if engine.checkingMP4 { ProgressView().tint(.white) }
                         else if engine.canTryMP4 { Button("兼容播放") { engine.switchToMP4() } }
                         else if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() } }
@@ -453,6 +454,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             let controls = FullscreenTools(engine:engine)
             controls.mount(parent.view,overlay:controller?.contentOverlayView)
             tools = controls
+            engine.fullscreenTools = controls
             parent.view.addSubview(box)
             let playback = engine
             let choices = UIHostingConfiguration { FullScreenChoices(engine:playback) }
@@ -461,6 +463,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             surface = box
         }
         private func leaveFullScreen() {
+            engine.fullscreenTools = nil
             tools?.unmount()
             tools = nil
             surface?.removeFromSuperview()

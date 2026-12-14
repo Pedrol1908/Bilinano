@@ -72,6 +72,7 @@
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadAssetPolicy.kt": "a193514edd13816695fabf7e4e7ff5161b16cc4a2021760f03fb254b5fcfffc3",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadCdnPolicy.kt": "f4bd473b953857581087c966e6ab2a1ea24f6b2fa23210947660edb969840884",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadDanmakuAssetService.kt": "866eb6e4928e15baa9256e99921b50580ed087d3579911b417a2e769ecd77c95",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadListNavigationPolicy.kt": "61d791a04f328854a1bd09d83ac85eaa5f79cbc6dc10c88a659f5f1307bf3de3",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadListScreen.kt": "89cd15339854ba230f26d9e74da788678e7df600d32429011652debf2c34a938",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt": "056657e8c5650087a5e2b7cdeef7d3738d3615585224aee67f2f8a9633933f9a",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadPreferenceControls.kt": "60a2be8ee465aa6d49783760d3e90ea704c23a03426cef4bc108274118fa6f9f",

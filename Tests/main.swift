@@ -1383,4 +1383,15 @@ check(regularBackup?.codec == "avc1","do not automatically enable Dolby Vision o
 let dvOnly = noDolby.fallback(allStreams,after:allStreams.select(126),second:.avc)
 check(dvOnly == nil,"never silently lower quality for a decoder fault")
 
+var cacheRoute = Media(Wire(["bvid":"BV0000000001","cid":27,"aid":8,"title":"Offline"]))!
+check(CacheJob.canPlayOnline(cacheRoute),"normal cached part may request online playback")
+cacheRoute.interactive = true
+check(!CacheJob.canPlayOnline(cacheRoute),"no online jump into a different story")
+cacheRoute.interactive = false
+cacheRoute.episode = 23
+check(!CacheJob.canPlayOnline(cacheRoute),"episode streams need their own online route")
+cacheRoute.episode = 0
+cacheRoute.cid = 0
+check(!CacheJob.canPlayOnline(cacheRoute),"never switch to a different part if cached CID is missing")
+
 print("Passed \(checks) BiliPai policy and model checks.")

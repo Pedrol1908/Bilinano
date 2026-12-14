@@ -20,6 +20,9 @@ struct CacheJob: Identifiable,Codable,Sendable {
         if media.episode > 0 { return true }
         return validBV(media.bv)
     }
+    static func canPlayOnline(_ media:Media) -> Bool {
+        valid(media) && media.episode == 0 && media.interactive != true
+    }
     static func validBV(_ bv:String) -> Bool {
         bv.utf8.count == 12 && bv.range(of:"^BV[a-zA-Z0-9]{10}$",options:.regularExpression) != nil
     }
