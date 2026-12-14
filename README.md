@@ -16,6 +16,12 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.62 的变化
+
+把上一版“图片字段只是推断”这条消掉了：用锁定提交里的两份上游测试样本核对了真实形状——`SpaceModelsParsingTest.kt` 的 `draw.items` 是 `src/width/height`，`DynamicOpusAuthorTimestampTest.kt` 的 `opus.pics` 是 `url/width/height`。两条样本现在都作为回归用例放进策略测试，同时覆盖按地址去重与 `size` 缺失记 0 的行为。
+
+本轮只改测试与文档，没有在构建机出包。
+
 ## 0.4.61 的变化
 
 含图动态也能编辑了，并且图片不会丢：编辑时会把已有图片按 `draw.items`（取 `src` 与宽高）和 `opus.pics`（取 `url`、宽高与大小）重新收集一遍，按地址去重后一起提交，`scene` 自动切到 2。编辑面板会提示“保存时会保留这 N 张图片”。

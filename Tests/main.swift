@@ -1807,4 +1807,26 @@ check((picturePics?["pics"] as? [[String:Any]])?.first?["img_src"] as? String ==
 check((picturePics?["pics"] as? [[String:Any]])?.first?["img_width"] as? Int == 1200 && (picturePics?["pics"] as? [[String:Any]])?.first?["img_height"] as? Int == 900,"edit keeps the picture size fields")
 check(DynamicPicture(url:"u",width:1,height:2,size:0).fields["img_size"] as? Double == 0,"picture size can be zero")
 
+// Update.pictures follows the pinned upstream fixtures:
+// SpaceModelsParsingTest.kt:413 (draw.items src/width/height) and
+// DynamicOpusAuthorTimestampTest.kt:53 (opus.pics url/width/height).
+let drawFixture = Wire(["id_str":"123456","modules":[
+    "module_author":["name":"作者","face":"","pub_ts":1],
+    "module_dynamic":["desc":["text":"正文"],
+        "major":["type":"MAJOR_TYPE_DRAW","draw":["items":[
+            ["src":"https://i0.hdslb.com/bfs/new_dyn/orig.jpg","width":1080,"height":1080]]]]]]])
+let drawUpdate = Update(drawFixture)!
+check(drawUpdate.pictures.count == 1 && drawUpdate.pictures[0].url.hasSuffix("orig.jpg"),"draw pictures use src")
+check(drawUpdate.pictures[0].width == 1080 && drawUpdate.pictures[0].height == 1080 && drawUpdate.pictures[0].size == 0,"draw pictures carry width and height without a size")
+let opusFixture = Wire(["id_str":"123456","modules":[
+    "module_author":["name":"作者","face":"","pub_ts":1],
+    "module_dynamic":["desc":["text":"正文"],
+        "major":["type":"MAJOR_TYPE_OPUS","opus":["pics":[
+            ["url":"http://i0.hdslb.com/first.jpg","width":1080,"height":2400],
+            ["url":"http://i0.hdslb.com/first.jpg","width":1080,"height":2400]]]]]]])
+let opusUpdate = Update(opusFixture)!
+check(opusUpdate.pictures.count == 1 && opusUpdate.pictures[0].height == 2400,"opus pictures dedupe by url")
+check(opusUpdate.images == opusUpdate.pictures.map(\.url),"images reuse the picture list")
+check(opusUpdate.pictures[0].fields["img_src"] as? String == "http://i0.hdslb.com/first.jpg","picture fields keep the source url")
+
 print("Passed \(checks) BiliPai policy and model checks.")
