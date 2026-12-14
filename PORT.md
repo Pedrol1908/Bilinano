@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.4.85 功能对照
+# BiliPai 0.13.3 与 iOS 0.4.86 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -39,7 +39,7 @@
 | Following | 部分 | 关注、粉丝、关注与取消关注；关注分组的读取与排序已按上游移植（FollowGroupOrderPolicy.swift：编号必须为正且唯一、CSRF 非空、保存前校验集合未变、默认分组不参与排序）；“我的 → 关注分组排序”可拖动改名后的分组顺序并保存，保存前会重新读取一次以拒绝并发改动（FollowGroupOrderPage.swift）；缺少粉丝管理 | Space.swift |
 | DownloadList | 部分 | 下载列表可按标题、UP 主、分集、合集名、BV 号与画质搜索（中文、全拼、首字母），五种筛选（全部、进行中、已完成、合集/分P、纯音频）、六种排序（最近缓存、最早缓存、文件从大到小、时长从长到短、标题、下载中优先）与合集/分P 分组，已缓存与队列合并在同一列表；最近离线续播的选择策略已移植（DownloadListPolicy.swift）但未接界面。列表批量获取分集、确认可用画质与重试失败项，分集选择、批量队列、并发、暂停、续传、音质偏好、实际轨道信息、轨道检查和删除。可批量导出 MP4、独立音轨和多语言 SRT，保留特殊格式分轨 ZIP。离线页顶部提供“继续播放”入口，挑看过最远的已缓存视频（至少 5 秒，DownloadList.offlineResume）；进程退出后队列恢复为暂停；失败项按 30/60 秒自动重试两次（只对瞬时故障，见 DownloadRecoveryPolicy.swift），进度按 200 毫秒节流且单调，离线播放失败按缺失、无权限、损坏、解码失败分类。iOS 不允许长期后台执行，尚无持续后台下载或自动补导出 | CacheViews.swift |
 | OfflineVideoPlayer | 部分 | 沙盒内选集、音视频、进度和新缓存的章节，旧缓存不会自动补章，允许的番剧可缓存，可选逐轨缓存字幕及普通弹幕，可切换语言与双语字幕并读取旧版单轨文件。普通视频可保留缓存并主动切换到同一分 P 在线播放，缓存由本机账号共用，未支持特殊弹幕 | Transport.swift |
-| Dynamic | 部分 | 动态翻页、UP 主头像栏、指定作者筛选、置顶与隐藏、四种排序、在线标记、作者未读红点、视频筛选、文字与图文发布、标题、关闭评论、点赞、转发和删除本人动态。最多选 18 张静态图片。投票已按 DynamicVoteModels 与 DynamicVoteDialog 移植模型、payload 合并、单选/多选切换、截止与已投判定和请求体（DynamicVotePolicy.swift），投票卡片从 additional.vote 识别并兼容旧的 major.vote，并新增 getVoteInfo、doVote、vote/create、vote/update 四个接口，Service 增加 JSON body POST 通道；建票与改票的模型和校验（标题、2..20 个选项、choice_cnt、60 秒到 90 天）也已移植。预约仍未移植；动态的纯文本编辑已按上游移植（DynamicEditPolicy.swift：upload_id 格式、WBI 签名前的查询字段、标题为空时省略）；自己的动态可在菜单里“编辑动态”，保存后卡片即时显示新正文；编辑会带上已有图片（draw 取 src/宽高、opus 取 url/宽高/大小，按地址去重；字段已用锁定上游的测试样本 SpaceModelsParsingTest.kt:413 与 DynamicOpusAuthorTimestampTest.kt:53 核对），含图动态会把 scene 切到 2 | Activity.swift |
+| Dynamic | 部分 | 动态翻页、UP 主头像栏、指定作者筛选、置顶与隐藏、四种排序、在线标记、作者未读红点、视频筛选、文字与图文发布、标题、关闭评论、点赞、转发和删除本人动态。最多选 18 张静态图片。投票已按 DynamicVoteModels 与 DynamicVoteDialog 移植模型、payload 合并、单选/多选切换、截止与已投判定和请求体（DynamicVotePolicy.swift），投票卡片从 additional.vote 识别并兼容旧的 major.vote，并新增 getVoteInfo、doVote、vote/create、vote/update 四个接口，Service 增加 JSON body POST 通道；建票与改票的模型和校验（标题、2..20 个选项、choice_cnt、60 秒到 90 天）也已移植。预约仍未移植；动态的纯文本编辑已按上游移植（DynamicEditPolicy.swift：upload_id 格式、WBI 签名前的查询字段、标题为空时省略）；自己的动态可在菜单里“编辑动态”，保存后卡片即时显示新正文；编辑会带上已有图片（draw 取 src/宽高、opus 取 url/宽高/大小，按地址去重；字段已用锁定上游的测试样本 SpaceModelsParsingTest.kt:413 与 DynamicOpusAuthorTimestampTest.kt:53 核对），图片按上游放在 dyn_req.pics 而不是 content；含图动态会把 scene 切到 2，话题与发布选项可随编辑传入（DynamicEditTopic/DynamicEditOption） | Activity.swift |
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及图片评论回复，一级评论可手动同步到动态，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |
 | ArticleDetail | 部分 | 正文、图片、文集、作者、赞、收藏和评论。复杂富文本可打开官方排版 | Reading.swift |

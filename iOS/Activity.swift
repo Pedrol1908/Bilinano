@@ -188,7 +188,8 @@ struct UpdateCard: View {
         .padding(14).background(Color.paper, in: .rect(cornerRadius: 16))
         .sheet(isPresented: $reposting) { PublishSheet(repost: item.id) {} }
         .sheet(isPresented: $editing) {
-            EditPostSheet(id:item.id,original:shownText,pictures:item.pictures) { edited = $0 }
+            EditPostSheet(id:item.id,original:shownText,pictures:item.pictures,
+                          topic:item.topic["id"].int > 0 ? DynamicEditTopic(id:item.topic["id"].int,name:item.topic["name"].text) : nil) { edited = $0 }
                 .presentationDetents([.medium,.large])
         }
         .problem($failure)
@@ -290,16 +291,18 @@ private struct EditPostSheet: View {
     let id: String
     let original: String
     let pictures: [DynamicPicture]
+    let topic: DynamicEditTopic?
     let onSaved: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(Library.self) private var library
     @State private var text: String
     @State private var busy = false
     @State private var failure: String?
-    init(id:String,original:String,pictures:[DynamicPicture],onSaved:@escaping (String)->Void) {
+    init(id:String,original:String,pictures:[DynamicPicture],topic:DynamicEditTopic? = nil,onSaved:@escaping (String)->Void) {
         self.id = id
         self.original = original
         self.pictures = pictures
+        self.topic = topic
         self.onSaved = onSaved
         _text = State(initialValue: original)
     }
@@ -333,7 +336,8 @@ private struct EditPostSheet: View {
             try await Service.shared.editDynamic(dynamicID:id,text:value,title:"",
                                                  csrf:await Service.shared.csrf,
                                                  mid:library.account?.id ?? 0,
-                                                 pictures:pictures)
+                                                 pictures:pictures,
+                                                 topic:topic)
             onSaved(value)
             dismiss()
         } catch { failure = error.localizedDescription }

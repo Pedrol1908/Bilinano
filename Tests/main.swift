@@ -2190,10 +2190,16 @@ check(pictureEdit?["scene"] as? Int == 2,"the scene can be overridden for a pict
 let pictureList = [DynamicPicture(url:"https://i0.hdslb.com/a.jpg",width:1200,height:900,size:2048)]
 let pictureBody = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:"",uploadID:"u",
                                          pictures:pictureList))?["dyn_req"] as? [String:Any]
-let picturePics = pictureBody?["content"] as? [String:Any]
+let picturePics = pictureBody?["pics"] as? [[String:Any]]
 check(pictureBody?["scene"] as? Int == 2,"pictures switch the scene to 2")
-check((picturePics?["pics"] as? [[String:Any]])?.first?["img_src"] as? String == "https://i0.hdslb.com/a.jpg","edit keeps the existing picture")
-check((picturePics?["pics"] as? [[String:Any]])?.first?["img_width"] as? Int == 1200 && (picturePics?["pics"] as? [[String:Any]])?.first?["img_height"] as? Int == 900,"edit keeps the picture size fields")
+check(picturePics?.first?["img_src"] as? String == "https://i0.hdslb.com/a.jpg","edit keeps the existing picture")
+check(picturePics?.first?["img_width"] as? Int == 1200 && picturePics?.first?["img_height"] as? Int == 900,"edit keeps the picture size fields")
+let topicEdit = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:"",uploadID:"u",
+                                         topic:DynamicEditTopic(id:12,name:"测试话题")))?["dyn_req"] as? [String:Any]
+check((topicEdit?["topic"] as? [String:Any])?["id"] as? Int == 12 && (topicEdit?["topic"] as? [String:Any])?["name"] as? String == "测试话题","edit carries the topic")
+let optionEdit = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:"",uploadID:"u",
+                                          option:DynamicEditOption(privatePub:1,closeComment:1)))?["dyn_req"] as? [String:Any]
+check((optionEdit?["option"] as? [String:Any])?["private_pub"] as? Int == 1 && (optionEdit?["option"] as? [String:Any])?["close_comment"] as? Int == 1,"edit carries the publish options")
 check(DynamicPicture(url:"u",width:1,height:2,size:0).fields["img_size"] as? Double == 0,"picture size can be zero")
 
 // Update.pictures follows the pinned upstream fixtures:

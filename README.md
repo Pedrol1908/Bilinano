@@ -16,6 +16,16 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.86 的变化
+
+动态编辑补齐上游请求形状：
+
+- 已有图片改放到 `dyn_req.pics`（上游字段位置），不再塞进 `content`；编辑带图动态时 scene 仍切到 2。
+- 编辑可携带话题（`DynamicEditTopic`：id、name、from_source、from_topic_id）与发布选项（`DynamicEditOption`：private_pub、timer_pub_time、close_comment、up_choose_comment）。
+- 动态卡片打开“编辑动态”时，会把原动态的话题一并带入保存请求。
+
+本轮只改请求体与编辑接线，没有在构建机出包；真实编辑接口是否接受话题与选项仍需真机核对。
+
 ## 0.4.85 的变化
 
 社区片段可以手工标记并提交：

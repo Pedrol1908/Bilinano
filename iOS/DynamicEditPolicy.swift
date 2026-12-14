@@ -12,6 +12,29 @@ struct DynamicPicture: Equatable, Sendable {
     }
 }
 
+struct DynamicEditTopic: Equatable, Sendable {
+    let id: Int
+    let name: String
+    var fields: [String: Any] {
+        ["id": id, "name": name, "from_source": "dyn.web.list", "from_topic_id": 0]
+    }
+}
+
+struct DynamicEditOption: Equatable, Sendable {
+    var privatePub: Int?
+    var timerPubTime: Int?
+    var closeComment: Int?
+    var upChooseComment: Int?
+    var fields: [String: Any] {
+        var out: [String: Any] = [:]
+        if let value = privatePub { out["private_pub"] = value }
+        if let value = timerPubTime { out["timer_pub_time"] = value }
+        if let value = closeComment { out["close_comment"] = value }
+        if let value = upChooseComment { out["up_choose_comment"] = value }
+        return out
+    }
+}
+
 enum DynamicEdit {
     // upload_id is "{mid}_{epochSeconds}_{1000...9999}".
     static func uploadID(mid: Int, seconds: Int, random: Int) -> String {
@@ -28,16 +51,19 @@ enum DynamicEdit {
 
     // The create path uses scene 1 for text and 2 when pictures are attached.
     static func body(dynamicID: String, text: String, title: String, uploadID: String,
-                     pictures: [DynamicPicture] = [], scene: Int? = nil) throws -> [String: Any] {
+                     pictures: [DynamicPicture] = [], scene: Int? = nil,
+                     topic: DynamicEditTopic? = nil, option: DynamicEditOption? = nil) throws -> [String: Any] {
         guard !dynamicID.trimmed.isEmpty else { throw Failure("无法识别该动态") }
         let raw = text.trimmed
         guard !raw.isEmpty else { throw Failure("内容不能为空") }
         var content: [String: Any] = ["contents": [["type": 1, "raw_text": raw, "biz_id": ""]]]
         let name = title.trimmed
         if !name.isEmpty { content["title"] = name }
-        if !pictures.isEmpty { content["pics"] = pictures.map(\.fields) }
-        return ["dyn_req": ["content": content, "scene": scene ?? (pictures.isEmpty ? 1 : 2),
-                            "upload_id": uploadID],
-                "dyn_id_str": dynamicID]
+        var request: [String: Any] = ["content": content, "scene": scene ?? (pictures.isEmpty ? 1 : 2),
+                                      "upload_id": uploadID]
+        if !pictures.isEmpty { request["pics"] = pictures.map(\.fields) }
+        if let topic = topic, topic.id > 0 { request["topic"] = topic.fields }
+        if let option = option { request["option"] = option.fields }
+        return ["dyn_req": request, "dyn_id_str": dynamicID]
     }
 }
