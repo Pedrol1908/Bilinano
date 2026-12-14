@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.4.53 功能对照
+# BiliPai 0.13.3 与 iOS 0.4.54 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -73,7 +73,7 @@
 | AudioMode | 部分 | 听视频、系统音频输出选择、后台音频和系统播放控制，需真机验证耳机与锁屏 | Transport.swift |
 | Bangumi | 部分 | 索引、时间表、番剧和影视分区，筛选维度有限 | Discovery.swift |
 | BangumiDetail | 部分 | 选集、简介、评分、追番与取消，缺少完整章节与课程 | Space.swift |
-| BangumiReview | 部分 | 短评、长评和阅读全文；短评的发布、修改、删除与点赞/点踩已按上游移植（BangumiReviewPolicy.swift，评分夹在 2–10、内容去空白、review_type 固定 2），界面入口未接 | Space.swift |
+| BangumiReview | 部分 | 短评、长评和阅读全文；短评的发布、修改、删除与点赞/点踩已按上游移植（BangumiReviewPolicy.swift，评分夹在 2–10、内容去空白、review_type 固定 2）；点评页可写短评、长按行点赞或点踩、本人可改可删 | Space.swift |
 | BangumiPlayer | 部分 | 播放平台允许的剧集，可按平台标记自动跳过片头片尾。缺少部分番剧专项播放策略 | Transport.swift |
 | Partition | 有实现 | 由上游提取 21 个分区和 5 类影视映射 | Discovery.swift |
 | Category | 部分 | 分区内容、分页和排行榜，未覆盖全部排序 | Browse.swift |

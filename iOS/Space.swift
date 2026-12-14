@@ -253,6 +253,64 @@ struct Schedule: View {
         }.navigationTitle("追番时间表")
     }
 }
+// BangumiReviewRepository: the score is clamped to 2...10 by the service layer, so
+// the stepper only offers that range.
+private struct ShortReviewEditor: View {
+    let media: Int
+    let edit: ReviewEdit
+    @Environment(\.dismiss) private var dismiss
+    @State private var score:Int
+    @State private var content:String
+    @State private var share = false
+    @State private var busy = false
+    @State private var failure:String?
+    init(media:Int,edit:ReviewEdit) {
+        self.media = media
+        self.edit = edit
+        _score = State(initialValue: min(10,max(2,edit.score)))
+        _content = State(initialValue: edit.content)
+    }
+    private var isNew:Bool { edit.id == 0 }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("评分") {
+                    Stepper("评分 \(score)",value:$score,in:2...10)
+                }
+                Section("短评") {
+                    TextField("写点什么",text:$content,axis:.vertical).lineLimit(4...10)
+                    if isNew { Toggle("同时转发到动态",isOn:$share) }
+                }
+                if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+            }
+            .navigationTitle(isNew ? "写短评" : "修改短评").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button(busy ? "提交中…" : "发布") { Task { await submit() } }
+                        .disabled(busy || content.trimmed.isEmpty)
+                }
+            }
+        }
+    }
+    private func submit() async {
+        busy = true
+        failure = nil
+        defer { busy = false }
+        do {
+            let csrf = await Service.shared.csrf
+            if isNew {
+                try await Service.shared.postBangumiReview(mediaID:media,score:score,content:content,
+                                                           shareFeed:share,csrf:csrf)
+            } else {
+                try await Service.shared.modifyBangumiReview(mediaID:media,reviewID:edit.id,score:score,
+                                                             content:content,csrf:csrf)
+            }
+            dismiss()
+        } catch { failure = error.localizedDescription }
+    }
+}
+
 private struct ReviewRow: Identifiable {
     let id: String
     let data: Wire
@@ -262,10 +320,20 @@ private struct ReviewRow: Identifiable {
         if id.isEmpty { return nil }
     }
 }
+private struct ReviewEdit: Identifiable {
+    let id: Int          // 0 means a new short review
+    let score: Int
+    let content: String
+    static let blank = ReviewEdit(id:0,score:6,content:"")
+}
+
 private struct Reviews: View {
     let media: Int
+    @Environment(Library.self) private var library
     @State private var long = false
     @State private var page = CursorPage<ReviewRow>()
+    @State private var editor:ReviewEdit?
+    @State private var deleting:Int?
     var body: some View {
         List {
             Picker("剧评",selection: $long) { Text("短评").tag(false); Text("长评").tag(true) }.pickerStyle(.segmented)
@@ -284,9 +352,51 @@ private struct Reviews: View {
                         NavigationLink("阅读长评") { ArticlePage(id:item["article_id"].int) }
                     }
                 }.padding(.vertical,5)
+                 .contextMenu {
+                     if !long,let id = Int(review.id) {
+                         Button("点赞") { react(id,like:true) }
+                         Button("点踩") { react(id,like:false) }
+                         if item["author"]["mid"].int == library.account?.id {
+                             Button("修改短评") {
+                                 editor = ReviewEdit(id:id,score:Int(item["score"].text) ?? 6,
+                                                     content:item["content"].text.plain)
+                             }
+                             Button("删除短评",role:.destructive) { deleting = id }
+                         }
+                     }
+                 }
             }
             CursorFooter(page: page,load: load)
         }.navigationTitle("剧评").task(id: long) { page = CursorPage(); await load(true) }.refreshable { await load(true) }
+            .toolbar {
+                if !long {
+                    ToolbarItem(placement:.primaryAction) { Button("写短评") { editor = .blank } }
+                }
+            }
+            .sheet(item:$editor) { edit in
+                ShortReviewEditor(media:media,edit:edit).presentationDetents([.medium,.large])
+            }
+            .confirmationDialog("确定删除这条短评？",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting = nil } }),presenting:deleting) { id in
+                Button("删除",role:.destructive) { remove(id) }
+            }
+    }
+    private func react(_ id:Int,like:Bool) {
+        Task {
+            do {
+                try await Service.shared.reactBangumiReview(mediaID:media,reviewID:id,like:like,
+                                                            csrf:await Service.shared.csrf)
+            } catch { page.error = error.localizedDescription }
+        }
+    }
+    private func remove(_ id:Int) {
+        Task {
+            do {
+                try await Service.shared.deleteBangumiReview(mediaID:media,reviewID:id,
+                                                             csrf:await Service.shared.csrf)
+                deleting = nil
+                await load(true)
+            } catch { page.error = error.localizedDescription }
+        }
     }
     private func load(_ reset: Bool) async {
         await page.fetch(reset) { cursor in
