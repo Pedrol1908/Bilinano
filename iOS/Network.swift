@@ -346,9 +346,15 @@ actor Service {
 
     // JSON body POST: query fields stay in the URL, the object becomes the body.
     // exchange() already switches Content-Type and skips the form encoding.
-    func requestJSON(_ api: Endpoint, _ params: [String: String] = [:], body: [String: Any]) async throws -> Wire {
+    func requestJSON(_ api: Endpoint, _ params: [String: String] = [:], body: [String: Any],
+                     signed: Bool = false) async throws -> Wire {
+        var fields = params
+        if signed {
+            let key = try await getKey(wifi: false)
+            fields = WBI.signed(params, secret: key, time: Int(Date.now.timeIntervalSince1970))
+        }
         let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
-        let raw = try await exchange(api, params, json: data)
+        let raw = try await exchange(api, fields, json: data)
         return try decode(raw.0)
     }
 

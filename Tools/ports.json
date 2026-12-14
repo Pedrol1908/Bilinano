@@ -146,6 +146,10 @@
   "SpaceShopPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/data/repository/SpaceShopRepository.kt"
   ],
+  "DynamicEditPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt"
+  ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",
@@ -316,6 +320,8 @@
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicScreen.kt"
   ],
   "Social.swift Discussion.swift Activity.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicScreenStatePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicScreen.kt",
@@ -323,15 +329,13 @@
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/comment/CommentDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicRepository.kt",
-    "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/TopicRepository.kt"
   ],
   "PictureUpload.swift PicturePicker.swift": [
-    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/message/ChatViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/message/ChatMessageMutationPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/MessageRepository.kt",

@@ -1779,4 +1779,22 @@ check(SpaceShop.webURL("bilibili://mall?url=https%3A%2F%2Fmall.bilibili.com%2Fb"
 check(SpaceShop.webURL("javascript:alert(1)") == nil && SpaceShop.webURL("/relative/path") == nil,"shop web url rejects other schemes")
 check(SpaceShop.webURL("bilibili://mall?url=javascript:alert(1)") == nil && SpaceShop.webURL("") == nil,"shop web url rejects an unsafe target")
 
+// DynamicCreateRepository.edit: upload id format, signed query and the text body.
+check(DynamicEdit.uploadID(mid:8,seconds:1_700_000_000,random:1234) == "8_1700000000_1234","edit upload id")
+check(DynamicEdit.uploadID(mid:8,seconds:1,random:99).hasSuffix("_1000") && DynamicEdit.uploadID(mid:8,seconds:1,random:99999).hasSuffix("_9999"),"upload id random is clamped")
+let editQuery = DynamicEdit.query(csrf:"t",uploadID:"u")
+check(editQuery.count == 5 && editQuery["platform"] == "web" && editQuery["csrf"] == "t" && editQuery["w_dyn_req.upload_id"] == "u","edit query fields")
+check(editQuery["x-bili-device-req-json"]?.contains("333.1368") == true && editQuery["w_dyn_req.meta"]?.contains("create.dynamic.web") == true,"edit query json payloads")
+let editBody = try? DynamicEdit.body(dynamicID:"900",text:" 改了 ",title:"",uploadID:"u")
+let editReq = editBody?["dyn_req"] as? [String:Any]
+let editContent = editReq?["content"] as? [String:Any]
+let editContents = editContent?["contents"] as? [[String:Any]]
+check(editBody?["dyn_id_str"] as? String == "900" && editReq?["scene"] as? Int == 1 && editReq?["upload_id"] as? String == "u","edit body shape")
+check(editContents?.first?["raw_text"] as? String == "改了" && editContents?.first?["type"] as? Int == 1,"edit body keeps the trimmed text")
+check(editContent?["title"] == nil,"an empty title is omitted")
+let titledEdit = (try? DynamicEdit.body(dynamicID:"900",text:"改",title:" 标题 ",uploadID:"u"))?["dyn_req"] as? [String:Any]
+check((titledEdit?["content"] as? [String:Any])?["title"] as? String == "标题","a title is trimmed and kept")
+check((try? DynamicEdit.body(dynamicID:" ",text:"改",title:"",uploadID:"u")) == nil,"a blank dynamic id is rejected")
+check((try? DynamicEdit.body(dynamicID:"900",text:"   ",title:"",uploadID:"u")) == nil,"empty text is rejected")
+
 print("Passed \(checks) BiliPai policy and model checks.")
