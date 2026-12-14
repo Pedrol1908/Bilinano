@@ -384,6 +384,14 @@ extension Service {
         _ = try await request(.updateBangumiFollowStatus,
                               ["season_id":String(seasonID),"status":String(status),"csrf":csrf])
     }
+    func updateBangumiFollowStatusBatch(seasonIDs:[Int],status:Int) async throws {
+        guard BangumiFollowStatus(rawValue: status) != nil else { throw Failure("追番状态无效") }
+        let ids = seasonIDs.filter { $0 > 0 }
+        guard !ids.isEmpty else { throw Failure("请选择番剧") }
+        _ = try await request(.updateBangumiFollowStatusBatch,
+                              ["season_id":ids.map(String.init).joined(separator:","),
+                               "status":String(status),"csrf":csrf])
+    }
     func followGroups() async throws -> [FollowGroup] {
         try FollowGroupOrder.items(try await request(.getSortableFollowGroups))
     }

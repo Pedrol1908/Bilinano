@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.4.95 功能对照
+# BiliPai 0.13.3 与 iOS 0.4.96 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -26,7 +26,7 @@
 | PersonalRecap | 部分 | 本机最近 400 条分集与视频的时间段统计、作者排行。进度合计不代表真实观看总时长 | History.swift |
 | Favorite | 部分 | 收藏夹新建、编辑、删除、搜索、排序、清理失效项及视频的批量移除、移动与复制。也可批量缓存已加载或选中的普通视频。非视频收藏（文章、笔记、已发布笔记、话题、课程）的解析、分页与移除映射已按上游移植（FavoriteCategoryPolicy.swift），收藏夹页可进入“非视频收藏”，按分类分页、左滑移除；五类都能移除，文章走 favoriteOpusAction 的 opus 请求体（action 3 收藏 / 4 取消） | ShelfBrowser.swift |
 | FavoriteSubscribed | 部分 | 我的追番与订阅中浏览订阅收藏夹及合集 | Space.swift |
-| Subscriptions | 部分 | 已关注的番剧和影视，详情页可切换“想看/在看/看过”追番状态（BangumiFollowStatus，pgc/web/follow/status/update）；我的追番/追剧页可按状态筛选（全部/想看/在看/看过，getMyFollowBangumi 的 follow_status）；缺少批量状态操作 | Space.swift |
+| Subscriptions | 部分 | 已关注的番剧和影视，详情页可切换“想看/在看/看过”追番状态（BangumiFollowStatus，pgc/web/follow/status/update）；我的追番/追剧页可按状态筛选（全部/想看/在看/看过，getMyFollowBangumi 的 follow_status），并支持批量选择后设置追番状态（updateBangumiFollowStatusBatch） | Space.swift |
 | LikedVideos | 有实现 | 我的点赞视频，受平台可见性限制 | Browse.swift |
 | WatchLater | 有实现 | 加入、移出、单条撤销、自动分页、刷新已加载页、搜索、未看完筛选、排序、批量移动、复制和清理。按显示顺序播放或全部听，临时听视频队列不会覆盖原队列。支持已显示或所选普通视频的分集批量缓存。移除操作先确认再同步，尚未验证真实账号与列表更新 | ShelfBrowser.swift |
 | LiveList | 部分 | 首页直播频道及推荐，限哔哩哔哩 | Catalog.swift |

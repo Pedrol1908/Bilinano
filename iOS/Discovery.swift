@@ -73,6 +73,8 @@ struct BrowsePage: View {
     @State private var page = Pages()
     @State private var filter = ""
     @State private var followStatus = 0
+    @State private var selecting = false
+    @State private var selected = Set<Int>()
     @State private var message: String?
     private var rows: [Media] {
         page.items.filter { filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) || $0.name.localizedCaseInsensitiveContains(filter) }
@@ -92,6 +94,14 @@ struct BrowsePage: View {
                     ForEach(rows) { row in
                         if row.kind == .user {
                             PersonRow(user: row).swipeActions { relationActions(row) }
+                        } else if selecting, row.kind == .season {
+                            Button { toggleSelection(row.season) } label: {
+                                HStack(spacing:8) {
+                                    Image(systemName: selected.contains(row.season) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(selected.contains(row.season) ? .tint : .secondary)
+                                    VideoCard(item: row, compact: true)
+                                }
+                            }.buttonStyle(.plain)
                         } else { VideoCard(item: row, compact: true) }
                     }
                     PagerFooter(page: page) { await load(false) }
@@ -102,6 +112,19 @@ struct BrowsePage: View {
             .toolbar {
                 if case .area(let id, let title) = source {
                     NavigationLink("排行榜") { BrowsePage(source: .rank(id,title)) }
+                }
+                if case .following(_, _) = source {
+                    Button(selecting ? "完成" : "批量") {
+                        selecting.toggle()
+                        if !selecting { selected.removeAll() }
+                    }
+                    if selecting {
+                        Menu("设为…") {
+                            ForEach(BangumiFollowStatus.allCases,id:\.rawValue) { option in
+                                Button(option.label) { Task { await batch(option.rawValue) } }
+                            }
+                        }.disabled(selected.isEmpty)
+                    }
                 }
             }
             .searchable(text: $filter,prompt: "在已加载内容中搜索")
@@ -119,6 +142,18 @@ struct BrowsePage: View {
                 Button("移出黑名单") { Task { await change(row.mid,act:6) } }
             }
         }
+    }
+    private func toggleSelection(_ season:Int) {
+        guard season > 0 else { return }
+        if selected.contains(season) { selected.remove(season) } else { selected.insert(season) }
+    }
+    private func batch(_ status:Int) async {
+        guard !selected.isEmpty else { return }
+        do {
+            try await Service.shared.updateBangumiFollowStatusBatch(seasonIDs:Array(selected),status:status)
+            selected.removeAll(); selecting = false
+            await load(true)
+        } catch { message = error.localizedDescription }
     }
     private func change(_ mid:Int, act:Int) async {
         guard let me = library.account else { library.showLogin = true; return }

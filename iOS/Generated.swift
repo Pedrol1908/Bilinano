@@ -125,6 +125,7 @@ struct Endpoint: Sendable {
     static let followBangumi = Endpoint(url: "https://api.bilibili.com/pgc/web/follow/add", post: true)
     static let unfollowBangumi = Endpoint(url: "https://api.bilibili.com/pgc/web/follow/del", post: true)
     static let updateBangumiFollowStatus = Endpoint(url: "https://api.bilibili.com/pgc/web/follow/status/update", post: true)
+    static let updateBangumiFollowStatusBatch = Endpoint(url: "https://api.bilibili.com/pgc/web/follow/status/update", post: true)
     static let getBangumiShortReviews = Endpoint(url: "https://api.bilibili.com/pgc/review/short/list", post: false)
     static let getBangumiLongReviews = Endpoint(url: "https://api.bilibili.com/pgc/review/long/list", post: false)
     static let getTimeline = Endpoint(url: "https://api.bilibili.com/pgc/web/timeline", post: false)
