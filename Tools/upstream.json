@@ -123,6 +123,8 @@
     "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuSettingsPolicy.kt": "0ab3ac8cfa59e86a5ed01fcee75c80bb5c3a1e62758fe365cc7385f700c47a96",
     "app/src/main/java/com/android/purebilibili/feature/live/LiveFollowingScreen.kt": "5c27c15579be63ff766a47567557beae543850b1ac4f9ea860015345c538be01",
     "app/src/main/java/com/android/purebilibili/feature/live/LiveMatchScreen.kt": "4857f92ab2e6bfa16951de954d65a1cff2fdb3ebfc464ce8f75c0f19d60d87ad",
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt": "4d80b346a5dae8474c2bf1945454a54a54c3444c79cb971633bfaed66866a6d6",
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPreferencesPolicy.kt": "d7f48739aa6826168780690f053f97a7d0693821cdbb009ec563444f8111759d",
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlayerScreen.kt": "f5d19b3ffc211061cb01c9d7e1f1e516b57ea7d16bb3775ff3bcd9e58774d264",
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlayerViewModel.kt": "cabfe3f147c347ce8b42edd0eb92cd9a1381b1a50bd945e3a62e1bbf29bc9dea",
     "app/src/main/java/com/android/purebilibili/feature/live/LiveRealtimeMessagePolicy.kt": "8ba2cd05702997a9b3436b8e19084359194676fb44831aac562c636a2a01ed3d",

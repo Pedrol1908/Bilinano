@@ -1458,4 +1458,51 @@ check(centredZoom.x == 0 && centredZoom.y == 0,"zoom around the centre keeps the
 let cornerZoom = PlayerZoom.pinch(x:0,y:0,centroid:(0,0),dx:0,dy:0,old:1,new:2,width:400,height:200)
 check(cornerZoom.x == 200 && cornerZoom.y == 100,"zoom around a corner pans toward it")
 
+
+// LivePlaybackPolicy: candidate order, quality table, advance, recovery and probes.
+let liveWire = Wire(["current_quality":10000,"playurl_info":["playurl":[
+    "g_qn_desc":[["qn":10000,"desc":"原画"],["qn":400,"desc":"蓝光"]],
+    "stream":[
+        ["protocol_name":"http_stream","format":[["format_name":"flv","codec":[
+            ["codec_name":"avc","current_qn":10000,"accept_qn":[10000,400],"base_url":"/live/a.flv","url_info":[["host":"https://a.example.org","extra":"?token=1"]]]]]]],
+        ["protocol_name":"http_hls","format":[["format_name":"fmp4","codec":[
+            ["codec_name":"avc","current_qn":10000,"accept_qn":[10000,400],"base_url":"/live/b.m3u8","url_info":[["host":"https://b.example.org","extra":"?token=2"],["host":"https://c.example.org","extra":"?token=3"]]]]]]]
+    ]]]])
+let liveRoom = Live.read(liveWire,requestedQn:10000)!
+check(liveRoom.candidates.count == 2 && liveRoom.candidates[0].protocolName == "http_hls","HLS candidate sorts first")
+check(liveRoom.primaryURL == "https://b.example.org/live/b.m3u8?token=2" && liveRoom.hlsURL == liveRoom.primaryURL,"primary and HLS URL")
+check(liveRoom.candidates[0].urls.count == 2 && liveRoom.candidates[0].currentQuality == 10000,"candidate URLs and quality")
+check(liveRoom.qualityList.map(\.qn) == [10000,400],"accept_qn wins over the shared table")
+check(liveRoom.candidates[1].formatName == "flv" && liveRoom.candidates[1].urls.first == "https://a.example.org/live/a.flv?token=1","fallback candidate keeps its own URL")
+check(Live.read(Wire(["durl":[["url":"https://a.example.org/x.flv"]]]),requestedQn:80)?.candidates.first?.formatName == "flv","durl fallback")
+check(Live.read(Wire(["durl":[]]),requestedQn:80) == nil,"no live source")
+check(Live.defaultQuality(video:80) == 400 && Live.defaultQuality(video:64) == 250 && Live.defaultQuality(video:32) == 150 && Live.defaultQuality(video:16) == 80,"live quality tiers")
+check(LiveQuality.label(10000) == "原画" && LiveQuality.label(123) == "123","quality labels")
+check(Live.recovery(.behindLiveWindow) == .seekToLiveEdge && Live.recovery(.http(404)) == .tryNextSource && Live.recovery(.http(200)) == LiveRecovery.none,"error recovery table")
+check(Live.recovery(.connection) == .tryNextSource && Live.recovery(.decoding) == .tryNextSource && Live.recovery(.other) == LiveRecovery.none,"io and decoder failures retry")
+check(Live.advance(liveRoom,candidate:0,url:0) == .nextSource(candidate:0,url:1,play:"https://c.example.org/live/b.m3u8?token=3"),"next URL inside the candidate")
+check(Live.advance(liveRoom,candidate:0,url:1) == .nextSource(candidate:1,url:0,play:"https://a.example.org/live/a.flv?token=1"),"next candidate after the last URL")
+check(Live.advance(liveRoom,candidate:1,url:0) == .reloadCurrentQuality(qn:10000),"reload when every source is spent")
+check(Live.advance(liveRoom,candidate:5,url:0) == .reloadCurrentQuality(qn:10000),"unknown candidate reloads")
+let threeLines = LiveResolved(requestedQuality:400,candidates:[
+    LiveCandidate(protocolName:"http_hls",formatName:"fmp4",codecName:"avc",
+        urls:["https://a.example.org/1","https://b.example.org/2","https://c.example.org/3"],
+        currentQuality:400,qualityList:[])])
+check(Live.advance(threeLines,candidate:0,url:0,cooling:{ $0.contains("b.example.org") }) == .nextSource(candidate:0,url:2,play:"https://c.example.org/3"),"a cooling host is skipped inside the candidate")
+check(Live.advance(threeLines,candidate:0,url:0,cooling:{ _ in true }) == .nextSource(candidate:0,url:1,play:"https://b.example.org/2"),"an entirely cooling candidate still advances one line")
+check(Live.hasAlternative(liveRoom,candidate:0,url:0,fallback:0) && !Live.hasAlternative(liveRoom,candidate:1,url:0,fallback:0),"alternative source detection")
+check(Live.hasAlternative(LiveResolved(requestedQuality:80,candidates:[]),candidate:0,url:0,fallback:2),"fallback URL count without candidates")
+check(Live.preferredIndex(liveRoom.candidates,preference:"http_stream|flv|avc") == 1,"stored preference")
+check(Live.preferredIndex(liveRoom.candidates,preference:"http_hls|ts|avc") == 0 && Live.preferredIndex(liveRoom.candidates,preference:nil) == 0,"missing format falls back to protocol")
+check(Live.shouldScheduleFirstFrameTimeout(playURL:"https://a.example.org/x",playWhenReady:true,ready:false,alternative:true) && !Live.shouldScheduleFirstFrameTimeout(playURL:nil,playWhenReady:true,ready:false,alternative:true),"first frame timeout budget")
+check(Live.shouldRecoverUnexpectedEnd(ended:true,playWhenReady:true,roomLive:true,mini:false) && !Live.shouldRecoverUnexpectedEnd(ended:true,playWhenReady:true,roomLive:true,mini:true),"unexpected live end")
+check(Live.shouldAutoExitFullscreenOnEnded(ended:true,enabled:true,confirmedEnded:true,fullscreen:true) && !Live.shouldAutoExitFullscreenOnEnded(ended:true,enabled:false,confirmedEnded:true,fullscreen:true),"auto exit fullscreen")
+check(Live.shouldAutoEnterMiniPlayer(enabled:true,active:true,matches:true,playWhenReady:true,bufferingOrReady:true,stopOnExit:false) && !Live.shouldAutoEnterMiniPlayer(enabled:true,active:true,matches:true,playWhenReady:true,bufferingOrReady:true,stopOnExit:true),"auto mini player")
+let liveProbes = ["b.example.org":LiveProbe(reachable:true,latencyMS:90),"c.example.org":LiveProbe(reachable:true,latencyMS:40),"a.example.org":LiveProbe(reachable:false,latencyMS:10)]
+let liveFastest = Live.fastest(liveRoom.candidates,active:0,probes:liveProbes)
+check(liveFastest?.candidate == 0 && liveFastest?.url == 1 && liveFastest?.latency == 40,"fastest reachable host inside the active candidate")
+check(Live.fastest(liveRoom.candidates,active:0,probes:["a.example.org":LiveProbe(reachable:true,latencyMS:5)])?.candidate == 1,"fall back to another candidate when the active one is unreachable")
+check(Live.fastest(liveRoom.candidates,active:0,probes:[:]) == nil,"no probes no target")
+check(Live.host("https://B.example.org/x") == "b.example.org","host extraction")
+
 print("Passed \(checks) BiliPai policy and model checks.")

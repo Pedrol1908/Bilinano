@@ -270,21 +270,21 @@ extension Service {
         return try await Streams(request(.getPlayUrlLegacy,params),preference:preference)
     }
 
-    func liveURL(room: Int) async throws -> URL {
+    func livePlayback(room:Int,quality:Int = Live.defaultQuality(video:80)) async throws -> LiveResolved {
         let data = try await request(.getLivePlayUrl, [
-            "room_id":"\(room)","protocol":"0,1","format":"0,1,2","codec":"0,1","platform":"web","qn":"10000","ptype":"8"
+            "room_id":"\(room)","protocol":"0,1","format":"0,1,2","codec":"0,1","platform":"web","qn":"\(quality)","ptype":"8"
         ])
-        for stream in data["playurl_info"]["playurl"]["stream"].list where stream["protocol_name"].text.contains("hls") {
-            for format in stream["format"].list {
-                for codec in format["codec"].list {
-                    for line in codec["url_info"].list {
-                        let path = line["host"].text + codec["base_url"].text + line["extra"].text
-                        if let url = path.secureURL { return url }
-                    }
-                }
-            }
+        guard let resolved = Live.read(data,requestedQn:quality) else { throw Failure("该直播间未提供可用的播放地址") }
+        return resolved
+    }
+    // The candidate list keeps protocol, format and codec order so the room can
+    // switch lines and quality without another signed request.
+    func liveURL(room: Int) async throws -> URL {
+        let resolved = try await livePlayback(room:room)
+        guard let path = resolved.hlsURL,let url = path.secureURL else {
+            throw Failure("该直播间未提供 HLS 播放地址")
         }
-        throw Failure("该直播间未提供 HLS 播放地址")
+        return url
     }
 
     func cacheDetails(for item:Media,duration:Int,wifi:Bool) async throws -> (tracks:[CaptionTrack],chapters:[Chapter]) {

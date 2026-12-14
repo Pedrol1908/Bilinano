@@ -103,6 +103,11 @@
     "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt"
   ],
+  "LivePlaybackPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPreferencesPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/LiveModels.kt"
+  ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",
@@ -390,11 +395,11 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/FavoriteModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/LiveModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicModels.kt",
     "core-data/src/main/java/com/android/purebilibili/core/util/FormatUtils.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SearchModels.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/HistoryModels.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/LiveModels.kt"
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/HistoryModels.kt"
   ],
   "Network.swift Account.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
