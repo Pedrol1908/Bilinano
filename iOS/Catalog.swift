@@ -339,6 +339,14 @@ extension Service {
         return vote
     }
 
+    // FollowGroupOrderRepository: the sortable group ids and their new order.
+    func followGroups() async throws -> [Int] {
+        try FollowGroupOrder.groups(try await request(.getSortableFollowGroups))
+    }
+    func updateFollowGroupOrder(_ ids:[Int],csrf:String) async throws {
+        _ = try await request(.updateFollowGroupOrder,FollowGroupOrder.fields(ids,csrf:csrf))
+    }
+
     // BangumiReviewRepository: short and long review pages plus the write actions.
     func bangumiReviews(mediaID:Int,type:BangumiReviewType,cursor:String,sort:Int) async throws -> BangumiReviewPage {
         let data = try await request(type.endpoint,["media_id":String(mediaID),"ps":"20",

@@ -1744,4 +1744,19 @@ check(BangumiReviewRules.deleteFields(mediaID:7,reviewID:3,csrf:"t") == ["media_
 check(BangumiReviewRules.likeFields(mediaID:7,reviewID:3,csrf:"t")["review_type"] == "2","review reaction keeps review_type 2")
 check(BangumiReviewType.short.endpoint.url.hasSuffix("/pgc/review/short/list") && BangumiReviewType.long.endpoint.url.hasSuffix("/pgc/review/long/list"),"review type endpoints")
 
+// FollowGroupOrderRepository: id list rules, drift checks and the form fields.
+let followFields = try? FollowGroupOrder.fields([3,1,2],csrf:"t")
+check(followFields?["tagids"] == "3,1,2" && followFields?["csrf"] == "t","follow order keeps the given order")
+check((try? FollowGroupOrder.fields([],csrf:"t")) == nil && (try? FollowGroupOrder.fields([1,0],csrf:"t")) == nil,"follow order rejects empty or non-positive ids")
+check((try? FollowGroupOrder.fields([1,1],csrf:"t")) == nil && (try? FollowGroupOrder.fields([1,2],csrf:" ")) == nil,"follow order rejects duplicates and a blank csrf")
+check((try? FollowGroupOrder.validate(original:[1,2,3],ordered:[3,1,2])) != nil,"a permutation is accepted")
+check((try? FollowGroupOrder.validate(original:[1,2,3],ordered:[3,1])) == nil,"a shorter list is rejected")
+check((try? FollowGroupOrder.validate(original:[1,2,3],ordered:[1,2,4])) == nil,"a different set is rejected")
+check((try? FollowGroupOrder.validate(current:[1,2,3],original:[1,2,3])) != nil && (try? FollowGroupOrder.validate(current:[1,2,4],original:[1,2,3])) == nil,"server drift is rejected")
+let followGroups = try? FollowGroupOrder.groups(Wire(["data":[["tagid":2],["tagid":7]]]))
+check(followGroups == [2,7],"follow groups parse")
+check((try? FollowGroupOrder.groups(Wire(["data":[["tagid":2],["tagid":2]]]))) == nil,"duplicate groups are rejected")
+check((try? FollowGroupOrder.groups(Wire([String:String]()))) == nil,"missing group data is rejected")
+check(FollowGroupOrder.sortable([0,4,-1,9]) == [4,9],"the default group is dropped")
+
 print("Passed \(checks) BiliPai policy and model checks.")

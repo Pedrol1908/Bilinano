@@ -211,6 +211,8 @@ struct Endpoint: Sendable {
     static let deleteBangumiShortReview = Endpoint(url: "https://api.bilibili.com/pgc/review/short/del", post: true)
     static let likeBangumiReview = Endpoint(url: "https://api.bilibili.com/pgc/review/action/like", post: true)
     static let dislikeBangumiReview = Endpoint(url: "https://api.bilibili.com/pgc/review/action/dislike", post: true)
+    static let getSortableFollowGroups = Endpoint(url: "https://api.bilibili.com/x/relation/tags", post: false)
+    static let updateFollowGroupOrder = Endpoint(url: "https://api.bilibili.com/x/relation/tags/update_sort", post: true)
 }
 
 enum Pai {
