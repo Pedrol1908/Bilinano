@@ -1640,10 +1640,11 @@ import MediaPlayer
         guard config.enabled, !config.activeServer.isEmpty, item.cid > 0, item.bv.hasPrefix("BV") else { return }
         let categories = SponsorBlock.categories.map(\.key).filter { config.behavior($0) != .disabled }
         guard !categories.isEmpty else { return }
-        let base = config.activeServer
+        var bases = [config.activeServer]
+        if SponsorBlock.backupBase != config.activeServer { bases.append(SponsorBlock.backupBase) }
         let bv = item.bv, cid = item.cid
         sponsorWork = Task { [weak self] in
-            let rows = await SponsorBlockClient.fetch(base: base, bvid: bv, cid: cid, categories: categories)
+            let rows = await SponsorBlockClient.fetch(bases: bases, bvid: bv, cid: cid, categories: categories)
             guard !Task.isCancelled else { return }
             self?.sponsorSegments = rows
         }

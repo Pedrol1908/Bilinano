@@ -629,6 +629,17 @@ check(SponsorBlockSegments.skipTarget(segments,at:15,behaviors:autoBehaviors,alr
 let lookup = SponsorBlockClient.segmentsURL(base:"https://bsb.prts.cc/api",bvid:"BV1xx411c7mD",cid:42,categories:["sponsor","intro"])
 check(lookup?.absoluteString.contains("/skipSegments?") == true && lookup?.absoluteString.contains("videoID=BV1xx411c7mD") == true && lookup?.absoluteString.contains("cid=42") == true,"the lookup URL carries the video, part and categories")
 check(SponsorBlockClient.segmentsURL(base:"https://bsb.prts.cc/api",bvid:"",cid:42,categories:["sponsor"]) == nil && SponsorBlockClient.segmentsURL(base:"https://bsb.prts.cc/api",bvid:"BV1",cid:0,categories:["sponsor"]) == nil,"an empty video or part has no lookup URL")
+// 0.4.81 · the hash endpoint groups every matching video.
+check(SponsorBlockClient.hashPrefix("BV1xx411c7mD") == "4df8","the hash prefix is the first four hex digits of sha256")
+check(SponsorBlockClient.hashURL(base:"https://bsb.prts.cc/api",prefix:"4df8")?.absoluteString == "https://bsb.prts.cc/api/skipSegments/4df8","the hash lookup keeps the base path")
+check(SponsorBlockClient.hashURL(base:"https://bsb.prts.cc/api",prefix:"") == nil && SponsorBlockClient.hashURL(base:"https://bsb.prts.cc/api",prefix:"zzzz") == nil,"an invalid prefix has no URL")
+let groupedJSON = Data("""
+[{"videoID":"BV1xx411c7mD","segments":[{"segment":[5,9],"UUID":"g1","category":"intro","actionType":"skip"}]},
+ {"videoID":"BVOTHER","segments":[{"segment":[1,2],"UUID":"g2","category":"sponsor","actionType":"skip"}]}]
+""".utf8)
+let grouped = SponsorBlockSegments.parseGrouped(groupedJSON,bvid:"BV1xx411c7mD")
+check(grouped.count == 1 && grouped.first?.uuid == "g1","only the matching video keeps its segments")
+check(SponsorBlockSegments.parseGrouped(groupedJSON,bvid:"BVNONE").isEmpty,"an unknown video gives no segments")
 
 
 

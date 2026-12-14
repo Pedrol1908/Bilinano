@@ -1,4 +1,5 @@
 // GPL-3.0 · SponsorBlockCommunityPolicy: categories, behaviors, server and segment rules.
+import CryptoKit
 import Foundation
 
 enum SponsorBehavior: String, CaseIterable, Sendable {
@@ -146,6 +147,18 @@ struct SponsorSegment: Equatable, Sendable {
 
 // SponsorBlockClient: best effort segment lookup; failures stay silent.
 enum SponsorBlockClient {
+    // sponsorBlockVideoHashPrefix: sha256 of the BV id, lowercase hex, first four.
+    static func hashPrefix(_ bvid: String) -> String {
+        let digest = SHA256.hash(data: Data(bvid.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return String(hex.prefix(4))
+    }
+
+    static func hashURL(base: String, prefix: String) -> URL? {
+        guard !prefix.isEmpty, prefix.count == 4, prefix.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return URL(string: base.trimmed + "/skipSegments/" + prefix)
+    }
+
     static func segmentsURL(base: String, bvid: String, cid: Int, categories: [String]) -> URL? {
         guard !bvid.isEmpty, cid > 0, !categories.isEmpty else { return nil }
         var components = URLComponents(string: base.trimmed + "/skipSegments")
@@ -158,14 +171,30 @@ enum SponsorBlockClient {
         return components?.url
     }
 
-    static func fetch(base: String, bvid: String, cid: Int, categories: [String]) async -> [SponsorSegment] {
-        guard let url = segmentsURL(base: base, bvid: bvid, cid: cid, categories: categories) else { return [] }
+    private static func load(_ url: URL) async -> Data? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse, http.statusCode == 200 else { return [] }
-        return SponsorBlockSegments.parse(data)
+              let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+        return data
+    }
+
+    // The hash endpoint is tried on every base first, then the plain by-id endpoint.
+    static func fetch(bases: [String], bvid: String, cid: Int, categories: [String]) async -> [SponsorSegment] {
+        let prefix = hashPrefix(bvid)
+        for base in bases where !base.isEmpty {
+            guard let url = hashURL(base: base, prefix: prefix), let data = await load(url) else { continue }
+            let rows = SponsorBlockSegments.parseGrouped(data, bvid: bvid)
+            if !rows.isEmpty { return rows }
+        }
+        for base in bases where !base.isEmpty {
+            guard let url = segmentsURL(base: base, bvid: bvid, cid: cid, categories: categories),
+                  let data = await load(url) else { continue }
+            let rows = SponsorBlockSegments.parse(data)
+            if !rows.isEmpty { return rows }
+        }
+        return []
     }
 }
 
@@ -173,18 +202,35 @@ enum SponsorBlockSegments {
     // SponsorBlock v2 skipSegments: [{segment:[start,end], UUID, category, actionType}]
     static func parse(_ data: Data) -> [SponsorSegment] {
         guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return [] }
-        var rows2: [SponsorSegment] = []
+        return sorted(rows.compactMap { segment($0) })
+    }
+
+    // The hash endpoint groups every matching video: [{videoID, segments:[...]}].
+    static func parseGrouped(_ data: Data, bvid: String) -> [SponsorSegment] {
+        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return [] }
+        var out: [SponsorSegment] = []
         for row in rows {
-            guard let object = row as? [String: Any] else { continue }
-            let pair = object["segment"] as? [Any] ?? []
-            guard pair.count >= 2, let start = number(pair[0]), let end = number(pair[1]),
-                  start >= 0, end > start else { continue }
-            rows2.append(SponsorSegment(start: start, end: end,
-                                        category: (object["category"] as? String ?? "").lowercased(),
-                                        action: (object["actionType"] as? String ?? "skip").lowercased(),
-                                        uuid: object["UUID"] as? String ?? ""))
+            guard let object = row as? [String: Any],
+                  (object["videoID"] as? String ?? "") == bvid,
+                  let list = object["segments"] as? [Any] else { continue }
+            out += list.compactMap { segment($0) }
         }
-        return rows2.sorted { $0.start < $1.start }
+        return sorted(out)
+    }
+
+    private static func segment(_ value: Any) -> SponsorSegment? {
+        guard let object = value as? [String: Any] else { return nil }
+        let pair = object["segment"] as? [Any] ?? []
+        guard pair.count >= 2, let start = number(pair[0]), let end = number(pair[1]),
+              start >= 0, end > start else { return nil }
+        return SponsorSegment(start: start, end: end,
+                              category: (object["category"] as? String ?? "").lowercased(),
+                              action: (object["actionType"] as? String ?? "skip").lowercased(),
+                              uuid: object["UUID"] as? String ?? "")
+    }
+
+    private static func sorted(_ rows: [SponsorSegment]) -> [SponsorSegment] {
+        rows.sorted { $0.start < $1.start }
     }
 
     // The segment covering the position when its category skips on its own.
