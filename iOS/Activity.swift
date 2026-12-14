@@ -131,7 +131,11 @@ struct UpdateCard: View {
                         Link("在哔哩哔哩打开", destination: link)
                     }
                     if library.account?.id == item.mid {
-                        Button("编辑动态") { editing = true }
+                        if DynamicEdit.canEdit(imageCount: item.images.count) {
+                            Button("编辑动态") { editing = true }
+                        } else {
+                            Button("编辑动态（暂不支持含图动态）") {}.disabled(true)
+                        }
                         Button("删除动态", role: .destructive) { deleting = true }
                     }
                 } label: { Image(systemName: "ellipsis").frame(width: 32,height: 32) }.accessibilityLabel("更多操作")

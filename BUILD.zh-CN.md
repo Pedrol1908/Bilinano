@@ -16,7 +16,7 @@
 2. 用 git ls-tree HEAD Android 获取旧 SHA，用 git ls-remote https://github.com/jay3-yy/BiliPai.git refs/heads/main 查询最新 SHA。通过 GitHub 的 Sync fork 或 Git 快进更新 Pedrol1908/BiliPai 的 main。若出现分叉，保留独有提交，先检查差异。不要推送至 jay3-yy 的仓库。
 3. 运行 git submodule update --init Android。Android 默认为浅克隆，可按需用 git -C Android fetch --unshallow origin 补齐历史。确认新提交在 fork 中，比较两个版本的 Kotlin、接口、模型、资源、导航、测试和授权声明。使用 git -C Android checkout --detach 新SHA 后同步修改 Tools/import_bilipai.py 的 SHA、NOTICE.md 和 README.md 中的来源版本。
 4. 保持唯一主图标为上游 BiliPai 蓝色图标，不添加备选图标或切换菜单。更新接口和配置提取规则，运行 python3 Tools/import_bilipai.py。Kotlin 和 Compose 不会自动转换为 SwiftUI。新增业务逻辑、交互与 Apple 平台适配要手动完成。维护生成器中 ports 对应的上游文件名，更新 PORT.md 的每个受影响入口和 Tests/main.swift。新增可独立测试的 Swift 文件时同步更新工作流的 swiftc 文件列表。
-5. 更新 BiliPai.xcconfig 的版本和构建号。检查 git diff 和 git status，按文件暂存 Android 指针、来源清单、iOS、工程、文档与测试。运行 python3 Tools/check_port.py 检查映射和上游文件哈希，运行 python3 Tools/check_swift.py 检查括号配对、重复声明与未知接口引用（跳过字符串与注释，不需要 Xcode），重复运行生成器并确认没有新的未暂存差异。运行 git diff --cached --check 后提交并普通推送到 origin main。
+5. 更新 BiliPai.xcconfig 的版本和构建号。检查 git diff 和 git status，按文件暂存 Android 指针、来源清单、iOS、工程、文档与测试。运行 python3 Tools/check_port.py 检查映射和上游文件哈希，运行 python3 Tools/check_swift.py 检查括号与条件编译配对、重复声明与未知接口引用（跳过字符串与注释，不需要 Xcode），重复运行生成器并确认没有新的未暂存差异。运行 git diff --cached --check 后提交并普通推送到 origin main。
 6. 主分支正式构建的提交说明不要带 [device]，该标记用于中间版本单独跑设备作业。手动运行工作流会跑两个作业。只有文档改动时无需改变版本号。
 
 ## 从 Windows 构建
@@ -50,6 +50,7 @@ python3 Tools/verify_delivery.py build build/preview
 - 0.4.35 起，单独核对 loopback-check.txt 的 404 备用线路、暂停拖动、高低画质、首帧和同步。Tools/rendition.swift 用 AVFoundation 将锁定的 160×90 样本等比放大到 320×180。Tools/sample_http.py 只监听构建机 127.0.0.1 的临时端口。http-trace.txt 中应有 missing 404 和 low.mp4、high.mp4、sound.m4a 各自的 206。检查实际解码尺寸，仍需用平台提供的高清源测试码率、编码、权限和外网。不要修改设备包网络安全策略。
 - 0.4.35 起，testBilingualFullScreen 还要核对“画面比例 → 等高”、锁定操作和解锁后重新打开工具。真机另测按视频记忆、切到画中画、旋转、报错和剧情弹出时能否恢复操作。
 - 0.4.36 起，模型验证编码优先顺序、同档筛选、避免重复及旧来源隔离。recovery 注入一次 AV1 解码错误后检查上游 AVC 画面、音轨及暂停位置。这个测试不要求模拟器能解 AV1。真机要分别核对首选和备选、暂停和播放中切换、不同编码下的画面颜色以及改回原线路。即使时钟正常推进，也要核对播放和本地缓存截图有无黑屏或绿屏。
+- 0.4.60 起，含图动态的编辑入口置灰，避免只提交正文时丢图。真机要核对含图动态的菜单文案与不可点状态，以及纯文字动态仍能正常编辑。
 - 0.4.59 起，动态详情菜单可编辑自己的动态。真机要核对真实保存、正文未变时的禁用、保存后卡片是否即时更新，以及图片动态编辑后的表现。
 - 0.4.58 起，策略测试新增动态编辑的 upload_id 格式、签名查询与纯文本正文。真机要核对真实编辑保存、标题为空时的省略，以及 WBI 签名后的实际返回。
 - 0.4.57 起，策略测试新增小店商品解析（价格拼接、标签与权益连接、空行跳过、查看更多开关）与链接净化（只接受 http(s) 或 url 参数解出的 http(s)）。真机要核对真实小店的字段与“查看更多”跳转。

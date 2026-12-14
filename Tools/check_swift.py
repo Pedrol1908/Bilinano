@@ -1,8 +1,9 @@
 """Structural checks for the hand-written Swift tree. No compiler required.
 
 Covers the failure modes a generator cannot catch on Windows: unbalanced brackets
-inside code (strings and comments are skipped), duplicated top-level declarations,
-and references to endpoints that Generated.swift does not declare.
+or conditional-compilation blocks inside code (strings and comments are skipped),
+duplicated top-level declarations, and references to endpoints that
+Generated.swift does not declare.
 """
 import collections
 import re
@@ -14,33 +15,33 @@ ios = root / "iOS"
 generated = ios / "Generated.swift"
 pairs = {")": "(", "]": "[", "}": "{"}
 openers = set("([{")
+directive = re.compile(r"^\s*#(if|elseif|else|endif)\b")
 problems = []
 
 
-def code_mask(text):
-    """Return (chars, lines) for code only, plus the line count."""
-    chars, lines = [], []
-    i, n, line = 0, len(text), 1
+def scan(text):
+    """Return code-only text with strings and comments blanked out."""
+    out = []
+    i, n = 0, len(text)
     while i < n:
         c = text[i]
-        if c == "\n":
-            line += 1
-            i += 1
-            continue
         if c == "/" and i + 1 < n and text[i + 1] == "/":
             while i < n and text[i] != "\n":
+                out.append(" ")
                 i += 1
             continue
         if c == "/" and i + 1 < n and text[i + 1] == "*":
             depth, i = 1, i + 2
+            out.append("  ")
             while i < n and depth:
                 if text.startswith("/*", i):
                     depth, i = depth + 1, i + 2
+                    out.append("  ")
                 elif text.startswith("*/", i):
                     depth, i = depth - 1, i + 2
+                    out.append("  ")
                 else:
-                    if text[i] == "\n":
-                        line += 1
+                    out.append("\n" if text[i] == "\n" else " ")
                     i += 1
             continue
         if c == "#":
@@ -53,7 +54,7 @@ def code_mask(text):
                 start = j + len(fence)
                 end = text.find(fence + "#" * hashes, start)
                 end = n if end < 0 else end + len(fence) + hashes
-                line += text.count("\n", i, end)
+                out.append("".join("\n" if ch == "\n" else " " for ch in text[i:end]))
                 i = end
                 continue
         if c == '"':
@@ -67,30 +68,49 @@ def code_mask(text):
                     j += len(fence)
                     break
                 j += 1
-            line += text.count("\n", i, j)
+            out.append("".join("\n" if ch == "\n" else " " for ch in text[i:j]))
             i = j
             continue
-        chars.append(c)
-        lines.append(line)
+        out.append(c)
         i += 1
-    return chars, lines
+    return "".join(out)
 
 
-def check_balance(path):
-    text = path.read_text(encoding="utf-8")
-    chars, lines = code_mask(text)
+def check_balance(path, code):
     stack = []
-    for char, line in zip(chars, lines):
-        if char in openers:
-            stack.append((char, line))
-        elif char in pairs:
-            if not stack or stack[-1][0] != pairs[char]:
-                problems.append(f"{path.name}:{line}: unexpected {char!r}")
-                return
-            stack.pop()
+    for number, line in enumerate(code.splitlines(), 1):
+        for char in line:
+            if char in openers:
+                stack.append((char, number))
+            elif char in pairs:
+                if not stack or stack[-1][0] != pairs[char]:
+                    problems.append(f"{path.name}:{number}: unexpected {char!r}")
+                    return
+                stack.pop()
     if stack:
-        char, line = stack[-1]
-        problems.append(f"{path.name}:{line}: unclosed {char!r}")
+        char, number = stack[-1]
+        problems.append(f"{path.name}:{number}: unclosed {char!r}")
+
+
+def check_directives(path, code):
+    depth = 0
+    for number, line in enumerate(code.splitlines(), 1):
+        match = directive.match(line)
+        if not match:
+            continue
+        kind = match.group(1)
+        if kind == "if":
+            depth += 1
+        elif kind == "endif":
+            depth -= 1
+            if depth < 0:
+                problems.append(f"{path.name}:{number}: #endif without #if")
+                return
+        elif depth == 0:
+            problems.append(f"{path.name}:{number}: #{kind} without #if")
+            return
+    if depth:
+        problems.append(f"{path.name}: missing #endif ({depth} open)")
 
 
 declaration = re.compile(r"^(?:public |internal |private |fileprivate )?(?:final )?(struct|enum|class|actor|protocol) (\w+)", re.M)
@@ -100,21 +120,23 @@ if not files:
     sys.exit("No Swift sources found")
 
 for path in files:
-    check_balance(path)
+    code = scan(path.read_text(encoding="utf-8"))
+    check_balance(path, code)
+    check_directives(path, code)
     if path.name == "Generated.swift":
         continue
-    for match in declaration.finditer(path.read_text(encoding="utf-8")):
+    for match in declaration.finditer(code):
         seen[match.group(2)].append(path.name)
 
 for name, owners in sorted(seen.items()):
     if len(owners) > 1:
         problems.append(f"duplicate declaration {name}: {', '.join(sorted(set(owners)))}")
 
-declared = set(re.findall(r"static let (\w+) = Endpoint\(", generated.read_text(encoding="utf-8")))
+declared = set(re.findall(r"static let (\w+) = Endpoint\(", scan(generated.read_text(encoding="utf-8"))))
 for path in files:
     if path.name == "Generated.swift":
         continue
-    for name in set(re.findall(r"Endpoint\.(\w+)", path.read_text(encoding="utf-8"))):
+    for name in set(re.findall(r"Endpoint\.(\w+)", scan(path.read_text(encoding="utf-8")))):
         if name not in declared:
             problems.append(f"{path.name}: unknown endpoint {name}")
 

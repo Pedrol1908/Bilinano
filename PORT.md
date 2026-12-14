@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.4.59 功能对照
+# BiliPai 0.13.3 与 iOS 0.4.60 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -39,7 +39,7 @@
 | Following | 部分 | 关注、粉丝、关注与取消关注；关注分组的读取与排序已按上游移植（FollowGroupOrderPolicy.swift：编号必须为正且唯一、CSRF 非空、保存前校验集合未变、默认分组不参与排序），排序界面未接；缺少粉丝管理 | Space.swift |
 | DownloadList | 部分 | 列表批量获取分集、确认可用画质与重试失败项，分集选择、批量队列、并发、暂停、续传、音质偏好、实际轨道信息、轨道检查和删除。可批量导出 MP4、独立音轨和多语言 SRT，保留特殊格式分轨 ZIP。进程退出后可手动恢复，尚无持续后台下载或自动补导出 | CacheViews.swift |
 | OfflineVideoPlayer | 部分 | 沙盒内选集、音视频、进度和新缓存的章节，旧缓存不会自动补章，允许的番剧可缓存，可选逐轨缓存字幕及普通弹幕，可切换语言与双语字幕并读取旧版单轨文件。普通视频可保留缓存并主动切换到同一分 P 在线播放，缓存由本机账号共用，未支持特殊弹幕 | Transport.swift |
-| Dynamic | 部分 | 动态翻页、UP 主头像栏、指定作者筛选、置顶与隐藏、四种排序、在线标记、作者未读红点、视频筛选、文字与图文发布、标题、关闭评论、点赞、转发和删除本人动态。最多选 18 张静态图片。投票已按 DynamicVoteModels 与 DynamicVoteDialog 移植模型、payload 合并、单选/多选切换、截止与已投判定和请求体（DynamicVotePolicy.swift），投票卡片从 additional.vote 识别并兼容旧的 major.vote，并新增 getVoteInfo、doVote、vote/create、vote/update 四个接口，Service 增加 JSON body POST 通道；建票与改票的模型和校验（标题、2..20 个选项、choice_cnt、60 秒到 90 天）也已移植。预约仍未移植；动态的纯文本编辑已按上游移植（DynamicEditPolicy.swift：upload_id 格式、WBI 签名前的查询字段、标题为空时省略）；自己的动态可在菜单里“编辑动态”，保存后卡片即时显示新正文 | Activity.swift |
+| Dynamic | 部分 | 动态翻页、UP 主头像栏、指定作者筛选、置顶与隐藏、四种排序、在线标记、作者未读红点、视频筛选、文字与图文发布、标题、关闭评论、点赞、转发和删除本人动态。最多选 18 张静态图片。投票已按 DynamicVoteModels 与 DynamicVoteDialog 移植模型、payload 合并、单选/多选切换、截止与已投判定和请求体（DynamicVotePolicy.swift），投票卡片从 additional.vote 识别并兼容旧的 major.vote，并新增 getVoteInfo、doVote、vote/create、vote/update 四个接口，Service 增加 JSON body POST 通道；建票与改票的模型和校验（标题、2..20 个选项、choice_cnt、60 秒到 90 天）也已移植。预约仍未移植；动态的纯文本编辑已按上游移植（DynamicEditPolicy.swift：upload_id 格式、WBI 签名前的查询字段、标题为空时省略）；自己的动态可在菜单里“编辑动态”，保存后卡片即时显示新正文；含图动态显示为不可用，避免只提交正文时把图片丢掉 | Activity.swift |
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及图片评论回复，一级评论可手动同步到动态，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |
 | ArticleDetail | 部分 | 正文、图片、文集、作者、赞、收藏和评论。复杂富文本可打开官方排版 | Reading.swift |
@@ -100,7 +100,7 @@
 
 - [生成器](Tools/import_bilipai.py) 从锁定版本的 Git 对象提取接口、参数、主题、图标、上游导航、分区和空间隐私字段。[来源哈希](Tools/upstream.json) 和 [移植映射](Tools/ports.json) 可用于复核。
 - [模型与策略测试](Tests/main.swift) 使用构造数据，覆盖登录校验、加密、消息、分页、进度、历史、分区、隐私和配置导入等。测试数量不等于真机验收的功能数量。
-- [结构检查](Tools/check_swift.py) 在不装 Xcode 的机器上检查 Swift 源码：括号配对（跳过字符串与注释）、顶层声明重复、以及 `Endpoint` 引用是否存在于生成表。它不能代替编译，只覆盖机器能确定的那部分错误。
+- [结构检查](Tools/check_swift.py) 在不装 Xcode 的机器上检查 Swift 源码：括号配对与 `#if`/`#endif` 配对（跳过字符串与注释）、顶层声明重复、以及 `Endpoint` 引用是否存在于生成表。它不能代替编译，只覆盖机器能确定的那部分错误。
 - [设备包检查](Tools/check_ipa.py) 检查 ZIP、Info.plist、ARM64 可执行文件、设备 SDK、最低系统、图标和许可文件。[模拟器脚本](Tools/simulator.sh) 使用独立 Debug 构建检查界面、上游脚本、断点续传、线上双轨播放及缓存后的本机回放。本机故障检查通过延迟加载器和缺失音频文件模拟故障，真实网络情况仍需单独测试。本机回环测试只用上游视频和由它等比放大的测试画面，核对分段、404 后切换备用线路和实际播放尺寸。上游四份样本（30 秒独立画面、AAC、FLAC 和 3 秒带声音的 MP4）从 Android 的 debug 目录直接注入模拟器沙盒，未打进真机包。公开接口可能临时返回 HTTP 412，测试结果以对应运行记录为准。
 - 音质选项根据当前平台返回的音轨列出，自动模式仅选普通音轨。AV1、HEVC 和杜比视界依赖设备支持。杜比、无损和配音还需用符合条件的视频、设备和音响实测，选中音轨不能证明实际音频输出格式。
 - 私信、评论、动态通过系统照片选择器取图，单张上限 15 MB，转换为最长边 4096 像素的静态 JPEG 后提交，动图只发首帧。只有点击发布或发送才上传到平台，若后续提交失败，已上传的图片仍可能保留在平台。

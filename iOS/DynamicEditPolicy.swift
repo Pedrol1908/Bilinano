@@ -15,6 +15,10 @@ enum DynamicEdit {
          "w_dyn_req.meta": "{\"app_meta\":{\"from\":\"create.dynamic.web\",\"mobi_app\":\"web\"}}"]
     }
 
+    // This port only sends text, so a picture dynamic must not be edited: the
+    // create path would carry the existing pics through and drop them here.
+    static func canEdit(imageCount: Int) -> Bool { imageCount == 0 }
+
     // A text-only edit keeps the create path's dyn_req shape; a text dynamic uses scene 1.
     static func body(dynamicID: String, text: String, title: String,
                      uploadID: String, scene: Int = 1) throws -> [String: Any] {
