@@ -127,6 +127,10 @@
     "app/src/main/java/com/android/purebilibili/feature/search/SearchVideoFilterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/search/SearchVideoFilterSheet.kt"
   ],
+  "ResumePlaybackPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/policy/ResumePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt"
+  ],
   "LivePlaybackPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPreferencesPolicy.kt",

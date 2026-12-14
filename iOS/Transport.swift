@@ -647,14 +647,18 @@ import MediaPlayer
                 throw Failure("所选分 P 已不在当前列表，请重新选集")
             }
             if remember && !watchLater && !explicitPart && jump == nil {
-                let positions = parts.map { p -> (Int, Int) in
-                    var entry = full
-                    entry.cid = p.id
-                    entry.duration = p.duration
-                    if entry.cid != full.cid { entry.progress = 0; entry.viewedAt = 0 }
-                    return (p.id, max(0,library.savedPosition(entry)))
-                }
-                suggestion = ProgressPolicy.suggestion(positions, current: full.cid)
+                let sources = parts.map { ResumeSource(bvid: full.bv, cid: $0.id, label: $0.title) }
+                let resume = ResumePlayback.suggestion(requestCid: input.cid,
+                    firstCid: parts.first?.id ?? full.cid,
+                    currentBvid: full.bv, currentCid: full.cid, sources: sources,
+                    progress: { _, cid in
+                        var row = full
+                        row.cid = cid
+                        row.duration = parts.first(where: { $0.id == cid })?.duration ?? full.duration
+                        if row.cid != full.cid { row.progress = 0; row.viewedAt = 0 }
+                        return max(0,library.savedPosition(row)) * 1000
+                    })
+                suggestion = resume.map { (cid: $0.cid, position: $0.positionMs / 1000) }
             }
             item = full
         }

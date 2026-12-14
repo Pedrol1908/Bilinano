@@ -530,6 +530,24 @@ check(SearchFilters.durations.map(\.1) == ["全部时长","0-10分钟","10-30分
 check(SearchFilters.durationSelection(0).isEmpty && SearchFilters.durationSelection(2) == [2] && SearchFilters.selectedDuration([]) == 0 && SearchFilters.selectedDuration([3]) == 3,"only one duration is kept")
 check(!SearchFilters.hasActive(durations:[],tid:0,pubTime:.all) && SearchFilters.hasActive(durations:[1],tid:0,pubTime:.all) && SearchFilters.hasActive(durations:[],tid:4,pubTime:.all) && SearchFilters.hasActive(durations:[],tid:0,pubTime:.day),"active filters follow duration, zone and publish time")
 check(SearchFilters.landingSections == ["热门","历史","发现"],"the landing sections keep their order")
+// 0.4.74 · resume suggestions across parts: 15 s minimum, 8 s minimum gain.
+let resumeSources = [ResumeSource(bvid:"BV1",cid:1,label:"P1"),ResumeSource(bvid:"BV1",cid:2,label:"P2"),ResumeSource(bvid:"BV1",cid:3,label:"P3")]
+let resumeWatched: [Int:Int] = [1:0,2:20_000,3:30_000]
+let resumeLookup: (String, Int) -> Int = { _, cid in resumeWatched[cid] ?? 0 }
+check(ResumePlayback.suggestion(requestCid:2,firstCid:1,currentBvid:"BV1",currentCid:2,sources:resumeSources,progress:resumeLookup) == nil,"an explicit part never suggests another one")
+check(ResumePlayback.suggestion(requestCid:0,firstCid:1,currentBvid:"BV1",currentCid:1,sources:resumeSources,progress:resumeLookup)?.cid == 3,"a later part wins over an earlier one")
+check(ResumePlayback.suggestion(requestCid:0,firstCid:1,currentBvid:"BV1",currentCid:3,sources:resumeSources,progress:resumeLookup)?.cid == 2,"without a later part the nearest earlier one wins")
+let quietLookup: (String, Int) -> Int = { _, cid in cid == 1 ? 0 : 10_000 }
+check(ResumePlayback.suggestion(requestCid:0,firstCid:1,currentBvid:"BV1",currentCid:1,sources:resumeSources,progress:quietLookup) == nil,"progress under fifteen seconds is ignored")
+let nearLookup: (String, Int) -> Int = { _, cid in cid == 1 ? 20_000 : 25_000 }
+let nearSources = [ResumeSource(bvid:"BV1",cid:1,label:"P1"),ResumeSource(bvid:"BV1",cid:2,label:"P2")]
+check(ResumePlayback.suggestion(requestCid:0,firstCid:1,currentBvid:"BV1",currentCid:1,sources:nearSources,progress:nearLookup) == nil,"a few seconds ahead is not worth a prompt")
+let duplicatedSources = resumeSources + [ResumeSource(bvid:"BV1",cid:2,label:"P2")]
+check(ResumePlayback.suggestion(requestCid:0,firstCid:1,currentBvid:"BV1",currentCid:1,sources:duplicatedSources,progress:resumeLookup)?.cid == 3,"duplicate parts are counted once")
+let resumePick = ResumeSuggestion(bvid:"BV1",cid:3,label:"P3",positionMs:30_000)
+check(ResumePlayback.promptKey(resumePick) == "BV1#3","the prompt key is bvid and cid")
+check(!ResumePlayback.shouldPrompt(nil,enabled:true,prompted:{ _ in false }) && !ResumePlayback.shouldPrompt(resumePick,enabled:false,prompted:{ _ in false }),"no prompt without a suggestion or when disabled")
+check(!ResumePlayback.shouldPrompt(resumePick,enabled:true,prompted:{ _ in true }) && ResumePlayback.shouldPrompt(resumePick,enabled:true,prompted:{ _ in false }),"each target is offered once")
 
 
 
