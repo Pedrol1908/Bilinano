@@ -130,7 +130,7 @@ enum VideoNoteCodec {
                 }
                 if text.isEmpty { continue }
                 blocks.append(.text(VideoNoteText(text:text,bold:flag(attributes["bold"]),
-                    highlight:value(attributes["background"]) == highlight,
+                    highlight:value(attributes["background"]) == VideoNote.highlight,
                     list:value(attributes["list"]) == "bullet",
                     italic:flag(attributes["italic"]),underline:flag(attributes["underline"]),
                     strike:flag(attributes["strike"]))))
@@ -143,7 +143,7 @@ enum VideoNoteCodec {
             blocks.append(.stamp(VideoNoteStamp(seconds:seconds,cid:number(tag["cid"]),
                 index:number(tag["index"]),
                 cidCount:tag["cidCount"] == nil ? 1 : number(tag["cidCount"]),
-                label:label.isEmpty ? stamp(seconds) : label)))
+                label:label.isEmpty ? VideoNote.stamp(seconds) : label)))
         }
         return VideoNoteDocument(title:title,blocks:blocks)
     }
@@ -190,7 +190,7 @@ enum VideoNoteCodec {
         case .text(let row):
             var attributes = [String:Any]()
             if row.bold { attributes["bold"] = true }
-            if row.highlight { attributes["background"] = highlight }
+            if row.highlight { attributes["background"] = VideoNote.highlight }
             if row.list { attributes["list"] = "bullet" }
             if row.italic { attributes["italic"] = true }
             if row.underline { attributes["underline"] = true }

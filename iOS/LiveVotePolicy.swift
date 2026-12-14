@@ -1,5 +1,5 @@
 // GPL-3.0 · LiveVotePanel and LiveInteractionModels vote snapshot.
-import SwiftUI
+import Foundation
 
 struct LiveVoteOption: Identifiable, Equatable, Sendable {
     let id: Int
@@ -97,6 +97,9 @@ enum LiveVoteRules {
                             interactionID: row["interaction_id"].int)
     }
 }
+
+#if os(iOS)
+import SwiftUI
 
 struct LiveVotePanel: View {
     let room: Int
@@ -204,3 +207,4 @@ private struct LiveVoteCard: View {
         return ""
     }
 }
+#endif

@@ -44,7 +44,7 @@ enum WebDav {
     static func normalizeRemoteDir(_ raw: String) -> String {
         let parts = raw.trimmed.replacingOccurrences(of: "\\", with: "/")
             .split(separator: "/", omittingEmptySubsequences: false)
-            .map { $0.trimmed }
+            .map { String($0).trimmed }
             .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
         if parts.isEmpty { return defaultRemoteDir }
         return "/" + parts.joined(separator: "/")

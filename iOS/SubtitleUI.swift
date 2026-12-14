@@ -283,7 +283,7 @@ struct CaptionAppearance: View {
                     stroke = 2; weight = 6; big = false; yellow = false; top = false; words = true
                 }
             }
-            Section("字幕字体") {
+            Section {
                 Picker("字体",selection:$font) {
                     Text("系统字体").tag("")
                     ForEach(fonts.files,id:\.id) { file in Text(file.displayName).tag(file.postScript) }
@@ -299,6 +299,8 @@ struct CaptionAppearance: View {
                 if let issue = fonts.issue {
                     Text(issue).font(.footnote).foregroundStyle(.red)
                 }
+            } header: {
+                Text("字幕字体")
             } footer: {
                 Text("字体只保存在本机，最多 12 个，单个不超过 32 MiB。导入失败会保留原字体；删除当前字体后回到系统字体。")
             }
