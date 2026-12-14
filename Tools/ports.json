@@ -119,6 +119,10 @@
   "DanmakuRulePolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuKeywordFilterPolicy.kt"
   ],
+  "HistoryFilterPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/list/HistoryFilterPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/list/HistoryFilterTabChromePolicy.kt"
+  ],
   "LivePlaybackPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPreferencesPolicy.kt",

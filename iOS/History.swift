@@ -6,10 +6,14 @@ struct History: View {
     @State private var online = false
     @State private var page = CursorPage<Media>()
     @State private var filter = ""
+    @State private var content = HistoryContentFilter.all
     @State private var deleting: Media?
     @State private var message: String?
     private var rows: [Media] {
-        (online ? page.items : library.history).filter { filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) || $0.name.localizedCaseInsensitiveContains(filter) }
+        let source = (online ? page.items : library.history).filter {
+            filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) || $0.name.localizedCaseInsensitiveContains(filter)
+        }
+        return HistoryFilter.apply(source, filter: content)
     }
     var body: some View {
         NavigationStack {
@@ -17,6 +21,15 @@ struct History: View {
                 Picker("历史记录来源", selection: $online) {
                     Text("本机").tag(false); Text("云端").tag(true)
                 }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                Picker("内容", selection: $content) {
+                    ForEach(HistoryContentFilter.allCases, id: \.self) { value in
+                        Text(value.label).tag(value)
+                    }
+                }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if online && content != .all && content != .video {
+                    Text("云端历史按视频取回，切到“本机”才能按番剧、直播或专栏筛选。")
+                        .font(.footnote).foregroundStyle(.secondary).listRowSeparator(.hidden)
+                }
                 if library.historyScope.separate,let profile = library.historyUser {
                     Label("观看历史 · " + profile.name,systemImage:"person.crop.circle").font(.footnote)
                 }

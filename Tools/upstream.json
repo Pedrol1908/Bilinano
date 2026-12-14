@@ -125,6 +125,8 @@
     "app/src/main/java/com/android/purebilibili/feature/list/FavoriteFolderEditorDialog.kt": "15de311f28d4945d76327dfe7999f1ec0d9b373a8a49e28961abdae9016ba9ae",
     "app/src/main/java/com/android/purebilibili/feature/list/FavoriteManagementPolicy.kt": "6acd3f590acca130a76da03f7d24ea162ce3ea6e2ac3ade292a4425d252e99b4",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryDeletePolicy.kt": "2c749d23683056db44e70dffdb38461a859963bbbfbe1e2b6c047080868bcca2",
+    "app/src/main/java/com/android/purebilibili/feature/list/HistoryFilterPolicy.kt": "96b5b1c53c65a0cd85ab969fa3fcf5ac8948701a618c90ff45f1543bbe7449aa",
+    "app/src/main/java/com/android/purebilibili/feature/list/HistoryFilterTabChromePolicy.kt": "407cea1a7a2c92efa5b3ad13dd68847f5114c8d61ad1047805eaadb971626553",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryPaginationPolicy.kt": "c0ef2e3465f90c3f62d72b0b019095bfe10163457d8c2c495877a94a421ddc39",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryPlaybackPolicy.kt": "6c6f1377777f57a29a08354a78361189a0ff4b68f8718c674db6a8dde28f6831",
     "app/src/main/java/com/android/purebilibili/feature/list/PersonalRecapPolicy.kt": "f16c396431d2f2ff0aa0d2a9fc42617477e1dd4d77d0e9fe7e8575742c3c26d6",

@@ -211,6 +211,7 @@ ports = {
     "LiveChat.swift LiveProtocol.swift LiveLikeButton.swift": "LiveMessageEmote LiveRepository LiveInteractionSheets LivePlayerViewModel LivePlayerScreen DanmakuRepository LiveDanmakuClient LiveDanmakuConnectionHealthPolicy DanmakuProtocol LiveRealtimeMessagePolicy LiveDanmakuFilterPolicy LiveChatSection",
     "AbLoopPolicy.swift": "VideoAbLoopPolicy",
     "DanmakuRulePolicy.swift": "DanmakuKeywordFilterPolicy",
+    "HistoryFilterPolicy.swift": "HistoryFilterPolicy HistoryFilterTabChromePolicy",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",

@@ -496,6 +496,21 @@ check(DanmakuRules.parseImport("re:[").invalid == ["re:["],"an invalid regex is 
 check(DanmakuRules.parseImport("a").canImport && !DanmakuRules.parseImport("  ").canImport,"apply needs at least one rule")
 let importedRules = DanmakuRules.parseImport("re:a,b\nc")
 check(importedRules.rules == ["re:a,b","c"] && importedRules.sections.regex == ["re:a,b"] && importedRules.sections.keyword == ["c"],"imported rules keep their kind")
+// 0.4.72 · history content filters and the filtered paging rule.
+check(HistoryContentFilter.allCases.map(\.label) == ["全部","视频","番剧","直播","专栏"],"five history filters keep their labels")
+check(HistoryContentFilter.all.listType == nil && HistoryContentFilter.video.listType == "archive" && HistoryContentFilter.pgc.listType == nil && HistoryContentFilter.live.listType == "live" && HistoryContentFilter.article.listType == "article","only three filters ask the server for a type")
+var liveHistory = longClip
+liveHistory.kind = .live
+var seasonHistory = longClip
+seasonHistory.kind = .season
+var userHistory = longClip
+userHistory.kind = .user
+let historyRows = [longClip,liveHistory,seasonHistory,userHistory]
+check(HistoryFilter.kind(longClip) == .video && HistoryFilter.kind(liveHistory) == .live && HistoryFilter.kind(seasonHistory) == .pgc && HistoryFilter.kind(userHistory) == .video,"history kinds follow the media kind")
+check(HistoryFilter.apply(historyRows,filter:.all).count == 4 && HistoryFilter.apply(historyRows,filter:.video).map(\.kind) == [.video,.user],"video keeps archives and unknown rows")
+check(HistoryFilter.apply(historyRows,filter:.pgc).map(\.kind) == [.season] && HistoryFilter.apply(historyRows,filter:.live).map(\.kind) == [.live] && HistoryFilter.apply(historyRows,filter:.article).isEmpty,"bangumi, live and article filters keep only their own kind")
+check(!HistoryFilter.shouldLoadMore(filter:.all,filtered:0,hasMore:true,loading:false) && HistoryFilter.shouldLoadMore(filter:.video,filtered:0,hasMore:true,loading:false),"an empty filtered page keeps paging except for all")
+check(!HistoryFilter.shouldLoadMore(filter:.video,filtered:1,hasMore:true,loading:false) && !HistoryFilter.shouldLoadMore(filter:.video,filtered:0,hasMore:false,loading:false) && !HistoryFilter.shouldLoadMore(filter:.video,filtered:0,hasMore:true,loading:true),"paging stops on rows, end of list or an active request")
 
 
 
