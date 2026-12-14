@@ -71,18 +71,29 @@ struct BrowsePage: View {
     let source: Listing
     @State private var page = Pages()
     @State private var filter = ""
+    @State private var followStatus = 0
     private var rows: [Media] {
         page.items.filter { filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) || $0.name.localizedCaseInsensitiveContains(filter) }
     }
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 10) {
-                ForEach(rows) { row in
-                    if row.kind == .user { PersonRow(user: row) }
-                    else { VideoCard(item: row, compact: true) }
-                }
-                PagerFooter(page: page) { await load(false) }
-            }.padding(12).frame(maxWidth: 760)
+        VStack(spacing: 0) {
+            if case .following(_, _) = source {
+                Picker("追番状态",selection:$followStatus) {
+                    Text("全部").tag(0)
+                    ForEach(BangumiFollowStatus.allCases,id:\.rawValue) { option in
+                        Text(option.label).tag(option.rawValue)
+                    }
+                }.pickerStyle(.segmented).padding(.horizontal,12).padding(.top,8)
+            }
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(rows) { row in
+                        if row.kind == .user { PersonRow(user: row) }
+                        else { VideoCard(item: row, compact: true) }
+                    }
+                    PagerFooter(page: page) { await load(false) }
+                }.padding(12).frame(maxWidth: 760)
+            }
         }.background(Color.canvas).navigationTitle(source.title).navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible,for: .navigationBar)
             .toolbar {
@@ -91,10 +102,11 @@ struct BrowsePage: View {
                 }
             }
             .searchable(text: $filter,prompt: "在已加载内容中搜索")
-            .task { if page.items.isEmpty { await load(true) } }.refreshable { await load(true) }
+            .task(id: followStatus) { page = Pages(); await load(true) }
+            .refreshable { await load(true) }
     }
     private func load(_ reset: Bool) async {
-        await page.fetch(reset: reset, single: source.single) { try await Service.shared.browse(source,page:$0+1) }
+        await page.fetch(reset: reset, single: source.single) { try await Service.shared.browse(source,page:$0+1,followStatus:followStatus) }
     }
 }
 struct PersonRow: View {

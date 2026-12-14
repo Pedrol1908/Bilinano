@@ -62,7 +62,7 @@ struct MatchRow: Identifiable {
     }
 }
 extension Service {
-    func browse(_ source: Listing, page: Int) async throws -> [Media] {
+    func browse(_ source: Listing, page: Int, followStatus: Int = 0) async throws -> [Media] {
         let pn = String(page)
         var kind = Media.Kind.video
         let rows: [Wire]
@@ -110,7 +110,9 @@ extension Service {
             let data = try await request(.getLikedVideos, ["vmid":String(mid),"pn":pn,"ps":"20"])
             rows = data["list"].list + data["item"].list
         case .following(let mid, let type):
-            rows = try await request(.getMyFollowBangumi, ["vmid":String(mid),"type":String(type),"pn":pn,"ps":"30"])["list"].list
+            var params = ["vmid":String(mid),"type":String(type),"pn":pn,"ps":"30"]
+            if followStatus > 0 { params["follow_status"] = String(followStatus) }
+            rows = try await request(.getMyFollowBangumi, params)["list"].list
             kind = .season
         case .series(let mid,let id,let season,_):
             let params = season ? ["mid":String(mid),"season_id":String(id),"page_num":pn,"page_size":"30","sort_reverse":"false"] :
