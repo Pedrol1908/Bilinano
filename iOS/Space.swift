@@ -332,7 +332,20 @@ struct SeasonPanel: View {
                 VStack(alignment: .leading,spacing: 7) {
                     Text(season.title).font(.headline)
                     Text(data["new_ep"]["desc"].text).font(.subheadline).foregroundStyle(.secondary)
-                    if data["rating"]["score"].exists { Label(data["rating"]["score"].text,systemImage:"star.fill").foregroundStyle(.orange) }
+                    if data["rating"]["score"].exists {
+                        HStack(spacing:10) {
+                            Label(data["rating"]["score"].text,systemImage:"star.fill").foregroundStyle(.orange)
+                            if data["rating"]["count"].int > 0 { Text(Format.count(data["rating"]["count"].int) + " 人评分").font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                    let views = data["stat"]["views"].int
+                    let favorites = data["stat"]["favorites"].int
+                    if views > 0 || favorites > 0 {
+                        HStack(spacing:12) {
+                            if views > 0 { Label(Format.count(views) + " 播放",systemImage:"play.circle") }
+                            if favorites > 0 { Label(Format.count(favorites) + " 追番",systemImage:"heart") }
+                        }.font(.caption).foregroundStyle(.secondary)
+                    }
                     HStack {
                         Button(follow ? "取消追番" : "追番") {
                             if library.account == nil { library.showLogin = true }

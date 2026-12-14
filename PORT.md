@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.5.8 功能对照
+# BiliPai 0.13.3 与 iOS 0.5.9 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -72,7 +72,7 @@
 | Live | 部分 | 播放地址按上游 LivePlaybackPolicy 解析候选：协议 HLS → http_stream，格式 fmp4 → ts → flv，编码 avc → hevc；音质表取房间的 accept_qn，缺失时回退共享档位表，只记忆协议、格式与编码，不保存房间地址。线路推进在同一候选内换下一条并跳过刚失败的域名，候选用尽再换下一个，全部用尽才按当前档位重新取址；403/404/412/5xx 与连接、解码失败换源，直播窗口前移时回到最新。首帧 7 秒预算、意外结束恢复、自动退出全屏和自动小窗的判定已移植，线路探测策略也已实现。房间页已接入清晰度菜单（取房间 accept_qn 或共享档位）与 HLS 线路菜单（列出已解析候选的协议与格式，切换时重新安装对应 URL）；403/404/412/5xx 与连接、解码失败会按 Live.advance 在同候选换下一条 URL、再换候选，全部用尽按当前 qn 重新取址，直播窗口前移回最新；线路探测已接入：对每条 HLS URL 最多两次 HEAD 测速，延迟按主机用 65/35 EWMA 记忆，菜单可“切到最快线路”；清晰度与线路偏好存入本机。另有 HLS、WSS 实时弹幕、历史回退、发送、醒目留言、勋章、撤回同步、在线榜和账号级纯表情过滤，支持轻点与长按连续点赞。待验证真实房间与平台写入，缺礼物、投票与房管工具 | LivePlaybackPolicy.swift |
 | AudioMode | 部分 | 听视频、系统音频输出选择、后台音频和系统播放控制，需真机验证耳机与锁屏 | Transport.swift |
 | Bangumi | 部分 | 索引、时间表、番剧和影视分区，筛选维度有限 | Discovery.swift |
-| BangumiDetail | 部分 | 选集、简介、评分、追番与取消，缺少完整章节与课程 | Space.swift |
+| BangumiDetail | 部分 | 选集、简介、评分与评分人数、播放/追番统计、追番状态与取消，缺少完整章节与课程 | Space.swift |
 | BangumiReview | 部分 | 短评、长评和阅读全文；短评的发布、修改、删除与点赞/点踩已按上游移植（BangumiReviewPolicy.swift，评分夹在 2–10、内容去空白、review_type 固定 2）；点评页可写短评、长按行点赞或点踩、本人可改可删 | Space.swift |
 | BangumiPlayer | 部分 | 播放平台允许的剧集，可按平台标记自动跳过片头片尾。缺少部分番剧专项播放策略 | Transport.swift |
 | Partition | 有实现 | 由上游提取 21 个分区和 5 类影视映射 | Discovery.swift |
