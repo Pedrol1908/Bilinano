@@ -45,6 +45,7 @@ struct Timeline: View {
                         Label(Format.count(topic.view) + " 浏览",systemImage:"eye")
                         Label(Format.count(topic.discuss) + " 讨论",systemImage:"bubble.left")
                         Label(Format.count(topic.dynamics) + " 动态",systemImage:"rectangle.stack")
+                        if let url = topic.shareURL.secureURL { ShareLink(item:url) { Label("分享",systemImage:"square.and.arrow.up") } }
                     }.font(.caption).foregroundStyle(.secondary)
                 }
                 if case .topic(_) = source,topicSorts.count > 1 {

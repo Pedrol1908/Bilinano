@@ -54,16 +54,21 @@ extension Media {
 }
 struct TopicInfo: Equatable, Sendable {
     let id:Int
-    let name,description,sharePic:String
+    let name,description,sharePic,shareURL:String
     let view,discuss,dynamics:Int
+    let creatorName,creatorFace:String
+    let creatorMID:Int
     static func read(_ data:Wire) -> TopicInfo? {
         let root = data["topic_info"].exists ? data["topic_info"] : data
         let item = root["topic_item"].exists ? root["topic_item"] : root
+        let creator = root["topic_creator"]
         let name = item["name"].text
         guard !name.isEmpty || item["id"].int > 0 else { return nil }
         return TopicInfo(id:item["id"].int,name:name,description:item["description"].text,
-                         sharePic:item["share_pic"].text,view:item["view"].int,
-                         discuss:item["discuss"].int,dynamics:item["dynamics"].int)
+                         sharePic:item["share_pic"].text,shareURL:item["share_url"].text,
+                         view:item["view"].int,discuss:item["discuss"].int,dynamics:item["dynamics"].int,
+                         creatorName:creator["name"].text,creatorFace:creator["face"].text,
+                         creatorMID:creator["uid"].int)
     }
 }
 
