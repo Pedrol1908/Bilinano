@@ -47,6 +47,49 @@ enum SpaceShop {
 
     // shopWebUrl: an http(s) link is used as is; a hierarchical link is only
     // accepted through its url query parameter, and the target must be http(s).
+    struct SpaceUpowerItem: Identifiable, Equatable, Sendable {
+        let mid:Int
+        let nickname:String
+        let avatar:String
+        let day:Int
+        var id:Int { mid }
+    }
+
+    struct SpaceUpowerLevel: Identifiable, Equatable, Sendable {
+        let privilegeType:Int
+        let name:String
+        let memberTotal:Int
+        var id:Int { privilegeType }
+    }
+
+    struct SpaceUpowerPage: Equatable, Sendable {
+        let items:[SpaceUpowerItem]
+        let levels:[SpaceUpowerLevel]
+        let selected:Int?
+        let total:Int
+    }
+
+    // Upower rank: rank_info plus the level tabs used by the space header.
+    static func upower(_ data:Wire, requested:Int? = nil) -> SpaceUpowerPage {
+        let root = data["data"].exists ? data["data"] : data
+        var items:[SpaceUpowerItem] = []
+        for row in root["rank_info"].list {
+            guard row["mid"].int > 0 else { continue }
+            items.append(SpaceUpowerItem(mid:row["mid"].int,nickname:row["nickname"].text,
+                                         avatar:row["avatar"].text,day:row["day"].int))
+        }
+        var levels:[SpaceUpowerLevel] = []
+        for row in root["level_info"].list {
+            let type = row["privilege_type"].int
+            guard type >= 0,!levels.contains(where:{ $0.privilegeType == type }) else { continue }
+            levels.append(SpaceUpowerLevel(privilegeType:type,name:row["name"].text,
+                                           memberTotal:row["member_total"].int))
+        }
+        let selected = root["privilege_type"].int > 0 ? root["privilege_type"].int : requested
+        let total = levels.reduce(0) { $0 + $1.memberTotal }
+        return SpaceUpowerPage(items:items,levels:levels,selected:selected,total:total)
+    }
+
     static func webURL(_ raw: String) -> String? {
         let trimmed = raw.trimmed
         guard !trimmed.isEmpty,let url = URL(string: trimmed) else { return nil }

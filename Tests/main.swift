@@ -2171,6 +2171,8 @@ check(SpaceShop.webURL("https://mall.bilibili.com/a") == "https://mall.bilibili.
 check(SpaceShop.webURL("bilibili://mall?url=https%3A%2F%2Fmall.bilibili.com%2Fb") == "https://mall.bilibili.com/b","shop web url unwraps the query")
 check(SpaceShop.webURL("javascript:alert(1)") == nil && SpaceShop.webURL("/relative/path") == nil,"shop web url rejects other schemes")
 check(SpaceShop.webURL("bilibili://mall?url=javascript:alert(1)") == nil && SpaceShop.webURL("") == nil,"shop web url rejects an unsafe target")
+let upowerPage = SpaceShop.upower(Wire(["data":["privilege_type":2,"rank_info":[["mid":3,"nickname":"用户","avatar":"a","day":9]],"level_info":[["privilege_type":1,"name":"舰长","member_total":5],["privilege_type":2,"name":"提督","member_total":2]]]]))
+check(upowerPage.items.first?.mid == 3 && upowerPage.levels.count == 2 && upowerPage.selected == 2 && upowerPage.total == 7,"space upower rank parses items and levels")
 
 // DynamicCreateRepository.edit: upload id format, signed query and the text body.
 check(DynamicEdit.uploadID(mid:8,seconds:1_700_000_000,random:1234) == "8_1700000000_1234","edit upload id")

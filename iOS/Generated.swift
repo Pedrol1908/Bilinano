@@ -116,6 +116,7 @@ struct Endpoint: Sendable {
     static let getRelationBlacks = Endpoint(url: "https://api.bilibili.com/x/relation/blacks", post: false)
     static let modifyRelation = Endpoint(url: "https://api.bilibili.com/x/relation/modify", post: true)
     static let getSpaceInfo = Endpoint(url: "https://api.bilibili.com/x/space/wbi/acc/info", post: false)
+    static let getUpowerRank = Endpoint(url: "https://api.bilibili.com/x/upower/up/member/rank/v2", post: false)
     static let getSeasonsSeriesList = Endpoint(url: "https://api.bilibili.com/x/polymer/web-space/seasons_series_list", post: false)
     static let getSeasonArchives = Endpoint(url: "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list", post: false)
     static let getSeriesArchives = Endpoint(url: "https://api.bilibili.com/x/series/archives", post: false)

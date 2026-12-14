@@ -70,6 +70,7 @@ struct SpacePanel: View {
                 NavigationLink { ReadingFeed(source:.songs(person.mid)).navigationTitle("音频") } label: { Label("音频",systemImage:"music.note") }
             }.font(.subheadline)
             NavigationLink("Aicu 公开记录查询") { AicuPage(initial: person.mid) }.font(.footnote)
+            NavigationLink("充电排行") { SpaceUpowerRankPage(mid:person.mid,name:person.name) }.font(.footnote)
             if let me = library.account, !mine {
                 HStack {
                     if let chat = Conversation(Wire(["talker_id":person.mid,"session_type":1,
@@ -111,6 +112,50 @@ struct SpacePanel: View {
             relation = value == 1 ? 2 : value == 5 ? 128 : 0
             await load()
         } catch { message = error.localizedDescription }
+    }
+}
+
+private struct SpaceUpowerRankPage: View {
+    let mid:Int
+    let name:String
+    @State private var page:SpaceShop.SpaceUpowerPage?
+    @State private var selected:Int?
+    @State private var error:String?
+    var body: some View {
+        List {
+            if let page {
+                if page.levels.count > 1 {
+                    Section {
+                        Picker("等级",selection:Binding(get:{ selected ?? page.selected ?? page.levels[0].privilegeType },
+                                                       set:{ selected = $0 })) {
+                            ForEach(page.levels) { level in
+                                Text(level.name.isEmpty ? String(level.privilegeType) : level.name)
+                                    .tag(level.privilegeType)
+                            }
+                        }.pickerStyle(.segmented)
+                    }
+                }
+                Section("充电排行 · (page.total)") {
+                    ForEach(page.items) { item in
+                        HStack(spacing:12) {
+                            Cover(item.avatar,symbol:"person.fill").frame(width:38,height:38).clipShape(Circle())
+                            Text(item.nickname.isEmpty ? "用户(item.mid)" : item.nickname).lineLimit(1)
+                            Spacer()
+                            if item.day > 0 { Text("(item.day) 天").font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                if page.items.isEmpty { Text("暂无充电排行").foregroundStyle(.secondary) }
+            } else if let error { Text(error).foregroundStyle(.secondary) }
+            else { ProgressView() }
+        }.navigationTitle("充电排行 · " + name)
+            .task(id:selected) { await load() }
+    }
+    private func load() async {
+        var params = ["up_mid":String(mid),"pn":"1","ps":"100","mobi_app":"web","web_location":"333.1196"]
+        if let selected { params["privilege_type"] = String(selected) }
+        do { page = SpaceShop.upower(try await Service.shared.request(.getUpowerRank,params)) }
+        catch { self.error = error.localizedDescription }
     }
 }
 
