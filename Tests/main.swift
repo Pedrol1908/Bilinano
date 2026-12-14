@@ -1629,6 +1629,7 @@ check(DynamicVoteRules.statusLine(votedVote,now:99) == "已投票 · 9 人参与
 
 // MessageManagementRepository: report reasons, gating and the form fields.
 check(MessageReport.reasons.count == 7 && MessageReport.initial == 4 && MessageReport.label(4) == "广告骚扰" && MessageReport.label(99) == "","report reasons")
+check(MessageReport.reasons.first?.id == 1 && MessageReport.reasons.last?.id == 0 && MessageReport.reasons[3].label == "广告骚扰","report reason order")
 var report = MessageReport(mid:8,messageKey:42,reason:4,description:"")
 check(report.canSubmit && report.resolvedDescription() == "广告骚扰","a typed reason submits without a description")
 report.reason = 0

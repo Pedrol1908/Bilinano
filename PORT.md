@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.4.45 功能对照
+# BiliPai 0.13.3 与 iOS 0.4.46 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -83,7 +83,7 @@
 | AtMe | 有实现 | 提及通知、翻页、用户主页、原文、楼层定位和单条删除 | NoticeFeed.swift |
 | LikeMe | 有实现 | 最新与累计独立显示、点赞用户分页、用户主页、原文、逐项开关和删除。支持定位评论与弹幕时间 | NoticeFeed.swift |
 | SystemNotice | 有实现 | 系统通知分页、正文链接与视频编号、进入与刷新时同步已读、失败重试和删除确认。账号行为需实测 | NoticeFeed.swift |
-| Chat | 部分 | 历史翻页、文字和单张图片发送、图片展示、本人消息撤回、已读、置顶、免打扰。举报的原因列表、提交条件与表单字段已按上游移植（MessageReportPolicy.swift），界面入口未接；缺少完整群聊管理，发送与撤回需本人账号实测 | Inbox.swift |
+| Chat | 部分 | 历史翻页、文字和单张图片发送、图片展示、本人消息撤回、已读、置顶、免打扰。举报的原因列表、提交条件与表单字段已按上游移植（MessageReportPolicy.swift），私信长按可直接选择原因并提交；缺少完整群聊管理，发送与撤回需本人账号实测 | Inbox.swift |
 | Web | 系统 | 官方文章排版使用 Safari，登录使用临时隔离的网页会话 | Reading.swift |
 | WeeklySeries | 有实现 | 每周必看期数和视频列表 | Discovery.swift |
 | BgmDetail | 部分 | 配乐详情、关联 MV 与相关推荐，未实现全部互动 | Audio.swift |

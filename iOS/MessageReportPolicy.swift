@@ -1,11 +1,18 @@
 // GPL-3.0 · MessageManagementRepository, MessageActionDialog
 import Foundation
 
-struct MessageReport {
+struct MessageReportReason: Identifiable, Equatable, Sendable {
+    let id:Int
+    let label:String
+}
+
+struct MessageReport: Sendable {
     // MessageActionDialog keeps this order and defaults to “广告骚扰”.
-    static let reasons:[(id:Int,label:String)] = [
-        (1,"色情低俗"),(2,"政治敏感"),(3,"违法有害"),(4,"广告骚扰"),
-        (5,"人身攻击"),(6,"诈骗"),(0,"其他问题")
+    static let reasons:[MessageReportReason] = [
+        MessageReportReason(id:1,label:"色情低俗"),MessageReportReason(id:2,label:"政治敏感"),
+        MessageReportReason(id:3,label:"违法有害"),MessageReportReason(id:4,label:"广告骚扰"),
+        MessageReportReason(id:5,label:"人身攻击"),MessageReportReason(id:6,label:"诈骗"),
+        MessageReportReason(id:0,label:"其他问题")
     ]
     static let initial = 4
 

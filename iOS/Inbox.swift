@@ -138,6 +138,7 @@ struct Chat: View {
     @State private var page = CursorPage<Letter>()
     @State private var pictures = PictureDraft()
     @State private var withdrawing:Letter?
+    @State private var reporting:Letter?
     @State private var confirmed = Set<String>()
     @State private var upload:Task<Void,Never>?
     @Environment(\.dismiss) private var closeChat
@@ -154,6 +155,8 @@ struct Chat: View {
                             .contextMenu {
                                 if row.mayWithdraw(user:library.account?.id ?? 0) {
                                     Button("撤回消息",role:.destructive) { withdrawing = row }.disabled(sending || page.busy)
+                                } else if row.sender > 0 {
+                                    Button("举报这条私信",role:.destructive) { reporting = row }
                                 }
                             }.id(row.id)
                     }
@@ -201,6 +204,9 @@ struct Chat: View {
                 }
             }.disabled(sending).padding(12).background(.bar)
         }.problem($failure)
+        .sheet(item:$reporting) { row in
+            ReportSheet(mid:row.sender,messageKey:Int(row.raw)).presentationDetents([.medium,.large])
+        }
         .confirmationDialog("撤回这条消息？",isPresented:Binding(get:{ withdrawing != nil },set:{ if !$0 { withdrawing = nil } }),presenting:withdrawing) { row in
             Button("撤回",role:.destructive) { upload = Task { await withdraw(row) } }
         }
@@ -259,6 +265,61 @@ struct Chat: View {
                 if text == draft { draft = "" }
             }
             await load(true)
+        } catch { failure = error.localizedDescription }
+    }
+}
+
+// MessageReportDialog: the reason list, the required note for “其他问题”, and the
+// trimmed fallback to the reason's own label.
+struct ReportSheet: View {
+    let mid: Int
+    let messageKey: Int?
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason = MessageReport.initial
+    @State private var note = ""
+    @State private var busy = false
+    @State private var failure: String?
+    private var report: MessageReport {
+        MessageReport(mid: mid, messageKey: messageKey, reason: reason, description: note)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("举报原因") {
+                    ForEach(MessageReport.reasons) { row in
+                        Button {
+                            reason = row.id
+                        } label: {
+                            HStack {
+                                Text(row.label)
+                                Spacer()
+                                if reason == row.id { Image(systemName: "checkmark") }
+                            }.contentShape(.rect)
+                        }.buttonStyle(.plain).disabled(busy)
+                    }
+                }
+                Section(reason == 0 ? "请填写说明（必填）" : "补充说明（可选）") {
+                    TextField("说明", text: $note, axis: .vertical).lineLimit(3...6).disabled(busy)
+                }
+                if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+            }
+            .navigationTitle("举报私信").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(busy ? "提交中…" : "提交") { Task { await submit() } }
+                        .disabled(busy || !report.canSubmit)
+                }
+            }
+        }
+    }
+    private func submit() async {
+        busy = true
+        failure = nil
+        defer { busy = false }
+        do {
+            try await Service.shared.reportMessage(report, csrf: await Service.shared.csrf)
+            dismiss()
         } catch { failure = error.localizedDescription }
     }
 }
