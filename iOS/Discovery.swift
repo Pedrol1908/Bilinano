@@ -69,9 +69,11 @@ struct Discovery: View {
 
 struct BrowsePage: View {
     let source: Listing
+    @Environment(Library.self) private var library
     @State private var page = Pages()
     @State private var filter = ""
     @State private var followStatus = 0
+    @State private var message: String?
     private var rows: [Media] {
         page.items.filter { filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) || $0.name.localizedCaseInsensitiveContains(filter) }
     }
@@ -88,8 +90,9 @@ struct BrowsePage: View {
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(rows) { row in
-                        if row.kind == .user { PersonRow(user: row) }
-                        else { VideoCard(item: row, compact: true) }
+                        if row.kind == .user {
+                            PersonRow(user: row).swipeActions { relationActions(row) }
+                        } else { VideoCard(item: row, compact: true) }
                     }
                     PagerFooter(page: page) { await load(false) }
                 }.padding(12).frame(maxWidth: 760)
@@ -104,6 +107,26 @@ struct BrowsePage: View {
             .searchable(text: $filter,prompt: "在已加载内容中搜索")
             .task(id: followStatus) { page = Pages(); await load(true) }
             .refreshable { await load(true) }
+            .problem($message)
+    }
+    @ViewBuilder private func relationActions(_ row: Media) -> some View {
+        if case .people(_, let kind) = source {
+            if kind == .fans {
+                Button("加入黑名单",role:.destructive) { Task { await change(row.mid,act:5) } }
+            } else if kind == .following {
+                Button("取消关注",role:.destructive) { Task { await change(row.mid,act:2) } }
+            } else if kind == .blocked {
+                Button("移出黑名单") { Task { await change(row.mid,act:6) } }
+            }
+        }
+    }
+    private func change(_ mid:Int, act:Int) async {
+        guard let me = library.account else { library.showLogin = true; return }
+        guard mid > 0,mid != me.id else { return }
+        do {
+            _ = try await Service.shared.request(.modifyRelation, ["fid":String(mid),"act":String(act)])
+            page.items.removeAll { $0.mid == mid }
+        } catch { message = error.localizedDescription }
     }
     private func load(_ reset: Bool) async {
         await page.fetch(reset: reset, single: source.single) { try await Service.shared.browse(source,page:$0+1,followStatus:followStatus) }
