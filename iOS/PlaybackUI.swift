@@ -441,6 +441,11 @@ struct DetailPlayer: View {
                     }
                 }
                 if !engine.live {
+                    Button { engine.setLoopA() } label: { Label("设置 A 点", systemImage: "a.circle") }
+                    Button { engine.setLoopB() } label: { Label("设置 B 点", systemImage: "b.circle") }
+                    if engine.abLoop.hasAnyPoint { Button("关闭 AB 循环") { engine.clearLoop() } }
+                }
+                if !engine.live {
                     Button { library.enqueue(entry) } label: { Label("加入听视频", systemImage: "headphones") }
                     Button {
                         let input = entry

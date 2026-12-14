@@ -445,6 +445,21 @@ check(!VideoNotePublic.ended(loaded:10,total:12) && VideoNotePublic.ended(loaded
 check(VideoNotePublic.ended(loaded:10,total:12,received:0) && !VideoNotePublic.ended(loaded:10,total:12,received:10),"an empty page also ends the list")
 check(VideoNotePublic.safeWebURL("https://www.bilibili.com/x") != nil && VideoNotePublic.safeWebURL("http://a.example.org/x") != nil,"http and https note links are accepted")
 check(VideoNotePublic.safeWebURL("javascript:alert(1)") == nil && VideoNotePublic.safeWebURL("") == nil && VideoNotePublic.safeWebURL("https://") == nil,"other or empty note links are rejected")
+// 0.4.69 · A/B loop points: 500 ms minimum span, swap and clamp rules.
+check(!AbLoop().isActive && !AbLoop().hasAnyPoint,"an empty AB loop is inactive")
+let pointA = AbLoopPolicy.setA(AbLoop(),positionMs:12_000,durationMs:100_000)
+check(pointA.aMs == 12_000 && pointA.bMs == nil && pointA.hasAnyPoint && !pointA.isActive,"A alone is not active")
+let spanLoop = AbLoopPolicy.setB(pointA,positionMs:30_000,durationMs:100_000)
+check(spanLoop.aMs == 12_000 && spanLoop.bMs == 30_000 && spanLoop.isActive,"B after A activates the loop")
+check(spanLoop.shouldLoopBack(30_000) && !spanLoop.shouldLoopBack(29_999),"the loop fires at B")
+check(AbLoopPolicy.setB(AbLoop(aMs:12_000,bMs:nil),positionMs:5_000,durationMs:100_000) == AbLoop(aMs:5_000,bMs:12_000),"an earlier B becomes the new A")
+check(AbLoopPolicy.setB(AbLoop(aMs:12_000,bMs:nil),positionMs:12_400,durationMs:100_000) == AbLoop(aMs:12_000,bMs:nil),"a span under 500 ms is rejected")
+check(AbLoopPolicy.setA(AbLoop(aMs:1_000,bMs:9_000),positionMs:8_800,durationMs:100_000) == AbLoop(aMs:8_800,bMs:nil),"moving A too close drops B")
+check(AbLoopPolicy.clamp(120_000,durationMs:100_000) == 100_000 && AbLoopPolicy.clamp(-5,durationMs:0) == 0,"points are clamped to the media")
+check(AbLoopPolicy.summary(AbLoop(aMs:65_000,bMs:125_000)) == "01:05 - 02:05","summary shows both points")
+check(AbLoopPolicy.summary(AbLoop(aMs:65_000)) == "已设 A 01:05" && AbLoopPolicy.summary(AbLoop()) == "未开启","summary covers one point and none")
+let loopFractions = AbLoopPolicy.progress(AbLoop(aMs:25_000,bMs:75_000),durationMs:100_000)
+check(loopFractions.start == 0.25 && loopFractions.end == 0.75 && AbLoopPolicy.progress(AbLoop(),durationMs:0).start == nil,"progress fractions follow the media length")
 
 
 

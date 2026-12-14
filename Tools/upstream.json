@@ -224,6 +224,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicy.kt": "1623f836441dbd82129f2d1490edbe5f8eb7ecc546384cdc960b540376edc048",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/OnlineCountPolling.kt": "b7613a2549cf3f2d6d29c9c0e3a036c22409117f0ae359e4150591238f0be6bd",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackAncillaryTaskPolicy.kt": "4b10cbfae9e926d514e022d37575e1b0ce48ca9e8d90c6e7344b90434193e79f",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/VideoAbLoopPolicy.kt": "2990ced0ab090898d0c2314300b9a5b0c2278f4886c96523dcbc869ccbf8bd73",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTracker.kt": "aab10101d1724f57e64414fff1665056a61617f0f3a8105f047f7b47d5a1ac67",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlayerKeyboardPolicy.kt": "bb6a4a9e26c3d6e5cff3248ad16a02b0693a3b08f24042170b84770032688abc",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt": "39403c3208ea48dd4f050b8787b28fcbb35663940331933d224f2d162e334401",

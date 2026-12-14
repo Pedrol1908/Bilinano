@@ -253,6 +253,7 @@ import MediaPlayer
     private(set) var playing = false
     private(set) var ready = false
     private(set) var offline = false
+    private(set) var abLoop = AbLoop()
     private var localCopy: SavedVideo?
     private(set) var clock = 0.0
     private(set) var duration = 0.0
@@ -1269,6 +1270,9 @@ import MediaPlayer
         } else {
             samplePosition()
         }
+        if abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
+            seek(Double(start) / 1000)
+        }
         let total = main.duration.seconds
         if !live && total.isFinite && total > 0 { duration = total }
         playing = player.rate > 0
@@ -1581,6 +1585,22 @@ import MediaPlayer
         save()
     }
     func toggle() { if playing { pause() } else { play() } }
+    // VideoAbLoopPolicy: A/B points survive track switches but not a new video.
+    func setLoopA() {
+        abLoop = AbLoopPolicy.setA(abLoop, positionMs: Int(clock * 1000), durationMs: Int(duration * 1000))
+        notice = "已设 A " + AbLoopPolicy.time(abLoop.aMs ?? 0)
+    }
+    func setLoopB() {
+        let next = AbLoopPolicy.setB(abLoop, positionMs: Int(clock * 1000), durationMs: Int(duration * 1000))
+        guard next != abLoop else { notice = "AB 两点至少间隔 0.5 秒"; return }
+        abLoop = next
+        if let start = next.aMs { seek(Double(start) / 1000) }
+        notice = "AB 循环 " + AbLoopPolicy.summary(next)
+    }
+    func clearLoop() {
+        abLoop = AbLoop()
+        notice = "已关闭 AB 循环"
+    }
     func seek(_ value: Double) {
         guard !live, value.isFinite else { return }
         videoWatch.interrupt(); audioWatch.interrupt()
@@ -1664,6 +1684,7 @@ import MediaPlayer
         mp4Work?.cancel(); mp4Work = nil
         compatible = false; checkingMP4 = false; priorStreams = nil; priorQuality = 0
         recovery = SourceRecovery(); recoveryHint = nil
+        abLoop = AbLoop()
         audioRecovery = AudioRecovery(); audioSeek = nil
         languageWork?.cancel(); languageWork = nil
         projectionQuality = nil
