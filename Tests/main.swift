@@ -2,8 +2,12 @@ import AVFoundation
 import Foundation
 
 var checks = 0
-func check(_ test: @autoclosure () -> Bool, _ reason: String) {
-    precondition(test(), reason)
+var failedChecks = 0
+func check(_ test: @autoclosure () -> Bool, _ reason: String, line: Int = #line) {
+    if !test() {
+        FileHandle.standardError.write(Data("Tests/main.swift:\(line): error: \(reason)\n".utf8))
+        failedChecks += 1
+    }
     checks += 1
 }
 
@@ -331,7 +335,7 @@ check(OfflinePlaybackFailure.classify(NSError(domain:AVFoundationErrorDomain,cod
 // 0.4.64 · download list query policy: filters, sort orders, groups and resume pick.
 let a1 = DownloadListRow(id:"a1",title:"教程 第一集",bvid:"BVAAAA11111",cid:1,duration:600,createdAt:300,status:.completed,fileSize:5_000_000)
 let a2 = DownloadListRow(id:"a2",title:"教程 第二集",bvid:"BVAAAA11111",cid:2,duration:300,createdAt:200,status:.downloading,fileSize:1_000_000)
-let b1 = DownloadListRow(id:"b1",title:"Zeta 音频",bvid:"BVBBBB22222",cid:3,duration:60,createdAt:100,isAudioOnly:true,status:.completed)
+let b1 = DownloadListRow(id:"b1",title:"Zeta 音频",bvid:"BVBBBB22222",cid:3,isAudioOnly:true,duration:60,createdAt:100,status:.completed)
 let c1 = DownloadListRow(id:"c1",title:"Alpha",createdAt:50)
 let c2 = DownloadListRow(id:"c2",title:"Beta",createdAt:40)
 let listRows = [a1,a2,b1]
@@ -364,7 +368,11 @@ check(DownloadList.multiPartTitle([p2,p1]) == "课程","group title drops the pa
 let courseRows = [p1,p2].map { row in
     DownloadListRow(id:row.id + "c",title:row.title,episodeLabel:row.episodeLabel,bvid:row.bvid,cid:row.cid,isCourse:true)
 }
-check(DownloadList.buildEntries(courseRows,groupMultiPart:true).first?.badge == "课程","course badge")
+let courseBadge = DownloadList.buildEntries(courseRows,groupMultiPart:true).first.flatMap { entry -> String? in
+    guard case .group(_, _, _, _, _, let badge) = entry else { return nil }
+    return badge
+}
+check(courseBadge == "课程","course badge")
 check(DownloadList.buildEntries(listRows,groupMultiPart:false).count == 3,"grouping can be turned off")
 check(DownloadList.filterEntries(listEntries,mode:.completed,allRows:listRows).count == 2,"completed keeps the group and the finished file")
 check(DownloadList.filterEntries(listEntries,mode:.inProgress,allRows:listRows).count == 1,"in progress keeps only the active group")
@@ -372,8 +380,8 @@ check(DownloadList.filterEntries(listEntries,mode:.audioOnly,allRows:listRows).m
 check(DownloadList.filterEntries([.single(DownloadListRow(id:"m",title:"m",episodeCount:9))],mode:.groups,allRows:[]).count == 1,"multi episode rows appear in the group filter")
 check(DownloadList.allToggle(visible:["x","y"],selected:["x"]) == ["x","y"] && DownloadList.allToggle(visible:["x","y"],selected:["x","y"]).isEmpty,"select all toggles visible rows")
 check(DownloadList.allToggle(visible:[],selected:["x"]) == ["x"],"empty visible set keeps the selection")
-let resumeOld = DownloadListRow(id:"r1",title:"r1",position:8_000,playedAt:9,createdAt:1)
-let resumeNew = DownloadListRow(id:"r2",title:"r2",position:10_000,playedAt:5,createdAt:2)
+let resumeOld = DownloadListRow(id:"r1",title:"r1",createdAt:1,position:8_000,playedAt:9)
+let resumeNew = DownloadListRow(id:"r2",title:"r2",createdAt:2,position:10_000,playedAt:5)
 check(DownloadList.mostRecentResume([resumeOld,resumeNew]) { _ in true }?.id == "r1","resume pick prefers the latest playback")
 check(DownloadList.mostRecentResume([resumeOld,resumeNew]) { _ in false } == nil,"resume pick respects playability")
 check(DownloadList.mostRecentResume([DownloadListRow(id:"r3",title:"r3",position:5_000)]) { _ in true } == nil,"resume pick needs a real position")
@@ -479,8 +487,8 @@ check(DanmakuRules.group("re:x") == .regex && DanmakuRules.group("uid:x") == .us
 check(DanmakuRules.normalizeRegexInput("abc") == "regex:abc" && DanmakuRules.normalizeRegexInput("re:abc") == "re:abc","regex input gains a prefix only when missing")
 check(DanmakuRules.normalizeUserHashInput("abc") == "uid:abc" && DanmakuRules.normalizeUserHashInput("@abc") == "uid:abc" && DanmakuRules.normalizeUserHashInput("hash:123") == "hash:123","user input keeps the hash prefix")
 check(DanmakuRules.normalizeUserHashRule("user:abc") == "uid:abc" && DanmakuRules.normalizeUserHashRule("plain") == nil,"only user prefixes become rules")
-check(DanmakuRules.append("a","b") == "a\nb" && DanmakuRules.append("a","a") == "a","appending keeps one copy")
-check(DanmakuRules.appendUserHash("a","123") == "a\nhash:123","a numeric hash keeps the hash prefix")
+check(DanmakuRules.append("a",rule:"b") == "a\nb" && DanmakuRules.append("a",rule:"a") == "a","appending keeps one copy")
+check(DanmakuRules.appendUserHash("a",userHash:"123") == "a\nhash:123","a numeric hash keeps the hash prefix")
 check(DanmakuRules.merge(keyword:["a"],regex:["b"],userHash:["c"]) == ["a","regex:b","uid:c"],"merged sections gain their prefixes")
 check(DanmakuRules.parseJSON("{\"keywords\":[\"a\"],\"regex\":[\"b\"],\"uids\":[\"c\"]}") == ["a","regex:b","uid:c"],"a JSON object maps every section")
 check(DanmakuRules.parseJSON("[\"a\",\"b\"]") == ["a","b"] && DanmakuRules.parseJSON("plain") == nil,"a JSON array of rules is accepted")
@@ -573,7 +581,7 @@ check(ProgressDisplayPolicy.resolve(server:0,duration:100,localMs:96_000).second
 let laterDone = ProgressDisplayPolicy.watchLater(progress:-1,duration:100,viewed:true)
 check(!laterDone.showBar && laterDone.fraction == 0,"a watched later row keeps no bar")
 check(ProgressDisplayPolicy.watchLater(progress:40,duration:100,viewed:false).fraction == 0.4,"watch later keeps its own fraction")
-check(ProgressDisplayPolicy.historyLabel(-1,100) == "已看完" && ProgressDisplayPolicy.historyLabel(0,0) == "已看" && ProgressDisplayPolicy.historyLabel(0,100) == "01:40" && ProgressDisplayPolicy.historyLabel(30,100) == "00:30/01:40","history progress labels")
+check(ProgressDisplayPolicy.historyLabel(-1,duration:100) == "已看完" && ProgressDisplayPolicy.historyLabel(0,duration:0) == "已看" && ProgressDisplayPolicy.historyLabel(0,duration:100) == "01:40" && ProgressDisplayPolicy.historyLabel(30,duration:100) == "00:30/01:40","history progress labels")
 // 0.4.77 · the offline page offers the cached video watched the furthest.
 var secondClip = longClip
 secondClip.cid = 4242
@@ -1956,7 +1964,7 @@ check(VideoNoteError.classify(code:5,message:"boom").errorDescription == "boom" 
 let notePayload = VideoNotePayload(aid:12,noteID:nil,title:"标题",summary:"摘要",content:"[]",tags:"[]",contentLength:3)
 check(notePayload.valid && notePayload.fields(csrf:"token").count == 12 && !notePayload.fields(csrf:"token").contains { $0.0 == "note_id" },"payload without a note id")
 let savedPayload = VideoNotePayload(aid:12,noteID:"9",title:"标题",summary:"摘要",content:"[]",tags:"[]",contentLength:3,publish:true)
-check(savedPayload.fields(csrf:"token").last == ("note_id","9") && savedPayload.fields(csrf:"token").contains { $0.0 == "publish" && $0.1 == "1" },"payload keeps the note id and publish flag")
+check(savedPayload.fields(csrf:"token").last.map({ $0.0 == "note_id" && $0.1 == "9" }) == true && savedPayload.fields(csrf:"token").contains { $0.0 == "publish" && $0.1 == "1" },"payload keeps the note id and publish flag")
 check(!VideoNotePayload(aid:12,noteID:nil,title:"",summary:"",content:"[]",tags:"[]",contentLength:0).valid,"an empty note is not sent")
 check(VideoNote.firstNoteID(["","  ","42"]) == "42" && VideoNote.firstNoteID([""," "]) == nil,"first archive id")
 check(VideoNote.forbid(Wire(["forbid_note_entrance":true])) && !VideoNote.forbid(Wire([String:String]())),"forbid state defaults to false")
@@ -2088,6 +2096,14 @@ let davXML = """
 </d:multistatus>
 """
 let davEntries = WebDav.parse(davXML)
+let iosBackup = WebDav.settingsName(1700000000000)
+check(iosBackup == "bilipai-ios-settings-20231114-221320.json" && WebDav.isSettingsSnapshot(iosBackup), "iOS settings have a distinct JSON name")
+check(!WebDav.isSettingsSnapshot(WebDav.legacySettings) && !WebDav.isSettingsSnapshot("../" + iosBackup), "exclude legacy profiles and invalid names from automatic deletion")
+let mixedDav = davXML.replacingOccurrences(of:"notes.txt", with:iosBackup)
+let iosEntries = WebDav.parse(mixedDav,settingsOnly:true)
+check(iosEntries.count == 1 && iosEntries.first?.fileName == iosBackup && iosEntries.first?.lastModified == 1700000000000,"select only iOS JSON snapshots in a shared directory")
+let olderIOS = WebDavBackupEntry(fileName: WebDav.settingsName(1600000000000), sizeBytes: 1024, lastModified: 1600000000000)
+check(WebDav.settingsToPrune(davEntries + iosEntries + [olderIOS],maxRetained:1) == [olderIOS], "never delete Android backup ZIPs during iOS pruning")
 check(davEntries.count == 2,"webdav parse keeps only snapshots")
 check(davEntries[0].fileName == "bilipai-backup-20231114-221320.zip" && davEntries[0].sizeBytes == 1024,"webdav entry fields")
 check(davEntries[1].lastModified > 0,"webdav falls back to the file name for time")
@@ -2372,4 +2388,5 @@ check(localUpSegments[1].category == "outro" && localUpSegments[1].start == 95 &
 check(LocalSponsorPolicy.upRuleSegments(rule:LocalSponsorUpRule(upMid:7,skipIntroSeconds:10),bvid:"BV1",cid:2,videoDurationSeconds:10).isEmpty,"local up rule rejects short video")
 check(LocalSponsorPolicy.upRuleSegments(rule:LocalSponsorUpRule(upMid:7,skipIntroSeconds:10,enabled:false),bvid:"BV1",cid:2,videoDurationSeconds:100).isEmpty,"local up rule respects enabled")
 
+precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

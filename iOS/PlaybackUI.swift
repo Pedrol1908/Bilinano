@@ -638,7 +638,7 @@ struct DetailPlayer: View {
     }
     @ViewBuilder private var partList: some View {
         if let resume = engine.resumeSuggestion,
-           ResumePlayback.shouldPrompt(resume, enabled: true, prompted: ResumePromptStore.prompted) {
+           ResumePlayback.shouldPrompt(resume, enabled: true, prompted: { ResumePromptStore.prompted($0) }) {
             Button("继续观看 \(resume.label) · \(Format.clock(resume.positionMs / 1000))") {
                 ResumePromptStore.remember(ResumePlayback.promptKey(resume))
                 engine.start(engine.original ?? item, library: library, jump: resume.positionMs / 1000, part: resume.cid)

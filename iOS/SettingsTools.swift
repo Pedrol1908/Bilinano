@@ -181,7 +181,7 @@ struct CloudArchive: View {
                 TextField("HTTPS WebDAV 目录",text:$address).keyboardType(.URL)
                 TextField("用户名",text:$user)
                 SecureField("应用密码",text:$password)
-            } footer: { Text("凭据仅用于本页的请求。每次上传都会在 BiliPai/backups 下写入一个时间戳快照，默认保留 7 份，内容与配置分享相同。") }
+            } footer: { Text("凭据仅用于本页的请求。每次上传都会在 BiliPai/backups 下写入一个时间戳快照，默认保留最近 7 份 iOS 配置（JSON），不会清理 Android 备份。") }
             Section {
                 Button("测试连接") { submit("test") }
                 Button("上传当前配置") { confirm = true }
@@ -209,7 +209,7 @@ struct CloudArchive: View {
             ImportPreview(values:$values,message:$message)
         }.navigationTitle("WebDAV 备份").disabled(busy).problem($message)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .confirmationDialog("如果远端已有同名配置，此次上传会覆盖它。",isPresented:$confirm) {
+            .confirmationDialog("上传配置并清理超出最近 7 份的 iOS 配置快照？",isPresented:$confirm) {
                 Button("确认上传") { submit("PUT") }
             }.onDisappear { password = "" }
     }
@@ -223,7 +223,7 @@ struct CloudArchive: View {
                 if action == "PUT" {
                     message = "已上传 " + (try await client.upload(try ConfigProfile.make()))
                 } else if action == "GET" {
-                    values = try ConfigProfile.inspect(try await client.fetch(try await client.latest()))
+                    values = try ConfigProfile.inspect(try await client.latestSettings())
                 } else {
                     _ = try await client.perform("test")
                     message = "连接成功"

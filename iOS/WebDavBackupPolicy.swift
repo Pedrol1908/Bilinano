@@ -25,6 +25,20 @@ enum WebDav {
         return parts.allSatisfy { $0.allSatisfy(\.isNumber) }
     }
 
+    // ConfigProfile serializes iOS settings as JSON. Never select an Android
+    // backup ZIP for automatic pruning, manual deletion, or settings restore.
+    static let legacySettings = "BiliPai-iOS-settings.json"
+    private static let settingsPrefix = "bilipai-ios-settings-"
+    static func settingsName(_ epochMS: Double) -> String {
+        settingsPrefix + String(fileName(epochMS).dropFirst("bilipai-backup-".count).dropLast(4)) + ".json"
+    }
+
+    static func isSettingsSnapshot(_ name: String) -> Bool {
+        guard name.hasPrefix(settingsPrefix), name.hasSuffix(".json") else { return false }
+        let time = name.dropFirst(settingsPrefix.count).dropLast(5)
+        return isSnapshot("bilipai-backup-" + String(time) + ".zip")
+    }
+
     // The name is always UTC, whatever the device time zone is.
     static func fileName(_ epochMS: Double) -> String {
         let formatter = DateFormatter()
@@ -92,12 +106,12 @@ enum WebDav {
     """
 
     // parseWebDavBackupEntries: keep only snapshot names, newest first.
-    static func parse(_ xml: String) -> [WebDavBackupEntry] {
+    static func parse(_ xml: String, settingsOnly: Bool = false) -> [WebDavBackupEntry] {
         var seen = Set<String>()
         var entries = [WebDavBackupEntry]()
         for block in blocks(xml) {
             guard let href = tag(block, "href"),let name = fileName(from: decodeXML(href)),
-                  isSnapshot(name),seen.insert(name).inserted else { continue }
+                  (settingsOnly ? isSettingsSnapshot(name) : isSnapshot(name)),seen.insert(name).inserted else { continue }
             let size = Int(tag(block, "getcontentlength")?.trimmed ?? "") ?? 0
             entries.append(WebDavBackupEntry(fileName: name, sizeBytes: size,
                                              lastModified: modified(tag(block, "getlastmodified"), name)))
@@ -112,6 +126,10 @@ enum WebDav {
     static func prune(_ entries: [WebDavBackupEntry], maxRetained: Int) -> [WebDavBackupEntry] {
         if maxRetained <= 0 || entries.count <= maxRetained { return [] }
         return Array(entries.sorted(by: newer).dropFirst(maxRetained))
+    }
+
+    static func settingsToPrune(_ entries: [WebDavBackupEntry], maxRetained: Int) -> [WebDavBackupEntry] {
+        prune(entries.filter { isSettingsSnapshot($0.fileName) }, maxRetained: maxRetained)
     }
 
     static func size(_ bytes: Int) -> String {
@@ -170,7 +188,9 @@ enum WebDav {
             formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
             if let date = formatter.date(from: raw.trimmed) { return date.timeIntervalSince1970 * 1000 }
         }
-        let part = name.dropFirst("bilipai-backup-".count).dropLast(".zip".count)
+        let part = isSettingsSnapshot(name)
+            ? name.dropFirst(settingsPrefix.count).dropLast(5)
+            : name.dropFirst("bilipai-backup-".count).dropLast(4)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)

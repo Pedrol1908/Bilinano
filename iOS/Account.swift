@@ -114,7 +114,7 @@ struct SavedList: View {
                 case .offline:
                     CacheQueue()
                     if let resume = recentOffline {
-                        NavigationLink { Detail(item: resume.item, jump: resume.position / 1000) } label: {
+                        NavigationLink { Detail(item: resume.item, jump: max(0, library.savedPosition(resume.item))) } label: {
                             Label("继续播放 " + resume.item.title, systemImage: "play.circle")
                         }.lineLimit(1)
                     }

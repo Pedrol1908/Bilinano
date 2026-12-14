@@ -120,9 +120,11 @@ struct DAV: Sendable {
         let (stream,response) = try await session.bytes(for:request)
         guard let http = response as? HTTPURLResponse else { throw Failure("WebDAV 响应无效") }
         var bytes = Data()
-        if method == "GET" && http.statusCode == 200 {
+        let listing = method == "PROPFIND" && depth == "1"
+        if (method == "GET" && http.statusCode == 200) || (listing && [200,207].contains(http.statusCode)) {
+            let limit = listing ? 2_000_000 : 128000
             for try await byte in stream {
-                guard bytes.count < 128000 else { throw Failure("备份文件过大") }
+                guard bytes.count < limit else { throw Failure(listing ? "备份目录过大" : "备份文件过大") }
                 bytes.append(byte)
             }
         }
@@ -139,7 +141,7 @@ struct DAV: Sendable {
             if status == 404 && action == "PUT" { status = try await exchange("MKCOL",folder).0 }
             guard (200...299).contains(status) else { throw Failure("备份目录不可用，HTTP \(status)") }
         }
-        let result = try await exchange(action,folder.appendingPathComponent("BiliPai-iOS-settings.json"),data:data)
+        let result = try await exchange(action,folder.appendingPathComponent(WebDav.legacySettings),data:data)
         guard (200...299).contains(result.0) else { throw Failure("WebDAV 请求失败，HTTP \(result.0)") }
         return result.1
     }
@@ -160,32 +162,32 @@ struct DAV: Sendable {
     // backupNow: every upload writes a timestamped snapshot, then prunes the rest.
     func upload(_ data:Data, maxRetained:Int = WebDav.defaultMaxRemote) async throws -> String {
         let folder = try await backups(create:true)
-        let name = WebDav.fileName(Date.now.timeIntervalSince1970 * 1000)
+        let name = WebDav.settingsName(Date.now.timeIntervalSince1970 * 1000)
         let (status,_) = try await exchange("PUT",folder.appendingPathComponent(name),data:data)
         guard (200...299).contains(status) else { throw Failure("上传失败，HTTP \(status)") }
         _ = try? await prune(maxRetained)
         return name
     }
     // restoreLatest: the newest snapshot wins.
-    func latest() async throws -> WebDavBackupEntry {
-        guard let entry = WebDav.selectLatest(try await list()) else {
-            throw Failure("未找到可恢复的备份文件")
-        }
-        return entry
+    func latestSettings() async throws -> Data {
+        if let entry = WebDav.selectLatest(try await list()) { return try await fetch(entry) }
+        return try await perform("GET")
     }
     func list() async throws -> [WebDavBackupEntry] {
         let folder = try await backups()
         let (status,data) = try await exchange("PROPFIND",folder,data:Data(WebDav.propfindBody.utf8),depth:"1")
         guard status == 200 || status == 207 else { throw Failure("读取目录失败，HTTP \(status)") }
-        return WebDav.parse(String(decoding:data,as:UTF8.self))
+        return WebDav.parse(String(decoding:data,as:UTF8.self), settingsOnly:true)
     }
     func fetch(_ entry:WebDavBackupEntry) async throws -> Data {
+        guard WebDav.isSettingsSnapshot(entry.fileName) else { throw Failure("无效的 iOS 配置快照") }
         let folder = try await backups()
         let (status,data) = try await exchange("GET",folder.appendingPathComponent(entry.fileName))
         guard status == 200 else { throw Failure("下载备份失败，HTTP \(status)") }
         return data
     }
     func delete(_ entry:WebDavBackupEntry) async throws {
+        guard WebDav.isSettingsSnapshot(entry.fileName) else { throw Failure("只能删除 iOS 配置快照") }
         let folder = try await backups()
         let (status,_) = try await exchange("DELETE",folder.appendingPathComponent(entry.fileName))
         guard [200,202,204,404].contains(status) else { throw Failure("删除备份失败，HTTP \(status)") }
@@ -193,7 +195,7 @@ struct DAV: Sendable {
     // A failed prune never blocks the upload that just succeeded.
     func prune(_ max:Int) async throws -> [WebDavBackupEntry] {
         guard max > 0 else { return [] }
-        let stale = WebDav.prune(try await list(),maxRetained:max)
+        let stale = WebDav.settingsToPrune(try await list(),maxRetained:max)
         for entry in stale { try? await delete(entry) }
         return stale
     }
