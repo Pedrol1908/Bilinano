@@ -1646,4 +1646,27 @@ check(DynamicVoteRules.voteID(Wire(["modules":["module_dynamic":["additional":["
 check(DynamicVoteRules.voteID(Wire(["modules":["module_dynamic":["major":["vote":["vote_id":88]]]]])) == 88,"vote under a link card")
 check(DynamicVoteRules.voteID(Wire(["modules":["module_dynamic":["major":["article":["id":3]]]]])) == 0,"a dynamic without a poll")
 
+// PersonalFavoriteRepository: four non-video categories and their removal mapping.
+let favoriteArticles = FavoriteCategory.articles(Wire(["has_more":true,"items":[
+    ["opus_id":"77","content":"标题行\n正文","author":["name":"作者"],"publish_time":"2026-01-01","stat":["like":"5"],"cover":["url":"https://i0.hdslb.com/a.jpg"]],
+    ["opus_id":"0"]]]))
+check(favoriteArticles.items.count == 1 && favoriteArticles.more,"articles keep valid ids and has_more")
+check(favoriteArticles.items.first?.title == "标题行" && favoriteArticles.items.first?.subtitle == "作者 · 2026-01-01 · 5赞" && favoriteArticles.items.first?.cover.hasSuffix("a.jpg") == true,"article fields")
+let favoriteNotes = FavoriteCategory.notes(Wire(["list":[
+    ["note_id":"5","title":"","summary":"","message":"说明","arc":["pic":"https://i0.hdslb.com/b.jpg"]],
+    ["cvid":9,"title":"标题"]]]),published:false)
+check(favoriteNotes.items.count == 2 && favoriteNotes.items[0].title == "视频笔记" && favoriteNotes.items[0].subtitle == "说明","note fallbacks")
+check(favoriteNotes.items[1].id == 9 && favoriteNotes.items[1].badge == "未发布" && favoriteNotes.items[0].cover.hasSuffix("b.jpg") == true,"note cvid fallback and badge")
+check(!FavoriteCategory.notes(Wire(["list":[]]),published:true).more,"a short note page ends")
+let favoriteTopics = FavoriteCategory.topics(Wire(["topic_list":["items":[["id":3,"name":""],["id":0,"name":"x"]]]]))
+check(favoriteTopics.items.count == 1 && favoriteTopics.items[0].title == "话题3","topic name fallback")
+let favoriteCourses = FavoriteCategory.courses(Wire(["items":[
+    ["season_id":12,"title":"课程名","status":"已完结","ctime":"2026-01-01","cover":"https://i0.hdslb.com/c.jpg","marks":["精选"]]]]))
+check(favoriteCourses.items.count == 1 && favoriteCourses.items[0].url == "https://www.bilibili.com/cheese/play/ss12","course url")
+check(favoriteCourses.items[0].subtitle == "已完结 · 2026-01-01" && favoriteCourses.items[0].badge == "精选","course subtitle and badge")
+check(FavoriteSection.note.removal?.field == "note_ids" && FavoriteSection.published.removal?.field == "note_ids","note removal field")
+check(FavoriteSection.topic.removal?.field == "topic_id" && FavoriteSection.course.removal?.field == "season_id","topic and course removal field")
+check(FavoriteSection.article.removal == nil,"article removal needs the opus request body")
+check(FavoriteSection.course.pageSize == 20 && FavoriteSection.topic.pageSize == 24 && FavoriteSection.note.pageSize == 10,"category page sizes")
+
 print("Passed \(checks) BiliPai policy and model checks.")

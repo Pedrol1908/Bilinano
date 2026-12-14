@@ -339,6 +339,34 @@ extension Service {
         return vote
     }
 
+    // PersonalFavoriteRepository: four non-video favourite categories plus their
+    // form-based removal. Article removal needs favoriteOpusAction and is not ported.
+    func favoriteArticles(page:Int) async throws -> (items:[FavoriteCategoryItem],more:Bool) {
+        FavoriteCategory.articles(try await request(.getFavoriteArticles,
+            ["page_size":String(FavoriteSection.article.pageSize),"page":String(max(1,page))])["data"])
+    }
+    func favoriteNotes(page:Int,published:Bool,csrf:String) async throws -> (items:[FavoriteCategoryItem],more:Bool) {
+        let endpoint = published ? Endpoint.getPublishedFavoriteNotes : .getFavoriteNotes
+        let data = try await request(endpoint,["pn":String(max(1,page)),
+            "ps":String(FavoriteSection.note.pageSize),"csrf":csrf])
+        return FavoriteCategory.notes(data["data"],published:published)
+    }
+    func favoriteTopics(page:Int) async throws -> (items:[FavoriteCategoryItem],more:Bool) {
+        FavoriteCategory.topics(try await request(.getFavoriteTopics,
+            ["page_size":String(FavoriteSection.topic.pageSize),"page_num":String(max(1,page)),
+             "web_location":"333.1387"])["data"])
+    }
+    func favoriteCourses(mid:Int,page:Int) async throws -> (items:[FavoriteCategoryItem],more:Bool) {
+        FavoriteCategory.courses(try await request(.getFavoriteCourses,
+            ["mid":String(mid),"ps":String(FavoriteSection.course.pageSize),
+             "pn":String(max(1,page)),"web_location":"333.1387"])["data"])
+    }
+    func removeFavorite(_ item:FavoriteCategoryItem,csrf:String) async throws {
+        guard let removal = item.section.removal else { throw Failure("该分类暂不支持移除") }
+        guard !csrf.trimmed.isEmpty else { throw Failure("请先登录",-101) }
+        _ = try await request(removal.endpoint,[removal.field:String(item.id),"csrf":csrf])
+    }
+
     // reportPrivateMessage posts the form the dialog builds; the endpoint lives on
     // api.vc.bilibili.com and needs the session csrf.
     func reportMessage(_ report:MessageReport,csrf:String) async throws {

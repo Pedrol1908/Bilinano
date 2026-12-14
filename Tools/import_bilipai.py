@@ -105,6 +105,8 @@ getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolder
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
 getPrivateVideoNoteIds getPrivateVideoNoteInfo getVideoNoteForbidState saveVideoNote deleteVideoNote getPublicVideoNoteList getPublicVideoNoteInfo
 getVoteInfo doVote createVote updateVote reportPrivateMessage
+getFavoriteArticles getFavoriteNotes getPublishedFavoriteNotes getFavoriteTopics getFavoriteCourses
+deleteFavoriteNote deletePublishedFavoriteNote deleteFavoriteTopic deleteFavoriteCourse
 """.split()
 routes = []
 for name in names:
@@ -208,6 +210,7 @@ ports = {
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",
     "DynamicVotePolicy.swift": "DynamicVoteModels DynamicVoteRepository DynamicVoteDialog",
     "MessageReportPolicy.swift": "MessageManagementRepository MessageActionDialog",
+    "FavoriteCategoryPolicy.swift": "PersonalFavoriteRepository FavoriteModels",
     "ChapterControls.swift ChapterPolicy.swift": "VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerOverlay VideoPlayerZoomGestureModifier OfflineVideoPlayerScreen VideoPlayerSectionPolicy FullscreenPlayerOverlay VideoDetailCommonOverlayAdapter InteractiveChoiceOverlay PlaybackCompletionPolicy FullscreenDoubleTapPolicy BangumiEpisodeSkipPolicy ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",

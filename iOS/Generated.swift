@@ -196,6 +196,15 @@ struct Endpoint: Sendable {
     static let createVote = Endpoint(url: "https://api.bilibili.com/x/vote/create", post: true)
     static let updateVote = Endpoint(url: "https://api.bilibili.com/x/vote/update", post: true)
     static let reportPrivateMessage = Endpoint(url: "https://api.vc.bilibili.com/x/bplus/im/report/add", post: true)
+    static let getFavoriteArticles = Endpoint(url: "https://api.bilibili.com/x/polymer/web-dynamic/v1/opus/feed/fav", post: false)
+    static let getFavoriteNotes = Endpoint(url: "https://api.bilibili.com/x/note/list", post: false)
+    static let getPublishedFavoriteNotes = Endpoint(url: "https://api.bilibili.com/x/note/publish/list/user", post: false)
+    static let getFavoriteTopics = Endpoint(url: "https://api.bilibili.com/x/topic/web/fav/list", post: false)
+    static let getFavoriteCourses = Endpoint(url: "https://api.bilibili.com/pugv/app/web/favorite/page", post: false)
+    static let deleteFavoriteNote = Endpoint(url: "https://api.bilibili.com/x/note/del", post: true)
+    static let deletePublishedFavoriteNote = Endpoint(url: "https://api.bilibili.com/x/note/publish/del", post: true)
+    static let deleteFavoriteTopic = Endpoint(url: "https://api.bilibili.com/x/topic/fav/sub/cancel", post: true)
+    static let deleteFavoriteCourse = Endpoint(url: "https://api.bilibili.com/pugv/app/web/favorite/del", post: true)
 }
 
 enum Pai {
