@@ -180,6 +180,7 @@ struct CatalogPage: View {
     var parent: Media? = nil
     var folder: CollectionFolder? = nil
     @State private var page = Pages()
+    @State private var seasonSections:[SeasonSection] = []
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 8) {
@@ -190,7 +191,16 @@ struct CatalogPage: View {
                 if let parent, !parent.details.isEmpty {
                     Text(parent.details).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ForEach(page.items) { VideoCard(item: $0, compact: true,playlist:parent?.kind == .season ? page.items : []) }
+                if parent?.kind == .season && !seasonSections.isEmpty {
+                    ForEach(seasonSections) { section in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(section.title).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                            ForEach(section.items) { VideoCard(item: $0, compact: true, playlist: section.items) }
+                        }
+                    }
+                } else {
+                    ForEach(page.items) { VideoCard(item: $0, compact: true,playlist:parent?.kind == .season ? page.items : []) }
+                }
                 PagerFooter(page: page) { await load(false) }
                 if let link = parent?.link { Link("在哔哩哔哩打开", destination: link).font(.footnote).padding() }
             }.padding(12)
@@ -206,6 +216,9 @@ struct CatalogPage: View {
             if let parent { return try await Service.shared.entries(for: parent, page: index+1) }
             if let folder { return try await Service.shared.favorites(id: folder.id, page: index+1, season: folder.season) }
             return []
+        }
+        if reset, let parent, parent.kind == .season {
+            seasonSections = (try? await Service.shared.seasonSections(for: parent)) ?? []
         }
     }
 }

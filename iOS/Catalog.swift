@@ -161,6 +161,10 @@ extension Service {
         }
     }
 
+    func seasonSections(for parent:Media) async throws -> [SeasonSection] {
+        let data = try await request(.getSeasonDetail, ["season_id":"\(parent.season)"])
+        return SeasonSection.read(data,parent:parent)
+    }
     func history() async throws -> [Media] {
         let data = try await request(.getHistoryList, ["ps":"30","type":"archive"])
         return data["list"].list.compactMap { Media($0) }.distinct()
@@ -189,6 +193,36 @@ extension Service {
     func related(_ bv: String) async throws -> [Media] {
         let data = try await request(.getRelatedVideos, ["bvid":bv])
         return data.list.compactMap { Media($0) }.filter { $0.bv != bv }.distinct()
+    }
+}
+
+struct SeasonSection: Identifiable, Equatable, Sendable {
+    let id:Int
+    let title:String
+    let items:[Media]
+    static func read(_ data:Wire, parent:Media) -> [SeasonSection] {
+        func media(_ row:Wire) -> Media? {
+            guard var item = Media(row) else { return nil }
+            item.episode = row["id"].int
+            item.cuts = EpisodeCut.read(row["skip"])
+            item.season = parent.season
+            item.title = row.first("show_title","share_copy").or("第\(row["title"].text)集 " + row["long_title"].text)
+            item.name = parent.title
+            item.duration = row["duration"].int / 1000
+            item.details = data["evaluate"].text
+            return item
+        }
+        var sections:[SeasonSection] = []
+        let main = data["episodes"].list.compactMap(media)
+        if !main.isEmpty { sections.append(SeasonSection(id:0,title:"正片",items:main)) }
+        for (index,row) in data["section"].list.enumerated() {
+            let items = row["episodes"].list.compactMap(media)
+            guard !items.isEmpty else { continue }
+            let id = row["id"].int > 0 ? row["id"].int : -(index + 1)
+            let title = row["title"].text.isEmpty ? "章节" : row["title"].text
+            sections.append(SeasonSection(id:id,title:title,items:items))
+        }
+        return sections
     }
 }
 

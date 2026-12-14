@@ -2254,4 +2254,17 @@ check(opusUpdate.pictures.count == 1 && opusUpdate.pictures[0].height == 2400,"o
 check(opusUpdate.images == opusUpdate.pictures.map(\.url),"images reuse the picture list")
 check(opusUpdate.pictures[0].fields["img_src"] as? String == "http://i0.hdslb.com/first.jpg","picture fields keep the source url")
 
+// Season detail sections keep the main episodes first and chapter groups in upstream order.
+let seasonParentFixture = Media(Wire(["season_id":777,"title":"示例番剧"]), kind: .season)!
+let seasonFixture = Wire([
+    "episodes":[["id":1001,"bvid":"BV0000000101","title":"1","long_title":"开始","duration":1440000],
+                ["id":1002,"bvid":"BV0000000102","title":"2","long_title":"继续","duration":1440000]],
+    "section":[
+        ["id":9,"title":"花絮","episodes":[["id":1003,"bvid":"BV0000000103","title":"SP1","long_title":"幕后","duration":600000]]],
+        ["id":10,"title":"空章节","episodes":[]]]])
+let seasonGroups = SeasonSection.read(seasonFixture, parent: seasonParentFixture)
+check(seasonGroups.count == 2 && seasonGroups[0].title == "正片" && seasonGroups[0].items.count == 2 && seasonGroups[1].title == "花絮" && seasonGroups[1].items.count == 1,"season sections keep main episodes and nonempty chapters")
+check(seasonGroups[1].items[0].episode == 1003 && seasonGroups[1].items[0].title == "第SP1集 幕后","chapter episodes keep episode id and fallback title")
+check(SeasonSection.read(Wire(["episodes":[],"section":[]]), parent: seasonParentFixture).isEmpty,"empty season detail has no sections")
+
 print("Passed \(checks) BiliPai policy and model checks.")
