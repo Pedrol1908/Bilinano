@@ -2348,4 +2348,6 @@ check(noticeLine.system && noticeLine.text == "测试公告" && noticeLine.usern
 check(DynamicEditOption(closeComment:1).fields["close_comment"] as? Int == 1 && DynamicEditOption(closeComment:1).fields["up_choose_comment"] == nil,"edit option closed comment")
 check(DynamicEditOption(upChooseComment:1).fields["up_choose_comment"] as? Int == 1 && DynamicEditOption(upChooseComment:1).fields["close_comment"] == nil,"edit option selected comment")
 
+check(LiveVoteRules.refreshSeconds == 10,"vote panel refresh interval")
+
 print("Passed \(checks) BiliPai policy and model checks.")

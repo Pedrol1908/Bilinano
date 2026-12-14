@@ -37,6 +37,7 @@ struct LiveVoteSnapshot: Equatable, Sendable {
 }
 
 enum LiveVoteRules {
+    static let refreshSeconds = 10
     static func panel(_ data: Wire) -> LiveVoteInfo? {
         guard data["code"].int == 0 else { return nil }
         return info(data["data"]["vote_info"])
@@ -136,7 +137,15 @@ struct LiveVotePanel: View {
                         .disabled(loading || room == 0)
                 }
             }
-            .task { await load() }
+            .refreshable { await load() }
+            .task {
+                await load()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(LiveVoteRules.refreshSeconds))
+                    if Task.isCancelled { break }
+                    await load()
+                }
+            }
         }
     }
 
