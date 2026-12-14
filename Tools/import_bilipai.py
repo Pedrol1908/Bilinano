@@ -214,6 +214,7 @@ ports = {
     "HistoryFilterPolicy.swift": "HistoryFilterPolicy HistoryFilterTabChromePolicy",
     "SearchFilterPolicy.swift": "SearchVideoFilterPolicy SearchVideoFilterSheet",
     "ResumePlaybackPolicy.swift": "ResumePlaybackPolicy VideoPlaybackViewModel",
+    "ProgressDisplayPolicy.swift": "VideoProgressDisplayPolicy WatchLaterProgressPolicy",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",
@@ -266,7 +267,7 @@ ports = {
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
-        kotlin(name, {"PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/"}.get(name,""))
+        kotlin(name, {"PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 push_sample = "tools/push-test/send_push.py"
 original(push_sample)

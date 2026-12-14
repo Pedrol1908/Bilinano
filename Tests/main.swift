@@ -558,6 +558,22 @@ ResumePromptStore.remember("BV1#3",defaults:promptDefaults)
 check(ResumePromptStore.prompted("BV1#3",defaults:promptDefaults) && (promptDefaults.stringArray(forKey:ResumePromptStore.key) ?? []).count == 1,"a target is remembered once")
 ResumePromptStore.clear(defaults:promptDefaults)
 check(!ResumePromptStore.prompted("BV1#3",defaults:promptDefaults),"clearing forgets the targets")
+// 0.4.76 · card progress: cloud history wins, 95% counts as finished.
+let localProgress = ProgressDisplayPolicy.resolve(server:0,duration:100,localMs:30_000)
+check(localProgress.seconds == 30 && localProgress.fraction == 0.3 && localProgress.showBar,"local progress shows when the server has none")
+let cloudProgress = ProgressDisplayPolicy.resolve(server:10,duration:100,localMs:50_000,viewedAt:123)
+check(cloudProgress.seconds == 10 && cloudProgress.fraction == 0.1,"a cloud record wins over the local position")
+let finishedProgress = ProgressDisplayPolicy.resolve(server:-1,duration:100,viewedAt:123)
+check(finishedProgress.seconds == -1 && finishedProgress.fraction == 1 && finishedProgress.showBar,"a finished record shows a full bar")
+check(!ProgressDisplayPolicy.resolve(server:-1,duration:100).showBar,"minus one without a record is no history")
+check(ProgressDisplayPolicy.resolve(server:96,duration:100,viewedAt:1).seconds == -1,"ninety-six percent counts as finished")
+let noDuration = ProgressDisplayPolicy.resolve(server:50,duration:0)
+check(!noDuration.showBar && noDuration.fraction == 0,"no duration means no bar")
+check(ProgressDisplayPolicy.resolve(server:0,duration:100,localMs:96_000).seconds == -1,"a finished local position counts as finished")
+let laterDone = ProgressDisplayPolicy.watchLater(progress:-1,duration:100,viewed:true)
+check(!laterDone.showBar && laterDone.fraction == 0,"a watched later row keeps no bar")
+check(ProgressDisplayPolicy.watchLater(progress:40,duration:100,viewed:false).fraction == 0.4,"watch later keeps its own fraction")
+check(ProgressDisplayPolicy.historyLabel(-1,100) == "已看完" && ProgressDisplayPolicy.historyLabel(0,0) == "已看" && ProgressDisplayPolicy.historyLabel(0,100) == "01:40" && ProgressDisplayPolicy.historyLabel(30,100) == "00:30/01:40","history progress labels")
 
 
 

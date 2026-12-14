@@ -103,8 +103,12 @@ struct VideoCard: View {
     var playlist:[Media] = []
     @Environment(Library.self) private var library
     private var thumb: some View {
-        let seconds = later ? item.progress : library.savedPosition(item)
-        let fraction = ProgressPolicy.fraction(seconds, item.duration, later: later)
+        // VideoProgressDisplayPolicy: cloud history wins, -1 means finished.
+        let display = later
+            ? ProgressDisplayPolicy.watchLater(progress: item.progress, duration: item.duration, viewed: item.progress < 0)
+            : ProgressDisplayPolicy.resolve(server: item.progress, duration: item.duration,
+                                            localMs: library.savedPosition(item) * 1000, viewedAt: item.viewedAt)
+        let fraction = display.fraction
         let ratio = CardRatio(rawValue:ratioID) ?? .standard
         let isVideo = item.kind == .video && aspect == nil
         return Group {
@@ -132,7 +136,7 @@ struct VideoCard: View {
                 .minimumScaleFactor(0.72).lineLimit(1).padding(7)
             }
             .overlay(alignment: .bottomLeading) {
-                if fraction > 0 {
+                if display.showBar {
                     GeometryReader { size in
                         Rectangle().fill(.tint).frame(width: size.size.width * fraction, height: 3)
                     }.frame(height: 3)

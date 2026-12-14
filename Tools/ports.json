@@ -131,6 +131,10 @@
     "app/src/main/java/com/android/purebilibili/feature/video/policy/ResumePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt"
   ],
+  "ProgressDisplayPolicy.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/VideoProgressDisplayPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/WatchLaterProgressPolicy.kt"
+  ],
   "LivePlaybackPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPreferencesPolicy.kt",
@@ -473,9 +477,9 @@
     "design-tokens/src/main/java/com/android/purebilibili/core/ui/AppShapeTokens.kt"
   ],
   "Policies.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/WatchLaterProgressPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/HomeFeedPinchZoomPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/FeedGridColumnPreference.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/WatchLaterProgressPolicy.kt",
     "core-player/src/main/java/com/android/purebilibili/core/player/PlaybackProgressPolicy.kt"
   ],
   "Models.swift": [
