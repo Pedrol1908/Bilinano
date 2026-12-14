@@ -1685,4 +1685,39 @@ check((try? FavoriteCategory.opusBody(0,favorite:false)) == nil,"an invalid opus
 check(FavoriteSection.course.pageSize == 20 && FavoriteSection.topic.pageSize == 24 && FavoriteSection.note.pageSize == 10,"category page sizes")
 check(FavoriteSection.allCases.map(\.title) == ["收藏文章","视频笔记","已发布笔记","话题收藏","课程收藏"],"category picker order")
 
+// WebDavBackupPolicy: snapshot naming, PROPFIND parsing, retention and directory probes.
+check(WebDav.fileName(0) == "bilipai-backup-19700101-000000.zip" && WebDav.fileName(1_700_000_000_000) == "bilipai-backup-20231114-221320.zip","webdav snapshot name is UTC")
+check(WebDav.isSnapshot("bilipai-backup-20231114-221320.zip") && !WebDav.isSnapshot("notes.txt") && !WebDav.isSnapshot("bilipai-backup-2023.zip"),"snapshot name pattern")
+let davXML = """
+<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+ <d:response><d:href>/BiliPai/backups/bilipai-backup-20231114-221320.zip</d:href>
+  <d:propstat><d:prop><d:getlastmodified>Tue, 14 Nov 2023 22:13:20 GMT</d:getlastmodified>
+  <d:getcontentlength>1024</d:getcontentlength></d:prop></d:propstat></d:response>
+ <d:response><d:href>/BiliPai/backups/bilipai-backup-20230101-000000.zip</d:href>
+  <d:propstat><d:prop><d:getcontentlength>2048</d:getcontentlength></d:prop></d:propstat></d:response>
+ <d:response><d:href>/BiliPai/backups/notes.txt</d:href></d:response>
+</d:multistatus>
+"""
+let davEntries = WebDav.parse(davXML)
+check(davEntries.count == 2,"webdav parse keeps only snapshots")
+check(davEntries[0].fileName == "bilipai-backup-20231114-221320.zip" && davEntries[0].sizeBytes == 1024,"webdav entry fields")
+check(davEntries[1].lastModified > 0,"webdav falls back to the file name for time")
+check(WebDav.selectLatest(davEntries)?.fileName == davEntries[0].fileName,"webdav latest entry")
+check(WebDav.prune(davEntries,maxRetained:1).map(\.fileName) == ["bilipai-backup-20230101-000000.zip"],"webdav prune keeps the newest")
+check(WebDav.prune(davEntries,maxRetained:0).isEmpty && WebDav.prune(davEntries,maxRetained:7).isEmpty,"webdav prune boundaries")
+check(WebDav.normalizeBase(" https://dav.example.org/ ") == "https://dav.example.org","base url trim")
+check(WebDav.normalizeRemoteDir("\\a\\b") == "/a/b" && WebDav.normalizeRemoteDir("") == "/BiliPai/backups" && WebDav.normalizeRemoteDir("../x") == "/x","remote dir is rebuilt")
+check(WebDav.collectionURL("https://dav.example.org/x") == "https://dav.example.org/x/","collection url")
+let davSnapshot = try? WebDav.snapshotURL(base:"https://dav.example.org/",remoteDir:"BiliPai/backups",
+                                          fileName:"bilipai-backup-20231114-221320.zip")
+check(davSnapshot == "https://dav.example.org/BiliPai/backups/bilipai-backup-20231114-221320.zip","snapshot url")
+check((try? WebDav.snapshotURL(base:"https://dav.example.org",remoteDir:"x",fileName:"notes.txt")) == nil,"snapshot url rejects other names")
+check(WebDav.validBase("https://dav.example.org") && !WebDav.validBase("https://u:p@dav.example.org") && !WebDav.validBase("https://dav.example.org/?a=1") && !WebDav.validBase("ftp://dav.example.org"),"webdav base url rules")
+check(WebDav.directoryAction(probe:207) == .exists && WebDav.directoryAction(probe:404) == .create && WebDav.directoryAction(probe:500) == .createOrVerify && WebDav.directoryAction(probe:nil) == .createOrVerify,"directory probe decision")
+check(WebDav.directoryProbeError(probe:401,url:"u").contains("认证失败") && WebDav.directoryProbeError(probe:403,url:"u").contains("无权限") && WebDav.directoryProbeError(probe:500,url:"u").contains("HTTP 500"),"directory probe errors")
+check(WebDav.retentionPresets == [5,7,15,30,0] && WebDav.defaultMaxRemote == 7 && WebDav.autoIntervalHours == 24 && WebDav.autoFlexHours == 2,"webdav defaults")
+check(WebDav.isComplete(base:"https://dav.example.org",username:"u",password:"p") && !WebDav.isComplete(base:"https://dav.example.org",username:" ",password:"p"),"webdav config completeness")
+check(WebDav.shouldAutoBackup(enabled:true,base:"https://dav.example.org",username:"u",password:"p") && !WebDav.shouldAutoBackup(enabled:false,base:"https://dav.example.org",username:"u",password:"p"),"auto backup scheduling")
+
 print("Passed \(checks) BiliPai policy and model checks.")

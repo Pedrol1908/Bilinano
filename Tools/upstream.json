@@ -189,6 +189,7 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsShareModels.kt": "85ed8747d5c732f7d6ce587001c47bbe5d122806a1bf7eb1df527feef71c067b",
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsSharePolicy.kt": "dcc3e4ebb36c023fa020fb98e40a62bd857b82d9e9af3f6be165271e2193b2ea",
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsShareService.kt": "c7610cff9bb689a285f8578e937086da42069cf014daf0b6a4ec2a03b771a7e1",
+    "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupAutoSchedulePolicy.kt": "72a3f06b622409ee504d2dead56ecdf517d68cc39c85d966e13286eda433d63a",
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupPolicy.kt": "5bcb5d3ae86908965f3ae9a6d9be3947d8d13670252bffdfad3821fe9225a132",
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupService.kt": "1077a9dd1eee98384d4f47828a63d9684eff7df8e772ede3ea5615f569508841",
     "app/src/main/java/com/android/purebilibili/feature/space/FavoriteDetailPolicy.kt": "0d06d73e8aa888d17b4109d45f5e6b25776b49776ceabc472ee024dced42bee5",

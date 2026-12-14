@@ -130,6 +130,11 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/FavoriteModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/PersonalFavoriteRepository.kt"
   ],
+  "WebDavBackupPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupAutoSchedulePolicy.kt"
+  ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",
@@ -205,9 +210,9 @@
   "Preferences.swift SettingsTools.swift": [
     "app/src/main/java/com/android/purebilibili/feature/settings/SpacePrivacyPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/onboarding/OnboardingScreen.kt",
-    "app/src/main/java/com/android/purebilibili/data/repository/SpacePrivacyRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupService.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/SpacePrivacyRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsShareModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsSharePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsShareService.kt",
