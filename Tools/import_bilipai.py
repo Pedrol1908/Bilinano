@@ -216,6 +216,7 @@ ports = {
     "WebDavBackupPolicy.swift": "WebDavBackupPolicy WebDavBackupService WebDavBackupAutoSchedulePolicy",
     "BangumiReviewPolicy.swift": "BangumiReviewRepository BangumiReviewModels",
     "FollowGroupOrderPolicy.swift": "FollowGroupOrderRepository ListModels",
+    "SpaceShopPolicy.swift": "SpaceShopRepository",
     "ChapterControls.swift ChapterPolicy.swift": "VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerOverlay VideoPlayerZoomGestureModifier OfflineVideoPlayerScreen VideoPlayerSectionPolicy FullscreenPlayerOverlay VideoDetailCommonOverlayAdapter InteractiveChoiceOverlay PlaybackCompletionPolicy FullscreenDoubleTapPolicy BangumiEpisodeSkipPolicy ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",

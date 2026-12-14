@@ -51,6 +51,7 @@
     "app/src/main/java/com/android/purebilibili/data/repository/MessageSendPayloadFactory.kt": "a243254626aac1f4ab6cb143692a30ca0fce0994cafcf3477542f26261ba5cb2",
     "app/src/main/java/com/android/purebilibili/data/repository/PersonalFavoriteRepository.kt": "de2c91cb91b057c9312b4f0c165278c7c62cf82a0e64665695a962e87a8c00e3",
     "app/src/main/java/com/android/purebilibili/data/repository/SpacePrivacyRepository.kt": "ca63ec3077fa80d1db299643b2d8fcd77b6af51d73951b3348143e561476a859",
+    "app/src/main/java/com/android/purebilibili/data/repository/SpaceShopRepository.kt": "e80c5d8b7e3baf3aee0df346effb2a5197ee982552d5b28b4e1c5ab0b2f4740f",
     "app/src/main/java/com/android/purebilibili/data/repository/StoryRepository.kt": "1d598251339bca4450f55a93c83909111552a79f6db98b0bc04cf9696a8b4f23",
     "app/src/main/java/com/android/purebilibili/data/repository/TopicRepository.kt": "45dccff21423d7400a0809078b932d916892e205e3f634b532c99c252f0c6206",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt": "2b314519e86adde86fc7b828459f813f7e2ae8d5b750b4992e62a594dbf2f0f6",

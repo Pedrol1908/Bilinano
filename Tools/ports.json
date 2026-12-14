@@ -143,6 +143,9 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/ListModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/FollowGroupOrderRepository.kt"
   ],
+  "SpaceShopPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/SpaceShopRepository.kt"
+  ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",

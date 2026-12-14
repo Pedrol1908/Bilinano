@@ -1759,4 +1759,24 @@ check((try? FollowGroupOrder.groups(Wire(["data":[["tagid":2],["tagid":2]]]))) =
 check((try? FollowGroupOrder.groups(Wire([String:String]()))) == nil,"missing group data is rejected")
 check(FollowGroupOrder.sortable([0,4,-1,9]) == [4,9],"the default group is dropped")
 
+// SpaceShopRepository: product parsing, label joins and the web link sanitizer.
+let shopPage = SpaceShop.page(Wire(["showMoreTab":true,"showMoreDesc":"","clickUrl":"bilibili://mall?url=https%3A%2F%2Fmall.bilibili.com%2Flist","data":[
+    ["title":"徽章","cover":["url":"https://i0.hdslb.com/a.jpg"],"cardUrl":"https://mall.bilibili.com/item/1",
+     "netPrice":["pricePrefix":"￥","priceSymbol":"","netPrice":"39"],
+     "belowLabels":[["title":"新品"],["title":""]],
+     "benefitInfos":[["prefix":"赠","amount":"2","suffix":"件"],["prefix":"","amount":"","suffix":""]],
+     "itemSourceName":"官方"],
+    ["title":"","cover":["url":""],"cardUrl":"","netPrice":["priceSymbol":"$","netPrice":"5"]]]]))
+check(shopPage.products.count == 2,"shop products parse")
+check(shopPage.products[0].title == "徽章" && shopPage.products[0].cover.hasSuffix("a.jpg") && shopPage.products[0].source == "官方","shop product fields")
+check(shopPage.products[0].price == "￥ 39" && shopPage.products[1].price == "$5","shop price joins prefix and amount")
+check(shopPage.products[0].labels == "新品" && shopPage.products[0].benefits == "赠2件","shop labels and benefits skip empty rows")
+check(shopPage.moreURL == "https://mall.bilibili.com/list" && shopPage.moreLabel == "查看更多","shop more link and label")
+check(SpaceShop.page(Wire(["showMoreTab":false,"clickUrl":"https://mall.bilibili.com/x","data":[]])).moreURL == nil,"a hidden more tab yields no link")
+check(SpaceShop.page(Wire(["showMoreDesc":"去逛逛","data":[]])).moreLabel == "去逛逛","shop more label override")
+check(SpaceShop.webURL("https://mall.bilibili.com/a") == "https://mall.bilibili.com/a","shop web url keeps http links")
+check(SpaceShop.webURL("bilibili://mall?url=https%3A%2F%2Fmall.bilibili.com%2Fb") == "https://mall.bilibili.com/b","shop web url unwraps the query")
+check(SpaceShop.webURL("javascript:alert(1)") == nil && SpaceShop.webURL("/relative/path") == nil,"shop web url rejects other schemes")
+check(SpaceShop.webURL("bilibili://mall?url=javascript:alert(1)") == nil && SpaceShop.webURL("") == nil,"shop web url rejects an unsafe target")
+
 print("Passed \(checks) BiliPai policy and model checks.")
