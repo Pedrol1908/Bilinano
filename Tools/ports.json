@@ -427,6 +427,8 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoff.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadResult.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/usecase/ConfirmedPlaybackData.kt",
     "core-player/src/main/java/com/android/purebilibili/core/player/PlaybackProgressManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",

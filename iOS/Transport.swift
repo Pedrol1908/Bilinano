@@ -362,6 +362,15 @@ import MediaPlayer
     var label: String { source?.title ?? "" }
     private var startedAt = 0
     private var owner: Int?
+    @ObservationIgnored private var historyScope:HistoryScope?
+    @ObservationIgnored private var preparedInfo:(key:String,response:Wire)?
+    func playerInfo(for media:Media) async throws -> Wire {
+        if let preparedInfo,preparedInfo.key == media.key,historyScope == library?.historyScope {
+            self.preparedInfo = nil
+            return preparedInfo.response
+        }
+        return try await Service.shared.request(.getPlayerInfo,["bvid":media.bv,"cid":String(media.cid)],signed:true)
+    }
     func retry() {
         guard !busy,let library,let selected = source,owner == library.account?.id else { return }
         let samePart = PlayerRestart.part(selected,confirmed:stage != "view" && stage != "start")
@@ -369,7 +378,11 @@ import MediaPlayer
         start(selected,library:library,audioOnly:audioOnly,jump:at,part:samePart,continuing:true)
     }
     func reloadAfterLogin() -> Bool {
-        guard let library,owner != library.account?.id,let selected = source else { return true }
+        guard let library,let selected = source else { return true }
+        if owner == library.account?.id {
+            if historyScope != library.historyScope { stop(); return false }
+            return true
+        }
         // Never take a private playlist, account progress or an interactive branch to a new login.
         guard owner == nil,library.account != nil,playlist.isEmpty,!offline,!watchLater,!audioOnly,
               selected.interactive != true else { stop(); return false }
@@ -391,6 +404,7 @@ import MediaPlayer
         self.library = library
         startedAt = Int(Date.now.timeIntervalSince1970)
         owner = library.account?.id
+        historyScope = library.historyScope
         self.audioOnly = audioOnly
         if input.kind == .live { rate = 1 }
         else if !continuing { rate = RateChoices.preferred() }
@@ -438,7 +452,7 @@ import MediaPlayer
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
         func startPosition(_ resolved:Media) -> Int {
             if let jump { return jump }
-            if watchLater && !explicitPart {
+            if watchLater && !explicitPart && historyScope?.separate != true {
                 return WatchPlayback.position(input,resolved:resolved,remember:remember,privateMode:defaults.bool(forKey:"privateMode"))
             }
             guard remember else { return 0 }
@@ -494,6 +508,11 @@ import MediaPlayer
         if item.episode > 0 { episodeGuide = EpisodeGuide.playlist(playlist) }
         source = item
         guard item.cid > 0 else { throw Failure("分集编号不可用") }
+        guard let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
+        let loadRemote = scope.shouldRead(item:item,remember:remember,privateMode:defaults.bool(forKey:"privateMode"),
+            enabled:defaults.object(forKey:"cloudResume") as? Bool != false,jump:jump,watchLater:watchLater)
+        let fields = ["bvid":item.bv,"cid":String(item.cid)]
+        async let history:Wire? = loadRemote ? (try? Service.shared.historyCall(.progress,fields,scope:scope)) : nil
         stage = "playurl"
         let result:Streams
         if early, item.cid == input.cid, let fetched = try await initial {
@@ -502,12 +521,33 @@ import MediaPlayer
             result = try await Service.shared.streams(for: item, quality: target)
         }
         try Task.checkCancellation()
+        guard scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
         streams = result
         languages = item.episode == 0 ? result.languages : []
         let track = result.select(target)
+        let choice = result.selection(audioRequest,rate:rate)
         quality = track.id
         duration = Double(result.duration > 0 ? result.duration : item.duration)
-        install(track:track,streams:result,jump:Double(startPosition(item)),autoplay:autoplay)
+        // ConfirmedPlaybackData selects once. Warm the same AVAssets while
+        // waiting for the history account, without playing from a stale CID.
+        let warm = loadRemote && !result.needsSound(choice,listen:audioOnly)
+        let main = warm ? asset(audioOnly ? choice.sound?.track.url ?? track.url : track.url) : nil
+        let separate = warm && !audioOnly ? choice.sound.map { asset($0.track.url) } : nil
+        let preload = [main,separate].compactMap { $0 }.map { item in
+            Task { _ = try? await item.asset.load(.isPlayable) }
+        }
+        defer { for task in preload { task.cancel() } }
+        let response = await history
+        try Task.checkCancellation()
+        guard scope.accepts(library.historyScope,loggedIn:library.account?.id),source?.key == item.key else { throw CancellationError() }
+        var remote:Int?
+        if let response,!defaults.bool(forKey:"privateMode"),defaults.object(forKey:"remember") as? Bool != false,
+           defaults.object(forKey:"cloudResume") as? Bool != false {
+            remote = HistoryScope.resumeSeconds(response,cid:item.cid)
+            if !scope.separate && !audioOnly { preparedInfo = (item.key,response) }
+        }
+        let at = HistoryScope.initialPosition(local:startPosition(item),remote:remote,duration:duration)
+        install(track:track,streams:result,jump:Double(at),autoplay:autoplay,selection:choice,prepared:main,preparedAudio:separate)
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -534,12 +574,13 @@ import MediaPlayer
         return AVPlayerItem(asset: AVURLAsset(url: url, options: options))
     }
 
-    private func install(track:Streams.Track,streams:Streams,jump:Double,autoplay:Bool) {
+    private func install(track:Streams.Track,streams:Streams,jump:Double,autoplay:Bool,
+                         selection:Streams.AudioChoice? = nil,prepared:AVPlayerItem? = nil,preparedAudio:AVPlayerItem? = nil) {
         currentVideo = track
         quality = track.id
         backupVariants = streams.alternatives(for:track)
         videoHosts = track.urls
-        let choice = streams.selection(audioRequest,rate:rate)
+        let choice = selection ?? streams.selection(audioRequest,rate:rate)
         audioHint = audioMessage(choice)
         currentAudio = choice.sound
         audioHosts = choice.sound?.track.urls ?? []
@@ -561,7 +602,7 @@ import MediaPlayer
             }
             return
         }
-        install(video:track.url,audio:audioHosts.first,jump:jump,autoplay:autoplay)
+        install(video:track.url,audio:audioHosts.first,jump:jump,autoplay:autoplay,prepared:prepared,preparedAudio:preparedAudio)
     }
 
     private func audioMessage(_ choice:Streams.AudioChoice) -> String? {
@@ -909,7 +950,7 @@ import MediaPlayer
         }
     }
 
-    private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil) {
+    private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil,preparedAudio:AVPlayerItem? = nil) {
         awaitingSound = false
         stage = offline ? "offline" : "media"
         clearFailureObservers()
@@ -946,7 +987,7 @@ import MediaPlayer
         // primary player, so relay its state to the audio player as well.
         player.isMuted = mutedByUser
         sound.isMuted = mutedByUser
-        let separateItem = separate ? audio.map(asset) : nil
+        let separateItem = separate ? preparedAudio ?? audio.map(asset) : nil
         separateItem?.audioTimePitchAlgorithm = .spectral
         sound.replaceCurrentItem(with:separateItem)
         monitorFailure(main,audio:false)
@@ -1312,15 +1353,17 @@ import MediaPlayer
     }
     private func save() {
         guard hasPlayed, let source, !live, UserDefaults.standard.object(forKey: "remember") as? Bool != false else { return }
-        guard let library, owner == library.account?.id else { return }
-        library.record(source, position: clock, duration: duration)
+        guard let library,let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id else { return }
+        library.record(source, position:clock,duration:duration,scope:historyScope)
         let settings = UserDefaults.standard
         if !offline, let owner, settings.bool(forKey:"syncHistory"), !settings.bool(forKey:"privateMode"),
            let fields = VideoReport.parameters(source, position:clock, duration:duration, start:startedAt) {
             Task {
-                guard owner == library.account?.id, !settings.bool(forKey:"privateMode"), settings.bool(forKey:"syncHistory") else { return }
-                do { _ = try await Service.shared.owned(.reportHistory, fields, user:owner) }
-                catch { if owner == library.account?.id { library.syncFailure = error.localizedDescription } }
+                guard historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+                      !settings.bool(forKey:"privateMode"),settings.bool(forKey:"syncHistory"),settings.object(forKey:"remember") as? Bool != false else { return }
+                do { _ = try await Service.shared.historyCall(.report,fields,scope:historyScope) }
+                catch { if owner == library.account?.id,historyScope == library.historyScope { library.syncFailure = error.localizedDescription } }
             }
         }
         lastSaved = Int(clock)
@@ -1399,6 +1442,8 @@ import MediaPlayer
         projectionExport?.discard(); projectionExport = nil
         videoHosts = []; audioHosts = []; requestedTime = 0; pendingSeek = nil
         firstFrame = false
+        historyScope = nil
+        preparedInfo = nil
         source = nil; original = nil; streams = nil; suggestion = nil
         parts = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0

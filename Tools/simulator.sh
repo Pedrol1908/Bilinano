@@ -66,12 +66,18 @@ for page in fixture recovery branch subtitles sms password discovery settings ai
   if [[ "$page" == "subtitles" ]]; then
     # The XCUITest starts the same app on the same device so the previous queue
     # and the bilingual files are retained across launches.
-    xcodebuild test-without-building -project BiliPai.xcodeproj -scheme PlayerChecks \
-      -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/sim \
-      -parallel-testing-enabled NO -only-testing:BiliPaiUITests/PlayerTests/testBilingualFullScreen \
-      -only-testing:BiliPaiUITests/PlayerTests/testSMSInput \
-      -only-testing:BiliPaiUITests/PlayerTests/testWebSMSSubmit \
-      > build/player-tests.log 2>&1 &
+    # A previous AVKit fullscreen process can outlive XCTest teardown.
+    # Separate launches keep SMS assertions independent of AVKit shutdown.
+    run_player_test() {
+      local name="$1"
+      xcrun simctl terminate "$udid" "$id" >/dev/null 2>&1 || true
+      xcodebuild test-without-building -project BiliPai.xcodeproj -scheme PlayerChecks \
+        -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/sim \
+        -parallel-testing-enabled NO "-only-testing:BiliPaiUITests/PlayerTests/$name" \
+        >> build/player-tests.log 2>&1
+    }
+    : > build/player-tests.log
+    run_player_test testBilingualFullScreen &
     test_pid=$!
     captured=0
     for n in {1..160}; do
@@ -101,6 +107,12 @@ for page in fixture recovery branch subtitles sms password discovery settings ai
         --predicate 'process == "BiliPai" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "exception")' \
         > build/player-failure.log 2>&1 || true
     fi
+    for test in testSMSInput testWebSMSSubmit; do
+      if ! run_player_test "$test"; then local_status=1; fi
+    done
+    for test in testBilingualFullScreen testSMSInput testWebSMSSubmit; do
+      grep -F "$test]' passed" build/player-tests.log || local_status=1
+    done
     tail -40 build/player-tests.log
     if [[ "$captured" != 1 ]]; then
       local_status=1

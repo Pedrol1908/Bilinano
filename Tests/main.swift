@@ -1169,4 +1169,28 @@ check(premiumOnly.needsSound(premiumOnly.selection(-1),listen:true) && !premiumO
 check(!premiumOnly.needsSound(premiumOnly.selection(30251),listen:true) && premiumOnly.needsSound(premiumOnly.selection(30251,rate:2),listen:true),"manual audio selection and fast premium-only handling")
 check(!allStreams.needsSound(allStreams.selection(-1),listen:true),"ordinary audio still starts automatically")
 
+let sessionID = UUID()
+let homeHistory = HistoryScope(primary:21,session:sessionID)
+let watchHistory = HistoryScope(primary:21,history:44,session:sessionID)
+let guestHistory = HistoryScope(primary:0,history:44,session:sessionID)
+check(homeHistory.history == 21 && !homeHistory.separate && watchHistory.separate,"default and separately selected watching identities")
+check(guestHistory.history == 0 && guestHistory.accepts(guestHistory,loggedIn:nil),"guests cannot use a signed-in history destination")
+check(!watchHistory.accepts(homeHistory,loggedIn:21) && watchHistory.accepts(watchHistory,loggedIn:21),"do not write from an old history assignment")
+check(!watchHistory.accepts(watchHistory,loggedIn:44) && !watchHistory.accepts(HistoryScope(primary:44,history:44,session:sessionID),loggedIn:44),"check primary identity independently from playback history")
+check(!watchHistory.accepts(HistoryScope(primary:21,history:44),loggedIn:21),"re-login with the same IDs invalidates earlier work")
+let remotePlay = Wire(["last_play_cid":11,"last_play_time":23498])
+check(HistoryScope.resumeSeconds(remotePlay,cid:11) == 23 && HistoryScope.resumeSeconds(remotePlay,cid:12) == nil,"server milliseconds are scoped to the exact CID")
+check(HistoryScope.resumeSeconds(Wire(["last_play_cid":11]),cid:11) == nil && HistoryScope.resumeSeconds(Wire(["last_play_cid":11,"last_play_time":-1]),cid:11) == 0,"missing and completed history have distinct meaning")
+check(HistoryScope.initialPosition(local:30,remote:12,duration:100) == 12 && HistoryScope.initialPosition(local:30,remote:nil,duration:100) == 30,"confirmed server position precedes local and failure uses local")
+check(HistoryScope.initialPosition(local:30,remote:95,duration:100) == 0 && HistoryScope.initialPosition(local:30,remote:0,duration:100) == 0,"finish and restart do not resurrect stale local progress")
+func permitsRemote(_ scope:HistoryScope,remember:Bool = true,secret:Bool = false,enabled:Bool = true,jump:Int? = nil,later:Bool = false) -> Bool {
+    scope.shouldRead(item:guideCurrent,remember:remember,privateMode:secret,enabled:enabled,jump:jump,watchLater:later)
+}
+check(permitsRemote(homeHistory) && !permitsRemote(guestHistory),"only signed-in viewers fetch remote progress")
+check(!permitsRemote(homeHistory,secret:true) && !permitsRemote(homeHistory,enabled:false) && !permitsRemote(homeHistory,remember:false),"respect privacy and resume preferences")
+check(!permitsRemote(homeHistory,jump:0) && !permitsRemote(homeHistory,jump:63),"explicit jump wins including restart at zero")
+check(!permitsRemote(homeHistory,later:true) && permitsRemote(watchHistory,later:true),"never reuse primary watch-later progress across identities")
+check(HistoryCall.progress.endpoint.url == Endpoint.getPlayerInfo.url && HistoryCall.report.endpoint.post && !HistoryCall.list.endpoint.post,"isolate history sessions to official history and progress endpoints")
+check(!ConfigProfile.allowed.contains("historyOwners") && !ConfigProfile.allowed.contains("cloudResume"),"a shared settings file cannot switch users or turn on cloud history")
+
 print("Passed \(checks) BiliPai policy and model checks.")

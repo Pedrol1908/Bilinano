@@ -2,7 +2,7 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。界面、功能规则和图标来自 BiliPai 0.13.3 (667)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。界面、功能规则和图标来自 BiliPai 0.13.3 (668)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
 
 ## 安装
 
@@ -12,9 +12,15 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 ### 为什么有的安装包只有扫码
 
-早期 iOS 移植包只接入了二维码登录。上游 [LoginScreen.kt](https://github.com/jay3-yy/BiliPai/blob/4c15e8cba6646d227317cc827fc71662164f6e23/app/src/main/java/com/android/purebilibili/feature/login/LoginScreen.kt) 默认选中 TV 扫码，同时提供其他入口。iOS 从 0.2.0 起，在“我的 → 登录”顶部可以切到短信、密码、扫码或本人 Cookie。页面下方还可用官方网页和本人设备间的登录传输。弹出额外的安全验证时请使用官方流程。
+早期 iOS 移植包只接入了二维码登录。上游 [LoginScreen.kt](https://github.com/jay3-yy/BiliPai/blob/ac4f46574a196063b89bfe0367e3fa177e090d8d/app/src/main/java/com/android/purebilibili/feature/login/LoginScreen.kt) 默认选中 TV 扫码，同时提供其他入口。iOS 从 0.2.0 起，在“我的 → 登录”顶部可以切到短信、密码、扫码或本人 Cookie。页面下方还可用官方网页和本人设备间的登录传输。弹出额外的安全验证时请使用官方流程。
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
+
+## 0.4.29 的变化
+
+- 同步 BiliPai v0.13.3（668）。隐私设置可单独指定观看历史账号，默认跟随当前登录账号。切换前确认，本机历史和云端历史使用所选账号，不迁移搜索、收藏或笔记。
+- 续播同时核对主账号、观看账号、登录会话和分 P。确认分 P 后并行选轨和读取历史，预加载将交给 AVKit 的资源。可关闭云端优先，读取失败回退本机。隐私模式下不额外读取或写入进度，主动上报仍默认关闭。
+- 分别启动全屏、HD 短信输入和网页短信提交测试，避免上一个全屏进程未退出时影响后续测试。
 
 ## 0.4.28 的变化
 
@@ -210,7 +216,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/4c15e8cba6646d227317cc827fc71662164f6e23) 固定到 [jay3-yy/BiliPai 的 4c15e8c](https://github.com/jay3-yy/BiliPai/commit/4c15e8cba6646d227317cc827fc71662164f6e23)。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d) 固定到 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/commit/ac4f46574a196063b89bfe0367e3fa177e090d8d)。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

@@ -46,7 +46,42 @@ private struct Shelf: Codable {
     private(set) var ready = false
     private var shelf = Shelf()
     private var shelfName: String { "library-\(account?.id ?? 0).json" }
-    var history: [Media] { shelf.history }
+    private(set) var historyScope = HistoryScope()
+    private(set) var historyUser:Account?
+    private var alternateShelf:Shelf?
+    private(set) var history:[Media] {
+        get { alternateShelf?.history ?? shelf.history }
+        set {
+            if alternateShelf != nil { alternateShelf?.history = newValue }
+            else { shelf.history = newValue }
+        }
+    }
+    private func bindHistory(_ scope:HistoryScope,user:Account?) {
+        historyScope = scope
+        historyUser = user
+        syncFailure = nil
+        alternateShelf = scope.separate ? (LibraryFiles.read(Shelf.self,name:"library-\(scope.history).json") ?? Shelf()) : nil
+    }
+    func chooseHistory(_ target:Account) async throws {
+        guard let account,account.id == historyScope.primary else { throw Failure("请先登录") }
+        let before = historyScope
+        guard target.id != before.history else { return }
+        let (scope,user) = try await Service.shared.assignHistory(to:target.id,scope:before)
+        guard before == historyScope,scope.primary == self.account?.id else { throw CancellationError() }
+        endWatchQueue()
+        bindHistory(scope,user:user)
+    }
+    func historyUserRemoved(_ removed:Int) {
+        guard removed == historyScope.history,let account else { return }
+        endWatchQueue()
+        if let (scope,user) = Service.historyBinding(for:account) { bindHistory(scope,user:user) }
+        else { bindHistory(HistoryScope(primary:account.id),user:account) }
+    }
+    private func saveHistory() {
+        guard let alternateShelf else { save(); return }
+        do { try LibraryFiles.write(alternateShelf,name:"library-\(historyScope.history).json") }
+        catch { message = "保存观看历史失败 · \(error.localizedDescription)" }
+    }
     var notes: [Memo] { shelf.notes }
     private var watchQueue:[Media]?
     var listeningLater:Bool { watchQueue != nil }
@@ -203,6 +238,8 @@ private struct Shelf: Codable {
         ready = true
         cacheJobs.removeAll { job in stored.contains { $0.id == job.id } }
         shelf = LibraryFiles.read(Shelf.self, name: shelfName) ?? Shelf()
+        if let user,let (scope,profile) = Service.historyBinding(for:user) { bindHistory(scope,user:profile) }
+        else { bindHistory(HistoryScope(primary:user?.id ?? 0),user:user) }
         later = []
         changing = []
         if user != nil { Task { try? await refreshLater() } }
@@ -224,25 +261,28 @@ private struct Shelf: Codable {
         shelf.terms.removeAll { term == nil || $0 == term }
         save()
     }
-    func record(_ item: Media, position: Double, duration: Double) {
-        guard item.kind == .video, !item.bv.isEmpty, position.isFinite, position >= 1, duration.isFinite,
+    func record(_ item: Media, position: Double, duration: Double,scope:HistoryScope) {
+        guard scope.accepts(historyScope,loggedIn:account?.id),item.kind == .video, !item.bv.isEmpty, position.isFinite, position >= 1, duration.isFinite,
               duration > 0, !UserDefaults.standard.bool(forKey: "privateMode") else { return }
         var row = item
         row.progress = Int(min(position,duration))
         row.duration = Int(duration)
         row.viewedAt = Int(Date.now.timeIntervalSince1970)
-        shelf.history.removeAll { $0.key == row.key }
-        shelf.history.insert(row, at: 0)
-        if shelf.history.count > 400 { shelf.history.removeLast() }
-        save()
+        var entries = history
+        entries.removeAll { $0.key == row.key }
+        entries.insert(row, at:0)
+        history = Array(entries.prefix(400))
+        saveHistory()
     }
     func savedPosition(_ item: Media) -> Int {
-        let local = shelf.history.first { $0.key == item.key || (item.cid == 0 && $0.id == item.id) }
+        let local = history.first { $0.key == item.key || (item.cid == 0 && $0.id == item.id) }
         let duration = local.flatMap { $0.duration > 0 ? $0.duration : nil } ?? item.duration
-        return ProgressPolicy.position(server: item.progress, viewedAt: item.viewedAt, local: local?.progress ?? 0, duration: duration)
+        return ProgressPolicy.position(server:historyScope.separate ? 0 : item.progress,
+                                       viewedAt:historyScope.separate ? 0 : item.viewedAt,
+                                       local:local?.progress ?? 0,duration:duration)
     }
-    func removeHistory(_ item: Media) { shelf.history.removeAll { $0.key == item.key }; save() }
-    func clearHistory() { shelf.history = []; save() }
+    func removeHistory(_ item: Media) { history.removeAll { $0.key == item.key }; saveHistory() }
+    func clearHistory() { history = []; saveHistory() }
     func addNote(_ text: String, to item: Media, at second: Int) {
         guard !text.trimmed.isEmpty else { return }
         shelf.notes.insert(Memo(id: UUID(), item: item, second: second, text: text.trimmed), at: 0)

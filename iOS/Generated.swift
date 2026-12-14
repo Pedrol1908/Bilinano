@@ -1,4 +1,4 @@
-// Generated from jay3-yy/BiliPai 4c15e8cba6646d227317cc827fc71662164f6e23 by Tools/import_bilipai.py.
+// Generated from jay3-yy/BiliPai ac4f46574a196063b89bfe0367e3fa177e090d8d by Tools/import_bilipai.py.
 // GPL-3.0. Edit the importer or source pin to update.
 struct Endpoint: Sendable {
     let url: String
@@ -191,7 +191,7 @@ enum Pai {
     static let tvSalt = "59b43e04ad6965f34319062b478f83dd"
     static let hdApp = "dfca71928277209b"
     static let hdSalt = "b5475a8825547a4fc26c7d518eaaa02e"
-    static let revision = "4c15e8cba6646d227317cc827fc71662164f6e23"
+    static let revision = "ac4f46574a196063b89bfe0367e3fa177e090d8d"
     static let mixin = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
     static let homeTabs = ["RECOMMEND", "FOLLOW", "POPULAR", "LIVE", "GAME"]
     static let desktop = ["plat": "1", "feed_version": "V1", "x_num": "3", "y_num": "4", "pc_wx_install": "0", "pc_wx_gm_install": "0", "ps": "30"]

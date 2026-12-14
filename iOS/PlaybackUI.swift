@@ -166,12 +166,9 @@ struct DetailPlayer: View {
         .onAppear { if engine.original == nil { engine.playlist = playlist; engine.watchLater = watchLater; start() } }
         .onChange(of:editing) { engine.interacting = editing }
         .onChange(of:entry.id) { related = []; relatedError = nil; area = 0 }
-        .onChange(of:library.account?.id) { previous,current in
+        .onChange(of:library.historyScope) {
             updatingFolders = nil; unfollow = nil; coinTarget = nil
-            if previous != nil && previous != current {
-                engine.stop()
-                close()
-            } else if current != nil,!engine.reloadAfterLogin() { close() }
+            if !engine.reloadAfterLogin() { close() }
         }
         .onDisappear { if !engine.inFullScreen { engine.stop() } }
         #if DEBUG && targetEnvironment(simulator)
@@ -185,7 +182,7 @@ struct DetailPlayer: View {
             segments = []
             guard engine.ready, !engine.live, !engine.offline, !entry.bv.isEmpty,entry.cid > 0 else { return }
             let key = entry.key
-            if let data = try? await Service.shared.request(.getPlayerInfo,["bvid":entry.bv,"cid":String(entry.cid)],signed:true),
+            if let data = try? await engine.playerInfo(for:entry),
                !Task.isCancelled, entry.key == key {
                 segments = Chapter.normalized(data["view_points"].list,duration:engine.duration)
                 engine.setTracks(data["subtitle"],for:entry.key)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "4c15e8cba6646d227317cc827fc71662164f6e23"
+SHA = "ac4f46574a196063b89bfe0367e3fa177e090d8d"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -230,7 +230,7 @@ ports = {
     "Library.swift": "PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Projection.swift ProjectionPanel.swift": "VideoCastPolicy VideoRepository AppSignUtils DownloadTrackMuxer",
     "Recovery.swift": "PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects VideoPlayerSectionPolicy VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
-    "Transport.swift PlaybackUI.swift": "ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
+    "Transport.swift PlaybackUI.swift": "VideoDetailEntryWorkHandoff PlaybackLoadResult ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
     "Danmaku.swift": "DanmakuProto DanmakuParser",

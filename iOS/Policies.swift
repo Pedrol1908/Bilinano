@@ -92,3 +92,46 @@ enum SearchKind: String, CaseIterable, Identifiable {
         }
     }
 }
+
+// BiliPai PlaybackProgressManager.WriteScope and PlayerInfoData.resumePositionMs.
+// The session nonce also separates two logins with the same primary account.
+struct HistoryScope:Sendable,Equatable,Hashable {
+    let primary:Int
+    let history:Int
+    let session:UUID
+    init(primary:Int = 0,history:Int = 0,session:UUID = UUID()) {
+        self.primary = max(0,primary)
+        self.history = primary > 0 && history > 0 ? history : max(0,primary)
+        self.session = session
+    }
+    var separate:Bool { history != primary }
+    func accepts(_ current:HistoryScope,loggedIn:Int?) -> Bool {
+        self == current && primary == (loggedIn ?? 0)
+    }
+    func shouldRead(item:Media,remember:Bool,privateMode:Bool,enabled:Bool,jump:Int?,watchLater:Bool) -> Bool {
+        primary > 0 && remember && !privateMode && enabled && jump == nil &&
+            (!watchLater || separate) && item.kind == .video && item.episode == 0 && item.cid > 0 && !item.bv.isEmpty
+    }
+    static func initialPosition(local:Int,remote:Int?,duration:Double) -> Int {
+        guard let remote else { return max(0,local) }
+        return PlayerRestart.position(Double(remote),duration:duration) ?? 0
+    }
+    static func resumeSeconds(_ data:Wire,cid:Int) -> Int? {
+        guard cid > 0,data["last_play_cid"].int == cid,let ms = Int(data["last_play_time"].text) else { return nil }
+        return max(0,ms)/1000
+    }
+}
+
+enum HistoryCall:Sendable {
+    case list,delete,shadow,pause,progress,report
+    var endpoint:Endpoint {
+        switch self {
+        case .list:return .getHistoryList
+        case .delete:return .deleteHistoryItem
+        case .shadow:return .getHistoryShadow
+        case .pause:return .setHistoryShadow
+        case .progress:return .getPlayerInfo
+        case .report:return .reportHistory
+        }
+    }
+}

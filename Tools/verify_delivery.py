@@ -68,6 +68,10 @@ for page in pages:
 player_log = read(preview / "player-tests.log")
 check(any(marker in player_log for marker in ("** TEST SUCCEEDED **", "** TEST EXECUTE SUCCEEDED **"))
       and "testBilingualFullScreen]' passed" in player_log, "AVKit UI test did not pass")
+if int(config["CURRENT_PROJECT_VERSION"]) >= 37:
+    executions = player_log.count("** TEST EXECUTE SUCCEEDED **") + player_log.count("** TEST SUCCEEDED **")
+    check(executions >= 3 and "** TEST EXECUTE FAILED **" not in player_log and "** TEST FAILED **" not in player_log,
+          "One or more independent UI tests did not finish successfully")
 if int(config["CURRENT_PROJECT_VERSION"]) >= 29:
     check("testSMSInput]' passed" in player_log, "SMS UI test did not pass")
 if int(config["CURRENT_PROJECT_VERSION"]) >= 30:

@@ -17,6 +17,9 @@ struct History: View {
                 Picker("历史记录来源", selection: $online) {
                     Text("本机").tag(false); Text("云端").tag(true)
                 }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if library.historyScope.separate,let profile = library.historyUser {
+                    Label("观看历史 · " + profile.name,systemImage:"person.crop.circle").font(.footnote)
+                }
                 if online && library.account == nil { LoginPrompt() }
                 else {
                     ForEach(rows, id: \.key) { item in
@@ -40,10 +43,12 @@ struct History: View {
                 .problem($message)
                 .confirmationDialog("从哔哩哔哩云端删除这条观看记录？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),presenting:deleting) { item in
                     Button("从云端删除",role:.destructive) {
-                        guard let me = library.account else { return }
+                        let scope = library.historyScope
+                        guard scope.primary > 0 else { return }
                         Task {
                             do {
-                                _ = try await Service.shared.owned(.deleteHistoryItem,["kid":"archive_\(item.aid)"],user:me.id)
+                                _ = try await Service.shared.historyCall(.delete,["kid":"archive_\(item.aid)"],scope:scope)
+                                guard scope == library.historyScope else { return }
                                 page.items.removeAll { $0.id == item.id }
                             } catch { message = error.localizedDescription }
                         }
@@ -53,10 +58,11 @@ struct History: View {
     }
     private func load(_ reset: Bool) async {
         guard online, library.account != nil else { return }
+        let scope = library.historyScope
         await page.fetch(reset) { cursor in
             var params = cursor
             params["ps"] = "30"; params["type"] = "archive"
-            return try await VideoReport.page(Service.shared.request(.getHistoryList,params))
+            return try await VideoReport.page(Service.shared.historyCall(.list,params,scope:scope))
         }
     }
 }
@@ -102,12 +108,14 @@ struct CloudPause: View {
         }.task { await read() }
         .confirmationDialog("此项会影响使用该账号的其他设备",isPresented:$confirm) {
             Button(current == true ? "恢复云端记录" : "暂停云端记录") {
-                guard let me = library.account, let saved = current else { return }
+                guard library.account != nil,let saved = current else { return }
+                let scope = library.historyScope
                 busy = true
                 Task {
                     defer { busy = false }
                     do {
-                        _ = try await Service.shared.owned(.setHistoryShadow,["switch":String(!saved)],user:me.id)
+                        _ = try await Service.shared.historyCall(.pause,["switch":String(!saved)],scope:scope)
+                        guard scope == library.historyScope else { return }
                         current = !saved; message = nil
                     } catch { message = error.localizedDescription }
                 }
@@ -115,7 +123,61 @@ struct CloudPause: View {
         }
     }
     private func read() async {
-        do { current = try await Service.shared.request(.getHistoryShadow).yes; message = nil }
+        do { current = try await Service.shared.historyCall(.shadow,scope:library.historyScope).yes; message = nil }
         catch { if !Task.isCancelled { message = error.localizedDescription } }
+    }
+}
+
+struct HistoryAccountPicker:View {
+    @Environment(Library.self) private var library
+    @AppStorage("syncHistory") private var syncing = false
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var users = [Account]()
+    @State private var choosing:Account?
+    @State private var message:String?
+    @State private var saving = false
+    var body:some View {
+        List {
+            Section {
+                ForEach(users,id:\.id) { user in
+                    Button {
+                        if user.id != library.historyScope.history { choosing = user }
+                    } label: {
+                        HStack(spacing:12) {
+                            Cover(user.face,symbol:"person").frame(width:44,height:44).clipShape(.circle)
+                            VStack(alignment:.leading) {
+                                Text(user.name).foregroundStyle(.primary)
+                                Text(user.id == library.account?.id ? "当前播放账号" : "UID \(user.id)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if user.id == library.historyScope.history {
+                                Image(systemName:"checkmark").accessibilityLabel("已选")
+                            }
+                        }
+                    }.disabled(saving)
+                }
+            } footer: {
+                Text("仅影响观看进度、本机与云端历史、个人回顾和云端记录开关。播放权限、评论、收藏、笔记和搜索仍归当前登录账号。选择其他账号前，请先在账号管理中登录。")
+            }
+            if saving { ProgressView() }
+        }.navigationTitle("观看历史账号")
+        .task(id:library.account?.id) {
+            do { users = try await Service.shared.accounts() }
+            catch { if !Task.isCancelled { message = error.localizedDescription } }
+        }
+        .confirmationDialog("切换观看历史账号？",isPresented:Binding(get:{ choosing != nil },set:{ if !$0 { choosing = nil } }),presenting:choosing) { user in
+            Button("使用「\(user.name)」") {
+                saving = true
+                Task {
+                    defer { saving = false }
+                    do { try await library.chooseHistory(user) }
+                    catch { message = error.localizedDescription }
+                }
+            }
+        } message: { _ in
+            Text("切换会停止原播放。不会合并两个账号的历史。" + (syncing && !privateMode ? "已开启云端同步，以后的观看进度将上报到所选账号。" : "开启云端同步后，播放进度将上报到所选账号。"))
+        }
+        .problem($message)
     }
 }

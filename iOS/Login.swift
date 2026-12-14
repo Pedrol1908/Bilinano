@@ -583,6 +583,7 @@ struct AccountPicker: View {
                         do {
                             try await Service.shared.remove(user.id)
                             if user.id == library.account?.id { library.select(nil) }
+                            else { library.historyUserRemoved(user.id) }
                             accounts.removeAll { $0.id == user.id }
                         } catch { failure = error.localizedDescription }
                     }

@@ -174,6 +174,7 @@ struct SettingsPage: View {
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("searchHints") private var hints = true
     @AppStorage("syncHistory") private var syncHistory = false
+    @AppStorage("cloudResume") private var cloudResume = true
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage("compactColumns") private var compact = 0
     @AppStorage("wideColumns") private var wide = 0
@@ -227,11 +228,21 @@ struct SettingsPage: View {
                     }
                     Toggle("隐私模式 · 暂停记录和上报", isOn: $privateMode)
                     Toggle("输入时向哔哩哔哩请求搜索联想", isOn: $hints).disabled(privateMode)
+                    if library.account != nil {
+                        Toggle("优先按所选账号的云端进度续播",isOn:$cloudResume).disabled(privateMode || !remember)
+                    }
                     Toggle("同步播放进度到哔哩哔哩", isOn: $syncHistory).disabled(privateMode || !remember)
                     if let error = library.syncFailure, syncHistory { Text("最近同步失败 · " + error).font(.caption) }
-                    if library.account != nil { CloudPause() }
+                    if library.account != nil {
+                        NavigationLink {
+                            PrivacyGate { HistoryAccountPicker() }
+                        } label: {
+                            LabeledContent("观看历史账号",value:library.historyScope.separate ? (library.historyUser?.name ?? "已指定") : "跟随当前账号")
+                        }
+                        CloudPause().id(library.historyScope)
+                    }
                     Button("清空本机历史和搜索", role: .destructive) { clear = true }
-                        .confirmationDialog("清空当前账号的本机历史和搜索？", isPresented: $clear) {
+                        .confirmationDialog("清空所选观看账号的本机历史和当前账号的搜索？", isPresented: $clear) {
                             Button("清空", role: .destructive) { library.clearHistory(); library.forget() }
                         }
                 }

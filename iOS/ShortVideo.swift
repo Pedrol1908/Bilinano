@@ -73,6 +73,7 @@ struct StoryFeed: View {
             if !player.inFullScreen { visible = false; player.stop() }
         }
         .onChange(of:phase) { play() }
+        .onChange(of:library.historyScope) { player.stop(); play() }
         .onChange(of:selected) {
             play()
             if rows.suffix(3).contains(where:{ $0.id == selected }) { Task { await next() } }

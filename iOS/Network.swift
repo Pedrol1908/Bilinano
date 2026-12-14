@@ -75,6 +75,16 @@ private struct Profiles: Codable {
         var hdAccess: String? = nil
     }
     var active = 0
+    var historyOwners:[String:Int]?
+    var historySession:UUID?
+    var historyEntry:Entry? {
+        let id = historyOwners?[String(active)] ?? active
+        return entries.first { $0.user.id == id }
+    }
+    var scope:HistoryScope? {
+        guard active > 0,let entry = historyEntry,let historySession else { return nil }
+        return HistoryScope(primary:active,history:entry.user.id,session:historySession)
+    }
     var entries: [Entry] = []
     var legacy: [String:String] = [:]
     var current: [String:String] { entries.first { $0.user.id == active }?.values ?? legacy }
@@ -204,6 +214,7 @@ actor Service {
               url.scheme == "https", let host = url.host, host.hasSuffix(".bilibili.com") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         if api.url == Endpoint.getSearchSuggest.url { request.timeoutInterval = 1.8 }
+        if api.url == Endpoint.getPlayerInfo.url,override != nil { request.timeoutInterval = 3 }
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         let page = WebContext(url,owner:session["DedeUserID"])
         let secureFlow = [Endpoint.sendSmsCodeByApp.url, Endpoint.loginBySmsApp.url, Endpoint.loginByPasswordApp.url,
@@ -398,6 +409,48 @@ actor Service {
         let account = TransferAccount(mid: owner,sessData:session,csrf:cookies["bili_jct"] ?? "",buvid3:cookies["buvid3"] ?? "")
         return try Transfer().send(account,to:request)
     }
+    nonisolated static func historyBinding(for user:Account) -> (HistoryScope,Account)? {
+        guard let profiles = try? SessionVault.read(),let scope = profiles.scope,scope.primary == user.id,
+              let saved = profiles.historyEntry else { return nil }
+        return (scope,saved.user)
+    }
+    func assignHistory(to user:Int,scope:HistoryScope) throws -> (HistoryScope,Account) {
+        var profiles = try SessionVault.read()
+        guard profiles.scope == scope,cookies["DedeUserID"] == String(scope.primary),
+              let target = profiles.entries.first(where:{ $0.user.id == user }),
+              target.values["DedeUserID"] == String(user),target.values["SESSDATA"]?.isEmpty == false else {
+            throw Failure("账号状态已改变，请重新打开设置")
+        }
+        if user == scope.history { return (scope,target.user) }
+        var bindings = profiles.historyOwners ?? [:]
+        bindings[String(scope.primary)] = user == scope.primary ? nil : user
+        profiles.historyOwners = bindings
+        profiles.historySession = UUID()
+        guard let next = profiles.scope else { throw Failure("无法设置观看历史账号") }
+        try Task.checkCancellation()
+        try SessionVault.save(profiles)
+        return (next,target.user)
+    }
+    private func historyCookies(_ scope:HistoryScope) throws -> [String:String] {
+        let vault = try SessionVault.read()
+        guard scope.primary > 0,cookies["DedeUserID"] == String(scope.primary),scope == vault.scope,
+              let target = vault.historyEntry,target.values["DedeUserID"] == String(scope.history),
+              target.values["SESSDATA"]?.isEmpty == false else { throw CancellationError() }
+        return scope.separate ? target.values : cookies
+    }
+    func historyCall(_ call:HistoryCall,_ fields:[String:String] = [:],scope:HistoryScope) async throws -> Wire {
+        var params = fields
+        if call == .progress {
+            let key = try await getKey()
+            params = WBI.signed(fields,secret:key,time:Int(Date.now.timeIntervalSince1970))
+        }
+        try Task.checkCancellation()
+        let session = try historyCookies(scope)
+        let response = try await exchange(call.endpoint,params,override:session)
+        try Task.checkCancellation()
+        _ = try historyCookies(scope)
+        return try decode(response.0)
+    }
     func accounts() throws -> [Account] {
         try SessionVault.read().entries.map(\.user)
     }
@@ -408,6 +461,8 @@ actor Service {
     }
     func remove(_ id: Int) throws {
         var profiles = try SessionVault.read()
+        if profiles.scope?.history == id || profiles.active == id { profiles.historySession = UUID() }
+        profiles.historyOwners = profiles.historyOwners?.filter { $0.key != String(id) && $0.value != id }
         profiles.entries.removeAll { $0.user.id == id }
         if profiles.active == id { profiles.active = 0; profiles.legacy = [:] }
         try SessionVault.save(profiles)
@@ -437,6 +492,7 @@ actor Service {
         saved.entries.removeAll { $0.user.id == account.id }
         saved.entries.insert(.init(user: account, values: values, hdAccess:hdAccess), at: 0)
         saved.active = account.id
+        saved.historySession = UUID()
         saved.legacy = [:]
         try Task.checkCancellation()
         if let transferExpiry,transferExpiry <= Transfer.now { throw Failure("传输已过期，请重新扫码") }
