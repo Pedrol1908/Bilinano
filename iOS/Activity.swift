@@ -329,7 +329,7 @@ private struct EditPostSheet: View {
     @Environment(Library.self) private var library
     @State private var text: String
     @State private var privatePub = false
-    @State private var closeComment = false
+    @State private var replyOption = 0
     @State private var busy = false
     @State private var failure: String?
     init(id:String,original:String,pictures:[DynamicPicture],topic:DynamicEditTopic? = nil,
@@ -354,7 +354,11 @@ private struct EditPostSheet: View {
                 }
                 Section("发布选项") {
                     Toggle("仅自己可见", isOn: $privatePub)
-                    Toggle("关闭评论", isOn: $closeComment)
+                    Picker("评论设置", selection: $replyOption) {
+                        Text("开放评论").tag(0)
+                        Text("关闭评论").tag(1)
+                        Text("精选评论").tag(2)
+                    }
                 }
                 if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
             }
@@ -363,7 +367,7 @@ private struct EditPostSheet: View {
                 ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement:.confirmationAction) {
                     Button(busy ? "保存中…" : "保存") { Task { await save() } }
-                        .disabled(busy || text.trimmed.isEmpty || (text.trimmed == original.trimmed && !privatePub && !closeComment))
+                        .disabled(busy || text.trimmed.isEmpty || (text.trimmed == original.trimmed && !privatePub && replyOption == 0))
                 }
             }
         }
@@ -374,8 +378,10 @@ private struct EditPostSheet: View {
         defer { busy = false }
         do {
             let value = text.trimmed
-            let option: DynamicEditOption? = (privatePub || closeComment)
-                ? DynamicEditOption(privatePub: privatePub ? 1 : nil, closeComment: closeComment ? 1 : nil) : nil
+            let option: DynamicEditOption? = (privatePub || replyOption != 0)
+                ? DynamicEditOption(privatePub: privatePub ? 1 : nil,
+                                    closeComment: replyOption == 1 ? 1 : nil,
+                                    upChooseComment: replyOption == 2 ? 1 : nil) : nil
             try await Service.shared.editDynamic(dynamicID:id,text:value,title:"",
                                                  csrf:await Service.shared.csrf,
                                                  mid:library.account?.id ?? 0,
