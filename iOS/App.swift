@@ -114,15 +114,19 @@ struct Home: View {
     @AppStorage("wideColumns") private var wide = 0
     @AppStorage("hiddenGems") private var gems = false
     @AppStorage("activeRules") private var activeRules = ""
+    @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
     @AppStorage("sakura") private var sakura = false
     @State private var selected: HomeSection = .recommend
     @State private var configure = false
     @State private var page = Pages()
     @State private var fallback: String?
     private var visibleItems: [Media] {
-        guard !activeRules.isEmpty, selection == .recommend else { return page.items }
-        let filters = PaiRules.active(scope:"feed")
-        return page.items.compactMap { filters.transform($0) }
+        var items = page.items
+        if !activeRules.isEmpty, selection == .recommend {
+            let filters = PaiRules.active(scope:"feed")
+            items = items.compactMap { filters.transform($0) }
+        }
+        return HomeNotInterested.filter(items,bvids:HomeNotInterested.values(hiddenBvids))
     }
     private var tabs: [HomeSection] { HomeSection.resolve(visible) }
     private var selection: HomeSection { tabs.contains(selected) ? selected : tabs[0] }

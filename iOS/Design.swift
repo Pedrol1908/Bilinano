@@ -81,8 +81,26 @@ struct Empty: View {
     }
 }
 
+enum HomeNotInterested {
+    static func values(_ raw:String) -> Set<String> {
+        Set(raw.split(separator: ",").map { String($0).trimmed }.filter { !$0.isEmpty })
+    }
+    static func add(_ value:String,to raw:String) -> String {
+        var set = values(raw)
+        let trimmed = value.trimmed
+        guard !trimmed.isEmpty else { return raw }
+        set.insert(trimmed)
+        return set.sorted().joined(separator:",")
+    }
+    static func filter(_ items:[Media],bvids:Set<String>) -> [Media] {
+        guard !bvids.isEmpty else { return items }
+        return items.filter { $0.bv.isEmpty || !bvids.contains($0.bv) }
+    }
+}
+
 struct VideoMenu: View {
     @Environment(Library.self) private var library
+    @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
     let item: Media
     var body: some View {
         if item.kind == .video {
@@ -93,6 +111,9 @@ struct VideoMenu: View {
                 }.disabled(library.changing.contains(item.id))
             }
             Button { library.enqueue(item) } label: { Label("加入听视频", systemImage: "headphones") }
+            Button { hiddenBvids = HomeNotInterested.add(item.bv,to:hiddenBvids) } label: {
+                Label("首页不感兴趣", systemImage:"eye.slash")
+            }
         }
         if let url = item.link { ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") } }
     }

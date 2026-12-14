@@ -2176,6 +2176,10 @@ check(SpaceShop.webURL("bilibili://mall?url=javascript:alert(1)") == nil && Spac
 check(DynamicEdit.uploadID(mid:8,seconds:1_700_000_000,random:1234) == "8_1700000000_1234","edit upload id")
 check(BangumiFollowStatus.want.label == "想看" && BangumiFollowStatus.watching.label == "在看" && BangumiFollowStatus.watched.label == "看过" && BangumiFollowStatus.label(0) == "已追" && BangumiFollowStatus(rawValue:4) == nil,"bangumi follow status labels")
 check(BangumiFollowStatus.allCases.map(\.rawValue) == [1,2,3],"bangumi follow status has three filters")
+let hiddenHomeBvids = HomeNotInterested.values(" BV1, BV2, ,BV1 ")
+let hiddenHomeMedia = Media(Wire(["bvid":"BV1xx411c7mD","title":"x"]))!
+check(hiddenHomeBvids == ["BV1","BV2"] && HomeNotInterested.add(" BV3 ",to:"BV1,BV2") == "BV1,BV2,BV3","home not interested list trims and deduplicates")
+check(HomeNotInterested.filter([hiddenHomeMedia],bvids:["BV1xx411c7mD"]).isEmpty && HomeNotInterested.filter([hiddenHomeMedia],bvids:[]).count == 1,"home not interested hides by bvid")
 let topicSorts = TopicSortOption.list(Wire(["topic_card_list":["topic_sort_by_conf":["all_sort_by":[
     ["sort_by":0,"sort_name":"默认"],["sort_by":1,"sort_name":"最新"],["sort_by":1,"sort_name":"重复"]]]]]))
 check(topicSorts.map(\.sortBy) == [0,1] && topicSorts.last?.sortName == "最新","topic sort options deduplicate and keep names")
