@@ -178,3 +178,68 @@ enum HistoryCall:Sendable {
         }
     }
 }
+
+enum HomeNotInterested {
+    static func values(_ raw:String) -> Set<String> {
+        Set(raw.split(separator: ",").map { String($0).trimmed }.filter { !$0.isEmpty })
+    }
+    static func mids(_ raw:String) -> Set<Int> {
+        Set(raw.split(separator: ",").compactMap { Int(String($0).trimmed) }.filter { $0 > 0 })
+    }
+    static func add(_ value:String,to raw:String) -> String {
+        var set = values(raw)
+        let trimmed = value.trimmed
+        guard !trimmed.isEmpty else { return raw }
+        set.insert(trimmed)
+        return set.sorted().joined(separator:",")
+    }
+    static func add(mid:Int,to raw:String) -> String {
+        guard mid > 0 else { return raw }
+        var set = mids(raw)
+        set.insert(mid)
+        return set.sorted().map(String.init).joined(separator:",")
+    }
+    static func add(keywords:Set<String>,to raw:String) -> String {
+        var set = values(raw)
+        for keyword in keywords {
+            let trimmed = keyword.trimmed
+            if !trimmed.isEmpty { set.insert(trimmed) }
+        }
+        return set.sorted().joined(separator:",")
+    }
+    // Keep the same short-token shape as the upstream keyword extractor.
+    private static let stopWords:Set<String> = ["视频","合集","最新","一个","我们","你们","今天","真的","这个"]
+    static func extractKeywords(_ title:String) -> Set<String> {
+        let normalized = title.lowercased()
+        var result = Set<String>()
+        if let regex = try? NSRegularExpression(pattern:"[\u{4e00}-\u{9fa5}]{2,6}") {
+            let range = NSRange(normalized.startIndex...,in:normalized)
+            for match in regex.matches(in:normalized,range:range) {
+                guard let slice = Range(match.range,in:normalized) else { continue }
+                let token = String(normalized[slice])
+                if !stopWords.contains(token) { result.insert(token) }
+            }
+        }
+        if let regex = try? NSRegularExpression(pattern:"[a-z0-9]{3,}") {
+            let range = NSRange(normalized.startIndex...,in:normalized)
+            for match in regex.matches(in:normalized,range:range) {
+                guard let slice = Range(match.range,in:normalized) else { continue }
+                result.insert(String(normalized[slice]))
+            }
+        }
+        return result
+    }
+    static func filter(_ items:[Media],bvids:Set<String>,mids:Set<Int> = [],keywords:Set<String> = []) -> [Media] {
+        guard !bvids.isEmpty || !mids.isEmpty || !keywords.isEmpty else { return items }
+        return items.filter { item in
+            if !item.bv.isEmpty,bvids.contains(item.bv) { return false }
+            if mids.contains(item.mid) { return false }
+            let partition = item.pluginFields?["tname"] ?? ""
+            for keyword in keywords where !keyword.isEmpty {
+                if item.title.localizedCaseInsensitiveContains(keyword) ||
+                    partition.localizedCaseInsensitiveContains(keyword) { return false }
+            }
+            return true
+        }
+    }
+}

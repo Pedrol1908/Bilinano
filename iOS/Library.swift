@@ -10,13 +10,7 @@ struct Memo: Codable, Identifiable {
     var text: String
 }
 
-struct SavedVideo: Identifiable, Codable {
-    let item: Media
-    let separateAudio: Bool
-    let bytes: Int64
-    var resources: CacheInventory? = nil
-    var createdAt: Double? = nil
-    var id: String { item.key }
+extension SavedVideo {
     var folder: URL { LibraryFiles.folder.appendingPathComponent(id) }
     var video: URL { folder.appendingPathComponent("video.mp4") }
     var audio: URL? { separateAudio ? folder.appendingPathComponent("audio.m4a") : nil }

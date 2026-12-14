@@ -139,3 +139,19 @@ extension Service {
         return Batch(items: rows, next: data["page"]["total"].int > page * 30 ? ["pn":String(page+1)] : nil)
     }
 }
+
+enum BangumiBatchSelection {
+    static func seasons(_ rows:[Media]) -> [Int] {
+        var seen = Set<Int>()
+        return rows.compactMap { row -> Int? in
+            guard row.kind == .season, row.season > 0, seen.insert(row.season).inserted else { return nil }
+            return row.season
+        }
+    }
+    static func isAll(selected:Set<Int>,ids:[Int]) -> Bool {
+        !ids.isEmpty && ids.allSatisfy { selected.contains($0) }
+    }
+    static func toggle(selected:Set<Int>,ids:[Int]) -> Set<Int> {
+        isAll(selected:selected,ids:ids) ? [] : Set(ids)
+    }
+}

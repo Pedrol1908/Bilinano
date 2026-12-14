@@ -145,7 +145,8 @@
   "SponsorBlockPolicy.swift SponsorBlockSettings.swift": [
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockConfigStore.kt"
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockConfigStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt"
   ],
   "LivePlaybackPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",
@@ -360,6 +361,7 @@
   "Browse.swift Discovery.swift": [
     "app/src/main/java/com/android/purebilibili/feature/partition/PartitionScreen.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/FavoriteRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/bangumi/policy/BangumiFollowStatusPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/PartitionRankingRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/WeeklySeriesScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/WeeklySeriesViewModel.kt",
@@ -490,6 +492,7 @@
   ],
   "Policies.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/WatchLaterProgressPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/home/HomeNotInterestedPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/HomeFeedPinchZoomPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/FeedGridColumnPreference.kt",
     "core-player/src/main/java/com/android/purebilibili/core/player/PlaybackProgressPolicy.kt"

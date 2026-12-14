@@ -280,4 +280,3 @@ struct PublicNoteDetail: View {
         } catch { issue = error.localizedDescription }
     }
 }
-

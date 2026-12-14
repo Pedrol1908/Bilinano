@@ -1,6 +1,15 @@
 // GPL-3.0 · DownloadAssetPolicy, DownloadQueuePolicy, DownloadResumePolicy and BatchDownloadSelectionPolicy
 import Foundation
 
+struct SavedVideo: Identifiable, Codable {
+    let item: Media
+    let separateAudio: Bool
+    let bytes: Int64
+    var resources: CacheInventory? = nil
+    var createdAt: Double? = nil
+    var id: String { item.key }
+}
+
 struct CacheJob: Identifiable,Codable,Sendable {
     enum State:String,Codable { case queued,active,paused,failed }
     let item:Media
