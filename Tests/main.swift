@@ -1728,4 +1728,20 @@ check(WebDav.propfindBody.contains("getlastmodified") && WebDav.propfindBody.con
 check(WebDav.isComplete(base:"https://dav.example.org",username:"u",password:"p") && !WebDav.isComplete(base:"https://dav.example.org",username:" ",password:"p"),"webdav config completeness")
 check(WebDav.shouldAutoBackup(enabled:true,base:"https://dav.example.org",username:"u",password:"p") && !WebDav.shouldAutoBackup(enabled:false,base:"https://dav.example.org",username:"u",password:"p"),"auto backup scheduling")
 
+// BangumiReviewRepository: score clamp, page cursor rule and the write fields.
+check(BangumiReviewRules.clampScore(0) == 2 && BangumiReviewRules.clampScore(5) == 5 && BangumiReviewRules.clampScore(11) == 10,"review score clamp")
+check(BangumiReviewRules.text("  好看  ") == "好看","review text is trimmed")
+let reviewPage = BangumiReviewRules.page(Wire(["list":[["id":1],["id":2]],"next":"c2","count":9]),cursor:"c1")
+check(reviewPage.items.count == 2 && reviewPage.next == "c2" && reviewPage.count == 9 && reviewPage.more,"review page continues")
+check(!BangumiReviewRules.page(Wire(["list":[],"next":"c2"]),cursor:"c1").more,"an empty page ends")
+check(!BangumiReviewRules.page(Wire(["list":[["id":1]],"next":"c1"]),cursor:"c1").more,"a repeated cursor ends")
+check(BangumiReviewRules.page(Wire(["list":[["id":1]],"total":4]),cursor:"").count == 4,"count falls back to total")
+let reviewPost = BangumiReviewRules.postFields(mediaID:7,score:99,content:" 好 ",shareFeed:true,csrf:"t")
+check(reviewPost["score"] == "10" && reviewPost["content"] == "好" && reviewPost["share_feed"] == "1" && reviewPost["media_id"] == "7","review post fields")
+let reviewModify = BangumiReviewRules.modifyFields(mediaID:7,reviewID:3,score:1,content:"改",csrf:"t")
+check(reviewModify["score"] == "2" && reviewModify["review_id"] == "3" && reviewModify["csrf"] == "t","review modify fields")
+check(BangumiReviewRules.deleteFields(mediaID:7,reviewID:3,csrf:"t") == ["media_id":"7","review_id":"3","csrf":"t"],"review delete fields")
+check(BangumiReviewRules.likeFields(mediaID:7,reviewID:3,csrf:"t")["review_type"] == "2","review reaction keeps review_type 2")
+check(BangumiReviewType.short.endpoint.url.hasSuffix("/pgc/review/short/list") && BangumiReviewType.long.endpoint.url.hasSuffix("/pgc/review/long/list"),"review type endpoints")
+
 print("Passed \(checks) BiliPai policy and model checks.")

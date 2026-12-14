@@ -339,6 +339,32 @@ extension Service {
         return vote
     }
 
+    // BangumiReviewRepository: short and long review pages plus the write actions.
+    func bangumiReviews(mediaID:Int,type:BangumiReviewType,cursor:String,sort:Int) async throws -> BangumiReviewPage {
+        let data = try await request(type.endpoint,["media_id":String(mediaID),"ps":"20",
+            "sort":String(sort),"cursor":cursor,"web_location":"666.19"])
+        return BangumiReviewRules.page(data["data"],cursor:cursor)
+    }
+    func postBangumiReview(mediaID:Int,score:Int,content:String,shareFeed:Bool,csrf:String) async throws {
+        _ = try await request(.postBangumiShortReview,
+            BangumiReviewRules.postFields(mediaID:mediaID,score:score,content:content,
+                                          shareFeed:shareFeed,csrf:csrf))
+    }
+    func modifyBangumiReview(mediaID:Int,reviewID:Int,score:Int,content:String,csrf:String) async throws {
+        _ = try await request(.modifyBangumiShortReview,
+            BangumiReviewRules.modifyFields(mediaID:mediaID,reviewID:reviewID,score:score,
+                                            content:content,csrf:csrf))
+    }
+    func deleteBangumiReview(mediaID:Int,reviewID:Int,csrf:String) async throws {
+        _ = try await request(.deleteBangumiShortReview,
+            BangumiReviewRules.deleteFields(mediaID:mediaID,reviewID:reviewID,csrf:csrf))
+    }
+    func reactBangumiReview(mediaID:Int,reviewID:Int,like:Bool,csrf:String) async throws {
+        let endpoint = like ? Endpoint.likeBangumiReview : .dislikeBangumiReview
+        _ = try await request(endpoint,
+            BangumiReviewRules.likeFields(mediaID:mediaID,reviewID:reviewID,csrf:csrf))
+    }
+
     // PersonalFavoriteRepository: four non-video favourite categories plus their
     // form-based removal. Article removal needs favoriteOpusAction and is not ported.
     func favoriteArticles(page:Int) async throws -> (items:[FavoriteCategoryItem],more:Bool) {

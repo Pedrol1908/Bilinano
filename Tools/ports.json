@@ -135,6 +135,10 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupService.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupAutoSchedulePolicy.kt"
   ],
+  "BangumiReviewPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/BangumiReviewRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiReviewModels.kt"
+  ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",
@@ -270,14 +274,14 @@
     "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuSettingsPolicy.kt"
   ],
   "Space.swift ProfileImages.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/BangumiReviewRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiReviewModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/space/SpaceBannerPullConnection.kt",
     "app/src/main/java/com/android/purebilibili/feature/profile/ProfileAvatarExpansion.kt",
     "app/src/main/java/com/android/purebilibili/feature/space/SpaceScreen.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SpaceModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SpaceProfileRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/space/SeasonSeriesDetailViewModel.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiReviewModels.kt",
-    "app/src/main/java/com/android/purebilibili/data/repository/BangumiReviewRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/BangumiTimelineScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/policy/BangumiFollowStatusPolicy.kt"
   ],
