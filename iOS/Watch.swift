@@ -37,16 +37,17 @@ struct WatchRecap {
     }
 }
 struct BulletFilter {
-    let keywords: [String]
+    // DanmakuKeywordFilterPolicy: keywords, re:/regex: rules and uid: rules share one list.
+    let rules: [String]
     let hideTop, hideBottom, hideScroll, hideColor: Bool
     init(_ words: String, top: Bool, bottom: Bool, scroll: Bool, color: Bool) {
-        keywords = words.components(separatedBy:CharacterSet(charactersIn:"\n,，")).map(\.trimmed).filter { !$0.isEmpty }
+        rules = DanmakuRules.parse(words)
         hideTop = top; hideBottom = bottom; hideScroll = scroll; hideColor = color
     }
     func allows(_ row: Bullet) -> Bool {
         if hideTop && row.mode == 5 || hideBottom && row.mode == 4 || hideScroll && row.mode <= 3 { return false }
         if hideColor && row.color != 0xFFFFFF { return false }
-        return !keywords.contains { row.text.localizedCaseInsensitiveContains($0) }
+        return !DanmakuRules.blocks(content: row.text, rules: rules)
     }
 }
 

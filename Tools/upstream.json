@@ -207,6 +207,7 @@
     "app/src/main/java/com/android/purebilibili/feature/space/SpaceScreen.kt": "c335e02947eb143f0617d6d302771f58656dab741a223c10a136619729cc5605",
     "app/src/main/java/com/android/purebilibili/feature/story/StoryFeedPolicy.kt": "977371b7540ca74a845e9cc3617ade3a987eaa3044c555460e51ec2300bab9de",
     "app/src/main/java/com/android/purebilibili/feature/story/StoryScreen.kt": "71963b654295f6b6fec98fe46b7b7b0ae212782a0d5b6bb31231004d13215d43",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuKeywordFilterPolicy.kt": "4fd3b8a575ba05e02bf17a3018bbd6e5ada4528b2c1625a1e0cb90f234101909",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoChoicePolicy.kt": "e8cc2acb2558cd1586402bac6ef9c6e83e47550db9a297f7d09a378d61226af3",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoVariablePolicy.kt": "9e23649a872f77bfd7bdc6115e32562cca732e7a1bab0efcc182c92b67e12cd3",
     "app/src/main/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicy.kt": "84dbc572530e34064341e072bcbb72b08275a05ba17c6d3ab3980a1e29e39f09",
