@@ -147,4 +147,14 @@ enum DynamicVoteRules {
     }
 
     static func initialSelection(_ vote:DynamicVote) -> Set<Int> { Set(vote.myVotes) }
+
+    // DynamicVoteDialog picks one of four lines: ended, already voted, the
+    // multi-choice hint, or the plain participant count.
+    static func statusLine(_ vote:DynamicVote,now:Double) -> String {
+        let joined = String(vote.joinCount) + " 人参与"
+        if vote.ended(now:now) { return "投票已结束 · " + joined }
+        if vote.voted { return "已投票 · " + joined }
+        if vote.multi { return "最多选 " + String(vote.maxChoices) + " 项 · " + joined }
+        return joined
+    }
 }

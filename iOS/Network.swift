@@ -547,6 +547,9 @@ actor Service {
         return try Projection(response)
     }
 
+    // The vote panel needs the same csrf the form channel injects.
+    var csrf:String { cookies["bili_jct"] ?? "" }
+
     func loginActivity(devices:Bool, owner:Int) async throws -> [Wire] {
         let profiles = try SessionVault.read()
         guard owner > 0, profiles.active == owner, cookies["DedeUserID"] == String(owner),

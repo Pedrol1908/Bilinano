@@ -1592,8 +1592,11 @@ check(!singleVote.ended(now:1_000_000_000_000),"a zero end time never closes")
 check(DynamicVoteRules.toggle([],index:2,limit:1) == [2] && DynamicVoteRules.toggle([2],index:2,limit:1).isEmpty,"single choice replaces")
 check(DynamicVoteRules.toggle([],index:2,limit:2) == [2] && DynamicVoteRules.toggle([2],index:3,limit:2) == [2,3],"multi choice adds")
 check(DynamicVoteRules.toggle([2,3],index:4,limit:2) == [2,3] && DynamicVoteRules.toggle([2,3],index:2,limit:2) == [3],"multi choice caps and removes")
-check(DynamicVoteRules.canSubmit(resolvedVote,selected:[1],now:99,csrf:"token") && !DynamicVoteRules.canSubmit(resolvedVote,selected:[1],now:99,csrf:" ") && !DynamicVoteRules.canSubmit(resolvedVote,selected:[1],now:100,csrf:"token"),"canSubmit checks csrf and the end time")
-check(!DynamicVoteRules.canSubmit(resolvedVote,selected:[9],now:99,csrf:"token") && !DynamicVoteRules.canSubmit(resolvedVote,selected:[],now:99,csrf:"token"),"unknown or empty selection is rejected")
+let openVote = DynamicVote(voteID:5,title:"开放",desc:"",endTime:100,joinCount:3,choiceCount:2,myVotes:[],
+    options:[DynamicVoteOption(index:1,text:"甲",count:1,image:""),DynamicVoteOption(index:2,text:"乙",count:2,image:"")])
+check(DynamicVoteRules.canSubmit(openVote,selected:[1],now:99,csrf:"token") && !DynamicVoteRules.canSubmit(openVote,selected:[1],now:99,csrf:" ") && !DynamicVoteRules.canSubmit(openVote,selected:[1],now:100,csrf:"token"),"canSubmit checks csrf and the end time")
+check(!DynamicVoteRules.canSubmit(openVote,selected:[9],now:99,csrf:"token") && !DynamicVoteRules.canSubmit(openVote,selected:[],now:99,csrf:"token"),"unknown or empty selection is rejected")
+check(!DynamicVoteRules.canSubmit(resolvedVote,selected:[1],now:99,csrf:"token"),"an already voted poll cannot submit again")
 var votedVote = resolvedVote
 votedVote.myVotes = [1]
 check(!DynamicVoteRules.canSubmit(votedVote,selected:[2],now:99,csrf:"token") && DynamicVoteRules.initialSelection(votedVote) == [1],"an already voted poll is locked")
@@ -1620,5 +1623,8 @@ var editedVote = newVote
 editedVote.voteID = 9
 let editedInfo = (editedVote.body()["vote_info"] as? [String:Any]) ?? [:]
 check(editedInfo["vote_id"] as? Int == 9 && (editedInfo["options"] as? [[String:Any]])?.count == 2,"an edited poll carries its vote id")
+check(DynamicVoteRules.statusLine(openVote,now:99) == "最多选 2 项 · 3 人参与","multi choice status line")
+check(DynamicVoteRules.statusLine(openVote,now:100) == "投票已结束 · 3 人参与","ended status line")
+check(DynamicVoteRules.statusLine(votedVote,now:99) == "已投票 · 9 人参与" && DynamicVoteRules.statusLine(singleVote,now:1) == "1 人参与","voted and plain status lines")
 
 print("Passed \(checks) BiliPai policy and model checks.")

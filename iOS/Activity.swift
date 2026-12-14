@@ -148,6 +148,8 @@ struct UpdateCard: View {
             }
             let article = item.raw["modules"]["module_dynamic"]["major"]["article"]["id"].int
             if article > 0 { NavigationLink("阅读全文") { ArticlePage(id:article) } }
+            let voteID = item.raw["modules"]["module_dynamic"]["major"]["vote"]["vote_id"].int
+            if voteID > 0 { VoteCard(voteID: voteID) }
             PictureStrip(images: item.images)
             if let video = item.video { VideoCard(item: video) }
             if let original = Update(item.raw["orig"]) {
@@ -204,6 +206,73 @@ struct UpdateCard: View {
                 try await Service.shared.togglePost(item.id, liked: liked, user: me.id)
                 like = !liked
             }
+        } catch { failure = error.localizedDescription }
+    }
+}
+
+// DynamicVoteDialog: the poll card loads its own snapshot and re-reads the
+// refreshed payload after a successful vote.
+struct VoteCard: View {
+    let voteID: Int
+    @Environment(Library.self) private var library
+    @State private var vote: DynamicVote?
+    @State private var selected: Set<Int> = []
+    @State private var csrf = ""
+    @State private var busy = false
+    @State private var failure: String?
+    private var now: Double { Date.now.timeIntervalSince1970 }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let vote {
+                Text(vote.heading).font(.subheadline.bold())
+                Text(DynamicVoteRules.statusLine(vote, now: now)).font(.caption).foregroundStyle(.secondary)
+                ForEach(vote.options, id:\.index) { option in
+                    Button {
+                        selected = DynamicVoteRules.toggle(selected, index: option.index, limit: vote.maxChoices)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: selected.contains(option.index) ? "largecircle.fill.circle" : "circle")
+                            Text(option.text).lineLimit(2).multilineTextAlignment(.leading)
+                            Spacer()
+                            Text(Format.count(option.count)).font(.caption).foregroundStyle(.secondary)
+                        }.contentShape(.rect)
+                    }.buttonStyle(.plain)
+                     .disabled(vote.ended(now: now) || vote.voted || busy)
+                }
+                if !vote.voted,!vote.ended(now: now) {
+                    Button(busy ? "提交中…" : "投票") { Task { await submit(vote) } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(busy || !DynamicVoteRules.canSubmit(vote, selected: selected, now: now, csrf: csrf))
+                }
+            } else {
+                ProgressView().task { await load() }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10).background(.quaternary, in: .rect(cornerRadius: 12))
+        .problem($failure)
+    }
+    private func load() async {
+        do {
+            csrf = await Service.shared.csrf
+            guard let loaded = try await Service.shared.dynamicVote(voteID: voteID) else {
+                failure = "投票信息为空"
+                return
+            }
+            vote = loaded
+            selected = DynamicVoteRules.initialSelection(loaded)
+        } catch { failure = error.localizedDescription }
+    }
+    private func submit(_ current: DynamicVote) async {
+        busy = true
+        failure = nil
+        defer { busy = false }
+        do {
+            let request = DynamicVoteRequest.make(voteID: current.voteID, options: selected.sorted(),
+                voter: library.account?.id ?? 0, dynamicID: "", anonymous: false, csrf: csrf)
+            let updated = try await Service.shared.submitVote(request)
+            vote = updated
+            selected = DynamicVoteRules.initialSelection(updated)
         } catch { failure = error.localizedDescription }
     }
 }
