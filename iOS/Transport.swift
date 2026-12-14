@@ -512,6 +512,7 @@ import MediaPlayer
     private(set) var liveQualities:[LiveQuality] = []
     private(set) var liveQuality = 0
     private(set) var liveLine = 0
+    private var liveURLIndex = 0
     var liveLines:[LiveCandidate] {
         (liveResolved?.candidates ?? []).filter { $0.protocolName.contains("hls") && !$0.urls.isEmpty }
     }
@@ -624,6 +625,7 @@ import MediaPlayer
             liveQualities = resolved.qualityList
             liveQuality = resolved.currentQuality
             liveLine = pick.candidate
+            liveURLIndex = pick.url
             guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
             install(video: url, audio: nil, jump: 0, autoplay: forcedPlay ?? true)
             return
@@ -910,6 +912,30 @@ import MediaPlayer
         if fault == .denied {
             finishRecovery("平台限制了媒体请求，请稍后重试或在官方页面验证",code:status)
             return
+        }
+        if live, let resolved = liveResolved {
+            let liveFault = Live.failure(status: status, error: error)
+            switch Live.recovery(liveFault) {
+            case .seekToLiveEdge:
+                player.seek(to:.positiveInfinity,toleranceBefore:.zero,toleranceAfter:.zero)
+                notice = "已回到直播最新"
+                return
+            case .tryNextSource:
+                switch Live.advance(resolved,candidate:liveLine,url:liveURLIndex) {
+                case .nextSource(let candidate,let urlIndex,let play):
+                    guard let target = play.secureURL else { break }
+                    liveLine = candidate
+                    liveURLIndex = urlIndex
+                    install(video:target,audio:nil,jump:0,autoplay:requestedPlay)
+                    notice = "正在切换直播线路"
+                    return
+                case .reloadCurrentQuality(let qn):
+                    switchLiveQuality(qn)
+                    return
+                }
+            case .none:
+                break
+            }
         }
         if !storySwitching,storyPrompt == nil,owner == library?.account?.id {
             if video,!sound,fault == .other,status != 403,recoverDecoder(error) { return }
@@ -1720,6 +1746,7 @@ import MediaPlayer
                 liveQualities = resolved.qualityList
                 liveQuality = resolved.currentQuality
                 liveLine = pick.candidate
+                liveURLIndex = pick.url
                 guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
                 install(video:url,audio:nil,jump:0,autoplay:playing)
                 notice = "已切换清晰度 " + LiveQuality.label(qn)
@@ -1734,6 +1761,7 @@ import MediaPlayer
         let lines = resolved.candidates.filter { $0.protocolName.contains("hls") && !$0.urls.isEmpty }
         guard index >= 0,index < lines.count,let url = lines[index].urls.first?.secureURL else { return }
         liveLine = index
+        liveURLIndex = 0
         install(video:url,audio:nil,jump:0,autoplay:playing)
         notice = "已切换直播线路"
     }
@@ -1862,7 +1890,7 @@ import MediaPlayer
         historyScope = nil
         preparedInfo = nil
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
-        liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0
+        liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorSkipped = []; sponsorMarker = nil
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0

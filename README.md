@@ -16,6 +16,17 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.90 的变化
+
+直播失败自动换源：
+
+- 新增 `Live.failure(status:error:)`：把 HTTP 状态、`NSURLErrorDomain` 与 `AVFoundationErrorDomain` 归类为 `LiveFailure`，再交给 `Live.recovery`。
+- `Transport.handleFailure` 在直播状态下按 `Live.advance` 先换同候选的下一条 URL，再换下一个候选；候选全部用尽时按当前 qn 重新取址，提示“正在切换直播线路”。
+- 直播窗口前移时执行 `player.seek(to: .positiveInfinity)` 回到最新并提示。
+- 该处理在普通视频的恢复分支之前执行，直播失败不会被误当成点播线路问题。
+
+本轮只接自动换源，没有在构建机出包；真实房间的多线路失败、回最新与重新取址仍需真机核对。
+
 ## 0.4.89 的变化
 
 直播间接入线路菜单：

@@ -76,6 +76,15 @@ enum Live {
         return 80
     }
 
+    // AVFoundation surfaces network and decoder errors as NSError domains.
+    static func failure(status:Int,error:NSError?) -> LiveFailure {
+        if status > 0 { return .http(status) }
+        guard let error else { return .other }
+        if error.domain == NSURLErrorDomain { return .connection }
+        if error.domain == "AVFoundationErrorDomain" { return .decoding }
+        return .connection
+    }
+
     static func recovery(_ failure:LiveFailure) -> LiveRecovery {
         switch failure {
         case .behindLiveWindow: return .seekToLiveEdge
