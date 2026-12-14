@@ -254,6 +254,10 @@ import MediaPlayer
     private(set) var ready = false
     private(set) var offline = false
     private(set) var abLoop = AbLoop()
+    @ObservationIgnored private var sponsorSegments: [SponsorSegment] = []
+    @ObservationIgnored private var sponsorBehaviors: [String: SponsorBehavior] = [:]
+    @ObservationIgnored private var sponsorSkipped = Set<String>()
+    @ObservationIgnored private var sponsorWork: Task<Void,Never>?
     private var fadeSeconds: Int {
         SleepTimer.normalizeFade(UserDefaults.standard.object(forKey: "sleepFade") as? Int ?? SleepTimer.defaultFade)
     }
@@ -700,6 +704,7 @@ import MediaPlayer
         try Task.checkCancellation()
         guard scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
         streams = result
+        loadSponsorSegments(item)
         languages = item.episode == 0 ? result.languages : []
         let track = codecs.select(result,target)
         let choice = result.selection(audioRequest,rate:rate)
@@ -1297,6 +1302,13 @@ import MediaPlayer
         if abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
             seek(Double(start) / 1000)
         }
+        if !live,!offline,!sponsorSegments.isEmpty,
+           let segment = SponsorBlockSegments.match(sponsorSegments, at: clock,
+                                                    behaviors: sponsorBehaviors, alreadySkipped: sponsorSkipped) {
+            sponsorSkipped.insert(segment.uuid)
+            seek(segment.end)
+            notice = "已跳过" + (SponsorBlock.category(segment.category)?.title ?? "社区片段")
+        }
         let total = main.duration.seconds
         if !live && total.isFinite && total > 0 { duration = total }
         playing = player.rate > 0
@@ -1615,6 +1627,27 @@ import MediaPlayer
         save()
     }
     func toggle() { if playing { pause() } else { play() } }
+    // SponsorBlock: segments are looked up once per part and skipped at most once each.
+    private func loadSponsorSegments(_ item: Media) {
+        sponsorWork?.cancel()
+        sponsorWork = nil
+        sponsorSegments = []
+        sponsorSkipped = []
+        let config = SponsorBlock.config()
+        sponsorBehaviors = SponsorBlock.categories.reduce(into: [:]) { rows, category in
+            rows[category.key] = config.behavior(category.key)
+        }
+        guard config.enabled, !config.activeServer.isEmpty, item.cid > 0, item.bv.hasPrefix("BV") else { return }
+        let categories = SponsorBlock.categories.map(\.key).filter { config.behavior($0) != .disabled }
+        guard !categories.isEmpty else { return }
+        let base = config.activeServer
+        let bv = item.bv, cid = item.cid
+        sponsorWork = Task { [weak self] in
+            let rows = await SponsorBlockClient.fetch(base: base, bvid: bv, cid: cid, categories: categories)
+            guard !Task.isCancelled else { return }
+            self?.sponsorSegments = rows
+        }
+    }
     // VideoAbLoopPolicy: A/B points survive track switches but not a new video.
     func setLoopA() {
         abLoop = AbLoopPolicy.setA(abLoop, positionMs: Int(clock * 1000), durationMs: Int(duration * 1000))
@@ -1749,6 +1782,7 @@ import MediaPlayer
         historyScope = nil
         preparedInfo = nil
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
+        sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorSkipped = []
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false

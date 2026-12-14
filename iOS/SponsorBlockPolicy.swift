@@ -144,6 +144,31 @@ struct SponsorSegment: Equatable, Sendable {
     var uuid: String
 }
 
+// SponsorBlockClient: best effort segment lookup; failures stay silent.
+enum SponsorBlockClient {
+    static func segmentsURL(base: String, bvid: String, cid: Int, categories: [String]) -> URL? {
+        guard !bvid.isEmpty, cid > 0, !categories.isEmpty else { return nil }
+        var components = URLComponents(string: base.trimmed + "/skipSegments")
+        let list = categories.map { "\"" + $0 + "\"" }.joined(separator: ",")
+        components?.queryItems = [
+            URLQueryItem(name: "videoID", value: bvid),
+            URLQueryItem(name: "cid", value: String(cid)),
+            URLQueryItem(name: "categories", value: "[" + list + "]"),
+        ]
+        return components?.url
+    }
+
+    static func fetch(base: String, bvid: String, cid: Int, categories: [String]) async -> [SponsorSegment] {
+        guard let url = segmentsURL(base: base, bvid: bvid, cid: cid, categories: categories) else { return [] }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200 else { return [] }
+        return SponsorBlockSegments.parse(data)
+    }
+}
+
 enum SponsorBlockSegments {
     // SponsorBlock v2 skipSegments: [{segment:[start,end], UUID, category, actionType}]
     static func parse(_ data: Data) -> [SponsorSegment] {
@@ -162,18 +187,27 @@ enum SponsorBlockSegments {
         return rows2.sorted { $0.start < $1.start }
     }
 
-    // The end of the segment covering the position when its category skips on its own.
-    static func skipTarget(_ segments: [SponsorSegment], at seconds: Double,
-                           behaviors: [String: SponsorBehavior]) -> Double? {
+    // The segment covering the position when its category skips on its own.
+    static func match(_ segments: [SponsorSegment], at seconds: Double,
+                      behaviors: [String: SponsorBehavior],
+                      alreadySkipped: Set<String> = []) -> SponsorSegment? {
         guard seconds >= 0 else { return nil }
         for segment in segments {
             guard segment.action == "skip" || segment.action == "full" else { continue }
             guard seconds >= segment.start, seconds < segment.end else { continue }
+            guard !alreadySkipped.contains(segment.uuid) else { continue }
             if SponsorBlock.behavior(category: segment.category, raw: behaviors, fallback: .disabled).skips {
-                return segment.end
+                return segment
             }
         }
         return nil
+    }
+
+    // The end of the segment covering the position, for callers that only need the target.
+    static func skipTarget(_ segments: [SponsorSegment], at seconds: Double,
+                           behaviors: [String: SponsorBehavior],
+                           alreadySkipped: Set<String> = []) -> Double? {
+        match(segments, at: seconds, behaviors: behaviors, alreadySkipped: alreadySkipped)?.end
     }
 
     private static func number(_ value: Any) -> Double? {

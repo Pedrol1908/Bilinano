@@ -621,6 +621,14 @@ check(SponsorBlockSegments.skipTarget(segments,at:15,behaviors:autoBehaviors) ==
 check(SponsorBlockSegments.skipTarget(segments,at:35,behaviors:autoBehaviors) == nil && SponsorBlockSegments.skipTarget(segments,at:55,behaviors:autoBehaviors) == nil,"mute and poi segments never seek")
 check(SponsorBlockSegments.skipTarget(segments,at:15,behaviors:["sponsor":.manual]) == nil,"a manual category waits for the user")
 check(SponsorBlockSegments.parse(Data("nope".utf8)).isEmpty && SponsorBlockSegments.parse(Data("[]".utf8)).isEmpty,"broken or empty payloads give no segments")
+// 0.4.80 · segment matching remembers what was skipped and builds the lookup URL.
+let matchedSegment = SponsorBlockSegments.match(segments,at:15,behaviors:autoBehaviors)
+check(matchedSegment?.uuid == "a" && matchedSegment?.end == 20,"matching returns the covering segment")
+check(SponsorBlockSegments.match(segments,at:15,behaviors:autoBehaviors,alreadySkipped:["a"]) == nil,"a skipped segment is not offered twice")
+check(SponsorBlockSegments.skipTarget(segments,at:15,behaviors:autoBehaviors,alreadySkipped:["a"]) == nil,"the target also respects the skip record")
+let lookup = SponsorBlockClient.segmentsURL(base:"https://bsb.prts.cc/api",bvid:"BV1xx411c7mD",cid:42,categories:["sponsor","intro"])
+check(lookup?.absoluteString.contains("/skipSegments?") == true && lookup?.absoluteString.contains("videoID=BV1xx411c7mD") == true && lookup?.absoluteString.contains("cid=42") == true,"the lookup URL carries the video, part and categories")
+check(SponsorBlockClient.segmentsURL(base:"https://bsb.prts.cc/api",bvid:"",cid:42,categories:["sponsor"]) == nil && SponsorBlockClient.segmentsURL(base:"https://bsb.prts.cc/api",bvid:"BV1",cid:0,categories:["sponsor"]) == nil,"an empty video or part has no lookup URL")
 
 
 
