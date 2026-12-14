@@ -362,9 +362,16 @@ extension Service {
              "pn":String(max(1,page)),"web_location":"333.1387"])["data"])
     }
     func removeFavorite(_ item:FavoriteCategoryItem,csrf:String) async throws {
-        guard let removal = item.section.removal else { throw Failure("该分类暂不支持移除") }
         guard !csrf.trimmed.isEmpty else { throw Failure("请先登录",-101) }
-        _ = try await request(removal.endpoint,[removal.field:String(item.id),"csrf":csrf])
+        switch item.section.removal {
+        case .opus?:
+            let body = try FavoriteCategory.opusBody(item.id,favorite:false)
+            _ = try await requestJSON(.favoriteOpusAction,["csrf":csrf],body:body)
+        case .form(let endpoint,let field)?:
+            _ = try await request(endpoint,[field:String(item.id),"csrf":csrf])
+        case nil:
+            throw Failure("该分类暂不支持移除")
+        }
     }
 
     // reportPrivateMessage posts the form the dialog builds; the endpoint lives on

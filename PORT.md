@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.4.47 功能对照
+# BiliPai 0.13.3 与 iOS 0.4.48 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -24,7 +24,7 @@
 | AicuQuery | 有实现 | 我的和 UP 主空间可进入 Aicu，单独同意后可按 UID、关键词、日期和层级查询评论与弹幕，支持排队、热搜、翻页和原内容跳转。视频、动态、专栏的评论按原内容及回复编号定位，弹幕按进度跳转。第三方返回与平台可见性需联网复验 | AicuPage.swift |
 | History | 部分 | 可选择独立的观看历史账号。本机与云端视频记录、搜索已加载记录、翻页和单项删除，核对播放账号、观看账号与登录会话，按分 P 读取进度。云端暂限视频，主动上报默认关闭，仍待本人多账号实测 | History.swift |
 | PersonalRecap | 部分 | 本机最近 400 条分集与视频的时间段统计、作者排行。进度合计不代表真实观看总时长 | History.swift |
-| Favorite | 部分 | 收藏夹新建、编辑、删除、搜索、排序、清理失效项及视频的批量移除、移动与复制。也可批量缓存已加载或选中的普通视频。非视频收藏（文章、笔记、已发布笔记、话题、课程）的解析、分页与移除映射已按上游移植（FavoriteCategoryPolicy.swift），界面入口未接；文章移除走 favoriteOpusAction，请求体未移植 | ShelfBrowser.swift |
+| Favorite | 部分 | 收藏夹新建、编辑、删除、搜索、排序、清理失效项及视频的批量移除、移动与复制。也可批量缓存已加载或选中的普通视频。非视频收藏（文章、笔记、已发布笔记、话题、课程）的解析、分页与移除映射已按上游移植（FavoriteCategoryPolicy.swift），界面入口未接；五类都能移除，文章走 favoriteOpusAction 的 opus 请求体（action 3 收藏 / 4 取消） | ShelfBrowser.swift |
 | FavoriteSubscribed | 部分 | 我的追番与订阅中浏览订阅收藏夹及合集 | Space.swift |
 | Subscriptions | 部分 | 已关注的番剧和影视，缺少批量状态操作 | Space.swift |
 | LikedVideos | 有实现 | 我的点赞视频，受平台可见性限制 | Browse.swift |

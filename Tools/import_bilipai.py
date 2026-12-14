@@ -106,7 +106,7 @@ getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
 getPrivateVideoNoteIds getPrivateVideoNoteInfo getVideoNoteForbidState saveVideoNote deleteVideoNote getPublicVideoNoteList getPublicVideoNoteInfo
 getVoteInfo doVote createVote updateVote reportPrivateMessage
 getFavoriteArticles getFavoriteNotes getPublishedFavoriteNotes getFavoriteTopics getFavoriteCourses
-deleteFavoriteNote deletePublishedFavoriteNote deleteFavoriteTopic deleteFavoriteCourse
+deleteFavoriteNote deletePublishedFavoriteNote deleteFavoriteTopic deleteFavoriteCourse favoriteOpusAction
 """.split()
 routes = []
 for name in names:

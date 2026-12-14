@@ -21,17 +21,22 @@ enum FavoriteSection: String, CaseIterable, Sendable {
         case .course: return 20
         }
     }
-    // Article removal runs through favoriteOpusAction with a request body that is
-    // not ported yet, so only the four form-based sections expose a removal.
-    var removal: (endpoint: Endpoint, field: String)? {
+    // Articles are removed through favoriteOpusAction with a JSON body; the other
+    // four sections post a single id field.
+    var removal: FavoriteRemoval? {
         switch self {
-        case .note: return (.deleteFavoriteNote, "note_ids")
-        case .published: return (.deletePublishedFavoriteNote, "note_ids")
-        case .topic: return (.deleteFavoriteTopic, "topic_id")
-        case .course: return (.deleteFavoriteCourse, "season_id")
-        case .article: return nil
+        case .article: return .opus
+        case .note: return .form(endpoint: .deleteFavoriteNote, field: "note_ids")
+        case .published: return .form(endpoint: .deletePublishedFavoriteNote, field: "note_ids")
+        case .topic: return .form(endpoint: .deleteFavoriteTopic, field: "topic_id")
+        case .course: return .form(endpoint: .deleteFavoriteCourse, field: "season_id")
         }
     }
+}
+
+enum FavoriteRemoval {
+    case form(endpoint: Endpoint, field: String)
+    case opus
 }
 
 struct FavoriteCategoryItem: Identifiable, Equatable, Sendable {
@@ -111,6 +116,14 @@ enum FavoriteCategory {
             items.append(item)
         }
         return (items, items.count >= FavoriteSection.course.pageSize)
+    }
+
+    // FavoriteOpusActionPolicy: the article list identifies a favourite by its opus
+    // id; action 3 adds and 4 removes.
+    static func opusBody(_ opusID: Int, favorite: Bool) throws -> [String: Any] {
+        guard opusID > 0 else { throw Failure("收藏内容编号无效") }
+        return ["entity": ["object_id_str": String(opusID), "type": ["biz": 2]],
+                "action": favorite ? 3 : 4]
     }
 
     private static func flag(_ value: Wire) -> Bool {

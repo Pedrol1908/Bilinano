@@ -205,6 +205,7 @@ struct Endpoint: Sendable {
     static let deletePublishedFavoriteNote = Endpoint(url: "https://api.bilibili.com/x/note/publish/del", post: true)
     static let deleteFavoriteTopic = Endpoint(url: "https://api.bilibili.com/x/topic/fav/sub/cancel", post: true)
     static let deleteFavoriteCourse = Endpoint(url: "https://api.bilibili.com/pugv/app/web/favorite/del", post: true)
+    static let favoriteOpusAction = Endpoint(url: "https://api.bilibili.com/x/community/cosmo/interface/simple_action", post: true)
 }
 
 enum Pai {

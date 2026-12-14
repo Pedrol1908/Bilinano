@@ -1664,9 +1664,24 @@ let favoriteCourses = FavoriteCategory.courses(Wire(["items":[
     ["season_id":12,"title":"课程名","status":"已完结","ctime":"2026-01-01","cover":"https://i0.hdslb.com/c.jpg","marks":["精选"]]]]))
 check(favoriteCourses.items.count == 1 && favoriteCourses.items[0].url == "https://www.bilibili.com/cheese/play/ss12","course url")
 check(favoriteCourses.items[0].subtitle == "已完结 · 2026-01-01" && favoriteCourses.items[0].badge == "精选","course subtitle and badge")
-check(FavoriteSection.note.removal?.field == "note_ids" && FavoriteSection.published.removal?.field == "note_ids","note removal field")
-check(FavoriteSection.topic.removal?.field == "topic_id" && FavoriteSection.course.removal?.field == "season_id","topic and course removal field")
-check(FavoriteSection.article.removal == nil,"article removal needs the opus request body")
+var noteField = ""
+if case .form(_,let field)? = FavoriteSection.note.removal { noteField = field }
+var publishedField = ""
+if case .form(_,let field)? = FavoriteSection.published.removal { publishedField = field }
+check(noteField == "note_ids" && publishedField == "note_ids","note removal field")
+var topicField = ""
+if case .form(_,let field)? = FavoriteSection.topic.removal { topicField = field }
+var courseField = ""
+if case .form(_,let field)? = FavoriteSection.course.removal { courseField = field }
+check(topicField == "topic_id" && courseField == "season_id","topic and course removal field")
+var articleUsesOpus = false
+if case .opus? = FavoriteSection.article.removal { articleUsesOpus = true }
+check(articleUsesOpus,"article removal posts the opus body")
+let opusRemoval = try? FavoriteCategory.opusBody(77,favorite:false)
+check((opusRemoval?["action"] as? Int) == 4 && ((opusRemoval?["entity"] as? [String:Any])?["object_id_str"] as? String) == "77","opus removal body")
+check(((opusRemoval?["entity"] as? [String:Any])?["type"] as? [String:Any])?["biz"] as? Int == 2,"opus body biz code")
+check((try? FavoriteCategory.opusBody(77,favorite:true))?["action"] as? Int == 3,"opus favourite body")
+check((try? FavoriteCategory.opusBody(0,favorite:false)) == nil,"an invalid opus id is rejected")
 check(FavoriteSection.course.pageSize == 20 && FavoriteSection.topic.pageSize == 24 && FavoriteSection.note.pageSize == 10,"category page sizes")
 
 print("Passed \(checks) BiliPai policy and model checks.")
