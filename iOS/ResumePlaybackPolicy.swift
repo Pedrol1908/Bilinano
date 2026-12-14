@@ -68,4 +68,34 @@ enum ResumePlayback {
         guard enabled, let suggestion else { return false }
         return !prompted(promptKey(suggestion))
     }
+
+    // A collection row becomes "第N集 标题", the same shape the upstream prompt shows.
+    static func seasonLabel(number: String, title: String) -> String {
+        let digits = number.prefix { $0.isNumber }
+        let name = digits.isEmpty ? number : "第" + digits + "集"
+        let trimmed = title.trimmed
+        return trimmed.isEmpty ? name : name + " " + trimmed
+    }
+}
+
+// ResumePromptStore keeps the offered targets so a restart does not ask again.
+enum ResumePromptStore {
+    static let key = "resumePrompted"
+    static let limit = 200
+
+    static func prompted(_ value: String, defaults: UserDefaults = .standard) -> Bool {
+        (defaults.stringArray(forKey: key) ?? []).contains(value)
+    }
+
+    static func remember(_ value: String, defaults: UserDefaults = .standard) {
+        var rows = defaults.stringArray(forKey: key) ?? []
+        if rows.contains(value) { return }
+        rows.append(value)
+        if rows.count > limit { rows = Array(rows.suffix(limit)) }
+        defaults.set(rows, forKey: key)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+    }
 }

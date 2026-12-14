@@ -573,9 +573,11 @@ struct DetailPlayer: View {
         } catch { if request.id == target?.id { engine.notice = error.localizedDescription } }
     }
     @ViewBuilder private var partList: some View {
-        if let resume = engine.suggestion, let index = engine.parts.firstIndex(where: { $0.id == resume.cid }) {
-            Button("继续观看 P\(index + 1) · \(Format.clock(resume.position))") {
-                engine.start(engine.original ?? item, library: library, jump: resume.position, part: resume.cid)
+        if let resume = engine.resumeSuggestion,
+           ResumePlayback.shouldPrompt(resume, enabled: true, prompted: ResumePromptStore.prompted) {
+            Button("继续观看 \(resume.label) · \(Format.clock(resume.positionMs / 1000))") {
+                ResumePromptStore.remember(ResumePlayback.promptKey(resume))
+                engine.start(engine.original ?? item, library: library, jump: resume.positionMs / 1000, part: resume.cid)
             }.buttonStyle(.bordered)
         }
         if engine.episodeGuide.available {

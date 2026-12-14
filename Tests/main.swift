@@ -548,6 +548,16 @@ let resumePick = ResumeSuggestion(bvid:"BV1",cid:3,label:"P3",positionMs:30_000)
 check(ResumePlayback.promptKey(resumePick) == "BV1#3","the prompt key is bvid and cid")
 check(!ResumePlayback.shouldPrompt(nil,enabled:true,prompted:{ _ in false }) && !ResumePlayback.shouldPrompt(resumePick,enabled:false,prompted:{ _ in false }),"no prompt without a suggestion or when disabled")
 check(!ResumePlayback.shouldPrompt(resumePick,enabled:true,prompted:{ _ in true }) && ResumePlayback.shouldPrompt(resumePick,enabled:true,prompted:{ _ in false }),"each target is offered once")
+check(ResumePlayback.seasonLabel(number:"2",title:"第二集") == "第2集 第二集" && ResumePlayback.seasonLabel(number:"3",title:"") == "第3集" && ResumePlayback.seasonLabel(number:"4 · P2",title:"附录") == "第4集 附录","collection rows become 第N集 labels")
+let promptDefaults = UserDefaults(suiteName:"resume-prompt-test") ?? .standard
+promptDefaults.removePersistentDomain(forName:"resume-prompt-test")
+ResumePromptStore.clear(defaults:promptDefaults)
+check(!ResumePromptStore.prompted("BV1#3",defaults:promptDefaults),"nothing is remembered at first")
+ResumePromptStore.remember("BV1#3",defaults:promptDefaults)
+ResumePromptStore.remember("BV1#3",defaults:promptDefaults)
+check(ResumePromptStore.prompted("BV1#3",defaults:promptDefaults) && (promptDefaults.stringArray(forKey:ResumePromptStore.key) ?? []).count == 1,"a target is remembered once")
+ResumePromptStore.clear(defaults:promptDefaults)
+check(!ResumePromptStore.prompted("BV1#3",defaults:promptDefaults),"clearing forgets the targets")
 
 
 

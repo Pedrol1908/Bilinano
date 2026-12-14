@@ -265,7 +265,10 @@ import MediaPlayer
     private(set) var afterCurrent = false
     let subtitles = CaptionSession()
     private(set) var bullets: [Bullet] = []
-    private(set) var suggestion: (cid: Int, position: Int)?
+    private(set) var resumeSuggestion: ResumeSuggestion?
+    var suggestion: (cid: Int, position: Int)? {
+        resumeSuggestion.map { (cid: $0.cid, position: $0.positionMs / 1000) }
+    }
     private(set) var errorCode = 0
     private(set) var offlineRetry = false
     private(set) var storyPrompt: StoryQuestion? {
@@ -647,18 +650,29 @@ import MediaPlayer
                 throw Failure("所选分 P 已不在当前列表，请重新选集")
             }
             if remember && !watchLater && !explicitPart && jump == nil {
-                let sources = parts.map { ResumeSource(bvid: full.bv, cid: $0.id, label: $0.title) }
-                let resume = ResumePlayback.suggestion(requestCid: input.cid,
+                var sources = parts.map { ResumeSource(bvid: full.bv, cid: $0.id, label: $0.title) }
+                var lookup: [String: Media] = [:]
+                for part in parts {
+                    var row = full
+                    row.cid = part.id
+                    row.duration = part.duration
+                    if row.cid != full.cid { row.progress = 0; row.viewedAt = 0 }
+                    lookup[full.bv + "#" + String(part.id)] = row
+                }
+                for group in episodeGuide.groups where group.id >= 0 {
+                    for row in group.rows where row.item.cid > 0 && !row.item.bv.isEmpty {
+                        lookup[row.item.bv + "#" + String(row.item.cid)] = row.item
+                        sources.append(ResumeSource(bvid: row.item.bv, cid: row.item.cid,
+                                                    label: ResumePlayback.seasonLabel(number: row.number, title: row.title)))
+                    }
+                }
+                resumeSuggestion = ResumePlayback.suggestion(requestCid: input.cid,
                     firstCid: parts.first?.id ?? full.cid,
                     currentBvid: full.bv, currentCid: full.cid, sources: sources,
-                    progress: { _, cid in
-                        var row = full
-                        row.cid = cid
-                        row.duration = parts.first(where: { $0.id == cid })?.duration ?? full.duration
-                        if row.cid != full.cid { row.progress = 0; row.viewedAt = 0 }
+                    progress: { bvid, cid in
+                        guard let row = lookup[bvid + "#" + String(cid)] else { return 0 }
                         return max(0,library.savedPosition(row)) * 1000
                     })
-                suggestion = resume.map { (cid: $0.cid, position: $0.positionMs / 1000) }
             }
             item = full
         }
@@ -1722,7 +1736,7 @@ import MediaPlayer
         firstFrame = false
         historyScope = nil
         preparedInfo = nil
-        source = nil; original = nil; streams = nil; suggestion = nil
+        source = nil; original = nil; streams = nil; resumeSuggestion = nil
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
