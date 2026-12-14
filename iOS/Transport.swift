@@ -254,6 +254,12 @@ import MediaPlayer
     private(set) var ready = false
     private(set) var offline = false
     private(set) var abLoop = AbLoop()
+    private var fadeSeconds: Int {
+        SleepTimer.normalizeFade(UserDefaults.standard.object(forKey: "sleepFade") as? Int ?? SleepTimer.defaultFade)
+    }
+    private var fadeEnabled: Bool {
+        UserDefaults.standard.object(forKey: "sleepFadeOn") as? Bool ?? true
+    }
     private var localCopy: SavedVideo?
     private(set) var clock = 0.0
     private(set) var duration = 0.0
@@ -1345,10 +1351,16 @@ import MediaPlayer
         }
         if let countdown {
             let left = countdown.timeIntervalSinceNow
-            let scale = ProgressPolicy.fade(remaining: left)
+            // SleepTimerFadePolicy: the window never exceeds what is left.
+            let window = SleepTimer.fadeWindow(remaining: left, enabled: fadeEnabled, configured: fadeSeconds)
+            let scale = window > 0 ? SleepTimer.fadeFactor(elapsed: window - left, total: window) : 1
             player.volume = volume * scale
             sound.volume = volume * scale
-            if left <= 0 { pause(); setTimer(0) }
+            if left <= 0 {
+                pause()
+                setTimer(0)
+                notice = SleepTimer.windDownMessage(afterCurrent: afterCurrent, lateNight: SleepTimer.isLateNightNow())
+            }
         }
         if hasPlayed && abs(Int(clock) - lastSaved) >= 10 {
             save()

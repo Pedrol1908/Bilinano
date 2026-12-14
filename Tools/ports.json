@@ -135,6 +135,9 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/VideoProgressDisplayPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/WatchLaterProgressPolicy.kt"
   ],
+  "SleepTimerPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/SleepTimerFadePolicy.kt"
+  ],
   "LivePlaybackPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPreferencesPolicy.kt",

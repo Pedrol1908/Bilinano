@@ -215,6 +215,7 @@ ports = {
     "SearchFilterPolicy.swift": "SearchVideoFilterPolicy SearchVideoFilterSheet",
     "ResumePlaybackPolicy.swift": "ResumePlaybackPolicy VideoPlaybackViewModel",
     "ProgressDisplayPolicy.swift": "VideoProgressDisplayPolicy WatchLaterProgressPolicy",
+    "SleepTimerPolicy.swift": "SleepTimerFadePolicy",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",

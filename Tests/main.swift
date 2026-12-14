@@ -583,6 +583,19 @@ let pickedOffline = DownloadList.offlineResume([offlineOne,offlineTwo]) { entry 
 check(pickedOffline?.item.cid == 4242,"the cached video watched the furthest is offered")
 check(DownloadList.offlineResume([offlineOne]) { _ in 3_000 } == nil,"a position under five seconds is not offered")
 check(DownloadList.offlineResume([offlineOne]) { _ in 12_000 }?.item.cid == longClip.cid,"a single watched video is offered")
+// 0.4.78 · sleep timer fade: window, squared cosine curve and wind-down messages.
+check(SleepTimer.normalizeFade(1) == 3 && SleepTimer.normalizeFade(500) == 120 && SleepTimer.normalizeFade(20) == 20,"fade duration is clamped to three and one hundred twenty seconds")
+check(SleepTimer.parseFade("12") == 12 && SleepTimer.parseFade("2") == nil && SleepTimer.parseFade("121") == nil && SleepTimer.parseFade("abc") == nil && SleepTimer.parseFade("  ") == nil,"only a whole number inside the range parses")
+check(SleepTimer.fadeWindow(remaining:60,enabled:true,configured:12) == 12 && SleepTimer.fadeWindow(remaining:5,enabled:true,configured:12) == 5,"the fade window never exceeds the remaining time")
+check(SleepTimer.fadeWindow(remaining:60,enabled:false,configured:12) == 0 && SleepTimer.fadeWindow(remaining:0,enabled:true,configured:12) == 0,"a disabled or expired timer has no window")
+check(SleepTimer.postWakeDelay(remaining:60,window:12) == 48 && SleepTimer.postWakeDelay(remaining:5,window:12) == 0,"the post wake delay stops at the window")
+check(abs(SleepTimer.fadeFactor(elapsed:0,total:12) - 1) < 0.001 && SleepTimer.fadeFactor(elapsed:12,total:12) == 0,"the fade starts at full volume and ends silent")
+check(abs(SleepTimer.fadeFactor(elapsed:6,total:12) - 0.25) < 0.001,"half way through the fade the squared cosine gives a quarter")
+check(SleepTimer.fadeFactor(elapsed:6,total:0) == 0,"no window means silence")
+check(!SleepTimer.isLateNight(hour:22,minute:29) && SleepTimer.isLateNight(hour:22,minute:30) && SleepTimer.isLateNight(hour:23) && SleepTimer.isLateNight(hour:4,minute:59) && !SleepTimer.isLateNight(hour:5),"late night runs from 22:30 to just before 05:00")
+check(!SleepTimer.isLateNight(hour:24) && !SleepTimer.isLateNight(hour:-1),"invalid hours are never late night")
+check(SleepTimer.windDownMessage(afterCurrent:true,lateNight:true) == "本集已播完，晚安好梦" && SleepTimer.windDownMessage(afterCurrent:false,lateNight:true) == "晚安，今晚就先到这里啦","late night messages")
+check(SleepTimer.windDownMessage(afterCurrent:true,lateNight:false) == "当前内容已播完，已暂停播放" && SleepTimer.windDownMessage(afterCurrent:false,lateNight:false) == "定时结束，已轻柔暂停播放","daytime messages")
 
 
 

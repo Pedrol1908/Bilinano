@@ -48,12 +48,24 @@ struct BulletOverlay: View {
 
 private struct TimerAction: View {
     let engine: Transport
+    @AppStorage("sleepFade") private var fade = SleepTimer.defaultFade
+    @AppStorage("sleepFadeOn") private var fadeOn = true
     var body: some View {
         Menu {
             ForEach(Pai.timers, id: \.self) { minutes in
                 Button(minutes == 0 ? "关闭定时" : "\(minutes) 分钟") { engine.setTimer(minutes) }
             }
             if !engine.live { Button("播完当前内容") { engine.setTimer(-1) } }
+            Menu("结束时淡出") {
+                Toggle("启用淡出", isOn: $fadeOn)
+                ForEach(SleepTimer.presets, id: \.self) { value in
+                    Button {
+                        fade = value
+                    } label: {
+                        if fade == value { Label("\(value) 秒", systemImage: "checkmark") } else { Text("\(value) 秒") }
+                    }
+                }
+            }
         } label: {
             if let date = engine.countdown {
                 Text(date, style: .timer).monospacedDigit().fixedSize()
