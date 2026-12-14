@@ -12,13 +12,14 @@ import SwiftUI
     private(set) var status = ""
     private(set) var connected = false
     private(set) var viewers = ""
+    private(set) var liveVote: LiveVoteInfo?
     @ObservationIgnored private var token = UUID()
     @ObservationIgnored private var lastFrame = Date.distantPast
 
     func run(room input:Int,owner:Int,enabled:Bool) async {
         let current = UUID()
         token = current
-        room = 0; connected = false; lines = []; status = ""; viewers = ""
+        room = 0; connected = false; lines = []; status = ""; viewers = ""; liveVote = nil
         resolved = 0; anchor = 0; online = 0; title = ""; removed = []
         guard input > 0 else { return }
         let details = try? await Service.shared.request(.getLiveRoomInit,["id":String(input)])
@@ -125,7 +126,9 @@ import SwiftUI
     }
     private func append(_ event:Wire) {
         let cmd = event["cmd"].text
-        if cmd == "RECALL_DANMU_MSG" {
+        if cmd == "DM_INTERACTION" {
+            if let vote = LiveVoteRules.interaction(event) { liveVote = vote }
+        } else if cmd == "RECALL_DANMU_MSG" {
             let id = event["data"]["target_id"].text.trimmed
             guard !id.isEmpty else { return }
             remove([id])
@@ -225,7 +228,7 @@ struct LiveMessages: View {
         .onChange(of:chat.removed) {
             if paused != nil { paused?.removeAll { chat.removed.contains($0.id) } }
         }
-        .sheet(isPresented:$votes) { LiveVotePanel(room:chat.room) }
+        .sheet(isPresented:$votes) { LiveVotePanel(room:chat.room,live:chat.liveVote) }
     }
     private func send() async {
         guard let me = library.account else { library.showLogin = true; return }

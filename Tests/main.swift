@@ -2301,4 +2301,14 @@ check(liveGuardRenew.text == "小李 续费 提督","guard renew text")
 let liveFollowLine = LiveLine(message: Wire(["cmd":"INTERACT_WORD","data":["uname":"小张","msg_type":2,"uid":7,"id":"i1"]]))!
 check(liveFollowLine.system && liveFollowLine.text == "小张 关注了主播","interact follow text")
 
+// DM_INTERACTION nested vote payload mirrors LiveRealtimeMessagePolicy.parseVoteInteraction.
+let liveVoteEvent = Wire(["cmd":"DM_INTERACTION","data":["type":101,"data":#"{"question":" 今晚投谁 ","status":4,"options":[{"idx":1,"desc":"A","percent":0.25},{"idx":2,"desc":"B","percent":0.75},{"idx":3,"desc":"C","percent":0.9}],"left_duration":15000,"interaction_id":77}"#]])
+let liveVoteParsed = LiveVoteRules.interaction(liveVoteEvent)!
+check(liveVoteParsed.question == "今晚投谁" && liveVoteParsed.options.count == 2,"realtime vote parses nested JSON and caps options")
+check(liveVoteParsed.status == 4 && liveVoteParsed.remainingMillis == 15000 && liveVoteParsed.interactionID == 77,"realtime vote keeps timing fields")
+check(LiveVoteRules.interaction(Wire(["cmd":"DM_INTERACTION","data":["type":103,"data":"{}"]])) == nil,"other interactions are ignored")
+let liveVotePlain = Wire(["cmd":"DM_INTERACTION","data":["type":101,"data":#"{"question":"无状态","options":[{"idx":1,"desc":"A"}]}"#]])
+check(LiveVoteRules.interaction(liveVotePlain)?.status == 4,"missing vote status defaults active")
+check(LiveVoteRules.interaction(Wire(["cmd":"DM_INTERACTION","data":["type":101,"data":"not-json"]])) == nil,"invalid nested vote JSON is ignored")
+
 print("Passed \(checks) BiliPai policy and model checks.")

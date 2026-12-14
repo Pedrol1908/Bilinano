@@ -47,6 +47,26 @@ enum LiveVoteRules {
         return data["data"]["history"].list.compactMap(info)
     }
 
+    static func interaction(_ event: Wire) -> LiveVoteInfo? {
+        guard event["cmd"].text == "DM_INTERACTION", event["data"]["type"].int == 101 else { return nil }
+        let raw = event["data"]["data"].text
+        guard !raw.isEmpty, let nested = try? Wire(data: Data(raw.utf8)) else { return nil }
+        let question = nested["question"].text.trimmed
+        guard !question.isEmpty else { return nil }
+        let options = nested["options"].list.prefix(2).compactMap { option -> LiveVoteOption? in
+            let description = option["desc"].text.trimmed
+            guard !description.isEmpty else { return nil }
+            return LiveVoteOption(id: option["idx"].int, description: description,
+                                  percent: min(1, max(0, option["percent"].real)))
+        }
+        guard !options.isEmpty else { return nil }
+        let status = nested["status"].exists ? nested["status"].int : 4
+        return LiveVoteInfo(status: status, question: question, options: options,
+                            durationMillis: nested["duration"].int, remainingMillis: nested["left_duration"].int,
+                            resultText: nested["result_text"].text, endTimeText: nested["etime_str"].text,
+                            interactionID: nested["interaction_id"].int)
+    }
+
     static func info(_ row: Wire) -> LiveVoteInfo? {
         let question = row["question"].text.trimmed
         guard !question.isEmpty else { return nil }
@@ -65,22 +85,29 @@ enum LiveVoteRules {
 
 struct LiveVotePanel: View {
     let room: Int
+    var live: LiveVoteInfo? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var snapshot = LiveVoteSnapshot(current: nil, history: [])
     @State private var loading = false
     @State private var error: String?
 
+    private var votes: [LiveVoteInfo] {
+        var all = snapshot.votes
+        if let live, !all.contains(where: { $0.id == live.id }) { all.insert(live, at: 0) }
+        return all
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if loading && snapshot.votes.isEmpty {
+                if loading && votes.isEmpty {
                     ProgressView("加载投票")
-                } else if snapshot.votes.isEmpty {
+                } else if votes.isEmpty {
                     ContentUnavailableView("暂无投票", systemImage: "chart.bar.xaxis",
                                            description: Text(error ?? "主播发起投票后会显示在这里"))
                 } else {
                     List {
-                        ForEach(snapshot.votes) { vote in
+                        ForEach(votes) { vote in
                             LiveVoteCard(vote: vote)
                         }
                     }
