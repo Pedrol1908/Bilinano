@@ -186,6 +186,18 @@ struct DetailPlayer: View {
                 Button { sponsorCompose = true } label: { Image(systemName:"plus.rectangle.on.rectangle") }
                     .accessibilityLabel("标记社区片段")
             }
+            if engine.live,!engine.liveQualities.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ForEach(engine.liveQualities,id:\.qn) { row in
+                            Button { engine.switchLiveQuality(row.qn) } label: {
+                                if row.qn == engine.liveQuality { Label(row.desc,systemImage:"checkmark") }
+                                else { Text(row.desc) }
+                            }
+                        }
+                    } label: { Label(LiveQuality.label(engine.liveQuality),systemImage:"4k.tv") }
+                }
+            }
         }
         .modifier(PlaybackInputs(engine:engine,enabled:!engine.controlsLocked && !editing && !showInformation && !showingCaptions && engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary))
         .onAppear { if engine.original == nil { engine.playlist = playlist; engine.watchLater = watchLater; start() } }

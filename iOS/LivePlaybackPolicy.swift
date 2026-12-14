@@ -178,6 +178,20 @@ enum Live {
         } ?? formatIndex
     }
 
+    // AVPlayer plays HLS only; keep the saved preference when it points at an HLS candidate.
+    static func playable(_ candidates:[LiveCandidate], preference:String?) -> (candidate:Int,url:Int,play:String)? {
+        guard !candidates.isEmpty else { return nil }
+        let preferred = preferredIndex(candidates,preference:preference)
+        var order = [preferred]
+        order += candidates.indices.filter { $0 != preferred }
+        for index in order where index >= 0 && index < candidates.count {
+            let candidate = candidates[index]
+            guard candidate.protocolName.contains("hls"), !candidate.urls.isEmpty else { continue }
+            return (index,0,candidate.urls[0])
+        }
+        return nil
+    }
+
     static func shouldScheduleFirstFrameTimeout(playURL:String?,playWhenReady:Bool,
                                                 ready:Bool,alternative:Bool) -> Bool {
         guard let playURL,!playURL.isEmpty,playWhenReady,!ready else { return false }

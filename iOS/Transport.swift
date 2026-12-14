@@ -509,6 +509,9 @@ import MediaPlayer
     @ObservationIgnored private var iteration = UUID()
     var qualities: [Int] { streams?.choices.map(\.id).filter { $0 > 0 } ?? [] }
     var live: Bool { source?.kind == .live }
+    private(set) var liveQualities:[LiveQuality] = []
+    private(set) var liveQuality = 0
+    @ObservationIgnored private var liveResolved:LiveResolved?
     var label: String { source?.title ?? "" }
     private var startedAt = 0
     private var owner: Int?
@@ -604,8 +607,19 @@ import MediaPlayer
     private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,forcedPlay:Bool?) async throws {
         guard let library else { return }
         if input.kind == .live {
-            let url = try await Service.shared.liveURL(room: input.room)
+            let defaults = UserDefaults.standard
+            let savedQuality = defaults.integer(forKey:"liveQuality")
+            let videoQuality = defaults.integer(forKey:"quality")
+            let requested = savedQuality > 0 ? savedQuality : Live.defaultQuality(video: videoQuality > 0 ? videoQuality : 80)
+            let resolved = try await Service.shared.livePlayback(room: input.room, quality: requested)
             try Task.checkCancellation()
+            guard let pick = Live.playable(resolved.candidates, preference: defaults.string(forKey:"liveLine")) else {
+                throw Failure("该直播间未提供 HLS 播放地址")
+            }
+            liveResolved = resolved
+            liveQualities = resolved.qualityList
+            liveQuality = resolved.currentQuality
+            guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
             install(video: url, audio: nil, jump: 0, autoplay: forcedPlay ?? true)
             return
         }
@@ -1688,6 +1702,26 @@ import MediaPlayer
             self.notice = ok ? (up ? "已提交好评" : "已提交差评") : "投票失败，稍后再试"
         }
     }
+    // Live quality switch reloads the same room with the requested qn.
+    func switchLiveQuality(_ qn:Int) {
+        guard live, let input = source, input.room > 0, qn > 0 else { return }
+        Task {
+            do {
+                let resolved = try await Service.shared.livePlayback(room: input.room, quality: qn)
+                guard let pick = Live.playable(resolved.candidates, preference: UserDefaults.standard.string(forKey:"liveLine")) else {
+                    throw Failure("该直播间未提供 HLS 播放地址")
+                }
+                liveResolved = resolved
+                liveQualities = resolved.qualityList
+                liveQuality = resolved.currentQuality
+                guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
+                install(video:url,audio:nil,jump:0,autoplay:playing)
+                notice = "已切换清晰度 " + LiveQuality.label(qn)
+            } catch {
+                notice = (error as? Failure)?.message ?? "切换清晰度失败"
+            }
+        }
+    }
     // The manual/marker banner action.
     func skipSponsorNow() {
         guard let marker = sponsorMarker else { return }
@@ -1813,6 +1847,7 @@ import MediaPlayer
         historyScope = nil
         preparedInfo = nil
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
+        liveResolved = nil; liveQualities = []; liveQuality = 0
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorSkipped = []; sponsorMarker = nil
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0

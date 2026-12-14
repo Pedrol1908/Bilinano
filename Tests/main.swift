@@ -1878,6 +1878,8 @@ check(Live.hasAlternative(liveRoom,candidate:0,url:0,fallback:0) && !Live.hasAlt
 check(Live.hasAlternative(LiveResolved(requestedQuality:80,candidates:[]),candidate:0,url:0,fallback:2),"fallback URL count without candidates")
 check(Live.preferredIndex(liveRoom.candidates,preference:"http_stream|flv|avc") == 1,"stored preference")
 check(Live.preferredIndex(liveRoom.candidates,preference:"http_hls|ts|avc") == 0 && Live.preferredIndex(liveRoom.candidates,preference:nil) == 0,"missing format falls back to protocol")
+check(Live.playable(liveRoom.candidates,preference:"http_stream|flv|avc")?.candidate == 0 && Live.playable(liveRoom.candidates,preference:"http_stream|flv|avc")?.play == "https://b.example.org/live/b.m3u8?token=2","quality switch skips a non-HLS preference")
+check(Live.playable(LiveResolved(requestedQuality:80,candidates:[LiveCandidate(protocolName:"http_stream",formatName:"flv",codecName:"avc",urls:["https://a.example.org/x.flv"],currentQuality:80,qualityList:[])]).candidates,preference:nil) == nil,"a room without HLS has no playable candidate")
 check(Live.shouldScheduleFirstFrameTimeout(playURL:"https://a.example.org/x",playWhenReady:true,ready:false,alternative:true) && !Live.shouldScheduleFirstFrameTimeout(playURL:nil,playWhenReady:true,ready:false,alternative:true),"first frame timeout budget")
 check(Live.shouldRecoverUnexpectedEnd(ended:true,playWhenReady:true,roomLive:true,mini:false) && !Live.shouldRecoverUnexpectedEnd(ended:true,playWhenReady:true,roomLive:true,mini:true),"unexpected live end")
 check(Live.shouldAutoExitFullscreenOnEnded(ended:true,enabled:true,confirmedEnded:true,fullscreen:true) && !Live.shouldAutoExitFullscreenOnEnded(ended:true,enabled:false,confirmedEnded:true,fullscreen:true),"auto exit fullscreen")
