@@ -2,6 +2,8 @@
   "commit": "ac4f46574a196063b89bfe0367e3fa177e090d8d",
   "sha256": {
     "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "app/src/debug/assets/player_parity_en.mp4": "8f779da21591fe71931122c8f2935e2ea3999fe337b8fd0c4c092a3c84b6e23e",
+    "app/src/debug/assets/player_speed_hires.flac": "81a4f26062b29675c5ac7a988947e66907bd762d38435a33623f76bddee25ae3",
     "app/src/debug/assets/player_speed_standard.m4a": "6915b0ca65ad4546390e6140a7eb88c9b1bf7cda17aab4828fc193f106de1528",
     "app/src/debug/assets/player_speed_video.mp4": "10775d4100ae01726d39077d63f57e4266ae0e70f05c27310061fc596e45afb5",
     "app/src/main/java/com/android/purebilibili/core/input/gamepad/GamepadControlEngine.kt": "926a3cb9e9e2127d5aa856ec9f88d13fb78431f2152ee6573ea241585b41dd7f",

@@ -60,8 +60,7 @@ struct TrackControls:View {
             Menu {
                 if engine.ordinaryAudio { selection("自动",id:Pai.autoAudio) }
                 ForEach(engine.audioOptions) { option in
-                    let repeated = engine.audioOptions.filter { $0.label == option.label }.count > 1
-                    selection(option.label + (repeated ? " · \(option.id)" : ""),id:option.id)
+                    selection(engine.audioActionLabel(option),id:option.id)
                 }
             } label: {
                 Label("音质 · " + (engine.audioName ?? "选择音轨"),systemImage:"waveform")
@@ -78,13 +77,33 @@ struct TrackControls:View {
         }
     }
     private func selection(_ name:String,id:Int) -> some View {
-        Button { engine.changeAudio(id) } label: {
+        Button {
+            if id == Pai.autoAudio { engine.changeAudio(id) } else { engine.selectSound(id) }
+        } label: {
             if engine.audioRequest == id { Label(name,systemImage:"checkmark") } else { Text(name) }
         }
     }
     private func language(_ name:String,code:String) -> some View {
         Button { engine.changeLanguage(code) } label: {
             if engine.language == code { Label(name,systemImage:"checkmark") } else { Text(name) }
+        }
+    }
+}
+
+struct MissingSoundMenu:View {
+    let engine:Transport
+    var body:some View {
+        if engine.missingVideoSound,!engine.audioOptions.isEmpty || engine.canTryMP4 {
+            Menu {
+                ForEach(engine.audioOptions) { option in
+                    Button(engine.audioActionLabel(option)) { engine.selectSound(option.id) }
+                }
+                if engine.canTryMP4 { Button("检查带声音的 MP4") { engine.switchToMP4() } }
+            } label: {
+                Label("选择声音",systemImage:"speaker.slash.fill")
+                    .font(.footnote.weight(.medium)).padding(10)
+                    .foregroundStyle(.white).background(.black.opacity(0.76),in:.capsule)
+            }.disabled(engine.checkingMP4 || engine.changingLanguage || engine.storySwitching)
         }
     }
 }

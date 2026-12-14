@@ -229,7 +229,7 @@ ports = {
     "Catalog.swift Explore.swift": "DownloadManager CdnUrlClassifier VideoResponse VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
     "Library.swift": "PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Projection.swift ProjectionPanel.swift": "VideoCastPolicy VideoRepository AppSignUtils DownloadTrackMuxer",
-    "Recovery.swift": "PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects VideoPlayerSectionPolicy VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
+    "Recovery.swift": "AudioStreamSelectionPolicy AudioStreamModels PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects VideoPlayerSectionPolicy VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
     "Transport.swift PlaybackUI.swift": "VideoPlayerSectionPolicy OfflineVideoPlayerScreen VideoDetailEntryWorkHandoff PlaybackLoadResult ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
@@ -243,10 +243,11 @@ for targets, refs in ports.items():
 push_sample = "tools/push-test/send_push.py"
 original(push_sample)
 mapping["Push.swift PushSettings.swift"].append(push_sample)
-for asset in ["player_speed_video.mp4", "player_speed_standard.m4a"]:
+for asset in ["player_speed_video.mp4", "player_speed_standard.m4a", "player_speed_hires.flac", "player_parity_en.mp4"]:
     path = "app/src/debug/assets/" + asset
     original(path)
     mapping["CachePolicy.swift CacheTransfer.swift CacheViews.swift"].append(path)
+    mapping["Transport.swift PlaybackUI.swift"].append(path)
 mapping["PluginRules.swift PluginSettings.swift"].extend(samples)
 reader.stdin.close()
 if reader.wait():

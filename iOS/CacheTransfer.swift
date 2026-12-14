@@ -242,6 +242,8 @@ enum SampleTransfer {
     static let sample = Media(Wire(["bvid":"BV0000000001","cid":1,"aid":1,"title":"BiliPai · 离线双轨回放测试","duration":30]))!
     static let video = "player_speed_video.mp4"
     static let audio = "player_speed_standard.m4a"
+    static let lossless = "player_speed_hires.flac"
+    static let muxed = "player_parity_en.mp4"
     static let origin = "https://fixture.invalid/"
     static let tag = "\"sample-v1\""
 

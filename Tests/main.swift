@@ -1236,4 +1236,27 @@ let restoredChapterManifest = try! JSONDecoder().decode(CacheInventory.self,from
 check(restoredChapterManifest.chapters?.first?.image == "" && restoredChapterManifest.summary.contains("1 章") && restoredChapterManifest.chapters?.first?.text == "开场","persist offline points without thumbnail links even with subtitles disabled")
 check(ConfigProfile.allowed.contains("twoFingerChapter"),"chapter gesture is included in shared playback settings")
 
+var waitingSoundWatch = PlaybackDeadline()
+check(!waitingSoundWatch.expired(now:0,time:0,wantsPlay:true),"start checking independent sound")
+for n in 1...9 {
+    waitingSoundWatch.repositioned()
+    check(!waitingSoundWatch.expired(now:Double(n),time:Double(n)*1.25,wantsPlay:true,rendering:n%2 == 0),"sync jumps are not rendered sound")
+}
+waitingSoundWatch.repositioned()
+check(waitingSoundWatch.expired(now:10,time:12.5,wantsPlay:true,rendering:false),"changing timestamps during preroll cannot starve recovery")
+var runningSoundWatch = PlaybackDeadline()
+check(!runningSoundWatch.expired(now:0,time:0,wantsPlay:true) && !runningSoundWatch.expired(now:1,time:1,wantsPlay:true),"sound advances normally before a stall")
+check(!runningSoundWatch.expired(now:20,time:19,wantsPlay:true,rendering:false) && runningSoundWatch.expired(now:21,time:21,wantsPlay:true,rendering:false),"stalled audio cannot pass as playback by matching video seeks")
+runningSoundWatch.interrupt()
+check(!runningSoundWatch.expired(now:25,time:35,wantsPlay:false) && !runningSoundWatch.expired(now:86,time:36,wantsPlay:true),"pause and explicit seek reset timers")
+var ordinaryFallbackCheck = AudioRecovery()
+let lowerSound = ordinaryFallbackCheck.next(after:allStreams.ordinary!,options:allStreams.sounds)
+check(lowerSound?.id == 30216 && lowerSound?.kind == .standard,"fall through to an alternate standard before renewing")
+check(ordinaryFallbackCheck.next(after:lowerSound!,options:allStreams.sounds) == nil && ordinaryFallbackCheck.failed == [30280,30216],"never cycle between two failed tracks or enable a premium format")
+var losslessRecoveryCheck = AudioRecovery()
+check(losslessRecoveryCheck.next(after:allStreams.sounds[0],options:allStreams.sounds)?.id == 30280,"prefer ordinary recovery for a failed Hi-Res track")
+var aliasAudioCheck = AudioRecovery()
+let aliasedSound = Streams.Sound(Wire(["id":30232,"baseUrl":allStreams.ordinary!.track.url.absoluteString]))!
+check(aliasAudioCheck.next(after:aliasedSound,options:allStreams.sounds)?.id == 30216,"skip a different quality that points to the same failed resource")
+
 print("Passed \(checks) BiliPai policy and model checks.")

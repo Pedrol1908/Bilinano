@@ -68,22 +68,39 @@ struct PlaybackDeadline {
     private var since:TimeInterval?
     private var started = false
     mutating func interrupt() { last = nil; since = nil }
-    mutating func expired(now:TimeInterval,time:Double,wantsPlay:Bool) -> Bool {
+    // A synchronization seek changes the timestamp without rendering any audio.
+    // Discard its baseline, but keep counting time towards recovery.
+    mutating func repositioned() { last = nil }
+    mutating func expired(now:TimeInterval,time:Double,wantsPlay:Bool,rendering:Bool = true) -> Bool {
         guard wantsPlay,now.isFinite else { interrupt(); return false }
-        let position = time.isFinite && time >= 0 ? time : nil
-        if let old = last,let position,abs(position-old) > 0.025 {
+        if !rendering { repositioned() }
+        let position = rendering && time.isFinite && time >= 0 ? time : nil
+        if let old = last,let position,position - old > 0.025 {
             started = true
             since = now
             last = position
             return false
         }
-        if last == nil { last = position }
+        if last == nil || (position ?? 0) < (last ?? 0) { last = position }
         guard let since,now >= since else { self.since = now; return false }
         // Allow a second window for seek/preroll before renewing the final source.
         let limit = Double(started ? Pai.stallTimeoutMS : Pai.startTimeoutMS) * 2 / 1000
         guard now-since >= limit else { return false }
         interrupt()
         return true
+    }
+}
+
+// Work through the ordinary audio candidates exposed by AudioStreamSelectionPolicy.
+// Leave the saved preference intact and never promote a track to Dolby or Hi-Res.
+struct AudioRecovery {
+    private(set) var failed = Set<Int>()
+    private var tried = Set<URL>()
+    mutating func next(after current:Streams.Sound,options:[Streams.Sound]) -> Streams.Sound? {
+        failed.insert(current.id)
+        tried.formUnion(current.track.urls)
+        return options.first { $0.kind == .standard && !failed.contains($0.id) &&
+            tried.isDisjoint(with:$0.track.urls) }
     }
 }
 

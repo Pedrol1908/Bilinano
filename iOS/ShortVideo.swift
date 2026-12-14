@@ -26,6 +26,7 @@ struct StoryFeed: View {
                             }
                         } else { Cover(row.cover) }
                         VStack(alignment:.leading,spacing:9) {
+                            if selected == row.id,!player.inFullScreen { MissingSoundMenu(engine:player) }
                             Text(row.name).font(.headline)
                             Text(row.title).lineLimit(2)
                             if selected == row.id,let error = player.error {

@@ -70,7 +70,9 @@
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadDanmakuAssetService.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineEpisodeQueuePolicy.kt",
     "app/src/debug/assets/player_speed_video.mp4",
-    "app/src/debug/assets/player_speed_standard.m4a"
+    "app/src/debug/assets/player_speed_standard.m4a",
+    "app/src/debug/assets/player_speed_hires.flac",
+    "app/src/debug/assets/player_parity_en.mp4"
   ],
   "Privacy.swift Welcome.swift": [
     "app/src/main/java/com/android/purebilibili/feature/privacy/PrivacyAuthenticationPolicy.kt",
@@ -420,9 +422,11 @@
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt"
   ],
   "Recovery.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/VideoDetailPlayerFactory.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTracker.kt",
@@ -454,7 +458,11 @@
     "app/src/main/java/com/android/purebilibili/feature/audio/screen/ListenVideoScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerDanmakuLoadPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/QualitySelectionPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnFallbackRace.kt"
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnFallbackRace.kt",
+    "app/src/debug/assets/player_speed_video.mp4",
+    "app/src/debug/assets/player_speed_standard.m4a",
+    "app/src/debug/assets/player_speed_hires.flac",
+    "app/src/debug/assets/player_parity_en.mp4"
   ],
   "SubtitlePolicy.swift SubtitleUI.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt",

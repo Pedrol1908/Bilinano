@@ -97,6 +97,9 @@ import AVKit
     @objc private func showTools() {
         hide?.cancel()
         button.accessibilityValue = String(format:"%g×",engine.rate)
+        let needsSound = engine.missingVideoSound
+        button.setImage(UIImage(systemName:needsSound ? "speaker.slash.fill" : "slider.horizontal.3"),for:.normal)
+        button.accessibilityLabel = needsSound ? "选择声音与全屏播放设置" : "全屏播放设置"
         button.isHidden = engine.storyPrompt != nil || engine.live
         guard !UIAccessibility.isVoiceOverRunning else { return }
         hide = Task { [weak self] in
@@ -142,12 +145,12 @@ import AVKit
             }
             if !engine.audioOptions.isEmpty {
                 var choices = engine.audioOptions.map { option in
-                    action(option.label,checked:engine.audioRequest == option.id) { $0.changeAudio(option.id) }
+                    action(engine.audioActionLabel(option),checked:engine.audioRequest == option.id) { $0.selectSound(option.id) }
                 }
                 if engine.ordinaryAudio {
                     choices.insert(action("自动",checked:engine.audioRequest == Pai.autoAudio) { $0.changeAudio(Pai.autoAudio) },at:0)
                 }
-                result.append(UIMenu(title:"音质",children:choices))
+                result.append(UIMenu(title:engine.missingVideoSound ? "选择声音" : "音质",children:choices))
             }
         }
         if !engine.chapters.isEmpty {

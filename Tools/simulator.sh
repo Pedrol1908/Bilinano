@@ -123,7 +123,8 @@ for page in fixture recovery branch subtitles sms password discovery settings ai
   if [[ "$page" == "fixture" ]]; then
     temp="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp"
     mkdir -p "$temp"
-    cp Android/app/src/debug/assets/player_speed_{video.mp4,standard.m4a} "$temp/"
+    cp Android/app/src/debug/assets/player_speed_{video.mp4,standard.m4a,hires.flac} "$temp/"
+    cp Android/app/src/debug/assets/player_parity_en.mp4 "$temp/"
   fi
   xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN --ci-preview "--$page" | tee "build/$page-pid.txt"
   sleep 9
