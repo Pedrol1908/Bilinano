@@ -368,8 +368,8 @@ extension Service {
     }
 
     // FollowGroupOrderRepository: the sortable group ids and their new order.
-    func followGroups() async throws -> [Int] {
-        try FollowGroupOrder.groups(try await request(.getSortableFollowGroups))
+    func followGroups() async throws -> [FollowGroup] {
+        try FollowGroupOrder.items(try await request(.getSortableFollowGroups))
     }
     func updateFollowGroupOrder(_ ids:[Int],csrf:String) async throws {
         _ = try await request(.updateFollowGroupOrder,FollowGroupOrder.fields(ids,csrf:csrf))

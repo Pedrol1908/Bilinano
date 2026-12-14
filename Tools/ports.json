@@ -161,6 +161,10 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/ListModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/FollowGroupOrderRepository.kt"
   ],
+  "FollowGroupOrderPage.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/FollowGroupOrderRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/following/FollowGroupOrderViewModel.kt"
+  ],
   "SpaceShopPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/data/repository/SpaceShopRepository.kt"
   ],

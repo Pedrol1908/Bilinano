@@ -27,6 +27,7 @@ struct Profile: View {
                     NavigationLink { PrivacyGate { SavedList(mode: .favorites) } } label: { Label("我的收藏", systemImage: "star") }
                     if let user = library.account {
                         NavigationLink { BrowsePage(source: .people(user.id, .following)) } label: { Label("我的关注", systemImage: "person.2") }
+                        NavigationLink { FollowGroupOrderPage() } label: { Label("关注分组排序", systemImage: "arrow.up.arrow.down") }
                         NavigationLink { BrowsePage(source: .people(user.id, .fans)) } label: { Label("我的粉丝", systemImage: "person.2.wave.2") }
                         NavigationLink { BrowsePage(source: .liked(user.id)) } label: { Label("点赞视频", systemImage: "hand.thumbsup") }
                         NavigationLink { PrivacyGate { Subscriptions(mid: user.id) } } label: { Label("追番与订阅", systemImage: "heart") }

@@ -1884,6 +1884,11 @@ check(followGroups == [2,7],"follow groups parse")
 check((try? FollowGroupOrder.groups(Wire(["data":[["tagid":2],["tagid":2]]]))) == nil,"duplicate groups are rejected")
 check((try? FollowGroupOrder.groups(Wire([String:String]()))) == nil,"missing group data is rejected")
 check(FollowGroupOrder.sortable([0,4,-1,9]) == [4,9],"the default group is dropped")
+// 0.4.67 · group items keep names and counts for the reorder page.
+let groupItems = try? FollowGroupOrder.items(Wire(["data":[["tagid":2,"name":"同学","count":12],["tagid":7,"name":"","count":0]]]))
+check(groupItems?.map(\.tagid) == [2,7] && groupItems?.first?.name == "同学" && groupItems?.first?.count == 12,"group items keep the server order, names and counts")
+check(groupItems?.last?.name.isEmpty == true && groupItems?.last?.count == 0,"a group without a name keeps an empty label")
+check((try? FollowGroupOrder.items(Wire(["data":[["tagid":2],["tagid":2]]]))) == nil,"duplicate group items are rejected")
 
 // SpaceShopRepository: product parsing, label joins and the web link sanitizer.
 let shopPage = SpaceShop.page(Wire(["showMoreTab":true,"showMoreDesc":"","clickUrl":"bilibili://mall?url=https%3A%2F%2Fmall.bilibili.com%2Flist","data":[

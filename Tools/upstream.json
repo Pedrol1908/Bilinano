@@ -106,6 +106,7 @@
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicPublishComposer.kt": "299d84da3e44ebfc53abd56d45ba374e6be7fd5fc07e5ff8954a18604e5b9dec",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicSidebar.kt": "5f8bcf378fd3dbed98dc86d26c7b2f35049d5af17814fbb9c90d69ebb703f87e",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicVoteDialog.kt": "e04976bdde4613003360d12c3af0d5bf7bd910e87dcaf357debfdc09b94738b0",
+    "app/src/main/java/com/android/purebilibili/feature/following/FollowGroupOrderViewModel.kt": "cab2c373a89a6e1c1dcf515d1838aa5fa77f1c077b2d545da96345159347c81f",
     "app/src/main/java/com/android/purebilibili/feature/following/FollowingListScreen.kt": "3be01d96d51d0c7c2cb828d11b2878fbe29eae9326e036bf86e5ff06423adf28",
     "app/src/main/java/com/android/purebilibili/feature/home/FeedGridColumnPreference.kt": "71e8cb643e5aaa3d5077a43c7185d62250832cbbfe5b6462e097709fce958f7c",
     "app/src/main/java/com/android/purebilibili/feature/home/HomeCoverPreloadWindowPolicy.kt": "c9b67204c442fd3697037d6b2dfd349f436c6701da5a733d1aa7f419c59a0ae9",

@@ -1,6 +1,12 @@
 // GPL-3.0 · FollowGroupOrderRepository, RelationModels
 import Foundation
 
+struct FollowGroup: Equatable, Sendable {
+    var tagid: Int
+    var name: String
+    var count: Int
+}
+
 enum FollowGroupOrder {
     // followGroupOrderFields: non-empty, all positive, no duplicates, csrf present.
     static func fields(_ ids: [Int], csrf: String) throws -> [String: String] {
@@ -25,14 +31,16 @@ enum FollowGroupOrder {
         }
     }
 
-    // fetch: data must exist and carry unique tag ids.
-    static func groups(_ response: Wire) throws -> [Int] {
+    // fetch: data must exist and carry unique tag ids. Names and counts are optional.
+    static func items(_ response: Wire) throws -> [FollowGroup] {
         let node = response["data"]
         guard node.exists else { throw Failure("关注分组数据为空，请重试") }
-        let ids = node.list.map { $0["tagid"].int }
-        guard Set(ids).count == ids.count else { throw Failure("关注分组数据重复，请重新读取") }
-        return ids
+        let rows = node.list.map { FollowGroup(tagid: $0["tagid"].int, name: $0["name"].text, count: $0["count"].int) }
+        guard Set(rows.map(\.tagid)).count == rows.count else { throw Failure("关注分组数据重复，请重新读取") }
+        return rows
     }
+
+    static func groups(_ response: Wire) throws -> [Int] { try items(response).map(\.tagid) }
 
     // The default group has no id and never takes part in ordering.
     static func sortable(_ ids: [Int]) -> [Int] { ids.filter { $0 > 0 } }
