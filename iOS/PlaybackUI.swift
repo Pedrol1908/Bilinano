@@ -301,6 +301,10 @@ struct DetailPlayer: View {
                     Text(SponsorBlock.category(marker.category)?.title ?? "社区片段")
                         .font(.caption).foregroundStyle(.white)
                     Button("跳过") { engine.skipSponsorNow() }.buttonStyle(.bordered)
+                    Button { engine.voteSponsor(true) } label: { Image(systemName:"hand.thumbsup") }
+                        .buttonStyle(.borderless).foregroundStyle(.white).accessibilityLabel("片段有帮助")
+                    Button { engine.voteSponsor(false) } label: { Image(systemName:"hand.thumbsdown") }
+                        .buttonStyle(.borderless).foregroundStyle(.white).accessibilityLabel("片段没有帮助")
                 }.padding(8).background(.black.opacity(0.72),in:.rect(cornerRadius:10))
                     .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing).padding()
             }

@@ -12,7 +12,7 @@ struct SponsorBlockSettings: View {
             Section {
                 Toggle("启用社区片段", isOn: $config.enabled)
             } footer: {
-                Text("片段由 SponsorBlock 兼容服务器提供，取段与自动跳过将在后续版本接入；这里先保存服务器、用户 ID 与每类片段的行为。")
+                Text("片段由 SponsorBlock 兼容服务器提供；取段、自动跳过、提示条与投票都会使用这里的服务器与用户 ID。")
             }
             Section("服务器") {
                 TextField("服务器地址", text: $server).keyboardType(.URL)

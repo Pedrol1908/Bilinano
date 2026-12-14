@@ -1671,6 +1671,23 @@ import MediaPlayer
         abLoop = AbLoop()
         notice = "已关闭 AB 循环"
     }
+    // Vote on the segment currently shown in the banner.
+    func voteSponsor(_ up: Bool) {
+        guard let marker = sponsorMarker else { return }
+        let config = SponsorBlock.config()
+        guard config.enabled, !config.activeServer.isEmpty else { notice = "先在设置里启用社区片段"; return }
+        guard SponsorBlock.validateUserID(config.userID) == nil else { notice = "先在设置里填写用户 ID"; return }
+        let voteType = up ? SponsorBlockVote.up.rawValue : SponsorBlockVote.down.rawValue
+        guard let body = SponsorBlockClient.voteBody(userID: config.userID, segmentID: marker.uuid,
+                                                     voteType: voteType, category: nil) else { return }
+        let base = config.activeServer
+        notice = up ? "正在提交好评" : "正在提交差评"
+        Task { [weak self] in
+            let ok = await SponsorBlockClient.vote(base: base, body: body)
+            guard let self else { return }
+            self.notice = ok ? (up ? "已提交好评" : "已提交差评") : "投票失败，稍后再试"
+        }
+    }
     // The manual/marker banner action.
     func skipSponsorNow() {
         guard let marker = sponsorMarker else { return }

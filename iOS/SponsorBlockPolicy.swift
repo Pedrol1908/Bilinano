@@ -19,6 +19,12 @@ enum SponsorBehavior: String, CaseIterable, Sendable {
     var skips: Bool { self == .automatic || self == .skipOnce }
 }
 
+enum SponsorBlockVote: Int, Sendable {
+    case down = 0
+    case up = 1
+    case undo = 20
+}
+
 struct SponsorCategoryInfo: Equatable, Sendable {
     var key: String
     var title: String
@@ -169,6 +175,36 @@ enum SponsorBlockClient {
             URLQueryItem(name: "categories", value: "[" + list + "]"),
         ]
         return components?.url
+    }
+
+    static func voteURL(base: String) -> URL? {
+        let value = base.trimmed
+        guard !value.isEmpty else { return nil }
+        return URL(string: value + "/voteOnSponsorTime")
+    }
+
+    // API types: 0 downvote, 1 upvote, 20 undo; a category change uses category alone.
+    static func voteBody(userID: String, segmentID: String, voteType: Int?, category: String?) -> Data? {
+        guard (voteType == nil) != (category == nil) else { return nil }
+        if let voteType = voteType, ![0, 1, 20].contains(voteType) { return nil }
+        guard !segmentID.isEmpty, !userID.isEmpty else { return nil }
+        var payload: [String: Any] = ["UUID": segmentID, "userID": userID]
+        if let voteType = voteType { payload["type"] = voteType }
+        if let category = category { payload["category"] = category }
+        return try? JSONSerialization.data(withJSONObject: payload)
+    }
+
+    static func vote(base: String, body: Data) async -> Bool {
+        guard let url = voteURL(base: base) else { return false }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.timeoutInterval = 8
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return false }
+        return (200..<300).contains(http.statusCode)
     }
 
     private static func load(_ url: URL) async -> Data? {

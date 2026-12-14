@@ -660,6 +660,17 @@ check(SponsorBlockSegments.tracks(segments,duration:0,behaviors:trackBehaviors).
 check(SponsorBlockSegments.tracks(segments,duration:55,behaviors:["sponsor":.disabled,"intro":.disabled,"poi_highlight":.disabled]).isEmpty,"disabled categories draw no progress tracks")
 let clippedTrack = SponsorBlockSegments.tracks([SponsorSegment(start:-5,end:10,category:"sponsor",action:"skip",uuid:"n")],duration:20,behaviors:["sponsor":.automatic])
 check(clippedTrack.first?.start == 0 && clippedTrack.first?.end == 10,"a negative start clamps to zero")
+// 0.4.84 · community voting keeps the upstream body shape.
+let upvote = SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-1",voteType:1,category:nil)
+let upvoteText = upvote.flatMap { String(data:$0,encoding:.utf8) } ?? ""
+check(upvoteText.contains("\"UUID\":\"uuid-1\"") && upvoteText.contains("\"userID\":\"user123\"") && upvoteText.contains("\"type\":1"),"an upvote carries the segment, user and type")
+let categoryVote = SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-2",voteType:nil,category:"sponsor")
+let categoryVoteText = categoryVote.flatMap { String(data:$0,encoding:.utf8) } ?? ""
+check(categoryVoteText.contains("\"category\":\"sponsor\"") && !categoryVoteText.contains("\"type\""),"a category vote replaces the type")
+check(SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-3",voteType:1,category:"sponsor") == nil && SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-3",voteType:nil,category:nil) == nil && SponsorBlockClient.voteBody(userID:"",segmentID:"uuid-3",voteType:1,category:nil) == nil,"vote bodies reject conflicting or empty fields")
+check(SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-4",voteType:2,category:nil) == nil,"vote types are limited to zero, one and twenty")
+check(SponsorBlockClient.voteURL(base:"https://bsb.prts.cc/api/")?.absoluteString == "https://bsb.prts.cc/api/voteOnSponsorTime" && SponsorBlockClient.voteURL(base:"  ") == nil,"the vote URL joins the server path")
+check(SponsorBlockVote.up.rawValue == 1 && SponsorBlockVote.down.rawValue == 0 && SponsorBlockVote.undo.rawValue == 20,"vote types keep their upstream values")
 
 
 
