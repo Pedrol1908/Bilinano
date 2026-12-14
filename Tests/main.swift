@@ -1717,6 +1717,8 @@ check(WebDav.validBase("https://dav.example.org") && !WebDav.validBase("https://
 check(WebDav.directoryAction(probe:207) == .exists && WebDav.directoryAction(probe:404) == .create && WebDav.directoryAction(probe:500) == .createOrVerify && WebDav.directoryAction(probe:nil) == .createOrVerify,"directory probe decision")
 check(WebDav.directoryProbeError(probe:401,url:"u").contains("认证失败") && WebDav.directoryProbeError(probe:403,url:"u").contains("无权限") && WebDav.directoryProbeError(probe:500,url:"u").contains("HTTP 500"),"directory probe errors")
 check(WebDav.retentionPresets == [5,7,15,30,0] && WebDav.defaultMaxRemote == 7 && WebDav.autoIntervalHours == 24 && WebDav.autoFlexHours == 2,"webdav defaults")
+check(!WebDav.size(0).isEmpty && !WebDav.size(1_048_576).isEmpty,"webdav size label")
+check(WebDav.propfindBody.contains("getlastmodified") && WebDav.propfindBody.contains("getcontentlength"),"propfind body asks for both properties")
 check(WebDav.isComplete(base:"https://dav.example.org",username:"u",password:"p") && !WebDav.isComplete(base:"https://dav.example.org",username:" ",password:"p"),"webdav config completeness")
 check(WebDav.shouldAutoBackup(enabled:true,base:"https://dav.example.org",username:"u",password:"p") && !WebDav.shouldAutoBackup(enabled:false,base:"https://dav.example.org",username:"u",password:"p"),"auto backup scheduling")
 

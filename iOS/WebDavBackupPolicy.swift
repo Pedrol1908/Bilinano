@@ -114,6 +114,10 @@ enum WebDav {
         return Array(entries.sorted(by: newer).dropFirst(maxRetained))
     }
 
+    static func size(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(max(0, bytes)), countStyle: .file)
+    }
+
     static func isComplete(base: String, username: String, password: String) -> Bool {
         validBase(base) && !username.trimmed.isEmpty && !password.isEmpty
     }

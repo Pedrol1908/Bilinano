@@ -102,7 +102,7 @@ struct DAV: Sendable {
         root = url
         auth = "Basic " + Data((username + ":" + password).utf8).base64EncodedString()
     }
-    private func exchange(_ method:String, _ url:URL, data:Data? = nil) async throws -> (Int,Data) {
+    private func exchange(_ method:String, _ url:URL, data:Data? = nil, depth:String? = nil) async throws -> (Int,Data) {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil; config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 35
@@ -111,9 +111,10 @@ struct DAV: Sendable {
         var request = URLRequest(url:url)
         request.httpMethod = method
         request.setValue(auth,forHTTPHeaderField:"Authorization")
-        if method == "PROPFIND" { request.setValue("0",forHTTPHeaderField:"Depth") }
+        if method == "PROPFIND" { request.setValue(depth ?? "0",forHTTPHeaderField:"Depth") }
         if let data {
-            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.setValue(method == "PROPFIND" ? "application/xml; charset=utf-8" : "application/json",
+                             forHTTPHeaderField:"Content-Type")
             request.httpBody = data
         }
         let (stream,response) = try await session.bytes(for:request)
@@ -142,6 +143,44 @@ struct DAV: Sendable {
         guard (200...299).contains(result.0) else { throw Failure("WebDAV 请求失败，HTTP \(result.0)") }
         return result.1
     }
+    // WebDavBackupService: list, restore and prune share the same folder as the
+    // manual backup. Directory creation stays with perform("PUT").
+    private func backups() async throws -> URL {
+        var folder = root
+        let first = try await exchange("PROPFIND",folder)
+        guard (200...299).contains(first.0) else { throw Failure("WebDAV 目录不可用，HTTP \(first.0)") }
+        for segment in ["BiliPai","backups"] {
+            folder = folder.appendingPathComponent(segment,isDirectory:true)
+            let (status,_) = try await exchange("PROPFIND",folder)
+            guard (200...299).contains(status) else { throw Failure("备份目录不可用，HTTP \(status)") }
+        }
+        return folder
+    }
+    func list() async throws -> [WebDavBackupEntry] {
+        let folder = try await backups()
+        let (status,data) = try await exchange("PROPFIND",folder,data:Data(WebDav.propfindBody.utf8),depth:"1")
+        guard status == 200 || status == 207 else { throw Failure("读取目录失败，HTTP \(status)") }
+        return WebDav.parse(String(decoding:data,as:UTF8.self))
+    }
+    func fetch(_ entry:WebDavBackupEntry) async throws -> Data {
+        let folder = try await backups()
+        let (status,data) = try await exchange("GET",folder.appendingPathComponent(entry.fileName))
+        guard status == 200 else { throw Failure("下载备份失败，HTTP \(status)") }
+        return data
+    }
+    func delete(_ entry:WebDavBackupEntry) async throws {
+        let folder = try await backups()
+        let (status,_) = try await exchange("DELETE",folder.appendingPathComponent(entry.fileName))
+        guard [200,202,204,404].contains(status) else { throw Failure("删除备份失败，HTTP \(status)") }
+    }
+    // A failed prune never blocks the upload that just succeeded.
+    func prune(_ max:Int) async throws -> [WebDavBackupEntry] {
+        guard max > 0 else { return [] }
+        let stale = WebDav.prune(try await list(),maxRetained:max)
+        for entry in stale { try? await delete(entry) }
+        return stale
+    }
+
     private final class BlockRedirect: NSObject,URLSessionTaskDelegate {
         func urlSession(_ session:URLSession, task:URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request:URLRequest, completionHandler:@escaping (URLRequest?)->Void) {

@@ -174,6 +174,7 @@ struct CloudArchive: View {
     @State private var message: String?
     @State private var confirm = false
     @State private var values: [String:Any] = [:]
+    @State private var versions:[WebDavBackupEntry] = []
     var body: some View {
         Form {
             Section {
@@ -187,6 +188,24 @@ struct CloudArchive: View {
                 Button("下载并预览") { submit("GET") }
                 if busy { ProgressView() }
             }
+            Section {
+                Button("刷新列表") { Task { await loadVersions() } }
+                ForEach(versions,id:\.fileName) { entry in
+                    Button { restore(entry) } label: {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(entry.fileName).font(.footnote).lineLimit(1)
+                            Text(WebDav.size(entry.sizeBytes) + " · " +
+                                 Date(timeIntervalSince1970:entry.lastModified/1000)
+                                    .formatted(date:.numeric,time:.shortened))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }.buttonStyle(.plain)
+                     .swipeActions { Button("删除",role:.destructive) { remove(entry) } }
+                }
+                if versions.isEmpty {
+                    Text("还没有可恢复的版本").font(.footnote).foregroundStyle(.secondary)
+                }
+            } header: { Text("远端版本") } footer: { Text("点一行预览该版本，左滑删除。预览确认后再应用。") }
             ImportPreview(values:$values,message:$message)
         }.navigationTitle("WebDAV 备份").disabled(busy).problem($message)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -205,6 +224,36 @@ struct CloudArchive: View {
                 let response = try await client.perform(action,data:raw)
                 if action == "GET" { values = try ConfigProfile.inspect(response) }
                 else { message = action == "test" ? "连接成功" : "配置已上传" }
+                versions = try await client.list()
+            } catch { message = error.localizedDescription }
+        }
+    }
+    private func loadVersions() async {
+        do {
+            let client = try DAV(address:address,username:user,password:password)
+            versions = try await client.list()
+        } catch { message = error.localizedDescription }
+    }
+    private func restore(_ entry:WebDavBackupEntry) {
+        guard !busy else { return }
+        values = [:]; busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let client = try DAV(address:address,username:user,password:password)
+                values = try ConfigProfile.inspect(try await client.fetch(entry))
+            } catch { message = error.localizedDescription }
+        }
+    }
+    private func remove(_ entry:WebDavBackupEntry) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let client = try DAV(address:address,username:user,password:password)
+                try await client.delete(entry)
+                versions.removeAll { $0.fileName == entry.fileName }
             } catch { message = error.localizedDescription }
         }
     }
