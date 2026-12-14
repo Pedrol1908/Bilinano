@@ -339,6 +339,14 @@ extension Service {
         return vote
     }
 
+    // reportPrivateMessage posts the form the dialog builds; the endpoint lives on
+    // api.vc.bilibili.com and needs the session csrf.
+    func reportMessage(_ report:MessageReport,csrf:String) async throws {
+        guard report.canSubmit else { throw Failure("请填写举报原因") }
+        guard !csrf.trimmed.isEmpty else { throw Failure("请先登录",-101) }
+        _ = try await request(.reportPrivateMessage,report.fields(csrf:csrf))
+    }
+
     // createVote / updateVote share one body; the dialog validates before this call.
     func createVote(_ vote:DynamicCreateVote,csrf:String) async throws -> Int {
         guard vote.valid else { throw Failure("投票内容不完整") }

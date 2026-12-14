@@ -1627,4 +1627,22 @@ check(DynamicVoteRules.statusLine(openVote,now:99) == "最多选 2 项 · 3 人�
 check(DynamicVoteRules.statusLine(openVote,now:100) == "投票已结束 · 3 人参与","ended status line")
 check(DynamicVoteRules.statusLine(votedVote,now:99) == "已投票 · 9 人参与" && DynamicVoteRules.statusLine(singleVote,now:1) == "1 人参与","voted and plain status lines")
 
+// MessageManagementRepository: report reasons, gating and the form fields.
+check(MessageReport.reasons.count == 7 && MessageReport.initial == 4 && MessageReport.label(4) == "广告骚扰" && MessageReport.label(99) == "","report reasons")
+var report = MessageReport(mid:8,messageKey:42,reason:4,description:"")
+check(report.canSubmit && report.resolvedDescription() == "广告骚扰","a typed reason submits without a description")
+report.reason = 0
+check(!report.canSubmit && report.resolvedDescription() == "其他问题","other needs a description")
+report.description = "  说明  "
+check(report.canSubmit && report.resolvedDescription() == "说明","a typed description is trimmed")
+check(!MessageReport(mid:0,messageKey:nil,reason:4,description:"").canSubmit,"an unknown target is rejected")
+let reportFields = MessageReport(mid:8,messageKey:42,reason:5,description:"").fields(csrf:"token")
+check(reportFields.count == 9 && reportFields["biz_code"] == "4" && reportFields["module"] == "604" && reportFields["accused_uid"] == "8" && reportFields["object_id"] == "8","report form fields")
+check(reportFields["comment"] == "{\"group_id\":0,\"msg_key\":\"42\"}" && reportFields["extra"] == "{\"msg_keys\":[]}","report json fields")
+check(MessageReport(mid:8,messageKey:nil,reason:5,description:"").fields(csrf:"t")["comment"] == "{\"group_id\":0}","a report without a message key")
+// The poll lives under additional.vote; major.vote is the older link card.
+check(DynamicVoteRules.voteID(Wire(["modules":["module_dynamic":["additional":["vote":["vote_id":77]]]]])) == 77,"vote under additional")
+check(DynamicVoteRules.voteID(Wire(["modules":["module_dynamic":["major":["vote":["vote_id":88]]]]])) == 88,"vote under a link card")
+check(DynamicVoteRules.voteID(Wire(["modules":["module_dynamic":["major":["article":["id":3]]]]])) == 0,"a dynamic without a poll")
+
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -16,6 +16,24 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 在“我的 → 设置 → 关于”可确认当前版本。旧版同名 IPA 可能仍保留在本机，安装时请核对版本目录和校验值。
 
+## 0.4.45 的变化
+
+私信举报的请求与校验接上了策略层。原因列表按上游 MessageActionDialog 的七项（色情低俗、政治敏感、违法有害、广告骚扰、人身攻击、诈骗、其他问题），默认选“广告骚扰”；只有选“其他问题”才必须自己填写说明，其余情况留空就用该原因的文案。提交的表单字段与上游一致：`biz_code`、`accused_uid`、`object_id`、`reason_type`、`reason_desc`、`module`、`csrf`，外加两个 JSON 字符串 `comment`（`group_id` 与可选 `msg_key`）和 `extra`（空的 `msg_keys`）。
+
+同时修正投票卡片的识别路径：投票在 `module_dynamic.additional.vote`，不是 `major.vote`；旧的 link card 仍保留 `major.vote` 作为回退。
+
+接口表新增私信举报接口，从 192 条增加到 193 条。举报的界面入口仍未接。
+
+本轮只改源码与测试，没有在构建机出包。
+
+## 0.4.44 的变化
+
+动态流里出现投票卡片：从 `additional.vote`（兼容 `major.vote`）识别投票编号，进入时拉取 `vote_info`，按投票规则渲染标题、状态行、选项与票数。选中走单选替换 / 多选封顶，提交按钮按 CSRF、截止、已投与选项合法性判定，提交成功后用返回的 payload 回填并把选中同步为已投项。
+
+上一版还有两条会失败的投票断言，本轮一并修正：已投票的 fixture 不能再走 `canSubmit` 的“可提交”分支。
+
+本轮只改源码与测试，没有在构建机出包。
+
 ## 0.4.43 的变化
 
 给网络层补了 JSON body POST 通道：查询参数留在 URL，对象编码成请求体，`Content-Type` 切到 `application/json`，不再走表单编码。这条通道复用原有的 CSRF 注入、同源校验、412 与状态码处理，所以和表单请求共用同一套会话与错误逻辑。

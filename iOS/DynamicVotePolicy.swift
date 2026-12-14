@@ -148,6 +148,15 @@ enum DynamicVoteRules {
 
     static func initialSelection(_ vote:DynamicVote) -> Set<Int> { Set(vote.myVotes) }
 
+    // DynamicAdditional.vote holds the poll; older link cards keep it under
+    // major.vote, so both are checked before the card is dropped.
+    static func voteID(_ raw:Wire) -> Int {
+        let module = raw["modules"]["module_dynamic"]
+        let additional = module["additional"]["vote"]["vote_id"].int
+        if additional > 0 { return additional }
+        return module["major"]["vote"]["vote_id"].int
+    }
+
     // DynamicVoteDialog picks one of four lines: ended, already voted, the
     // multi-choice hint, or the plain participant count.
     static func statusLine(_ vote:DynamicVote,now:Double) -> String {

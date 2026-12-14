@@ -1,4 +1,4 @@
-# BiliPai 0.13.3 与 iOS 0.4.43 功能对照
+# BiliPai 0.13.3 与 iOS 0.4.45 功能对照
 
 上游为 [jay3-yy/BiliPai 的 ac4f465](https://github.com/jay3-yy/BiliPai/tree/ac4f46574a196063b89bfe0367e3fa177e090d8d)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
@@ -39,7 +39,7 @@
 | Following | 部分 | 关注、粉丝、关注与取消关注，缺少完整分组和粉丝管理 | Space.swift |
 | DownloadList | 部分 | 列表批量获取分集、确认可用画质与重试失败项，分集选择、批量队列、并发、暂停、续传、音质偏好、实际轨道信息、轨道检查和删除。可批量导出 MP4、独立音轨和多语言 SRT，保留特殊格式分轨 ZIP。进程退出后可手动恢复，尚无持续后台下载或自动补导出 | CacheViews.swift |
 | OfflineVideoPlayer | 部分 | 沙盒内选集、音视频、进度和新缓存的章节，旧缓存不会自动补章，允许的番剧可缓存，可选逐轨缓存字幕及普通弹幕，可切换语言与双语字幕并读取旧版单轨文件。普通视频可保留缓存并主动切换到同一分 P 在线播放，缓存由本机账号共用，未支持特殊弹幕 | Transport.swift |
-| Dynamic | 部分 | 动态翻页、UP 主头像栏、指定作者筛选、置顶与隐藏、四种排序、在线标记、作者未读红点、视频筛选、文字与图文发布、标题、关闭评论、点赞、转发和删除本人动态。最多选 18 张静态图片。投票已按 DynamicVoteModels 与 DynamicVoteDialog 移植模型、payload 合并、单选/多选切换、截止与已投判定和请求体（DynamicVotePolicy.swift），并新增 getVoteInfo、doVote、vote/create、vote/update 四个接口，Service 增加 JSON body POST 通道；建票与改票的模型和校验（标题、2..20 个选项、choice_cnt、60 秒到 90 天）也已移植。预约和动态编辑仍未移植 | Activity.swift |
+| Dynamic | 部分 | 动态翻页、UP 主头像栏、指定作者筛选、置顶与隐藏、四种排序、在线标记、作者未读红点、视频筛选、文字与图文发布、标题、关闭评论、点赞、转发和删除本人动态。最多选 18 张静态图片。投票已按 DynamicVoteModels 与 DynamicVoteDialog 移植模型、payload 合并、单选/多选切换、截止与已投判定和请求体（DynamicVotePolicy.swift），投票卡片从 additional.vote 识别并兼容旧的 major.vote，并新增 getVoteInfo、doVote、vote/create、vote/update 四个接口，Service 增加 JSON body POST 通道；建票与改票的模型和校验（标题、2..20 个选项、choice_cnt、60 秒到 90 天）也已移植。预约和动态编辑仍未移植 | Activity.swift |
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及图片评论回复，一级评论可手动同步到动态，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |
 | ArticleDetail | 部分 | 正文、图片、文集、作者、赞、收藏和评论。复杂富文本可打开官方排版 | Reading.swift |
@@ -83,7 +83,7 @@
 | AtMe | 有实现 | 提及通知、翻页、用户主页、原文、楼层定位和单条删除 | NoticeFeed.swift |
 | LikeMe | 有实现 | 最新与累计独立显示、点赞用户分页、用户主页、原文、逐项开关和删除。支持定位评论与弹幕时间 | NoticeFeed.swift |
 | SystemNotice | 有实现 | 系统通知分页、正文链接与视频编号、进入与刷新时同步已读、失败重试和删除确认。账号行为需实测 | NoticeFeed.swift |
-| Chat | 部分 | 历史翻页、文字和单张图片发送、图片展示、本人消息撤回、已读、置顶、免打扰。缺少举报和完整群聊管理，发送与撤回需本人账号实测 | Inbox.swift |
+| Chat | 部分 | 历史翻页、文字和单张图片发送、图片展示、本人消息撤回、已读、置顶、免打扰。举报的原因列表、提交条件与表单字段已按上游移植（MessageReportPolicy.swift），界面入口未接；缺少完整群聊管理，发送与撤回需本人账号实测 | Inbox.swift |
 | Web | 系统 | 官方文章排版使用 Safari，登录使用临时隔离的网页会话 | Reading.swift |
 | WeeklySeries | 有实现 | 每周必看期数和视频列表 | Discovery.swift |
 | BgmDetail | 部分 | 配乐详情、关联 MV 与相关推荐，未实现全部互动 | Audio.swift |

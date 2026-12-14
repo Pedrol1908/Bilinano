@@ -195,6 +195,7 @@ struct Endpoint: Sendable {
     static let doVote = Endpoint(url: "https://api.bilibili.com/x/vote/do_vote", post: true)
     static let createVote = Endpoint(url: "https://api.bilibili.com/x/vote/create", post: true)
     static let updateVote = Endpoint(url: "https://api.bilibili.com/x/vote/update", post: true)
+    static let reportPrivateMessage = Endpoint(url: "https://api.vc.bilibili.com/x/bplus/im/report/add", post: true)
 }
 
 enum Pai {

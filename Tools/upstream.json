@@ -156,6 +156,7 @@
     "app/src/main/java/com/android/purebilibili/feature/message/ChatScreen.kt": "3078b8cdd1287c1328c435f70b24701aa11af5cbf6c45047ea6588c4d5e593cc",
     "app/src/main/java/com/android/purebilibili/feature/message/ChatViewModel.kt": "85d3aa68c0d1cc3a93314236896956386d66227f53c7e04148050e9ecd7fc6e3",
     "app/src/main/java/com/android/purebilibili/feature/message/ForegroundMessageSync.kt": "3a3eef3a9272708559f3f42d6c55a369f9443f8ad04c75c6e18638b254aab845",
+    "app/src/main/java/com/android/purebilibili/feature/message/MessageActionDialog.kt": "8e3004a573a576e1a6ae5557fe5f3fe50f86e448a2b3bde3f918f47d1cfa34bc",
     "app/src/main/java/com/android/purebilibili/feature/message/MessageAuxiliaryPages.kt": "11312bcb41936db8a442759f6a76bf4cf5e666fd6d722bf67cee18037ea8e5be",
     "app/src/main/java/com/android/purebilibili/feature/message/feed/AtMeScreen.kt": "c34ae5312fc718c2aaad8ebd9649a40250e2297f29e0c0af5166c5dee7beb126",
     "app/src/main/java/com/android/purebilibili/feature/message/feed/LikeDetailScreen.kt": "5d8eddd3f26c9630b3f27961c5e506864364578a2a62bd8732d84617b2ab9b83",

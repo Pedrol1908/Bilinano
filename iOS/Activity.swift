@@ -148,7 +148,7 @@ struct UpdateCard: View {
             }
             let article = item.raw["modules"]["module_dynamic"]["major"]["article"]["id"].int
             if article > 0 { NavigationLink("阅读全文") { ArticlePage(id:article) } }
-            let voteID = item.raw["modules"]["module_dynamic"]["major"]["vote"]["vote_id"].int
+            let voteID = DynamicVoteRules.voteID(item.raw)
             if voteID > 0 { VoteCard(voteID: voteID) }
             PictureStrip(images: item.images)
             if let video = item.video { VideoCard(item: video) }
