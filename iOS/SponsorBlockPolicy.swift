@@ -169,12 +169,14 @@ enum SponsorBlockClient {
 
     static func hashURL(base: String, prefix: String) -> URL? {
         guard !prefix.isEmpty, prefix.count == 4, prefix.allSatisfy({ $0.isHexDigit }) else { return nil }
-        return URL(string: base.trimmed + "/skipSegments/" + prefix)
+        guard let value = SponsorBlock.normalizeServerURL(base) else { return nil }
+        return URL(string: value + "/skipSegments/" + prefix)
     }
 
     static func segmentsURL(base: String, bvid: String, cid: Int, categories: [String]) -> URL? {
         guard !bvid.isEmpty, cid > 0, !categories.isEmpty else { return nil }
-        var components = URLComponents(string: base.trimmed + "/skipSegments")
+        guard let value = SponsorBlock.normalizeServerURL(base) else { return nil }
+        var components = URLComponents(string: value + "/skipSegments")
         let list = categories.map { "\"" + $0 + "\"" }.joined(separator: ",")
         components?.queryItems = [
             URLQueryItem(name: "videoID", value: bvid),
@@ -185,8 +187,7 @@ enum SponsorBlockClient {
     }
 
     static func voteURL(base: String) -> URL? {
-        let value = base.trimmed
-        guard !value.isEmpty else { return nil }
+        guard let value = SponsorBlock.normalizeServerURL(base) else { return nil }
         return URL(string: value + "/voteOnSponsorTime")
     }
 
@@ -205,7 +206,8 @@ enum SponsorBlockClient {
                        duration: Double, drafts: [SponsorSegmentDraft]) async -> [SponsorSegment]? {
         guard let body = SponsorBlockContribution.body(bvid: bvid, cid: cid, userID: userID,
                                                        duration: duration, drafts: drafts),
-              let url = URL(string: base.trimmed + "/skipSegments") else { return nil }
+              let value = SponsorBlock.normalizeServerURL(base),
+              let url = URL(string: value + "/skipSegments") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = body

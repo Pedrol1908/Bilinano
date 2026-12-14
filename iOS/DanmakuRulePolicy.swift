@@ -251,48 +251,48 @@ enum DanmakuRules {
         if raw.range(of: "<!DOCTYPE", options: .caseInsensitive) != nil {
             return DanmakuRuleImport(error: "XML 屏蔽规则不支持 DOCTYPE")
         }
-        guard let expression = try? NSRegularExpression(pattern: "<(item|filter)([^>]*)>(.*?)</\\1>",
-                                                        options: [.caseInsensitive, .dotMatchesLineSeparators]) else {
+        let delegate = RuleImportDelegate()
+        let parser = XMLParser(data: Data(raw.utf8))
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = delegate
+        guard parser.parse(), parser.parserError == nil else {
             return DanmakuRuleImport(error: "XML 屏蔽规则格式无效")
         }
+        return buildImport(delegate.candidates, skipped: delegate.skipped)
+    }
+
+    // Match exact elements, so <items> and <filters> cannot consume a rule.
+    private final class RuleImportDelegate: NSObject, XMLParserDelegate {
         var candidates: [String] = []
         var skipped = 0
-        let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
-        expression.enumerateMatches(in: raw, options: [], range: range) { match, _, _ in
-            guard let match, match.numberOfRanges >= 4,
-                  let attributeRange = Range(match.range(at: 2), in: raw),
-                  let valueRange = Range(match.range(at: 3), in: raw) else { return }
-            let attributes = String(raw[attributeRange])
-            let value = decodeXML(String(raw[valueRange])).trimmed
-            if let enabled = attributeValue(attributes, "enabled"),
-               enabled.lowercased() == "false" || enabled == "0" {
-                skipped += 1
-            } else if !value.isEmpty {
-                candidates.append(value)
-            }
-        }
-        return buildImport(candidates, skipped: skipped)
-    }
+        private var depth = 0
+        private var disabled = false
+        private var text = ""
 
-    private static func attributeValue(_ attributes: String, _ name: String) -> String? {
-        let pattern = name + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)')"
-        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        let range = NSRange(attributes.startIndex..<attributes.endIndex, in: attributes)
-        guard let match = expression.firstMatch(in: attributes, options: [], range: range) else { return nil }
-        // Group 1 is the quoted form; groups 2 and 3 hold the unquoted value.
-        guard match.numberOfRanges > 2 else { return nil }
-        for index in 2..<match.numberOfRanges where match.range(at: index).location != NSNotFound {
-            if let slice = Range(match.range(at: index), in: attributes) { return String(attributes[slice]) }
+        func parser(_ parser: XMLParser, didStartElement elementName: String,
+                    namespaceURI: String?, qualifiedName qName: String?,
+                    attributes attributeDict: [String: String] = [:]) {
+            if depth > 0 { depth += 1; return }
+            guard ["item", "filter"].contains(elementName.lowercased()) else { return }
+            let enabled = attributeDict["enabled"]?.trimmed.lowercased()
+            disabled = enabled == "false" || enabled == "0"
+            depth = 1
+            text = ""
         }
-        return nil
-    }
-
-    private static func decodeXML(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&apos;", with: "'")
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            if depth > 0 && !disabled { text += string }
+        }
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            if depth > 0 && !disabled { text += String(decoding: CDATABlock, as: UTF8.self) }
+        }
+        func parser(_ parser: XMLParser, didEndElement elementName: String,
+                    namespaceURI: String?, qualifiedName qName: String?) {
+            guard depth > 0 else { return }
+            depth -= 1
+            guard depth == 0 else { return }
+            if disabled { skipped += 1 }
+            else if !text.trimmed.isEmpty { candidates.append(text.trimmed) }
+        }
     }
 
     // buildDanmakuBlockRuleImportResult

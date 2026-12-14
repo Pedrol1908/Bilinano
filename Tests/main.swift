@@ -493,6 +493,9 @@ check(DanmakuRules.parseImport("{oops").error == "JSON 屏蔽规则格式无效"
 check(DanmakuRules.parseImport("<!DOCTYPE x><items><item>a</item></items>").error == "XML 屏蔽规则不支持 DOCTYPE","XML with DOCTYPE is rejected")
 let xmlImport = DanmakuRules.parseImport("<items><item enabled=\"false\">x</item><item>y</item></items>")
 check(xmlImport.rules == ["y"] && xmlImport.skippedDisabled == 1 && xmlImport.canImport,"disabled XML rules are skipped")
+let xmlFilter = DanmakuRules.parseImport("<filters><filter enabled=' 0 '>skip</filter><filter><![CDATA[hello]]> &amp; world</filter></filters>")
+check(xmlFilter.rules == ["hello & world"] && xmlFilter.skippedDisabled == 1, "filter containers preserve XML text and skip disabled entries")
+check(!DanmakuRules.parseImport("<items><item>x</items>").canImport, "reject malformed XML instead of importing a partial list")
 let prefixImport = DanmakuRules.parseImport("t=普通\nr=abc\nu=hash1")
 check(prefixImport.rules == ["普通","regex:abc","uid:hash1"],"t= r= u= prefixes are normalised")
 check(DanmakuRules.parseImport("re:[").invalid == ["re:["],"an invalid regex is reported instead of imported")
@@ -674,6 +677,7 @@ check(categoryVoteText.contains("\"category\":\"sponsor\"") && !categoryVoteText
 check(SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-3",voteType:1,category:"sponsor") == nil && SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-3",voteType:nil,category:nil) == nil && SponsorBlockClient.voteBody(userID:"",segmentID:"uuid-3",voteType:1,category:nil) == nil,"vote bodies reject conflicting or empty fields")
 check(SponsorBlockClient.voteBody(userID:"user123",segmentID:"uuid-4",voteType:2,category:nil) == nil,"vote types are limited to zero, one and twenty")
 check(SponsorBlockClient.voteURL(base:"https://bsb.prts.cc/api/")?.absoluteString == "https://bsb.prts.cc/api/voteOnSponsorTime" && SponsorBlockClient.voteURL(base:"  ") == nil,"the vote URL joins the server path")
+check(SponsorBlockClient.hashURL(base:"https://bsb.prts.cc/api///",prefix:"4df8")?.absoluteString == "https://bsb.prts.cc/api/skipSegments/4df8" && SponsorBlockClient.voteURL(base:"https://bsb.prts.cc/api/?q=1") == nil, "normalize trailing separators and reject an ambiguous base")
 check(SponsorBlockVote.up.rawValue == 1 && SponsorBlockVote.down.rawValue == 0 && SponsorBlockVote.undo.rawValue == 20,"vote types keep their upstream values")
 // 0.4.85 · contribution parsing, validation and request shape.
 check(SponsorBlockContribution.parseTime("01:02.345") == 62345 && SponsorBlockContribution.parseTime("1:02:03.5") == 3723500,"contribution times parse minutes and hours")
@@ -1724,7 +1728,7 @@ check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.unread,pinne
 check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.recent,pinned:[],hidden:[1,46],showHidden:true,living:[45],activity:authorReadProbe).map(\.id) == [1,45,33,46],"reveal hidden users without losing settings")
 
 let frameOptions = FrameMode.allCases
-check(frameOptions.count == 5 && frameOptions.allSatisfy { $0.gravity(full:false,pip:false,width:900,height:410,videoWidth:90,videoHeight:160) == .fit },"always fit when returning inline")
+check(frameOptions.count == 9 && frameOptions.allSatisfy { $0.gravity(full:false,pip:false,width:900,height:410,videoWidth:90,videoHeight:160) == .fit },"always fit when returning inline")
 check(frameOptions.allSatisfy { $0.gravity(full:true,pip:true,width:900,height:410,videoWidth:90,videoHeight:160) == .fit },"never force a crop in system picture in picture")
 check(FrameMode.width.gravity(full:true,pip:false,width:800,height:400,videoWidth:90,videoHeight:160) == .fill,"match width by cropping the tall source")
 check(FrameMode.height.gravity(full:true,pip:false,width:800,height:400,videoWidth:90,videoHeight:160) == .fit,"match height by fitting the tall source")
