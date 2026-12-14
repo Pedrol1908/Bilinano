@@ -157,6 +157,11 @@ enum DownloadListEntry: Equatable, Sendable {
         }
     }
 
+    var badge: String? {
+        guard case .group(_, _, _, _, _, let badge) = self else { return nil }
+        return badge
+    }
+
     var rows: [DownloadListRow] {
         switch self {
         case .single(let row): return [row]

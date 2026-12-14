@@ -152,13 +152,8 @@ struct Chat: View {
                     CursorFooter(page: page, title: "加载更早的消息", empty: "暂无消息", load: load)
                     ForEach(page.items.reversed()) { row in
                         bubble(row, mine: row.sender == library.account?.id)
-                            .contextMenu {
-                                if row.mayWithdraw(user:library.account?.id ?? 0) {
-                                    Button("撤回消息",role:.destructive) { withdrawing = row }.disabled(sending || page.busy)
-                                } else if row.sender > 0 {
-                                    Button("举报这条私信",role:.destructive) { reporting = row }
-                                }
-                            }.id(row.id)
+                            .contextMenu { letterActions(row) }
+                            .id(row.id)
                     }
                 }.padding()
             }
@@ -205,7 +200,7 @@ struct Chat: View {
             }.disabled(sending).padding(12).background(.bar)
         }.problem($failure)
         .sheet(item:$reporting) { row in
-            ReportSheet(mid:row.sender,messageKey:Int(row.raw)).presentationDetents([.medium,.large])
+            ReportSheet(mid:row.sender,messageKey:Int(row.key)).presentationDetents([.medium,.large])
         }
         .confirmationDialog("撤回这条消息？",isPresented:Binding(get:{ withdrawing != nil },set:{ if !$0 { withdrawing = nil } }),presenting:withdrawing) { row in
             Button("撤回",role:.destructive) { upload = Task { await withdraw(row) } }
@@ -214,6 +209,13 @@ struct Chat: View {
             upload?.cancel(); page = CursorPage(); draft = ""; pictures.clear(); closeChat()
         }
         .onDisappear { upload?.cancel() }
+    }
+    @ViewBuilder private func letterActions(_ row: Letter) -> some View {
+        if row.mayWithdraw(user:library.account?.id ?? 0) {
+            Button("撤回消息",role:.destructive) { withdrawing = row }.disabled(sending || page.busy)
+        } else if row.sender > 0, row.sender != library.account?.id, !row.withdrawn {
+            Button("举报这条私信",role:.destructive) { reporting = row }
+        }
     }
     private func bubble(_ row: Letter, mine: Bool) -> some View {
         VStack(alignment: mine ? .trailing : .leading, spacing: 5) {

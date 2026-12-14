@@ -92,19 +92,7 @@ struct BrowsePage: View {
             }
             ScrollView {
                 LazyVStack(spacing: 10) {
-                    ForEach(rows) { row in
-                        if row.kind == .user {
-                            PersonRow(user: row).swipeActions { relationActions(row) }
-                        } else if selecting, row.kind == .season {
-                            Button { toggleSelection(row.season) } label: {
-                                HStack(spacing:8) {
-                                    Image(systemName: selected.contains(row.season) ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selected.contains(row.season) ? .tint : .secondary)
-                                    VideoCard(item: row, compact: true)
-                                }
-                            }.buttonStyle(.plain)
-                        } else { VideoCard(item: row, compact: true) }
-                    }
+                    ForEach(rows) { row in browseRow(row) }
                     PagerFooter(page: page) { await load(false) }
                 }.padding(12).frame(maxWidth: 760)
             }
@@ -136,6 +124,19 @@ struct BrowsePage: View {
             .task(id: followStatus) { page = Pages(); await load(true) }
             .refreshable { await load(true) }
             .problem($message)
+    }
+    @ViewBuilder private func browseRow(_ row: Media) -> some View {
+        if row.kind == .user {
+            PersonRow(user: row).swipeActions { relationActions(row) }
+        } else if selecting, row.kind == .season {
+            Button { toggleSelection(row.season) } label: {
+                HStack(spacing:8) {
+                    Image(systemName: selected.contains(row.season) ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected.contains(row.season) ? Color.accentColor : Color.secondary)
+                    VideoCard(item: row, compact: true)
+                }
+            }.buttonStyle(.plain)
+        } else { VideoCard(item: row, compact: true) }
     }
     @ViewBuilder private func relationActions(_ row: Media) -> some View {
         if case .people(_, let kind) = source {

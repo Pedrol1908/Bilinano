@@ -368,11 +368,7 @@ check(DownloadList.multiPartTitle([p2,p1]) == "课程","group title drops the pa
 let courseRows = [p1,p2].map { row in
     DownloadListRow(id:row.id + "c",title:row.title,episodeLabel:row.episodeLabel,bvid:row.bvid,cid:row.cid,isCourse:true)
 }
-let courseBadge = DownloadList.buildEntries(courseRows,groupMultiPart:true).first.flatMap { entry -> String? in
-    guard case .group(_, _, _, _, _, let badge) = entry else { return nil }
-    return badge
-}
-check(courseBadge == "课程","course badge")
+check(DownloadList.buildEntries(courseRows,groupMultiPart:true).first?.badge == "课程","course badge")
 check(DownloadList.buildEntries(listRows,groupMultiPart:false).count == 3,"grouping can be turned off")
 check(DownloadList.filterEntries(listEntries,mode:.completed,allRows:listRows).count == 2,"completed keeps the group and the finished file")
 check(DownloadList.filterEntries(listEntries,mode:.inProgress,allRows:listRows).count == 1,"in progress keeps only the active group")
