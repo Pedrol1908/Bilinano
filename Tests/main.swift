@@ -1531,4 +1531,46 @@ check(SubtitleFont.resolve(fontList,postScript:"AFont-Regular",exists:{ _ in tru
 check(SubtitleFont.decode(SubtitleFont.encode(fontList)) == fontList,"library round trip")
 check(SubtitleFont.decode(Data()).isEmpty && SubtitleFont.decode(Data("bad".utf8)).isEmpty,"damaged library")
 
+// VideoNoteContentCodec: delta encode, decode, plain text, tags and summary.
+let noteDocument = VideoNoteDocument(title:"示例",blocks:[
+    .text(VideoNoteText(text:"开场",bold:true)),
+    .text(VideoNoteText(text:"列表",list:true)),
+    .quote(VideoNoteQuote(text:"引用")),
+    .stamp(VideoNoteStamp(seconds:65,cid:7,index:2,cidCount:0,label:"01:05"))
+])
+let noteEncoded = VideoNoteCodec.encode(noteDocument)
+let noteRows = ((try? JSONSerialization.jsonObject(with:Data(noteEncoded.content.utf8))) as? [Any]) ?? []
+check(noteRows.count == 4,"delta block count")
+let noteFirst = noteRows.first as? [String:Any] ?? [:]
+let noteSecond = noteRows.dropFirst().first as? [String:Any] ?? [:]
+let noteThird = noteRows.dropFirst(2).first as? [String:Any] ?? [:]
+let noteFourth = noteRows.dropFirst(3).first as? [String:Any] ?? [:]
+check(noteFirst["insert"] as? String == "开场" && ((noteFirst["attributes"] as? [String:Any])?["bold"] as? NSNumber)?.boolValue == true,"bold text keeps attributes")
+check(noteSecond["insert"] as? String == "列表\n" && (noteSecond["attributes"] as? [String:Any])?["list"] as? String == "bullet","list text gains a newline")
+check(noteThird["insert"] as? String == "引用\n" && ((noteThird["attributes"] as? [String:Any])?["blockquote"] as? NSNumber)?.boolValue == true,"quote gains a newline")
+let noteTag = (noteFourth["insert"] as? [String:Any])?["tag"] as? [String:Any] ?? [:]
+check(noteFourth["attributes"] == nil && noteTag["cid"] as? Int == 7 && noteTag["cidCount"] as? Int == 1 && noteTag["key"] as? String == "3","timestamp tag without attributes")
+check(VideoNoteCodec.plainText(noteDocument) == "开场列表引用[01:05]","plain text")
+check(noteEncoded.summary == "开场列表引用[01:05]" && noteEncoded.contentLength == "开场列表引用[01:05]".utf16.count,"summary and UTF-16 length")
+check(VideoNoteCodec.tags(noteDocument.blocks).contains("\"pos\":3") && !VideoNoteCodec.tags([.text(VideoNoteText(text:"a"))]).contains("pos"),"tags list only timestamps")
+check(VideoNoteCodec.summary(String(repeating:"a",count:100)).count == 80 && VideoNoteCodec.summary("一🌲二") == "一🌲二","summary cap keeps emoji")
+let noteRoundTrip = VideoNoteDocument(title:"回环",blocks:[
+    .text(VideoNoteText(text:"粗体",bold:true,highlight:true,italic:true,underline:true,strike:true)),
+    .quote(VideoNoteQuote(text:"引用")),
+    .stamp(VideoNoteStamp(seconds:5,cid:1,index:0,cidCount:2,label:"00:05"))
+])
+check(VideoNoteCodec.decode(title:"回环",content:VideoNoteCodec.encode(noteRoundTrip).content).blocks == noteRoundTrip.blocks,"delta round trip")
+check(VideoNoteCodec.decode(title:"x",content:"not json").blocks.isEmpty,"damaged note payload")
+check(VideoNoteCodec.decode(title:"x",content:"[{\"insert\":{\"tag\":{\"seconds\":\"30\"}}}]").blocks == [.stamp(VideoNoteStamp(seconds:30,cid:0,index:0,cidCount:1,label:"00:30"))],"missing tag fields fall back")
+check(VideoNote.stamp(0) == "00:00" && VideoNote.stamp(65) == "01:05" && VideoNote.stamp(3600) == "60:00" && VideoNote.stamp(-5) == "00:00","timestamp format")
+check(VideoNoteError.classify(code:-101,message:"").errorDescription == "请先登录" && VideoNoteError.classify(code:-111,message:"") == .missingCsrf && VideoNoteError.classify(code:79513,message:"") == .forbidden,"note error table")
+check(VideoNoteError.classify(code:5,message:"boom").errorDescription == "boom" && VideoNoteError.classify(code:5,message:"").errorDescription == "笔记接口返回异常：5","generic api error")
+let notePayload = VideoNotePayload(aid:12,noteID:nil,title:"标题",summary:"摘要",content:"[]",tags:"[]",contentLength:3)
+check(notePayload.valid && notePayload.fields(csrf:"token").count == 12 && !notePayload.fields(csrf:"token").contains { $0.0 == "note_id" },"payload without a note id")
+let savedPayload = VideoNotePayload(aid:12,noteID:"9",title:"标题",summary:"摘要",content:"[]",tags:"[]",contentLength:3,publish:true)
+check(savedPayload.fields(csrf:"token").last == ("note_id","9") && savedPayload.fields(csrf:"token").contains { $0.0 == "publish" && $0.1 == "1" },"payload keeps the note id and publish flag")
+check(!VideoNotePayload(aid:12,noteID:nil,title:"",summary:"",content:"[]",tags:"[]",contentLength:0).valid,"an empty note is not sent")
+check(VideoNote.firstNoteID(["","  ","42"]) == "42" && VideoNote.firstNoteID([""," "]) == nil,"first archive id")
+check(VideoNote.forbid(Wire(["forbid_note_entrance":true])) && !VideoNote.forbid(Wire([String:String]())),"forbid state defaults to false")
+
 print("Passed \(checks) BiliPai policy and model checks.")

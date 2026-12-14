@@ -111,6 +111,12 @@
   "SubtitleFontPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitleFontFile.kt"
   ],
+  "VideoNotePolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodec.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteTagPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoNoteRepository.kt"
+  ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",
@@ -446,12 +452,12 @@
   "Library.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadAssetPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/HistoryPlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/HomeWatchLaterPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoRoutingPolicy.kt"
   ],
   "Projection.swift ProjectionPanel.swift": [

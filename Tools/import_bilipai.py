@@ -103,6 +103,7 @@ reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelati
 searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
+getPrivateVideoNoteIds getPrivateVideoNoteInfo getVideoNoteForbidState saveVideoNote deleteVideoNote getPublicVideoNoteList getPublicVideoNoteInfo
 """.split()
 routes = []
 for name in names:
@@ -203,6 +204,7 @@ ports = {
     "LiveChat.swift LiveProtocol.swift LiveLikeButton.swift": "LiveMessageEmote LiveRepository LiveInteractionSheets LivePlayerViewModel LivePlayerScreen DanmakuRepository LiveDanmakuClient LiveDanmakuConnectionHealthPolicy DanmakuProtocol LiveRealtimeMessagePolicy LiveDanmakuFilterPolicy LiveChatSection",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
+    "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",
     "ChapterControls.swift ChapterPolicy.swift": "VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerOverlay VideoPlayerZoomGestureModifier OfflineVideoPlayerScreen VideoPlayerSectionPolicy FullscreenPlayerOverlay VideoDetailCommonOverlayAdapter InteractiveChoiceOverlay PlaybackCompletionPolicy FullscreenDoubleTapPolicy BangumiEpisodeSkipPolicy ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",

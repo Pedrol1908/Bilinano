@@ -287,6 +287,38 @@ extension Service {
         return url
     }
 
+    // VideoNoteRepository: parameters come from the pinned ApiClient. Responses stay
+    // Wire so the note screen can read whichever fields it needs; the playback page
+    // still writes local notes, so no user path reaches these yet.
+    func videoNoteForbid(aid:Int) async throws -> Bool {
+        VideoNote.forbid(try await request(.getVideoNoteForbidState,["aid":String(aid)]))
+    }
+    func videoNoteArchive(aid:Int,csrf:String) async throws -> Wire {
+        try await request(.getPrivateVideoNoteIds,["oid":String(aid),"oid_type":"0","csrf":csrf])
+    }
+    func videoNoteInfo(aid:Int,noteID:String) async throws -> Wire {
+        try await request(.getPrivateVideoNoteInfo,["oid":String(aid),"oid_type":"0","note_id":noteID])
+    }
+    func publicVideoNotes(aid:Int,page:Int) async throws -> Wire {
+        try await request(.getPublicVideoNoteList,["oid":String(aid),"oid_type":"0","ps":"10","pn":String(max(1,page))])
+    }
+    func publicVideoNote(cvid:Int) async throws -> Wire {
+        try await request(.getPublicVideoNoteInfo,["cvid":String(cvid)])
+    }
+    func saveVideoNote(_ payload:VideoNotePayload,csrf:String) async throws -> String {
+        guard payload.valid else { throw Failure("笔记内容为空") }
+        let data = try await request(.saveVideoNote,Dictionary(payload.fields(csrf:csrf),uniquingKeysWith:{ $1 }))
+        let code = data["code"].int
+        if code != 0 { throw VideoNoteError.classify(code:code,message:data["message"].text) }
+        let saved = data["data"]["note_id"].text
+        return saved.isEmpty ? (payload.noteID ?? "") : saved
+    }
+    func deleteVideoNote(aid:Int,noteID:String,csrf:String) async throws {
+        let data = try await request(.deleteVideoNote,["oid":String(aid),"note_id":noteID,"csrf":csrf])
+        let code = data["code"].int
+        if code != 0 { throw VideoNoteError.classify(code:code,message:data["message"].text) }
+    }
+
     func cacheDetails(for item:Media,duration:Int,wifi:Bool) async throws -> (tracks:[CaptionTrack],chapters:[Chapter]) {
         #if DEBUG && targetEnvironment(simulator)
         if SampleTransfer.enabled, item.key == SampleTransfer.sample.key {

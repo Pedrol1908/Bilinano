@@ -184,6 +184,13 @@ struct Endpoint: Sendable {
     static let setPushSetting = Endpoint(url: "https://api.vc.bilibili.com/link_setting/v1/link_setting/set_push_ss", post: true)
     static let setTop = Endpoint(url: "https://api.vc.bilibili.com/session_svr/v1/session_svr/set_top", post: true)
     static let getReplyDetail = Endpoint(url: "https://api.bilibili.com/x/v2/reply/detail", post: false)
+    static let getPrivateVideoNoteIds = Endpoint(url: "https://api.bilibili.com/x/note/list/archive", post: false)
+    static let getPrivateVideoNoteInfo = Endpoint(url: "https://api.bilibili.com/x/note/info", post: false)
+    static let getVideoNoteForbidState = Endpoint(url: "https://api.bilibili.com/x/note/is_forbid", post: false)
+    static let saveVideoNote = Endpoint(url: "https://api.bilibili.com/x/note/add", post: true)
+    static let deleteVideoNote = Endpoint(url: "https://api.bilibili.com/x/note/del", post: true)
+    static let getPublicVideoNoteList = Endpoint(url: "https://api.bilibili.com/x/note/publish/list/archive", post: false)
+    static let getPublicVideoNoteInfo = Endpoint(url: "https://api.bilibili.com/x/note/publish/info", post: false)
 }
 
 enum Pai {
