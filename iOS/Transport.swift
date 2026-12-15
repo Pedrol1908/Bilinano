@@ -1559,6 +1559,7 @@ import MediaPlayer
             if player.rate > 0 && player.rate != rate {
                 heldRate = HeldRate()
                 rate = player.rate
+                sound.defaultRate = rate
                 rememberRate()
                 refreshAudio()
             }
@@ -1807,11 +1808,23 @@ import MediaPlayer
         guard rate != value else { return }
         rate = value
         player.defaultRate = rate
+        sound.defaultRate = rate
         refreshAudio()
         // Changing speed must not implicitly replay a finished or paused item.
         guard ready,player.rate > 0 else { return }
         player.playImmediately(atRate:rate)
         if sound.rate > 0 && sound.currentItem?.status == .readyToPlay { sound.playImmediately(atRate:rate) }
+        else { resumeAlignedSound() }
+    }
+    private func resumeAlignedSound() {
+        guard hasSeparateAudio,player.timeControlStatus == .playing,
+              sound.rate == 0,sound.timeControlStatus == .paused,
+              player.currentItem?.status == .readyToPlay,sound.currentItem?.status == .readyToPlay else { return }
+        let now = player.currentTime().seconds
+        guard now.isFinite,now >= 0,
+              SoundSync.canResume(video:audioTarget(now),audio:sound.currentTime().seconds,
+                                  offset:syncOffset,rate:rate,seeking:pendingSeek != nil || audioSeek != nil) else { return }
+        sound.playImmediately(atRate:rate)
     }
     func setTimer(_ minutes: Int) {
         countdown = minutes > 0 ? Date.now.addingTimeInterval(Double(minutes * 60)) : nil
@@ -1844,7 +1857,9 @@ import MediaPlayer
         requestedPlay = true
         if !live && duration > 0 && clock >= duration - 0.2 { seek(0) }
         player.defaultRate = rate
+        sound.defaultRate = rate
         player.playImmediately(atRate: rate)
+        resumeAlignedSound()
         playing = true
         if audioOnly { updateNowPlaying() }
     }
@@ -2640,10 +2655,32 @@ extension Transport {
         lockSpeed()
         speed(1.5)
         releaseSpeed(force:true)
-        try await Task.sleep(for:.milliseconds(450))
-        guard !heldRate.locked,rate == 1.5,abs(player.rate-1.5) < 0.01,abs(sound.rate-1.5) < 0.01,hasAdvancingTracks else {
-            throw Failure("手动调速未覆盖锁定倍速")
+        guard !heldRate.locked,rate == 1.5,player.defaultRate == 1.5,sound.defaultRate == 1.5 else {
+            throw Failure("手动调速未解除锁定或更新双轨默认速度")
         }
+        // AVFoundation may be correcting a seek exactly at the old 450 ms sample.
+        // Require the requested rate then, and prove both clocks advance in sync
+        // for consecutive observations within a bounded settling period.
+        try await Task.sleep(for:.milliseconds(450))
+        guard !heldRate.locked,rate == 1.5,abs(player.rate-1.5) < 0.01,abs(sound.rate-1.5) < 0.01 else {
+            throw Failure("手动调速后双轨未保持 1.5 倍速")
+        }
+        var consecutive = 0
+        var lastVideo = player.currentTime().seconds
+        var lastAudio = sound.currentTime().seconds
+        for _ in 0..<20 {
+            try await Task.sleep(for:.milliseconds(120))
+            let pictureTime = player.currentTime().seconds
+            let audioTime = sound.currentTime().seconds
+            let synchronized = hasAdvancingTracks && !heldRate.locked && rate == 1.5 &&
+                abs(player.rate-1.5) < 0.01 && abs(sound.rate-1.5) < 0.01 &&
+                abs(pictureTime-audioTime) < 0.25 && pictureTime > lastVideo && audioTime > lastAudio
+            consecutive = synchronized ? consecutive+1 : 0
+            if consecutive >= 3 { break }
+            lastVideo = pictureTime
+            lastAudio = audioTime
+        }
+        guard consecutive >= 3 else { throw Failure("手动调速后双轨未持续同步前进") }
         // The upstream M4A and MP4 each contain exactly one elementary track.
         // Both can advance their clocks even in the wrong player.
         for badVideo in [true,false] {
@@ -2827,7 +2864,11 @@ extension Transport {
         let audioError = (sound.currentItem?.error as NSError?)?.code ?? 0
         let status = " wants=\(requestedPlay) vStatus=\(player.currentItem?.status.rawValue ?? -1) aStatus=\(sound.currentItem?.status.rawValue ?? -1)"
         let playback = " vRate=\(player.rate) aRate=\(sound.rate) state=\(player.timeControlStatus.rawValue) ready=\(ready)"
-        return "stage=\(stage) api=\(errorCode) video=\(videoError) audio=\(audioError) separate=\(sound.currentItem != nil) quality=\(quality) duration=\(Int(duration)) clock=\(Int(clock))" + status + playback
+        let videoClock = player.currentTime().seconds
+        let audioClock = sound.currentTime().seconds
+        let skew = sound.currentItem == nil ? "single" : String(format:"%.3f",videoClock-audioClock)
+        let timing = " aState=\(sound.timeControlStatus.rawValue) skew=\(skew) seeking=\(pendingSeek != nil) audioSeeking=\(audioSeek != nil) locked=\(heldRate.locked) rate=\(rate)"
+        return "stage=\(stage) api=\(errorCode) video=\(videoError) audio=\(audioError) separate=\(sound.currentItem != nil) quality=\(quality) duration=\(Int(duration)) clock=\(Int(clock))" + status + playback + timing
     }
 }
 #endif

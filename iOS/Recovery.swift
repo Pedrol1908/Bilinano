@@ -105,6 +105,13 @@ struct AudioRecovery {
 }
 
 enum SoundSync {
+    // Restart in the same turn when both paused clocks are already aligned.
+    // A pending seek, route delay or unready track belongs to the normal sync loop.
+    static func canResume(video:Double,audio:Double,offset:Int,rate:Float,seeking:Bool) -> Bool {
+        guard !seeking,rate.isFinite,rate > 0,video.isFinite,audio.isFinite,video >= 0,audio >= 0,
+              video > 0 || offset <= 0 else { return false }
+        return abs(video-audio) <= 0.035
+    }
     static func correct(video:Double,sound:Double,playing:Bool,rate:Float,elapsed:TimeInterval) -> Bool {
         guard video.isFinite,sound.isFinite,video >= 0,sound >= 0 else { return false }
         let skew = abs(video-sound)

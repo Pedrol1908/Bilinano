@@ -42,6 +42,7 @@ python3 Tools/verify_delivery.py build build/preview
 - branch-check.txt 在同一组上游音视频上运行构造的互动剧情，检查选项触发、暂停和倒计时、选择失败后的状态保留与重试、默认选择、变量更新、结束节点及双轨跳转。
 - 0.4.29 起将全屏和两项短信 UI 测试分别启动。逐项检查 player-tests.log，不可只看某一次成功标记。
 - 构建 131 起检查 fixture-check.txt 的 local sponsor two-track mute and volume restore 记录。对照 SponsorBlockPlaybackSessionTest 等上游测试，核对拖回后的跳过行为和 300 秒草稿边界。单独检查编辑、切分 P 清空、离线不请求片段、跨端 JSON 及屏蔽指纹。社区投票和投稿涉及公开写入，自动化测试只构造本地数据。
+- 手动调速覆盖锁速后，检查 450 毫秒时两条轨道的实际速度，再检查两轨连续三次前进且时钟差小于 250 毫秒。失败时核对 recovery-check.txt 中的 aState、skew、seeking、audioSeeking、locked 和 rate。
 - 构建 133 起，检查 player-drawer.png 和横向的 player-expanded.png。testPlayerSurface 还会打开全屏侧栏，点选“中段”，验证回到 00:08 时保持暂停。热度曲线和待播队列的策略用构造数据测试，另需真机核对来自 B 站的分段弹幕、实际推荐续播和交互。不得把离线样本的章节面板当成公网推荐验证。
 - 构建 132 起，testPlayerSurface 在 iPhone 检查展开时窗口变成横向，返回后恢复竖向。检查 fixture 里的双轨静音、音量恢复、自动跳过及撤销，另用真机核对方向锁定、竖屏按钮、精调和评论时间跳转。若服务器返回 412，记录出错阶段并保留原始证据，不得将本机样本算作公开播放或下载重播通过。
 - 构建 130 起增加 testPlayerSurface。它从上游样本的真实本机缓存进入播放详情，操作暂停、全屏、播放、再暂停和退出。检查 player-inline.png 和 player-expanded.png、原有的 testBilingualFullScreen 以及两个短信测试。另检验 authors.png、loopback.png、loopback-check.txt 与 HTTP 分段读取记录。
