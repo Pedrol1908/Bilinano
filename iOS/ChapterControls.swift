@@ -99,6 +99,10 @@ struct PlaybackGestures: View {
     @AppStorage("playerFineScrub") private var fine = true
     @AppStorage("playerRelativeDrag") private var relative = false
     @AppStorage("playerSnap") private var snap = true
+    @AppStorage("playerHeat") private var heat = false
+    @AppStorage("jumpSuggestion") private var suggest = true
+    @AppStorage("playerDrawerHint") private var drawerHint = true
+    @AppStorage("nextVideoPrompt") private var nextPrompt = 2
     private func collapsePicker(_ title:String, tall:Bool) -> some View {
         Picker(title,selection:Binding(get:{ PlayerSurfacePolicy.rule(collapseMode,tall:tall) },
             set:{ collapseMode = PlayerSurfacePolicy.changing(collapseMode,tall:tall,to:$0) })) {
@@ -111,6 +115,7 @@ struct PlaybackGestures: View {
     @AppStorage("completionChoice") private var completion = 0
     @AppStorage("continueParts") private var parts = false
     @AppStorage("continueList") private var list = false
+    @AppStorage("continueRelated") private var related = false
     @AppStorage("doubleTapSeek") private var doubleTap = false
     @AppStorage("twoFingerChapter") private var twoFingerChapter = true
     @AppStorage("fullFrame") private var frame = FrameMode.fit.rawValue
@@ -132,9 +137,20 @@ struct PlaybackGestures: View {
                             ForEach(PhoneExpansion.allCases,id:\.rawValue) { Text($0.label).tag($0.rawValue) }
                         }
                     }
+                    Toggle("全屏显示上滑推荐入口",isOn:$drawerHint)
+                    Picker("片尾下一条提示",selection:$nextPrompt) {
+                        Text("关闭").tag(0)
+                        Text("右上角提示").tag(1)
+                        Text("右下角倒计时").tag(2)
+                    }
                     Toggle("上滑进入精准时间轴",isOn:$fine)
                     Toggle("吸附章节与回到原点取消",isOn:$snap)
                     Toggle("相对当前位置拖动",isOn:$relative)
+                    Toggle("高能进度条",isOn:$heat)
+                    if heat {
+                        Text("官方曲线不可用时，按分段弹幕统计热度，可能增加流量。离线时只读缓存。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     Toggle("拖动时预览画面",isOn:$showShots)
                     if showShots { Toggle("连续缩略图",isOn:$filmstrip) }
                     Picker("自动隐藏控件",selection:$timeout) {
@@ -156,7 +172,10 @@ struct PlaybackGestures: View {
                     Toggle("自动续播分 P 与番剧",isOn:$parts)
                     Toggle("自动续播合集、稍后再看和收藏列表",isOn:$list)
                 }
-            } footer: { Text("按打开视频时已加载的列表续播。查看评论或设置了播完暂停时会停止。") }
+                if completion != 1 && completion != 3 {
+                    Toggle("自动续播相关推荐",isOn:$related)
+                }
+            } footer: { Text("普通视频会优先播放手动加入的待播视频。关闭推荐续播不会影响待播队列。查看评论或设置播完暂停时会停止。") }
             Section {
                 Picker("章节进度条",selection:$position) {
                     Text("隐藏").tag(0); Text("底部").tag(1); Text("顶部").tag(2)
@@ -201,7 +220,8 @@ struct PlaybackGestures: View {
                 Picker("双指滑动调速",selection:$axis) {
                     Text("关闭").tag(0); Text("上下滑动").tag(1); Text("左右滑动").tag(2)
                 }
-                Toggle("全屏双击两侧快退或快进",isOn:$doubleTap)
+                Toggle("双击两侧快退或快进",isOn:$doubleTap)
+                if custom && doubleTap { Toggle("快进后提示高能时刻或下一章",isOn:$suggest) }
                 Toggle("鼠标滚轮控制",isOn:$pointer)
             } footer: { Text("横屏或全屏且未放大时，双指向上或向右滑动加速，反向减速。滚轮上下调整播放器音量，左右滑动调整进度。直播不支持调速和跳转。") }
         }.navigationTitle("章节与播放手势")
@@ -669,7 +689,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             switch PlayerTap.action(x:Double(x),isPlaying:engine.playing || engine.buffering,step:step == 0 ? 10 : step) {
             case .toggle: engine.toggle()
             case .seek(let seconds):
-                engine.seek(engine.clock + Double(seconds))
+                engine.doubleTapSeek(seconds,custom:tap.view != nil)
                 show("\(seconds > 0 ? "+" : "")\(seconds) 秒")
             }
         }

@@ -75,6 +75,12 @@ if int(config["CURRENT_PROJECT_VERSION"]) >= 37:
 if int(config["CURRENT_PROJECT_VERSION"]) >= 131:
     check("local sponsor two-track mute and volume restore" in read(preview / "fixture-check.txt"),
           "Local segment audio check is missing")
+if int(config["CURRENT_PROJECT_VERSION"]) >= 133:
+    check_png(preview / "player-drawer.png")
+    expanded = preview / "player-expanded.png"
+    check_png(expanded)
+    w,h = struct.unpack_from(">II",expanded.read_bytes(),16)
+    check(w > h,"Fullscreen screenshot is not landscape")
 if int(config["CURRENT_PROJECT_VERSION"]) >= 130:
     check(executions >= 4 and "testPlayerSurface]' passed" in player_log, "BiliPai player UI test did not pass")
     for name in ("player-inline", "player-expanded", "authors", "loopback"):

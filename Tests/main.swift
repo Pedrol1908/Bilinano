@@ -2678,5 +2678,75 @@ private func checkPlayerDrag() {
 }
 checkPlayerDrag()
 
+private func checkHeat() {
+    let data = Wire(["step_sec":3,"events":["default":[0,8853,8011,0]]] as [String:Any])
+    let heat = ProgressHeat(data:data,duration:12)
+    check(heat?.step == 3 && heat?.points.map(\.position) == [0,3,6,9],"read upstream PBP response")
+    check(heat?.points.map(\.hot) == [false,true,true,false],"high heat marks")
+    check(ProgressHeat(data:Wire(["data":data.valueMap ?? [:]]),duration:12)?.points == heat?.points,"nested data accepted")
+    check(ProgressHeat(step:0,values:[1],duration:2) == nil &&
+          ProgressHeat(step:3,values:[0,-1],duration:2) == nil &&
+          ProgressHeat(step:2,values:[1,Double.infinity],duration:2) == nil,"no invalid or fabricated heat")
+    var bins = DanmakuDensity(duration:600)!
+    for second in [0.0,1.999,2,5,599,600,-1,700,Double.nan] { bins.add(second) }
+    check(bins.step == 2 && bins.counts.count == 300 && bins.counts.reduce(0,+) == 5,"adaptive bucket bounds")
+    check(Array(bins.counts.prefix(4)) == [2,1,1,0] && bins.counts.last == 1,"grouped danmaku")
+    check(bins.heat?.points[1].intensity == 0.5 && bins.heat?.points.first?.intensity == 1,"normalize heat by maximum")
+    check(DanmakuDensity(duration:10800)?.counts.count == 1080 && DanmakuDensity(duration:0) == nil,"long videos and invalid duration")
+    let chapters = [Chapter(start:21,end:50,seek:21,text:"重点",image:"")]
+    let samples = ProgressHeat(step:10,values:[0,2,9,3,10,1,7,1,9,2],duration:100)!
+    check(samples.peaks(duration:100,chapters:chapters) == [40,80],"peaks skip near chapters and values under 72 percent")
+    let packed = ProgressHeat(step:1,values:[0,1,0,1,0,1,0,1,0],duration:100)!
+    check(packed.peaks(duration:100,chapters:[]) == [1,7],"minimum peak spacing")
+    check(samples.trace(width:3,duration:100).count <= 4 &&
+          samples.trace(width:3,duration:100).contains(where:{ $0.intensity == 1 }),"downsampling keeps highest peak")
+    check(NextHighlight.after(10,duration:100,peaks:[40],chapters:chapters)?.time == 40,"ahead peak wins over closer chapter")
+    check(NextHighlight.after(10,duration:100,peaks:[12,99],chapters:chapters)?.time == 21,"chapter fallback skips too close and ending peaks")
+    check(NextHighlight.after(20,duration:300,peaks:[141],chapters:chapters) == nil &&
+          NextHighlight.after(1,duration:15,peaks:[10],chapters:[]) == nil,"do not suggest distant targets or very short videos")
+    var drag = TimelineDrag(origin:10,x:20,width:100,duration:100,relative:false)!
+    drag.update(x:40.9,up:0,allowFine:true,snap:true,chapters:chapters,peaks:[40])
+    check(drag.time == 40 && drag.chapter == "高能时刻","timeline peak snap")
+    drag.update(x:40.9,up:40,allowFine:true,snap:true,chapters:chapters,peaks:[40])
+    drag.update(x:41.9,up:40,allowFine:true,snap:true,chapters:chapters,peaks:[40])
+    check(abs(drag.time-40.6) < 0.001 && drag.chapter == nil,"fine scrubbing ignores peaks")
+}
+checkHeat()
+let surfaceSettings = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"playerControlsTimeout":7,"playerCollapseMode":9,"phoneExpansion":2,"playerHeat":true,"playerSnap":false,"localCommentBlockRules":"hidden"}}}"#.utf8))
+check(surfaceSettings["phoneExpansion"] as? Int == 2 && surfaceSettings["playerHeat"] as? Bool == true &&
+      surfaceSettings["playerSnap"] as? Bool == false,"new player preferences")
+check(surfaceSettings["playerControlsTimeout"] == nil && surfaceSettings["playerCollapseMode"] == nil &&
+      surfaceSettings["localCommentBlockRules"] == nil,"ignore invalid player options and private comment rules")
+
+private func checkDrawer() {
+    let initial = Media(Wire(["bvid":"BV0000000001","cid":1,"title":"开场"]))!
+    let a = Media(Wire(["bvid":"BV0000000002","cid":2,"title":"中段"]))!
+    let b = Media(Wire(["bvid":"BV0000000003","cid":3,"title":"结尾"]))!
+    var queue = VideoUpNext()
+    check(!queue.put(initial,first:true,current:initial.bv),"skip current video")
+    check(queue.put(a,first:false,current:initial.bv) && queue.put(b,first:false,current:initial.bv),"append upcoming")
+    check(!queue.put(b,first:false,current:initial.bv) && queue.items == [a,b],"do not duplicate queue")
+    check(queue.put(b,first:true,current:initial.bv) && queue.items == [b,a],"play next promotes an existing item")
+    func pick(_ mode:CompletionChoice = .automatic,related:Bool = false,part:Bool = false) -> Media? {
+        queue.next(current:initial.bv,related:[initial,a],mode:mode,allowRelated:related,hasNextPart:part)
+    }
+    check(pick(related:true) == b && pick() == b,"explicit up next before related")
+    check(pick(.stop) == nil && pick(.repeatOne) == nil && pick(part:true) == nil,"repeat, stop and remaining parts take priority")
+    queue.move(0,to:1)
+    queue.move(10,to:0)
+    check(pick() == a,"reordering retains queue")
+    queue.remove(a.bv)
+    queue.remove(b.bv)
+    check(pick() == nil && pick(related:true) == a,"related videos require opt-in and skip current")
+    check(VideoUpNext.seconds(position:25,duration:29,style:2) == nil &&
+          VideoUpNext.seconds(position:22,duration:30,style:2) == 8,"short clips do not show the countdown")
+    check(VideoUpNext.seconds(position:24.85,duration:30,style:1) == nil &&
+          VideoUpNext.seconds(position:25,duration:30,style:1) == 5,"top hint five second window")
+    check(VideoUpNext.seconds(position:28.4,duration:30,style:2) == 2 &&
+          VideoUpNext.seconds(position:30,duration:30,style:2) == nil &&
+          VideoUpNext.seconds(position:26,duration:30,style:0) == nil,"round up, end, and disabled mode")
+}
+checkDrawer()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

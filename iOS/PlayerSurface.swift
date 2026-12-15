@@ -102,6 +102,7 @@ private struct PlayerTimeline: View {
     var body: some View {
         let fill = Color.accentColor
         let buffer = engine.bufferedTo
+        let heat = visible ? engine.heat : nil
         GeometryReader { geo in
             let width = max(1,geo.size.width)
             let bar = visible ? (dragging ? 7.0 : 4.0) : 2.0
@@ -112,6 +113,25 @@ private struct PlayerTimeline: View {
                     guard end > start else { return }
                     let box = CGRect(x:start,y:mid-bar/2,width:end-start,height:bar)
                     context.fill(Path(roundedRect:box,cornerRadius:bar/2),with:.color(color))
+                }
+                if let heat {
+                    let samples = heat.trace(width:width,duration:total)
+                    let baseline = mid-bar/2
+                    var area = Path()
+                    area.move(to:CGPoint(x:0,y:baseline))
+                    for sample in samples {
+                        let start = x(sample.position)
+                        let top = max(0,baseline - 11*sample.intensity)
+                        area.addLine(to:CGPoint(x:start,y:top))
+                        if sample.hot {
+                            let span = max(1,x(sample.position+Double(heat.step))-start)
+                            let mark = CGRect(x:start,y:top,width:min(span,width-start),height:baseline-top)
+                            context.fill(Path(mark),with:.color(.orange.opacity(0.6)))
+                        }
+                    }
+                    area.addLine(to:CGPoint(x:width,y:baseline))
+                    area.closeSubpath()
+                    context.fill(area,with:.color(.white.opacity(0.36)))
                 }
                 line(0,width,.white.opacity(0.24))
                 line(0,x(buffer),.white.opacity(0.32))
@@ -141,11 +161,11 @@ private struct PlayerTimeline: View {
                                             duration:engine.duration,relative:relative)
                     }
                     guard targetKey == engine.source?.key else { return }
-                    drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap,chapters:chapters)
+                    drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap,chapters:chapters,peaks:engine.highlights)
                 }
                 .onEnded { event in
                     if targetKey != nil,targetKey == engine.source?.key,engine.ready {
-                        drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap,chapters:chapters)
+                        drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap,chapters:chapters,peaks:engine.highlights)
                         if let target = drag?.commit { engine.seek(target) }
                     }
                     drag = nil
@@ -174,6 +194,15 @@ struct PlayerSurface: View {
     let item: Media
     @Binding var expanded: Bool
     @Binding var portraitAction:Bool
+    @Binding var drawerOpen:Bool
+    @AppStorage("playerDrawerHint") private var hintEnabled = true
+    @AppStorage("nextVideoPrompt") private var prompt = 2
+    @State private var dismissed = false
+    @State private var hintVisible = true
+    private var hasPanel:Bool {
+        expanded && (!engine.chapters.isEmpty ||
+            (engine.canShowDrawer && (!engine.upcoming.items.isEmpty || !engine.recommendations.isEmpty)))
+    }
     let close: () -> Void
     let captions: () -> Void
     let parts: () -> Void
@@ -222,6 +251,10 @@ struct PlayerSurface: View {
                 Label("离线",systemImage:"arrow.down.circle.fill").font(.caption.weight(.semibold))
             }
             Spacer(minLength:4)
+            if hasPanel {
+                button("list.bullet.rectangle","章节和待播队列") { drawerOpen = true }
+                    .accessibilityIdentifier("pai-drawer")
+            }
             button(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                    engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
             button("captions.bubble", "字幕与语言",captions)
@@ -280,7 +313,7 @@ struct PlayerSurface: View {
         HStack(spacing:9) {
             Text(Format.clock(Int(preview ?? engine.clock)) + " / " + Format.clock(Int(engine.duration)))
                 .font(.caption.weight(.medium).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.78)
-                .layoutPriority(1)
+                .layoutPriority(1).accessibilityIdentifier("pai-clock")
             Spacer(minLength:0)
             if engine.episodeGuide.available {
                 Button("选集",action:parts).font(.caption.bold()).frame(minHeight:34)
@@ -320,6 +353,31 @@ struct PlayerSurface: View {
         .background(.black.opacity(0.82),in:.rect(cornerRadius:12))
         .allowsHitTesting(false)
     }
+    @ViewBuilder private var nextCard:some View {
+        if !dismissed,!drawerOpen,preview == nil,engine.lastSponsorSkip == nil,
+           engine.jumpSuggestion == nil,engine.sponsorMarker == nil,!engine.inPictureInPicture,
+           let left = VideoUpNext.seconds(position:engine.clock,duration:engine.duration,style:prompt),
+           let next = engine.nextSuggestion {
+            HStack(spacing:5) {
+                Button { engine.playFromDrawer(next) } label: {
+                    HStack(spacing:9) {
+                        if expanded { Cover(next.cover).frame(width:76,height:46).clipShape(.rect(cornerRadius:7)) }
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(prompt == 2 ? "下一条 · \(left) 秒" : "接下来播放")
+                                .font(.caption2.bold()).foregroundStyle(.white.opacity(0.8))
+                            Text(next.title).font(.caption.bold()).lineLimit(1)
+                        }.frame(maxWidth:expanded ? 150 : 128,alignment:.leading)
+                    }.padding(.leading,10).padding(.vertical,8)
+                }
+                Button { dismissed = true } label: {
+                    Image(systemName:"xmark").font(.caption.bold()).frame(width:34,height:40)
+                }.accessibilityLabel("关闭片尾提示")
+            }
+            .background(.black.opacity(0.8),in:.rect(cornerRadius:12))
+            .padding(.trailing,12).padding(.top,prompt == 1 ? 48 : 0)
+            .padding(.bottom,prompt == 2 ? (showing ? 72 : 12) : 0)
+        }
+    }
     private func timeline(_ active:Bool) -> some View {
         PlayerTimeline(engine:engine,drag:$drag,visible:active,finished:reveal)
             .padding(.horizontal,active ? 13 : 0)
@@ -355,6 +413,34 @@ struct PlayerSurface: View {
                 }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .overlay(alignment:prompt == 1 ? .topTrailing : .bottomTrailing) { nextCard }
+            .overlay(alignment:.bottom) {
+                if hasPanel,hintEnabled,showing,hintVisible,geo.size.width > 650,
+                   engine.canShowDrawer,preview == nil,!drawerOpen {
+                    Button { drawerOpen = true } label: {
+                        Label("更多推荐",systemImage:"chevron.up").font(.caption.weight(.semibold))
+                            .padding(.horizontal,12).frame(height:30).background(.black.opacity(0.38),in:.capsule)
+                    }
+                    .simultaneousGesture(DragGesture(minimumDistance:8).onEnded { swipe in
+                        if swipe.translation.height < -14 { drawerOpen = true }
+                    })
+                    .padding(.bottom,5)
+                }
+            }
+            .task(id:showing && hasPanel && !drawerOpen) {
+                hintVisible = true
+                do { try await Task.sleep(for:.seconds(5)) } catch { return }
+                hintVisible = false
+            }
+            .overlay(alignment:.bottomTrailing) {
+                if let next = engine.jumpSuggestion,preview == nil,engine.lastSponsorSkip == nil,
+                   !engine.inPictureInPicture,next.time > engine.clock {
+                    Button { engine.acceptJump(next) } label: {
+                        Label(next.label,systemImage:"forward.end.fill").font(.caption.bold()).lineLimit(1)
+                            .padding(.horizontal,13).frame(height:35).background(.black.opacity(0.78),in:.capsule)
+                    }.padding(.trailing,14).padding(.bottom,expanded ? 84 : 62)
+                }
+            }
             .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
             .shadow(color:.black.opacity(0.45),radius:2,y:1)
             .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:showing)

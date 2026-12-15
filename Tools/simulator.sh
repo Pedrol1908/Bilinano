@@ -171,7 +171,7 @@ for page in fixture recovery loopback branch subtitles sms password discovery se
     if [[ -n "$runner" && -s "$runner/tmp/surface-diagnostic.png" ]]; then
       cp "$runner/tmp/surface-diagnostic.png" "build/surface-diagnostic.png"
     fi
-    for image in player-inline player-expanded; do
+    for image in player-inline player-expanded player-drawer; do
       if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
         cp "$runner/tmp/$image.png" "build/$image.png"
       else

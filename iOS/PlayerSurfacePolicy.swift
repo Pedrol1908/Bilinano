@@ -185,7 +185,7 @@ struct TimelineDrag {
         if relative { return allowFine ? "相对拖动 · 上滑精准" : "相对位移拖动" }
         return allowFine ? "上滑进入精准时间轴" : nil
     }
-    mutating func update(x:Double,up:Double,allowFine:Bool,snap:Bool,chapters:[Chapter]) {
+    mutating func update(x:Double,up:Double,allowFine:Bool,snap:Bool,chapters:[Chapter],peaks:[Double] = []) {
         guard x.isFinite,up.isFinite else { return }
         let next = allowFine && (fine ? up > 12 : up >= 36)
         if next != fine {
@@ -209,8 +209,13 @@ struct TimelineDrag {
         guard snap,!fine else { return }
         let target = time
         let points = chapters.filter { $0.start > 0 && $0.start < duration }
-        if let nearest = points.min(by:{ abs($0.start-target) < abs($1.start-target) }),
-           abs(nearest.start-target) <= Self.threshold(duration,0.012,1,4) {
+        let tolerance = Self.threshold(duration,0.012,1,4)
+        let nearest = points.min(by:{ abs($0.start-target) < abs($1.start-target) })
+        if let peak = peaks.min(by:{ abs($0-target) < abs($1-target) }),
+           abs(peak-target) <= tolerance,abs(peak-target) < (nearest.map { abs($0.start-target) } ?? .infinity) {
+            time = peak
+            chapter = "高能时刻"
+        } else if let nearest,abs(nearest.start-target) <= tolerance {
             time = nearest.start
             chapter = nearest.text.isEmpty ? "章节" : nearest.text
         }

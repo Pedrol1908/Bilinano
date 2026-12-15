@@ -107,7 +107,8 @@ struct DetailPlayer: View {
     @AppStorage("realTimeLive") private var realtime = true
     @Environment(\.scenePhase) private var phase
     @State private var area = 0
-    @State private var related: [Media] = []
+    private var related:[Media] { engine.recommendations }
+    @State private var drawerOpen = false
     private var segments:[Chapter] { engine.chapters }
     @State private var storyRetry = 0
     @State private var tags:[String] = []
@@ -143,6 +144,7 @@ struct DetailPlayer: View {
     @State private var videoNotes = false
     @State private var sponsorCompose = false
     @AppStorage("paiSurface") private var useSurface = true
+    @AppStorage("playerHeat") private var playerHeat = false
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @State private var expanded = false
     @State private var portraitAction = false
@@ -167,7 +169,7 @@ struct DetailPlayer: View {
         return actions
     }
     private var editing:Bool {
-        area == 1 || selectingEpisode || updatingFolders != nil || unfollow != nil ||
+        area == 1 || drawerOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
             coinTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
     }
     var body: some View {
@@ -200,6 +202,14 @@ struct DetailPlayer: View {
             }
         }
         .background(Color.canvas)
+        .accessibilityHidden(drawerOpen)
+        .overlay {
+            if drawerOpen {
+                PlayerDrawer(engine:engine,open:$drawerOpen)
+                    .transition(.move(edge:.trailing).combined(with:.opacity))
+            }
+        }
+        .animation(.easeOut(duration:0.2),value:drawerOpen)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar(custom ? .hidden : .visible, for: .navigationBar)
@@ -262,9 +272,17 @@ struct DetailPlayer: View {
                 start()
             }
         }
+        .task(id:custom && playerHeat ? engine.heatKey : "") {
+            await engine.loadHeat(custom && playerHeat ? engine.heatKey : "")
+        }
         .onReceive(NotificationCenter.default.publisher(for:.sponsorChanged)) { _ in engine.refreshSponsor() }
         .onChange(of:editing) { engine.interacting = editing }
-        .onChange(of:entry.id) { related = []; relatedError = nil; area = 0 }
+        .onChange(of:entry.id) { drawerOpen = false; relatedError = nil; area = 0 }
+        .onChange(of:expanded) { if !expanded { drawerOpen = false } }
+        .onChange(of:engine.canShowDrawer) { if !engine.canShowDrawer { drawerOpen = false } }
+        .onChange(of:engine.storyPrompt != nil || engine.controlsLocked || engine.inPictureInPicture || engine.error != nil) {
+            drawerOpen = false
+        }
         .onChange(of:library.historyScope) {
             updatingFolders = nil; unfollow = nil; coinTarget = nil
             if !engine.reloadAfterLogin() { close() }
@@ -370,7 +388,7 @@ struct DetailPlayer: View {
                 .id(custom)
             if custom && !engine.controlsLocked && engine.storyPrompt == nil {
                 if engine.error == nil {
-                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,close:{ close() },
+                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,close:{ close() },
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
                         sponsor:{ sponsorCompose = true },info:{ showInformation = true })
@@ -480,7 +498,14 @@ struct DetailPlayer: View {
                             if !related.isEmpty {
                                 Text("相关推荐").font(.headline)
                                 LazyVStack(spacing: 8) {
-                                    ForEach(related) { VideoCard(item: $0, compact: true) }
+                                    ForEach(related) { video in
+                                        HStack(spacing:4) {
+                                            VideoCard(item:video,compact:true)
+                                            if engine.canShowDrawer,VideoUpNext.valid(video,current:entry.bv) {
+                                                DrawerActions(engine:engine,item:video)
+                                            }
+                                        }
+                                    }
                                 }
                             } else if let relatedError {
                                 HStack {
@@ -512,7 +537,7 @@ struct DetailPlayer: View {
         let current = entry
         let scope = library.historyScope
         guard !key.isEmpty,!engine.offline else {
-            warmDiscussion = nil; related = []; relatedError = nil; preparingRelated = false
+            warmDiscussion = nil; engine.recommendations = []; relatedError = nil; preparingRelated = false
             return
         }
         let subject = Subject(id:String(current.aid),type:1)
@@ -534,7 +559,7 @@ struct DetailPlayer: View {
             let rows = try? await Service.shared.related(current.bv)
             try Task.checkCancellation()
             guard key == detailKey else { return }
-            if let rows { related = rows } else { relatedError = "相关推荐暂不可用" }
+            if let rows { engine.recommendations = rows } else { relatedError = "相关推荐暂不可用" }
             preparingRelated = false
             _ = await comments
         } catch {
@@ -585,6 +610,9 @@ struct DetailPlayer: View {
             Menu {
                 if !engine.live {
                     Toggle("BiliPai 播放控件",isOn:$useSurface).disabled(engine.inPictureInPicture)
+                }
+                if engine.canShowDrawer,!engine.upcoming.items.isEmpty || !related.isEmpty {
+                    Button { drawerOpen = true } label: { Label("相关推荐与待播队列",systemImage:"list.bullet") }
                 }
                 Button { showInformation = true } label: { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
                 if !engine.live,entry.aid > 0 { Button { videoNotes = true } label: { Label("视频笔记",systemImage:"note.text") } }

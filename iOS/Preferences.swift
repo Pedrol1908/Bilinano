@@ -24,7 +24,7 @@ enum PrivacyFields {
 enum ConfigProfile {
     static let sections = [
         "appearance":["glass","coverRatio","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
-        "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel"],
+        "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","nextVideoPrompt","playerDrawerHint","continueRelated"],
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
@@ -65,6 +65,9 @@ enum ConfigProfile {
                     if let n = RateChoices.parse(raw.text),key != "holdRate" || n >= 1 { values[key] = Double((n*100).rounded())/100 }
                 } else if key == "defaultAudio" {
                     if Pai.audioQuality[raw.int] != nil || [Pai.autoAudio,Pai.followLastAudio].contains(raw.int) { values[key] = raw.int }
+                } else if let accepted = ["phoneExpansion":[0,1,2,3],"nextVideoPrompt":[0,1,2],
+                            "playerControlsTimeout":[-1,0,8,15,30],"playerCollapseMode":Array(0...8)][key] {
+                    if let n = Int(raw.text),accepted.contains(n) { values[key] = n }
                 } else if key == "quality" {
                     if Pai.quality[raw.int] != nil { values[key] = raw.int }
                 } else if key == "tint" {

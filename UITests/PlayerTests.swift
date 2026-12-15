@@ -103,6 +103,19 @@ final class PlayerTests:XCTestCase {
         play.tap()
         expectPlayLabel("播放")
         try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-expanded.png"))
+        let panel = app.buttons["pai-drawer"]
+        XCTAssertTrue(panel.waitForExistence(timeout:10))
+        panel.tap()
+        let middle = app.buttons["drawer-chapter-8"]
+        XCTAssertTrue(middle.waitForExistence(timeout:10))
+        XCTAssertTrue(middle.isHittable)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-drawer.png"))
+        middle.tap()
+        XCTAssertTrue(middle.waitForNonExistence(timeout:8))
+        let clock = app.staticTexts["pai-clock"]
+        let arrived = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label BEGINSWITH %@", "00:08"),object:clock)
+        XCTAssertEqual(XCTWaiter.wait(for:[arrived],timeout:8),.completed)
+        expectPlayLabel("播放")
         expand.tap()
         XCTAssertTrue(tools.waitForNonExistence(timeout:8))
         expectGeometry(wide:false)

@@ -99,7 +99,7 @@ getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs
 getReplyReply addReply uploadCommentImage uploadPrivateMessageImage likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getUpowerRank getMemberGuard getSpaceMedalWall getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi updateBangumiFollowStatus updateBangumiFollowStatusBatch getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList
-reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot
+reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
 searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
@@ -269,6 +269,8 @@ ports = {
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
     "Danmaku.swift": "DanmakuProto DanmakuParser",
+    "VideoQueuePolicy.swift PlayerDrawer.swift": "PlaylistManager EndScreenNextPromptPolicy PlayerUpNextAndDrawerOverlays VideoPlayerSection SettingsManager",
+    "ProgressHeatPolicy.swift": "PbpModels PbpProgressPolicy DanmakuContentRepository DanmakuRepository VideoProgressScrubbingPolicy VideoRepository VideoPlaybackViewModel VideoPlayerSection VideoProgressBar PortraitProgressBar",
 }
 mapping = {}
 for targets, refs in ports.items():
@@ -277,6 +279,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoQueuePolicy.swift PlayerDrawer.swift": ["EndScreenNextPromptPolicyTest", "VideoProgressScrubbingPolicyTest"],
+    "ProgressHeatPolicy.swift": ["PbpProgressPolicyTest", "VideoProgressScrubbingPolicyTest"],
     "CommentBlockPolicy.swift CommentBlockSettings.swift": ["LocalCommentBlockTest", "CommentMediaPolicyTest", "ReplyComponentsPolicyTest"],
     "PlayerSurface.swift PlayerSurfacePolicy.swift": ["VideoDetailFullscreenOrientationPolicyTest", "PlayerOrientationPolicyTest", "VideoshotDataTest", "VideoDetailScrollCoordinatorTest", "VideoProgressScrubbingPolicyTest", "SeekPreviewBubblePolicyTest"],
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift": [

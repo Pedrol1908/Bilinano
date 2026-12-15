@@ -329,6 +329,87 @@ import MediaPlayer
     private(set) var countdown: Date?
     private(set) var afterCurrent = false
     let subtitles = CaptionSession()
+    private(set) var heat:ProgressHeat?
+    private(set) var highlights:[Double] = []
+    private(set) var jumpSuggestion:NextHighlight?
+    @ObservationIgnored private var suggestionTimer:Task<Void,Never>?
+    var heatKey:String {
+        guard ready,!audioOnly,!live,!storySwitching,let item = source,
+              item.cid > 0,duration.isFinite,duration > 0,duration <= 86400 else { return "" }
+        return "\(iteration)-\(item.key)-\(offline)"
+    }
+    private func refreshHighlights() {
+        highlights = heat?.peaks(duration:duration,chapters:chapters) ?? []
+    }
+    func loadHeat(_ key:String) async {
+        heat = nil
+        highlights = []
+        guard !key.isEmpty,key == heatKey,let item = source else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if testingMedia || BranchPreview.enabled { return }
+        #endif
+        let total = duration
+        let copy = localCopy
+        guard !offline || copy != nil else { return }
+        // Give the player and its current segment priority.
+        do { try await Task.sleep(for:.milliseconds(750)) } catch { return }
+        guard !Task.isCancelled,key == heatKey else { return }
+        var result:ProgressHeat?
+        if !offline {
+            result = try? await Service.shared.progressHeat(item,duration:total)
+        }
+        guard !Task.isCancelled,key == heatKey,historyScope == library?.historyScope else { return }
+        if result == nil {
+            result = await Self.density(item.cid,duration:total,local:copy)
+        }
+        guard !Task.isCancelled,key == heatKey,historyScope == library?.historyScope else { return }
+        heat = result
+        refreshHighlights()
+    }
+    private nonisolated static func density(_ cid:Int,duration:Double,local:SavedVideo?) async -> ProgressHeat? {
+        guard var bins = DanmakuDensity(duration:duration) else { return nil }
+        let count = CacheInventory.count(duration:Int(ceil(duration)))
+        // Reduce each segment immediately so long videos don't retain every comment.
+        for section in 1...count {
+            if Task.isCancelled { return nil }
+            let rows:[Bullet]
+            do {
+                if let local {
+                    rows = try await CacheTransfer.bullets(local,segment:section)
+                } else {
+                    let data = try await Service.shared.segment(cid:cid,number:section)
+                    rows = try Danmaku.parse(data)
+                }
+            } catch {
+                if Task.isCancelled { return nil }
+                if let failure = error as? Failure,[401,403,412,429].contains(failure.code) { return nil }
+                continue
+            }
+            for row in rows { bins.add(row.start) }
+        }
+        return bins.heat
+    }
+    private func clearJumpSuggestion() {
+        suggestionTimer?.cancel()
+        suggestionTimer = nil
+        jumpSuggestion = nil
+    }
+    func doubleTapSeek(_ seconds:Int,custom:Bool) {
+        guard ready,!live,!controlsLocked,!inPictureInPicture,storyPrompt == nil,!storySwitching else { return }
+        seek(clock + Double(seconds))
+        guard custom,seconds > 0,UserDefaults.standard.object(forKey:"jumpSuggestion") as? Bool != false,
+              let candidate = NextHighlight.after(clock,duration:duration,peaks:highlights,chapters:chapters) else { return }
+        jumpSuggestion = candidate
+        suggestionTimer = Task { [weak self] in
+            do { try await Task.sleep(for:.milliseconds(3200)) } catch { return }
+            self?.jumpSuggestion = nil
+        }
+    }
+    func acceptJump(_ candidate:NextHighlight) {
+        guard candidate == jumpSuggestion,ready,!controlsLocked,!inPictureInPicture,
+              storyPrompt == nil,!storySwitching,candidate.time > clock,candidate.time < duration else { return }
+        seek(candidate.time)
+    }
     private(set) var bullets: [Bullet] = []
     private(set) var resumeSuggestion: ResumeSuggestion?
     var suggestion: (cid: Int, position: Int)? {
@@ -354,6 +435,33 @@ import MediaPlayer
             historyScope == library?.historyScope && owner == library?.account?.id
     }
     @ObservationIgnored var playlist:[Media] = []
+    var upcoming = VideoUpNext()
+    var recommendations:[Media] = []
+    var canShowDrawer:Bool {
+        guard let source,let library else { return false }
+        return !audioOnly && !offline && !live && !usingProjection && !watchLater && playlist.isEmpty &&
+            !library.privacy.locked && historyScope == library.historyScope && owner == library.account?.id &&
+            source.episode == 0 && source.interactive != true && story == nil && storyPrompt == nil && !storySwitching
+    }
+    var nextSuggestion:Media? {
+        guard canShowDrawer,let source,!afterCurrent,!interacting,!abLoop.isActive else { return nil }
+        let prefs = UserDefaults.standard
+        let mode = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
+        let lastPart = parts.isEmpty || parts.last?.id == source.cid
+        return upcoming.next(current:source.bv,related:recommendations,mode:mode,
+            allowRelated:prefs.bool(forKey:"continueRelated") && episodeGuide.continuation(source).isEmpty,
+            hasNextPart:!lastPart)
+    }
+    func playFromDrawer(_ video:Media) {
+        guard let library,let source,canShowDrawer,!controlsLocked,!inPictureInPicture,
+              VideoUpNext.valid(video,current:source.bv),
+              upcoming.items.contains(video) || recommendations.contains(video) else { return }
+        start(video,library:library,jump:0,continuing:true,forcedPlay:true)
+    }
+    func putInDrawer(_ item:Media,first:Bool) {
+        guard let source,canShowDrawer,recommendations.contains(item) || upcoming.items.contains(item) else { return }
+        upcoming.put(item,first:first,current:source.bv)
+    }
     @ObservationIgnored var watchLater = false
     @ObservationIgnored var interacting = false
     @ObservationIgnored private var continuing = false
@@ -612,6 +720,10 @@ import MediaPlayer
     }
     func reloadAfterLogin() -> Bool {
         guard let library,let selected = source else { return true }
+        if historyScope != library.historyScope || owner != library.account?.id {
+            upcoming = VideoUpNext()
+            recommendations = []
+        }
         if owner == library.account?.id {
             if historyScope != library.historyScope { stop(); return false }
             return true
@@ -645,6 +757,7 @@ import MediaPlayer
         self.continuing = continuing
         onlineRequested = online
         original = input
+        upcoming.remove(input.bv)
         var chosen = input
         if let part { chosen.cid = part; chosen.progress = 0; chosen.viewedAt = 0 }
         source = chosen
@@ -1592,6 +1705,7 @@ import MediaPlayer
                     self.comments?.cancel()
                     self.bullets = []; self.currentSegment = 0
                     self.chapters = []
+                    self.clearJumpSuggestion(); self.heat = nil; self.highlights = []
                     self.subtitles.reset()
                     self.hasPlayed = false; self.lastSaved = 0
                     self.startedAt = Int(Date.now.timeIntervalSince1970)
@@ -1643,6 +1757,7 @@ import MediaPlayer
     func setPlayerDetails(_ info:Wire, for key:String) {
         guard source?.key == key, !offline, !audioOnly,historyScope == library?.historyScope else { return }
         chapters = Chapter.normalized(info["view_points"].list,duration:duration)
+        refreshHighlights()
         let data = info["subtitle"]
         subtitles.prepare(CaptionTrack.read(data["subtitles"].list),preferred:data["lan"].text,
                           saved:nil,muted:volume == 0)
@@ -1958,6 +2073,7 @@ import MediaPlayer
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool) {
         guard !live, value.isFinite else { return }
+        clearJumpSuggestion()
         if !automatic { dismissSponsorSkip(); sponsorCursor.seek(value,rows:sponsorSegments) }
         else { sponsorCursor.endMute() }
         sponsorMarker = nil
@@ -2018,6 +2134,11 @@ import MediaPlayer
         let next = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:current,count:entries.count,
                              autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:advance),
                              interacting:interacting)
+        if let candidate = nextSuggestion,
+           !upcoming.items.isEmpty || next == .stop {
+            start(candidate,library:library,jump:0,continuing:true,forcedPlay:true)
+            return
+        }
         switch next {
         case .stop: return
         case .repeatCurrent: consumedCuts = []; seek(0); play()
@@ -2030,6 +2151,9 @@ import MediaPlayer
     func stop() {
         controlsLocked = false
         iteration = UUID()
+        clearJumpSuggestion()
+        recommendations = []
+        heat = nil; highlights = []
         if let saved = heldRate.release(force:true) { rate = saved; player.defaultRate = saved }
         if let routeToken { NotificationCenter.default.removeObserver(routeToken) }
         routeToken = nil

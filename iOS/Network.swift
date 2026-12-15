@@ -422,6 +422,25 @@ actor Service {
         return try decode(raw.0)
     }
 
+    // This endpoint belongs to the public media CDN, outside exchange's signed-in
+    // API allowlist. Never include account headers, access keys or session cookies.
+    func progressHeat(_ media:Media,duration:Double) async throws -> ProgressHeat? {
+        guard media.cid > 0,
+              var components = URLComponents(string:Endpoint.getPbpData.url),
+              components.scheme == "https",components.host == "bvc.bilivideo.com",
+              components.path == "/pbp/data" else { return nil }
+        var fields = [URLQueryItem(name:"cid",value:String(media.cid))]
+        if !media.bv.isEmpty { fields.append(URLQueryItem(name:"bvid",value:media.bv)) }
+        if media.aid > 0 { fields.append(URLQueryItem(name:"aid",value:String(media.aid))) }
+        components.queryItems = fields
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url:url,timeoutInterval:4)
+        request.httpShouldHandleCookies = false
+        let (data,response) = try await http.data(for:request)
+        guard let httpResponse = response as? HTTPURLResponse,httpResponse.statusCode == 200,
+              data.count <= 2_000_000 else { return nil }
+        return try ProgressHeat(data:Wire(data:data),duration:duration)
+    }
     func segment(cid: Int, number: Int, wifi:Bool = false) async throws -> Data {
         try await exchange(.getDanmakuSeg, ["type":"1","oid":"\(cid)","segment_index":"\(number)"],wifi:wifi).0
     }
