@@ -172,8 +172,7 @@ struct DetailPlayer: View {
         area == 1 || drawerOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
             coinTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
     }
-    var body: some View {
-        @Bindable var model = engine
+    private var playbackLayout:some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height * 1.15
             let split = !expanded && landscape && geo.size.width >= 900 && widePanel
@@ -219,7 +218,9 @@ struct DetailPlayer: View {
         .onChange(of:custom) { if !custom { expanded = false } }
         .onChange(of:entry.key) { folded = false; suppressFold = false }
         .onChange(of:area) { folded = false; suppressFold = false }
-        .toolbar {
+    }
+    private var playbackNavigation:some View {
+        playbackLayout.toolbar {
             if let url = entry.link {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
@@ -262,7 +263,16 @@ struct DetailPlayer: View {
                 }
             }
         }
-        .modifier(PlaybackInputs(engine:engine,enabled:!engine.controlsLocked && !editing && !showInformation && !showingCaptions && engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary))
+    }
+    private var acceptsInput:Bool {
+        !engine.controlsLocked && !editing && !showInformation && !showingCaptions &&
+        engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary
+    }
+    private var drawerUnavailable:Bool {
+        engine.storyPrompt != nil || engine.controlsLocked || engine.inPictureInPicture || engine.error != nil
+    }
+    private var playbackSession:some View {
+        playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput))
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
         .onChange(of:library.ready,initial:true) {
@@ -280,7 +290,7 @@ struct DetailPlayer: View {
         .onChange(of:entry.id) { drawerOpen = false; relatedError = nil; area = 0 }
         .onChange(of:expanded) { if !expanded { drawerOpen = false } }
         .onChange(of:engine.canShowDrawer) { if !engine.canShowDrawer { drawerOpen = false } }
-        .onChange(of:engine.storyPrompt != nil || engine.controlsLocked || engine.inPictureInPicture || engine.error != nil) {
+        .onChange(of:drawerUnavailable) {
             drawerOpen = false
         }
         .onChange(of:library.historyScope) {
@@ -291,7 +301,9 @@ struct DetailPlayer: View {
         #if DEBUG && targetEnvironment(simulator)
         .task { await exercisePlayback() }
         #endif
-        .task(id:"\(entry.room)-\(phase)-\(realtime)-\(library.account?.id ?? 0)") {
+    }
+    private var playbackData:some View {
+        playbackSession.task(id:"\(entry.room)-\(phase)-\(realtime)-\(library.account?.id ?? 0)") {
             guard entry.kind == .live,phase == .active else { return }
             await chat.run(room:entry.room,owner:library.account?.id ?? 0,enabled:realtime)
         }
@@ -326,7 +338,10 @@ struct DetailPlayer: View {
                 if !Task.isCancelled,request.id == target?.id { reactionError = "互动状态暂不可用" }
             }
         }
-        .problem($model.notice)
+    }
+    private var playbackSheets:some View {
+        @Bindable var model = engine
+        return playbackData.problem($model.notice)
         .sheet(isPresented:$showingCaptions) {
             CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
         }
@@ -342,7 +357,9 @@ struct DetailPlayer: View {
                 if liked { actions?.liked = true }
             }
         }
-        .sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
+    }
+    var body:some View {
+        playbackSheets.sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
         .sheet(isPresented:$tools) {
             NavigationStack { BulletPreferences().toolbar { Button("完成") { tools = false } } }
         }

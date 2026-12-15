@@ -395,52 +395,55 @@ struct PlayerSurface: View {
             }.background(LinearGradient(colors:[.clear,.black.opacity(0.76)],startPoint:.top,endPoint:.bottom))
         }
     }
-    var body: some View {
+    private func display(_ size:CGSize) -> some View {
+        ZStack {
+            if showing {
+                chrome
+                if let preview { bubble(preview,size:size).offset(y:position == 2 ? 12 : -12) }
+                else if engine.ready && !engine.busy && !engine.buffering && size.height > 164 {
+                    center.offset(y:position == 2 ? 10 : -10)
+                }
+            } else {
+                VStack(spacing:0) {
+                    if position != 2 { Spacer(minLength:0) }
+                    timeline(false)
+                    if position == 2 { Spacer(minLength:0) }
+                }.allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth:.infinity,maxHeight:.infinity)
+        .overlay(alignment:prompt == 1 ? .topTrailing : .bottomTrailing) { nextCard }
+        .overlay(alignment:.bottom) {
+            if hasPanel,hintEnabled,showing,hintVisible,size.width > 650,
+               engine.canShowDrawer,preview == nil,!drawerOpen {
+                Button { drawerOpen = true } label: {
+                    Label("更多推荐",systemImage:"chevron.up").font(.caption.weight(.semibold))
+                        .padding(.horizontal,12).frame(height:30).background(.black.opacity(0.38),in:.capsule)
+                }
+                .simultaneousGesture(DragGesture(minimumDistance:8).onEnded { swipe in
+                    if swipe.translation.height < -14 { drawerOpen = true }
+                })
+                .padding(.bottom,5)
+            }
+        }
+        .task(id:showing && hasPanel && !drawerOpen) {
+            hintVisible = true
+            do { try await Task.sleep(for:.seconds(5)) } catch { return }
+            hintVisible = false
+        }
+        .overlay(alignment:.bottomTrailing) {
+            if let next = engine.jumpSuggestion,preview == nil,engine.lastSponsorSkip == nil,
+               !engine.inPictureInPicture,next.time > engine.clock {
+                Button { engine.acceptJump(next) } label: {
+                    Label(next.label,systemImage:"forward.end.fill").font(.caption.bold()).lineLimit(1)
+                        .padding(.horizontal,13).frame(height:35).background(.black.opacity(0.78),in:.capsule)
+                }.padding(.trailing,14).padding(.bottom,expanded ? 84 : 62)
+            }
+        }
+    }
+    var body:some View {
         GeometryReader { geo in
-            ZStack {
-                if showing {
-                    chrome
-                    if let preview { bubble(preview,size:geo.size).offset(y:position == 2 ? 12 : -12) }
-                    else if engine.ready && !engine.busy && !engine.buffering && geo.size.height > 164 {
-                        center.offset(y:position == 2 ? 10 : -10)
-                    }
-                } else {
-                    VStack(spacing:0) {
-                        if position != 2 { Spacer(minLength:0) }
-                        timeline(false)
-                        if position == 2 { Spacer(minLength:0) }
-                    }.allowsHitTesting(false)
-                }
-            }
-            .frame(maxWidth:.infinity,maxHeight:.infinity)
-            .overlay(alignment:prompt == 1 ? .topTrailing : .bottomTrailing) { nextCard }
-            .overlay(alignment:.bottom) {
-                if hasPanel,hintEnabled,showing,hintVisible,geo.size.width > 650,
-                   engine.canShowDrawer,preview == nil,!drawerOpen {
-                    Button { drawerOpen = true } label: {
-                        Label("更多推荐",systemImage:"chevron.up").font(.caption.weight(.semibold))
-                            .padding(.horizontal,12).frame(height:30).background(.black.opacity(0.38),in:.capsule)
-                    }
-                    .simultaneousGesture(DragGesture(minimumDistance:8).onEnded { swipe in
-                        if swipe.translation.height < -14 { drawerOpen = true }
-                    })
-                    .padding(.bottom,5)
-                }
-            }
-            .task(id:showing && hasPanel && !drawerOpen) {
-                hintVisible = true
-                do { try await Task.sleep(for:.seconds(5)) } catch { return }
-                hintVisible = false
-            }
-            .overlay(alignment:.bottomTrailing) {
-                if let next = engine.jumpSuggestion,preview == nil,engine.lastSponsorSkip == nil,
-                   !engine.inPictureInPicture,next.time > engine.clock {
-                    Button { engine.acceptJump(next) } label: {
-                        Label(next.label,systemImage:"forward.end.fill").font(.caption.bold()).lineLimit(1)
-                            .padding(.horizontal,13).frame(height:35).background(.black.opacity(0.78),in:.capsule)
-                    }.padding(.trailing,14).padding(.bottom,expanded ? 84 : 62)
-                }
-            }
+            display(geo.size)
             .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
             .shadow(color:.black.opacity(0.45),radius:2,y:1)
             .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:showing)
