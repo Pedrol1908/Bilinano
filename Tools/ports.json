@@ -142,14 +142,26 @@
   "SleepTimerPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/audio/player/SleepTimerFadePolicy.kt"
   ],
-  "SponsorBlockPolicy.swift SponsorBlockSettings.swift": [
+  "SponsorLibraryPolicy.swift SponsorLibraryView.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockConfigStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SponsorContributionDraftMemory.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorStoreTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/SponsorContributionDraftMemoryTest.kt"
+  ],
+  "SponsorBlockPolicy.swift SponsorBlockSettings.swift": [
     "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt"
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockConfigStore.kt"
   ],
   "PlayerSurface.swift PlayerSurfacePolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
@@ -160,6 +172,7 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoshotResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewBubble.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewFilmstrip.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitProgressBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerControlsAutoHide.kt",
@@ -168,7 +181,11 @@
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseState.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/CollapsedPlayerControls.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoActionSection.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPhoneContent.kt"
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPhoneContent.kt",
+    "app/src/test/java/com/android/purebilibili/data/model/response/VideoshotDataTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinatorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewBubblePolicyTest.kt"
   ],
   "LivePlaybackPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",

@@ -1,0 +1,277 @@
+// GPL-3.0 · LocalSponsorStore, SponsorBlockPlaybackSession and SponsorContributionDraftMemory
+import Foundation
+
+enum SponsorMode: String, CaseIterable, Codable, Sendable {
+    case hybrid = "HYBRID", localOnly = "LOCAL_ONLY", remoteOnly = "REMOTE_ONLY"
+    var title: String {
+        switch self {
+        case .hybrid: return "远程优先"
+        case .localOnly: return "仅本地"
+        case .remoteOnly: return "仅远程服务器"
+        }
+    }
+}
+
+extension LocalSponsorLibrary {
+    func query(_ item: Media, duration: Double) -> [SponsorSegment] {
+        guard !item.bv.trimmed.isEmpty else { return [] }
+        var rows = segments.filter {
+            $0.bvid == item.bv && (item.cid == 0 || $0.cid == 0 || item.cid == $0.cid)
+        }.map { $0.toSponsorSegment() }
+        if item.mid > 0, let rule = upRules.first(where:{ $0.upMid == item.mid }) {
+            rows += LocalSponsorPolicy.upRuleSegments(rule:rule,bvid:item.bv,cid:item.cid,videoDurationSeconds:duration)
+        }
+        let relevant = suppressed.filter { $0.bvid == item.bv }
+        return rows.filter { !LocalSponsorPolicy.isSuppressed(relevant,bvid:item.bv,cid:item.cid,segment:$0) }
+    }
+
+    mutating func save(_ drafts: [SponsorSegmentDraft], for item: Media, duration: Double, now: Int,
+                       confirm: Bool = false) throws {
+        guard !item.bv.trimmed.isEmpty, item.cid > 0, let length = SponsorBlockContribution.ms(duration),
+              !drafts.isEmpty, drafts.count <= LocalSponsorPolicy.segmentLimit,
+              drafts.allSatisfy({ SponsorBlockContribution.valid($0,durationMs:length) }) else {
+            throw Failure("请检查片段的时间、类别和动作")
+        }
+        var restoring = Set<String>()
+        var records = [LocalSponsorSegmentRecord]()
+        let source = confirm ? "local_confirmed" : "local_manual"
+        for draft in drafts {
+            let existing = (records + segments).first { record in
+                record.bvid == item.bv && (record.cid == item.cid || (confirm && record.cid == 0)) &&
+                    (confirm || record.source == source) && record.category == draft.category &&
+                    record.actionType == draft.actionType && abs(record.startMs - draft.startMs) <= 1 &&
+                    abs(record.endMs - draft.endMs) <= 1 &&
+                    !LocalSponsorPolicy.isSuppressed(suppressed,bvid:item.bv,cid:item.cid,segment:record.toSponsorSegment())
+            }
+            let row = existing ?? LocalSponsorSegmentRecord(id:"local_" + UUID().uuidString,bvid:item.bv,
+                cid:item.cid,videoTitle:item.title,upMid:item.mid,upName:item.name,
+                startMs:draft.startMs,endMs:draft.endMs,category:draft.category,actionType:draft.actionType,
+                source:source,createdAtMs:now,updatedAtMs:now)
+            records.append(row)
+            restoring.insert(LocalSponsorPolicy.fingerprint(category:row.category,startMs:row.startMs,endMs:row.endMs))
+        }
+        var ids = Set<String>()
+        segments = Array((records + segments).filter { ids.insert($0.id).inserted }.prefix(LocalSponsorPolicy.segmentLimit))
+        suppressed.removeAll {
+            $0.bvid == item.bv && ($0.cid == 0 || $0.cid == item.cid) && restoring.contains($0.fingerprint)
+        }
+    }
+
+    mutating func suppress(_ row: SponsorSegment, for item: Media, now: Int) {
+        guard row.local,!item.bv.isEmpty,item.cid > 0 else { return }
+        let key = LocalSponsorPolicy.fingerprint(category:row.category,startMs:row.startMs,endMs:row.endMs)
+        segments.removeAll { $0.id == row.uuid && $0.bvid == item.bv && ($0.cid == 0 || $0.cid == item.cid) }
+        suppressed.removeAll { $0.bvid == item.bv && $0.cid == item.cid && $0.fingerprint == key }
+        suppressed.insert(SuppressedSponsorSegment(bvid:item.bv,cid:item.cid,segmentId:row.uuid,
+                                                   fingerprint:key,createdAtMs:now),at:0)
+        suppressed = Array(suppressed.prefix(LocalSponsorPolicy.suppressedLimit))
+    }
+
+    mutating func upsert(_ input: LocalSponsorUpRule, now: Int) {
+        guard input.upMid > 0, input.skipIntroSeconds.isFinite, input.skipOutroSeconds.isFinite else { return }
+        var rule = input
+        rule.skipIntroSeconds = min(300,max(0,input.skipIntroSeconds))
+        rule.skipOutroSeconds = min(300,max(0,input.skipOutroSeconds))
+        rule.updatedAtMs = now
+        upRules.removeAll { $0.upMid == rule.upMid }
+        guard rule.skipIntroSeconds > 0 || rule.skipOutroSeconds > 0 else { return }
+        upRules.insert(rule,at:0)
+        upRules = Array(upRules.prefix(LocalSponsorPolicy.upRuleLimit))
+    }
+
+    mutating func changeCategory(_ id: String, to category: String, now: Int) throws {
+        guard let index = segments.firstIndex(where:{ $0.id == id }),
+              SponsorBlockContribution.actions(category).contains(segments[index].actionType) else {
+            throw Failure("该片段不存在或类别不支持原片段动作")
+        }
+        segments[index].category = category
+        segments[index].updatedAtMs = now
+    }
+}
+
+struct SponsorFile: Sendable {
+    let url: URL
+    static let maxBytes = 12 * 1024 * 1024
+    static func decode(_ data: Data) throws -> LocalSponsorLibrary {
+        guard data.count <= maxBytes else { throw Failure("片段库不能大于 12 MB") }
+        let library = try JSONDecoder().decode(LocalSponsorLibrary.self,from:data)
+        guard library.version == 1,
+              library.segments.count <= LocalSponsorPolicy.segmentLimit,
+              library.upRules.count <= LocalSponsorPolicy.upRuleLimit,
+              library.suppressed.count <= LocalSponsorPolicy.suppressedLimit else { throw Failure("片段库版本或记录数量超出支持范围") }
+        return library
+    }
+    func read() throws -> LocalSponsorLibrary {
+        guard FileManager.default.fileExists(atPath:url.path) else { return LocalSponsorLibrary() }
+        return try Self.decode(Data(contentsOf:url,options:.mappedIfSafe))
+    }
+    static func encode(_ library:LocalSponsorLibrary) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
+        let bytes = try encoder.encode(library)
+        guard bytes.count <= maxBytes else { throw Failure("片段库超过 12 MB，无法保存") }
+        return bytes
+    }
+    @discardableResult func edit(_ change:(inout LocalSponsorLibrary,Int) throws -> Void) throws -> LocalSponsorLibrary {
+        var value = try read()
+        try change(&value,Int(Date().timeIntervalSince1970 * 1000))
+        let bytes = try Self.encode(value)
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try bytes.write(to:url,options:.atomic)
+        return value
+    }
+}
+
+actor SponsorStore {
+    static let shared = SponsorStore()
+    private let file = SponsorFile(url:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("BiliPai/sponsor_block_local_library.json"))
+    func read() throws -> LocalSponsorLibrary { try file.read() }
+    @discardableResult func edit(_ change:@Sendable (inout LocalSponsorLibrary,Int) throws -> Void) throws -> LocalSponsorLibrary {
+        try file.edit(change)
+    }
+    func merge(_ url:URL) throws -> (LocalSponsorLibrary,Int) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        guard let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size <= SponsorFile.maxBytes
+        else { throw Failure("片段库不能大于 12 MB") }
+        let imported = try SponsorFile.decode(Data(contentsOf:url,options:.mappedIfSafe))
+        var count = 0
+        let result = try file.edit { current,_ in
+            (current,count) = LocalSponsorPolicy.merge(existing:current,imported:imported)
+        }
+        return (result,count)
+    }
+}
+
+extension Notification.Name {
+    static let sponsorChanged = Notification.Name("BiliPaiSponsorChanged")
+}
+
+enum SponsorResolution {
+    static func segments(remote:[SponsorSegment],local:[SponsorSegment],
+                         config:SponsorBlockConfig,duration:Double) -> [SponsorSegment] {
+        guard config.enabled,duration > 0,duration.isFinite else { return [] }
+        func normalized(_ row:SponsorSegment) -> SponsorSegment? {
+            guard config.behavior(row.category) != .disabled, row.start.isFinite,row.end.isFinite,
+                  row.start >= 0, row.start < duration, row.end >= row.start else { return nil }
+            if row.coversRange && row.end <= row.start { return nil }
+            var value = row
+            value.end = min(duration,row.end)
+            return value
+        }
+        var accepted = [SponsorSegment](), ids = Set<String>(), values = Set<SponsorSegmentDraft>()
+        if config.mode != .localOnly {
+            let ranked = remote.compactMap(normalized).sorted {
+                $0.locked == $1.locked ? $0.votes > $1.votes : $0.locked > $1.locked
+            }
+            for row in ranked where !row.local {
+                let shape = SponsorSegmentDraft(startMs:row.startMs,endMs:row.endMs,category:row.category,actionType:row.action)
+                if values.insert(shape).inserted && ids.insert(row.identity).inserted { accepted.append(row) }
+            }
+        }
+        if config.localEnabled {
+            let candidates = local.compactMap(normalized).sorted { a,b in
+                let longA = !a.coversRange || a.end-a.start >= config.minimum
+                let longB = !b.coversRange || b.end-b.start >= config.minimum
+                if longA != longB { return longA }
+                if a.rule != b.rule { return !a.rule }
+                return a.start < b.start
+            }
+            for row in candidates where row.local && !accepted.contains(where:{ overlaps($0,row) }) {
+                accepted.append(row)
+            }
+        }
+        return accepted.sorted { $0.start == $1.start ? $0.end < $1.end : $0.start < $1.start }
+    }
+    private static func overlaps(_ a:SponsorSegment,_ b:SponsorSegment) -> Bool {
+        if b.action == "poi" { return a.action == "poi" && abs(a.startMs - b.startMs) <= 4000 }
+        if b.action == "full" { return a.action == "full" && a.category == b.category }
+        guard a.coversRange,b.coversRange else { return false }
+        let amount = min(a.endMs,b.endMs) - max(a.startMs,b.startMs)
+        let shorter = min(a.endMs-a.startMs,b.endMs-b.startMs)
+        return amount >= 3000 || (amount > 0 && shorter > 0 && Double(amount) / Double(shorter) >= 0.4)
+    }
+}
+
+struct SponsorCursor {
+    private var consumed = Set<String>()
+    private var once = Set<String>()
+    private(set) var muted = Set<String>()
+    mutating func endMute() { muted.removeAll() }
+    var shouldMute:Bool { !muted.isEmpty }
+    mutating func seek(_ time:Double,rows:[SponsorSegment]) {
+        for row in rows where time <= row.end { consumed.remove(row.identity) }
+        muted = muted.filter { id in rows.contains { $0.identity == id && time >= $0.start && time < $0.end } }
+    }
+    mutating func consume(_ row:SponsorSegment,behavior:SponsorBehavior) {
+        consumed.insert(row.identity)
+        if behavior == .skipOnce { once.insert(row.identity) }
+    }
+    mutating func update(_ time:Double,rows:[SponsorSegment],config:SponsorBlockConfig) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
+        var active = Set<String>()
+        var skip:SponsorSegment?, marker:SponsorSegment?
+        for row in rows where row.coversRange && row.start <= time && time < row.end {
+            let id = row.identity
+            let behavior = config.behavior(row.category)
+            guard behavior != .disabled, behavior != .marker, row.end-row.start >= config.minimum else { continue }
+            if row.action == "mute" && muted.contains(id) && behavior.skips {
+                active.insert(id)
+                continue
+            }
+            guard !consumed.contains(id), !once.contains(id) else { continue }
+            if behavior == .manual {
+                if marker == nil { marker = row }
+            } else if row.action == "mute" {
+                active.insert(id)
+                if behavior == .skipOnce { once.insert(id) }
+            } else if skip == nil {
+                skip = row
+                consume(row,behavior:behavior)
+            }
+        }
+        muted = active
+        return (skip, skip == nil ? marker : nil)
+    }
+}
+
+struct SponsorDraftTarget: Equatable {
+    let session: UUID
+    let bv: String
+    let cid: Int
+}
+
+struct SponsorFields: Equatable, Identifiable {
+    var id = UUID()
+    var start: String?
+    var end: String?
+    var category = "sponsor"
+    var action = "skip"
+
+    func draft(defaultEnd:String,duration:Int) -> SponsorSegmentDraft? {
+        let a = action == "full" ? 0 : SponsorBlockContribution.parseTime(start ?? "0")
+        guard let a else { return nil }
+        let b = action == "full" || action == "poi" ? a : SponsorBlockContribution.parseTime(end ?? defaultEnd)
+        guard let b else { return nil }
+        let row = SponsorSegmentDraft(startMs:a,endMs:b,category:category,actionType:action)
+        return SponsorBlockContribution.valid(row,durationMs:duration) ? row : nil
+    }
+}
+
+struct SponsorDraftMemory {
+    private var key: SponsorDraftTarget?
+    private var entries = [SponsorFields]()
+    private var saved: TimeInterval = 0
+    mutating func remember(_ rows:[SponsorFields],for target:SponsorDraftTarget,now:TimeInterval) {
+        guard target.cid > 0,!target.bv.trimmed.isEmpty,!rows.isEmpty else { return }
+        entries = rows
+        key = target
+        saved = now
+    }
+    mutating func restore(for target:SponsorDraftTarget,now:TimeInterval) -> [SponsorFields]? {
+        guard key == target,now >= saved,now-saved <= 300,!entries.isEmpty else {
+            self = SponsorDraftMemory()
+            return nil
+        }
+        return entries
+    }
+}

@@ -72,6 +72,9 @@ if int(config["CURRENT_PROJECT_VERSION"]) >= 37:
     executions = player_log.count("** TEST EXECUTE SUCCEEDED **") + player_log.count("** TEST SUCCEEDED **")
     check(executions >= 3 and "** TEST EXECUTE FAILED **" not in player_log and "** TEST FAILED **" not in player_log,
           "One or more independent UI tests did not finish successfully")
+if int(config["CURRENT_PROJECT_VERSION"]) >= 131:
+    check("local sponsor two-track mute and volume restore" in read(preview / "fixture-check.txt"),
+          "Local segment audio check is missing")
 if int(config["CURRENT_PROJECT_VERSION"]) >= 130:
     check(executions >= 4 and "testPlayerSurface]' passed" in player_log, "BiliPai player UI test did not pass")
     for name in ("player-inline", "player-expanded", "authors", "loopback"):

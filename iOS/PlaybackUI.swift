@@ -180,7 +180,7 @@ struct DetailPlayer: View {
                     let preferred = min(geo.size.height * (tall ? 0.56 : 0.48),geo.size.width * (tall ? 1.28 : 9/16))
                     let small = folded && canFold && !landscape
                     let height = expanded || landscape ? geo.size.height : (small ? 58 : preferred)
-                    let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorSegments.isEmpty)
+                    let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
                     screen(landscape).frame(height:max(1,height - (bar ? 23 : 0)))
                         .accessibilityHidden(small)
@@ -252,7 +252,16 @@ struct DetailPlayer: View {
             }
         }
         .modifier(PlaybackInputs(engine:engine,enabled:!engine.controlsLocked && !editing && !showInformation && !showingCaptions && engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary))
-        .onAppear { if engine.original == nil { engine.playlist = playlist; engine.watchLater = watchLater; start() } }
+        // Initial restoration binds a new HistoryScope even for a guest. Starting
+        // before that binding would look like an account change and stop the player.
+        .onChange(of:library.ready,initial:true) {
+            if library.ready, engine.original == nil {
+                engine.playlist = playlist
+                engine.watchLater = watchLater
+                start()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:.sponsorChanged)) { _ in engine.refreshSponsor() }
         .onChange(of:editing) { engine.interacting = editing }
         .onChange(of:entry.id) { related = []; relatedError = nil; area = 0 }
         .onChange(of:library.historyScope) {
@@ -638,6 +647,12 @@ struct DetailPlayer: View {
             }
             Text(entry.title).font(.title3.weight(.semibold)).lineSpacing(3).textSelection(.enabled)
             PlaybackCounts(item:entry,engine:engine)
+            if !engine.sponsorSegments.isEmpty {
+                Button { sponsorCompose = true } label: {
+                    Label("空降助手 · \(engine.sponsorSegments.count) 个片段",systemImage:"forward.end")
+                }.font(.footnote)
+            }
+            if engine.sponsorMuted { Label("片段静音中",systemImage:"speaker.slash").font(.caption) }
             CreatorTeam(guide:engine.episodeGuide)
             if let reactionError, target != nil {
                 HStack {
@@ -965,7 +980,12 @@ extension DetailPlayer {
                                         PlaybackCheck.report("Fixture projection failed " + ((error as? Failure)?.message ?? "media") + " " + engine.playbackDiagnostics,name:"fixture")
                                         return
                                     }
-                                    PlaybackCheck.report("Fixture passed: BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump and 1.25x seek, projection and local restore. " + engine.playbackDiagnostics,name:"fixture")
+                                    do { try await engine.exerciseSponsorPlayback() }
+                                    catch {
+                                        PlaybackCheck.report("Sponsor mute test failed " + error.localizedDescription + " " + engine.playbackDiagnostics,name:"fixture")
+                                        return
+                                    }
+                                    PlaybackCheck.report("Fixture passed: local sponsor two-track mute and volume restore, BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump and 1.25x seek, projection and local restore. " + engine.playbackDiagnostics,name:"fixture")
                                     return
                                 }
                                 PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)

@@ -2,16 +2,66 @@
 import SwiftUI
 import AVKit
 
+private extension PlayerShots.Frame {
+    func crop(_ image:CGImage) -> CGImage? {
+        let scaleX = Double(image.width) / Double(width * columns)
+        let scaleY = Double(image.height) / Double(height * rows)
+        return image.cropping(to:CGRect(x:Double(x)*scaleX,y:Double(y)*scaleY,
+                                         width:Double(width)*scaleX,height:Double(height)*scaleY))
+    }
+}
+
+private struct ShotFilmstrip: View {
+    let shots: PlayerShots
+    let target,width: Double
+    @State private var sheets: [URL:UIImage] = [:]
+
+    var body:some View {
+        let tiles = shots.tiles(at:target,width:width)
+        let h = shots.dimensions(width).height
+        let center = width / 2
+        let ordered = tiles.sorted { lhs,rhs in
+            let left = lhs.left + lhs.width / 2 - center
+            let right = rhs.left + rhs.width / 2 - center
+            return abs(left) < abs(right)
+        }
+        let needed = Array(ordered.reduce(into:[URL]()) { addresses, tile in
+            if !addresses.contains(tile.frame.url) { addresses.append(tile.frame.url) }
+        }.prefix(6))
+        ZStack(alignment:.topLeading) {
+            Color.black.opacity(0.6)
+            ForEach(tiles) { tile in
+                if let page = sheets[tile.frame.url]?.cgImage,let cell = tile.frame.crop(page) {
+                    Image(decorative:cell,scale:1).resizable().scaledToFill()
+                        .frame(width:max(1,tile.width-0.75),height:h).clipped().offset(x:tile.left)
+                }
+            }
+            LinearGradient(colors:[.black.opacity(0.55),.clear,.clear,.black.opacity(0.55)],
+                           startPoint:.leading,endPoint:.trailing)
+            Capsule().fill(.white).frame(width:2.5,height:h).offset(x:width/2-1.25)
+        }
+        .frame(width:width,height:h)
+        .clipShape(.rect(cornerRadius:8))
+        .opacity(needed.contains(where:{sheets[$0] != nil}) ? 1 : 0)
+        .task(id:needed) {
+            sheets = sheets.filter { needed.contains($0.key) }
+            do { try await Task.sleep(for:.milliseconds(70)) } catch { return }
+            for url in needed where sheets[url] == nil {
+                if Task.isCancelled { return }
+                let image = await CardImages.shared.image(url,pixels:2048)
+                if !Task.isCancelled,let image { sheets[url] = image }
+            }
+        }
+    }
+}
+
 private struct ShotTile: View {
     let frame: PlayerShots.Frame
     @State private var sprite: UIImage?
     @State private var loaded: URL?
     private var tile: CGImage? {
         guard loaded == frame.url, let image = sprite?.cgImage else { return nil }
-        let scaleX = Double(image.width) / Double(frame.width * frame.columns)
-        let scaleY = Double(image.height) / Double(frame.height * frame.rows)
-        return image.cropping(to: CGRect(x:Double(frame.x) * scaleX,y:Double(frame.y) * scaleY,
-            width:Double(frame.width) * scaleX,height:Double(frame.height) * scaleY))
+        return frame.crop(image)
     }
     var body: some View {
         Group {
@@ -43,7 +93,7 @@ private struct PlayerTimeline: View {
     private var time: Double { proposal ?? engine.dragPreview ?? engine.clock }
     private var chapters: [Chapter] { position == 0 ? [] : engine.chapters }
     private var markers: [SponsorSegment] {
-        SponsorBlockSegments.tracks(engine.sponsorSegments,duration:total,behaviors:engine.sponsorBehaviors)
+        SponsorBlockSegments.tracks(engine.sponsorTracks,duration:total,behaviors:engine.sponsorBehaviors)
     }
 
     var body: some View {
@@ -125,6 +175,7 @@ struct PlayerSurface: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("playerControlsTimeout") private var timeout = 0
     @AppStorage("playerShowShots") private var showShots = true
+    @AppStorage("playerFilmstrip") private var filmstrip = true
     @AppStorage("chapterPosition") private var position = 1
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("jumpSeconds") private var step = 10
@@ -153,7 +204,9 @@ struct PlayerSurface: View {
     private var header: some View {
         HStack(spacing:0) {
             button("chevron.left",expanded ? "退出全屏" : "返回",exit)
-            if expanded {
+            if engine.sponsorMuted {
+                Label("片段静音",systemImage:"speaker.slash.fill").font(.caption).lineLimit(1)
+            } else if expanded {
                 Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
             } else if engine.offline {
                 Label("离线",systemImage:"arrow.down.circle.fill").font(.caption.weight(.semibold))
@@ -237,7 +290,9 @@ struct PlayerSurface: View {
         let delta = Int((target - engine.clock).rounded())
         let chapter = Chapter.at(target,in:engine.chapters)
         return VStack(spacing:4) {
-            if showShots, !engine.offline, size.height >= 260, let image = shots?.frame(at:target) {
+            if showShots,!engine.offline,filmstrip,size.height >= 206,let shots {
+                ShotFilmstrip(shots:shots,target:target,width:min(860,max(1,size.width - 48)))
+            } else if showShots, !engine.offline, size.height >= 260, let image = shots?.frame(at:target) {
                 ShotTile(frame:image)
             }
             HStack(spacing:8) {
@@ -248,7 +303,7 @@ struct PlayerSurface: View {
                 Text(chapter.text).lineLimit(1).font(.caption)
             }
         }
-        .frame(maxWidth:186).padding(9)
+        .frame(maxWidth:filmstrip && shots != nil && size.height >= 206 ? min(860,max(1,size.width-48)) : 186).padding(9)
         .background(.black.opacity(0.82),in:.rect(cornerRadius:12))
         .allowsHitTesting(false)
     }
@@ -299,7 +354,7 @@ struct PlayerSurface: View {
             .onChange(of:expanded) { reveal() }
             .onChange(of:preview != nil) {
                 if preview == nil { reveal() }
-                else if geo.size.height >= 260 { requestedShots = true }
+                else if geo.size.height >= (filmstrip ? 206 : 260) { requestedShots = true }
             }
             .task(id:"\(revision)-\(delay ?? -1)") {
                 guard let delay else { return }

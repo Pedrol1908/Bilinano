@@ -604,7 +604,7 @@ check(!SleepTimer.isLateNight(hour:24) && !SleepTimer.isLateNight(hour:-1),"inva
 check(SleepTimer.windDownMessage(afterCurrent:true,lateNight:true) == "本集已播完，晚安好梦" && SleepTimer.windDownMessage(afterCurrent:false,lateNight:true) == "晚安，今晚就先到这里啦","late night messages")
 check(SleepTimer.windDownMessage(afterCurrent:true,lateNight:false) == "当前内容已播完，已暂停播放" && SleepTimer.windDownMessage(afterCurrent:false,lateNight:false) == "定时结束，已轻柔暂停播放","daytime messages")
 // 0.4.79 · SponsorBlock: categories, behaviors, server and segment rules.
-check(SponsorBlock.categories.count == 12 && SponsorBlock.category("sponsor")?.title == "赞助" && SponsorBlock.category("poi_highlight")?.actions == ["poi"],"twelve categories keep their titles and actions")
+check(SponsorBlock.categories.count == 16 && SponsorBlock.category("sponsor")?.title == "赞助" && SponsorBlock.category("poi_highlight")?.actions == ["poi"],"twelve original categories and four AI labels keep their titles and actions")
 check(SponsorBlock.skipCategories.count == 11 && !SponsorBlock.skipCategories.contains("poi_highlight"),"only eleven categories skip")
 let autoBehaviors = SponsorBlock.defaults()
 check(autoBehaviors["sponsor"] == .automatic && autoBehaviors["intro"] == .automatic && autoBehaviors["padding"] == .automatic,"auto skip fills every skipping category")
@@ -662,7 +662,7 @@ check(SponsorBlockSegments.marker(manualSegments,at:15,behaviors:autoBehaviors)?
 // 0.4.83 · progress bar ranges clamp to the duration and keep poi highlights.
 let trackBehaviors: [String: SponsorBehavior] = ["sponsor":.automatic,"intro":.automatic,"poi_highlight":.marker]
 let trackRows = SponsorBlockSegments.tracks(segments,duration:55,behaviors:trackBehaviors)
-check(trackRows.map(\.uuid) == ["a","c"] && trackRows.last?.end == 55,"progress tracks keep drawn categories and clip the tail")
+check(trackRows.map(\.uuid) == ["a","b","c"] && trackRows.last?.end == 55,"progress tracks include mute markers and clip the tail")
 check(SponsorBlockSegments.tracks(segments,duration:0,behaviors:trackBehaviors).isEmpty,"no duration gives no progress tracks")
 check(SponsorBlockSegments.tracks(segments,duration:55,behaviors:["sponsor":.disabled,"intro":.disabled,"poi_highlight":.disabled]).isEmpty,"disabled categories draw no progress tracks")
 let clippedTrack = SponsorBlockSegments.tracks([SponsorSegment(start:-5,end:10,category:"sponsor",action:"skip",uuid:"n")],duration:20,behaviors:["sponsor":.automatic])
@@ -2368,9 +2368,9 @@ check(LiveVoteRules.refreshSeconds == 10,"vote panel refresh interval")
 
 // LocalSponsorStore: 2-second fingerprint buckets, suppression and import merge.
 let localRecord = LocalSponsorSegmentRecord(id:"a",bvid:"BV1",cid:1,startMs:3999,endMs:5999,category:"sponsor",actionType:"skip")
-check(LocalSponsorPolicy.fingerprint(category:"sponsor",startMs:3999,endMs:5999) == "sponsor:2000:4000","local sponsor fingerprint buckets")
+check(LocalSponsorPolicy.fingerprint(category:"sponsor",startMs:3999,endMs:5999) == "sponsor:2:4","local sponsor fingerprint buckets")
 let localSegment = localRecord.toSponsorSegment()
-let localSuppress = [SuppressedSponsorSegment(bvid:"BV1",cid:1,fingerprint:"sponsor:2000:4000")]
+let localSuppress = [SuppressedSponsorSegment(bvid:"BV1",cid:1,fingerprint:"sponsor:2:4")]
 check(LocalSponsorPolicy.isSuppressed(localSuppress,bvid:"BV1",cid:1,segment:localSegment),"local sponsor suppression by fingerprint")
 check(!LocalSponsorPolicy.isSuppressed(localSuppress,bvid:"BV1",cid:2,segment:localSegment),"local sponsor suppression respects cid")
 let localMerged = LocalSponsorPolicy.merge(existing:LocalSponsorLibrary(),imported:LocalSponsorLibrary(segments:[localRecord]))
@@ -2418,6 +2418,150 @@ check(PlayerSurfacePolicy.hideDelay(-1,playing:true,accessible:false,active:true
 check(PlayerSurfacePolicy.hideDelay(15,playing:true,accessible:false,active:true) == 15,"selected controls timeout")
 check(PlayerSurfacePolicy.hideDelay(8,playing:true,accessible:true,active:true) == nil && PlayerSurfacePolicy.hideDelay(8,playing:false,accessible:false,active:true) == nil,"readers and pause keep controls visible")
 check(PlayerSurfacePolicy.hideDelay(30,playing:true,accessible:false,active:false) == nil,"do not hide controls in background")
+
+// VideoProgressScrubbingPolicy: different widths, partial final frame and end clamping.
+check(timedShots?.sampleStep == 1 && approxShots?.sampleStep == 1,"filmstrip interval follows timeline or frame count")
+let stripShots = PlayerShots(grid,duration:121)
+check(stripShots?.sampleStep == 15,"long filmstrip step bounded")
+check(stripShots?.dimensions(340).height == 46 && stripShots?.dimensions(900).height == 60 && stripShots?.dimensions(600).height == 54,"filmstrip height steps")
+check(stripShots?.tiles(at:0,width:360).first?.left == 180,"filmstrip starts at playhead")
+let tailTiles = stripShots?.tiles(at:121,width:360)
+if let tile = tailTiles?.last {
+    check(tile.id == 8 && abs(tile.left + tile.width - 180) < 0.001,"partial final frame ends at playhead")
+} else { check(false,"filmstrip includes the last frame") }
+check(stripShots?.tiles(at:10,width:0).isEmpty == true && stripShots?.tiles(at:.infinity,width:360).isEmpty == true,"zero width and invalid target return no tiles")
+
+// LocalSponsorStore, SponsorBlockPlaybackSession and SponsorContributionDraftMemory regressions.
+func checkLocalSponsorPlayback() {
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.userID = String(repeating:"A",count:32)
+    config.contributionEnabled = true
+    config.dataSourceMode = .localOnly
+    check(config.localEnabled && config.activeServer.isEmpty && !config.sends(offline:false),"local mode disables lookup, upload and remote votes")
+    check(SponsorBlock.categories.allSatisfy { SponsorBlockContribution.actions($0.key) == $0.actions },"editor actions agree with the category table")
+    check(SponsorBlockContribution.actions("jumpscare") == ["mute"] && SponsorBlockContribution.actions("not-a-category").isEmpty,"invalid action/category cannot be uploaded")
+    check(SponsorBlockContribution.ms(.infinity) == nil && SponsorBlockContribution.ms(.nan) == nil && SponsorBlockContribution.ms(Double(Int.max)/1000) == nil,"reject unsafe float-to-Int conversion")
+    let old = Data(#"{"enabled":true,"serverURL":"https://example.org","userID":"","behaviors":{"intro":"manual"}}"#.utf8)
+    let restoredConfig = try? JSONDecoder().decode(SponsorBlockConfig.self,from:old)
+    check(restoredConfig?.mode == .remoteOnly && restoredConfig?.behavior("intro") == .manual,"legacy settings keep original source and behavior")
+    let parsed = SponsorBlockSegments.parseGrouped(Data("""
+      [{"videoID":"BV1","cid":2,"segments":[{"UUID":"x","category":"intro","segment":[1,3]}]},
+       {"videoID":"BV1","cid":"1","segments":[
+        {"UUID":"y","category":"sponsor","cid":2,"segment":[3,4]},
+        {"UUID":"p","category":"poi_highlight","segment":[8,8],"actionType":"poi"},
+        {"UUID":"f","category":"aigc_video","segment":[0,0],"actionType":"full"},
+        {"UUID":"z","category":"intro","segment":[0,"inf"]}]}]
+    """.utf8),bvid:"BV1",cid:1,server:"https://example.org/api")
+    check(parsed.map(\.uuid) == ["f","p"] && parsed.last?.server == "https://example.org/api","part-scoped hash lookup, point and whole-video marker")
+    check(SponsorBlockSegments.tracks(parsed,duration:80,behaviors:["poi_highlight":.marker,"aigc_video":.marker]).map(\.uuid) == ["p"],"point is visible without marking the entire bar")
+    var item = Media(Wire(["bvid":"BV1xx411c7mD","cid":1,"aid":1,"title":"示例","duration":100]))!
+    item.mid = 7
+    var library = LocalSponsorLibrary()
+    library.upsert(LocalSponsorUpRule(upMid:7,skipIntroSeconds:900,skipOutroSeconds: -5),now:5)
+    check(library.upRules.first?.skipIntroSeconds == 300 && library.upRules.first?.skipOutroSeconds == 0,"UP rule clamps")
+    library.upsert(LocalSponsorUpRule(upMid:7),now:6)
+    check(library.upRules.isEmpty,"zero removes rule")
+    library.upsert(localUpRule,now:7)
+    check(library.query(item,duration:100).count == 2,"same creator generates intro and outro")
+    var other = item
+    other.mid = 9
+    check(library.query(other,duration:100).isEmpty,"unrelated creator is untouched")
+    let zero = SponsorSegmentDraft(startMs:0,endMs:0,category:"aigc_video",actionType:"full")
+    let point = SponsorSegmentDraft(startMs:4500,endMs:4500,category:"poi_highlight",actionType:"poi")
+    let mark = SponsorSegmentDraft(startMs:2000,endMs:7000,category:"sponsor",actionType:"skip")
+    do {
+        try library.save([zero,mark,mark,point],for:item,duration:100,now:9)
+        try library.save([mark],for:item,duration:100,now:10,confirm:true)
+        check(library.segments.count == 3,"retry and confirmation reuse a saved local row")
+        var different = item
+        different.cid = 2
+        check(library.query(different,duration:100).allSatisfy(\.rule),"manual annotations are part scoped")
+        let roundTrip = try SponsorFile.decode(SponsorFile.encode(library))
+        check(roundTrip == library && LocalSponsorPolicy.merge(existing:LocalSponsorLibrary(),imported:roundTrip).0.segments.count == 3,"local JSON export/reimport keeps full and POI shapes")
+        let local = library.query(item,duration:100)
+        let remote = SponsorSegment(start:1,end:8,category:"sponsor",action:"skip",uuid:"a")
+        let localResult = SponsorResolution.segments(remote:[remote],local:local,config:config,duration:100)
+        check(localResult.allSatisfy(\.local) && !localResult.contains(where:{ $0.rule && $0.category == "intro" }),"manual rows outrank UP in local mode")
+        config.dataSourceMode = .hybrid
+        check(config.sends(offline:false) && !config.sends(offline:true),"mixed upload requires online playback")
+        config.contributionEnabled = false
+        check(!config.sends(offline:false) && config.canReadServer(offline:false),"hybrid local-only writes")
+        let mixed = SponsorResolution.segments(remote:[remote,remote],local:local,config:config,duration:100)
+        check(mixed.map(\.category) == ["aigc_video","sponsor","poi_highlight","outro"] && mixed[1] == remote,"remote wins conflicts but keeps a local point, label and tail")
+        config.dataSourceMode = .remoteOnly
+        check(SponsorResolution.segments(remote:[remote],local:local,config:config,duration:100) == [remote],"remote-only drops local rows")
+        let record = library.segments[0]
+        library.suppress(record.toSponsorSegment(),for:item,now:11)
+        check(library.suppressed.first?.fingerprint == "sponsor:2:6" && library.segments.count == 2,"Android suppression fingerprint uses two-second buckets in seconds")
+        try library.save([mark],for:item,duration:100,now:12)
+        check(library.suppressed.isEmpty && library.segments.count == 3,"explicitly re-adding a record restores its fingerprint")
+        try library.changeCategory(library.segments[0].id,to:"intro",now:13)
+        check(library.segments.first?.category == "intro","local category edited")
+        let before = library
+        do {
+            try library.changeCategory(library.segments[0].id,to:"aigc_video",now:14)
+            check(false,"invalid recategorization must throw")
+        } catch { check(library == before,"invalid edit did not mutate library") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let store = SponsorFile(url:folder.appendingPathComponent("sponsor_block_local_library.json"))
+        try store.edit { value,_ in value = library }
+        let readBack = try store.read()
+        check(readBack == library,"atomic local library round trip")
+        let damaged = Data("broken".utf8)
+        try damaged.write(to:store.url)
+        do {
+            try store.edit { value,_ in value = LocalSponsorLibrary() }
+            check(false,"reject an unreadable existing library")
+        } catch {
+            let bytes = try Data(contentsOf:store.url)
+            check(bytes == damaged,"existing corrupted data was not replaced")
+        }
+    } catch { check(false,"unexpected sponsor storage error \(error)") }
+    var cursor = SponsorCursor()
+    let ranges = [SponsorSegment(start:1,end:3,category:"sponsor",action:"skip",uuid:"a")]
+    check(cursor.update(2,rows:ranges,config:config).skip != nil,"automatic skip")
+    check(cursor.update(2.99,rows:ranges,config:config).skip == nil,"tail tick cannot loop")
+    cursor.seek(0,rows:ranges)
+    check(cursor.update(2,rows:ranges,config:config).skip != nil,"explicit rewind rearms automatic skip")
+    config.behaviors["sponsor"] = "skipOnce"
+    cursor = SponsorCursor()
+    check(cursor.update(1,rows:ranges,config:config).skip != nil,"skipOnce first encounter")
+    cursor.seek(0,rows:ranges)
+    check(cursor.update(2,rows:ranges,config:config).skip == nil,"skipOnce survives seek")
+    let mute = [SponsorSegment(start:3,end:5,category:"sponsor",action:"mute",uuid:"m")]
+    check(cursor.update(3,rows:mute,config:config).skip == nil && cursor.shouldMute,"mute never seeks")
+    check(cursor.update(4.9,rows:mute,config:config).skip == nil && cursor.shouldMute,"mute remains until end")
+    _ = cursor.update(5,rows:mute,config:config)
+    check(!cursor.shouldMute,"mute ends")
+    cursor.seek(2,rows:mute)
+    _ = cursor.update(4,rows:mute,config:config)
+    check(!cursor.shouldMute,"once mute is not replayed")
+    config.behaviors["sponsor"] = "manual"
+    cursor = SponsorCursor()
+    check(cursor.update(4,rows:mute,config:config).marker != nil && !cursor.shouldMute,"manual mute segment offers skip")
+    config.minimumSeconds = 3
+    check(cursor.update(4,rows:mute,config:config).marker == nil,"short segments stay markers only")
+    let key = SponsorDraftTarget(session:UUID(),bv:"BV1",cid:1)
+    let drafts = [SponsorFields(start:"1.25"),SponsorFields(end:"8",category:"intro")]
+    var memory = SponsorDraftMemory()
+    check(memory.restore(for:key,now:0) == nil,"fresh editor empty")
+    memory.remember(drafts,for:key,now:1)
+    let restored = memory.restore(for:key,now:301)
+    check(restored == drafts && restored?[0].end == nil,"300 second boundary inclusive, implicit end retained")
+    check(restored?[0].draft(defaultEnd:"6",duration:9000)?.endMs == 6000 && restored?[1].draft(defaultEnd:"6",duration:9000)?.endMs == 8000,"only implicit times follow the new clock")
+    check(memory.restore(for:key,now:301.01) == nil,"draft expiry")
+    memory.remember(drafts,for:key,now:100)
+    check(memory.restore(for:key,now:90) == nil,"discard future timestamp")
+    for changed in [SponsorDraftTarget(session:key.session,bv:"BV1",cid:2),
+                    SponsorDraftTarget(session:key.session,bv:"BV2",cid:1),
+                    SponsorDraftTarget(session:UUID(),bv:"BV1",cid:1)] {
+        memory.remember(drafts,for:key,now:1)
+        check(memory.restore(for:changed,now:2) == nil && memory.restore(for:key,now:3) == nil,"account, video or part change clears old entries")
+    }
+}
+checkLocalSponsorPlayback()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

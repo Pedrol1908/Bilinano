@@ -13,7 +13,7 @@ struct ChapterRibbon: View {
     var body: some View {
         let total = max(1,engine.duration)
         let position = engine.clock
-        let sponsors = SponsorBlockSegments.tracks(engine.sponsorSegments,duration:total,behaviors:engine.sponsorBehaviors)
+        let sponsors = SponsorBlockSegments.tracks(engine.sponsorTracks,duration:total,behaviors:engine.sponsorBehaviors)
         GeometryReader { proxy in
             let width = max(1,proxy.size.width)
             Canvas { context, bounds in
@@ -94,6 +94,7 @@ struct PlaybackGestures: View {
     @AppStorage("playerControlsTimeout") private var timeout = 0
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @AppStorage("playerShowShots") private var showShots = true
+    @AppStorage("playerFilmstrip") private var filmstrip = true
     private func collapsePicker(_ title:String, tall:Bool) -> some View {
         Picker(title,selection:Binding(get:{ PlayerSurfacePolicy.rule(collapseMode,tall:tall) },
             set:{ collapseMode = PlayerSurfacePolicy.changing(collapseMode,tall:tall,to:$0) })) {
@@ -123,6 +124,7 @@ struct PlaybackGestures: View {
                 Toggle("BiliPai 播放控件",isOn:$custom)
                 if custom {
                     Toggle("拖动时预览画面",isOn:$showShots)
+                    if showShots { Toggle("连续缩略图",isOn:$filmstrip) }
                     Picker("自动隐藏控件",selection:$timeout) {
                         Text("默认").tag(0)
                         ForEach([8,15,30],id:\.self) { Text("\($0) 秒").tag($0) }

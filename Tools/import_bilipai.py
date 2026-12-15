@@ -217,8 +217,9 @@ ports = {
     "ResumePlaybackPolicy.swift": "ResumePlaybackPolicy VideoPlaybackViewModel",
     "ProgressDisplayPolicy.swift": "VideoProgressDisplayPolicy WatchLaterProgressPolicy",
     "SleepTimerPolicy.swift": "SleepTimerFadePolicy",
+    "SponsorLibraryPolicy.swift SponsorLibraryView.swift": "LocalSponsorStore SponsorBlockCommunityPolicy SponsorBlockPlugin SponsorBlockPlaybackSession SponsorBlockModels SponsorContributionDraftMemory",
     "SponsorBlockPolicy.swift SponsorBlockSettings.swift": "SponsorBlockCommunityPolicy SponsorBlockRepository SponsorBlockConfigStore SponsorBlockPlugin SponsorBlockPlaybackSession LocalSponsorStore SponsorBlockModels",
-    "PlayerSurface.swift PlayerSurfacePolicy.swift": "VideoshotResponse SeekPreviewBubble SeekPreviewFilmstrip VideoProgressBar PortraitProgressBar PlayerControlsAutoHide PlayerControlRows VideoDetailScrollCoordinator VideoDetailInlineCollapseState CollapsedPlayerControls SettingsModels VideoPlayerOverlay VideoPlayerSectionPolicy PlayerGestureHandler VideoInfoSection VideoActionSection VideoDetailPhoneContent",
+    "PlayerSurface.swift PlayerSurfacePolicy.swift": "VideoshotResponse SeekPreviewBubble SeekPreviewFilmstrip VideoProgressScrubbingPolicy VideoProgressBar PortraitProgressBar PlayerControlsAutoHide PlayerControlRows VideoDetailScrollCoordinator VideoDetailInlineCollapseState CollapsedPlayerControls SettingsModels VideoPlayerOverlay VideoPlayerSectionPolicy PlayerGestureHandler VideoInfoSection VideoActionSection VideoDetailPhoneContent",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",
@@ -273,6 +274,20 @@ for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
+# Pin the upstream cases alongside the Swift files that implement their behavior.
+for target, cases in {
+    "PlayerSurface.swift PlayerSurfacePolicy.swift": ["VideoshotDataTest", "VideoDetailScrollCoordinatorTest", "VideoProgressScrubbingPolicyTest", "SeekPreviewBubblePolicyTest"],
+    "SponsorLibraryPolicy.swift SponsorLibraryView.swift": [
+        "LocalSponsorStoreTest", "SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest",
+        "SponsorContributionDraftMemoryTest",
+    ]
+}.items():
+    for case in cases:
+        matches = [path for path in tree if "/src/test/" in path and path.endswith("/" + case + ".kt")]
+        if len(matches) != 1:
+            raise ValueError((case, matches))
+        original(matches[0])
+        mapping[target].append(matches[0])
 push_sample = "tools/push-test/send_push.py"
 original(push_sample)
 mapping["Push.swift PushSettings.swift"].append(push_sample)

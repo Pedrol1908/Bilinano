@@ -10,31 +10,48 @@ struct SponsorBlockSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("启用社区片段", isOn: $config.enabled)
-            } footer: {
-                Text("片段由 SponsorBlock 兼容服务器提供；取段、自动跳过、提示条、投票与投稿都会使用这里的服务器与用户 ID。")
-            }
-            Section("服务器") {
-                TextField("服务器地址", text: $server).keyboardType(.URL)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("恢复默认") { server = SponsorBlock.defaultBase }
-                if let hint = SponsorBlock.normalizeServerURL(server) {
-                    Text("实际使用 " + SponsorBlock.resolveServerURL(server)).font(.caption).foregroundStyle(.secondary)
-                    if hint != SponsorBlock.resolveServerURL(server) {
-                        Text("旧地址会回落到默认服务器").font(.caption2).foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("需要 http(s) 地址，不能带查询、锚点或账号").font(.caption).foregroundStyle(.secondary)
+                Toggle("启用空降助手", isOn:$config.enabled)
+                Picker("片段来源",selection:Binding(get:{config.mode},set:{config.dataSourceMode = $0})) {
+                    ForEach(SponsorMode.allCases,id:\.self) { Text($0.title).tag($0) }
                 }
+                if config.mode != .localOnly {
+                    Toggle("允许向社区投稿",isOn:Binding(get:{config.contributionEnabled == true},
+                                                         set:{config.contributionEnabled = $0}))
+                }
+                NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView() }
+                Picker("进度条标记",selection:Binding(get:{config.markerMode ?? "all"},set:{config.markerMode = $0})) {
+                    Text("全部片段").tag("all")
+                    Text("仅赞助").tag("sponsor")
+                    Text("隐藏").tag("off")
+                }
+                Stepper("最短跳过时长 \(config.minimumSeconds ?? 0) 秒",
+                        value:Binding(get:{Int(config.minimum)},set:{config.minimumSeconds = $0}),in:0...300)
+            } footer: {
+                Text("仅本地时不连接社区服务器。远程优先会用本地标注和 UP 主规则补充未覆盖区间。离线播放只读本机。")
             }
-            Section("用户 ID") {
-                TextField("至少 30 位字母数字", text: $userID)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("随机生成") { userID = SponsorBlock.generateUserID() }
-                if let problem = SponsorBlock.validateUserID(userID) {
-                    Text(problem).font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("格式正确").font(.caption).foregroundStyle(.secondary)
+            if config.mode != .localOnly {
+                Section("服务器") {
+                    TextField("服务器地址", text: $server).keyboardType(.URL)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("恢复默认") { server = SponsorBlock.defaultBase }
+                    if let hint = SponsorBlock.normalizeServerURL(server) {
+                        Text("实际使用 " + SponsorBlock.resolveServerURL(server)).font(.caption).foregroundStyle(.secondary)
+                        if hint != SponsorBlock.resolveServerURL(server) {
+                            Text("旧地址会回落到默认服务器").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("需要 http(s) 地址，不能带查询、锚点或账号").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section("用户 ID") {
+                    TextField("至少 30 位字母数字", text: $userID)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("随机生成") { userID = SponsorBlock.generateUserID() }
+                    if let problem = SponsorBlock.validateUserID(userID) {
+                        Text(problem).font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("格式正确").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             Section {
@@ -42,7 +59,8 @@ struct SponsorBlockSettings: View {
                     Picker(selection: Binding(get: { config.behavior(category.key) }, set: { value in
                         config.behaviors[category.key] = value.rawValue
                     })) {
-                        ForEach(SponsorBehavior.allCases, id: \.self) { value in
+                        ForEach(category.actions.contains("skip") || category.actions.contains("mute") ?
+                                SponsorBehavior.allCases : [.marker,.disabled], id: \.self) { value in
                             Text(value.label).tag(value)
                         }
                     } label: {
@@ -55,7 +73,7 @@ struct SponsorBlockSettings: View {
             } header: {
                 Text("片段类别")
             } footer: {
-                Text("“总是跳过”和“跳过一次”会自动跳到片段末尾；“手动跳过”“仅显示”“忽略”只记录或等待操作。")
+                Text("拖回重播时，只有“总是跳过”会再次生效。静音片段只临时降低应用音量，整段标签和精彩时刻不会自动跳转。")
             }
             if let message {
                 Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
@@ -66,108 +84,186 @@ struct SponsorBlockSettings: View {
         }
         .navigationTitle("社区片段")
         .onAppear {
-            server = config.serverURL
-            userID = config.userID.isEmpty ? SponsorBlock.generateUserID() : config.userID
+            if server.isEmpty { server = config.serverURL }
+            if userID.isEmpty { userID = config.userID.isEmpty ? SponsorBlock.generateUserID() : config.userID }
         }
+        .toolbar { ToolbarItem(placement:.confirmationAction) { Button("保存") { save() } } }
     }
 
     private func save() {
         config.serverURL = SponsorBlock.normalizeServerURL(server) ?? SponsorBlock.defaultBase
         config.userID = userID.trimmed
-        if config.enabled, SponsorBlock.validateUserID(config.userID) != nil {
-            message = "用户 ID 格式不正确，已保存但不会取段"
+        if config.enabled, config.mode != .localOnly, SponsorBlock.validateUserID(config.userID) != nil {
+            message = "用户 ID 格式不正确，已保存但不启用服务器"
         } else {
             message = "已保存"
         }
         SponsorBlock.save(config)
+        NotificationCenter.default.post(name:.sponsorChanged,object:nil)
+    }
+}
+
+private struct SponsorRowEditor: View {
+    @Binding var fields: SponsorFields
+    let engine: Transport
+    let defaultEnd: String
+    private var now: String { SponsorBlockContribution.formatTime(SponsorBlockContribution.ms(engine.clock) ?? 0) }
+    private var actions: [String] { SponsorBlockContribution.actions(fields.category) }
+    var body: some View {
+        Picker("类别",selection:$fields.category) {
+            ForEach(SponsorBlock.categories,id:\.key) { item in Text(item.title).tag(item.key) }
+        }
+        .onChange(of:fields.category) {
+            if !actions.contains(fields.action) { fields.action = actions.first ?? "skip" }
+        }
+        Picker("动作",selection:$fields.action) {
+            ForEach(actions,id:\.self) { value in Text(SponsorBlockContribution.actionTitle(value)).tag(value) }
+        }
+        if fields.action != "full" {
+            HStack {
+                Text("开始")
+                TextField("00:00.000",text:Binding(get:{fields.start ?? "00:00.000"},set:{fields.start = $0}))
+                    .monospacedDigit().keyboardType(.numbersAndPunctuation)
+                Button("用当前进度") { fields.start = now }.buttonStyle(.borderless)
+            }
+            if fields.action != "poi" {
+                HStack {
+                    Text("结束")
+                    TextField("00:00.000",text:Binding(get:{fields.end ?? defaultEnd},set:{fields.end = $0}))
+                        .monospacedDigit().keyboardType(.numbersAndPunctuation)
+                    Button("用当前进度") { fields.end = now }.buttonStyle(.borderless)
+                }
+            }
+        }
     }
 }
 
 struct SponsorBlockCompose: View {
     let engine: Transport
     @Environment(\.dismiss) private var dismiss
-    @State private var start = ""
-    @State private var end = ""
-    @State private var category = "sponsor"
-    @State private var action = "skip"
+    @State private var entries: [SponsorFields] = []
+    @State private var original: [SponsorFields] = []
+    @State private var restored = false
+    @State private var target: SponsorDraftTarget?
+    @State private var defaultEnd = ""
     @State private var message: String?
     @State private var busy = false
-
-    private var durationMs: Int { max(1, Int(engine.duration * 1000)) }
-    private var actions: [String] { SponsorBlockContribution.actions(category) }
-    private var draft: SponsorSegmentDraft? {
-        if action == "full" {
-            let value = SponsorSegmentDraft(startMs:0,endMs:0,category:category,actionType:action)
-            return SponsorBlockContribution.valid(value,durationMs:durationMs) ? value : nil
-        }
-        guard let startMs = SponsorBlockContribution.parseTime(start) else { return nil }
-        let endMs = action == "poi" ? startMs : SponsorBlockContribution.parseTime(end)
-        guard let endMs = endMs else { return nil }
-        let value = SponsorSegmentDraft(startMs:startMs,endMs:endMs,category:category,actionType:action)
-        return SponsorBlockContribution.valid(value,durationMs:durationMs) ? value : nil
+    @State private var submitted = false
+    @State private var config = SponsorBlock.config()
+    @State private var confirming = false
+    private var drafts: [SponsorSegmentDraft]? {
+        guard let duration = SponsorBlockContribution.ms(engine.duration),duration > 0,!entries.isEmpty else { return nil }
+        let rows = entries.compactMap { $0.draft(defaultEnd:defaultEnd,duration:duration) }
+        var seen = Set<SponsorSegmentDraft>()
+        return rows.count == entries.count ? rows.filter { seen.insert($0).inserted } : nil
     }
-
+    private var remote: Bool { config.sends(offline:engine.offline) }
+    private var submitTitle: String {
+        if busy { return "处理中…" }
+        if remote { return config.localEnabled ? "保存到本地并提交社区" : "提交到社区" }
+        return config.localEnabled ? "保存到本地" : "请先启用本地标注或允许社区投稿"
+    }
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    if action == "full" {
-                        Text("整个视频会标记为“\(SponsorBlock.category(category)?.title ?? category)”，开始与结束不用填写。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    } else {
-                        TextField("开始 00:00.000", text:$start).keyboardType(.numbersAndPunctuation)
-                        Button("开始用当前进度") { start = SponsorBlockContribution.formatTime(Int(engine.clock * 1000)) }
-                        if action != "poi" {
-                            TextField("结束 00:00.000", text:$end).keyboardType(.numbersAndPunctuation)
-                            Button("结束用当前进度") { end = SponsorBlockContribution.formatTime(Int(engine.clock * 1000)) }
+                    NavigationLink("空降助手设置") { SponsorBlockSettings() }
+                    NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView(current:engine.source) }
+                    if !engine.sponsorSegments.isEmpty {
+                        NavigationLink("本集片段 · \(engine.sponsorSegments.count)") { segmentList }
+                    }
+                } footer: {
+                    Text("同一账号、视频与分 P 内，关闭后 5 分钟可继续编辑。未手动设置的结束时间随重开时的进度更新。")
+                }
+                ForEach($entries) { $entry in
+                    Section {
+                        SponsorRowEditor(fields:$entry,engine:engine,defaultEnd:defaultEnd)
+                        if entries.count > 1 {
+                            Button("移除此段",role:.destructive) {
+                                let id = entry.id
+                                entries.removeAll { $0.id == id }
+                            }
                         }
-                    }
-                } header: { Text("时间") } footer: {
-                    Text(action == "poi" ? "精彩时刻只需要开始时间。" : "支持 mm:ss.mmm、ss.mmm 或 hh:mm:ss，结束必须晚于开始。")
-                }
-                Section("类别与动作") {
-                    Picker("类别", selection:$category) {
-                        ForEach(SponsorBlock.categories,id:\.key) { item in Text(item.title).tag(item.key) }
-                    }
-                    Picker("动作", selection:$action) {
-                        ForEach(actions,id:\.self) { value in Text(SponsorBlockContribution.actionTitle(value)).tag(value) }
-                    }
-                    .onChange(of:category) {
-                        if !actions.contains(action) { action = actions.first ?? "skip" }
-                    }
-                }
-                if let message {
-                    Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                    } header: { Text("标记片段") }
                 }
                 Section {
-                    Button(busy ? "提交中…" : "提交片段") { submit() }
-                        .disabled(busy || draft == nil || engine.source == nil)
+                    Button("添加片段") { entries.append(SponsorFields()) }
+                    if let message { Text(message).foregroundStyle(.secondary) }
+                    Button(submitTitle) {
+                        if remote { confirming = true } else { submit() }
+                    }.disabled(busy || drafts == nil || target == nil || (!remote && !config.localEnabled))
                 } footer: {
-                    Text("提交到设置里的服务器。用户 ID 与服务器在“我的 → 设置 → 社区片段”修改。")
+                    Text("输入秒数、分:秒.毫秒或时:分:秒。普通片段结束必须晚于开始，精彩时刻只填开始。")
                 }
             }
-            .navigationTitle("标记社区片段").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } } }
-            .onAppear {
-                start = SponsorBlockContribution.formatTime(Int(engine.clock * 1000))
-                end = SponsorBlockContribution.formatTime(Int((engine.clock + 10) * 1000))
+            .disabled(busy)
+            .navigationTitle("空降助手").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭") { dismiss() }.disabled(busy) } }
+            .confirmationDialog("向 \(config.activeServer) 提交本视频的标注？",isPresented:$confirming,titleVisibility:.visible) {
+                Button("确认提交") { submit() }
             }
+        }
+        .interactiveDismissDisabled(busy)
+        .onReceive(NotificationCenter.default.publisher(for:.sponsorChanged)) { _ in config = SponsorBlock.config() }
+        .onAppear {
+            guard entries.isEmpty else { return }
+            target = engine.draftTarget
+            let saved = target.flatMap { engine.restoreSponsor($0) }
+            restored = saved != nil
+            entries = saved ?? [SponsorFields()]
+            original = entries
+            defaultEnd = SponsorBlockContribution.formatTime(SponsorBlockContribution.ms(engine.clock) ?? 0)
+        }
+        .onChange(of:engine.draftTarget) { if engine.draftTarget != target { dismiss() } }
+        .onDisappear {
+            if !submitted,let target,restored || entries != original { engine.rememberSponsor(entries,target:target) }
         }
     }
 
+    private var segmentList: some View {
+        List {
+            ForEach(engine.sponsorSegments,id:\.identity) { row in
+                VStack(alignment:.leading,spacing:8) {
+                    Text(row.descriptionText).font(.subheadline)
+                    HStack(spacing:16) {
+                        Text(row.rule ? "UP 规则" : (row.local ? "本地" : "社区")).font(.caption).foregroundStyle(.secondary)
+                        if row.action != "full" { Button("定位") { engine.seek(row.start); dismiss() } }
+                        Spacer()
+                        if !row.uuid.isEmpty {
+                            Button(row.local ? "确认" : "赞") { engine.voteSponsor(true,row:row) }
+                            Button(row.local ? "屏蔽" : "踩") { engine.voteSponsor(false,row:row) }
+                        }
+                    }
+                }.buttonStyle(.borderless)
+            }
+        }.navigationTitle("本集片段")
+    }
+
     private func submit() {
-        guard let draft = draft else { message = "请先填写有效的时间"; return }
-        guard let item = engine.source, !item.bv.isEmpty, item.cid > 0 else { message = "当前视频缺少 BV 或 CID"; return }
-        let config = SponsorBlock.config()
-        guard config.enabled, !config.activeServer.isEmpty else { message = "先在设置里启用社区片段"; return }
-        guard SponsorBlock.validateUserID(config.userID) == nil else { message = "先在设置里填写用户 ID"; return }
-        busy = true; message = nil
+        guard let target,target == engine.draftTarget,let item = engine.source,let drafts,
+              !busy,config == SponsorBlock.config(),remote || config.localEnabled else { return }
+        let settings = config, length = engine.duration, upload = remote
+        busy = true
+        message = nil
         Task {
-            let rows = await SponsorBlockClient.submit(base: config.activeServer, bvid: item.bv, cid: item.cid,
-                                                       userID: config.userID, duration: engine.duration, drafts: [draft])
-            busy = false
-            guard let rows = rows else { message = "提交失败，稍后再试"; return }
-            engine.notice = "已提交 \(rows.count) 个片段"
+            defer { busy = false }
+            if settings.localEnabled {
+                do {
+                    try await SponsorStore.shared.edit { value,now in try value.save(drafts,for:item,duration:length,now:now) }
+                } catch { message = error.localizedDescription; return }
+            }
+            guard target == engine.draftTarget,settings == SponsorBlock.config() else { return }
+            var remoteRows: [SponsorSegment]?
+            if upload {
+                remoteRows = await SponsorBlockClient.submit(base:settings.activeServer,bvid:item.bv,cid:item.cid,
+                    userID:settings.userID,duration:length,drafts:drafts)
+            }
+            guard target == engine.draftTarget,settings == SponsorBlock.config() else { return }
+            if upload && remoteRows == nil && !settings.localEnabled { message = "社区提交失败，草稿已保留"; return }
+            submitted = true
+            engine.submittedSponsor(target,posted:remoteRows ?? [])
+            if upload && remoteRows == nil { engine.notice = "已保存到本地，社区提交失败" }
+            else { engine.notice = "已处理 \(drafts.count) 个片段" }
             dismiss()
         }
     }

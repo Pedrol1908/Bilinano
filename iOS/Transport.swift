@@ -272,7 +272,31 @@ import MediaPlayer
     private(set) var abLoop = AbLoop()
     private(set) var sponsorSegments: [SponsorSegment] = []
     private(set) var sponsorBehaviors: [String: SponsorBehavior] = [:]
-    @ObservationIgnored private var sponsorSkipped = Set<String>()
+    @ObservationIgnored private var sponsorCursor = SponsorCursor()
+    @ObservationIgnored private var sponsorMemory = SponsorDraftMemory()
+    @ObservationIgnored private var remoteSegments: [SponsorSegment] = []
+    @ObservationIgnored private var sponsorConfig = SponsorBlockConfig()
+    private(set) var sponsorMuted = false
+    private(set) var sponsorTracks: [SponsorSegment] = []
+    var draftTarget: SponsorDraftTarget? {
+        guard let historyScope,historyScope == library?.historyScope,let source,
+              !source.bv.isEmpty,source.cid > 0,!live else { return nil }
+        return SponsorDraftTarget(session:historyScope.session,bv:source.bv,cid:source.cid)
+    }
+    func restoreSponsor(_ target:SponsorDraftTarget) -> [SponsorFields]? {
+        guard target == draftTarget else { return nil }
+        return sponsorMemory.restore(for:target,now:ProcessInfo.processInfo.systemUptime)
+    }
+    func rememberSponsor(_ rows:[SponsorFields],target:SponsorDraftTarget) {
+        guard target == draftTarget else { return }
+        sponsorMemory.remember(rows,for:target,now:ProcessInfo.processInfo.systemUptime)
+    }
+    func submittedSponsor(_ target:SponsorDraftTarget,posted:[SponsorSegment]) {
+        guard target == draftTarget else { return }
+        sponsorMemory = SponsorDraftMemory()
+        remoteSegments += posted
+        refreshSponsor()
+    }
     private(set) var sponsorMarker: SponsorSegment?
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
     private var fadeSeconds: Int {
@@ -418,6 +442,11 @@ import MediaPlayer
         guard ready,!live,error == nil,player.status != .failed,
               let position = PlayerRestart.sample(player.currentTime().seconds,
                   playable:player.currentItem?.status == .readyToPlay,seeking:pendingSeek != nil) else { return }
+        // AVKit can also seek outside the SwiftUI timeline.
+        if position < clock - 0.5 && !sponsorSegments.isEmpty {
+            sponsorCursor.seek(position,rows:sponsorSegments)
+            applySponsorMute()
+        }
         clock = position
         requestedTime = position
     }
@@ -681,6 +710,7 @@ import MediaPlayer
             episodeGuide = EpisodeGuide(Wire(),media:copy.item,parts:parts)
             source = copy.item
             duration = Double(copy.item.duration)
+            loadSponsorSegments(copy.item)
             let position = startPosition(copy.item)
             install(video: copy.video, audio: copy.audio, jump: Double(position), autoplay: autoplay)
             return
@@ -745,12 +775,12 @@ import MediaPlayer
         try Task.checkCancellation()
         guard scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
         streams = result
-        loadSponsorSegments(item)
         languages = item.episode == 0 ? result.languages : []
         let track = codecs.select(result,target)
         let choice = result.selection(audioRequest,rate:rate)
         quality = track.id
         duration = Double(result.duration > 0 ? result.duration : item.duration)
+        loadSponsorSegments(item)
         // ConfirmedPlaybackData selects once. Warm the same AVAssets while
         // waiting for the history account, without playing from a stale CID.
         let warm = loadRemote && !result.needsSound(choice,listen:audioOnly)
@@ -1367,18 +1397,14 @@ import MediaPlayer
         if abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
             seek(Double(start) / 1000)
         }
-        if !live,!offline,!sponsorSegments.isEmpty,
-           let segment = SponsorBlockSegments.match(sponsorSegments, at: clock,
-                                                    behaviors: sponsorBehaviors, alreadySkipped: sponsorSkipped) {
-            sponsorSkipped.insert(segment.uuid)
-            seek(segment.end)
-            notice = "已跳过" + (SponsorBlock.category(segment.category)?.title ?? "社区片段")
+        if !live && !sponsorSegments.isEmpty && pendingSeek == nil && !storySwitching {
+            let step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig)
+            applySponsorMute()
+            if let row = step.skip {
+                seekPastSponsor(row)
+            }
+            if sponsorMarker != step.marker { sponsorMarker = step.marker }
         }
-        // Only publish a change so the overlay is not invalidated every tick.
-        let marker = live || offline || sponsorSegments.isEmpty
-            ? nil
-            : SponsorBlockSegments.marker(sponsorSegments, at: clock, behaviors: sponsorBehaviors)
-        if marker != sponsorMarker { sponsorMarker = marker }
         let total = main.duration.seconds
         if !live && total.isFinite && total > 0 { duration = total }
         playing = player.rate > 0
@@ -1436,8 +1462,7 @@ import MediaPlayer
             // SleepTimerFadePolicy: the window never exceeds what is left.
             let window = SleepTimer.fadeWindow(remaining: left, enabled: fadeEnabled, configured: fadeSeconds)
             let scale = window > 0 ? SleepTimer.fadeFactor(elapsed: window - left, total: window) : 1
-            player.volume = volume * scale
-            sound.volume = volume * scale
+            applyVolume(scale)
             if left <= 0 {
                 pause()
                 setTimer(0)
@@ -1559,6 +1584,7 @@ import MediaPlayer
                     self.duration = Double(streams.duration)
                     target.duration = streams.duration
                     self.source = target
+                    self.loadSponsorSegments(target)
                     self.recovery = SourceRecovery()
                     self.streams = streams
                     self.languages = streams.languages
@@ -1665,9 +1691,19 @@ import MediaPlayer
     }
     func adjustVolume(_ delta:Float) {
         volume = min(1,max(0,volume+delta))
-        let factor = countdown.map { ProgressPolicy.fade(remaining:$0.timeIntervalSinceNow) } ?? 1
-        player.volume = volume * factor
-        sound.volume = volume * factor
+        let left = countdown?.timeIntervalSinceNow ?? 0
+        let window = SleepTimer.fadeWindow(remaining:left,enabled:fadeEnabled,configured:fadeSeconds)
+        applyVolume(window > 0 ? SleepTimer.fadeFactor(elapsed:window-left,total:window) : 1)
+    }
+    private func applyVolume(_ factor:Float) {
+        let output = sponsorMuted ? 0 : volume * factor
+        player.volume = output
+        sound.volume = output
+    }
+    private func applySponsorMute() {
+        guard sponsorMuted != sponsorCursor.shouldMute else { return }
+        sponsorMuted = sponsorCursor.shouldMute
+        adjustVolume(0)
     }
     func play() {
         guard ready else { return }
@@ -1697,26 +1733,57 @@ import MediaPlayer
         save()
     }
     func toggle() { if playing { pause() } else { play() } }
-    // SponsorBlock: segments are looked up once per part and skipped at most once each.
+    // A new part owns its own cursor, draft and request. Library edits only refresh local rows.
     private func loadSponsorSegments(_ item: Media) {
+        sponsorCursor = SponsorCursor()
+        sponsorMemory = SponsorDraftMemory()
+        remoteSegments = []
+        applySponsorMute()
+        refreshSponsor(reloadRemote:true)
+    }
+    func refreshSponsor(reloadRemote:Bool = false) {
         sponsorWork?.cancel()
-        sponsorWork = nil
-        sponsorSegments = []
-        sponsorSkipped = []
         let config = SponsorBlock.config()
-        sponsorBehaviors = SponsorBlock.categories.reduce(into: [:]) { rows, category in
-            rows[category.key] = config.behavior(category.key)
+        let changed = sponsorConfig != config
+        sponsorConfig = config
+        if changed { sponsorCursor = SponsorCursor(); applySponsorMute() }
+        sponsorBehaviors = Dictionary(uniqueKeysWithValues:SponsorBlock.categories.map { ($0.key,config.behavior($0.key)) })
+        sponsorMarker = nil
+        sponsorTracks = []
+        sponsorSegments = []
+        guard let item = source,let context = draftTarget,config.enabled,!live else {
+            sponsorCursor = SponsorCursor()
+            applySponsorMute()
+            return
         }
-        guard config.enabled, !config.activeServer.isEmpty, item.cid > 0, item.bv.hasPrefix("BV") else { return }
         let categories = SponsorBlock.categories.map(\.key).filter { config.behavior($0) != .disabled }
-        guard !categories.isEmpty else { return }
-        var bases = [config.activeServer]
-        if SponsorBlock.backupBase != config.activeServer { bases.append(SponsorBlock.backupBase) }
-        let bv = item.bv, cid = item.cid
+        let readRemote = config.canReadServer(offline:offline) && !categories.isEmpty
+        let fetch = readRemote && (reloadRemote || changed)
+        if fetch || !readRemote { remoteSegments = [] }
+        let token = iteration
         sponsorWork = Task { [weak self] in
-            let rows = await SponsorBlockClient.fetch(bases: bases, bvid: bv, cid: cid, categories: categories)
-            guard !Task.isCancelled else { return }
-            self?.sponsorSegments = rows
+            if fetch {
+                var bases = [config.activeServer]
+                if config.activeServer == SponsorBlock.defaultBase { bases.append(SponsorBlock.backupBase) }
+                let rows = await SponsorBlockClient.fetch(bases:bases,bvid:item.bv,cid:item.cid,categories:categories)
+                guard !Task.isCancelled,self?.iteration == token,self?.draftTarget == context else { return }
+                self?.remoteSegments = rows
+            }
+            var library = LocalSponsorLibrary()
+            if config.localEnabled {
+                do { library = try await SponsorStore.shared.read() }
+                catch {
+                    if !Task.isCancelled,self?.draftTarget == context { self?.notice = "本地片段库读取失败，已保留原文件" }
+                }
+            }
+            guard let self,!Task.isCancelled,self.iteration == token,self.draftTarget == context,
+                  self.sponsorConfig == config else { return }
+            let local = library.query(item,duration:self.duration)
+            let rows = SponsorResolution.segments(remote:self.remoteSegments,local:local,config:config,duration:self.duration)
+            self.sponsorSegments = rows
+            let mode = config.markerMode ?? "all"
+            self.sponsorTracks = rows.filter { mode == "all" || (mode == "sponsor" && $0.category == "sponsor") }
+            if rows.isEmpty { self.sponsorCursor = SponsorCursor(); self.applySponsorMute() }
         }
     }
     // VideoAbLoopPolicy: A/B points survive track switches but not a new video.
@@ -1735,20 +1802,41 @@ import MediaPlayer
         abLoop = AbLoop()
         notice = "已关闭 AB 循环"
     }
-    // Vote on the segment currently shown in the banner.
-    func voteSponsor(_ up: Bool) {
-        guard let marker = sponsorMarker else { return }
+    func voteSponsor(_ up: Bool, row: SponsorSegment? = nil) {
+        guard let marker = row ?? sponsorMarker, sponsorSegments.contains(marker),
+              let item = source, let target = draftTarget else { return }
         let config = SponsorBlock.config()
-        guard config.enabled, !config.activeServer.isEmpty else { notice = "先在设置里启用社区片段"; return }
-        guard SponsorBlock.validateUserID(config.userID) == nil else { notice = "先在设置里填写用户 ID"; return }
+        guard config.enabled else { return }
+        if marker.local {
+            guard config.localEnabled else { return }
+            let length = duration
+            Task { [weak self] in
+                do {
+                    try await SponsorStore.shared.edit { value,now in
+                        if up {
+                            let draft = SponsorSegmentDraft(startMs:marker.startMs,endMs:marker.endMs,
+                                                           category:marker.category,actionType:marker.action)
+                            try value.save([draft],for:item,duration:length,now:now,confirm:true)
+                        } else {
+                            value.suppress(marker,for:item,now:now)
+                        }
+                    }
+                    guard let self,self.draftTarget == target else { return }
+                    self.refreshSponsor()
+                    self.notice = up ? "已在本机确认片段" : "已在本机屏蔽片段"
+                } catch { if self?.draftTarget == target { self?.notice = error.localizedDescription } }
+            }
+            return
+        }
+        guard config.canReadServer(offline:offline),config == sponsorConfig else { return }
         let voteType = up ? SponsorBlockVote.up.rawValue : SponsorBlockVote.down.rawValue
-        guard let body = SponsorBlockClient.voteBody(userID: config.userID, segmentID: marker.uuid,
-                                                     voteType: voteType, category: nil) else { return }
-        let base = config.activeServer
+        guard let body = SponsorBlockClient.voteBody(userID:config.userID,segmentID:marker.uuid,
+                                                     voteType:voteType,category:nil) else { return }
+        let base = marker.server ?? config.activeServer
         notice = up ? "正在提交好评" : "正在提交差评"
         Task { [weak self] in
-            let ok = await SponsorBlockClient.vote(base: base, body: body)
-            guard let self else { return }
+            let ok = await SponsorBlockClient.vote(base:base,body:body)
+            guard let self,self.draftTarget == target,config == self.sponsorConfig else { return }
             self.notice = ok ? (up ? "已提交好评" : "已提交差评") : "投票失败，稍后再试"
         }
     }
@@ -1838,12 +1926,21 @@ import MediaPlayer
     // The manual/marker banner action.
     func skipSponsorNow() {
         guard let marker = sponsorMarker else { return }
-        sponsorSkipped.insert(marker.uuid)
-        seek(marker.end)
-        notice = "已跳过" + (SponsorBlock.category(marker.category)?.title ?? "社区片段")
+        sponsorCursor.consume(marker,behavior:sponsorConfig.behavior(marker.category))
+        seekPastSponsor(marker)
     }
-    func seek(_ value: Double) {
+    private func seekPastSponsor(_ marker:SponsorSegment) {
+        sponsorMarker = nil
+        movePlayhead(marker.end,automatic:true)
+        notice = "已跳过" + marker.title
+    }
+    func seek(_ value:Double) { movePlayhead(value,automatic:false) }
+    private func movePlayhead(_ value:Double,automatic:Bool) {
         guard !live, value.isFinite else { return }
+        if !automatic { sponsorCursor.seek(value,rows:sponsorSegments) }
+        else { sponsorCursor.endMute() }
+        sponsorMarker = nil
+        applySponsorMute()
         videoWatch.interrupt(); audioWatch.interrupt()
         mainDeadline.interrupt(); soundDeadline.interrupt()
         lastCorrection = ProcessInfo.processInfo.systemUptime
@@ -1963,7 +2060,9 @@ import MediaPlayer
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
         liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
         liveProbes = [:]; probingLive = false
-        sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorSkipped = []; sponsorMarker = nil
+        sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorTracks = []; sponsorMarker = nil
+        remoteSegments = []; sponsorMemory = SponsorDraftMemory(); sponsorCursor = SponsorCursor()
+        applySponsorMute()
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
         clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
@@ -2060,6 +2159,55 @@ private final class DelayedSample:NSObject,AVAssetResourceLoaderDelegate {
 }
 
 extension Transport {
+    // Use the already playing pinned upstream cache. No server, settings or library write.
+    func exerciseSponsorPlayback() async throws {
+        guard SampleTransfer.enabled,offline,source?.key == SampleTransfer.sample.key,hasSeparateAudio,
+              let item = source,library?.account == nil,!sponsorConfig.enabled else {
+            throw Failure("需要新的访客离线双轨环境")
+        }
+        pause()
+        let baseline = volume
+        let savedConfig = sponsorConfig
+        defer {
+            sponsorSegments = []
+            sponsorCursor = SponsorCursor()
+            sponsorConfig = savedConfig
+            sponsorMarker = nil
+            applySponsorMute()
+            adjustVolume(baseline - volume)
+        }
+        sponsorConfig.enabled = true
+        sponsorConfig.dataSourceMode = .localOnly
+        var test = LocalSponsorLibrary()
+        try test.save([SponsorSegmentDraft(startMs:3000,endMs:8500,category:"jumpscare",actionType:"mute")],
+                      for:item,duration:duration,now:1)
+        sponsorSegments = SponsorResolution.segments(remote:[],local:test.query(item,duration:duration),
+                                                     config:sponsorConfig,duration:duration)
+        guard sponsorSegments.count == 1, sponsorConfig.activeServer.isEmpty else { throw Failure("本地片段未就绪") }
+        seek(5)
+        for _ in 0..<90 {
+            try await Task.sleep(for:.milliseconds(110))
+            if pendingSeek == nil,sponsorMuted { break }
+        }
+        guard sponsorMuted,abs(clock-5) < 0.3,!player.isMuted,!sound.isMuted,
+              player.volume == 0,sound.volume == 0 else { throw Failure("未在原位置静音两条音轨") }
+        adjustVolume(0.45 - volume)
+        guard sound.volume == 0,player.volume == 0 else { throw Failure("调节音量不应解除片段静音") }
+        seek(12)
+        for _ in 0..<90 {
+            try await Task.sleep(for:.milliseconds(110))
+            if pendingSeek == nil,!sponsorMuted,abs(clock-12) < 0.3 { break }
+        }
+        guard !sponsorMuted,abs(player.volume-0.45) < 0.01,abs(sound.volume-0.45) < 0.01,
+              abs(clock-12) < 0.3,!playing else { throw Failure("跳出片段后音量或暂停状态不一致") }
+        play()
+        for _ in 0..<90 {
+            try await Task.sleep(for:.milliseconds(110))
+            if hasAdvancingTracks,clock > 12.4 { return }
+        }
+        throw Failure("片段测试后无法继续双轨播放")
+    }
+
     func exerciseLocalProjection() async throws {
         guard SampleTransfer.enabled,offline,canPrepareProjection,!player.allowsExternalPlayback else {
             throw Failure("缓存分轨未正确隔离")

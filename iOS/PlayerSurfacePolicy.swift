@@ -34,6 +34,46 @@ struct PlayerShots: Sendable {
         timeline = seconds ? raw : raw.map { $0 / 1000 }
     }
 
+    // VideoProgressScrubbingPolicy keeps each tile proportional and the playhead centered.
+    struct Tile: Identifiable {
+        let id: Int
+        let frame: Frame
+        let left, width: Double
+    }
+    var sampleStep: Double {
+        var step = duration / Double(images.count * columns * rows)
+        if timeline.count > 1, let first = timeline.first,let last = timeline.last,last > first {
+            step = (last - first) / Double(timeline.count - 1)
+        }
+        return max(1,min(15,floor(step * 1000) / 1000))
+    }
+    func dimensions(_ width:Double) -> (width:Double,height:Double) {
+        let safe = width.isFinite && width > 0 ? width : 360
+        let h:Double = safe >= 900 ? 60 : (safe >= 600 ? 54 : (safe >= 340 ? 46 : 40))
+        let aspect = min(1.48,max(1.25,Double(self.width) / Double(height)))
+        return (min(90,max(50,floor(h * aspect))),h)
+    }
+    func tiles(at target:Double,width:Double) -> [Tile] {
+        guard width > 0,width <= 8192,width.isFinite,target.isFinite,duration < 1e12 else { return [] }
+        let step = sampleStep
+        let unit = dimensions(width).width
+        let slot = max(0,min(duration,target)) / step
+        let radius = width / (2 * unit)
+        let lo = max(0,Int(floor(slot - radius - 1)))
+        let hi = min(Int(ceil(duration / step)) - 1,Int(ceil(slot + radius + 1)))
+        guard hi >= lo else { return [] }
+        var result = [Tile]()
+        for i in lo...hi {
+            let a = Double(i) * step
+            let b = min(duration,a + step)
+            let size = unit * max(0.05,min(1,(b - a) / step))
+            let left = width / 2 + (Double(i) - slot) * unit
+            guard left + size > 0,left < width,let frame = frame(at:(a+b)/2) else { continue }
+            result.append(Tile(id:i,frame:frame,left:left,width:size))
+        }
+        return result
+    }
+
     func frame(at time: Double) -> Frame? {
         guard time.isFinite else { return nil }
         let perImage = columns * rows

@@ -109,7 +109,7 @@ struct UserGuide: View {
         }.navigationTitle("使用指南")
     }
 }
-private struct ProfileDocument: FileDocument {
+struct ProfileDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.json] }
     var bytes: Data
     init(_ data:Data) { bytes = data }

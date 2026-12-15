@@ -48,8 +48,12 @@ enum SponsorBlock {
         SponsorCategoryInfo(key:"exclusive_access",title:"独家内容",detail:"整段标记为独家访问、品牌合作或抢先体验",color:"#008A5C",actions:["full"]),
         SponsorCategoryInfo(key:"padding",title:"留白",detail:"前黑、后黑等无内容填充",color:"#222222",actions:["skip"]),
         SponsorCategoryInfo(key:"music_offtopic",title:"非音乐部分",detail:"音乐视频中的非音乐内容",color:"#FF9900",actions:["skip"]),
-        SponsorCategoryInfo(key:"jumpscare",title:"惊吓",detail:"突发高音量、跳脸或意外惊吓",color:"#D32F2F",actions:["full"]),
+        SponsorCategoryInfo(key:"jumpscare",title:"惊吓",detail:"突发高音量、跳脸或意外惊吓",color:"#D32F2F",actions:["mute"]),
         SponsorCategoryInfo(key:"poi_highlight",title:"精彩时刻",detail:"精彩时刻或重点位置，仅作进度提示",color:"#FF1684",actions:["poi"]),
+        SponsorCategoryInfo(key:"aigc_voiceover",title:"AI 配音",detail:"整段标记",color:"#FDE68A",actions:["full"]),
+        SponsorCategoryInfo(key:"aigc_script",title:"AI 文案",detail:"整段标记",color:"#FDE68A",actions:["full"]),
+        SponsorCategoryInfo(key:"aigc_video",title:"AI 画面",detail:"整段标记",color:"#FDE68A",actions:["full"]),
+        SponsorCategoryInfo(key:"aigc_overall",title:"AI 整体生成",detail:"整段标记",color:"#FDE68A",actions:["full"]),
     ]
 
     static let skipCategories = ["sponsor","selfpromo","interaction","intro","outro","preview",
@@ -134,10 +138,23 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     var userID = ""
     var behaviors: [String: String] = SponsorBlock.defaults().mapValues { $0.rawValue }
 
+    // Nil values are old iOS preferences. No implicit opt-in to publishing.
+    var dataSourceMode: SponsorMode?
+    var contributionEnabled: Bool?
+    var minimumSeconds: Int?
+    var markerMode: String?
+    var mode: SponsorMode { dataSourceMode ?? .remoteOnly }
+    var minimum: Double { Double(min(300,max(0,minimumSeconds ?? 0))) }
+    var localEnabled: Bool { enabled && mode != .remoteOnly }
+    func canReadServer(offline: Bool) -> Bool { !offline && !activeServer.isEmpty }
+    func sends(offline:Bool) -> Bool { canReadServer(offline:offline) && contributionEnabled == true }
     var resolvedServer: String { SponsorBlock.resolveServerURL(serverURL) }
-    var activeServer: String { enabled && SponsorBlock.validateUserID(userID) == nil ? resolvedServer : "" }
+    var activeServer: String { enabled && mode != .localOnly && SponsorBlock.validateUserID(userID) == nil ? resolvedServer : "" }
 
     func behavior(_ category: String) -> SponsorBehavior {
+        if category.hasPrefix("aigc_") || category == "poi_highlight" || category == "exclusive_access" {
+            return behaviors[category] == SponsorBehavior.disabled.rawValue ? .disabled : .marker
+        }
         guard let raw = behaviors[category], let value = SponsorBehavior(rawValue: raw) else { return .disabled }
         return value
     }
@@ -149,9 +166,22 @@ struct SponsorSegment: Equatable, Sendable {
     var category: String
     var action: String
     var uuid: String
+    var local = false
+    var rule = false
+    var server: String?
+    var locked = 0
+    var votes = 0
+    var coversRange: Bool { action == "skip" || action == "mute" }
+    var startMs: Int { SponsorBlockContribution.ms(start) ?? 0 }
+    var endMs: Int { SponsorBlockContribution.ms(end) ?? 0 }
+    var identity: String {
+        let value = uuid.isEmpty ? "\(category)-\(action)-\(startMs)-\(endMs)" : uuid
+        return local ? "local:" + value : value
+    }
+    var title: String { SponsorBlock.category(category)?.title ?? category }
 }
 
-struct SponsorSegmentDraft: Equatable, Sendable {
+struct SponsorSegmentDraft: Hashable, Sendable {
     var startMs: Int
     var endMs: Int
     var category: String
@@ -216,7 +246,7 @@ enum SponsorBlockClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
-        return SponsorBlockSegments.parse(data)
+        return SponsorBlockSegments.parse(data, cid:cid, server:value)
     }
 
     static func vote(base: String, body: Data) async -> Bool {
@@ -243,16 +273,17 @@ enum SponsorBlockClient {
 
     // The hash endpoint is tried on every base first, then the plain by-id endpoint.
     static func fetch(bases: [String], bvid: String, cid: Int, categories: [String]) async -> [SponsorSegment] {
+        guard !bvid.isEmpty,cid > 0,!categories.isEmpty,!Task.isCancelled else { return [] }
         let prefix = hashPrefix(bvid)
-        for base in bases where !base.isEmpty {
+        for base in bases where !base.isEmpty && !Task.isCancelled {
             guard let url = hashURL(base: base, prefix: prefix), let data = await load(url) else { continue }
-            let rows = SponsorBlockSegments.parseGrouped(data, bvid: bvid)
+            let rows = SponsorBlockSegments.parseGrouped(data,bvid:bvid,cid:cid,server:base)
             if !rows.isEmpty { return rows }
         }
-        for base in bases where !base.isEmpty {
+        for base in bases where !base.isEmpty && !Task.isCancelled {
             guard let url = segmentsURL(base: base, bvid: bvid, cid: cid, categories: categories),
                   let data = await load(url) else { continue }
-            let rows = SponsorBlockSegments.parse(data)
+            let rows = SponsorBlockSegments.parse(data,cid:cid,server:base)
             if !rows.isEmpty { return rows }
         }
         return []
@@ -261,33 +292,41 @@ enum SponsorBlockClient {
 
 enum SponsorBlockSegments {
     // SponsorBlock v2 skipSegments: [{segment:[start,end], UUID, category, actionType}]
-    static func parse(_ data: Data) -> [SponsorSegment] {
+    static func parse(_ data: Data, cid:Int = 0, server:String? = nil) -> [SponsorSegment] {
         guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return [] }
-        return sorted(rows.compactMap { segment($0) })
+        return sorted(rows.compactMap { segment($0,cid:cid,server:server) })
     }
 
     // The hash endpoint groups every matching video: [{videoID, segments:[...]}].
-    static func parseGrouped(_ data: Data, bvid: String) -> [SponsorSegment] {
+    static func parseGrouped(_ data: Data, bvid: String, cid:Int = 0, server:String? = nil) -> [SponsorSegment] {
         guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return [] }
         var out: [SponsorSegment] = []
         for row in rows {
             guard let object = row as? [String: Any],
                   (object["videoID"] as? String ?? "") == bvid,
-                  let list = object["segments"] as? [Any] else { continue }
-            out += list.compactMap { segment($0) }
+                  matchesPart(object,cid:cid), let list = object["segments"] as? [Any] else { continue }
+            out += list.compactMap { segment($0,cid:cid,server:server) }
         }
         return sorted(out)
     }
 
-    private static func segment(_ value: Any) -> SponsorSegment? {
-        guard let object = value as? [String: Any] else { return nil }
-        let pair = object["segment"] as? [Any] ?? []
-        guard pair.count >= 2, let start = number(pair[0]), let end = number(pair[1]),
-              start >= 0, end > start else { return nil }
-        return SponsorSegment(start: start, end: end,
-                              category: (object["category"] as? String ?? "").lowercased(),
-                              action: (object["actionType"] as? String ?? "skip").lowercased(),
-                              uuid: object["UUID"] as? String ?? "")
+    private static func matchesPart(_ object:[String:Any],cid:Int) -> Bool {
+        guard cid > 0,let value = object["cid"] else { return true }
+        guard let part = Int(String(describing:value)) else { return false }
+        return part == 0 || cid == part
+    }
+    private static func segment(_ value: Any,cid:Int,server:String?) -> SponsorSegment? {
+        guard let object = value as? [String: Any], matchesPart(object,cid:cid),
+              let pair = object["segment"] as? [Any], pair.count >= 2,
+              let start = number(pair[0]), let end = number(pair[1]),
+              SponsorBlockContribution.ms(start) != nil,SponsorBlockContribution.ms(end) != nil else { return nil }
+        let category = (object["category"] as? String ?? "").lowercased()
+        let action = (object["actionType"] as? String ?? "skip").lowercased()
+        guard let info = SponsorBlock.category(category),info.actions.contains(action),
+              end > start || (action == "poi" && end == start) ||
+                (action == "full" && start == 0 && end == 0) else { return nil }
+        return SponsorSegment(start:start,end:end,category:category,action:action,uuid:object["UUID"] as? String ?? "",
+                              server:server,locked:object["locked"] as? Int ?? 0,votes:object["votes"] as? Int ?? 0)
     }
 
     private static func sorted(_ rows: [SponsorSegment]) -> [SponsorSegment] {
@@ -300,9 +339,9 @@ enum SponsorBlockSegments {
                       alreadySkipped: Set<String> = []) -> SponsorSegment? {
         guard seconds >= 0 else { return nil }
         for segment in segments {
-            guard segment.action == "skip" || segment.action == "full" else { continue }
+            guard segment.action == "skip" else { continue }
             guard seconds >= segment.start, seconds < segment.end else { continue }
-            guard !alreadySkipped.contains(segment.uuid) else { continue }
+            guard !alreadySkipped.contains(segment.identity) else { continue }
             if SponsorBlock.behavior(category: segment.category, raw: behaviors, fallback: .disabled).skips {
                 return segment
             }
@@ -315,7 +354,7 @@ enum SponsorBlockSegments {
                        behaviors: [String: SponsorBehavior]) -> SponsorSegment? {
         guard seconds >= 0 else { return nil }
         for segment in segments {
-            guard segment.action == "skip" || segment.action == "full" else { continue }
+            guard segment.coversRange else { continue }
             guard seconds >= segment.start, seconds < segment.end else { continue }
             if SponsorBlock.behavior(category: segment.category, raw: behaviors, fallback: .disabled) != .disabled {
                 return segment
@@ -327,7 +366,7 @@ enum SponsorBlockSegments {
     // Every segment worth drawing on the progress bar, in start order.
     static func markers(_ segments: [SponsorSegment], behaviors: [String: SponsorBehavior]) -> [SponsorSegment] {
         sorted(segments.filter { segment in
-            guard segment.action == "skip" || segment.action == "full" else { return false }
+            guard segment.coversRange else { return false }
             return SponsorBlock.behavior(category: segment.category, raw: behaviors, fallback: .disabled) != .disabled
         })
     }
@@ -338,13 +377,15 @@ enum SponsorBlockSegments {
         guard duration > 0, duration.isFinite else { return [] }
         var rows: [SponsorSegment] = []
         for segment in sorted(segments) {
-            guard segment.action == "skip" || segment.action == "full" || segment.action == "poi" else { continue }
+            guard segment.coversRange || segment.action == "poi" else { continue }
             guard SponsorBlock.behavior(category: segment.category, raw: behaviors, fallback: .disabled) != .disabled else { continue }
             let start = min(max(segment.start, 0), duration)
             let end = min(max(segment.end, 0), duration)
-            guard end > start else { continue }
-            rows.append(SponsorSegment(start: start, end: end, category: segment.category,
-                                       action: segment.action, uuid: segment.uuid))
+            guard end > start || (segment.action == "poi" && start < duration) else { continue }
+            var copy = segment
+            copy.start = start
+            copy.end = end
+            rows.append(copy)
         }
         return rows
     }
@@ -365,16 +406,14 @@ enum SponsorBlockSegments {
 
 // SponsorBlockContribution: local draft validation, time parsing and the submission body.
 enum SponsorBlockContribution {
+    static func ms(_ seconds:Double) -> Int? {
+        let value = seconds * 1000
+        guard value.isFinite,value >= 0,value < Double(Int.max) else { return nil }
+        return Int(value.rounded())
+    }
+
     static func actions(_ category: String) -> [String] {
-        switch category {
-        case "sponsor", "selfpromo": return ["skip", "mute", "full"]
-        case "exclusive_access": return ["full"]
-        case "poi_highlight": return ["poi"]
-        case "interaction", "intro", "outro", "preview", "filler": return ["skip", "mute"]
-        case "padding", "music_offtopic": return ["skip"]
-        case "jumpscare": return ["mute"]
-        default: return ["skip"]
-        }
+        SponsorBlock.category(category)?.actions ?? []
     }
 
     static func actionTitle(_ action: String) -> String {
@@ -404,7 +443,7 @@ enum SponsorBlockContribution {
         if whole.count == 2, whole[1] >= 60 { return nil }
         let offset = whole.reduce(0) { $0 * 60 + $1 } * 60
         let value = Double(offset) * 1000 + seconds * 1000
-        guard value.isFinite, value >= 0, value <= Double(Int.max) else { return nil }
+        guard value.isFinite, value >= 0, value < Double(Int.max) else { return nil }
         return Int(value.rounded())
     }
 
@@ -423,7 +462,7 @@ enum SponsorBlockContribution {
     static func body(bvid: String, cid: Int, userID: String, duration: Double,
                      drafts: [SponsorSegmentDraft]) -> Data? {
         guard !bvid.isEmpty, cid > 0, !userID.isEmpty, duration > 0, duration.isFinite,
-              duration * 1000 <= Double(Int.max), !drafts.isEmpty,
+              duration * 1000 < Double(Int.max), !drafts.isEmpty,
               drafts.allSatisfy({ valid($0, durationMs: Int(duration * 1000)) }) else { return nil }
         let segments = drafts.map { draft -> [String: Any] in
             ["segment": [Double(draft.startMs) / 1000, Double(draft.endMs) / 1000],
@@ -437,7 +476,7 @@ enum SponsorBlockContribution {
     }
 }
 
-struct LocalSponsorSegmentRecord: Equatable, Sendable {
+struct LocalSponsorSegmentRecord: Codable, Equatable, Sendable {
     var id: String
     var bvid: String
     var cid: Int = 0
@@ -454,11 +493,11 @@ struct LocalSponsorSegmentRecord: Equatable, Sendable {
     var updatedAtMs: Int = 0
     func toSponsorSegment() -> SponsorSegment {
         SponsorSegment(start: Double(startMs) / 1000, end: Double(endMs) / 1000,
-                       category: category, action: actionType, uuid: id)
+                       category: category, action: actionType, uuid: id, local:true)
     }
 }
 
-struct LocalSponsorUpRule: Equatable, Sendable {
+struct LocalSponsorUpRule: Codable, Equatable, Sendable {
     var upMid: Int
     var upName: String = ""
     var skipIntroSeconds: Double = 0
@@ -467,7 +506,7 @@ struct LocalSponsorUpRule: Equatable, Sendable {
     var updatedAtMs: Int = 0
 }
 
-struct SuppressedSponsorSegment: Equatable, Sendable {
+struct SuppressedSponsorSegment: Codable, Equatable, Sendable {
     var bvid: String
     var cid: Int = 0
     var segmentId: String = ""
@@ -475,7 +514,7 @@ struct SuppressedSponsorSegment: Equatable, Sendable {
     var createdAtMs: Int = 0
 }
 
-struct LocalSponsorLibrary: Equatable, Sendable {
+struct LocalSponsorLibrary: Codable, Equatable, Sendable {
     var version: Int = 1
     var segments: [LocalSponsorSegmentRecord] = []
     var upRules: [LocalSponsorUpRule] = []
@@ -489,19 +528,18 @@ enum LocalSponsorPolicy {
     static let suppressedLimit = 1000
 
     static func fingerprint(category: String, startMs: Int, endMs: Int) -> String {
-        let startBucket = max(0, startMs) / 2000 * 2000
-        let endBucket = max(0, endMs) / 2000 * 2000
+        let startBucket = max(0, startMs) / 2000 * 2
+        let endBucket = max(0, endMs) / 2000 * 2
+        // Kotlin stores the start of each bucket in seconds, although timestamps are in ms.
         return category + ":" + String(startBucket) + ":" + String(endBucket)
     }
 
     static func isSuppressed(_ suppressed: [SuppressedSponsorSegment], bvid: String, cid: Int, segment: SponsorSegment) -> Bool {
         if suppressed.isEmpty { return false }
-        let value = fingerprint(category: segment.category,
-                                startMs: Int((segment.start * 1000).rounded()),
-                                endMs: Int((segment.end * 1000).rounded()))
+        let value = fingerprint(category:segment.category,startMs:segment.startMs,endMs:segment.endMs)
         return suppressed.contains { item in
             item.bvid == bvid && (item.cid == 0 || cid == 0 || item.cid == cid) &&
-                (item.segmentId == segment.uuid || item.fingerprint == value)
+                ((!item.segmentId.isEmpty && item.segmentId == segment.uuid) || item.fingerprint == value)
         }
     }
 
@@ -510,10 +548,11 @@ enum LocalSponsorPolicy {
         var mergedSegments = existing.segments
         let categories = Set(SponsorBlock.categories.map(\.key))
         for candidate in imported.segments {
-            if candidate.bvid.isEmpty { continue }
-            let wholeVideo = candidate.actionType == "full" && candidate.startMs == 0 && candidate.endMs == 0
-            if !wholeVideo && (candidate.startMs < 0 || candidate.endMs <= candidate.startMs) { continue }
-            if !categories.contains(candidate.category) { continue }
+            let draft = SponsorSegmentDraft(startMs:candidate.startMs,endMs:candidate.endMs,
+                                            category:candidate.category,actionType:candidate.actionType)
+            guard !candidate.bvid.trimmed.isEmpty,candidate.cid >= 0,categories.contains(candidate.category),
+                  SponsorBlockContribution.valid(draft,durationMs:Int.max),
+                  candidate.endMs < 9_007_199_254_740_992 else { continue }
             let duplicate = mergedSegments.contains { cur in
                 cur.id == candidate.id || (cur.bvid == candidate.bvid && cur.cid == candidate.cid &&
                     cur.category == candidate.category && cur.actionType == candidate.actionType &&
@@ -526,8 +565,11 @@ enum LocalSponsorPolicy {
                 addedCount += 1
             }
         }
-        var mergedUpRules = Dictionary(uniqueKeysWithValues: existing.upRules.map { ($0.upMid, $0) })
-        for rule in imported.upRules where rule.upMid > 0 {
+        var mergedUpRules = Dictionary(existing.upRules.map { ($0.upMid,$0) },uniquingKeysWith:{ a,b in a.updatedAtMs > b.updatedAtMs ? a : b })
+        for input in imported.upRules where input.upMid > 0 {
+            var rule = input
+            rule.skipIntroSeconds = max(0,min(300,input.skipIntroSeconds))
+            rule.skipOutroSeconds = max(0,min(300,input.skipOutroSeconds))
             if let current = mergedUpRules[rule.upMid] {
                 if rule.updatedAtMs > current.updatedAtMs { mergedUpRules[rule.upMid] = rule }
             } else {
@@ -549,7 +591,7 @@ enum LocalSponsorPolicy {
     }
 
     static func upRuleSegments(rule: LocalSponsorUpRule, bvid: String, cid: Int, videoDurationSeconds: Double) -> [SponsorSegment] {
-        guard rule.enabled, videoDurationSeconds > 0 else { return [] }
+        guard rule.enabled, videoDurationSeconds.isFinite, videoDurationSeconds > 0 else { return [] }
         let intro = max(0, rule.skipIntroSeconds)
         let outro = max(0, rule.skipOutroSeconds)
         if intro == 0 && outro == 0 { return [] }
@@ -557,13 +599,13 @@ enum LocalSponsorPolicy {
         var result: [SponsorSegment] = []
         if intro >= 1 {
             result.append(SponsorSegment(start: 0, end: intro, category: "intro", action: "skip",
-                                         uuid: "local_up_intro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid)))
+                                         uuid: "local_up_intro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid), local:true, rule:true))
         }
         if outro >= 1 {
             let start = max(videoDurationSeconds - outro, intro + 1)
             if videoDurationSeconds - start >= 1 {
                 result.append(SponsorSegment(start: start, end: videoDurationSeconds, category: "outro", action: "skip",
-                                             uuid: "local_up_outro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid)))
+                                             uuid: "local_up_outro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid), local:true, rule:true))
             }
         }
         return result
