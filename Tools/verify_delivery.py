@@ -1,5 +1,10 @@
-"""Check an extracted device artifact and the matching simulator results, Python 3.9+."""
+"""Check an extracted device artifact and the matching simulator results, Python 3.9+.
+
+The module is importable for isolated tests. Running it as a script performs the
+delivery check; importing it has no command-line or filesystem side effects.
+"""
 import argparse
+from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import plistlib
@@ -10,98 +15,343 @@ import sys
 import zipfile
 import zlib
 
-root = Path(__file__).resolve().parents[1]
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("device", type=Path, help="folder with BiliPai-unsigned.ipa and SHA256SUMS")
-parser.add_argument("preview", type=Path, help="folder with the extracted iPhone-preview artifact")
-args = parser.parse_args()
-device = args.device
-preview = args.preview
+ROOT = Path(__file__).resolve().parents[1]
+PAGES = (
+    "home fixture recovery loopback branch subtitles sms password discovery settings "
+    "aicu authors notices push welcome plugins playback offline"
+).split()
+CHECKS = "plugin fixture recovery loopback branch subtitles playback offline".split()
+CASES = ["testBilingualFullScreen", "testPlayerSurface", "testSMSInput", "testWebSMSSubmit"]
+CONTROLS = ("player-inline", "player-expanded", "player-drawer")
+ASSETS = ("low.mp4", "high.mp4", "sound.m4a")
+CURRENT_FIXTURE_MARKER = "local sponsor two-track mute, volume restore and undo skip"
+LEGACY_FIXTURE_MARKER = "local sponsor two-track mute and volume restore"
 
-def check(cond, message):
-    if not cond:
-        raise SystemExit(message)
 
-def read(file):
-    check(file.is_file(), f"Missing verification file: {file}")
-    return file.read_text(encoding="utf-8").strip()
+class PNGError(ValueError):
+    """The PNG container or its eXIf orientation metadata is not trustworthy."""
 
-def check_png(file):
-    check(file.is_file(), f"Missing screenshot: {file}")
-    data = file.read_bytes()
-    check(data.startswith(b"\x89PNG\r\n\x1a\n"), f"Not a PNG: {file}")
-    at = 8
+
+@dataclass(frozen=True)
+class PNGInfo:
+    width: int
+    height: int
+    orientation: object = None
+    exif_chunks: int = 0
+
+    @property
+    def display_width(self):
+        return self.height if self.orientation in (5, 6, 7, 8) else self.width
+
+    @property
+    def display_height(self):
+        return self.width if self.orientation in (5, 6, 7, 8) else self.height
+
+
+def exif_orientation(block):
+    """Read TIFF Orientation (tag 274) from a PNG eXIf chunk.
+
+    Both little-endian (II) and big-endian (MM) TIFF headers are accepted.
+    Missing Orientation is equivalent to 1. Corrupt metadata, duplicate
+    Orientation entries, wrong field types and invalid values raise PNGError.
+    """
+    if len(block) < 8:
+        raise PNGError("truncated eXIf header")
+    byte_order = block[:2]
+    if byte_order == b"II":
+        order = "<"
+    elif byte_order == b"MM":
+        order = ">"
+    else:
+        raise PNGError("invalid TIFF byte order")
+    magic, offset = struct.unpack_from(order + "HI", block, 2)
+    if magic != 42 or offset < 8 or offset + 2 > len(block):
+        raise PNGError("invalid TIFF header")
+    count = struct.unpack_from(order + "H", block, offset)[0]
+    directory_end = offset + 2 + count * 12
+    if directory_end + 4 > len(block):
+        raise PNGError("truncated TIFF directory")
+    orientation = None
+    for index in range(count):
+        entry = offset + 2 + index * 12
+        tag, kind, number = struct.unpack_from(order + "HHI", block, entry)
+        if tag != 274:
+            continue
+        if orientation is not None:
+            raise PNGError("duplicate TIFF Orientation")
+        if kind != 3 or number != 1:
+            raise PNGError("invalid TIFF Orientation field")
+        value = struct.unpack_from(order + "H", block, entry + 8)[0]
+        if not 1 <= value <= 8:
+            raise PNGError("invalid TIFF Orientation value")
+        orientation = value
+    return orientation
+
+
+def inspect_png(data):
+    """Validate PNG CRCs and structure, returning pixel size and orientation."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise PNGError("not bytes")
+    data = bytes(data)
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise PNGError("not a PNG")
+    position = 8
     image = False
-    while at + 12 <= len(data):
-        count, kind = struct.unpack_from(">I4s", data, at)
-        end = at + 8 + count
-        check(end + 4 <= len(data), f"Truncated PNG: {file}")
+    header = False
+    orientation = None
+    exif_chunks = 0
+    while position + 12 <= len(data):
+        length, kind = struct.unpack_from(">I4s", data, position)
+        end = position + 8 + length
+        if end + 4 > len(data):
+            raise PNGError("truncated PNG chunk")
         crc = struct.unpack_from(">I", data, end)[0]
-        check(zlib.crc32(data[at+4:end]) == crc, f"PNG CRC mismatch: {file}")
-        if at == 8:
-            check(kind == b"IHDR" and count == 13, f"Missing IHDR: {file}")
-            w, h = struct.unpack_from(">II", data, 16)
-            check(min(w,h) >= 640, f"Unexpected screenshot dimensions: {file}")
-        if kind == b"IDAT" and count:
+        if (zlib.crc32(data[position + 4:end]) & 0xFFFFFFFF) != crc:
+            raise PNGError("PNG CRC mismatch")
+        payload = data[position + 8:end]
+        if position == 8:
+            if kind != b"IHDR" or length != 13:
+                raise PNGError("missing IHDR")
+            width, height = struct.unpack_from(">II", payload)
+            if min(width, height) < 640:
+                raise PNGError("unexpected screenshot dimensions")
+            header = True
+        elif kind == b"IHDR":
+            raise PNGError("duplicate IHDR")
+        if kind == b"IDAT" and length:
             image = True
-        at = end + 4
+        if kind == b"eXIf":
+            exif_chunks += 1
+            if exif_chunks > 1:
+                raise PNGError("duplicate eXIf chunk")
+            orientation = exif_orientation(payload)
+        position = end + 4
         if kind == b"IEND":
-            check(at == len(data) and image, f"Invalid IEND: {file}")
-            return
-    raise SystemExit(f"Incomplete PNG: {file}")
+            if length != 0 or not image or not header or position != len(data):
+                raise PNGError("invalid IEND")
+            return PNGInfo(width, height, orientation, exif_chunks)
+    raise PNGError("incomplete PNG")
 
-ipa = device / "BiliPai-unsigned.ipa"
-check(ipa.is_file(), f"Missing device IPA: {ipa}")
-sha = hashlib.sha256(ipa.read_bytes()).hexdigest()
-check(read(device / "SHA256SUMS").split() == [sha, ipa.name], "IPA SHA256SUMS mismatch")
-subprocess.run([sys.executable, str(root / "Tools/check_ipa.py"), str(ipa)], check=True)
-config = dict(re.findall(r"^(\w+)\s*=\s*(\S+)\s*$", read(root / "BiliPai.xcconfig"), re.M))
-with zipfile.ZipFile(ipa) as bundle:
-    info = plistlib.loads(bundle.read("Payload/BiliPai.app/Info.plist"))
-    for key, setting in [("CFBundleShortVersionString","MARKETING_VERSION"), ("CFBundleVersion","CURRENT_PROJECT_VERSION"),
-                         ("MinimumOSVersion","IPHONEOS_DEPLOYMENT_TARGET")]:
-        check(info[key] == config[setting], f"{key} does not match this checkout")
 
-pages = "home sms password discovery settings aicu notices push welcome plugins fixture recovery subtitles branch playback offline".split()
-for page in pages:
-    check_png(preview / (page + ".png"))
-player_log = read(preview / "player-tests.log")
-check(any(marker in player_log for marker in ("** TEST SUCCEEDED **", "** TEST EXECUTE SUCCEEDED **"))
-      and "testBilingualFullScreen]' passed" in player_log, "AVKit UI test did not pass")
-if int(config["CURRENT_PROJECT_VERSION"]) >= 37:
-    executions = player_log.count("** TEST EXECUTE SUCCEEDED **") + player_log.count("** TEST SUCCEEDED **")
-    check(executions >= 3 and "** TEST EXECUTE FAILED **" not in player_log and "** TEST FAILED **" not in player_log,
-          "One or more independent UI tests did not finish successfully")
-if int(config["CURRENT_PROJECT_VERSION"]) >= 131:
-    check("local sponsor two-track mute and volume restore" in read(preview / "fixture-check.txt"),
-          "Local segment audio check is missing")
-if int(config["CURRENT_PROJECT_VERSION"]) >= 133:
-    check_png(preview / "player-drawer.png")
-    expanded = preview / "player-expanded.png"
-    check_png(expanded)
-    w,h = struct.unpack_from(">II",expanded.read_bytes(),16)
-    check(w > h,"Fullscreen screenshot is not landscape")
-if int(config["CURRENT_PROJECT_VERSION"]) >= 130:
-    check(executions >= 4 and "testPlayerSurface]' passed" in player_log, "BiliPai player UI test did not pass")
-    for name in ("player-inline", "player-expanded", "authors", "loopback"):
-        check_png(preview / (name + ".png"))
-    check(read(preview / "loopback-check.txt").startswith("Loopback passed:"), "Local rendition switch failed")
-    trace = read(preview / "http-trace.txt")
-    check("missing 404" in trace and all("/" + file + " 206 " in trace for file in ("low.mp4", "high.mp4", "sound.m4a")),
-          "Missing local fallback or HTTP range evidence")
-if int(config["CURRENT_PROJECT_VERSION"]) >= 29:
-    check("testSMSInput]' passed" in player_log, "SMS UI test did not pass")
-if int(config["CURRENT_PROJECT_VERSION"]) >= 30:
-    check("testWebSMSSubmit]' passed" in player_log, "Web SMS submission UI test did not pass")
-processes = read(preview / "jobs.txt").splitlines()
-check(len(processes) >= len(pages) and all("BiliPai.app/BiliPai" in line for line in processes), "Missing process evidence")
-for name, marker in [("plugin", "BPX and BiliPaiPlugin checks passed"), ("fixture", "Fixture passed:"), ("recovery","Recovery passed:"), ("branch", "Branch passed:"), ("subtitles","Subtitles passed:"),
-                     ("playback", "Playback passed:"), ("offline", "Offline passed:")]:
-    result = read(preview / f"{name}-check.txt")
-    check(result.startswith(marker), f"{name} check did not pass")
-    if name != "plugin":
-        check("api=0 video=0 audio=0 " in result, f"{name} has an error")
-        check("clock=" in result, f"{name} is missing its playback clock")
-    print(result)
-print(f"Verified {len(pages)} simulator screenshots and {len(processes)} process samples.")
-print("Confirm the repository, branch, source commit and matching Actions run separately.")
+def fixture_audio_problem(text, build):
+    """Return an explanation when the build's required fixture actions are absent."""
+    if build < 131:
+        return None
+    required = CURRENT_FIXTURE_MARKER if build >= 133 else LEGACY_FIXTURE_MARKER
+    pattern = re.compile(r"(?:^|[\s:])" + re.escape(required) + r"(?=,|\.|;|$)")
+    if pattern.search(text):
+        return None
+    return "Local segment audio check is missing required actions for build %d: %s" % (build, required)
+
+
+class Report:
+    def __init__(self):
+        self.problems = []
+        self.lines = []
+
+    def fail(self, message):
+        self.problems.append(message)
+        return False
+
+    def expect(self, condition, message):
+        if not condition:
+            return self.fail(message)
+        return True
+
+    def note(self, message):
+        self.lines.append(message)
+        print(message)
+
+    def read(self, path):
+        if not path.is_file():
+            self.fail("Missing verification file: %s" % path)
+            return None
+        try:
+            return path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError) as error:
+            self.fail("Unreadable verification file: %s (%s)" % (path, error))
+            return None
+
+    def png(self, path):
+        if not path.is_file():
+            self.fail("Missing screenshot: %s" % path)
+            return None, None
+        try:
+            data = path.read_bytes()
+            return data, inspect_png(data)
+        except (OSError, PNGError) as error:
+            self.fail("Invalid PNG %s: %s" % (path, error))
+            return None, None
+
+
+def _player_png(report, preview, name, hashes):
+    data, info = report.png(preview / (name + ".png"))
+    if info is None:
+        return
+    digest = hashlib.sha256(data).hexdigest()
+    if digest in hashes:
+        report.fail("Duplicate screenshot content: %s matches %s" % (name + ".png", hashes[digest]))
+    else:
+        hashes[digest] = name + ".png"
+    report.note("  [显示尺寸] %s %d × %d" % (name + ".png", info.display_width, info.display_height))
+    if name == "player-inline":
+        report.expect(info.orientation in (None, 1), "Unexpected inline screenshot orientation: %s" % name)
+        report.expect(info.display_width < info.display_height, "Player screenshot direction mismatch: " + name)
+    else:
+        # Native landscape pixels (no rotation) or XCUIScreen's portrait buffer
+        # with Orientation 8 are both valid. Orientation 6 would turn the picture
+        # the wrong way even though its raw width and height are also swapped.
+        report.expect(info.orientation in (None, 1, 8), "Unexpected fullscreen screenshot orientation: %s" % name)
+        report.expect(info.display_width > info.display_height, "Player screenshot direction mismatch: " + name)
+
+
+def verify_preview(preview, build, report=None):
+    """Verify the simulator preview directory for a given project build number."""
+    report = report or Report()
+    preview = Path(preview)
+    hashes = {}
+    png_count = 0
+    for name in PAGES:
+        data, info = report.png(preview / (name + ".png"))
+        if info is None:
+            continue
+        png_count += 1
+        digest = hashlib.sha256(data).hexdigest()
+        if digest in hashes:
+            report.fail("Duplicate screenshot content: %s matches %s" % (name + ".png", hashes[digest]))
+        else:
+            hashes[digest] = name + ".png"
+    controls = []
+    if build >= 130:
+        controls = ["player-inline", "player-expanded"]
+    if build >= 133:
+        controls.append("player-drawer")
+    for name in controls:
+        _player_png(report, preview, name, hashes)
+    if build >= 131:
+        fixture = report.read(preview / "fixture-check.txt")
+        if fixture is not None:
+            problem = fixture_audio_problem(fixture, build)
+            if problem:
+                report.fail(problem)
+    recovery = report.read(preview / "recovery-check.txt")
+    if recovery is not None:
+        report.expect("three synchronized advances" in recovery,
+                      "Missing three synchronized track advances after manual speed change")
+    jobs_text = report.read(preview / "jobs.txt")
+    jobs = jobs_text.splitlines() if jobs_text is not None else []
+    if jobs_text is not None:
+        report.expect(len(jobs) >= len(PAGES) and all("BiliPai.app/BiliPai" in line for line in jobs),
+                      "Process evidence: %d lines, expected at least %d BiliPai samples" % (len(jobs), len(PAGES)))
+    launch = report.read(preview / "launch.txt")
+    if launch is not None:
+        report.expect("io.github.pedrol1908.bilipai" in launch, "Launch record mismatch")
+    log = report.read(preview / "player-tests.log")
+    if log is not None:
+        for case in CASES:
+            report.expect(case + "]' passed" in log and case + "]' failed" not in log,
+                          "UI test missing or failed: " + case)
+        successes = len(re.findall(r"\*\* TEST (?:EXECUTE )?SUCCEEDED \*\*", log))
+        failures = re.search(r"\*\* TEST (?:EXECUTE )?FAILED \*\*", log)
+        report.expect(successes >= len(CASES) and failures is None,
+                      "Independent UI test results incomplete or contain a failure")
+        executions = log.count("** TEST EXECUTE SUCCEEDED **") + log.count("** TEST SUCCEEDED **")
+        if build >= 37:
+            report.expect(executions >= 3 and "** TEST EXECUTE FAILED **" not in log and "** TEST FAILED **" not in log,
+                          "One or more independent UI tests did not finish successfully")
+        if build >= 130:
+            report.expect(executions >= 4 and "testPlayerSurface]' passed" in log,
+                          "BiliPai player UI test did not pass")
+    passed_checks = 0
+    for key in CHECKS:
+        result = report.read(preview / (key + "-check.txt"))
+        if result is None:
+            continue
+        if key == "plugin":
+            ok = result == "BPX and BiliPaiPlugin checks passed"
+        else:
+            ok = (result.startswith(key.capitalize() + " passed:") and
+                  "api=0 video=0 audio=0 " in result and re.search(r"\bclock=\d+", result) is not None)
+        if report.expect(ok, key + " check did not pass"):
+            passed_checks += 1
+        report.note(result)
+    if build >= 130:
+        loopback = report.read(preview / "loopback-check.txt")
+        if loopback is not None:
+            report.expect(loopback.startswith("Loopback passed:"), "Local rendition switch failed")
+        trace = report.read(preview / "http-trace.txt")
+        if trace is not None:
+            lines = trace.splitlines()
+            report.expect("missing 404" in lines, "Missing loopback fault-injection 404")
+            for asset in ASSETS:
+                report.expect(any(line.startswith("/" + asset + " 206 ") for line in lines),
+                              "Missing loopback range response 206 for " + asset)
+    report.note("[模拟器] PNG %d/%d，通过的结果文件 %d/%d" % (png_count, len(PAGES), passed_checks, len(CHECKS)))
+    return report
+
+
+def verify_delivery(device, preview, root=ROOT, report=None):
+    """Verify the extracted device package and matching simulator preview."""
+    report = report or Report()
+    device = Path(device)
+    preview = Path(preview)
+    root = Path(root)
+    ipa = device / "BiliPai-unsigned.ipa"
+    config_text = report.read(root / "BiliPai.xcconfig")
+    config = dict(re.findall(r"^(\w+)\s*=\s*(\S+)\s*$", config_text or "", re.M))
+    if config_text is not None:
+        report.expect("MARKETING_VERSION" in config and "CURRENT_PROJECT_VERSION" in config and
+                      "IPHONEOS_DEPLOYMENT_TARGET" in config, "BiliPai.xcconfig is incomplete")
+    if not report.expect(ipa.is_file(), "Missing device IPA: %s" % ipa):
+        return report
+    try:
+        sha = hashlib.sha256(ipa.read_bytes()).hexdigest()
+    except OSError as error:
+        report.fail("Cannot read device IPA: %s" % error)
+        return report
+    sums = report.read(device / "SHA256SUMS")
+    if sums is not None:
+        report.expect(sums.split() == [sha, ipa.name], "IPA SHA256SUMS mismatch")
+    checked = subprocess.run([sys.executable, str(root / "Tools/check_ipa.py"), str(ipa)],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if checked.returncode:
+        report.fail("check_ipa.py failed: " + (checked.stdout or "").strip())
+    try:
+        with zipfile.ZipFile(ipa) as bundle:
+            info = plistlib.loads(bundle.read("Payload/BiliPai.app/Info.plist"))
+        for key, setting in [("CFBundleShortVersionString", "MARKETING_VERSION"),
+                             ("CFBundleVersion", "CURRENT_PROJECT_VERSION"),
+                             ("MinimumOSVersion", "IPHONEOS_DEPLOYMENT_TARGET")]:
+            if setting in config:
+                report.expect(info.get(key) == config[setting], "%s does not match this checkout" % key)
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile, plistlib.InvalidFileException) as error:
+        report.fail("Cannot inspect device IPA metadata: %s" % error)
+    try:
+        build = int(config.get("CURRENT_PROJECT_VERSION", "0"))
+    except ValueError:
+        report.fail("CURRENT_PROJECT_VERSION is not an integer")
+        build = 0
+    verify_preview(preview, build, report)
+    if not report.problems:
+        jobs_text = (preview / "jobs.txt").read_text(encoding="utf-8").strip()
+        report.note("Verified %d simulator screenshots and %d process samples." %
+                    (len(PAGES), len(jobs_text.splitlines())))
+    report.note("Confirm the repository, branch, source commit and matching Actions run separately.")
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("device", type=Path, help="folder with BiliPai-unsigned.ipa and SHA256SUMS")
+    parser.add_argument("preview", type=Path, help="folder with the extracted iPhone-preview artifact")
+    args = parser.parse_args(argv)
+    report = verify_delivery(args.device, args.preview)
+    if report.problems:
+        for problem in report.problems:
+            print("FAIL: " + problem, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

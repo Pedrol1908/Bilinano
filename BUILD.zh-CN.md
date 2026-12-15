@@ -32,7 +32,7 @@ gh run download RUN_ID --repo Pedrol1908/Bilinano --name iPhone-preview --dir bu
 python3 Tools/verify_delivery.py build build/preview
 ~~~
 
-在 Windows 可把 python3 换成 python -X utf8。请在此次构建的源码检出目录运行校验脚本。脚本会检查原包哈希、版本、设备架构、图标、截图完整性、进程记录和各项结果。必须核对运行记录的 head_sha、目标仓库和分支。检查 ios 作业的 SDK、测试结果、真机包与 simulator 作业的安装、启动、进程检查，查看 16 张截图和下列七份测试记录。模拟器运行独立签名的 Debug 版本。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
+在 Windows 可把 python3 换成 python -X utf8。请在此次构建的源码检出目录运行校验脚本。脚本会检查原包哈希、版本、设备架构、图标、截图完整性、eXIf 方向、进程记录和各项结果；`Tools/test_verify_delivery.py` 用标准库反例验证这些检查本身。必须核对运行记录的 head_sha、目标仓库和分支。检查 ios 作业的 SDK、测试结果、真机包与 simulator 作业的安装、启动、进程检查，查看 18 张基础截图、3 张播放控件截图和下列八份测试记录。模拟器运行独立签名的 Debug 版本。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
 
 ## 模拟器验证
 

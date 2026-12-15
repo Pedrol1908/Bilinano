@@ -29,6 +29,7 @@ jobs:
           python3 Tools/import_bilipai.py
           python3 Tools/check_port.py
           python3 Tools/check_swift.py
+          python3 Tools/test_verify_delivery.py
           git diff --exit-code -- Tools/ports.json Tools/upstream.json Tools/routes.json iOS LICENSE
       - name: Run policy and model tests
         run: |

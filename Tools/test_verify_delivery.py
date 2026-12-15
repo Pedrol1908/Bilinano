@@ -1,0 +1,265 @@
+"""Isolated standard-library tests for Tools/verify_delivery.py.
+
+The fixtures are synthetic PNGs and labelled result text only. No simulator,
+network, account, or existing screenshot is touched.
+"""
+import importlib.util
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE_PATH = ROOT / "Tools" / "verify_delivery.py"
+
+
+def load_verifier():
+    spec = importlib.util.spec_from_file_location("verify_delivery_under_test", MODULE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+V = load_verifier()
+
+
+def chunk(kind, payload):
+    return (struct.pack(">I", len(payload)) + kind + payload +
+            struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF))
+
+
+def exif_payload(orientation=8, order="<", duplicate=False, kind=3, count=1):
+    entries = [(274, kind, count, orientation)]
+    if duplicate:
+        entries.append((274, kind, count, orientation))
+    data = (b"II" if order == "<" else b"MM") + struct.pack(order + "HI", 42, 8)
+    data += struct.pack(order + "H", len(entries))
+    for tag, field_type, number, value in entries:
+        data += struct.pack(order + "HHI", tag, field_type, number)
+        if field_type == 3:
+            data += struct.pack(order + "H", value) + b"\x00\x00"
+        else:
+            data += struct.pack(order + "I", value)
+    return data + struct.pack(order + "I", 0)
+
+
+def png_bytes(width=640, height=640, color=(10, 20, 30), orientation=None,
+              order="<", duplicate_orientation=False, duplicate_chunk=False,
+              corrupt_crc=False, raw_exif=None):
+    signature = b"\x89PNG\r\n\x1a\n"
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    row = b"\x00" + bytes(color) * width
+    compressed = zlib.compress(row * height, 6)
+    output = signature + chunk(b"IHDR", ihdr)
+    if raw_exif is not None:
+        output += chunk(b"eXIf", raw_exif)
+    elif orientation is not None:
+        output += chunk(b"eXIf", exif_payload(orientation, order, duplicate_orientation))
+    if duplicate_chunk:
+        output += chunk(b"eXIf", exif_payload(1, order))
+    idat = chunk(b"IDAT", compressed)
+    if corrupt_crc:
+        idat = idat[:-1] + bytes([idat[-1] ^ 0xFF])
+    return output + idat + chunk(b"IEND", b"")
+
+
+def write_preview(folder, build=133):
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    for index, name in enumerate(V.PAGES):
+        (folder / (name + ".png")).write_bytes(
+            png_bytes(640, 640, color=(index + 1, 40 + index, 90 + index)))
+    (folder / "player-inline.png").write_bytes(
+        png_bytes(1206, 2622, color=(201, 11, 21), orientation=1, order="<"))
+    (folder / "player-expanded.png").write_bytes(
+        png_bytes(1206, 2622, color=(202, 12, 22), orientation=8, order="<"))
+    (folder / "player-drawer.png").write_bytes(
+        png_bytes(1206, 2622, color=(203, 13, 23), orientation=8, order=">"))
+    current = ("Fixture passed: local sponsor two-track mute, volume restore and undo skip, "
+               "BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump "
+               "and 1.25x seek, projection and local restore. api=0 video=0 audio=0 clock=1")
+    if build < 133:
+        current = current.replace(V.CURRENT_FIXTURE_MARKER, V.LEGACY_FIXTURE_MARKER)
+    (folder / "fixture-check.txt").write_text(current + "\n", encoding="utf-8")
+    (folder / "recovery-check.txt").write_text(
+        "Recovery passed: manual override with three synchronized advances. api=0 video=0 audio=0 clock=42\n",
+        encoding="utf-8")
+    for key in ("loopback", "branch", "subtitles", "playback", "offline"):
+        (folder / (key + "-check.txt")).write_text(
+            key.capitalize() + " passed: labelled fixture. api=0 video=0 audio=0 clock=12\n",
+            encoding="utf-8")
+    (folder / "plugin-check.txt").write_text("BPX and BiliPaiPlugin checks passed\n", encoding="utf-8")
+    (folder / "jobs.txt").write_text(
+        "".join("%d /private/var/mobile/BiliPai.app/BiliPai\n" % (1000 + index)
+                for index in range(len(V.PAGES))), encoding="utf-8")
+    (folder / "launch.txt").write_text(
+        "io.github.pedrol1908.bilipai: 1000\n", encoding="utf-8")
+    lines = []
+    for case in V.CASES:
+        lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
+        lines.append("** TEST EXECUTE SUCCEEDED **")
+    (folder / "player-tests.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    trace = ["missing 404"] + ["/%s 206 range" % asset for asset in V.ASSETS]
+    (folder / "http-trace.txt").write_text("\n".join(trace) + "\n", encoding="utf-8")
+    return folder
+
+
+class VerifyDeliveryTests(unittest.TestCase):
+    def test_import_does_not_run_cli(self):
+        code = ("import importlib.util; "
+                "s=importlib.util.spec_from_file_location('v',%r); "
+                "m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print('imported')" %
+                str(MODULE_PATH))
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("imported", result.stdout)
+
+    def test_fixture_marker_is_build_aware_and_complete(self):
+        self.assertIsNone(V.fixture_audio_problem(
+            "Fixture passed: local sponsor two-track mute, volume restore and undo skip, rest", 133))
+        self.assertIsNotNone(V.fixture_audio_problem(
+            "Fixture passed: local sponsor two-track mute and volume restore, rest", 133))
+        self.assertIsNotNone(V.fixture_audio_problem(
+            "Fixture passed: local sponsor two-track mute, volume restore, rest", 133))
+        self.assertIsNotNone(V.fixture_audio_problem(
+            "Fixture passed: local sponsor two-track mute, volume restore and undo skip disabled, rest", 133))
+        self.assertIsNotNone(V.fixture_audio_problem("Fixture passed:", 133))
+        self.assertIsNone(V.fixture_audio_problem(
+            "Fixture passed: local sponsor two-track mute and volume restore, rest", 132))
+        self.assertIsNone(V.fixture_audio_problem("older fixture without this check", 130))
+
+    def test_png_orientation_both_byte_orders(self):
+        for order in ("<", ">"):
+            info = V.inspect_png(png_bytes(1206, 2622, orientation=8, order=order))
+            self.assertEqual((info.width, info.height, info.orientation), (1206, 2622, 8))
+            self.assertEqual((info.display_width, info.display_height), (2622, 1206))
+        inline = V.inspect_png(png_bytes(1206, 2622, orientation=1))
+        self.assertEqual((inline.display_width, inline.display_height), (1206, 2622))
+        native = V.inspect_png(png_bytes(2622, 1206))
+        self.assertEqual((native.display_width, native.display_height), (2622, 1206))
+        for orientation in (5, 6, 7, 8):
+            rotated = V.inspect_png(png_bytes(1206, 2622, orientation=orientation))
+            self.assertEqual((rotated.display_width, rotated.display_height), (2622, 1206))
+
+    def test_png_rejects_corruption_duplicates_and_bad_fields(self):
+        bad = [
+            png_bytes(640, 640, corrupt_crc=True),
+            png_bytes(1206, 2622, orientation=8, duplicate_orientation=True),
+            png_bytes(1206, 2622, orientation=8, duplicate_chunk=True),
+            png_bytes(1206, 2622, raw_exif=b"XX" + b"\x00" * 20),
+            png_bytes(1206, 2622, raw_exif=exif_payload(8, "<", kind=4)),
+            png_bytes(1206, 2622, raw_exif=exif_payload(9, "<")),
+            png_bytes(1206, 2622, raw_exif=exif_payload(8, "<")[:12]),
+            png_bytes(1206, 2622, raw_exif=b"II*\x00\xff\xff\xff\xff")[0:0] + b"not a png",
+        ]
+        for data in bad:
+            with self.assertRaises(V.PNGError):
+                V.inspect_png(data)
+
+    def test_preview_full_positive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            report = V.verify_preview(preview, 133)
+            self.assertEqual(report.problems, [])
+            self.assertIn("[模拟器] PNG 18/18，通过的结果文件 8/8", report.lines[-1])
+
+    def test_legacy_fixture_build_still_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=132)
+            report = V.verify_preview(preview, 132)
+            self.assertEqual(report.problems, [])
+
+    def test_missing_page_and_wrong_scene_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            (preview / "authors.png").unlink()
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("Missing screenshot" in item for item in report.problems))
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            shutil.copyfile(preview / "home.png", preview / "authors.png")
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("Duplicate screenshot content" in item for item in report.problems))
+
+    def test_missing_check_nonzero_code_and_mixed_retry_log_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            (preview / "offline-check.txt").unlink()
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("Missing verification file" in item for item in report.problems))
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            file = preview / "fixture-check.txt"
+            file.write_text(file.read_text(encoding="utf-8").replace("api=0", "api=-412"), encoding="utf-8")
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("fixture check did not pass" in item for item in report.problems))
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            log = preview / "player-tests.log"
+            log.write_text(log.read_text(encoding="utf-8") +
+                           "Test Case '-[BiliPaiUITests.PlayerTests testSMSInput]' failed\n"
+                           "** TEST EXECUTE FAILED **\n"
+                           "Test Case '-[BiliPaiUITests.PlayerTests testSMSInput]' passed\n"
+                           "** TEST EXECUTE SUCCEEDED **\n", encoding="utf-8")
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("UI test missing or failed" in item for item in report.problems))
+            self.assertTrue(any("contain a failure" in item for item in report.problems))
+
+    def test_control_screenshots_are_not_process_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            jobs = (preview / "jobs.txt").read_text(encoding="utf-8").splitlines()
+            jobs = jobs[:17] + ["/tmp/player-expanded.png"]
+            (preview / "jobs.txt").write_text("\n".join(jobs) + "\n", encoding="utf-8")
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("Process evidence" in item for item in report.problems))
+
+    def test_missing_undo_and_prefix_only_fail_full_preview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            file = preview / "fixture-check.txt"
+            file.write_text(file.read_text(encoding="utf-8").replace(
+                "mute, volume restore and undo skip", "mute and volume restore"), encoding="utf-8")
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("missing required actions" in item for item in report.problems))
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            (preview / "fixture-check.txt").write_text(
+                "Fixture passed: local sponsor two-track mute, volume restore and undo skip\n",
+                encoding="utf-8")
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("fixture check did not pass" in item for item in report.problems))
+
+    def test_orientation_rules_reject_wrong_rotation_and_accept_native_landscape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            (preview / "player-expanded.png").write_bytes(
+                png_bytes(1206, 2622, color=(7, 77, 177), orientation=6))
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("Unexpected fullscreen screenshot orientation" in item for item in report.problems))
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            (preview / "player-expanded.png").write_bytes(
+                png_bytes(2622, 1206, color=(7, 78, 177)))
+            report = V.verify_preview(preview, 133)
+            self.assertEqual(report.problems, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            (preview / "player-expanded.png").write_bytes(
+                png_bytes(1206, 2622, color=(7, 79, 177)))
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("direction mismatch" in item for item in report.problems))
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview")
+            (preview / "player-inline.png").write_bytes(
+                png_bytes(1206, 2622, color=(7, 80, 177), orientation=8))
+            report = V.verify_preview(preview, 133)
+            self.assertTrue(any("Unexpected inline screenshot orientation" in item for item in report.problems))
+
+
+if __name__ == "__main__":
+    unittest.main()
