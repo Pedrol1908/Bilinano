@@ -143,6 +143,7 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     var contributionEnabled: Bool?
     var minimumSeconds: Int?
     var markerMode: String?
+    var skipToast: Bool?
     var mode: SponsorMode { dataSourceMode ?? .remoteOnly }
     var minimum: Double { Double(min(300,max(0,minimumSeconds ?? 0))) }
     var localEnabled: Bool { enabled && mode != .remoteOnly }

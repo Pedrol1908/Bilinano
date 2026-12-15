@@ -83,14 +83,17 @@ private struct ShotTile: View {
 
 private struct PlayerTimeline: View {
     let engine: Transport
-    @Binding var proposal: Double?
+    @Binding var drag: TimelineDrag?
+    @AppStorage("playerFineScrub") private var fine = true
+    @AppStorage("playerRelativeDrag") private var relative = false
+    @AppStorage("playerSnap") private var snap = true
     let visible: Bool
     let finished: () -> Void
     @AppStorage("chapterPosition") private var position = 1
     @GestureState private var dragging = false
     @State private var targetKey: String?
     private var total: Double { max(1,engine.duration) }
-    private var time: Double { proposal ?? engine.dragPreview ?? engine.clock }
+    private var time: Double { drag?.time ?? engine.dragPreview ?? engine.clock }
     private var chapters: [Chapter] { position == 0 ? [] : engine.chapters }
     private var markers: [SponsorSegment] {
         SponsorBlockSegments.tracks(engine.sponsorTracks,duration:total,behaviors:engine.sponsorBehaviors)
@@ -132,23 +135,28 @@ private struct PlayerTimeline: View {
             .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
                 .updating($dragging) { _,state,_ in state = true }
                 .onChanged { event in
-                    if targetKey == nil { targetKey = engine.source?.key }
+                    if targetKey == nil {
+                        targetKey = engine.source?.key
+                        drag = TimelineDrag(origin:engine.clock,x:event.startLocation.x,width:width,
+                                            duration:engine.duration,relative:relative)
+                    }
                     guard targetKey == engine.source?.key else { return }
-                    proposal = PlayerSurfacePolicy.position(x:event.location.x,width:width,duration:engine.duration)
+                    drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap,chapters:chapters)
                 }
                 .onEnded { event in
-                    if targetKey == engine.source?.key,engine.ready,
-                       let target = PlayerSurfacePolicy.position(x:event.location.x,width:width,duration:engine.duration) {
-                        engine.seek(target)
+                    if targetKey != nil,targetKey == engine.source?.key,engine.ready {
+                        drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap,chapters:chapters)
+                        if let target = drag?.commit { engine.seek(target) }
                     }
-                    proposal = nil
+                    drag = nil
                     targetKey = nil
                     finished()
                 })
         }
         .onChange(of:dragging) {
-            if !dragging { proposal = nil; targetKey = nil }
+            if !dragging { drag = nil; targetKey = nil }
         }
+        .onDisappear { drag = nil; targetKey = nil }
         .frame(height:visible ? 30 : 2)
         .allowsHitTesting(visible && engine.ready && engine.duration > 0)
         .accessibilityElement()
@@ -165,6 +173,7 @@ struct PlayerSurface: View {
     let engine: Transport
     let item: Media
     @Binding var expanded: Bool
+    @Binding var portraitAction:Bool
     let close: () -> Void
     let captions: () -> Void
     let parts: () -> Void
@@ -181,11 +190,12 @@ struct PlayerSurface: View {
     @AppStorage("jumpSeconds") private var step = 10
     @State private var visible = true
     @State private var revision = 0
-    @State private var proposal: Double?
+    @State private var drag: TimelineDrag?
+    @AppStorage("playerFineScrub") private var fine = true
     @State private var shots: PlayerShots?
     @State private var requestedShots = false
     @AccessibilityFocusState private var focus: Bool
-    private var preview: Double? { proposal ?? engine.dragPreview }
+    private var preview: Double? { drag?.time ?? engine.dragPreview }
     private var showing: Bool { visible || voiceOver || focus || !engine.playing || engine.buffering || preview != nil }
     private var delay: Int? {
         PlayerSurfacePolicy.hideDelay(timeout,playing:engine.playing && !engine.buffering,
@@ -224,6 +234,7 @@ struct PlayerSurface: View {
                 Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
                 TimerAction(engine:engine)
                 if !expanded {
+                    Button { portraitAction = true; expanded = true } label: { Label("竖屏全屏",systemImage:"iphone") }
                     Button("使用系统播放控件") { UserDefaults.standard.set(false,forKey:"paiSurface") }
                         .disabled(engine.inPictureInPicture)
                 }
@@ -282,7 +293,7 @@ struct PlayerSurface: View {
             quality
             RateAction(engine:engine).font(.footnote).fixedSize()
             button(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                   expanded ? "退出全屏" : "全屏播放") { expanded.toggle() }
+                   expanded ? "退出全屏" : "全屏播放") { if !expanded { portraitAction = false }; expanded.toggle() }
                 .accessibilityIdentifier("pai-expand")
         }
     }
@@ -299,7 +310,9 @@ struct PlayerSurface: View {
                 Text(Format.clock(Int(target))).bold()
                 Text("\(delta > 0 ? "+" : "")\(delta) 秒").foregroundStyle(.white.opacity(0.8))
             }.font(.subheadline.monospacedDigit())
-            if let chapter {
+            if let hint = drag?.hint(allowFine:fine) {
+                Text(hint).lineLimit(1).font(.caption.weight(.medium))
+            } else if let chapter {
                 Text(chapter.text).lineLimit(1).font(.caption)
             }
         }
@@ -308,7 +321,7 @@ struct PlayerSurface: View {
         .allowsHitTesting(false)
     }
     private func timeline(_ active:Bool) -> some View {
-        PlayerTimeline(engine:engine,proposal:$proposal,visible:active,finished:reveal)
+        PlayerTimeline(engine:engine,drag:$drag,visible:active,finished:reveal)
             .padding(.horizontal,active ? 13 : 0)
     }
     private var chrome: some View {

@@ -29,7 +29,9 @@ struct Remark: Identifiable {
     let pictures: [String]
     var liked, disliked: Bool
     var likes: Int
-    let snippets: [String]
+    let singleAspect: Double
+    let content: CommentContent
+    let snippets: [CommentContent]
     init?(_ raw: Wire) {
         id = raw.first("rpid_str","rpid")
         guard !id.isEmpty, id != "0" else { return nil }
@@ -40,11 +42,17 @@ struct Remark: Identifiable {
         text = raw["content"]["message"].text
         date = [Format.age(raw["ctime"].int),raw["reply_control"]["location"].text].filter { !$0.isEmpty }.joined(separator: " · ")
         replies = max(raw["rcount"].int,raw["count"].int)
-        pictures = raw["content"]["pictures"].list.map { $0["img_src"].text }.filter { !$0.isEmpty }
+        let photos = raw["content"]["pictures"].list.compactMap { picture -> (String,Double)? in
+            guard let url = ReplyMedia.original(picture["img_src"].text) else { return nil }
+            return (url,ReplyMedia.aspect(picture))
+        }
+        pictures = photos.prefix(9).map { $0.0 }
+        singleAspect = photos.first?.1 ?? (4.0/3)
         likes = raw["like"].int
         liked = raw["action"].int == 1
         disliked = raw["action"].int == 2
-        snippets = raw["replies"].list.prefix(2).map { $0["member"]["uname"].text + "  " + $0["content"]["message"].text }
+        content = CommentContent(raw)
+        snippets = raw["replies"].list.map(CommentContent.init)
     }
 }
 extension Media {

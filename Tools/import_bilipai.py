@@ -219,7 +219,7 @@ ports = {
     "SleepTimerPolicy.swift": "SleepTimerFadePolicy",
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift": "LocalSponsorStore SponsorBlockCommunityPolicy SponsorBlockPlugin SponsorBlockPlaybackSession SponsorBlockModels SponsorContributionDraftMemory",
     "SponsorBlockPolicy.swift SponsorBlockSettings.swift": "SponsorBlockCommunityPolicy SponsorBlockRepository SponsorBlockConfigStore SponsorBlockPlugin SponsorBlockPlaybackSession LocalSponsorStore SponsorBlockModels",
-    "PlayerSurface.swift PlayerSurfacePolicy.swift": "VideoshotResponse SeekPreviewBubble SeekPreviewFilmstrip VideoProgressScrubbingPolicy VideoProgressBar PortraitProgressBar PlayerControlsAutoHide PlayerControlRows VideoDetailScrollCoordinator VideoDetailInlineCollapseState CollapsedPlayerControls SettingsModels VideoPlayerOverlay VideoPlayerSectionPolicy PlayerGestureHandler VideoInfoSection VideoActionSection VideoDetailPhoneContent",
+    "PlayerSurface.swift PlayerSurfacePolicy.swift": "VideoDetailPlatformPolicy PortraitDetailPresentationPolicy BottomControlBar PlayerOrientationPolicy VideoshotResponse SeekPreviewBubble SeekPreviewFilmstrip VideoProgressScrubbingPolicy VideoProgressBar PortraitProgressBar PlayerControlsAutoHide PlayerControlRows VideoDetailScrollCoordinator VideoDetailInlineCollapseState CollapsedPlayerControls SettingsModels VideoPlayerOverlay VideoPlayerSectionPolicy PlayerGestureHandler VideoInfoSection VideoActionSection VideoDetailPhoneContent",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",
@@ -248,6 +248,7 @@ ports = {
     "Space.swift ProfileImages.swift": "SpaceBannerPullConnection ProfileAvatarExpansion SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",
     "Browse.swift Discovery.swift": "BangumiFollowStatusPolicy PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "AuthorUpdates.swift AuthorPanel.swift": "DynamicAuthorUpdatesApi DynamicModels DynamicViewModel DynamicScreenStatePolicy DynamicSidebar DynamicScreen",
+    "CommentBlockPolicy.swift CommentBlockSettings.swift": "CommentBlockRules CommentBlockPreference ContentFilterRules GoodsReplyFilter CommentMediaPolicy ReplyComponents BiliImageQualityPolicy FormatUtils",
     "Social.swift Discussion.swift Activity.swift": "DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",
     "PictureUpload.swift PicturePicker.swift": "ChatViewModel ChatMessageMutationPolicy MessageRepository MessageSendPayloadFactory MessageResponse ResponseModels DynamicCreateRepository DynamicCreateModels DynamicPublishComposer CommentRepository CommentInputDialog VideoCommentViewModel",
     "CommentAnchor.swift LocatedDiscussion.swift": "MessageFeedCommon AicuNavigationPolicy CommentThreadLocation CommentRepository CommentDetailViewModel ResponseModels ApiClient",
@@ -276,7 +277,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
-    "PlayerSurface.swift PlayerSurfacePolicy.swift": ["VideoshotDataTest", "VideoDetailScrollCoordinatorTest", "VideoProgressScrubbingPolicyTest", "SeekPreviewBubblePolicyTest"],
+    "CommentBlockPolicy.swift CommentBlockSettings.swift": ["LocalCommentBlockTest", "CommentMediaPolicyTest", "ReplyComponentsPolicyTest"],
+    "PlayerSurface.swift PlayerSurfacePolicy.swift": ["VideoDetailFullscreenOrientationPolicyTest", "PlayerOrientationPolicyTest", "VideoshotDataTest", "VideoDetailScrollCoordinatorTest", "VideoProgressScrubbingPolicyTest", "SeekPreviewBubblePolicyTest"],
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift": [
         "LocalSponsorStoreTest", "SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest",
         "SponsorContributionDraftMemoryTest",

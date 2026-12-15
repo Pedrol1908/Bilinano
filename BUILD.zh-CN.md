@@ -42,6 +42,7 @@ python3 Tools/verify_delivery.py build build/preview
 - branch-check.txt 在同一组上游音视频上运行构造的互动剧情，检查选项触发、暂停和倒计时、选择失败后的状态保留与重试、默认选择、变量更新、结束节点及双轨跳转。
 - 0.4.29 起将全屏和两项短信 UI 测试分别启动。逐项检查 player-tests.log，不可只看某一次成功标记。
 - 构建 131 起检查 fixture-check.txt 的 local sponsor two-track mute and volume restore 记录。对照 SponsorBlockPlaybackSessionTest 等上游测试，核对拖回后的跳过行为和 300 秒草稿边界。单独检查编辑、切分 P 清空、离线不请求片段、跨端 JSON 及屏蔽指纹。社区投票和投稿涉及公开写入，自动化测试只构造本地数据。
+- 构建 132 起，testPlayerSurface 在 iPhone 检查展开时窗口变成横向，返回后恢复竖向。检查 fixture 里的双轨静音、音量恢复、自动跳过及撤销，另用真机核对方向锁定、竖屏按钮、精调和评论时间跳转。若服务器返回 412，记录出错阶段并保留原始证据，不得将本机样本算作公开播放或下载重播通过。
 - 构建 130 起增加 testPlayerSurface。它从上游样本的真实本机缓存进入播放详情，操作暂停、全屏、播放、再暂停和退出。检查 player-inline.png 和 player-expanded.png、原有的 testBilingualFullScreen 以及两个短信测试。另检验 authors.png、loopback.png、loopback-check.txt 与 HTTP 分段读取记录。
 - 用公开多分 P 和竖屏视频分别检查当前时间、缓冲、切集、拖动预览、画中画与退回。预览地址和时间必须属于同一 BV 与 CID。断网用已缓存内容重测，预览不应出网。折叠设置应分别记住高画面和宽屏的规则。真机覆盖手势、VoiceOver、横竖切换、AirPlay 及系统控件回退。
 - testSMSInput 使用独立模拟器进程，拦截网络请求。用合成号码检查默认 HD、位数、请求表单、发码后倒计时、验证码长度、前导零与换号失效，没有向平台发短信。检查 player-tests.log 中实际测试结果。

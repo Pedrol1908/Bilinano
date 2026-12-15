@@ -3,13 +3,14 @@ import SwiftUI
 
 struct PictureStrip: View {
     let images: [String]
+    var replyAspect: Double? = nil
     @State private var selection: Int?
     var body: some View {
         if !images.isEmpty {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: min(3,images.count)), spacing: 4) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: replyAspect == nil ? min(3,images.count) : ReplyMedia.columns(images.count)), spacing: 4) {
                 ForEach(images.indices, id: \.self) { index in
                     Button { selection = index } label: {
-                        Cover(images[index], symbol: "photo").aspectRatio(images.count == 1 ? 1.6 : 1, contentMode: .fit)
+                        Cover(images[index], symbol: "photo").aspectRatio(images.count == 1 ? (replyAspect ?? 1.6) : 1, contentMode: .fit)
                             .clipShape(.rect(cornerRadius: 9))
                     }.buttonStyle(.plain)
                 }
@@ -58,7 +59,15 @@ struct Discussion: View {
     @State private var removedHighlight = false
     var seek: ((Double)->Void)? = nil
     var initial:VideoCommentPage? = nil
+    var duration = 0
+    @State private var openedThread: Remark?
     @AppStorage("commentRep") private var rep = false
+    @AppStorage(LocalCommentRules.storage) private var commentRules = Data()
+    @State private var undo: LocalCommentRules.Edit?
+    @State private var showRules = false
+    @State private var keyword: String?
+    @State private var showKeyword = false
+    @State private var enhancedIDs: [String] = []
     @State private var pins: [Wire] = []
     @State private var hiddenIDs = Set<String>()
     @State private var expanded = false
@@ -75,29 +84,46 @@ struct Discussion: View {
     @State private var removing: Remark?
     @FocusState private var editing: Bool
     var body: some View {
+        let filter = LocalCommentFilter(LocalCommentRules.read(commentRules))
+        let visible = page.items.filter { !filter.blocks($0.content) }
+        let ids = rep && root == nil ? visible.map(\.id) : []
+        let hidden = page.items.count - visible.count
         LazyVStack(alignment: .leading, spacing: 16) {
             if let root {
-                Text(root.name).font(.subheadline.bold())
-                Text(root.text).textSelection(.enabled)
-                PictureStrip(images: root.pictures)
+                if filter.blocks(root.content,root:true) {
+                    placeholder
+                } else {
+                    Text(root.name).font(.subheadline.bold())
+                    ReplyMessage(content:root.text,duration:duration,seek:seek)
+                    PictureStrip(images:root.pictures,replyAspect:root.singleAspect)
+                }
                 Divider()
             }
             HStack {
                 Text(root == nil ? "评论" : "回复").font(.headline)
                 Spacer()
+                Button { showRules = true } label: {
+                    Image(systemName:"line.3.horizontal.decrease.circle").frame(width:34,height:34)
+                }.accessibilityLabel("评论屏蔽")
                 Picker("排序", selection: $sort) {
                     Text("最热").tag(1); Text("最新").tag(0)
                     if root == nil { Text("回复最多").tag(2) }
                 }.pickerStyle(.menu)
             }
+            if hidden > 0 {
+                Button("本页隐藏了 \(hidden) 条评论，管理规则") { showRules = true }
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             composer
             if let highlighted,!removedHighlight {
                 VStack(alignment:.leading,spacing:8) {
                     Label("定位到的回复",systemImage:"scope").font(.caption).foregroundStyle(.tint)
-                    row(page.items.first(where:{ $0.id == highlighted.id }) ?? highlighted)
+                    let match = page.items.first(where:{ $0.id == highlighted.id }) ?? highlighted
+                    if filter.blocks(match.content) { placeholder }
+                    else { row(match,filter:filter) }
                 }.padding(12).background(Color.accentColor.opacity(0.09),in:.rect(cornerRadius:12))
             }
-            if rep && !pins.isEmpty, let seek {
+            if rep && enhancedIDs == ids && !pins.isEmpty, let seek {
                 GroupBox("热评指路速览") {
                     ForEach(pins.indices,id:\.self) { idx in
                         let second = max(0,pins[idx]["timeSec"].int)
@@ -107,11 +133,11 @@ struct Discussion: View {
                     }
                 }
             }
-            if rep && !hiddenIDs.isEmpty {
+            if rep && enhancedIDs == ids && !hiddenIDs.isEmpty {
                 Button(expanded ? "收起抽奖评论" : "展开 \(hiddenIDs.count) 条折叠评论") { expanded.toggle() }.font(.caption)
             }
-            ForEach(page.items.filter { $0.id != highlighted?.id && (!rep || expanded || !hiddenIDs.contains($0.id)) }) { item in
-                row(item)
+            ForEach(visible.filter { $0.id != highlighted?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }) { item in
+                row(item,filter:filter)
                 Divider()
             }
             CursorFooter(page: page, empty: "暂无评论", load: load)
@@ -127,18 +153,58 @@ struct Discussion: View {
                 await load(true)
             }
         }
-        .task(id: rep && root == nil ? page.items.map(\.id) : []) {
-            pins = []; hiddenIDs = []; expanded = false
-            guard rep, root == nil, !page.items.isEmpty else { return }
-            let items = page.items.prefix(250).map { ["rpid":$0.id,"content":String($0.text.prefix(1500))] }
+        .task(id:ids) {
+            pins = []; hiddenIDs = []; expanded = false; enhancedIDs = []
+            guard rep,root == nil,!visible.isEmpty else { return }
+            let items = visible.prefix(250).map { ["rpid":$0.id,"content":String($0.text.prefix(1500))] }
             if let result = try? await ScriptRuntime.cookbook("comment-rep",handler:"enhanceComments",input:["comments":items]), !Task.isCancelled {
                 pins = result["pinnedCard"]["timestamps"].list
                 hiddenIDs = Set(result["foldRpids"].list.map(\.text))
+                enhancedIDs = ids
             }
+        }
+        .sheet(item:$openedThread) { item in
+            NavigationStack {
+                ScrollView {
+                    Discussion(subject:subject,root:item,seek:{ time in
+                        openedThread = nil
+                        seek?(time)
+                    },duration:duration)
+                }
+                .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement:.confirmationAction) { Button("完成") { openedThread = nil } }
+                }.destinations()
+            }
+            .presentationDetents([.medium,.large])
+        }
+        .sheet(isPresented:$showRules) {
+            NavigationStack {
+                CommentBlockSettings().toolbar {
+                    ToolbarItem(placement:.confirmationAction) { Button("完成") { showRules = false } }
+                }
+            }
+        }
+        .onChange(of:commentRules) {
+            if let target,LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(target.content) { self.target = nil }
+        }
+        .alert("屏蔽正文关键词",isPresented:$showKeyword) {
+            TextField("按原文匹配",text:Binding(get:{keyword ?? ""},set:{keyword = $0}))
+            Button("取消",role:.cancel) { keyword = nil }
+            Button("添加") { add(.keyword,keyword ?? ""); keyword = nil }
+        }
+        .alert("已添加本地评论规则",isPresented:Binding(get:{undo != nil},set:{ if !$0 { undo = nil } }),presenting:undo) { change in
+            Button("撤销") {
+                var current = LocalCommentRules.read(commentRules)
+                if current.undo(change),let bytes = try? JSONEncoder().encode(current) { commentRules = bytes }
+            }
+            Button("好",role:.cancel) {}
+        } message: { change in
+            Text(change.added.kind.title + " · " + change.added.value)
         }
         .problem($failure)
         .onChange(of:library.account?.id) {
-            publishing?.cancel(); pictures.clear(); syncDynamic = false; draft = ""; target = nil
+            publishing?.cancel(); pictures.clear(); syncDynamic = false; draft = ""; target = nil; openedThread = nil
         }
         .onDisappear { publishing?.cancel() }
         .confirmationDialog("删除这条评论？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
@@ -168,17 +234,46 @@ struct Discussion: View {
             }
         }.disabled(working)
     }
-    private func row(_ item: Remark) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+    private var placeholder:some View {
+        Button("此评论已在本机屏蔽，管理规则") { showRules = true }
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+    private func add(_ kind:CommentMatch,_ value:String) {
+        var current = LocalCommentRules.read(commentRules)
+        guard let edit = current.add(kind,value),let bytes = try? JSONEncoder().encode(current) else {
+            failure = "规则已存在或格式不正确"
+            return
+        }
+        commentRules = bytes
+        undo = edit
+    }
+    @ViewBuilder private func blockActions(_ item:Remark) -> some View {
+        if item.mid > 0 { Button("屏蔽该 UID") { add(.author,String(item.mid) + " " + item.name) } }
+        if !item.content.name.trimmed.isEmpty {
+            Button("屏蔽完整昵称") { add(.exactNickname,item.content.name) }
+            Button("屏蔽昵称包含该名称的用户") { add(.nickname,item.content.name) }
+        }
+        Button("屏蔽正文关键词…") { keyword = String(item.text.prefix(160)); showKeyword = true }
+        Button("管理屏蔽规则") { showRules = true }
+    }
+    private func row(_ item:Remark,filter:LocalCommentFilter) -> some View {
+        let snippets = item.snippets.filter { !filter.blocks($0) }.prefix(2)
+        return HStack(alignment: .top, spacing: 10) {
             if let profile = Media.author(item.mid, item.name, item.face) {
                 NavigationLink(value: profile) {
                     Cover(item.face, symbol: "person.fill").frame(width: 36, height: 36).clipShape(Circle())
                 }
             }
             VStack(alignment: .leading, spacing: 7) {
-                Text(item.name).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                Text(item.text).font(.body).textSelection(.enabled)
-                PictureStrip(images: item.pictures)
+                HStack {
+                    Text(item.name).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    Spacer()
+                    Menu { blockActions(item) } label: {
+                        Image(systemName:"ellipsis").frame(width:30,height:24)
+                    }.accessibilityLabel("评论屏蔽操作")
+                }
+                ReplyMessage(content:item.text,duration:duration,seek:seek).font(.body)
+                PictureStrip(images:item.pictures,replyAspect:item.singleAspect)
                 HStack(spacing: 15) {
                     Text(item.date).lineLimit(1).foregroundStyle(.secondary)
                     Spacer()
@@ -191,19 +286,17 @@ struct Discussion: View {
                     if root != nil {
                         Button("回复") { target = item; editing = true }
                     } else {
-                        NavigationLink("回复") { thread(item) }
+                        replies(item) { Text("回复") }
                     }
                     if item.mid == library.account?.id {
                         Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("删除")
                     }
                 }.font(.caption).disabled(working)
                 if root == nil && (item.replies > 0 || !item.snippets.isEmpty) {
-                    NavigationLink {
-                        thread(item)
-                    } label: {
+                    replies(item) {
                         VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(item.snippets.enumerated()), id: \.offset) { _, snippet in
-                                Text(snippet).lineLimit(2).foregroundStyle(.primary)
+                            ForEach(Array(snippets.enumerated()), id: \.offset) { _, snippet in
+                                Text(snippet.name + "  " + snippet.body).lineLimit(2).foregroundStyle(.primary)
                             }
                             Text("查看 \(max(item.replies,item.snippets.count)) 条回复 ›").foregroundStyle(.tint)
                         }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
@@ -211,7 +304,11 @@ struct Discussion: View {
                     }.buttonStyle(.plain)
                 }
             }
-        }
+        }.contextMenu { blockActions(item) }
+    }
+    @ViewBuilder private func replies<Label:View>(_ item:Remark,@ViewBuilder label:() -> Label) -> some View {
+        if seek != nil { Button { openedThread = item } label: { label() } }
+        else { NavigationLink { thread(item) } label: { label() } }
     }
     private func thread(_ item: Remark) -> some View {
         ScrollView { Discussion(subject: subject, root: item) }
@@ -273,5 +370,35 @@ struct Discussion: View {
             if let i = page.items.firstIndex(where:{ $0.id == item.id }) { page.items[i] = copy }
             else if highlighted?.id == item.id { page.items.insert(copy,at:0) }
         } catch { failure = error.localizedDescription }
+    }
+}
+
+private struct ReplyMessage: View {
+    let content:String
+    let duration:Int
+    let seek:((Double)->Void)?
+    private var linked:AttributedString {
+        var result = AttributedString()
+        var from = content.startIndex
+        for marker in ReplyMedia.moments(content,limit:duration) {
+            result.append(AttributedString(String(content[from..<marker.range.lowerBound])))
+            var segment = AttributedString(String(content[marker.range]))
+            segment.link = URL(string:"bilipai-time://seek/" + String(marker.seconds))
+            result.append(segment)
+            from = marker.range.upperBound
+        }
+        result.append(AttributedString(String(content[from...])))
+        return result
+    }
+    var body: some View {
+        if let seek,duration > 0 {
+            Text(linked).textSelection(.enabled)
+                .environment(\.openURL,OpenURLAction { url in
+                    guard url.scheme == "bilipai-time",url.host == "seek",
+                          let seconds = Int(url.lastPathComponent),(0...duration).contains(seconds) else { return .discarded }
+                    seek(Double(seconds))
+                    return .handled
+                })
+        } else { Text(content).textSelection(.enabled) }
     }
 }

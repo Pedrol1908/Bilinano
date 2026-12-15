@@ -145,6 +145,7 @@ struct DetailPlayer: View {
     @AppStorage("paiSurface") private var useSurface = true
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @State private var expanded = false
+    @State private var portraitAction = false
     @State private var folded = false
     @State private var suppressFold = false
     private var custom: Bool { useSurface && item.kind != .live && !engine.live }
@@ -365,11 +366,11 @@ struct DetailPlayer: View {
     private func screen(_ landscape:Bool) -> some View {
         ZStack {
             Color.black
-            NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded)
+            NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded,portraitAction:portraitAction)
                 .id(custom)
             if custom && !engine.controlsLocked && engine.storyPrompt == nil {
                 if engine.error == nil {
-                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,close:{ close() },
+                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,close:{ close() },
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
                         sponsor:{ sponsorCompose = true },info:{ showInformation = true })
@@ -385,7 +386,15 @@ struct DetailPlayer: View {
             if let prompt = engine.storyPrompt, engine.ready, !engine.inFullScreen {
                 BranchOverlay(engine:engine,question:prompt).id(prompt.id)
             }
-            if let marker = engine.sponsorMarker {
+            if let recent = engine.lastSponsorSkip,!engine.controlsLocked,engine.storyPrompt == nil,engine.error == nil {
+                Button { engine.undoSponsorSkip() } label: {
+                    Label("已跳过\(recent.title) · 撤销",systemImage:"arrow.uturn.backward")
+                        .font(.caption.weight(.medium)).padding(.horizontal,12).frame(height:36)
+                        .foregroundStyle(.white).background(.black.opacity(0.72),in:.capsule)
+                }.buttonStyle(.plain)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                    .padding(.leading,12).padding(.bottom,62)
+            } else if let marker = engine.sponsorMarker,!engine.controlsLocked,engine.storyPrompt == nil,engine.error == nil {
                 HStack(spacing: 10) {
                     Text(SponsorBlock.category(marker.category)?.title ?? "社区片段")
                         .font(.caption).foregroundStyle(.white)
@@ -395,7 +404,8 @@ struct DetailPlayer: View {
                     Button { engine.voteSponsor(false) } label: { Image(systemName:"hand.thumbsdown") }
                         .buttonStyle(.borderless).foregroundStyle(.white).accessibilityLabel("片段没有帮助")
                 }.padding(8).background(.black.opacity(0.72),in:.rect(cornerRadius:10))
-                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing).padding()
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing)
+                    .padding(.trailing,12).padding(.top,custom ? 44 : 10)
             }
             if let error = engine.error, !expanded {
                 VStack(spacing: 12) {
@@ -447,7 +457,7 @@ struct DetailPlayer: View {
             controlBar
             Divider()
             ScrollView {
-                if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1),seek:engine.seek,initial:warmDiscussion) }
+                if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1),seek:engine.seek,initial:warmDiscussion,duration:Int(engine.duration)).id(entry.key) }
                 else if area == 2 { noteList }
                 else {
                     VStack(alignment: .leading, spacing: 14) {
@@ -985,7 +995,7 @@ extension DetailPlayer {
                                         PlaybackCheck.report("Sponsor mute test failed " + error.localizedDescription + " " + engine.playbackDiagnostics,name:"fixture")
                                         return
                                     }
-                                    PlaybackCheck.report("Fixture passed: local sponsor two-track mute and volume restore, BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump and 1.25x seek, projection and local restore. " + engine.playbackDiagnostics,name:"fixture")
+                                    PlaybackCheck.report("Fixture passed: local sponsor two-track mute, volume restore and undo skip, BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump and 1.25x seek, projection and local restore. " + engine.playbackDiagnostics,name:"fixture")
                                     return
                                 }
                                 PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)

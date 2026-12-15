@@ -298,6 +298,20 @@ import MediaPlayer
         refreshSponsor()
     }
     private(set) var sponsorMarker: SponsorSegment?
+    private(set) var lastSponsorSkip: SponsorSegment?
+    @ObservationIgnored private var sponsorMessage:Task<Void,Never>?
+    private func dismissSponsorSkip() {
+        sponsorMessage?.cancel()
+        sponsorMessage = nil
+        lastSponsorSkip = nil
+    }
+    func undoSponsorSkip() {
+        guard let lastSponsorSkip,sponsorSegments.contains(lastSponsorSkip) else { return }
+        // A normal seek re-arms automatic skips. Consume this one until the next user seek.
+        movePlayhead(lastSponsorSkip.start,automatic:true)
+        sponsorCursor.consume(lastSponsorSkip,behavior:sponsorConfig.behavior(lastSponsorSkip.category))
+        dismissSponsorSkip()
+    }
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
     private var fadeSeconds: Int {
         SleepTimer.normalizeFade(UserDefaults.standard.object(forKey: "sleepFade") as? Int ?? SleepTimer.defaultFade)
@@ -1742,6 +1756,7 @@ import MediaPlayer
         refreshSponsor(reloadRemote:true)
     }
     func refreshSponsor(reloadRemote:Bool = false) {
+        dismissSponsorSkip()
         sponsorWork?.cancel()
         let config = SponsorBlock.config()
         let changed = sponsorConfig != config
@@ -1932,12 +1947,18 @@ import MediaPlayer
     private func seekPastSponsor(_ marker:SponsorSegment) {
         sponsorMarker = nil
         movePlayhead(marker.end,automatic:true)
-        notice = "已跳过" + marker.title
+        dismissSponsorSkip()
+        guard sponsorConfig.skipToast != false else { return }
+        lastSponsorSkip = marker
+        sponsorMessage = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(4)) } catch { return }
+            self?.lastSponsorSkip = nil
+        }
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool) {
         guard !live, value.isFinite else { return }
-        if !automatic { sponsorCursor.seek(value,rows:sponsorSegments) }
+        if !automatic { dismissSponsorSkip(); sponsorCursor.seek(value,rows:sponsorSegments) }
         else { sponsorCursor.endMute() }
         sponsorMarker = nil
         applySponsorMute()
@@ -2060,6 +2081,7 @@ import MediaPlayer
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
         liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
         liveProbes = [:]; probingLive = false
+        dismissSponsorSkip()
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorTracks = []; sponsorMarker = nil
         remoteSegments = []; sponsorMemory = SponsorDraftMemory(); sponsorCursor = SponsorCursor()
         applySponsorMute()
@@ -2169,6 +2191,7 @@ extension Transport {
         let baseline = volume
         let savedConfig = sponsorConfig
         defer {
+            dismissSponsorSkip()
             sponsorSegments = []
             sponsorCursor = SponsorCursor()
             sponsorConfig = savedConfig
@@ -2200,10 +2223,27 @@ extension Transport {
         }
         guard !sponsorMuted,abs(player.volume-0.45) < 0.01,abs(sound.volume-0.45) < 0.01,
               abs(clock-12) < 0.3,!playing else { throw Failure("跳出片段后音量或暂停状态不一致") }
+        let row = SponsorSegment(start:14,end:19,category:"sponsor",action:"skip",uuid:"local-undo",local:true)
+        sponsorConfig.skipToast = true
+        sponsorConfig.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+        sponsorSegments = [row]
+        seek(15)
+        for _ in 0..<90 {
+            try await Task.sleep(for:.milliseconds(110))
+            if pendingSeek == nil,lastSponsorSkip == row,abs(clock-19) < 0.3 { break }
+        }
+        guard lastSponsorSkip == row,abs(clock-19) < 0.3,!playing else { throw Failure("片段自动跳过或提示失败") }
+        undoSponsorSkip()
+        for _ in 0..<90 {
+            try await Task.sleep(for:.milliseconds(110))
+            if pendingSeek == nil,abs(clock-14) < 0.3 { break }
+        }
+        try await Task.sleep(for:.milliseconds(850))
+        guard lastSponsorSkip == nil,abs(clock-14) < 0.3,!playing else { throw Failure("撤销后重复跳过或意外播放") }
         play()
         for _ in 0..<90 {
             try await Task.sleep(for:.milliseconds(110))
-            if hasAdvancingTracks,clock > 12.4 { return }
+            if hasAdvancingTracks,clock > 14.4,clock < 19,lastSponsorSkip == nil { return }
         }
         throw Failure("片段测试后无法继续双轨播放")
     }

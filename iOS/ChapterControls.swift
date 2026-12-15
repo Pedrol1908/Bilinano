@@ -95,6 +95,10 @@ struct PlaybackGestures: View {
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @AppStorage("playerShowShots") private var showShots = true
     @AppStorage("playerFilmstrip") private var filmstrip = true
+    @AppStorage("phoneExpansion") private var direction = 0
+    @AppStorage("playerFineScrub") private var fine = true
+    @AppStorage("playerRelativeDrag") private var relative = false
+    @AppStorage("playerSnap") private var snap = true
     private func collapsePicker(_ title:String, tall:Bool) -> some View {
         Picker(title,selection:Binding(get:{ PlayerSurfacePolicy.rule(collapseMode,tall:tall) },
             set:{ collapseMode = PlayerSurfacePolicy.changing(collapseMode,tall:tall,to:$0) })) {
@@ -123,6 +127,14 @@ struct PlaybackGestures: View {
             Section {
                 Toggle("BiliPai 播放控件",isOn:$custom)
                 if custom {
+                    if UIDevice.current.userInterfaceIdiom == .phone {
+                        Picker("全屏方向",selection:$direction) {
+                            ForEach(PhoneExpansion.allCases,id:\.rawValue) { Text($0.label).tag($0.rawValue) }
+                        }
+                    }
+                    Toggle("上滑进入精准时间轴",isOn:$fine)
+                    Toggle("吸附章节与回到原点取消",isOn:$snap)
+                    Toggle("相对当前位置拖动",isOn:$relative)
                     Toggle("拖动时预览画面",isOn:$showShots)
                     if showShots { Toggle("连续缩略图",isOn:$filmstrip) }
                     Picker("自动隐藏控件",selection:$timeout) {
@@ -376,7 +388,10 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let activePlayer:AVPlayer
     private let custom: Bool
     private let expanded: Bool
-    init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false) {
+    private let portraitAction:Bool
+    @AppStorage("phoneExpansion") private var direction = 0
+    init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false) {
+        self.portraitAction = portraitAction
         self.custom = custom
         self.expanded = expanded
         self.engine = engine
@@ -400,7 +415,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         context.coordinator.landscape = landscape
         context.coordinator.axis = axis
         context.coordinator.pointer = pointer
-        if custom { context.coordinator.setExpanded(expanded) }
+        if custom { context.coordinator.setExpanded(expanded,direction:direction,portrait:portraitAction) }
     }
 
     static func dismantleUIViewController(_ controller:AVPlayerViewController,coordinator:Coordinator) {
@@ -454,7 +469,31 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var expanded = false
         private var requested = false
         private let tap = UITapGestureRecognizer()
-        func setExpanded(_ enabled: Bool) {
+        private weak var expandedScene:UIWindowScene?
+        private var restoreMask:UIInterfaceOrientationMask?
+        private func orient(_ controller:AVPlayerViewController,direction:Int,portrait:Bool) {
+            guard let scene = controller.view.window?.windowScene,
+                  let request = PhoneExpansion.request(direction,phone:scene.traitCollection.userInterfaceIdiom == .phone,
+                                                      portraitAction:portrait) else { return }
+            let previous = scene.effectiveGeometry.interfaceOrientation
+            guard previous.isLandscape || previous.isPortrait else { return }
+            let wantPortrait = request == .vertical
+            guard previous.isPortrait != wantPortrait else { return }
+            expandedScene = scene
+            restoreMask = previous.isPortrait ? .portrait : (previous == .landscapeLeft ? .landscapeLeft : .landscapeRight)
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations:wantPortrait ? .portrait : .landscape)) { [weak self] _ in
+                // iOS can deny rotation. Keep the existing expanded view fully operable.
+                self?.restoreMask = nil
+                self?.expandedScene = nil
+            }
+        }
+        private func restoreOrientation() {
+            defer { restoreMask = nil; expandedScene = nil }
+            if let scene = expandedScene,let mask = restoreMask {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations:mask)) { _ in }
+            }
+        }
+        func setExpanded(_ enabled:Bool,direction:Int,portrait:Bool) {
             guard enabled != requested else { return }
             requested = enabled
             Task { @MainActor [weak self] in
@@ -465,7 +504,11 @@ struct NativePlayer: UIViewControllerRepresentable {
                     self.engine.customScreen = controller.view
                     self.engine.inFullScreen = true
                     self.attachChoices(controller)
-                } else { self.leaveFullScreen() }
+                    self.orient(controller,direction:direction,portrait:portrait)
+                } else {
+                    self.restoreOrientation()
+                    self.leaveFullScreen()
+                }
             }
         }
         @objc private func tapped() {
@@ -554,6 +597,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             engine.inFullScreen = false
         }
         func uninstall() {
+            restoreOrientation()
             dismiss?.cancel()
             requested = false
             tap.view?.removeGestureRecognizer(tap)

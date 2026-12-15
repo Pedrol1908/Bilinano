@@ -2563,5 +2563,120 @@ func checkLocalSponsorPlayback() {
 }
 checkLocalSponsorPlayback()
 
+// LocalCommentBlockTest, CommentMediaPolicyTest and ReplyComponentsPolicyTest
+func checkLocalCommentRules() {
+    func sample(_ text:String,_ name:String = "Tester",_ uid:Int = 1,_ extra:[String:Any] = [:]) -> CommentContent {
+        var content = extra
+        content["message"] = text
+        return CommentContent(Wire(["member":["mid":uid,"uname":name],"content":content]))
+    }
+    var rules = LocalCommentRules()
+    check(rules.add(.author,"-1 Bob") == nil && rules.add(.author,"0") == nil,"only positive author UIDs")
+    check(rules.add(.author,"42 Old name") != nil && rules.add(.author,"042 Renamed") == nil,"author rule normalizes ID and ignores memo on duplicate")
+    _ = rules.add(.nickname,"\u{FEFF}＠Cafe\u{0301}\u{200B}")
+    _ = rules.add(.exactNickname,"＠Alice")
+    _ = rules.add(.nickname,"👩‍💻")
+    var filter = LocalCommentFilter(rules)
+    check(filter.blocks(sample("reply","Renamed",42)) && !filter.blocks(sample("reply","Old name",43)),"UID survives rename and does not block an unrelated name")
+    check(filter.blocks(sample("reply","Caf\u{200B}é馆")) && !filter.blocks(sample("回复 @Café","Bob")),"nickname normalizes accents and ignores invisible formatting")
+    check(!filter.blocks(sample("reply","👩💻")),"emoji joiner remains meaningful")
+    check(filter.blocks(sample("x","@Alice")) && filter.blocks(sample("x","alice")) && !filter.blocks(sample("x","Alice B")),"exact nickname respects normalized whole field")
+    if let edit = rules.add(.nickname,"alice") {
+        check(!rules.entries.contains(where:{ $0.kind == .exactNickname }) && LocalCommentFilter(rules).blocks(sample("x","Alice B")),"nickname mode replaces equivalent rule")
+        _ = rules.add(.exactNickname,"Bob")
+        check(rules.undo(edit) && !rules.undo(edit),"targeted undo once")
+        let restored = LocalCommentFilter(rules)
+        check(restored.blocks(sample("x","Bob")) && restored.blocks(sample("x","Alice")) && !restored.blocks(sample("x","Alice B")),"undo restores displaced exact rule and keeps unrelated changes")
+    } else { check(false,"mode change should produce undo record") }
+    _ = rules.add(.keyword,"Ab.c")
+    check(LocalCommentFilter(rules).blocks(sample("含 AB.C")) && !LocalCommentFilter(rules).blocks(sample("ABXC")),"literal keyword matching")
+    rules.enabled = false
+    check(!LocalCommentFilter(rules).blocks(sample("ab.c","Bob",42)),"master switch preserves rules")
+    let data = (try? JSONEncoder().encode(rules)) ?? Data()
+    check(LocalCommentRules.read(data) == rules,"local rules survive storage")
+    rules = LocalCommentRules()
+    rules.mentions = .pure
+    filter = LocalCommentFilter(rules)
+    check(filter.blocks(sample("回复 @Alice：＠Bob")) && filter.blocks(sample("[@Tester，@Bob]")),"pure mentions and reply prefix")
+    check(!filter.blocks(sample("@Alice，正文")) && !filter.blocks(sample("@Bob：")),"punctuation and body stop pure match")
+    rules.mentions = .multiple
+    filter = LocalCommentFilter(rules)
+    check(filter.blocks(sample("@Tester")) && filter.blocks(sample("回复 @A：@B @C")) && filter.blocks(sample("看 @Alice，＠Bob")),"multi mode includes pure mentions and real pairs")
+    check(!filter.blocks(sample("回复 @A：@B 你说得对")),"prefix does not count toward two")
+    rules.mentions = .any
+    filter = LocalCommentFilter(rules)
+    check(!filter.blocks(sample(" 回复 ＠Alice B : 请发到 user@example.com")) && !filter.blocks(sample("只有 @，没有昵称")),"email and empty mention are ignored")
+    check(filter.blocks(sample("联系 user@example.com 或 @Alice")) && filter.blocks(sample("看这个@Tester")),"real mention still recognized")
+    rules = LocalCommentRules()
+    rules.pureEmotes = true
+    filter = LocalCommentFilter(rules)
+    check(filter.blocks(sample("[doge]")) && filter.blocks(sample("回复 @Alice： [doge] [热词]","A",1,["emote":["[热词]":["text":"热词"]]])),"known emotes and metadata")
+    for valid in ["[doge] 哈哈","普通评论","[置顶]","[[doge]","[doge][说明]","回复 @Alice： "] {
+        check(!filter.blocks(sample(valid)),"unknown or mixed emotes retained")
+    }
+    check(!filter.blocks(sample("[doge]","A",1,["pictures":[["img_src":"a"]]])) &&
+          !filter.blocks(sample("[笑哭]","A",1,["vote":["id":1]])),"media and poll protected")
+    rules = LocalCommentRules()
+    rules.blockGoods = true
+    filter = LocalCommentFilter(rules)
+    let goods = sample("详情","A",1,["urls":["x":["extra":["goods_item_id":"1"]]]])
+    check(filter.blocks(goods) && !filter.blocks(goods,root:true),"goods marker spares thread context")
+    check(filter.blocks(sample("https://gaoneng.bilibili.com/tetris")),"goods link")
+    let thread = Remark(Wire(["rpid_str":"1","content":["message":"root"],
+        "replies":[["member":["mid":"42","uname":"Old"],"content":["message":"hidden"]]]]))
+    _ = rules.add(.author,"42")
+    check(thread?.snippets.count == 1 && thread?.snippets.filter({ !LocalCommentFilter(rules).blocks($0) }).isEmpty == true,"nested previews retain author metadata")
+    check(ReplyMedia.moments("自用18: 07\n19：30",limit:1200).map(\.seconds) == [1087,1170],"full-width timestamp and spaces")
+    check(ReplyMedia.moments("1:02:03 3:5",limit:4000).map(\.seconds) == [3723],"hour timestamp and invalid second width")
+    check(ReplyMedia.moments("99:59 01:00",limit:120).map(\.seconds) == [60],"skip beyond duration")
+    check(ReplyMedia.moments("👩‍💻 [01:01] https://example.org/02:02 01:42",limit:300).map(\.seconds) == [102],"do not link inside emote tokens or URLs")
+    check(ReplyMedia.original("//i0.hdslb.com/example.JPG@100w_200h.webp") == "https://i0.hdslb.com/example.JPG","original picture on supported CDN")
+    check(ReplyMedia.original("https://i0.hdslb.com/a.jpg@100w.webp?k=x")?.contains("@100w.webp?k=x") == true,"preserve signatures")
+    check(ReplyMedia.aspect(Wire(["img_width":100,"img_height":600])) == 0.5 &&
+          ReplyMedia.aspect(Wire(["img_width":800,"img_height":100])) == 2 &&
+          ReplyMedia.aspect(Wire()) == 4.0/3,"comment picture aspect clamps")
+    check([1,2,3,4,5,9].map(ReplyMedia.columns) == [1,2,2,2,3,3],"single picture then two or three columns")
+}
+checkLocalCommentRules()
+
+private func checkPlayerDrag() {
+    check(PhoneExpansion.request(0,phone:true,portraitAction:false) == .horizontal,"phone expand requests landscape")
+    check(PhoneExpansion.request(0,phone:true,portraitAction:true) == .vertical,"dedicated portrait action")
+    check(PhoneExpansion.request(1,phone:true,portraitAction:false) == nil,"keep orientation")
+    check(PhoneExpansion.request(2,phone:true,portraitAction:false) == .vertical,"portrait choice")
+    check(PhoneExpansion.request(3,phone:true,portraitAction:false) == .horizontal,"landscape choice")
+    check(PhoneExpansion.request(3,phone:false,portraitAction:false) == nil,"iPad window remains user controlled")
+    check(TimelineDrag(origin:0,x:60,width:0,duration:400,relative:false) == nil,"invalid timeline")
+    var drag = TimelineDrag(origin:100,x:100,width:400,duration:400,relative:false)!
+    let chapters = [Chapter(start:160,end:300,seek:160,text:"第二章",image:"")]
+    drag.update(x:163,up:0,allowFine:true,snap:true,chapters:chapters)
+    check(drag.commit == 160 && drag.chapter == "第二章","near chapter snaps to start")
+    drag.update(x:163,up:36,allowFine:true,snap:true,chapters:chapters)
+    check(drag.fine && drag.chapter == nil && drag.time == 160,"fine entry anchored at last preview")
+    drag.update(x:171,up:21,allowFine:true,snap:true,chapters:chapters)
+    check(drag.fine && drag.time == 162 && drag.chapter == nil,"fine movement without chapter magnet")
+    drag.update(x:164,up:12,allowFine:true,snap:false,chapters:chapters)
+    check(!drag.fine && drag.commit == 164,"leave fine and disable snap")
+    drag.update(x:104,up:0,allowFine:true,snap:true,chapters:chapters)
+    check(drag.cancelled && drag.commit == nil && drag.time == 100,"return to origin cancels seek")
+    drag.update(x:91,up:0,allowFine:true,snap:true,chapters:chapters)
+    check(!drag.cancelled && drag.commit == 91,"drag past origin resumes seek")
+    var relative = TimelineDrag(origin:5,x:200,width:400,duration:100,relative:true)!
+    check(relative.time == 5,"relative drag origin")
+    relative.update(x:140,up:50,allowFine:false,snap:false,chapters:[])
+    check(relative.commit == 0 && !relative.fine,"relative clamp at start")
+    relative.update(x:144,up:0,allowFine:true,snap:false,chapters:[])
+    check(relative.commit == 1,"reverse immediately at lower bound")
+    relative.update(x:144,up:40,allowFine:true,snap:false,chapters:[])
+    relative.update(x:244,up:40,allowFine:true,snap:false,chapters:[])
+    check(relative.time == 16,"short clip minimum 60s fine window")
+    relative.update(x:244,up:0,allowFine:true,snap:false,chapters:[])
+    check(relative.time == 16 && !relative.fine,"relative re-anchor on fine exit")
+    relative.update(x:700,up:0,allowFine:true,snap:false,chapters:[])
+    relative.update(x:696,up:0,allowFine:true,snap:false,chapters:[])
+    check(relative.time == 99,"reverse immediately at upper bound")
+}
+checkPlayerDrag()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

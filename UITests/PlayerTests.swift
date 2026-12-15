@@ -89,6 +89,15 @@ final class PlayerTests:XCTestCase {
         expand.tap()
         let tools = app.buttons["full-screen-tools"]
         XCTAssertTrue(tools.waitForExistence(timeout:10))
+        func expectGeometry(wide:Bool) {
+            let predicate = NSPredicate { _,_ in
+                let frame = app.frame
+                return wide ? frame.width > frame.height : frame.height > frame.width
+            }
+            let geometry = XCTNSPredicateExpectation(predicate:predicate,object:app)
+            XCTAssertEqual(XCTWaiter.wait(for:[geometry],timeout:12),.completed)
+        }
+        expectGeometry(wide:true)
         play.tap()
         expectPlayLabel("暂停")
         play.tap()
@@ -96,6 +105,7 @@ final class PlayerTests:XCTestCase {
         try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-expanded.png"))
         expand.tap()
         XCTAssertTrue(tools.waitForNonExistence(timeout:8))
+        expectGeometry(wide:false)
         XCTAssertTrue(play.exists)
         XCTAssertEqual(app.state,.runningForeground)
     }

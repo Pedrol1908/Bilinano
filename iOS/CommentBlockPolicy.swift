@@ -1,0 +1,241 @@
+// GPL-3.0 · CommentBlockRules, ContentFilterRules, CommentMediaPolicy and GoodsReplyFilter
+import Foundation
+
+struct CommentContent: Sendable {
+    let mid: Int
+    let name, body: String
+    let hasMedia, goods: Bool
+    let emotes: Set<String>
+    init(_ row:Wire) {
+        let author = row["member"]
+        let data = row["content"]
+        mid = author["mid"].int > 0 ? author["mid"].int : row["mid"].int
+        name = author["uname"].text
+        body = data["message"].text
+        hasMedia = !data["pictures"].list.isEmpty || data["vote"].exists
+        emotes = Set((data["emote"].valueMap ?? [:]).keys)
+        goods = body.contains("https://gaoneng.bilibili.com/tetris") || (data["urls"].valueMap ?? [:]).values.contains { raw in
+            let url = Wire(raw)
+            let extra = url["extra"]
+            return url["is_goods"].yes || url["isGoods"].yes || extra["goods_cm_control"].text == "1" ||
+                extra["goods_item_id"].exists || extra["goods_prefetched_cache"].exists
+        }
+    }
+}
+
+enum CommentMentionMode: Int, Codable, CaseIterable, Sendable {
+    case off, pure, multiple, any
+    var title:String { ["关闭","仅含 @ 用户","仅含 @ 或提及两人及以上","含任意 @ 用户"][rawValue] }
+}
+
+enum CommentMatch: String, Codable, CaseIterable, Sendable {
+    case author, nickname, exactNickname, keyword
+    var title:String {
+        switch self {
+        case .author: return "用户 UID"
+        case .nickname: return "昵称包含"
+        case .exactNickname: return "昵称完全匹配"
+        case .keyword: return "正文包含"
+        }
+    }
+    var alternate: Self? {
+        switch self {
+        case .nickname: return .exactNickname
+        case .exactNickname: return .nickname
+        default: return nil
+        }
+    }
+    func key(_ text:String) -> String? {
+        let value = text.trimmed
+        guard !value.isEmpty else { return nil }
+        switch self {
+        case .author:
+            guard let n = Int(value.prefix(while:{ !$0.isWhitespace })),n > 0 else { return nil }
+            return String(n)
+        case .keyword: return value.lowercased()
+        case .nickname,.exactNickname:
+            let name = Self.normalized(value)
+            guard !name.isEmpty else { return nil }
+            if name.first == "@" || name.first == "＠" {
+                let stripped = String(name.dropFirst()).trimmed
+                if !stripped.isEmpty { return stripped }
+            }
+            return name
+        }
+    }
+    static func normalized(_ text:String) -> String {
+        let ignored: Set<UInt32> = [0x200B,0x200E,0x200F,0x2060,0xFEFF]
+        let scalars = text.unicodeScalars.filter { !ignored.contains($0.value) }
+        return String(scalars).trimmed.precomposedStringWithCanonicalMapping.lowercased()
+    }
+}
+
+struct CommentRule: Identifiable, Equatable, Codable, Sendable {
+    let id:UUID
+    let kind:CommentMatch
+    let value:String
+    var key:String? { kind.key(value) }
+}
+
+struct LocalCommentRules: Equatable, Codable, Sendable {
+    static let storage = "localCommentBlockRules"
+    struct Edit: Identifiable {
+        let added:CommentRule
+        let displaced:[CommentRule]
+        var id:UUID { added.id }
+    }
+    var enabled = true
+    var mentions = CommentMentionMode.off
+    var pureEmotes = false
+    var blockGoods = false
+    var entries = [CommentRule]()
+
+    static func read(_ data:Data) -> Self {
+        (try? JSONDecoder().decode(Self.self,from:data)) ?? Self()
+    }
+    mutating func add(_ kind:CommentMatch,_ value:String) -> Edit? {
+        guard let key = kind.key(value),
+              !entries.contains(where:{ $0.kind == kind && $0.key == key }) else { return nil }
+        let displaced = entries.filter { $0.kind == kind.alternate && $0.key == key }
+        entries.removeAll { $0.kind == kind.alternate && $0.key == key }
+        let row = CommentRule(id:UUID(),kind:kind,value:value.trimmed)
+        entries.insert(row,at:0)
+        return Edit(added:row,displaced:displaced)
+    }
+    mutating func undo(_ edit:Edit) -> Bool {
+        guard entries.contains(edit.added) else { return false }
+        entries.removeAll { $0.id == edit.id }
+        entries += edit.displaced
+        return true
+    }
+}
+
+struct LocalCommentFilter {
+    private static let reply = try! NSRegularExpression(pattern:#"^\s*回复\s*[@＠][^@＠:：\r\n]+[:：]"#)
+    private static let mention = try! NSRegularExpression(pattern:#"[@＠][^@＠\s\[\],，。．、:：!?！？;；]+"#)
+    private static let email = try! NSRegularExpression(pattern:#"@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+"#)
+    private static let token = try! NSRegularExpression(pattern:#"\[(.*?)\]"#)
+    private static let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:"[],，。．、"))
+    private static let builtins: Set<String> = ["[doge]","[笑哭]","[妙啊]"]
+    let rules:LocalCommentRules
+    private var authors = Set<Int>()
+    private var exact = Set<String>()
+    private var names = Set<String>()
+    private var words = Set<String>()
+    init(_ rules:LocalCommentRules) {
+        self.rules = rules
+        guard rules.enabled else { return }
+        for row in rules.entries {
+            guard let key = row.key else { continue }
+            switch row.kind {
+            case .author: if let uid = Int(key) { authors.insert(uid) }
+            case .keyword: words.insert(key)
+            case .nickname,.exactNickname:
+                let name = CommentMatch.normalized(row.value)
+                let variants = name == key ? [name] : [name,key,"@"+key,"＠"+key]
+                if row.kind == .nickname { names.formUnion(variants) }
+                else { exact.formUnion(variants) }
+            }
+        }
+    }
+    static func withoutPrefix(_ text:String) -> String {
+        guard let match = reply.firstMatch(in:text,range:NSRange(text.startIndex...,in:text)),
+              let range = Range(match.range,in:text) else { return text }
+        return String(text[range.upperBound...])
+    }
+    static func blocksMentions(_ text:String,mode:CommentMentionMode) -> Bool {
+        guard mode != .off else { return false }
+        var count = 0
+        var pure = true
+        var cursor = text.startIndex
+        for m in mention.matches(in:text,range:NSRange(text.startIndex...,in:text)) {
+            guard let r = Range(m.range,in:text) else { continue }
+            if r.lowerBound > text.startIndex {
+                let prev = text[text.index(before:r.lowerBound)]
+                if prev.isLetter || prev.isNumber {
+                    let suffix = NSRange(r.lowerBound...,in:text)
+                    if email.firstMatch(in:text,options:.anchored,range:suffix) != nil { continue }
+                }
+            }
+            count += 1
+            if mode == .any || (mode == .multiple && count >= 2) { return true }
+            if !text[cursor..<r.lowerBound].trimmingCharacters(in:separators).isEmpty { pure = false }
+            cursor = r.upperBound
+        }
+        return count > 0 && pure && text[cursor...].trimmingCharacters(in:separators).isEmpty
+    }
+    static func pureEmotes(_ text:String,keys:Set<String>) -> Bool {
+        var cursor = text.startIndex
+        for m in token.matches(in:text,range:NSRange(text.startIndex...,in:text)) {
+            guard let r = Range(m.range,in:text),
+                  text[cursor..<r.lowerBound].trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+                  builtins.contains(String(text[r])) || keys.contains(String(text[r])) else { return false }
+            cursor = r.upperBound
+        }
+        return cursor > text.startIndex && text[cursor...].trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+    }
+    func blocks(_ row:CommentContent,root:Bool = false) -> Bool {
+        if rules.blockGoods && !root && row.goods { return true }
+        guard rules.enabled else { return false }
+        if authors.contains(row.mid) { return true }
+        if !exact.isEmpty || !names.isEmpty {
+            let name = CommentMatch.normalized(row.name)
+            if !name.isEmpty && (exact.contains(name) || names.contains(where:{ name.contains($0) })) { return true }
+        }
+        if !words.isEmpty {
+            let text = row.body.lowercased()
+            if words.contains(where:{ text.contains($0) }) { return true }
+        }
+        guard rules.mentions != .off || rules.pureEmotes else { return false }
+        let body = Self.withoutPrefix(row.body)
+        return Self.blocksMentions(body,mode:rules.mentions) ||
+            (rules.pureEmotes && !row.hasMedia && Self.pureEmotes(body,keys:row.emotes))
+    }
+}
+
+enum ReplyMedia {
+    struct Moment {
+        let range:Range<String.Index>
+        let seconds:Int
+    }
+    private static let clock = try! NSRegularExpression(pattern:#"(?<!\d)(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*(\d{2}))?(?!\d)"#)
+    private static let protected = try! NSRegularExpression(pattern:#"(?i)\[.*?\]|(?:https?|bilibili|bili|ftp|file)://[^\s]+"#)
+    static func moments(_ body:String,limit:Int) -> [Moment] {
+        guard limit > 0,body.contains(":") || body.contains("：") else { return [] }
+        let full = NSRange(body.startIndex...,in:body)
+        let occupied = protected.matches(in:body,range:full).map(\.range)
+        var cursor = 0
+        var result = [Moment]()
+        for match in clock.matches(in:body,range:full) {
+            while cursor < occupied.count && NSMaxRange(occupied[cursor]) <= match.range.location { cursor += 1 }
+            if cursor < occupied.count && NSIntersectionRange(occupied[cursor],match.range).length > 0 { continue }
+            func number(_ group:Int) -> Int? {
+                guard let range = Range(match.range(at:group),in:body) else { return nil }
+                return Int(body[range])
+            }
+            guard let first = number(1),let second = number(2),let range = Range(match.range,in:body) else { continue }
+            let total = number(3).map { first * 3600 + second * 60 + $0 } ?? (first * 60 + second)
+            if total <= limit { result.append(Moment(range:range,seconds:total)) }
+        }
+        return result
+    }
+    static func original(_ text:String) -> String? {
+        guard let url = text.trimmed.secureURL,let host = url.host?.lowercased() else { return nil }
+        let raw = url.absoluteString
+        guard url.query == nil,url.fragment == nil,
+              ["hdslb.com","biliimg.com"].contains(where:{ host == $0 || host.hasSuffix("."+$0) }),
+              let at = raw.lastIndex(of:"@") else { return raw }
+        let name = String(raw[..<at])
+        let suffix = String(raw[raw.index(after:at)...])
+        guard name.range(of:#"(?i)\.(jpg|jpeg|png|webp|gif|bmp|avif|heic|heif)$"#,options:.regularExpression) != nil,
+              suffix.range(of:#"(?i)^(?:\d+[a-z]+_)*(?:\d+[a-z]+|![a-z0-9_-]+)(?:\.[a-z0-9]+)?$"#,options:.regularExpression) != nil
+        else { return raw }
+        return name
+    }
+    static func aspect(_ picture: Wire) -> Double {
+        let w = picture["img_width"].real,h = picture["img_height"].real
+        guard w.isFinite,h.isFinite,w > 0,h > 0 else { return 4.0 / 3 }
+        return min(2,max(0.5,w/h))
+    }
+    static func columns(_ count:Int) -> Int { count <= 1 ? 1 : count <= 4 ? 2 : 3 }
+}

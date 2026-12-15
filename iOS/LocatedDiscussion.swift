@@ -3,6 +3,7 @@ import SwiftUI
 
 struct LocatedDiscussion:View {
     let anchor:CommentAnchor
+    @AppStorage(LocalCommentRules.storage) private var rules = Data()
     @Environment(Library.self) private var library
     @State private var result:LocatedReplies?
     @State private var error:String?
@@ -17,10 +18,14 @@ struct LocatedDiscussion:View {
                     ScrollView {
                         VStack(alignment:.leading,spacing:12) {
                             Label("仅能读取目标回复",systemImage:"info.circle").foregroundStyle(.secondary)
-                            Text(single.name).font(.headline)
-                            Text(single.text).textSelection(.enabled)
-                            PictureStrip(images:single.pictures)
-                            Text(single.date).font(.caption).foregroundStyle(.secondary)
+                            if LocalCommentFilter(LocalCommentRules.read(rules)).blocks(single.content) {
+                                NavigationLink("此评论已在本机屏蔽，管理规则") { CommentBlockSettings() }
+                            } else {
+                                Text(single.name).font(.headline)
+                                Text(single.text).textSelection(.enabled)
+                                PictureStrip(images:single.pictures,replyAspect:single.singleAspect)
+                                Text(single.date).font(.caption).foregroundStyle(.secondary)
+                            }
                             Button("重新载入楼层") { attempt += 1 }
                         }.frame(maxWidth:.infinity,alignment:.leading).padding()
                     }

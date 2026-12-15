@@ -130,3 +130,89 @@ enum PlayerSurfacePolicy {
         return min(1,max(0,x / width)) * duration
     }
 }
+
+// VideoDetailPlatformPolicy.resolvePhoneFullscreenEnterOrientation and SettingsModels.
+// The regular expand button requests landscape in AUTO, including on portrait clips.
+// The distinct portrait action remains available. iPad windows keep their geometry.
+enum PhoneExpansion: Int, CaseIterable {
+    case automatic, unchanged, vertical, horizontal
+    var label:String { ["自动","不改方向","竖屏","横屏"][rawValue] }
+    static func request(_ raw:Int,phone:Bool,portraitAction:Bool) -> PhoneExpansion? {
+        guard phone else { return nil }
+        if portraitAction { return .vertical }
+        switch PhoneExpansion(rawValue:raw) ?? .automatic {
+        case .unchanged: return nil
+        case .vertical: return .vertical
+        case .automatic,.horizontal: return .horizontal
+        }
+    }
+}
+
+// VideoProgressScrubbingPolicy.ProgressScrubSession. Times in seconds, coordinates in points.
+struct TimelineDrag {
+    let origin:Double
+    private(set) var time:Double
+    private(set) var fine = false
+    private(set) var cancelled = false
+    private(set) var chapter:String?
+    private var departed:Bool
+    private var anchor,anchorX:Double
+    private let relative:Bool
+    private let duration:Double
+    private let width:Double
+
+    init?(origin:Double,x:Double,width:Double,duration:Double,relative:Bool) {
+        guard origin.isFinite,
+              let absolute = PlayerSurfacePolicy.position(x:x,width:width,duration:duration) else { return nil }
+        let initial = min(duration,max(0,origin))
+        self.origin = initial
+        self.relative = relative
+        self.duration = duration
+        self.width = width
+        time = relative ? initial : absolute
+        anchor = time
+        anchorX = x
+        departed = abs(time - initial) >= Self.threshold(duration,0.03,2.5,8)
+    }
+    private static func threshold(_ d:Double,_ ratio:Double,_ low:Double,_ high:Double) -> Double {
+        min(high,max(low,(d*ratio*1000).rounded()/1000))
+    }
+    var commit:Double? { cancelled ? nil : time }
+    func hint(allowFine:Bool) -> String? {
+        if cancelled { return "松手取消跳转" }
+        if let chapter { return "吸附 · " + chapter }
+        if fine { return "精准时间轴" }
+        if relative { return allowFine ? "相对拖动 · 上滑精准" : "相对位移拖动" }
+        return allowFine ? "上滑进入精准时间轴" : nil
+    }
+    mutating func update(x:Double,up:Double,allowFine:Bool,snap:Bool,chapters:[Chapter]) {
+        guard x.isFinite,up.isFinite else { return }
+        let next = allowFine && (fine ? up > 12 : up >= 36)
+        if next != fine {
+            fine = next
+            anchor = time
+            anchorX = x
+        }
+        let span = fine ? max(duration*0.25,min(duration,60)) : duration
+        let displacement = (((x-anchorX)/width)*span*1000).rounded()/1000
+        let raw = fine || relative ? anchor + displacement : (x/width)*duration
+        time = min(duration,max(0,raw))
+        if !fine && relative && (raw <= 0 || raw >= duration) {
+            anchor = time
+            anchorX = x
+        }
+        let delta = abs(time-origin)
+        departed = departed || delta >= Self.threshold(duration,0.03,2.5,8)
+        cancelled = snap && departed && delta <= Self.threshold(duration,0.018,1.5,5)
+        chapter = nil
+        if cancelled { time = origin; return }
+        guard snap,!fine else { return }
+        let target = time
+        let points = chapters.filter { $0.start > 0 && $0.start < duration }
+        if let nearest = points.min(by:{ abs($0.start-target) < abs($1.start-target) }),
+           abs(nearest.start-target) <= Self.threshold(duration,0.012,1,4) {
+            time = nearest.start
+            chapter = nearest.text.isEmpty ? "章节" : nearest.text
+        }
+    }
+}

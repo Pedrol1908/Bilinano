@@ -24,6 +24,7 @@ struct SponsorBlockSettings: View {
                     Text("仅赞助").tag("sponsor")
                     Text("隐藏").tag("off")
                 }
+                Toggle("跳过后显示撤销按钮",isOn:Binding(get:{config.skipToast != false},set:{config.skipToast = $0}))
                 Stepper("最短跳过时长 \(config.minimumSeconds ?? 0) 秒",
                         value:Binding(get:{Int(config.minimum)},set:{config.minimumSeconds = $0}),in:0...300)
             } footer: {
