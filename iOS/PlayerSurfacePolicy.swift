@@ -148,7 +148,31 @@ enum PhoneExpansion: Int, CaseIterable {
     }
 }
 
-// VideoProgressScrubbingPolicy.ProgressScrubSession. Times in seconds, coordinates in points.
+// VideoProgressScrubbingPolicy.ProgressScrubSession (675). Times in seconds, coordinates in points.
+// FineScrubbingGuide shares one first-guide claim per process; the preference is never written here.
+enum FineScrubGuide {
+    static let duration: TimeInterval = 1.5
+    private static let lock = NSLock()
+    private static var shown = false
+    static func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if shown { return false }
+        shown = true
+        return true
+    }
+    static func markShown() {
+        lock.lock()
+        shown = true
+        lock.unlock()
+    }
+    static func resetForTesting() {
+        lock.lock()
+        shown = false
+        lock.unlock()
+    }
+}
+
 struct TimelineDrag {
     let origin:Double
     private(set) var time:Double
@@ -156,7 +180,9 @@ struct TimelineDrag {
     private(set) var cancelled = false
     private(set) var chapter:String?
     private var departed:Bool
-    private var anchor,anchorX:Double
+    private var anchor,anchorX,lastTouchX:Double
+    private var reanchoredAfterFineExit = false
+    private var disabledFineAttempt = false
     private let relative:Bool
     private let duration:Double
     private let width:Double
@@ -172,32 +198,52 @@ struct TimelineDrag {
         time = relative ? initial : absolute
         anchor = time
         anchorX = x
+        lastTouchX = x
         departed = abs(time - initial) >= Self.threshold(duration,0.03,2.5,8)
     }
     private static func threshold(_ d:Double,_ ratio:Double,_ low:Double,_ high:Double) -> Double {
         min(high,max(low,(d*ratio*1000).rounded()/1000))
     }
+    private static func resolveFine(currentlyActive:Bool,enabled:Bool,up:Double) -> Bool {
+        guard enabled else { return false }
+        return currentlyActive ? up > 12 : up >= 36
+    }
+    var shouldOfferFineScrubbingOnRelease:Bool { disabledFineAttempt && !cancelled }
     var commit:Double? { cancelled ? nil : time }
-    func hint(allowFine:Bool) -> String? {
+    func hint(allowFine:Bool,showGuide:Bool = true) -> String? {
         if cancelled { return "松手取消跳转" }
         if let chapter { return "吸附 · " + chapter }
         if fine { return "精准时间轴" }
-        if relative { return allowFine ? "相对拖动 · 上滑精准" : "相对位移拖动" }
-        return allowFine ? "上滑进入精准时间轴" : nil
+        if relative {
+            if allowFine { return showGuide ? "相对拖动 · 上滑精准" : nil }
+            return "相对位移拖动"
+        }
+        return allowFine && showGuide ? "上滑进入精准时间轴" : nil
     }
     mutating func update(x:Double,up:Double,allowFine:Bool,snap:Bool,chapters:[Chapter],peaks:[Double] = []) {
         guard x.isFinite,up.isFinite else { return }
-        let next = allowFine && (fine ? up > 12 : up >= 36)
+        defer { lastTouchX = x }
+        // 关闭时只观察上滑意图，不改变精度或拖动锚点；下滑退回后不再询问。
+        disabledFineAttempt = Self.resolveFine(currentlyActive:disabledFineAttempt,enabled:!allowFine,up:up)
+        let next = allowFine && Self.resolveFine(currentlyActive:fine,enabled:true,up:up)
         if next != fine {
-            fine = next
-            anchor = time
-            anchorX = x
+            if next {
+                fine = true
+                anchor = time
+                anchorX = lastTouchX
+            } else {
+                // 退出精准时间轴后，本手势内以退出前的触点为锚点继续相对滑动，避免跳到绝对 X。
+                fine = false
+                reanchoredAfterFineExit = true
+                anchor = time
+                anchorX = lastTouchX
+            }
         }
         let span = fine ? max(duration*0.25,min(duration,60)) : duration
         let displacement = (((x-anchorX)/width)*span*1000).rounded()/1000
-        let raw = fine || relative ? anchor + displacement : (x/width)*duration
+        let raw = fine || relative || reanchoredAfterFineExit ? anchor + displacement : (x/width)*duration
         time = min(duration,max(0,raw))
-        if !fine && relative && (raw <= 0 || raw >= duration) {
+        if !fine && (relative || reanchoredAfterFineExit) && (raw <= 0 || raw >= duration) {
             anchor = time
             anchorX = x
         }

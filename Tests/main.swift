@@ -2660,12 +2660,17 @@ private func checkPlayerDrag() {
     check(drag.fine && drag.chapter == nil && drag.time == 160,"fine entry anchored at last preview")
     drag.update(x:171,up:21,allowFine:true,snap:true,chapters:chapters)
     check(drag.fine && drag.time == 162 && drag.chapter == nil,"fine movement without chapter magnet")
+    // Upstream 675 VideoProgressScrubbingPolicyTest: leaving fine scrubbing
+    // reanchors at the previous touch (171) instead of jumping to raw touchX 164.
+    // Old absolute expectation: 164. New anchored expectation: 162 + (164 - 171) = 155.
     drag.update(x:164,up:12,allowFine:true,snap:false,chapters:chapters)
-    check(!drag.fine && drag.commit == 164,"leave fine and disable snap")
+    check(!drag.fine && drag.commit == 155,"leave fine reanchors at the previous touch and disables snap")
     drag.update(x:104,up:0,allowFine:true,snap:true,chapters:chapters)
     check(drag.cancelled && drag.commit == nil && drag.time == 100,"return to origin cancels seek")
+    // Continuing the same gesture after the cancelled origin uses the relative
+    // anchor from the fine exit (old absolute expectation 91, new 162 + (91 - 171) = 82).
     drag.update(x:91,up:0,allowFine:true,snap:true,chapters:chapters)
-    check(!drag.cancelled && drag.commit == 91,"drag past origin resumes seek")
+    check(!drag.cancelled && drag.commit == 82,"drag past origin resumes relative seek")
     var relative = TimelineDrag(origin:5,x:200,width:400,duration:100,relative:true)!
     check(relative.time == 5,"relative drag origin")
     relative.update(x:140,up:50,allowFine:false,snap:false,chapters:[])
@@ -2680,6 +2685,69 @@ private func checkPlayerDrag() {
     relative.update(x:700,up:0,allowFine:true,snap:false,chapters:[])
     relative.update(x:696,up:0,allowFine:true,snap:false,chapters:[])
     check(relative.time == 99,"reverse immediately at upper bound")
+
+    // Upstream 675 VideoProgressScrubbingPolicyTest.absolute scrub session...
+    // 400 s, 1000 pt, start at x=500 -> 200, enter fine while moving to 700 -> 220,
+    // hold x=700 while exiting -> 220 (not 280), continue to 750 -> 240 (not 300).
+    var upstream400 = TimelineDrag(origin:100,x:500,width:1000,duration:400,relative:false)!
+    check(upstream400.time == 200,"675 absolute track starts at 200 seconds")
+    upstream400.update(x:700,up:90,allowFine:true,snap:false,chapters:[])
+    check(upstream400.fine && upstream400.time == 220,"675 fine entry anchors on the previous touch")
+    upstream400.update(x:700,up:5,allowFine:true,snap:false,chapters:[])
+    check(!upstream400.fine && upstream400.time == 220,"675 fine exit holds position while touch stays still")
+    upstream400.update(x:750,up:5,allowFine:true,snap:false,chapters:[])
+    check(!upstream400.fine && upstream400.time == 240,"675 post-fine movement continues relatively")
+
+    // Disabled fine scrubbing only offers enablement after an intentional upward
+    // release; retreating below the exit threshold or disallowing fine clears it.
+    var offer = TimelineDrag(origin:20,x:200,width:1000,duration:100,relative:false)!
+    offer.update(x:600,up:35,allowFine:false,snap:false,chapters:[])
+    check(!offer.shouldOfferFineScrubbingOnRelease,"675 upward intent below enter threshold does not offer")
+    offer.update(x:600,up:36,allowFine:false,snap:false,chapters:[])
+    check(!offer.fine && offer.commit == 60 && offer.shouldOfferFineScrubbingOnRelease,
+          "675 disabled fine keeps normal target and records upward intent")
+    offer.update(x:600,up:20,allowFine:false,snap:false,chapters:[])
+    check(offer.shouldOfferFineScrubbingOnRelease,"675 intent survives above exit threshold")
+    offer.update(x:600,up:12,allowFine:false,snap:false,chapters:[])
+    check(!offer.shouldOfferFineScrubbingOnRelease,"675 retreat to exit threshold clears offer")
+    offer.update(x:600,up:50,allowFine:false,snap:false,chapters:[])
+    check(offer.shouldOfferFineScrubbingOnRelease,"675 fresh upward intent is observed again")
+    offer.update(x:600,up:50,allowFine:false,snap:true,chapters:[])
+    offer.update(x:600,up:0,allowFine:true,snap:false,chapters:[])
+    check(!offer.shouldOfferFineScrubbingOnRelease,"675 disallowed fine clears offer")
+
+    var originOffer = TimelineDrag(origin:50,x:250,width:1000,duration:100,relative:true)!
+    originOffer.update(x:450,up:40,allowFine:false,snap:true,chapters:[])
+    check(originOffer.shouldOfferFineScrubbingOnRelease,"675 upward attempt can offer before origin cancel")
+    originOffer.update(x:255,up:40,allowFine:false,snap:true,chapters:[])
+    check(originOffer.cancelled && originOffer.commit == nil && !originOffer.shouldOfferFineScrubbingOnRelease,
+          "675 returning to origin cancels both seek and enable offer")
+
+    // Guide and preview hints: one process-wide 1.5 second guide; snap/cancel
+    // feedback remains available after the guide expires.
+    FineScrubGuide.resetForTesting()
+    check(FineScrubGuide.duration == 1.5 && FineScrubGuide.claim() && !FineScrubGuide.claim(),
+          "675 first fine guide is claimed once per process")
+    FineScrubGuide.resetForTesting()
+    FineScrubGuide.markShown()
+    check(!FineScrubGuide.claim(),"675 confirming the enable offer suppresses the first guide")
+    FineScrubGuide.resetForTesting()
+    var hintDrag = TimelineDrag(origin:100,x:500,width:1000,duration:400,relative:false)!
+    check(hintDrag.hint(allowFine:true,showGuide:true) == "上滑进入精准时间轴" &&
+          hintDrag.hint(allowFine:true,showGuide:false) == nil,
+          "675 absolute fine hint disappears after first guide expires")
+    hintDrag.update(x:500,up:90,allowFine:true,snap:true,chapters:[])
+    check(hintDrag.hint(allowFine:true,showGuide:false) == "精准时间轴",
+          "675 active fine feedback stays visible after guide")
+    hintDrag.update(x:500,up:0,allowFine:true,snap:true,chapters:[Chapter(start:200,end:210,seek:200,text:"锚点",image:"")])
+    check(hintDrag.hint(allowFine:true,showGuide:false)?.hasPrefix("吸附 · ") == true,
+          "675 snap feedback stays visible after guide")
+    var relativeHint = TimelineDrag(origin:10,x:100,width:1000,duration:100,relative:true)!
+    check(relativeHint.hint(allowFine:true,showGuide:false) == nil &&
+          relativeHint.hint(allowFine:true,showGuide:true) == "相对拖动 · 上滑精准",
+          "675 relative fine hint follows guide visibility")
+    check(TimelineDrag(origin:10,x:100,width:1000,duration:100,relative:false)!.hint(allowFine:false) == nil,
+          "675 disabled fine does not show a fine hint")
 }
 checkPlayerDrag()
 
