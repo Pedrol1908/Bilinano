@@ -3,6 +3,8 @@
 The fixtures are synthetic PNGs and labelled result text only. No simulator,
 network, account, or existing screenshot is touched.
 """
+import contextlib
+import io
 import importlib.util
 from pathlib import Path
 import shutil
@@ -112,6 +114,12 @@ def write_preview(folder, build=133):
 
 
 class VerifyDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        # Synthetic reports are assertions, never real simulator logs.
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
     def test_actions_mandatory_for_134(self):
         with tempfile.TemporaryDirectory() as tmp:
             preview = write_preview(Path(tmp) / "preview", build=134)

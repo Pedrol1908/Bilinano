@@ -259,7 +259,14 @@ import MediaPlayer
     @ObservationIgnored private var pendingSeek:UUID?
     @ObservationIgnored private var requestedTime:Double = 0
     @ObservationIgnored private var requestedPlay = false
-    private(set) var source: Media?
+    private(set) var source: Media? {
+        didSet {
+            if oldValue?.key != source?.key {
+                dragPreview = nil
+                showFeedback(nil)
+            }
+        }
+    }
     private(set) var original: Media?
     private(set) var parts: [Part] = []
     private(set) var chapters:[Chapter] = []
@@ -469,6 +476,19 @@ import MediaPlayer
         didSet { if error != nil { controlsLocked = false } }
     }
     var notice: String?
+    private(set) var feedback:PlayerFeedback?
+    @ObservationIgnored private var hideFeedback:Task<Void,Never>?
+    func showFeedback(_ value:PlayerFeedback?,seconds:Double? = 1.1) {
+        hideFeedback?.cancel()
+        hideFeedback = nil
+        feedback = value
+        guard value != nil,let seconds else { return }
+        hideFeedback = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(seconds)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.feedback = nil
+        }
+    }
     var inFullScreen = false {
         didSet {
             if !inFullScreen { controlsLocked = false; screenHost = nil }
@@ -498,6 +518,7 @@ import MediaPlayer
               !storySwitching,error == nil else { return }
         releaseSpeed(force:true)
         controlsLocked = true
+        showFeedback(nil)
     }
     func selectFrame(_ mode:FrameMode) {
         guard let source,inFullScreen,!inPictureInPicture,!controlsLocked,!live,!audioOnly else { return }
@@ -1785,9 +1806,12 @@ import MediaPlayer
     }
     func speed(_ value:Float) {
         guard value.isFinite,(0.1...8).contains(value),!live else { return }
+        let manual = heldRate.previous == nil && abs(rate-value) > 0.01
         heldRate = HeldRate()
         applyRate(value)
         rememberRate()
+        if manual && ready { showFeedback(.speed(value,temporary:false,lockable:false)) }
+        else if case .speed = feedback { showFeedback(nil) }
     }
     private func rememberRate() {
         let prefs = UserDefaults.standard
@@ -2217,6 +2241,7 @@ import MediaPlayer
         historyScope = nil
         preparedInfo = nil
         dragPreview = nil
+        showFeedback(nil)
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
         liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
         liveProbes = [:]; probingLive = false

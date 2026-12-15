@@ -1635,6 +1635,32 @@ check(sessionRate.release() == nil && sessionRate.locked && sessionRate.previous
 check(sessionRate.release(force:true) == 1.25 && !sessionRate.locked && sessionRate.previous == nil,"explicit unlock restores once")
 sessionRate.begin(1.5)
 check(sessionRate.release() == 1.5 && sessionRate.release() == nil,"normal hold release")
+// GestureLevelOverlay and VideoGestureFeedbackPolicyTest at upstream 675.
+check(PlayerFeedback.percentage(.nan) == 0 && PlayerFeedback.percentage(.infinity) == 0 &&
+      PlayerFeedback.percentage(-0.1) == 0 && PlayerFeedback.percentage(1.3) == 100 &&
+      PlayerFeedback.percentage(0.679) == 68,"finite feedback range and rounded percentage")
+check(PlayerFeedback.speaker(0) == "speaker.slash.fill" && PlayerFeedback.speaker(1) == "speaker.wave.1.fill" &&
+      PlayerFeedback.speaker(25) == "speaker.wave.1.fill" && PlayerFeedback.speaker(26) == "speaker.wave.2.fill" &&
+      PlayerFeedback.speaker(60) == "speaker.wave.2.fill" && PlayerFeedback.speaker(61) == "speaker.wave.3.fill",
+      "upstream muted, low, medium, high volume thresholds")
+check(PlayerFeedback.volume(68,muted:true).icon == "speaker.slash.fill" &&
+      PlayerFeedback.volume(68,muted:true).text == "68%" && PlayerFeedback.brightness(36).meter == 0.36,
+      "explicit mute and adjustable saved level remain distinct")
+check(PlayerFeedback.rollDuration(previous:50,current:51,elapsed:0.08,step:1,reduced:false) == 0.095 &&
+      PlayerFeedback.rollDuration(previous:50,current:51,elapsed:0.01,step:1,reduced:false) == 0.0266 &&
+      PlayerFeedback.rollDuration(previous:56,current:49,elapsed:1,step:1,reduced:false) == 0.0266,
+      "rapid and multi-step feedback use shortened transition")
+check(PlayerFeedback.rollDuration(previous:1,current:1,elapsed:1,step:0.1,reduced:false) == 0 &&
+      PlayerFeedback.rollDuration(previous:1,current:2,elapsed:1,step:0.1,reduced:true) == 0,
+      "reduced motion and steady feedback do not animate")
+check(PlayerFeedback.speed(6,temporary:true,lockable:true).text == "6×" &&
+      PlayerFeedback.message("-10 秒","gobackward").label == "-10 秒","signed direction and temporary speed feedback")
+check(ScreenDrag.temporaryRate(5,base:6,mode:2) == 6 && ScreenDrag.temporaryRate(500,base:6,mode:2) == 6 &&
+      ScreenDrag.temporaryRate(-32,base:6,mode:2) == 5.9,"continuous hold above five retains the configured speed")
+check(ScreenDrag.temporaryRate(5,base:6,mode:1) == 6 && ScreenDrag.temporaryRate(44,base:6,mode:1) == 6 &&
+      ScreenDrag.temporaryRate(-44,base:6,mode:1) == 5,"preset hold preserves a high base speed as an extra step")
+let glassProfile = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"playerGlass":false}}}"#.utf8))
+check(glassProfile["playerGlass"] as? Bool == false,"player feedback preference can be restored")
 let menuProfile = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"rateOptions":"2.75,1.25,2.75","initialRate":1.25,"holdRate":0.5,"holdSlide":7,"holdLock":true,"recentRate":2}}}"#.utf8))
 check(menuProfile["rateOptions"] as? String == "1,1.25,2.75" && menuProfile["holdLock"] as? Bool == true && menuProfile["initialRate"] as? Double == 1.25,"normalized speed settings")
 check(menuProfile["holdRate"] == nil && menuProfile["holdSlide"] == nil && menuProfile["recentRate"] == nil,"do not import bad gestures or session rates")
@@ -2852,7 +2878,7 @@ private func checkPlayerDrag() {
     hintDrag.update(x:500,up:0,allowFine:true,snap:true,chapters:[Chapter(start:200,end:210,seek:200,text:"锚点",image:"")])
     check(hintDrag.hint(allowFine:true,showGuide:false)?.hasPrefix("吸附 · ") == true,
           "675 snap feedback stays visible after guide")
-    var relativeHint = TimelineDrag(origin:10,x:100,width:1000,duration:100,relative:true)!
+    let relativeHint = TimelineDrag(origin:10,x:100,width:1000,duration:100,relative:true)!
     check(relativeHint.hint(allowFine:true,showGuide:false) == nil &&
           relativeHint.hint(allowFine:true,showGuide:true) == "相对拖动 · 上滑精准",
           "675 relative fine hint follows guide visibility")

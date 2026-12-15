@@ -358,7 +358,7 @@ struct PlayerSurface: View {
             }
         }
         .frame(maxWidth:filmstrip && shots != nil && size.height >= 206 ? min(860,max(1,size.width-48)) : 186).padding(9)
-        .background(.black.opacity(0.82),in:.rect(cornerRadius:12))
+        .playerMaterial(RoundedRectangle(cornerRadius:18,style:.continuous))
         .allowsHitTesting(false)
     }
     @ViewBuilder private var nextCard:some View {
@@ -412,7 +412,8 @@ struct PlayerSurface: View {
             if showing {
                 chrome
                 if let preview { bubble(preview,size:size).offset(y:position == 2 ? 12 : -12) }
-                else if engine.ready && !engine.busy && !engine.buffering && size.height > 164 {
+                else if engine.ready && !engine.busy && !engine.buffering && size.height > 164 &&
+                         (engine.feedback == nil || size.height > 250) {
                     center.offset(y:position == 2 ? 10 : -10)
                 }
             } else {
@@ -456,6 +457,12 @@ struct PlayerSurface: View {
     var body:some View {
         GeometryReader { geo in
             display(geo.size)
+            .overlay {
+                if preview == nil {
+                    PlayerFeedbackLayer(engine:engine)
+                        .offset(y:showing && geo.size.height > 250 ? -57 : 0)
+                }
+            }
             .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
             .shadow(color:.black.opacity(0.45),radius:2,y:1)
             .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:showing)

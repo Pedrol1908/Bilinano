@@ -230,6 +230,14 @@ final class PlayerTests:XCTestCase {
         XCTAssertEqual(share.label,"分享")
         XCTAssertEqual(share.value as? String,"分享")
         try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-actions.png"))
+        let feedback = app.descendants(matching:.any).matching(identifier:"player-gesture-feedback")
+        XCTAssertTrue(feedback.firstMatch.waitForExistence(timeout:8))
+        XCTAssertEqual(feedback.count,4)
+        XCTAssertEqual(feedback.element(boundBy:0).value as? String,"68%")
+        XCTAssertEqual(feedback.element(boundBy:1).value as? String,"36%")
+        XCTAssertEqual(feedback.element(boundBy:2).value as? String,"1.5×")
+        let normalLikeWidth = app.buttons["pai-action-like"].frame.width
+        XCTAssertEqual(app.buttons["pai-action-like"].frame.minY,app.buttons["pai-action-comment"].frame.minY,accuracy:2)
         let like = app.buttons["pai-action-like"]
         let coin = app.buttons["pai-action-coin"]
         let favorite = app.buttons["pai-action-favorite"]
@@ -283,8 +291,7 @@ final class PlayerTests:XCTestCase {
         // Relaunch with an accessibility text size and dark appearance. The
         // adaptive grid must keep every action readable and at least 44 points.
         app.terminate()
-        app.launchArguments = base + ["-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityExtraExtraLarge",
-                                      "-AppleInterfaceStyle","Dark"]
+        app.launchArguments = base + ["--actions-large"]
         app.launch()
         XCTAssertTrue(app.staticTexts["actions-probe"].waitForExistence(timeout:20))
         for id in ids {
@@ -295,6 +302,13 @@ final class PlayerTests:XCTestCase {
         }
         let largeShare = app.descendants(matching:.any).matching(identifier:"pai-action-share").firstMatch
         XCTAssertTrue(largeShare.exists)
+        let largeLike = app.buttons["pai-action-like"].frame
+        let largeCoin = app.buttons["pai-action-coin"].frame
+        let largeFavorite = app.buttons["pai-action-favorite"].frame
+        XCTAssertGreaterThan(largeLike.width,normalLikeWidth*1.5)
+        XCTAssertEqual(largeLike.minY,largeCoin.minY,accuracy:2)
+        XCTAssertGreaterThan(largeFavorite.minY,largeLike.midY)
+        XCTAssertEqual(largeFavorite.minX,largeLike.minX,accuracy:2)
         XCTAssertGreaterThanOrEqual(largeShare.frame.height,44)
         try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-actions-large.png"))
         XCTAssertEqual(app.state,.runningForeground)

@@ -10,10 +10,8 @@ import AVKit
     private let hold = UILongPressGestureRecognizer()
     private let reveal = UITapGestureRecognizer()
     private let button = UIButton(type:.system)
-    private let feedback = UILabel()
     private let dim = UIView()
     private var hide:Task<Void,Never>?
-    private var hideHint:Task<Void,Never>?
     private var mode:ScreenDrag?
     private var anchor:Double = 0
     private var key:String?
@@ -40,16 +38,6 @@ import AVKit
             dim.alpha = 0
             overlay.insertSubview(dim,at:0)
         }
-        feedback.backgroundColor = UIColor.black.withAlphaComponent(0.75)
-        feedback.textColor = .white
-        feedback.font = .monospacedDigitSystemFont(ofSize:17,weight:.semibold)
-        feedback.textAlignment = .center
-        feedback.layer.cornerRadius = 12
-        feedback.clipsToBounds = true
-        feedback.isUserInteractionEnabled = false
-        feedback.isHidden = true
-        feedback.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(feedback)
         button.setImage(UIImage(systemName:"slider.horizontal.3"),for:.normal)
         button.backgroundColor = UIColor.black.withAlphaComponent(0.58)
         button.tintColor = .white
@@ -68,10 +56,7 @@ import AVKit
         NSLayoutConstraint.activate([
             button.trailingAnchor.constraint(equalTo:host.safeAreaLayoutGuide.trailingAnchor,constant:-12),
             button.centerYAnchor.constraint(equalTo:host.centerYAnchor,constant:-48),
-            button.heightAnchor.constraint(equalToConstant:44),button.widthAnchor.constraint(equalToConstant:44),
-            feedback.widthAnchor.constraint(equalToConstant:198),feedback.heightAnchor.constraint(equalToConstant:48),
-            feedback.centerXAnchor.constraint(equalTo:host.centerXAnchor),
-            feedback.centerYAnchor.constraint(equalTo:host.centerYAnchor,constant:-48)
+            button.heightAnchor.constraint(equalToConstant:44),button.widthAnchor.constraint(equalToConstant:44)
         ])
         track.maximumNumberOfTouches = 1
         track.addTarget(self,action:#selector(drag(_:)))
@@ -91,9 +76,9 @@ import AVKit
         engine.dragPreview = nil
         finishPress(force:true)
         hide?.cancel()
-        hideHint?.cancel()
+        engine.showFeedback(nil)
         for gesture in [track,hold,reveal] as [UIGestureRecognizer] { gesture.view?.removeGestureRecognizer(gesture) }
-        for view in [feedback,button,dim] as [UIView] { view.removeFromSuperview() }
+        for view in [button,dim] as [UIView] { view.removeFromSuperview() }
     }
     @objc func showTools() {
         hide?.cancel()
@@ -116,14 +101,8 @@ import AVKit
             self?.button.isHidden = true
         }
     }
-    private func hint(_ value:String) {
-        feedback.text = value
-        feedback.isHidden = false
-        hideHint?.cancel()
-        hideHint = Task { [weak self] in
-            do { try await Task.sleep(for:.milliseconds(1100)) } catch { return }
-            self?.feedback.isHidden = true
-        }
+    private func hint(_ value:String,symbol:String = "clock") {
+        engine.showFeedback(.message(value,symbol))
     }
     private func actions() -> [UIMenuElement] {
         let entry = engine.source?.key
@@ -242,7 +221,7 @@ import AVKit
     }
     @objc private func drag(_ gesture:UIPanGestureRecognizer) {
         guard let view = gesture.view,let mode else { return }
-        if gesture.state == .cancelled || gesture.state == .failed { self.mode = nil; engine.dragPreview = nil; feedback.isHidden = true; return }
+        if gesture.state == .cancelled || gesture.state == .failed { self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil); return }
         if gesture.state == .began {
             key = engine.source?.key
             lastStep = nil
@@ -252,7 +231,7 @@ import AVKit
             case .shade: anchor = 1 - dim.alpha
             }
         }
-        guard key == engine.source?.key,engine.ready,engine.storyPrompt == nil else { self.mode = nil; engine.dragPreview = nil; return }
+        guard key == engine.source?.key,engine.ready,engine.storyPrompt == nil else { self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil); return }
         let size = view.bounds.size
         let delta = gesture.translation(in:view)
         let point = gesture.location(in:view)
@@ -264,18 +243,19 @@ import AVKit
             if !cancel,lastStep != Int(target) { selection.selectionChanged(); lastStep = Int(target) }
             if view === engine.customScreen {
                 engine.dragPreview = cancel || gesture.state == .ended ? nil : target
-                if cancel { hint("松手取消") } else { feedback.isHidden = true }
+                if cancel { hint("松手取消",symbol:"xmark.circle") } else if engine.feedback != nil { engine.showFeedback(nil) }
             } else { hint(cancel ? "松手取消" : Format.clock(Int(target)) + " / " + Format.clock(Int(engine.duration))) }
             if gesture.state == .ended,!cancel,ScreenDrag.commit(start:anchor,target:target) { engine.seek(target) }
         case .volume:
             let level = max(0,min(1,anchor-delta.y/max(1,size.height)))
             engine.adjustVolume(Float(level)-engine.volume)
-            if level > 0 { engine.player.isMuted = false }
-            hint("音量 \(Int(level*100))%")
+            engine.showFeedback(.volume(PlayerFeedback.percentage(level),muted:engine.userMuted),
+                                seconds:gesture.state == .ended ? 0.28 : nil)
         case .shade:
             let level = max(0.1,min(1,anchor-delta.y/max(1,size.height)))
             dim.alpha = 1-level
-            hint("画面亮度 \(Int(level*100))%")
+            engine.showFeedback(.brightness(PlayerFeedback.percentage(level)),
+                                seconds:gesture.state == .ended ? 0.28 : nil)
         }
         if gesture.state == .ended { self.mode = nil }
     }
@@ -306,7 +286,7 @@ import AVKit
             if ScreenDrag.unlock(startX:origin.x,width:view.bounds.width,dy:dy,elapsed:now-beganAt) {
                 finishPress(force:true)
                 selection.selectionChanged()
-            } else { hint("右侧长按 1 秒下滑解锁") }
+            } else { hint("右侧长按 1 秒下滑解锁",symbol:"lock.fill") }
             return
         }
         if engine.heldRate.locked { return }
@@ -328,8 +308,8 @@ import AVKit
             pendingSpeed?.cancel()
             engine.lockSpeed()
             if prefs.object(forKey:"holdFeedback") as? Bool != false {
-                hint(String(format:"已锁定 %g×",engine.rate))
-            } else { feedback.isHidden = true }
+                hint(String(format:"已锁定 %g×",engine.rate),symbol:"lock.fill")
+            } else { engine.showFeedback(nil) }
             selection.selectionChanged()
         }
     }
@@ -344,7 +324,7 @@ import AVKit
                 lastFeedback = now
             }
         }
-        hint(String(format:canLock ? "%g×  上下滑至边缘锁定" : "临时 %g×",target))
+        engine.showFeedback(.speed(target,temporary:true,lockable:canLock),seconds:nil)
     }
     private func finishPress(force:Bool = false) {
         pendingSpeed?.cancel()
@@ -354,8 +334,11 @@ import AVKit
         guard engine.heldRate.previous != nil else { return }
         engine.releaseSpeed(force:force)
         button.accessibilityValue = String(format:"%g×",engine.rate)
-        guard !engine.heldRate.locked,
-              !wasLocked || UserDefaults.standard.object(forKey:"holdFeedback") as? Bool != false else { return }
-        hint(String(format:"恢复 %g×",engine.rate))
+        guard !engine.heldRate.locked else { return }
+        if wasLocked && UserDefaults.standard.object(forKey:"holdFeedback") as? Bool != false {
+            hint(String(format:"解除锁速 · %g×",engine.rate),symbol:"lock.open.fill")
+        } else {
+            engine.showFeedback(nil)
+        }
     }
 }

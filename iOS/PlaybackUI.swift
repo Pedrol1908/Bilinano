@@ -1317,6 +1317,16 @@ struct PlayerActionsPreview: View {
                     failNextLike.toggle()
                     status = failNextLike ? "下次点赞失败：开" : "下次点赞失败：关"
                 }.buttonStyle(.bordered).accessibilityIdentifier("actions-fail-like")
+                Text("播放器手势反馈（构造值）").font(.headline)
+                VStack(spacing:10) {
+                    PlayerFeedbackPill(value:.volume(68,muted:false))
+                    PlayerFeedbackPill(value:.brightness(36))
+                    PlayerFeedbackPill(value:.speed(1.5,temporary:true,lockable:true))
+                    PlayerFeedbackPill(value:.message("+10 秒","goforward"))
+                }
+                .frame(maxWidth:.infinity).padding(.vertical,14)
+                .background(LinearGradient(colors:[.indigo,.blue,.teal],startPoint:.topLeading,endPoint:.bottomTrailing),
+                            in:.rect(cornerRadius:20))
             }.padding()
         }
     }

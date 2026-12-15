@@ -333,11 +333,12 @@ enum ScreenDrag:Equatable {
         let start = RateChoices.hold(base)
         guard dx.isFinite,mode != 0 else { return start }
         if mode == 2 {
-            let tenths = (Double(min(start,5))*10).rounded(.toNearestOrEven)
+            let tenths = (Double(start)*10).rounded(.toNearestOrEven)
             let change = (max(0,abs(dx)-18)/14).rounded(.towardZero)
-            return Float(max(5,min(50,tenths + (dx < 0 ? -change : change)))) / 10
+            return Float(max(5,min(max(50,tenths),tenths + (dx < 0 ? -change : change)))) / 10
         }
-        let values:[Float] = [0.5,0.75,1,1.25,1.5,2,2.5,3,4,5]
+        var values:[Float] = [0.5,0.75,1,1.25,1.5,2,2.5,3,4,5]
+        if start > 5.01 { values.append(start) }
         let index = values.indices.min(by:{ abs(values[$0]-start) < abs(values[$1]-start) }) ?? 5
         return values[max(0,min(values.count-1,index + Int(max(-10,min(10,dx/44)))))]
     }
@@ -348,6 +349,68 @@ enum ScreenDrag:Equatable {
     }
     static func unlock(startX:Double,width:Double,dy:Double,elapsed:Double) -> Bool {
         width > 0 && startX >= width/2 && dy >= 24 && elapsed >= 1
+    }
+}
+
+// GestureLevelOverlay, PlayerFeedbackGlass and VideoPlayerGestureFeedback (675).
+enum PlayerFeedback: Equatable, Sendable {
+    case volume(Int,muted:Bool)
+    case brightness(Int)
+    case speed(Float,temporary:Bool,lockable:Bool)
+    case message(String,String)
+
+    static func percentage(_ level:Double) -> Int {
+        guard level.isFinite else { return 0 }
+        return Int((min(1,max(0,level))*100).rounded())
+    }
+    static func speaker(_ level:Int) -> String {
+        switch level {
+        case ...0: return "speaker.slash.fill"
+        case 1...25: return "speaker.wave.1.fill"
+        case 26...60: return "speaker.wave.2.fill"
+        default: return "speaker.wave.3.fill"
+        }
+    }
+    static func rollDuration(previous:Double,current:Double,elapsed:Double,step:Double,reduced:Bool) -> Double {
+        guard !reduced,previous != current,previous.isFinite,current.isFinite else { return 0 }
+        // Upstream starts a rapid change at 72% of the 95 ms transition.
+        return elapsed < 0.04 || abs(current - previous) > step + 0.00001 ? 0.0266 : 0.095
+    }
+    var icon:String {
+        switch self {
+        case .volume(let n,let muted): return Self.speaker(muted ? 0 : n)
+        case .brightness(let n): return n > 50 ? "sun.max.fill" : "sun.min.fill"
+        case .speed(_,let temporary,_): return temporary ? "forward.fill" : "speedometer"
+        case .message(_,let symbol): return symbol
+        }
+    }
+    var label:String {
+        switch self {
+        case .volume(_,let muted): return muted ? "静音" : "音量"
+        case .brightness: return "画面亮度"
+        case .speed(_,let temporary,let lockable): return temporary ? (lockable ? "滑至边缘锁速" : "临时倍速") : "播放倍速"
+        case .message(let text,_): return text
+        }
+    }
+    var number:Double? {
+        switch self {
+        case .brightness(let n),.volume(let n,_): return Double(n)
+        case .speed(let value,_,_): return Double(value)
+        case .message: return nil
+        }
+    }
+    var text:String {
+        switch self {
+        case .brightness(let n),.volume(let n,_): return "\(n)%"
+        case .speed(let value,_,_): return String(format:"%g×",value)
+        case .message: return ""
+        }
+    }
+    var meter:Double? {
+        switch self {
+        case .brightness(let value),.volume(let value,_): return Double(value)/100
+        default: return nil
+        }
     }
 }
 

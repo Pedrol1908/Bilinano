@@ -91,6 +91,7 @@ struct ChapterList: View {
 struct PlaybackGestures: View {
     @AppStorage("chapterPosition") private var position = 1
     @AppStorage("paiSurface") private var custom = true
+    @AppStorage("playerGlass") private var glassFeedback = true
     @AppStorage("playerControlsTimeout") private var timeout = 0
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @AppStorage("playerShowShots") private var showShots = true
@@ -131,6 +132,8 @@ struct PlaybackGestures: View {
         Form {
             Section {
                 Toggle("BiliPai 播放控件",isOn:$custom)
+                Toggle("手势与预览的玻璃效果",isOn:$glassFeedback)
+                    .accessibilityHint("需要开启外观中的液态玻璃，降低透明度时自动使用高对比背景")
                 if custom {
                     if UIDevice.current.userInterfaceIdiom == .phone {
                         Picker("全屏方向",selection:$direction) {
@@ -280,10 +283,117 @@ private struct RateSettings:View {
     }
 }
 
+
+// PlayerFeedbackGlass, GestureLevelOverlay, VideoPlayerGestureFeedback (675).
+// Render native material without copying video frames or installing interactive overlays.
+private struct PlayerMaterial<S:Shape>: ViewModifier {
+    let shape:S
+    @AppStorage("glass") private var glass = true
+    @AppStorage("playerGlass") private var playerGlass = true
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ViewBuilder func body(content:Content) -> some View {
+        if glass && playerGlass && !opaque && contrast != .increased {
+            content.glassEffect(.regular.tint(.black.opacity(0.56)),in:shape)
+                .overlay { shape.stroke(.white.opacity(0.16),lineWidth:0.65) }
+        } else {
+            content.background(.black.opacity(opaque || contrast == .increased ? 1 : 0.8),in:shape)
+        }
+    }
+}
+
+extension View {
+    func playerMaterial(_ shape:some Shape) -> some View {
+        modifier(PlayerMaterial(shape:shape))
+    }
+}
+
+struct PlayerFeedbackPill:View {
+    let value:PlayerFeedback
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @AppStorage("reduceMotion") private var steady = false
+    @State private var previousTime:TimeInterval = 0
+    @State private var displayed:Double?
+    @State private var digits = ""
+
+    private func render(_ current:PlayerFeedback) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let target = current.number
+        let seconds = PlayerFeedback.rollDuration(previous:displayed ?? 0,current:target ?? 0,
+            elapsed:now-previousTime,step:current.meter == nil ? 0.1 : 1,
+            reduced:reduce || steady || displayed == nil || target == nil)
+        previousTime = now
+        withAnimation(seconds > 0 ? .easeOut(duration:seconds) : nil) {
+            displayed = target
+            digits = current.text
+        }
+    }
+    private func ruler(_ level:Double) -> some View {
+        Canvas { context,size in
+            let center = size.width/2
+            for tick in 0...100 {
+                let distance = (Double(tick)/100 - level)/0.23
+                guard abs(distance) <= 1 else { continue }
+                let x = center + CGFloat(distance)*center
+                let height:CGFloat = tick.isMultiple(of:10) ? 13 : tick.isMultiple(of:5) ? 9 : 5
+                let rect = CGRect(x:x-0.5,y:(size.height-height)/2,width:1,height:height)
+                let opacity = (0.34 + 0.5 * (1 - abs(distance))) * (tick.isMultiple(of:5) ? 1 : 0.68)
+                context.fill(Path(roundedRect:rect,cornerRadius:0.5),with:.color(.white.opacity(opacity)))
+            }
+            context.fill(Path(roundedRect:CGRect(x:center-1.5,y:0,width:3,height:size.height),cornerRadius:1.5),
+                         with:.color(.white))
+        }.frame(width:86,height:18).clipped().accessibilityHidden(true)
+    }
+    var body:some View {
+        HStack(spacing:10) {
+            Image(systemName:value.icon).font(.body.weight(.semibold)).frame(width:24)
+                .contentTransition(.symbolEffect(.replace))
+            if let progress = value.meter {
+                ViewThatFits(in:.horizontal) {
+                    ruler(progress)
+                    Color.clear.frame(width:0,height:0)
+                }
+            } else {
+                Text(value.label).font(.subheadline.weight(.medium))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            if value.number != nil {
+                Text(digits.isEmpty ? value.text : digits)
+                    .contentTransition(.numericText(value:displayed ?? 0))
+                    .font(.body.weight(.semibold).monospacedDigit()).lineLimit(1)
+                    .minimumScaleFactor(0.72).layoutPriority(1)
+            }
+        }
+        .padding(.horizontal,18).frame(minHeight:46)
+        .foregroundStyle(.white)
+        .playerMaterial(Capsule())
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(value.label).accessibilityValue(value.text)
+        .accessibilityIdentifier("player-gesture-feedback")
+        .allowsHitTesting(false)
+        .onChange(of:value,initial:true) { render(value) }
+    }
+}
+
+struct PlayerFeedbackLayer:View {
+    let engine:Transport
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @AppStorage("reduceMotion") private var steady = false
+    var body:some View {
+        if let hint = engine.feedback, !engine.controlsLocked, engine.storyPrompt == nil, engine.error == nil {
+            PlayerFeedbackPill(value:hint)
+                .padding(.horizontal,12)
+                .transition(reduce || steady ? .identity : .opacity)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 // AVKit keeps contentOverlayView with the video when it changes presentation.
 // Layout of these non-interactive views is independent of the inline detail page.
 private struct PlaybackLayers:View {
     let engine:Transport
+    let nativeFeedback:Bool
     let landscape:Bool
     @AppStorage("danmaku") private var danmaku = true
     var body:some View {
@@ -316,6 +426,7 @@ private struct PlaybackLayers:View {
             if engine.subtitles.mode != .off {
                 CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape || engine.inFullScreen)
             }
+            if nativeFeedback { PlayerFeedbackLayer(engine:engine) }
         }
         .animation(.easeOut(duration:0.16),value:engine.firstFrame)
         .allowsHitTesting(false)
@@ -461,7 +572,8 @@ struct NativePlayer: UIViewControllerRepresentable {
         private func layerConfiguration() -> some UIContentConfiguration {
             let playback = engine
             let wide = landscape
-            return UIHostingConfiguration { PlaybackLayers(engine:playback,landscape:wide) }
+            let native = tap.view == nil
+            return UIHostingConfiguration { PlaybackLayers(engine:playback,nativeFeedback:native,landscape:wide) }
                 .margins(.all,0)
         }
         private var surface:BranchSurface?
@@ -470,8 +582,6 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var locked = false
         private var lastDistance:CGFloat = 0
         private weak var controller:AVPlayerViewController?
-        private let status = UILabel()
-        private var dismiss:Task<Void,Never>?
         private let pan = UIPanGestureRecognizer()
         private let wheel = UIPanGestureRecognizer()
         private let twice = UITapGestureRecognizer()
@@ -567,17 +677,6 @@ struct NativePlayer: UIViewControllerRepresentable {
                 content.isUserInteractionEnabled = false
                 embed(content,in:overlay)
                 layers = content
-                status.backgroundColor = UIColor.black.withAlphaComponent(0.72)
-                status.textColor = .white
-                status.font = .monospacedDigitSystemFont(ofSize:18,weight:.semibold)
-                status.layer.cornerRadius = 12; status.clipsToBounds = true
-                status.textAlignment = .center; status.isHidden = true
-                status.adjustsFontSizeToFitWidth = true; status.minimumScaleFactor = 0.65
-                status.translatesAutoresizingMaskIntoConstraints = false
-                overlay.addSubview(status)
-                NSLayoutConstraint.activate([status.centerXAnchor.constraint(equalTo:overlay.centerXAnchor),
-                    status.centerYAnchor.constraint(equalTo:overlay.centerYAnchor),status.widthAnchor.constraint(lessThanOrEqualTo:overlay.widthAnchor,multiplier:0.9),
-                    status.heightAnchor.constraint(equalToConstant:48)])
             }
         }
         private func embed(_ content:UIView,in box:UIView) {
@@ -618,13 +717,12 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         func uninstall() {
             restoreOrientation()
-            dismiss?.cancel()
+            engine.showFeedback(nil)
             requested = false
             tap.view?.removeGestureRecognizer(tap)
             leaveFullScreen()
             for item in inputGestures { item.view?.removeGestureRecognizer(item) }
             layers?.removeFromSuperview()
-            status.removeFromSuperview()
             layers = nil
         }
         func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController) {
@@ -680,7 +778,8 @@ struct NativePlayer: UIViewControllerRepresentable {
                                                  at:ProcessInfo.processInfo.systemUptime),
                   let target = Chapter.adjacent(engine.clock,in:engine.chapters,forward:forward) else { return }
             engine.jumpChapter(target)
-            show((forward ? "下一章 " : "上一章 ") + String(target.text.prefix(12)))
+            engine.showFeedback(.message((forward ? "下一章 " : "上一章 ") + String(target.text.prefix(12)),
+                                         forward ? "forward.end.fill" : "backward.end.fill"))
         }
         @objc private func doubleTap(_ gesture:UITapGestureRecognizer) {
             guard let view = gesture.view,view.bounds.width > 0 else { return }
@@ -690,7 +789,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             case .toggle: engine.toggle()
             case .seek(let seconds):
                 engine.doubleTapSeek(seconds,custom:tap.view != nil)
-                show("\(seconds > 0 ? "+" : "")\(seconds) 秒")
+                engine.showFeedback(.message("\(seconds > 0 ? "+" : "")\(seconds) 秒",
+                                             seconds > 0 ? "goforward" : "gobackward"))
             }
         }
         @objc private func move(_ gesture:UIPanGestureRecognizer) {
@@ -704,26 +804,18 @@ struct NativePlayer: UIViewControllerRepresentable {
                     if abs(step) >= 1 {
                         lastDistance = delta.x
                         engine.seek(engine.clock + step)
-                        show(Format.clock(Int(engine.clock)))
+                        engine.showFeedback(.message(Format.clock(Int(engine.clock)),"clock"))
                     }
                 } else if abs(delta.y) > abs(delta.x) {
                     engine.adjustVolume(Float(-delta.y/350))
-                    show("音量 \(Int(engine.volume*100))%")
+                    engine.showFeedback(.volume(PlayerFeedback.percentage(Double(engine.volume)),muted:engine.userMuted))
                     gesture.setTranslation(.zero,in:view)
                     lastDistance = 0
                 }
             } else if let speed = TwoFingerRate.target(base,axis:axis,x:delta.x,y:delta.y,width:view.bounds.width,height:view.bounds.height,locked:locked,rates:RateChoices.menu()) {
                 locked = true
                 if engine.rate != speed { engine.speed(speed) }
-                show(String(format:"%g×",speed))
-            }
-        }
-        private func show(_ value:String) {
-            status.text = "  " + value + "  "; status.isHidden = false
-            dismiss?.cancel()
-            dismiss = Task { [weak self] in
-                do { try await Task.sleep(for:.seconds(1)) } catch { return }
-                self?.status.isHidden = true
+                engine.showFeedback(.speed(speed,temporary:false,lockable:false))
             }
         }
     }

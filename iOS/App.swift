@@ -38,6 +38,8 @@ struct BiliPaiApp: App {
                     }
                 } else if ProcessInfo.processInfo.arguments.contains("--actions-check") {
                     NavigationStack { PlayerActionsPreview() }
+                        .environment(\.dynamicTypeSize,ProcessInfo.processInfo.arguments.contains("--actions-large") ? .accessibility3 : .large)
+                        .environment(\.colorScheme,ProcessInfo.processInfo.arguments.contains("--actions-large") ? .dark : .light)
                 } else if ProcessInfo.processInfo.arguments.contains("--subtitles") {
                     SubtitlePreview()
                 } else if BranchPreview.enabled {
