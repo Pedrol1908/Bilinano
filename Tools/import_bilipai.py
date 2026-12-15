@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "5accaa04c995f4793b83f28375225fc3a7d4dc94"
+SHA = "cf2d6596b5c57f9d8765c1c03db6c6b61952bdc2"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -199,7 +199,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
-    "PlayerActions.swift VideoFolderSheet.swift": "ActionRepository UserActionRepository VideoPlaybackViewModel VideoPlaybackPolicies VideoDetailFavoriteFolderOverlayAdapter FavoriteFolderIdPolicy FavoriteModels ListModels",
+    "PlayerActions.swift VideoFolderSheet.swift": "ActionRepository UserActionRepository VideoEngagementViewModel VideoActionCountText VideoPlaybackViewModel VideoPlaybackPolicies VideoDetailFavoriteFolderOverlayAdapter FavoriteFolderIdPolicy FavoriteModels ListModels",
     "PlaybackInformation.swift": "VideoCodecSessionPolicy VideoSettingsPanel PiliPlaybackInformationDialog BluetoothAudioExperiencePolicy PlayerAudioBluetoothDialog VideoDecoderDiagnostics",
     "FullscreenTools.swift": "VideoCodecSessionPolicy VideoSettingsPanel VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerOverlay VideoPlayerZoomGestureModifier PlaybackSpeedPolicy SettingsModels VideoPlayerSection VideoPlayerGestureFeedback VideoPlayerSectionPolicy FullscreenPlayerOverlay PlayerGestureHandler GestureLevelOverlayPolicy VideoControlCenterMotion BottomControlBar TopControlBar PlayerEpisodeMenuPolicy",
     "EpisodeGuide.swift EpisodePanel.swift": "VideoDetailResponse VideoInfoDisplayPolicy VideoInfoSection OnlineCountPolling PlaybackAncillaryTaskPolicy VideoOnlineCountVisibilityEffect PlayerEpisodeMenuPolicy PlayerEpisodeMenu EpisodeSelectionSheet CollectionRow CollectionEpisodePolicy EpisodeSortTransition",
@@ -219,7 +219,7 @@ ports = {
     "SleepTimerPolicy.swift": "SleepTimerFadePolicy",
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift": "LocalSponsorStore SponsorBlockCommunityPolicy SponsorBlockPlugin SponsorBlockPlaybackSession SponsorBlockModels SponsorContributionDraftMemory",
     "SponsorBlockPolicy.swift SponsorBlockSettings.swift": "SponsorBlockCommunityPolicy SponsorBlockRepository SponsorBlockConfigStore SponsorBlockPlugin SponsorBlockPlaybackSession LocalSponsorStore SponsorBlockModels",
-    "PlayerSurface.swift PlayerSurfacePolicy.swift": "VideoDetailPlatformPolicy PortraitDetailPresentationPolicy BottomControlBar PlayerOrientationPolicy VideoshotResponse SeekPreviewBubble SeekPreviewFilmstrip VideoProgressScrubbingPolicy VideoProgressBar PortraitProgressBar PlayerControlsAutoHide PlayerControlRows VideoDetailScrollCoordinator VideoDetailInlineCollapseState CollapsedPlayerControls SettingsModels VideoPlayerOverlay VideoPlayerSectionPolicy PlayerGestureHandler VideoInfoSection VideoActionSection VideoDetailPhoneContent",
+    "PlayerSurface.swift PlayerSurfacePolicy.swift": "VideoDetailPlatformPolicy PortraitDetailPresentationPolicy BottomControlBar PlayerOrientationPolicy VideoshotResponse SeekPreviewBubble SeekPreviewFilmstrip VideoProgressScrubbingPolicy VideoProgressBar PortraitProgressBar PlayerControlsAutoHide PlayerControlRows VideoDetailScrollCoordinator VideoDetailInlineCollapseState CollapsedPlayerControls SettingsModels VideoPlayerOverlay VideoPlayerSectionPolicy PlayerGestureHandler VideoInfoSection VideoActionSection FineScrubbingGuide VideoDetailPhoneContent",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",

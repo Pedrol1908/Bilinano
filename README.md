@@ -2,7 +2,7 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。界面、功能规则和图标来自 BiliPai 0.13.6 (674)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。当前续作候选的界面、功能规则和图标来自 BiliPai 0.13.7 (675)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
 
 ## 安装
 
@@ -1106,7 +1106,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/5accaa04c995f4793b83f28375225fc3a7d4dc94) 固定到 [jay3-yy/BiliPai 的 5accaa0](https://github.com/jay3-yy/BiliPai/commit/5accaa04c995f4793b83f28375225fc3a7d4dc94)。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/cf2d6596b5c57f9d8765c1c03db6c6b61952bdc2) 固定到 [jay3-yy/BiliPai 的 cf2d659](https://github.com/jay3-yy/BiliPai/commit/cf2d6596b5c57f9d8765c1c03db6c6b61952bdc2)。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

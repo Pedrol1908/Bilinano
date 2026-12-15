@@ -1,6 +1,6 @@
-# BiliPai 0.13.6 与 iOS 0.8.4 功能对照
+# BiliPai 0.13.7 与 iOS 0.8.4 续作候选功能对照
 
-上游为 [jay3-yy/BiliPai 的 5accaa0](https://github.com/jay3-yy/BiliPai/tree/5accaa04c995f4793b83f28375225fc3a7d4dc94)。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
+上游为 [jay3-yy/BiliPai 的 cf2d659](https://github.com/jay3-yy/BiliPai/tree/cf2d6596b5c57f9d8765c1c03db6c6b61952bdc2)，版本 0.13.7（675）。Android 子模块固定在同一提交。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。本批从 0.8.4（133）继续，正式版和已交付 IPA 不含这些待复核改动。
 
 ## v0.13.6 对照与本轮范围
 
