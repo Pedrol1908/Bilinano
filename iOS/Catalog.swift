@@ -233,7 +233,8 @@ struct VideoMetadata: Sendable {
     let guide:EpisodeGuide
     init(_ data:Wire, expected:String) throws {
         guard data["redirect_url"].text.trimmed.isEmpty else { throw Failure("该内容请在番剧详情页打开") }
-        guard let item = Media(data), item.bv == expected else { throw Failure("视频信息不可用") }
+        guard var item = Media(data), item.bv == expected else { throw Failure("视频信息不可用") }
+        if data["stat"].valueMap != nil { item.actionStats = VideoActionStats(data["stat"]) }
         var seen = Set<Int>()
         let pages = data["pages"].list.compactMap { page -> Part? in
             let cid = page["cid"].int

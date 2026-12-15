@@ -182,7 +182,8 @@ for page in fixture recovery loopback branch subtitles sms password discovery se
     for test in testSMSInput testWebSMSSubmit; do
       if ! run_player_test "$test"; then local_status=1; fi
     done
-    for test in testBilingualFullScreen testPlayerSurface testSMSInput testWebSMSSubmit; do
+    if ! run_player_test testPlayerActions; then local_status=1; fi
+    for test in testBilingualFullScreen testPlayerSurface testSMSInput testWebSMSSubmit testPlayerActions; do
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done
     tail -40 build/player-tests.log

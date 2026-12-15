@@ -104,7 +104,8 @@ struct DanmakuRuleImportSheet: View {
 struct CoinSheet: View {
     let request:ActionTarget
     let engine:Transport
-    let didSend:(Int,Bool)->Void
+    var likeStatusKnown:Bool = true
+    let didSend:(Int,Int,Bool)->Void
     private var item:Media { request.video }
     private var limit:Int { request.limit }
     @Environment(Library.self) private var library
@@ -128,7 +129,8 @@ struct CoinSheet: View {
                             Text("1 枚").tag(1)
                             if paid == 0 && limit == 2 { Text("2 枚").tag(2) }
                         }.pickerStyle(.segmented).disabled(sending)
-                        Toggle("同时点赞",isOn:$like).disabled(sending)
+                        Toggle("同时点赞",isOn:$like).disabled(sending || !likeStatusKnown)
+                        if !likeStatusKnown { Text("点赞状态尚未确认，暂不可同时点赞").font(.footnote).foregroundStyle(.secondary) }
                         Button("投币") { confirm = true }.disabled(sending)
                     }
                 } else if error == nil { ProgressView() }
@@ -157,7 +159,7 @@ struct CoinSheet: View {
         do {
             _ = try await Service.shared.owned(.coinVideo,["aid":String(item.aid),"multiply":String(count),"select_like":like ? "1" : "0"],user:me.id)
             paid = previous+count; done = true
-            didSend(previous+count,like)
+            didSend(previous+count,count,like)
         } catch { self.error = error.localizedDescription }
     }
 }

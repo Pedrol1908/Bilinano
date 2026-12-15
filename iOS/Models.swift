@@ -1,5 +1,59 @@
 // GPL-3.0 · port of core-data response models, FormatUtils, HomeWatchLaterPolicy.
 import Foundation
+import CoreFoundation
+
+/// Upstream Stat fields are integers. Keep absent, negative, overflow and invalid
+/// wire values distinct from a real zero so the UI never fabricates a count.
+struct VideoActionCount: Hashable, Sendable, Codable {
+    enum Kind: String, Codable, Sendable {
+        case known, missing, negative, overflow, invalid
+    }
+    let kind: Kind
+    let value: Int?
+    static func known(_ value: Int) -> Self { Self(kind: .known, value: value) }
+    static let missing = Self(kind: .missing, value: nil)
+    static let negative = Self(kind: .negative, value: nil)
+    static let overflow = Self(kind: .overflow, value: nil)
+    static let invalid = Self(kind: .invalid, value: nil)
+    var intValue: Int? { kind == .known ? value : nil }
+    static func parse(_ raw: String) -> VideoActionCount {
+        let text = raw.trimmed
+        guard !text.isEmpty,
+              let decimal = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")),
+              !decimal.isNaN else { return .invalid }
+        if decimal < 0 { return .negative }
+        var source = decimal
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &source, 0, .plain)
+        guard rounded == decimal else { return .invalid }
+        guard decimal <= Decimal(Int.max) else { return .overflow }
+        let result = NSDecimalNumber(decimal: decimal).intValue
+        guard result >= 0 else { return .overflow }
+        return .known(result)
+    }
+    func adding(_ delta: Int) -> VideoActionCount {
+        guard let current = intValue else { return self }
+        let (sum, overflow) = current.addingReportingOverflow(delta)
+        if overflow { return delta >= 0 ? .overflow : .known(0) }
+        return .known(max(0, sum))
+    }
+}
+
+struct VideoActionStats: Hashable, Sendable, Codable {
+    var like: VideoActionCount = .missing
+    var coin: VideoActionCount = .missing
+    var favorite: VideoActionCount = .missing
+    var share: VideoActionCount = .missing
+    var reply: VideoActionCount = .missing
+    init() {}
+    init(_ row: Wire) {
+        like = row["like"].actionCount
+        coin = row["coin"].actionCount
+        favorite = row["favorite"].actionCount
+        share = row["share"].actionCount
+        reply = row["reply"].actionCount
+    }
+}
 
 /// BiliPai uses different wire names for the same fields on feed, search and history.
 struct Wire: @unchecked Sendable {
@@ -15,6 +69,15 @@ struct Wire: @unchecked Sendable {
     var int: Int { (value as? NSNumber)?.intValue ?? Int(text) ?? 0 }
     var real: Double { (value as? NSNumber)?.doubleValue ?? Double(text) ?? 0 }
     var yes: Bool { int != 0 || text == "true" }
+    var actionCount: VideoActionCount {
+        if value is NSNull { return .missing }
+        if let text = value as? String { return VideoActionCount.parse(text) }
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return .invalid }
+            return VideoActionCount.parse(number.stringValue)
+        }
+        return .invalid
+    }
     func first(_ names: String...) -> String {
         for name in names where !self[name].text.isEmpty { return self[name].text }
         return ""
@@ -82,6 +145,12 @@ enum Format {
         return String(format: "%.1f", Double(number) / (large ? 1e8 : 1e4))
             .replacingOccurrences(of: ".0", with: "") + (large ? "亿" : "万")
     }
+    static func stat(_ number: Int) -> String {
+        let value = max(0, number)
+        if value >= 100_000_000 { return String(format: "%.1f亿", Double(value) / 100_000_000.0) }
+        if value >= 10_000 { return String(format: "%.1f万", Double(value) / 10_000.0) }
+        return String(value)
+    }
     static func age(_ stamp: Int) -> String {
         guard stamp > 0 else { return "" }
         let delta = Int(Date.now.timeIntervalSince1970) - stamp
@@ -115,6 +184,7 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
     var views = 0
     var danmaku = 0
     var commentCount:Int?
+    var actionStats:VideoActionStats?
     var cover43:String?
     var date = 0
     var progress = 0

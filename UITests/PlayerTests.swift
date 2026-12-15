@@ -196,4 +196,105 @@ final class PlayerTests:XCTestCase {
         XCTAssertTrue(speeds.waitForExistence(timeout:8))
         XCTAssertEqual(app.state,.runningForeground)
     }
+
+    // Constructed responses only: verifies the production action bar, count
+    // labels, selected feedback, failure rollback, coin limit and large text.
+    @MainActor func testPlayerActions() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let base = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--actions-check"]
+        app.launchArguments = base
+        app.launch()
+        XCTAssertTrue(app.staticTexts["actions-probe"].waitForExistence(timeout:20))
+        let status = app.staticTexts["actions-status"]
+        func expectValue(_ element:XCUIElement,_ value:String,line:UInt = #line) {
+            let predicate = NSPredicate(format:"value == %@",value)
+            let change = XCTNSPredicateExpectation(predicate:predicate,object:element)
+            XCTAssertEqual(XCTWaiter.wait(for:[change],timeout:6),.completed,line:line)
+        }
+        func expectStatus(_ value:String,line:UInt = #line) {
+            let predicate = NSPredicate(format:"label == %@",value)
+            let change = XCTNSPredicateExpectation(predicate:predicate,object:status)
+            XCTAssertEqual(XCTWaiter.wait(for:[change],timeout:6),.completed,line:line)
+        }
+        let ids = ["pai-action-like","pai-action-coin","pai-action-favorite","pai-action-comment",
+                   "pai-action-later","pai-action-note","pai-action-cache"]
+        for id in ids {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.waitForExistence(timeout:8),id)
+            XCTAssertGreaterThanOrEqual(button.frame.width,44,id)
+            XCTAssertGreaterThanOrEqual(button.frame.height,44,id)
+        }
+        let share = app.descendants(matching:.any).matching(identifier:"pai-action-share").firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout:8))
+        XCTAssertEqual(share.label,"分享")
+        XCTAssertEqual(share.value as? String,"分享")
+        let like = app.buttons["pai-action-like"]
+        let coin = app.buttons["pai-action-coin"]
+        let favorite = app.buttons["pai-action-favorite"]
+        XCTAssertEqual(like.value as? String,"9999")
+        XCTAssertFalse(like.isSelected)
+        like.tap()
+        expectValue(like,"1.0万")
+        XCTAssertTrue(like.isSelected)
+        like.tap()
+        expectValue(like,"9999")
+        XCTAssertFalse(like.isSelected)
+        app.buttons["actions-fail-like"].tap()
+        expectStatus("下次点赞失败：开")
+        like.tap()
+        expectStatus("点赞失败")
+        XCTAssertEqual(like.value as? String,"9999")
+        XCTAssertFalse(like.isSelected)
+        like.tap()
+        expectValue(like,"1.0万")
+        XCTAssertEqual(coin.value as? String,"200")
+        XCTAssertFalse(coin.isSelected)
+        coin.tap()
+        expectValue(coin,"201")
+        XCTAssertTrue(coin.isSelected)
+        coin.tap()
+        expectValue(coin,"202")
+        coin.tap()
+        expectStatus("已达投币上限")
+        XCTAssertEqual(coin.value as? String,"202")
+        XCTAssertEqual(favorite.value as? String,"300")
+        favorite.tap()
+        expectValue(favorite,"301")
+        XCTAssertTrue(favorite.isSelected)
+        favorite.tap()
+        expectValue(favorite,"300")
+        XCTAssertFalse(favorite.isSelected)
+        XCTAssertEqual(app.buttons["pai-action-comment"].value as? String,"评论 42")
+        app.buttons["pai-action-comment"].tap()
+        expectStatus("已打开评论")
+        let later = app.buttons["pai-action-later"]
+        later.tap()
+        expectValue(later,"已添加")
+        XCTAssertTrue(later.isSelected)
+        app.buttons["pai-action-note"].tap()
+        expectStatus("已记录笔记时间")
+        let cache = app.buttons["pai-action-cache"]
+        cache.tap()
+        expectValue(cache,"已缓存")
+        XCTAssertTrue(cache.isSelected)
+
+        // Relaunch with an accessibility text size and dark appearance. The
+        // adaptive grid must keep every action readable and at least 44 points.
+        app.terminate()
+        app.launchArguments = base + ["-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityExtraExtraLarge",
+                                      "-AppleInterfaceStyle","Dark"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["actions-probe"].waitForExistence(timeout:20))
+        for id in ids {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.waitForExistence(timeout:8),id)
+            XCTAssertGreaterThanOrEqual(button.frame.width,44,id)
+            XCTAssertGreaterThanOrEqual(button.frame.height,44,id)
+        }
+        let largeShare = app.descendants(matching:.any).matching(identifier:"pai-action-share").firstMatch
+        XCTAssertTrue(largeShare.exists)
+        XCTAssertGreaterThanOrEqual(largeShare.frame.height,44)
+        XCTAssertEqual(app.state,.runningForeground)
+    }
 }

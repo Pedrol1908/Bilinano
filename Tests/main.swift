@@ -1471,6 +1471,101 @@ let reactionSample = VideoResponseState(videoActor,Wire(["like":true,"attention"
 check(reactionSample.liked == true && reactionSample.follows == false && reactionSample.favorite == true && reactionSample.coins == 1,"read video action states")
 let missingSample = VideoResponseState(videoActor,Wire(["coin":-2,"favorite":"unknown"]))
 check(missingSample.favorite == nil && missingSample.coins == nil && missingSample.liked == nil,"missing state must not falsely clear a reaction")
+
+// P2: ViewInfo.stat counts stay separate from the signed-in viewer's states.
+check(Format.stat(0) == "0" && Format.stat(9_999) == "9999" && Format.stat(10_000) == "1.0万" &&
+      Format.stat(12_345) == "1.2万" && Format.stat(100_000_000) == "1.0亿",
+      "P2 stat formatting matches upstream FormatUtils.formatStat including one decimal place")
+let countJSON = try Wire(data:Data("{\"stat\":{\"like\":9223372036854775808,\"coin\":-3,\"favorite\":0,\"share\":\"42\",\"reply\":1.5}}".utf8))["stat"]
+check(countJSON["like"].actionCount == .overflow,"P2 overflow is not wrapped or treated as zero")
+check(countJSON["coin"].actionCount == .negative,"P2 negative count stays distinct")
+check(countJSON["favorite"].actionCount == .known(0),"P2 real zero is known zero")
+check(countJSON["share"].actionCount == .known(42),"P2 integer strings are accepted")
+check(countJSON["reply"].actionCount == .invalid,"P2 fractional counts are invalid")
+check(countJSON["missing"].actionCount == .missing,"P2 absent field is missing")
+check(Wire(["count":true]).actionCount == .invalid && Wire(["count":NSNull()]).actionCount == .missing,
+      "P2 booleans and null are not counts")
+let parsedStats = VideoActionStats(Wire(["like":12_345,"coin":0,"favorite":-1,"share":0,"reply":42]))
+check(parsedStats.text(for:.like,fallback:"点赞") == "1.2万" &&
+      parsedStats.text(for:.coin,fallback:"投币") == "0" &&
+      parsedStats.text(for:.favorite,fallback:"收藏") == "收藏" &&
+      parsedStats.text(for:.share,fallback:"分享") == "分享" &&
+      parsedStats.text(for:.reply,fallback:"评论") == "评论 42",
+      "P2 known zero, formatted totals, share fallback and invalid counts stay distinct")
+let missingStats = VideoActionStats()
+check(missingStats.text(for:.like,fallback:"点赞") == "点赞" &&
+      missingStats.text(for:.coin,fallback:"投币") == "投币" &&
+      missingStats.text(for:.share,fallback:"分享") == "分享" &&
+      missingStats.text(for:.reply,fallback:"评论") == "评论",
+      "P2 missing counts show action text, never fabricated zero")
+check(VideoActionCount.known(Int.max).adding(1) == .overflow &&
+      VideoActionCount.known(0).adding(-1) == .known(0) &&
+      VideoActionCount.known(5).adding(-2) == .known(3) &&
+      VideoActionCount.missing.adding(1) == .missing &&
+      VideoActionCount.overflow.adding(-1) == .overflow,
+      "P2 count deltas clamp at zero and saturate to overflow without trapping")
+
+var statsMedia = Media(Wire(["bvid":"BV1234567890","aid":12,"cid":3,"title":"统计样本"]))!
+statsMedia.actionStats = VideoActionStats(Wire(["like":100,"coin":200,"favorite":300,"share":400,"reply":500]))
+let metadataWithStats = try VideoMetadata(Wire(["bvid":"BV1234567890","aid":12,"cid":3,
+    "stat":["like":100,"coin":200,"favorite":300,"share":400,"reply":500]]),expected:"BV1234567890")
+check(metadataWithStats.media.actionStats?.like == .known(100) &&
+      metadataWithStats.media.actionStats?.coin == .known(200) &&
+      metadataWithStats.media.actionStats?.favorite == .known(300) &&
+      metadataWithStats.media.actionStats?.share == .known(400) &&
+      metadataWithStats.media.actionStats?.reply == .known(500),
+      "P2 getVideoInfo stat flows through VideoMetadata into Media")
+let metadataNoStats = try VideoMetadata(Wire(["bvid":"BV1234567890","cid":3]),expected:"BV1234567890")
+check(metadataNoStats.media.actionStats == nil,"P2 omitted stat stays unknown rather than zero")
+var encodedMedia = try JSONSerialization.jsonObject(with:JSONEncoder().encode(statsMedia)) as! [String:Any]
+encodedMedia.removeValue(forKey:"actionStats")
+let legacyDecoded = try JSONDecoder().decode(Media.self,from:JSONSerialization.data(withJSONObject:encodedMedia))
+check(legacyDecoded.actionStats == nil && legacyDecoded.bv == statsMedia.bv && legacyDecoded.aid == statsMedia.aid,
+      "P2 old cached Media without actionStats still decodes")
+let newDecoded = try JSONDecoder().decode(Media.self,from:JSONEncoder().encode(statsMedia))
+check(newDecoded.actionStats == statsMedia.actionStats,"P2 action stats round-trip through the cache model")
+
+var statsActionMedia = testActionMedia
+statsActionMedia.actionStats = VideoActionStats(Wire(["like":100,"coin":200,"favorite":300,"share":400,"reply":500]))
+let statsActor = ActionTarget(statsActionMedia,owner:7,limit:2)!
+var engagement = VideoResponseState(statsActor,Wire(["like":false,"favorite":false,"coin":0]))
+check(engagement.stats?.like == .known(100) && engagement.coins == 0,
+      "P2 relation seed carries totals while personal coin count starts at zero")
+engagement.applyLike(true)
+check(engagement.liked == true && engagement.stats?.like == .known(101),"P2 confirmed like increments total once")
+engagement.applyLike(true)
+check(engagement.stats?.like == .known(101),"P2 repeated confirmed like does not double count")
+engagement.applyLike(false)
+check(engagement.liked == false && engagement.stats?.like == .known(100),"P2 confirmed unlike decrements total once")
+engagement.applyFavorite(true)
+engagement.applyFavorite(true)
+check(engagement.favorite == true && engagement.stats?.favorite == .known(301),"P2 favorite selection and total update once")
+engagement.applyFavorite(false)
+check(engagement.stats?.favorite == .known(300),"P2 unfavorite decrements total")
+engagement.applyCoin(added:1,personalTotal:1,alsoLike:false)
+check(engagement.coins == 1 && engagement.stats?.coin == .known(201) && engagement.liked == false,
+      "P2 personal coin count and total coin count update separately")
+engagement.applyCoin(added:1,personalTotal:2,alsoLike:true)
+check(engagement.coins == 2 && engagement.stats?.coin == .known(202) && engagement.liked == true &&
+      engagement.stats?.like == .known(101),"P2 coin plus like updates both totals only for confirmed additions")
+engagement.applyCoin(added:1,personalTotal:2,alsoLike:true)
+check(engagement.stats?.coin == .known(202) && engagement.stats?.like == .known(101),
+      "P2 duplicate already-liked coin callback is idempotent for totals")
+var unknownEngagement = VideoResponseState(videoActor,Wire(["like":false]))
+unknownEngagement.applyLike(true)
+check(unknownEngagement.liked == true && unknownEngagement.stats?.like == .missing &&
+      unknownEngagement.stats?.text(for:.like,fallback:"点赞") == "点赞",
+      "P2 unknown total is not fabricated when personal like succeeds")
+var overflowEngagement = VideoResponseState(statsActor,Wire(["like":false]))
+overflowEngagement.stats?.like = .known(Int.max)
+overflowEngagement.applyLike(true)
+check(overflowEngagement.stats?.like == .overflow &&
+      overflowEngagement.stats?.text(for:.like,fallback:"点赞") == "点赞",
+      "P2 total overflow falls back to text instead of wrapping or showing zero")
+check(videoActor.id != ActionTarget(secondActionMedia,owner:7)!.id &&
+      statsActor.matches(statsActionMedia,owner:7) && !statsActor.matches(statsActionMedia,owner:8),
+      "P2 stale video and account callbacks cannot match the current action target")
+
 let testFolderList = Wire(["list":[["id":29,"fid":99,"mid":7,"fav_state":1],["id":10,"mid":7,"fav_state":1],["fid":12,"attr":1,"fav_state":0],["id":4,"fav_state":0]]])
 let oldVideoFolders = try VideoFolders(videoActor,testFolderList)
 check(oldVideoFolders.original == [29,10] && oldVideoFolders.entries.map(\.id) == [29,10,12,4] && oldVideoFolders.entries[2].hidden,"prefer media ID, fallback to fid and preserve privacy flag")

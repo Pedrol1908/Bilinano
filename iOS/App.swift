@@ -36,6 +36,8 @@ struct BiliPaiApp: App {
                             DetailPlayer(item:entry.item,jump:3,firstPlay:false)
                         } else { Text("上游样本尚未缓存") }
                     }
+                } else if ProcessInfo.processInfo.arguments.contains("--actions-check") {
+                    NavigationStack { PlayerActionsPreview() }
                 } else if ProcessInfo.processInfo.arguments.contains("--subtitles") {
                     SubtitlePreview()
                 } else if BranchPreview.enabled {
@@ -58,7 +60,8 @@ struct BiliPaiApp: App {
                 .onChange(of:phase) { if phase == .background { library.privacy.lock() } }
                 .task {
                     #if DEBUG && targetEnvironment(simulator)
-                    if ProcessInfo.processInfo.arguments.contains("--sms-input-check") { return }
+                    if ProcessInfo.processInfo.arguments.contains("--sms-input-check") ||
+                        ProcessInfo.processInfo.arguments.contains("--actions-check") { return }
                     #endif
                     await library.restore()
                 }

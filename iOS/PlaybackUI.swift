@@ -95,6 +95,94 @@ struct RateAction: View {
     }
 }
 
+// VideoActionSection and VideoActionCountText: real total counts are shown
+// separately from the signed-in viewer's selected state. Missing or invalid
+// counts fall back to the action name instead of fabricating zero.
+struct VideoActionBar: View {
+    let stats: VideoActionStats?
+    let liked: Bool?
+    let favorited: Bool?
+    let coined: Bool
+    let later: Bool
+    let saved: Bool
+    let fetching: Bool
+    let enabled: Bool
+    let likeEnabled: Bool
+    let coinEnabled: Bool
+    let favoriteEnabled: Bool
+    let laterEnabled: Bool
+    let cacheEnabled: Bool
+    let shareURL: URL?
+    let onLike: () -> Void
+    let onCoin: () -> Void
+    let onFavorite: () -> Void
+    let onComment: () -> Void
+    let onLater: () -> Void
+    let onNote: () -> Void
+    let onCache: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum:typeSize.isAccessibilitySize ? 104 : 62,maximum:180),spacing:4,alignment:.top)]
+    }
+    private func metric(_ field:VideoActionField,fallback:String) -> String {
+        stats?.text(for:field,fallback:fallback) ?? fallback
+    }
+    private func face(_ text:String,_ icon:String,_ active:Bool) -> some View {
+        VStack(spacing:5) {
+            Image(systemName:icon).font(.system(size:19,weight:.semibold)).frame(height:23)
+                .foregroundStyle(active ? Color.accentColor : Color.primary)
+            Text(text).font(.caption2.weight(.medium)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.68).allowsTightening(true)
+                .foregroundStyle(active ? Color.accentColor : Color.primary)
+        }.frame(maxWidth:.infinity,minHeight:54).padding(.horizontal,2).contentShape(Rectangle())
+    }
+    private func item(_ id:String,_ label:String,_ text:String,_ icon:String,
+                      active:Bool = false,selected:Bool = false,enabled:Bool = true,
+                      action:@escaping () -> Void) -> some View {
+        Button(action:action) { face(text,icon,active) }
+            .buttonStyle(.plain).disabled(!enabled)
+            .accessibilityIdentifier(id)
+            .accessibilityLabel(label)
+            .accessibilityValue(text)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    var body: some View {
+        let shareText = metric(.share,fallback:"分享")
+        LazyVGrid(columns:columns,alignment:.center,spacing:2) {
+            item("pai-action-like","点赞",metric(.like,fallback:"点赞"),
+                 liked == true ? "hand.thumbsup.fill" : "hand.thumbsup",
+                 active:liked == true,selected:liked == true,enabled:enabled && likeEnabled,action:onLike)
+            item("pai-action-coin","投币",metric(.coin,fallback:"投币"),
+                 coined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
+                 active:coined,selected:coined,enabled:enabled && coinEnabled,action:onCoin)
+            item("pai-action-favorite","收藏",metric(.favorite,fallback:"收藏"),
+                 favorited == true ? "star.fill" : "star",
+                 active:favorited == true,selected:favorited == true,enabled:enabled && favoriteEnabled,action:onFavorite)
+            item("pai-action-comment","评论",metric(.reply,fallback:"评论"),"bubble.left",
+                 enabled:enabled,action:onComment)
+            if let shareURL {
+                ShareLink(item:shareURL) { face(shareText,"square.and.arrow.up",false) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pai-action-share")
+                    .accessibilityLabel("分享")
+                    .accessibilityValue(shareText)
+                    .accessibilityHint("分享当前视频")
+            }
+            item("pai-action-later","稍后看",later ? "已添加" : "稍后看",
+                 later ? "clock.fill" : "clock",
+                 active:later,selected:later,enabled:enabled && laterEnabled,action:onLater)
+            item("pai-action-note","笔记","笔记","square.and.pencil",
+                 enabled:enabled,action:onNote)
+            item("pai-action-cache","缓存",saved ? "已缓存" : fetching ? "缓存中" : "缓存",
+                 saved ? "checkmark.circle.fill" : "arrow.down.to.line",
+                 active:saved,selected:saved,enabled:enabled && cacheEnabled,action:onCache)
+        }
+        .padding(.vertical,4).padding(.horizontal,2)
+        .background(.quaternary.opacity(0.55),in:.rect(cornerRadius:16))
+    }
+}
+
 struct DetailPlayer: View {
     let item: Media
     var jump: Int? = nil
@@ -126,7 +214,7 @@ struct DetailPlayer: View {
     @State private var noteMoment: Int?
     @State private var actions:VideoResponseState?
     @State private var reactionError:String?
-    @State private var sendingAction = false
+    @State private var actionInFlight:Set<String> = []
     @State private var reloadActions = 0
     @State private var updatingFolders:ActionTarget?
     @State private var unfollow:ActionTarget?
@@ -167,6 +255,10 @@ struct DetailPlayer: View {
     private var reactions:VideoResponseState? {
         guard let actions,actions.target.id == target?.id else { return nil }
         return actions
+    }
+    private var actionBusy:Bool {
+        guard let id = target?.id else { return false }
+        return actionInFlight.contains(id)
     }
     private var editing:Bool {
         area == 1 || drawerOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
@@ -333,6 +425,10 @@ struct DetailPlayer: View {
             do {
                 let data = try await Service.shared.playerRelation(request)
                 guard !Task.isCancelled,request.id == target?.id else { return }
+                guard data.liked != nil,data.favorite != nil,data.coins != nil else {
+                    reactionError = "互动状态暂不可用"
+                    return
+                }
                 actions = data
             } catch {
                 if !Task.isCancelled,request.id == target?.id { reactionError = "互动状态暂不可用" }
@@ -351,10 +447,9 @@ struct DetailPlayer: View {
         .sheet(isPresented:$projectionPanel) { ProjectionPanel(engine:engine) }
         .sheet(isPresented:$pickingCache) { PrivacyGate { CachePicker(item:entry,parts:engine.parts) } }
         .sheet(item:$coinTarget) { request in
-            CoinSheet(request:request,engine:engine) { count,liked in
+            CoinSheet(request:request,engine:engine,likeStatusKnown:reactions?.liked != nil) { personal,added,liked in
                 guard target?.id == request.id else { return }
-                actions?.coins = count
-                if liked { actions?.liked = true }
+                actions?.applyCoin(added:added,personalTotal:personal,alsoLike:liked)
             }
         }
     }
@@ -369,8 +464,8 @@ struct DetailPlayer: View {
         .sheet(item:$updatingFolders) { request in
             VideoFolderSheet(target:request,engine:engine) { present in
                 if target?.id == request.id {
-                    actions?.favorite = present
-                    engine.notice = "已更新收藏夹"
+                    actions?.applyFavorite(present)
+                    engine.notice = present ? "已收藏" : "已取消收藏"
                 }
             }
         }
@@ -695,7 +790,7 @@ struct DetailPlayer: View {
                     Button(follows ? "已关注" : "关注") {
                         if follows { unfollow = request }
                         else { Task { await change(request,follow:true) } }
-                    }.buttonStyle(.bordered).controlSize(.small).disabled(sendingAction)
+                    }.buttonStyle(.bordered).controlSize(.small).disabled(actionBusy)
                 }
                 if engine.offline { Label("离线", systemImage: "arrow.down.circle").font(.caption) }
                 if engine.countdown != nil || engine.afterCurrent { TimerAction(engine: engine).font(.caption) }
@@ -748,40 +843,41 @@ struct DetailPlayer: View {
         let later = library.later.contains { $0.id == entry.id }
         let saved = library.stored.contains { $0.id == entry.key }
         let fetching = library.downloading.contains(entry.key)
-        return HStack(spacing: 6) {
-            action(reactions?.liked == true ? "已赞" : "点赞",reactions?.liked == true ? "hand.thumbsup.fill" : "hand.thumbsup") {
+        return VideoActionBar(
+            stats: reactions?.stats ?? entry.actionStats,
+            liked: reactions?.liked,
+            favorited: reactions?.favorite,
+            coined: (reactions?.coins ?? 0) > 0,
+            later: later,
+            saved: saved,
+            fetching: fetching,
+            enabled: entry.aid > 0 && engine.ready,
+            likeEnabled: !actionBusy && (target == nil || reactions?.liked != nil),
+            coinEnabled: !actionBusy && (target == nil || reactions?.coins != nil),
+            favoriteEnabled: !actionBusy && (target == nil || reactions?.favorite != nil),
+            laterEnabled: !library.changing.contains(entry.id),
+            cacheEnabled: !((fetching || saved) && engine.parts.count < 2),
+            shareURL: entry.link,
+            onLike: {
                 guard let request = target else { library.showLogin = true; return }
                 Task { await change(request,follow:nil) }
-            }.disabled(sendingAction || (target != nil && reactions?.liked == nil))
-            action((reactions?.coins ?? 0) > 0 ? "已投币" : "投币","bitcoinsign.circle") {
+            },
+            onCoin: {
                 if let target { coinTarget = target } else { library.showLogin = true }
-            }.disabled(sendingAction)
-            action(reactions?.favorite == true ? "已收藏" : "收藏",reactions?.favorite == true ? "star.fill" : "star") {
+            },
+            onFavorite: {
                 if let target { updatingFolders = target } else { library.showLogin = true }
-            }.disabled(sendingAction)
-            action(later ? "已添加" : "稍后看", later ? "clock.fill" : "clock") {
-                Task { await library.setLater(entry, add: !later) }
-            }.disabled(library.changing.contains(entry.id))
-            action("笔记", "square.and.pencil") { noteMoment = Int(engine.clock) }
-            action(saved ? "已缓存" : fetching ? "缓存中" : "缓存", saved ? "checkmark.circle" : "arrow.down.to.line") {
-                pickingCache = true
-            }.disabled((fetching || saved) && engine.parts.count < 2)
-        }.padding(.vertical,5).background(.quaternary.opacity(0.55),in:.rect(cornerRadius:16))
-            .disabled(entry.aid <= 0 || !engine.ready)
-    }
-    private func action(_ title: String, _ icon: String, _ tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
-            VStack(spacing: 7) {
-                Image(systemName: icon).font(.title3)
-                    .foregroundStyle(icon.hasSuffix(".fill") ? Color.accentColor : Color.primary)
-                Text(title).font(.caption2).lineLimit(1)
-            }.frame(maxWidth: .infinity, minHeight: 50)
-        }.buttonStyle(.plain)
+            },
+            onComment: { area = 1 },
+            onLater: { Task { await library.setLater(entry, add: !later) } },
+            onNote: { noteMoment = Int(engine.clock) },
+            onCache: { pickingCache = true }
+        )
     }
     private func change(_ request:ActionTarget,follow:Bool?) async {
-        guard request.id == target?.id,!sendingAction,let previous = reactions else { return }
-        sendingAction = true
-        defer { sendingAction = false }
+        guard request.id == target?.id,!actionInFlight.contains(request.id),let previous = reactions else { return }
+        actionInFlight.insert(request.id)
+        defer { actionInFlight.remove(request.id) }
         do {
             if let follow {
                 guard request.video.mid > 0,request.video.mid != request.owner,previous.follows == !follow else { return }
@@ -790,7 +886,10 @@ struct DetailPlayer: View {
             } else {
                 guard let wasLiked = previous.liked else { return }
                 _ = try await Service.shared.owned(.likeVideo,["aid":String(request.video.aid),"like":wasLiked ? "2" : "1"],user:request.owner)
-                if request.id == target?.id { actions?.liked = !wasLiked }
+                if request.id == target?.id {
+                    actions?.applyLike(!wasLiked)
+                    engine.notice = wasLiked ? "已取消点赞" : "已点赞"
+                }
             }
         } catch { if request.id == target?.id { engine.notice = error.localizedDescription } }
     }
@@ -1146,6 +1245,76 @@ struct LocalPlaybackCheck:View {
                 let message = (error as? Failure)?.message ?? String((error as NSError).code)
                 PlaybackCheck.report("Fixture failed " + message,name:"fixture")
             }
+        }
+    }
+}
+
+// Deterministic simulator UI fixture for the production VideoActionBar and
+// VideoResponseState. All responses are labelled constructed samples.
+struct PlayerActionsPreview: View {
+    private static let sampleMedia: Media = {
+        var item = Media(Wire(["bvid":"BV1xx411c7mD","aid":170001,"cid":1,"mid":7,
+                               "title":"构造的互动样本","duration":120]))!
+        item.actionStats = VideoActionStats(Wire(["like":9999,"coin":200,"favorite":300,
+                                                  "share":0,"reply":42]))
+        return item
+    }()
+    private static let sampleTarget = ActionTarget(PlayerActionsPreview.sampleMedia,owner:7,limit:2)!
+    private static var seed: VideoResponseState {
+        VideoResponseState(PlayerActionsPreview.sampleTarget,Wire(["like":0,"favorite":0,"coin":0]))
+    }
+    @State private var state = PlayerActionsPreview.seed
+    @State private var status = "就绪"
+    @State private var later = false
+    @State private var saved = false
+    @State private var failNextLike = false
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:16) {
+                Text("互动操作样本（构造响应）").font(.headline).accessibilityIdentifier("actions-probe")
+                Text(status).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("actions-status")
+                VideoActionBar(
+                    stats:state.stats, liked:state.liked, favorited:state.favorite,
+                    coined:(state.coins ?? 0) > 0, later:later, saved:saved, fetching:false,
+                    enabled:true, likeEnabled:true, coinEnabled:true, favoriteEnabled:true,
+                    laterEnabled:true, cacheEnabled:true, shareURL:state.target.video.link,
+                    onLike:{
+                        if failNextLike {
+                            failNextLike = false
+                            status = "点赞失败"
+                            return
+                        }
+                        let next = state.liked != true
+                        state.applyLike(next)
+                        status = next ? "已点赞" : "已取消点赞"
+                    },
+                    onCoin:{
+                        let current = state.coins ?? 0
+                        guard current < 2 else { status = "已达投币上限"; return }
+                        state.applyCoin(added:1,personalTotal:current+1,alsoLike:false)
+                        status = "投币成功"
+                    },
+                    onFavorite:{
+                        let next = state.favorite != true
+                        state.applyFavorite(next)
+                        status = next ? "已收藏" : "已取消收藏"
+                    },
+                    onComment:{ status = "已打开评论" },
+                    onLater:{
+                        later.toggle()
+                        status = later ? "已添加到稍后看" : "已从稍后看移除"
+                    },
+                    onNote:{ status = "已记录笔记时间" },
+                    onCache:{
+                        saved.toggle()
+                        status = saved ? "已缓存" : "已取消缓存"
+                    }
+                )
+                Button(failNextLike ? "下次点赞失败：开" : "下次点赞失败：关") {
+                    failNextLike.toggle()
+                    status = failNextLike ? "下次点赞失败：开" : "下次点赞失败：关"
+                }.buttonStyle(.bordered).accessibilityIdentifier("actions-fail-like")
+            }.padding()
         }
     }
 }

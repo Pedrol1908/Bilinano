@@ -21,14 +21,52 @@ struct ActionTarget:Identifiable,Equatable,Sendable {
     }
 }
 
+enum VideoActionField: Sendable {
+    case like, coin, favorite, share, reply
+}
+
+extension VideoActionStats {
+    func text(for field:VideoActionField,fallback:String) -> String {
+        let count:VideoActionCount
+        switch field {
+        case .like: count = like
+        case .coin: count = coin
+        case .favorite: count = favorite
+        case .share: count = share
+        case .reply: count = reply
+        }
+        guard let value = count.intValue else { return fallback }
+        switch field {
+        case .like, .coin, .favorite:
+            return Format.stat(value)
+        case .share:
+            return value > 0 ? Format.stat(value) : fallback
+        case .reply:
+            return fallback + " " + Format.stat(value)
+        }
+    }
+    mutating func add(_ delta:Int,to field:VideoActionField) {
+        guard delta != 0 else { return }
+        switch field {
+        case .like: like = like.adding(delta)
+        case .coin: coin = coin.adding(delta)
+        case .favorite: favorite = favorite.adding(delta)
+        case .share: share = share.adding(delta)
+        case .reply: reply = reply.adding(delta)
+        }
+    }
+}
+
 struct VideoResponseState {
     let target:ActionTarget
     var liked:Bool?
     var follows:Bool?
     var favorite:Bool?
     var coins:Int?
-    init(_ target:ActionTarget,_ data:Wire) {
+    var stats:VideoActionStats?
+    init(_ target:ActionTarget,_ data:Wire,stats:VideoActionStats? = nil) {
         self.target = target
+        self.stats = stats ?? target.video.actionStats
         func flag(_ name:String) -> Bool? {
             let field = data[name]
             return ["0","1","true","false"].contains(field.text) ? field.yes : nil
@@ -37,6 +75,19 @@ struct VideoResponseState {
         follows = flag("attention")
         favorite = flag("favorite")
         if let amount = Int(data["coin"].text),(0...2).contains(amount) { coins = amount }
+    }
+    mutating func applyLike(_ value:Bool) {
+        if let previous = liked,previous != value { stats?.add(value ? 1 : -1,to:.like) }
+        liked = value
+    }
+    mutating func applyFavorite(_ value:Bool) {
+        if let previous = favorite,previous != value { stats?.add(value ? 1 : -1,to:.favorite) }
+        favorite = value
+    }
+    mutating func applyCoin(added:Int,personalTotal:Int,alsoLike:Bool) {
+        if added > 0 { stats?.add(added,to:.coin) }
+        if (0...2).contains(personalTotal) { coins = personalTotal }
+        if alsoLike { applyLike(true) }
     }
 }
 
