@@ -58,6 +58,37 @@ final class PlayerTests:XCTestCase {
         XCTAssertFalse(app.buttons["sms-send"].isEnabled)
     }
 
+    @MainActor func testPlayerSurface() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","-1"]
+        app.launch()
+        let play = app.buttons["pai-play"]
+        XCTAssertTrue(play.waitForExistence(timeout:35))
+        if play.label == "暂停" { play.tap() }
+        func expectPlayLabel(_ label:String) {
+            let predicate = NSPredicate(format:"label == %@",label)
+            let change = XCTNSPredicateExpectation(predicate:predicate,object:play)
+            XCTAssertEqual(XCTWaiter.wait(for:[change],timeout:6),.completed)
+        }
+        expectPlayLabel("播放")
+        let expand = app.buttons["pai-expand"]
+        XCTAssertTrue(expand.waitForExistence(timeout:8))
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-inline.png"))
+        expand.tap()
+        let tools = app.buttons["full-screen-tools"]
+        XCTAssertTrue(tools.waitForExistence(timeout:10))
+        play.tap()
+        expectPlayLabel("暂停")
+        play.tap()
+        expectPlayLabel("播放")
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-expanded.png"))
+        expand.tap()
+        XCTAssertTrue(tools.waitForNonExistence(timeout:8))
+        XCTAssertTrue(play.exists)
+        XCTAssertEqual(app.state,.runningForeground)
+    }
+
     @MainActor func testBilingualFullScreen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

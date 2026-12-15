@@ -90,6 +90,16 @@ struct ChapterList: View {
 
 struct PlaybackGestures: View {
     @AppStorage("chapterPosition") private var position = 1
+    @AppStorage("paiSurface") private var custom = true
+    @AppStorage("playerControlsTimeout") private var timeout = 0
+    @AppStorage("playerCollapseMode") private var collapseMode = 0
+    @AppStorage("playerShowShots") private var showShots = true
+    private func collapsePicker(_ title:String, tall:Bool) -> some View {
+        Picker(title,selection:Binding(get:{ PlayerSurfacePolicy.rule(collapseMode,tall:tall) },
+            set:{ collapseMode = PlayerSurfacePolicy.changing(collapseMode,tall:tall,to:$0) })) {
+            ForEach(PlayerSurfacePolicy.Rule.allCases,id:\.self) { Text($0.title).tag($0) }
+        }
+    }
     @AppStorage("speedGesture") private var axis = 0
     @AppStorage("pointerControl") private var pointer = false
     @AppStorage("wideSidePanel") private var side = true
@@ -109,6 +119,21 @@ struct PlaybackGestures: View {
     @AppStorage("holdRate") private var holdRate = 2.0
     var body: some View {
         Form {
+            Section {
+                Toggle("BiliPai 播放控件",isOn:$custom)
+                if custom {
+                    Toggle("拖动时预览画面",isOn:$showShots)
+                    Picker("自动隐藏控件",selection:$timeout) {
+                        Text("默认").tag(0)
+                        ForEach([8,15,30],id:\.self) { Text("\($0) 秒").tag($0) }
+                        Text("从不").tag(-1)
+                    }
+                    collapsePicker("上滑折叠较高画面",tall:true)
+                    collapsePicker("上滑折叠宽屏画面",tall:false)
+                }
+            } footer: {
+                Text("关闭后使用系统播放控件。折叠时可以继续播放，点开小窗即可还原。预览图仅在联网播放时按需获取。")
+            }
             Section {
                 Picker("播放结束时",selection:$completion) {
                     ForEach(CompletionChoice.allCases,id:\.rawValue) { choice in Text(choice.title).tag(choice.rawValue) }
@@ -347,7 +372,11 @@ struct NativePlayer: UIViewControllerRepresentable {
     // Capture the observed reference when the enclosing SwiftUI body is
     // evaluated so AVKit is rebound when recovery replaces a failed player.
     private let activePlayer:AVPlayer
-    init(engine:Transport,landscape:Bool) {
+    private let custom: Bool
+    private let expanded: Bool
+    init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false) {
+        self.custom = custom
+        self.expanded = expanded
         self.engine = engine
         self.landscape = landscape
         self.activePlayer = engine.player
@@ -355,12 +384,13 @@ struct NativePlayer: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(engine) }
     func makeUIViewController(context:Context) -> AVPlayerViewController {
         let native = AVPlayerViewController()
+        native.showsPlaybackControls = !custom
         native.player = activePlayer
         native.allowsPictureInPicturePlayback = true
         native.canStartPictureInPictureAutomaticallyFromInline = true
         native.videoGravity = .resizeAspect
         native.delegate = context.coordinator
-        context.coordinator.install(native)
+        context.coordinator.install(native,custom:custom)
         return native
     }
     func updateUIViewController(_ controller:AVPlayerViewController,context:Context) {
@@ -368,6 +398,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         context.coordinator.landscape = landscape
         context.coordinator.axis = axis
         context.coordinator.pointer = pointer
+        if custom { context.coordinator.setExpanded(expanded) }
     }
 
     static func dismantleUIViewController(_ controller:AVPlayerViewController,coordinator:Coordinator) {
@@ -418,7 +449,35 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
         }
         init(_ engine:Transport) { self.engine = engine }
-        func install(_ view:AVPlayerViewController) {
+        private var expanded = false
+        private var requested = false
+        private let tap = UITapGestureRecognizer()
+        func setExpanded(_ enabled: Bool) {
+            guard enabled != requested else { return }
+            requested = enabled
+            Task { @MainActor [weak self] in
+                guard let self, let controller = self.controller, self.requested == enabled,
+                      self.expanded != enabled else { return }
+                self.expanded = enabled
+                if enabled {
+                    self.engine.customScreen = controller.view
+                    self.engine.inFullScreen = true
+                    self.attachChoices(controller)
+                } else { self.leaveFullScreen() }
+            }
+        }
+        @objc private func tapped() {
+            guard !engine.controlsLocked,engine.storyPrompt == nil else { return }
+            engine.controlsPulse &+= 1
+        }
+        func install(_ view:AVPlayerViewController,custom:Bool) {
+            if custom {
+                tap.addTarget(self,action:#selector(tapped))
+                tap.cancelsTouchesInView = false
+                tap.require(toFail:twice)
+                tap.delegate = self
+                view.view.addGestureRecognizer(tap)
+            }
             controller = view
             engine.bindDisplay(view)
             twice.numberOfTapsRequired = 2
@@ -483,6 +542,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             surface = box
         }
         private func leaveFullScreen() {
+            engine.customScreen = nil
             engine.fullscreenTools = nil
             tools?.unmount()
             tools = nil
@@ -493,6 +553,8 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         func uninstall() {
             dismiss?.cancel()
+            requested = false
+            tap.view?.removeGestureRecognizer(tap)
             leaveFullScreen()
             for item in inputGestures { item.view?.removeGestureRecognizer(item) }
             layers?.removeFromSuperview()
@@ -533,13 +595,14 @@ struct NativePlayer: UIViewControllerRepresentable {
             return true
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === tap { return !engine.controlsLocked }
             guard engine.ready,!engine.controlsLocked,!engine.inPictureInPicture,!engine.storySwitching,engine.storyPrompt == nil else { return false }
             if gestureRecognizer === chapters {
                 return !engine.live && !engine.chapters.isEmpty && !UIAccessibility.isVoiceOverRunning &&
                     UserDefaults.standard.object(forKey:"twoFingerChapter") as? Bool != false
             }
             if gestureRecognizer === twice {
-                return !engine.live && (landscape || full) && UserDefaults.standard.bool(forKey:"doubleTapSeek")
+                return !engine.live && (tap.view != nil || landscape || full) && UserDefaults.standard.bool(forKey:"doubleTapSeek")
             }
             if gestureRecognizer === wheel { return pointer }
             return axis != 0 && !engine.live && (landscape || full) && controller?.videoGravity == .resizeAspect

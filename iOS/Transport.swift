@@ -12,6 +12,22 @@ import MediaPlayer
     @ObservationIgnored private var surfaceWatch = SurfaceWatch()
     @ObservationIgnored private var trackWatch = AudioTrackWatch()
     private(set) var firstFrame = false
+    var controlsPulse = 0
+    var dragPreview: Double?
+    @ObservationIgnored weak var customScreen: UIView?
+    var userMuted: Bool { mutedByUser }
+    func setUserMute(_ value: Bool) {
+        mutedByUser = value
+        player.isMuted = value
+        sound.isMuted = value
+    }
+    var bufferedTo: Double {
+        guard duration > 0, let main = player.currentItem else { return 0 }
+        if offline { return duration }
+        let video = Self.forward(main)
+        let available = sound.currentItem.map { min(video,Self.forward($0)) } ?? video
+        return min(duration, clock + available)
+    }
     private(set) var inPictureInPicture = false
     var waitingForFrame:Bool {
         !firstFrame && !audioOnly && !inPictureInPicture && !usingProjection && !live &&
@@ -385,7 +401,7 @@ import MediaPlayer
     @ObservationIgnored private var audioWatch = StallWatch()
     @ObservationIgnored private var mainDeadline = PlaybackDeadline()
     @ObservationIgnored private var soundDeadline = PlaybackDeadline()
-    @ObservationIgnored private var mutedByUser = false
+    private var mutedByUser = false
     @ObservationIgnored private var routeToken:NSObjectProtocol?
     @ObservationIgnored private var interruptionToken:NSObjectProtocol?
     @ObservationIgnored private var interruption = PlaybackInterruption()
@@ -1943,6 +1959,7 @@ import MediaPlayer
         firstFrame = false
         historyScope = nil
         preparedInfo = nil
+        dragPreview = nil
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
         liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
         liveProbes = [:]; probingLive = false

@@ -3,7 +3,7 @@ import SwiftUI
 import ImageIO
 
 // Visible cards and their neighbours share a bounded, memory-only cache.
-private actor CardImages {
+actor CardImages {
     static let shared = CardImages()
     private let cache = NSCache<NSString,UIImage>()
     private let http:URLSession

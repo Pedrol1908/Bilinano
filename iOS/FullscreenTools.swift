@@ -88,6 +88,7 @@ import AVKit
         showTools()
     }
     func unmount() {
+        engine.dragPreview = nil
         finishPress(force:true)
         hide?.cancel()
         hideHint?.cancel()
@@ -241,7 +242,7 @@ import AVKit
     }
     @objc private func drag(_ gesture:UIPanGestureRecognizer) {
         guard let view = gesture.view,let mode else { return }
-        if gesture.state == .cancelled || gesture.state == .failed { self.mode = nil; feedback.isHidden = true; return }
+        if gesture.state == .cancelled || gesture.state == .failed { self.mode = nil; engine.dragPreview = nil; feedback.isHidden = true; return }
         if gesture.state == .began {
             key = engine.source?.key
             lastStep = nil
@@ -251,7 +252,7 @@ import AVKit
             case .shade: anchor = 1 - dim.alpha
             }
         }
-        guard key == engine.source?.key,engine.ready,engine.storyPrompt == nil else { self.mode = nil; return }
+        guard key == engine.source?.key,engine.ready,engine.storyPrompt == nil else { self.mode = nil; engine.dragPreview = nil; return }
         let size = view.bounds.size
         let delta = gesture.translation(in:view)
         let point = gesture.location(in:view)
@@ -261,7 +262,10 @@ import AVKit
             guard let target = ScreenDrag.target(start:anchor,duration:engine.duration,dx:delta.x,width:size.width,fixed:fixed) else { return }
             let cancel = ScreenDrag.cancel(x:point.x,y:point.y,width:size.width,height:size.height)
             if !cancel,lastStep != Int(target) { selection.selectionChanged(); lastStep = Int(target) }
-            hint(cancel ? "松手取消" : Format.clock(Int(target)) + " / " + Format.clock(Int(engine.duration)))
+            if view === engine.customScreen {
+                engine.dragPreview = cancel || gesture.state == .ended ? nil : target
+                if cancel { hint("松手取消") } else { feedback.isHidden = true }
+            } else { hint(cancel ? "松手取消" : Format.clock(Int(target)) + " / " + Format.clock(Int(engine.duration))) }
             if gesture.state == .ended,!cancel,ScreenDrag.commit(start:anchor,target:target) { engine.seek(target) }
         case .volume:
             let level = max(0,min(1,anchor-delta.y/max(1,size.height)))

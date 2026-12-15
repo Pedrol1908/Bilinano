@@ -146,7 +146,29 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockConfigStore.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt"
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt"
+  ],
+  "PlayerSurface.swift PlayerSurfacePolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/PlayerGestureHandler.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoshotResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewBubble.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewFilmstrip.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerControlsAutoHide.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerControlRows.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinator.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/CollapsedPlayerControls.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoActionSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPhoneContent.kt"
   ],
   "LivePlaybackPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",

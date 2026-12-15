@@ -1,0 +1,405 @@
+// GPL-3.0 · BiliPai portrait / expanded controls, chapter progress and Videoshot.
+import SwiftUI
+import AVKit
+
+private struct ShotTile: View {
+    let frame: PlayerShots.Frame
+    @State private var sprite: UIImage?
+    @State private var loaded: URL?
+    private var tile: CGImage? {
+        guard loaded == frame.url, let image = sprite?.cgImage else { return nil }
+        let scaleX = Double(image.width) / Double(frame.width * frame.columns)
+        let scaleY = Double(image.height) / Double(frame.height * frame.rows)
+        return image.cropping(to: CGRect(x:Double(frame.x) * scaleX,y:Double(frame.y) * scaleY,
+            width:Double(frame.width) * scaleX,height:Double(frame.height) * scaleY))
+    }
+    var body: some View {
+        Group {
+            if let tile {
+                Image(decorative:tile,scale:1).resizable().scaledToFit()
+                    .frame(maxWidth:168,maxHeight:99).clipShape(.rect(cornerRadius:8))
+            } else { Color.clear.frame(width:0,height:0) }
+        }
+        .task(id:frame.url) {
+            // Ignore short-lived sprites crossed during a fast swipe.
+            do { try await Task.sleep(for:.milliseconds(80)) } catch { return }
+            let url = frame.url
+            guard let next = await CardImages.shared.image(url,pixels:2048), !Task.isCancelled else { return }
+            sprite = next
+            loaded = url
+        }
+    }
+}
+
+private struct PlayerTimeline: View {
+    let engine: Transport
+    @Binding var proposal: Double?
+    let visible: Bool
+    let finished: () -> Void
+    @AppStorage("chapterPosition") private var position = 1
+    @GestureState private var dragging = false
+    @State private var targetKey: String?
+    private var total: Double { max(1,engine.duration) }
+    private var time: Double { proposal ?? engine.dragPreview ?? engine.clock }
+    private var chapters: [Chapter] { position == 0 ? [] : engine.chapters }
+    private var markers: [SponsorSegment] {
+        SponsorBlockSegments.tracks(engine.sponsorSegments,duration:total,behaviors:engine.sponsorBehaviors)
+    }
+
+    var body: some View {
+        let fill = Color.accentColor
+        let buffer = engine.bufferedTo
+        GeometryReader { geo in
+            let width = max(1,geo.size.width)
+            let bar = visible ? (dragging ? 7.0 : 4.0) : 2.0
+            Canvas { context, size in
+                let mid = size.height / 2
+                func x(_ value:Double) -> Double { width * min(1,max(0,value / total)) }
+                func line(_ start:Double,_ end:Double,_ color:Color) {
+                    guard end > start else { return }
+                    let box = CGRect(x:start,y:mid-bar/2,width:end-start,height:bar)
+                    context.fill(Path(roundedRect:box,cornerRadius:bar/2),with:.color(color))
+                }
+                line(0,width,.white.opacity(0.24))
+                line(0,x(buffer),.white.opacity(0.32))
+                line(0,x(time),fill)
+                for chapter in chapters where chapter.start > 0 {
+                    let cut = x(chapter.start)
+                    line(cut - 1,cut + 1,.black.opacity(0.8))
+                }
+                for segment in markers {
+                    let color = Color(paiHex:SponsorBlock.category(segment.category)?.color ?? "#FF8A65")
+                    let a = x(segment.start)
+                    line(a,min(width,max(a + 2,x(segment.end))),color)
+                }
+                if visible {
+                    let r = dragging ? 8.0 : 5.0
+                    let knob = CGRect(x:x(time)-r,y:mid-r,width:2*r,height:2*r)
+                    context.fill(Path(ellipseIn:knob),with:.color(.white))
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
+                .updating($dragging) { _,state,_ in state = true }
+                .onChanged { event in
+                    if targetKey == nil { targetKey = engine.source?.key }
+                    guard targetKey == engine.source?.key else { return }
+                    proposal = PlayerSurfacePolicy.position(x:event.location.x,width:width,duration:engine.duration)
+                }
+                .onEnded { event in
+                    if targetKey == engine.source?.key,engine.ready,
+                       let target = PlayerSurfacePolicy.position(x:event.location.x,width:width,duration:engine.duration) {
+                        engine.seek(target)
+                    }
+                    proposal = nil
+                    targetKey = nil
+                    finished()
+                })
+        }
+        .onChange(of:dragging) {
+            if !dragging { proposal = nil; targetKey = nil }
+        }
+        .frame(height:visible ? 30 : 2)
+        .allowsHitTesting(visible && engine.ready && engine.duration > 0)
+        .accessibilityElement()
+        .accessibilityLabel("播放进度")
+        .accessibilityValue(Format.clock(Int(time)) + " / " + Format.clock(Int(total)))
+        .accessibilityAdjustableAction { direction in
+            engine.seek(time + (direction == .increment ? 10 : -10))
+            finished()
+        }
+    }
+}
+
+struct PlayerSurface: View {
+    let engine: Transport
+    let item: Media
+    @Binding var expanded: Bool
+    let close: () -> Void
+    let captions: () -> Void
+    let parts: () -> Void
+    let sponsor: () -> Void
+    let info: () -> Void
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("playerControlsTimeout") private var timeout = 0
+    @AppStorage("playerShowShots") private var showShots = true
+    @AppStorage("chapterPosition") private var position = 1
+    @AppStorage("danmaku") private var danmaku = true
+    @AppStorage("jumpSeconds") private var step = 10
+    @State private var visible = true
+    @State private var revision = 0
+    @State private var proposal: Double?
+    @State private var shots: PlayerShots?
+    @State private var requestedShots = false
+    @AccessibilityFocusState private var focus: Bool
+    private var preview: Double? { proposal ?? engine.dragPreview }
+    private var showing: Bool { visible || voiceOver || !engine.playing || engine.buffering || preview != nil }
+    private var delay: Int? {
+        PlayerSurfacePolicy.hideDelay(timeout,playing:engine.playing && !engine.buffering,
+            accessible:voiceOver || focus,active:phase == .active && preview == nil)
+    }
+    private var amount: Int { (1...300).contains(step) ? step : 10 }
+    private func reveal() { visible = true; revision &+= 1 }
+    private func exit() {
+        if expanded { expanded = false; reveal() } else { close() }
+    }
+    private func button(_ symbol:String,_ label:String,_ action:@escaping () -> Void) -> some View {
+        Button { reveal(); action() } label: {
+            Image(systemName:symbol).font(.system(size:17,weight:.semibold)).frame(width:40,height:40)
+        }.accessibilityLabel(label)
+    }
+    private var header: some View {
+        HStack(spacing:0) {
+            button("chevron.left",expanded ? "退出全屏" : "返回",exit)
+            if expanded {
+                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
+            } else if engine.offline {
+                Label("离线",systemImage:"arrow.down.circle.fill").font(.caption.weight(.semibold))
+            }
+            Spacer(minLength:4)
+            button(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                   engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
+            button("captions.bubble", "字幕与语言",captions)
+            if let url = item.link {
+                ShareLink(item:url) { Image(systemName:"square.and.arrow.up").frame(width:40,height:40) }
+                    .accessibilityLabel("分享视频")
+            }
+            Menu {
+                Button(action:sponsor) { Label("标记社区片段",systemImage:"plus.rectangle.on.rectangle") }
+                Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
+                TimerAction(engine:engine)
+                if !expanded {
+                    Button("使用系统播放控件") { UserDefaults.standard.set(false,forKey:"paiSurface") }
+                }
+            } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
+                .accessibilityLabel("更多播放操作")
+        }.padding(.horizontal,5)
+    }
+    private var center: some View {
+        HStack(spacing:32) {
+            button("gobackward","快退 \(amount) 秒") { engine.seek(engine.clock - Double(amount)) }
+                .background(.black.opacity(0.36),in:.circle)
+            Button {
+                engine.toggle()
+                reveal()
+            } label: {
+                Image(systemName:engine.playing ? "pause.fill" : "play.fill").font(.title2)
+                    .frame(width:50,height:50).background(.black.opacity(0.5),in:.circle)
+            }.accessibilityLabel(engine.playing ? "暂停" : "播放").accessibilityIdentifier("pai-play")
+            button("goforward","快进 \(amount) 秒") { engine.seek(engine.clock + Double(amount)) }
+                .background(.black.opacity(0.36),in:.circle)
+        }
+    }
+    @ViewBuilder private var quality: some View {
+        if !engine.qualities.isEmpty && !engine.compatible && !engine.usingProjection && !engine.checkingMP4 {
+            Menu {
+                ForEach(engine.qualities,id:\.self) { code in
+                    Button {
+                        engine.changeQuality(code)
+                        reveal()
+                    } label: {
+                        let text = Pai.quality[code] ?? String(code)
+                        if engine.quality == code { Label(text,systemImage:"checkmark") } else { Text(text) }
+                    }
+                }
+            } label: {
+                Text(Pai.quality[engine.quality] ?? "清晰度").font(.caption.bold()).lineLimit(1)
+                    .minimumScaleFactor(0.7).frame(maxWidth:86,minHeight:34)
+            }.accessibilityLabel("选择清晰度")
+        }
+    }
+    private var bottom: some View {
+        HStack(spacing:9) {
+            Text(Format.clock(Int(preview ?? engine.clock)) + " / " + Format.clock(Int(engine.duration)))
+                .font(.caption.weight(.medium).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.78)
+                .layoutPriority(1)
+            Spacer(minLength:0)
+            if engine.episodeGuide.available {
+                Button("选集",action:parts).font(.caption.bold()).frame(minHeight:34)
+            }
+            if expanded {
+                Button { danmaku.toggle(); reveal() } label: {
+                    Text("弹").font(.callout.bold()).opacity(danmaku ? 1 : 0.55)
+                }.accessibilityLabel(danmaku ? "关闭弹幕" : "开启弹幕")
+            }
+            quality
+            RateAction(engine:engine).font(.footnote).fixedSize()
+            button(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                   expanded ? "退出全屏" : "全屏播放") { expanded.toggle() }
+                .accessibilityIdentifier("pai-expand")
+        }
+    }
+    private func bubble(_ target: Double, size: CGSize) -> some View {
+        let delta = Int((target - engine.clock).rounded())
+        let chapter = Chapter.at(target,in:engine.chapters)
+        return VStack(spacing:4) {
+            if showShots, size.height >= 260, let image = shots?.frame(at:target) {
+                ShotTile(frame:image)
+            }
+            HStack(spacing:8) {
+                Text(Format.clock(Int(target))).bold()
+                Text("\(delta > 0 ? "+" : "")\(delta) 秒").foregroundStyle(.white.opacity(0.8))
+            }.font(.subheadline.monospacedDigit())
+            if let chapter {
+                Text(chapter.text).lineLimit(1).font(.caption)
+            }
+        }
+        .frame(maxWidth:186).padding(9)
+        .background(.black.opacity(0.82),in:.rect(cornerRadius:12))
+        .allowsHitTesting(false)
+    }
+    private func timeline(_ active:Bool) -> some View {
+        PlayerTimeline(engine:engine,proposal:$proposal,visible:active,finished:reveal)
+            .padding(.horizontal,active ? 13 : 0)
+    }
+    private var chrome: some View {
+        VStack(spacing:0) {
+            VStack(spacing:-6) {
+                header
+                if position == 2 { timeline(true) }
+            }.background(LinearGradient(colors:[.black.opacity(0.66),.clear],startPoint:.top,endPoint:.bottom))
+            Spacer(minLength:0)
+            VStack(spacing:-6) {
+                if position != 2 { timeline(true) }
+                bottom.padding(.leading,13).padding(.trailing,3)
+            }.background(LinearGradient(colors:[.clear,.black.opacity(0.76)],startPoint:.top,endPoint:.bottom))
+        }
+    }
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                if showing {
+                    chrome
+                    if let preview { bubble(preview,size:geo.size).offset(y:position == 2 ? 12 : -12) }
+                    else if engine.ready && !engine.busy && !engine.buffering && geo.size.height > 164 {
+                        center.offset(y:position == 2 ? 10 : -10)
+                    }
+                } else {
+                    VStack(spacing:0) {
+                        if position != 2 { Spacer(minLength:0) }
+                        timeline(false)
+                        if position == 2 { Spacer(minLength:0) }
+                    }.allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
+            .shadow(color:.black.opacity(0.45),radius:2,y:1)
+            .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:showing)
+            .accessibilityFocused($focus)
+            .onChange(of:engine.controlsPulse) {
+                if visible && engine.playing && !voiceOver { visible = false } else { reveal() }
+            }
+            .onChange(of:engine.ready) { reveal() }
+            .onChange(of:engine.playing) { reveal() }
+            .onChange(of:expanded) { reveal() }
+            .onChange(of:preview != nil) {
+                if preview == nil { reveal() }
+                else if geo.size.height >= 260 { requestedShots = true }
+            }
+            .task(id:"\(revision)-\(delay ?? -1)") {
+                guard let delay else { return }
+                do { try await Task.sleep(for:.seconds(delay)) } catch { return }
+                if !Task.isCancelled { visible = false }
+            }
+            .task(id:requestedShots && showShots) {
+                guard requestedShots, showShots, !engine.offline, !engine.live, engine.ready,
+                      item.bv.hasPrefix("BV"),item.cid > 0 else { return }
+                let key = item.key
+                guard let data = try? await Service.shared.request(.getVideoshot,
+                    ["bvid":item.bv,"cid":String(item.cid),"index":"1"]),
+                    !Task.isCancelled, engine.source?.key == key, !engine.offline else { return }
+                shots = PlayerShots(data,duration:engine.duration)
+            }
+        }
+    }
+}
+
+struct FoldedPlayer: View {
+    let engine: Transport
+    let unfold: () -> Void
+    let close: () -> Void
+    var body: some View {
+        HStack(spacing:12) {
+            Button(action:close) { Image(systemName:"chevron.left").frame(width:26,height:44) }.accessibilityLabel("返回")
+            Button(action:unfold) {
+                HStack {
+                    Image(systemName:"chevron.down")
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(engine.source?.title ?? "视频").font(.subheadline.bold()).lineLimit(1)
+                        Text(Format.clock(Int(engine.clock)) + " / " + Format.clock(Int(engine.duration)))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }.contentShape(Rectangle())
+            }.accessibilityLabel("展开播放器")
+            Button { engine.toggle() } label: {
+                Image(systemName:engine.playing ? "pause.fill" : "play.fill").frame(width:44,height:44)
+            }.accessibilityLabel(engine.playing ? "暂停" : "播放")
+        }.buttonStyle(.plain).padding(.horizontal,14).frame(maxHeight:.infinity)
+            .background(Color.canvas)
+    }
+}
+
+struct PlayerChapters: View {
+    let engine: Transport
+    let chapters: [Chapter]
+    private var active: Double? { Chapter.at(engine.clock,in:chapters)?.id }
+    var body: some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack {
+                Label("视频章节",systemImage:"list.bullet.rectangle").font(.subheadline.weight(.semibold))
+                Text("\(chapters.count)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                step(false)
+                step(true)
+            }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing:9) {
+                        ForEach(chapters) { chapter in
+                            Button { engine.jumpChapter(chapter) } label: {
+                                card(chapter,playing:active == chapter.id)
+                            }.buttonStyle(.plain).id(chapter.id)
+                                .accessibilityAddTraits(active == chapter.id ? .isSelected : [])
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of:active,initial:true) {
+                    if let active { proxy.scrollTo(active,anchor:.center) }
+                }
+            }
+        }
+    }
+    private func step(_ forward:Bool) -> some View {
+        let next = Chapter.adjacent(engine.clock,in:chapters,forward:forward)
+        return Button { if let next { engine.jumpChapter(next) } } label: {
+            Image(systemName:forward ? "forward.end.fill" : "backward.end.fill")
+                .font(.footnote).frame(width:32,height:32)
+        }.disabled(next == nil).accessibilityLabel(forward ? "下一章" : "上一章")
+    }
+    private func card(_ chapter:Chapter, playing:Bool) -> some View {
+        HStack(spacing:8) {
+            if !engine.offline,!chapter.image.isEmpty {
+                Cover(chapter.image).frame(width:64,height:40).clipShape(.rect(cornerRadius:7))
+            }
+            VStack(alignment:.leading,spacing:6) {
+                Text(chapter.text).font(.subheadline.weight(.medium)).lineLimit(1)
+                HStack(spacing:4) {
+                    if playing { Image(systemName:"waveform") }
+                    Text(Format.clock(Int(chapter.seek))).monospacedDigit()
+                }.font(.caption2).foregroundStyle(playing ? Color.accentColor : Color.secondary)
+            }.frame(width:102,alignment:.leading)
+        }
+        .padding(10)
+        .background(playing ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.09),in:.rect(cornerRadius:12))
+        .overlay(alignment:.bottom) {
+            if playing {
+                ProgressView(value:chapter.fraction(engine.clock)).padding(.horizontal,9).accessibilityHidden(true)
+            }
+        }
+    }
+}

@@ -32,7 +32,7 @@ gh run download RUN_ID --repo Pedrol1908/Bilinano --name iPhone-preview --dir bu
 python3 Tools/verify_delivery.py build build/preview
 ~~~
 
-在 Windows 可把 python3 换成 python -X utf8。请在此次构建的源码检出目录运行校验脚本。脚本会检查原包哈希、版本、设备架构、图标、截图完整性、进程记录和七项结果。必须核对运行记录的 head_sha、目标仓库和分支。检查 ios 作业的 SDK、测试结果、真机包与 simulator 作业的安装、启动、进程检查，查看 16 张截图和下列七份测试记录。模拟器运行独立签名的 Debug 版本。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
+在 Windows 可把 python3 换成 python -X utf8。请在此次构建的源码检出目录运行校验脚本。脚本会检查原包哈希、版本、设备架构、图标、截图完整性、进程记录和各项结果。必须核对运行记录的 head_sha、目标仓库和分支。检查 ios 作业的 SDK、测试结果、真机包与 simulator 作业的安装、启动、进程检查，查看 16 张截图和下列七份测试记录。模拟器运行独立签名的 Debug 版本。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
 
 ## 模拟器验证
 
@@ -41,6 +41,8 @@ python3 Tools/verify_delivery.py build build/preview
 - plugin-check.txt 验证上游 BPX 示例和隔离的 JS 内容模块。
 - branch-check.txt 在同一组上游音视频上运行构造的互动剧情，检查选项触发、暂停和倒计时、选择失败后的状态保留与重试、默认选择、变量更新、结束节点及双轨跳转。
 - 0.4.29 起将全屏和两项短信 UI 测试分别启动。逐项检查 player-tests.log，不可只看某一次成功标记。
+- 构建 130 起增加 testPlayerSurface。它从上游样本的真实本机缓存进入播放详情，操作暂停、全屏、播放、再暂停和退出。检查 player-inline.png 和 player-expanded.png、原有的 testBilingualFullScreen 以及两个短信测试。另检验 authors.png、loopback.png、loopback-check.txt 与 HTTP 分段读取记录。
+- 用公开多分 P 和竖屏视频分别检查当前时间、缓冲、切集、拖动预览、画中画与退回。预览地址和时间必须属于同一 BV 与 CID。断网用已缓存内容重测，预览不应出网。折叠设置应分别记住高画面和宽屏的规则。真机覆盖手势、VoiceOver、横竖切换、AirPlay 及系统控件回退。
 - testSMSInput 使用独立模拟器进程，拦截网络请求。用合成号码检查默认 HD、位数、请求表单、发码后倒计时、验证码长度、前导零与换号失效，没有向平台发短信。检查 player-tests.log 中实际测试结果。
 - fixture-check.txt 使用上游 player_speed_video.mp4 和 player_speed_standard.m4a。模拟首个媒体源不可用和音轨缺少后续分段，检查从 65536 字节处续传、双轨原文件比对、30 秒 MP4 合并、M4A 和双语 SRT 导出、离线播放、暂停、跳转与 1.25 倍速。另检查分轨临时合并、投屏线路保留暂停位置、恢复原轨道及清理文件。AirPlay 设备连接仍需真机验证。
 - recovery-check.txt 使用模拟器内的延迟加载和丢失音轨，核对超时切线、暂停状态、跳转和双轨恢复。只用上游样本，不代替真实弱网测试。

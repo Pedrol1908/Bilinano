@@ -166,10 +166,20 @@ for page in fixture recovery loopback branch subtitles sms password discovery se
         --predicate 'process == "BiliPai" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "exception")' \
         > build/player-failure.log 2>&1 || true
     fi
+    if ! run_player_test testPlayerSurface; then local_status=1; fi
+    runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
+    for image in player-inline player-expanded; do
+      if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
+        cp "$runner/tmp/$image.png" "build/$image.png"
+      else
+        echo "Missing $image.png screenshot from PlayerTests"
+        local_status=1
+      fi
+    done
     for test in testSMSInput testWebSMSSubmit; do
       if ! run_player_test "$test"; then local_status=1; fi
     done
-    for test in testBilingualFullScreen testSMSInput testWebSMSSubmit; do
+    for test in testBilingualFullScreen testPlayerSurface testSMSInput testWebSMSSubmit; do
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done
     tail -40 build/player-tests.log

@@ -30,6 +30,12 @@ struct BiliPaiApp: App {
                     NavigationStack { PushSettings() }
                 } else if ProcessInfo.processInfo.arguments.contains("--plugins") {
                     NavigationStack { PluginSettings() }.task { await ScriptRuntime.verifyCookbook() }
+                } else if ProcessInfo.processInfo.arguments.contains("--surface-check") {
+                    NavigationStack {
+                        if let entry = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }) {
+                            DetailPlayer(item:entry.item,jump:3)
+                        } else { Text("上游样本尚未缓存") }
+                    }
                 } else if ProcessInfo.processInfo.arguments.contains("--subtitles") {
                     SubtitlePreview()
                 } else if BranchPreview.enabled {

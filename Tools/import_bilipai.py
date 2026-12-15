@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "ac4f46574a196063b89bfe0367e3fa177e090d8d"
+SHA = "5accaa04c995f4793b83f28375225fc3a7d4dc94"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -99,7 +99,7 @@ getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs
 getReplyReply addReply uploadCommentImage uploadPrivateMessageImage likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getUpowerRank getMemberGuard getSpaceMedalWall getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi updateBangumiFollowStatus updateBangumiFollowStatusBatch getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList
-reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount
+reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot
 searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
@@ -217,7 +217,8 @@ ports = {
     "ResumePlaybackPolicy.swift": "ResumePlaybackPolicy VideoPlaybackViewModel",
     "ProgressDisplayPolicy.swift": "VideoProgressDisplayPolicy WatchLaterProgressPolicy",
     "SleepTimerPolicy.swift": "SleepTimerFadePolicy",
-    "SponsorBlockPolicy.swift SponsorBlockSettings.swift": "SponsorBlockCommunityPolicy SponsorBlockRepository SponsorBlockConfigStore LocalSponsorStore",
+    "SponsorBlockPolicy.swift SponsorBlockSettings.swift": "SponsorBlockCommunityPolicy SponsorBlockRepository SponsorBlockConfigStore SponsorBlockPlugin SponsorBlockPlaybackSession LocalSponsorStore SponsorBlockModels",
+    "PlayerSurface.swift PlayerSurfacePolicy.swift": "VideoshotResponse SeekPreviewBubble SeekPreviewFilmstrip VideoProgressBar PortraitProgressBar PlayerControlsAutoHide PlayerControlRows VideoDetailScrollCoordinator VideoDetailInlineCollapseState CollapsedPlayerControls SettingsModels VideoPlayerOverlay VideoPlayerSectionPolicy PlayerGestureHandler VideoInfoSection VideoActionSection VideoDetailPhoneContent",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",

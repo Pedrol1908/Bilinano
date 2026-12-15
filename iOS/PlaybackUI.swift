@@ -46,7 +46,7 @@ struct BulletOverlay: View {
     }
 }
 
-private struct TimerAction: View {
+struct TimerAction: View {
     let engine: Transport
     @AppStorage("sleepFade") private var fade = SleepTimer.defaultFade
     @AppStorage("sleepFadeOn") private var fadeOn = true
@@ -76,7 +76,7 @@ private struct TimerAction: View {
     }
 }
 
-private struct RateAction: View {
+struct RateAction: View {
     let engine: Transport
     @AppStorage("rateOptions") private var options = ""
     var body: some View {
@@ -141,6 +141,17 @@ struct DetailPlayer: View {
     @State private var showingSummary = false
     @State private var videoNotes = false
     @State private var sponsorCompose = false
+    @AppStorage("paiSurface") private var useSurface = true
+    @AppStorage("playerCollapseMode") private var collapseMode = 0
+    @State private var expanded = false
+    @State private var folded = false
+    @State private var suppressFold = false
+    private var custom: Bool { useSurface && item.kind != .live && !engine.live }
+    private var canFold: Bool {
+        custom && !expanded && engine.ready && !engine.inPictureInPicture &&
+        engine.error == nil && engine.storyPrompt == nil &&
+        PlayerSurfacePolicy.allowCollapse(collapseMode,tall:entry.portrait,paused:!engine.playing && !engine.buffering)
+    }
     @State private var sendingDM = false
     @AppStorage("danmaku") private var danmaku = true
     @Environment(\.dismiss) private var close
@@ -161,15 +172,27 @@ struct DetailPlayer: View {
         @Bindable var model = engine
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height * 1.15
-            let split = landscape && geo.size.width >= 900 && widePanel
+            let split = !expanded && landscape && geo.size.width >= 900 && widePanel
             HStack(spacing:0) {
                 VStack(spacing:0) {
-                    let height = landscape ? geo.size.height : min(geo.size.height * 0.48, geo.size.width * 9/16)
-                    let bar = chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorSegments.isEmpty)
+                    let tall = custom && entry.portrait
+                    let preferred = min(geo.size.height * (tall ? 0.56 : 0.48),geo.size.width * (tall ? 1.28 : 9/16))
+                    let small = folded && canFold && !landscape
+                    let height = expanded || landscape ? geo.size.height : (small ? 58 : preferred)
+                    let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorSegments.isEmpty)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
                     screen(landscape).frame(height:max(1,height - (bar ? 23 : 0)))
+                        .accessibilityHidden(small)
+                        .overlay {
+                            if small {
+                                FoldedPlayer(engine:engine,unfold:{
+                                    folded = false
+                                    suppressFold = true
+                                },close:{ close() })
+                            }
+                        }
                     if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }
-                    if !landscape { details }
+                    if !landscape && !expanded { details }
                 }.frame(maxWidth:.infinity)
                 if split { details.frame(width:min(430,geo.size.width * 0.36)) }
             }
@@ -177,7 +200,13 @@ struct DetailPlayer: View {
         .background(Color.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .toolbar(.visible, for: .navigationBar)
+        .toolbar(custom ? .hidden : .visible, for: .navigationBar)
+        .statusBarHidden(expanded)
+        .persistentSystemOverlays(expanded ? .hidden : .automatic)
+        .onChange(of:canFold) { if !canFold { folded = false } }
+        .onChange(of:custom) { if !custom { expanded = false } }
+        .onChange(of:entry.key) { folded = false; suppressFold = false }
+        .onChange(of:area) { folded = false; suppressFold = false }
         .toolbar {
             if let url = entry.link {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
@@ -229,7 +258,7 @@ struct DetailPlayer: View {
             updatingFolders = nil; unfollow = nil; coinTarget = nil
             if !engine.reloadAfterLogin() { close() }
         }
-        .onDisappear { if !engine.inFullScreen { engine.stop() } }
+        .onDisappear { if expanded || !engine.inFullScreen { engine.stop() } }
         #if DEBUG && targetEnvironment(simulator)
         .task { await exercisePlayback() }
         #endif
@@ -326,7 +355,17 @@ struct DetailPlayer: View {
     private func screen(_ landscape:Bool) -> some View {
         ZStack {
             Color.black
-            NativePlayer(engine:engine,landscape:landscape)
+            NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded)
+                .id(custom)
+            if custom && !engine.controlsLocked && engine.storyPrompt == nil {
+                if engine.error == nil {
+                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,close:{ close() },
+                        captions:{ showingCaptions = true },
+                        parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
+                        sponsor:{ sponsorCompose = true },info:{ showInformation = true })
+                        .id(entry.key)
+                }
+            }
             if let hint = engine.recoveryHint {
                 VStack(spacing:8) {
                     ProgressView().tint(.white)
@@ -348,7 +387,7 @@ struct DetailPlayer: View {
                 }.padding(8).background(.black.opacity(0.72),in:.rect(cornerRadius:10))
                     .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing).padding()
             }
-            if let error = engine.error {
+            if let error = engine.error, !expanded {
                 VStack(spacing: 12) {
                     Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
                     HStack {
@@ -365,11 +404,21 @@ struct DetailPlayer: View {
                 }.padding().foregroundStyle(.white).background(.black.opacity(0.88))
             }
         }
+        .overlay(alignment:.topLeading) {
+            if custom && (engine.error != nil || engine.storyPrompt != nil) {
+                Button {
+                    if expanded { expanded = false } else { close() }
+                } label: {
+                    Image(systemName:"chevron.left").frame(width:40,height:40)
+                        .foregroundStyle(.white).background(.black.opacity(0.55),in:.circle)
+                }.padding(4).accessibilityLabel(expanded ? "退出全屏" : "返回")
+            }
+        }
         .overlay(alignment:.leading) {
             if engine.storyPrompt == nil,!engine.inFullScreen { MissingSoundMenu(engine:engine).padding(8) }
         }
         .overlay(alignment:.topTrailing) {
-            if landscape && engine.episodeGuide.available && engine.storyPrompt == nil {
+            if !custom && landscape && engine.episodeGuide.available && engine.storyPrompt == nil {
                 Button {
                     showCollection = !engine.episodeGuide.hasParts
                     selectingEpisode = true
@@ -386,6 +435,7 @@ struct DetailPlayer: View {
     private var details:some View {
         VStack(spacing:0) {
             controlBar
+            Divider()
             ScrollView {
                 if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1),seek:engine.seek,initial:warmDiscussion) }
                 else if area == 2 { noteList }
@@ -421,8 +471,17 @@ struct DetailPlayer: View {
                                 ProgressView("加载相关推荐").font(.footnote).frame(maxWidth:.infinity)
                             }
                         }
-                    }.padding(14)
+                    }.padding(.horizontal,16).padding(.vertical,12)
                 }
+            }
+            .onScrollGeometryChange(for:Int.self) { geometry in
+                let y = geometry.contentOffset.y + geometry.contentInsets.top
+                // Keep enough scrollable content after the viewport grows.
+                let extra = geometry.contentSize.height - geometry.containerSize.height
+                return y <= 1 ? 0 : (y >= 125 && extra > 460 ? 2 : 1)
+            } action: { _,level in
+                if level == 0 { folded = false; suppressFold = false }
+                if level == 2, canFold, !suppressFold { folded = true }
             }
         }
     }
@@ -463,26 +522,47 @@ struct DetailPlayer: View {
         }
     }
     private func start() { engine.start(engine.source ?? item, library: library, jump: engine.original == nil ? jump : nil) }
+    private func pageTab(_ title:String,_ id:Int) -> some View {
+        Button { area = id } label: {
+            Text(title).font(.subheadline.weight(area == id ? .bold : .medium))
+                .lineLimit(1).minimumScaleFactor(0.74).frame(minHeight:44)
+                .foregroundStyle(area == id ? Color.accentColor : Color.secondary)
+                .overlay(alignment:.bottom) {
+                    if area == id { Capsule().fill(Color.accentColor).frame(width:22,height:3) }
+                }
+        }.accessibilityAddTraits(area == id ? .isSelected : [])
+    }
     private var controlBar: some View {
         HStack(spacing: 12) {
             if !engine.live {
-                Picker("内容", selection: $area) {
-                    Text("简介").tag(0)
-                    if !engine.offline && entry.aid > 0 {
-                        Text(entry.commentCount.map { "评论 " + Format.count($0) } ?? "评论").tag(1)
-                    }
-                    Text("笔记").tag(2)
-                }.pickerStyle(.segmented).frame(maxWidth: 224)
+                pageTab("简介",0)
+                if !engine.offline && entry.aid > 0 {
+                    pageTab(entry.commentCount.map { "评论 " + Format.count($0) } ?? "评论",1)
+                }
+                pageTab("笔记",2)
             }
             Spacer(minLength: 0)
             if !engine.live {
+                if !engine.offline {
+                    Button {
+                        if library.account == nil { library.showLogin = true } else { sendingDM = true }
+                    } label: {
+                        ViewThatFits(in:.horizontal) {
+                            Text("发弹幕").font(.caption).fixedSize().padding(.horizontal,9)
+                            Image(systemName:"square.and.pencil").frame(width:25)
+                        }.frame(height:29).background(.quaternary,in:.capsule)
+                    }.foregroundStyle(.secondary).accessibilityLabel("发送弹幕")
+                }
                 Button { danmaku.toggle() } label: {
-                    Text("弹").font(.footnote.bold()).padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(lineWidth: 1))
+                    Text("弹").font(.footnote.bold()).frame(width:26,height:24)
+                        .overlay(RoundedRectangle(cornerRadius:6).stroke(lineWidth:1.4))
                 }.foregroundStyle(danmaku ? Color.accentColor : Color.secondary).accessibilityLabel(danmaku ? "关闭弹幕" : "开启弹幕")
+                if !custom { RateAction(engine:engine) }
             }
-            if !engine.live { RateAction(engine: engine) }
             Menu {
+                if !engine.live {
+                    Toggle("BiliPai 播放控件",isOn:$useSurface).disabled(engine.inPictureInPicture)
+                }
                 Button { showInformation = true } label: { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
                 if !engine.live,entry.aid > 0 { Button { videoNotes = true } label: { Label("视频笔记",systemImage:"note.text") } }
                 if engine.canLeaveCache { Button("改用在线播放") { engine.leaveCache() } }
@@ -533,7 +613,7 @@ struct DetailPlayer: View {
                 TimerAction(engine: engine)
                 if let url = entry.link { Link("在哔哩哔哩打开", destination: url) }
             } label: { Image(systemName: "slider.horizontal.3").frame(width: 32,height: 40) }.accessibilityLabel("播放设置")
-        }.padding(.horizontal, 12).padding(.vertical, 4).font(.subheadline)
+        }.padding(.horizontal,14).font(.subheadline)
     }
     private var summary: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -552,7 +632,7 @@ struct DetailPlayer: View {
                 if engine.offline { Label("离线", systemImage: "arrow.down.circle").font(.caption) }
                 if engine.countdown != nil || engine.afterCurrent { TimerAction(engine: engine).font(.caption) }
             }
-            Text(entry.title).font(.headline).textSelection(.enabled)
+            Text(entry.title).font(.title3.weight(.semibold)).lineSpacing(3).textSelection(.enabled)
             PlaybackCounts(item:entry,engine:engine)
             CreatorTeam(guide:engine.episodeGuide)
             if let reactionError, target != nil {
@@ -568,7 +648,9 @@ struct DetailPlayer: View {
             } else if engine.compatible {
                 Button { engine.returnFromMP4() } label: { Label("兼容播放 · 切回原线路",systemImage:"film") }
             } else { TrackSummary(engine:engine) }
-            ChapterList(engine:engine,segments:segments)
+            if custom && !segments.isEmpty {
+                PlayerChapters(engine:engine,chapters:segments)
+            } else { ChapterList(engine:engine,segments:segments) }
             if !tags.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
@@ -610,12 +692,14 @@ struct DetailPlayer: View {
             action(saved ? "已缓存" : fetching ? "缓存中" : "缓存", saved ? "checkmark.circle" : "arrow.down.to.line") {
                 pickingCache = true
             }.disabled((fetching || saved) && engine.parts.count < 2)
-        }.disabled(entry.aid <= 0 || !engine.ready)
+        }.padding(.vertical,5).background(.quaternary.opacity(0.55),in:.rect(cornerRadius:16))
+            .disabled(entry.aid <= 0 || !engine.ready)
     }
     private func action(_ title: String, _ icon: String, _ tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             VStack(spacing: 7) {
                 Image(systemName: icon).font(.title3)
+                    .foregroundStyle(icon.hasSuffix(".fill") ? Color.accentColor : Color.primary)
                 Text(title).font(.caption2).lineLimit(1)
             }.frame(maxWidth: .infinity, minHeight: 50)
         }.buttonStyle(.plain)

@@ -72,6 +72,14 @@ if int(config["CURRENT_PROJECT_VERSION"]) >= 37:
     executions = player_log.count("** TEST EXECUTE SUCCEEDED **") + player_log.count("** TEST SUCCEEDED **")
     check(executions >= 3 and "** TEST EXECUTE FAILED **" not in player_log and "** TEST FAILED **" not in player_log,
           "One or more independent UI tests did not finish successfully")
+if int(config["CURRENT_PROJECT_VERSION"]) >= 130:
+    check(executions >= 4 and "testPlayerSurface]' passed" in player_log, "BiliPai player UI test did not pass")
+    for name in ("player-inline", "player-expanded", "authors", "loopback"):
+        check_png(preview / (name + ".png"))
+    check(read(preview / "loopback-check.txt").startswith("Loopback passed:"), "Local rendition switch failed")
+    trace = read(preview / "http-trace.txt")
+    check("missing 404" in trace and all("/" + file + " 206 " in trace for file in ("low.mp4", "high.mp4", "sound.m4a")),
+          "Missing local fallback or HTTP range evidence")
 if int(config["CURRENT_PROJECT_VERSION"]) >= 29:
     check("testSMSInput]' passed" in player_log, "SMS UI test did not pass")
 if int(config["CURRENT_PROJECT_VERSION"]) >= 30:
