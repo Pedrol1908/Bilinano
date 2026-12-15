@@ -46,7 +46,7 @@ python3 Tools/verify_delivery.py build build/preview
 - 构建 133 起，检查 player-drawer.png 和横向的 player-expanded.png。testPlayerSurface 还会打开全屏侧栏，点选“中段”，验证回到 00:08 时保持暂停。热度曲线和待播队列的策略用构造数据测试，另需真机核对来自 B 站的分段弹幕、实际推荐续播和交互。不得把离线样本的章节面板当成公网推荐验证。
 - 构建 132 起，testPlayerSurface 在 iPhone 检查展开时窗口变成横向，返回后恢复竖向。检查 fixture 里的双轨静音、音量恢复、自动跳过及撤销，另用真机核对方向锁定、竖屏按钮、精调和评论时间跳转。若服务器返回 412，记录出错阶段并保留原始证据，不得将本机样本算作公开播放或下载重播通过。
 - 构建 130 起增加 testPlayerSurface。它从上游样本的真实本机缓存进入播放详情，操作暂停、全屏、播放、再暂停和退出。检查 player-inline.png 和 player-expanded.png、原有的 testBilingualFullScreen 以及两个短信测试。另检验 authors.png、loopback.png、loopback-check.txt 与 HTTP 分段读取记录。
-- 续作候选增加 `testPlayerActions`：以 `--actions-check` 的标注构造响应运行生产 `VideoActionBar` 与 `VideoResponseState`，核对真实总数格式、点赞/投币/收藏的选中反馈、失败不改计数、重复投币不重复计数、分享与评论入口，以及辅助功能大字号下控件仍不小于 44 点。该测试不登录、不发真实请求；不替代真实账号、公网或真机验证。
+- 构建 134 起，新增第五项独立界面测试 `testPlayerActions`。以 `--actions-check` 的标注构造响应运行生产 `VideoActionBar` 与 `VideoResponseState`，核对真实总数格式、点赞/投币/收藏的选中反馈、失败不改计数、重复投币不重复计数、分享与评论入口，以及辅助功能大字号下控件仍不小于 44 点。该测试不登录、不发真实请求。核对 player-actions.png 和 player-actions-large.png。真实账号、公网和真机结果另列。
 - 用公开多分 P 和竖屏视频分别检查当前时间、缓冲、切集、拖动预览、画中画与退回。预览地址和时间必须属于同一 BV 与 CID。断网用已缓存内容重测，预览不应出网。折叠设置应分别记住高画面和宽屏的规则。真机覆盖手势、VoiceOver、横竖切换、AirPlay 及系统控件回退。
 - testSMSInput 使用独立模拟器进程，拦截网络请求。用合成号码检查默认 HD、位数、请求表单、发码后倒计时、验证码长度、前导零与换号失效，没有向平台发短信。检查 player-tests.log 中实际测试结果。
 - fixture-check.txt 使用上游 player_speed_video.mp4 和 player_speed_standard.m4a。模拟首个媒体源不可用和音轨缺少后续分段，检查从 65536 字节处续传、双轨原文件比对、30 秒 MP4 合并、M4A 和双语 SRT 导出、离线播放、暂停、跳转与 1.25 倍速。另检查分轨临时合并、投屏线路保留暂停位置、恢复原轨道及清理文件。AirPlay 设备连接仍需真机验证。

@@ -183,6 +183,15 @@ for page in fixture recovery loopback branch subtitles sms password discovery se
       if ! run_player_test "$test"; then local_status=1; fi
     done
     if ! run_player_test testPlayerActions; then local_status=1; fi
+    runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
+    for image in player-actions player-actions-large; do
+      if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
+        cp "$runner/tmp/$image.png" "build/$image.png"
+      else
+        echo "Missing $image.png from testPlayerActions"
+        local_status=1
+      fi
+    done
     for test in testBilingualFullScreen testPlayerSurface testSMSInput testWebSMSSubmit testPlayerActions; do
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done

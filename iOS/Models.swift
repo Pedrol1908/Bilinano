@@ -18,17 +18,11 @@ struct VideoActionCount: Hashable, Sendable, Codable {
     var intValue: Int? { kind == .known ? value : nil }
     static func parse(_ raw: String) -> VideoActionCount {
         let text = raw.trimmed
-        guard !text.isEmpty,
-              let decimal = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")),
-              !decimal.isNaN else { return .invalid }
-        if decimal < 0 { return .negative }
-        var source = decimal
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &source, 0, .plain)
-        guard rounded == decimal else { return .invalid }
-        guard decimal <= Decimal(Int.max) else { return .overflow }
-        let result = NSDecimalNumber(decimal: decimal).intValue
-        guard result >= 0 else { return .overflow }
+        // Decimal(string:) accepts a numeric prefix, including in strings such as "42x".
+        let digits = text.hasPrefix("-") ? text.dropFirst() : text[...]
+        guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }) else { return .invalid }
+        if text.hasPrefix("-") { return .negative }
+        guard let result = Int(text) else { return .overflow }
         return .known(result)
     }
     func adding(_ delta: Int) -> VideoActionCount {

@@ -99,7 +99,10 @@ def write_preview(folder, build=133):
     (folder / "launch.txt").write_text(
         "io.github.pedrol1908.bilipai: 1000\n", encoding="utf-8")
     lines = []
-    for case in V.CASES:
+    if build >= 134:
+        for i, name in enumerate(["player-actions", "player-actions-large"]):
+            (folder / (name + ".png")).write_bytes(png_bytes(800, 1500, color=(48+i, 193, 127)))
+    for case in V.CASES + (["testPlayerActions"] if build >= 134 else []):
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
     (folder / "player-tests.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -109,6 +112,30 @@ def write_preview(folder, build=133):
 
 
 class VerifyDeliveryTests(unittest.TestCase):
+    def test_actions_mandatory_for_134(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=134)
+            self.assertEqual(V.verify_preview(preview, 134).problems, [])
+            (preview / "player-actions.png").unlink()
+            log = preview / "player-tests.log"
+            log.write_text(log.read_text(encoding="utf-8").replace("testPlayerActions", "testSomethingElse"), encoding="utf-8")
+            problems = V.verify_preview(preview, 134).problems
+            self.assertTrue(any("testPlayerActions" in p for p in problems))
+            self.assertTrue(any("player-actions.png" in p for p in problems))
+
+    def test_duplicates_and_mixed_results_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=134)
+            jobs = preview / "jobs.txt"
+            rows = jobs.read_text(encoding="utf-8").splitlines()
+            rows[-1] = rows[0]
+            jobs.write_text("\n".join(rows), encoding="utf-8")
+            with (preview / "playback-check.txt").open("a", encoding="utf-8") as stream:
+                stream.write("Playback failed: stage=view api=412 video=0 audio=0 clock=0\n")
+            problems = V.verify_preview(preview, 134).problems
+            self.assertTrue(any("Process evidence" in p for p in problems))
+            self.assertTrue(any("playback check did not pass" in p for p in problems))
+
     def test_import_does_not_run_cli(self):
         code = ("import importlib.util; "
                 "s=importlib.util.spec_from_file_location('v',%r); "

@@ -2,13 +2,13 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。当前续作候选的界面、功能规则和图标来自 BiliPai 0.13.7 (675)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。当前版本的界面、功能规则和图标来自 BiliPai 0.13.7 (675)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
 
-## 续作候选（未发版）
+## 0.8.5 的变化
 
-本分支从 0.8.4（133）继续，并将 Android 子模块固定到上游 0.13.7（675）。本批先修正交付校验：按构建号核对静音、音量恢复与撤销，校验 PNG eXIf 方向与 CRC，要求 18 个基础场景、至少 18 条 BiliPai 进程记录、3 张播放控件截图、4 项既有独立 UI 测试与 8 份结果，并附标准库反例测试。随后同步 675 的精准时间轴退出重锚、关闭时松手确认与每进程一次的首启引导。播放详情操作栏读取真实 `stat.like/coin/favorite/share/reply`，保留全站总数与个人状态的区分，显示投币总数与个人已投币数的不同，补分享与评论入口，保留稍后看、笔记和缓存。
-
-点踩、长按三连及 U2 的玻璃反馈、小窗、竖屏缩放和后台适配仍列为后续项。此批只在独立副本本地提交，未在 Windows 上编译、未生成新 IPA；0.8.4 已交付包不包含这些改动，需 ChatGPT 独立复核及 macOS/Xcode 验证。
+- 跟进 BiliPai 0.13.7（675）。上滑精调再下滑时沿当前位置继续拖动，避免跳到手指对应的绝对时间。首次引导短暂显示，关闭精调后可在上滑松手时选择重新开启。
+- 播放详情页加入点赞、投币、收藏、评论和分享统计。操作栏分两排，大字号自动调整。未知总数显示动作名，账号切换后拒绝旧互动请求的结果。
+- 独立测试覆盖构造数据下的操作栏、计数、失败处理和大字号。真实账号与公开网络需另行核验。长按三连、点踩、竖屏缩放等仍有差异，详见 [移植说明](PORT.md)。
 
 ## 安装
 

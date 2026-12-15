@@ -195,7 +195,7 @@ def _player_png(report, preview, name, hashes):
     else:
         hashes[digest] = name + ".png"
     report.note("  [显示尺寸] %s %d × %d" % (name + ".png", info.display_width, info.display_height))
-    if name == "player-inline":
+    if name in ("player-inline", "player-actions", "player-actions-large"):
         report.expect(info.orientation in (None, 1), "Unexpected inline screenshot orientation: %s" % name)
         report.expect(info.display_width < info.display_height, "Player screenshot direction mismatch: " + name)
     else:
@@ -227,6 +227,8 @@ def verify_preview(preview, build, report=None):
         controls = ["player-inline", "player-expanded"]
     if build >= 133:
         controls.append("player-drawer")
+    if build >= 134:
+        controls.extend(["player-actions", "player-actions-large"])
     for name in controls:
         _player_png(report, preview, name, hashes)
     if build >= 131:
@@ -236,25 +238,28 @@ def verify_preview(preview, build, report=None):
             if problem:
                 report.fail(problem)
     recovery = report.read(preview / "recovery-check.txt")
-    if recovery is not None:
+    if recovery is not None and build >= 133:
         report.expect("three synchronized advances" in recovery,
                       "Missing three synchronized track advances after manual speed change")
     jobs_text = report.read(preview / "jobs.txt")
     jobs = jobs_text.splitlines() if jobs_text is not None else []
     if jobs_text is not None:
-        report.expect(len(jobs) >= len(PAGES) and all("BiliPai.app/BiliPai" in line for line in jobs),
-                      "Process evidence: %d lines, expected at least %d BiliPai samples" % (len(jobs), len(PAGES)))
+        samples = [re.fullmatch(r"\s*(\d+)\s+.+/BiliPai\.app/BiliPai\s*", line) for line in jobs]
+        pids = {s[1] for s in samples if s}
+        report.expect(len(pids) >= len(PAGES) and all(samples),
+                      "Process evidence: %d distinct processes, expected at least %d BiliPai samples" % (len(pids), len(PAGES)))
     launch = report.read(preview / "launch.txt")
     if launch is not None:
         report.expect("io.github.pedrol1908.bilipai" in launch, "Launch record mismatch")
     log = report.read(preview / "player-tests.log")
     if log is not None:
-        for case in CASES:
+        required_cases = CASES + (["testPlayerActions"] if build >= 134 else [])
+        for case in required_cases:
             report.expect(case + "]' passed" in log and case + "]' failed" not in log,
                           "UI test missing or failed: " + case)
         successes = len(re.findall(r"\*\* TEST (?:EXECUTE )?SUCCEEDED \*\*", log))
         failures = re.search(r"\*\* TEST (?:EXECUTE )?FAILED \*\*", log)
-        report.expect(successes >= len(CASES) and failures is None,
+        report.expect(successes >= len(required_cases) and failures is None,
                       "Independent UI test results incomplete or contain a failure")
         executions = log.count("** TEST EXECUTE SUCCEEDED **") + log.count("** TEST SUCCEEDED **")
         if build >= 37:
@@ -272,7 +277,9 @@ def verify_preview(preview, build, report=None):
             ok = result == "BPX and BiliPaiPlugin checks passed"
         else:
             ok = (result.startswith(key.capitalize() + " passed:") and
-                  "api=0 video=0 audio=0 " in result and re.search(r"\bclock=\d+", result) is not None)
+                  len(result.splitlines()) == 1 and
+                  re.findall(r"\b(api|video|audio)=(-?\d+)\b", result) == [("api","0"),("video","0"),("audio","0")] and
+                  re.search(r"\bclock=\d+", result) is not None)
         if report.expect(ok, key + " check did not pass"):
             passed_checks += 1
         report.note(result)

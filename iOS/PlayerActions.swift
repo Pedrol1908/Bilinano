@@ -5,15 +5,18 @@ struct ActionTarget:Identifiable,Equatable,Sendable {
     let owner:Int
     let video:Media
     let limit:Int
-    var id:String { "\(owner)/\(video.aid)/\(video.bv)" }
-    init?(_ video:Media,owner:Int?,limit:Int = 2) {
+    let session:UUID?
+    // Reactions belong to a video across its parts, but not across login sessions.
+    var id:String { "\(session?.uuidString ?? "-")/\(owner)/\(video.aid)/\(video.bv)" }
+    init?(_ video:Media,owner:Int?,limit:Int = 2,session:UUID? = nil) {
         guard let owner,owner > 0,video.kind == .video,video.episode == 0,video.aid > 0 else { return nil }
         self.owner = owner
+        self.session = session
         self.video = video
         self.limit = limit == 1 ? 1 : 2
     }
-    func matches(_ item:Media?,owner:Int?) -> Bool {
-        owner == self.owner && item?.aid == video.aid && item?.bv == video.bv && item?.episode == 0
+    func matches(_ item:Media?,owner:Int?,session:UUID? = nil) -> Bool {
+        session == self.session && owner == self.owner && item?.aid == video.aid && item?.bv == video.bv && item?.episode == 0
     }
     var relationFields:[String:String] { ["aid":String(video.aid),"bvid":video.bv] }
     var folderFields:[String:String] {
@@ -85,8 +88,12 @@ struct VideoResponseState {
         favorite = value
     }
     mutating func applyCoin(added:Int,personalTotal:Int,alsoLike:Bool) {
-        if added > 0 { stats?.add(added,to:.coin) }
-        if (0...2).contains(personalTotal) { coins = personalTotal }
+        // The callback reports the new personal total. Ignore repeated or stale completions.
+        guard (1...target.limit).contains(added), personalTotal >= added, personalTotal <= target.limit,
+              personalTotal > (coins ?? 0) else { return }
+        let confirmed = min(added, personalTotal - (coins ?? 0))
+        stats?.add(confirmed,to:.coin)
+        coins = personalTotal
         if alsoLike { applyLike(true) }
     }
 }
@@ -138,10 +145,12 @@ extension Service {
     func playerRelation(_ target:ActionTarget) async throws -> VideoResponseState {
         let raw = try await owned(.getVideoRelation,target.relationFields,user:target.owner)
         var result = VideoResponseState(target,raw)
-        if result.liked == nil {
-            let value = try await owned(.hasLiked,["aid":String(target.video.aid)],user:target.owner)
-            if ["0","1"].contains(value.text) { result.liked = value.int == 1 }
+        if result.liked == nil, !Task.isCancelled,
+           let value = try? await owned(.hasLiked,["aid":String(target.video.aid)],user:target.owner),
+           ["0","1"].contains(value.text) {
+            result.liked = value.int == 1
         }
+        try Task.checkCancellation()
         return result
     }
     func videoFolders(_ target:ActionTarget) async throws -> VideoFolders {

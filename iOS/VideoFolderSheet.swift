@@ -14,7 +14,7 @@ struct VideoFolderSheet:View {
     @State private var creating = false
     @State private var confirm = false
     @State private var refresh = 0
-    private var current:Bool { target.matches(engine.source,owner:library.account?.id) }
+    private var current:Bool { target.matches(engine.source,owner:library.account?.id,session:library.historyScope.session) }
     var body:some View {
         NavigationStack {
             List {

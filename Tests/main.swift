@@ -1483,8 +1483,11 @@ check(countJSON["favorite"].actionCount == .known(0),"P2 real zero is known zero
 check(countJSON["share"].actionCount == .known(42),"P2 integer strings are accepted")
 check(countJSON["reply"].actionCount == .invalid,"P2 fractional counts are invalid")
 check(countJSON["missing"].actionCount == .missing,"P2 absent field is missing")
-check(Wire(["count":true]).actionCount == .invalid && Wire(["count":NSNull()]).actionCount == .missing,
+check(Wire(["count":true])["count"].actionCount == .invalid && Wire(["count":NSNull()])["count"].actionCount == .missing,
       "P2 booleans and null are not counts")
+check(VideoActionCount.parse("42万") == .invalid && VideoActionCount.parse("3.2") == .invalid &&
+      VideoActionCount.parse(" 0007 ") == .known(7) && VideoActionCount.parse("12e2") == .invalid,
+      "only integer digits may be supplied as statistics")
 let parsedStats = VideoActionStats(Wire(["like":12_345,"coin":0,"favorite":-1,"share":0,"reply":42]))
 check(parsedStats.text(for:.like,fallback:"点赞") == "1.2万" &&
       parsedStats.text(for:.coin,fallback:"投币") == "0" &&
@@ -1551,7 +1554,13 @@ check(engagement.coins == 2 && engagement.stats?.coin == .known(202) && engageme
 engagement.applyCoin(added:1,personalTotal:2,alsoLike:true)
 check(engagement.stats?.coin == .known(202) && engagement.stats?.like == .known(101),
       "P2 duplicate already-liked coin callback is idempotent for totals")
-var unknownEngagement = VideoResponseState(videoActor,Wire(["like":false]))
+engagement.applyCoin(added:1,personalTotal:1,alsoLike:false)
+engagement.applyCoin(added:3,personalTotal:3,alsoLike:true)
+check(engagement.coins == 2 && engagement.stats?.coin == .known(202),"stale or impossible coin replies cannot change either count")
+var noStats = VideoResponseState(videoActor,Wire(["like":false]))
+noStats.applyLike(true)
+check(noStats.liked == true && noStats.stats == nil,"absent total object stays absent")
+var unknownEngagement = VideoResponseState(videoActor,Wire(["like":false]),stats:VideoActionStats())
 unknownEngagement.applyLike(true)
 check(unknownEngagement.liked == true && unknownEngagement.stats?.like == .missing &&
       unknownEngagement.stats?.text(for:.like,fallback:"点赞") == "点赞",
@@ -1566,6 +1575,12 @@ check(videoActor.id != ActionTarget(secondActionMedia,owner:7)!.id &&
       statsActor.matches(statsActionMedia,owner:7) && !statsActor.matches(statsActionMedia,owner:8),
       "P2 stale video and account callbacks cannot match the current action target")
 
+let viewerSession = UUID()
+let scopedTarget = ActionTarget(testActionMedia,owner:7,session:viewerSession)!
+check(scopedTarget.matches(testActionMedia,owner:7,session:viewerSession) &&
+      !scopedTarget.matches(testActionMedia,owner:7,session:UUID()) &&
+      scopedTarget.id != ActionTarget(testActionMedia,owner:7,session:UUID())!.id,
+      "a later login with the same owner must reject prior action responses")
 let testFolderList = Wire(["list":[["id":29,"fid":99,"mid":7,"fav_state":1],["id":10,"mid":7,"fav_state":1],["fid":12,"attr":1,"fav_state":0],["id":4,"fav_state":0]]])
 let oldVideoFolders = try VideoFolders(videoActor,testFolderList)
 check(oldVideoFolders.original == [29,10] && oldVideoFolders.entries.map(\.id) == [29,10,12,4] && oldVideoFolders.entries[2].hidden,"prefer media ID, fallback to fid and preserve privacy flag")

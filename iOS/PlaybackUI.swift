@@ -123,7 +123,8 @@ struct VideoActionBar: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum:typeSize.isAccessibilitySize ? 104 : 62,maximum:180),spacing:4,alignment:.top)]
+        Array(repeating:GridItem(.flexible(minimum:44),spacing:4,alignment:.top),
+              count:typeSize.isAccessibilitySize ? 2 : 4)
     }
     private func metric(_ field:VideoActionField,fallback:String) -> String {
         stats?.text(for:field,fallback:fallback) ?? fallback
@@ -133,7 +134,7 @@ struct VideoActionBar: View {
             Image(systemName:icon).font(.system(size:19,weight:.semibold)).frame(height:23)
                 .foregroundStyle(active ? Color.accentColor : Color.primary)
             Text(text).font(.caption2.weight(.medium)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.68).allowsTightening(true)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.72).allowsTightening(true)
                 .foregroundStyle(active ? Color.accentColor : Color.primary)
         }.frame(maxWidth:.infinity,minHeight:54).padding(.horizontal,2).contentShape(Rectangle())
     }
@@ -250,7 +251,7 @@ struct DetailPlayer: View {
     private var entry: Media { engine.source ?? item }
     private var target:ActionTarget? {
         guard engine.ready,!engine.offline,!engine.live else { return nil }
-        return ActionTarget(entry,owner:library.account?.id,limit:engine.episodeGuide.coinLimit)
+        return ActionTarget(entry,owner:library.account?.id,limit:engine.episodeGuide.coinLimit,session:library.historyScope.session)
     }
     private var reactions:VideoResponseState? {
         guard let actions,actions.target.id == target?.id else { return nil }
@@ -425,11 +426,11 @@ struct DetailPlayer: View {
             do {
                 let data = try await Service.shared.playerRelation(request)
                 guard !Task.isCancelled,request.id == target?.id else { return }
-                guard data.liked != nil,data.favorite != nil,data.coins != nil else {
-                    reactionError = "互动状态暂不可用"
-                    return
-                }
+                // A partial relation should not disable the independent folder and coin sheets.
                 actions = data
+                if data.liked == nil || data.favorite == nil || data.coins == nil {
+                    reactionError = "部分互动状态暂不可用"
+                }
             } catch {
                 if !Task.isCancelled,request.id == target?.id { reactionError = "互动状态暂不可用" }
             }
@@ -449,6 +450,7 @@ struct DetailPlayer: View {
         .sheet(item:$coinTarget) { request in
             CoinSheet(request:request,engine:engine,likeStatusKnown:reactions?.liked != nil) { personal,added,liked in
                 guard target?.id == request.id else { return }
+                if actions?.target.id != request.id { reloadActions += 1; return }
                 actions?.applyCoin(added:added,personalTotal:personal,alsoLike:liked)
             }
         }
@@ -464,7 +466,8 @@ struct DetailPlayer: View {
         .sheet(item:$updatingFolders) { request in
             VideoFolderSheet(target:request,engine:engine) { present in
                 if target?.id == request.id {
-                    actions?.applyFavorite(present)
+                    if actions?.target.id == request.id { actions?.applyFavorite(present) }
+                    else { reloadActions += 1 }
                     engine.notice = present ? "已收藏" : "已取消收藏"
                 }
             }
@@ -853,8 +856,8 @@ struct DetailPlayer: View {
             fetching: fetching,
             enabled: entry.aid > 0 && engine.ready,
             likeEnabled: !actionBusy && (target == nil || reactions?.liked != nil),
-            coinEnabled: !actionBusy && (target == nil || reactions?.coins != nil),
-            favoriteEnabled: !actionBusy && (target == nil || reactions?.favorite != nil),
+            coinEnabled: !actionBusy,
+            favoriteEnabled: !actionBusy,
             laterEnabled: !library.changing.contains(entry.id),
             cacheEnabled: !((fetching || saved) && engine.parts.count < 2),
             shareURL: entry.link,

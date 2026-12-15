@@ -229,6 +229,7 @@ final class PlayerTests:XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout:8))
         XCTAssertEqual(share.label,"分享")
         XCTAssertEqual(share.value as? String,"分享")
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-actions.png"))
         let like = app.buttons["pai-action-like"]
         let coin = app.buttons["pai-action-coin"]
         let favorite = app.buttons["pai-action-favorite"]
@@ -295,6 +296,7 @@ final class PlayerTests:XCTestCase {
         let largeShare = app.descendants(matching:.any).matching(identifier:"pai-action-share").firstMatch
         XCTAssertTrue(largeShare.exists)
         XCTAssertGreaterThanOrEqual(largeShare.frame.height,44)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-actions-large.png"))
         XCTAssertEqual(app.state,.runningForeground)
     }
 }

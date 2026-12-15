@@ -46,8 +46,8 @@ with ZipFile(ipa) as z:
     file = base + meta["CFBundleExecutable"]
     require((z.getinfo(file).external_attr >> 16) & 0o111, "Missing executable bit")
     binary = z.read(file)
-    require(all(marker not in binary for marker in (b"--sms-input-check",b"--surface-check",b"offline-unit-test",b"--sms-web-error",b"offline-proof")),
-            "Simulator SMS test data must stay out of Release")
+    require(all(marker not in binary for marker in (b"--sms-input-check",b"--surface-check",b"--actions-check",b"actions-probe",b"offline-unit-test",b"--sms-web-error",b"offline-proof")),
+            "Simulator test data must stay out of Release")
     magic, cpu, _, kind, count, size = struct.unpack_from("<6I", binary)
     require((magic, cpu, kind) == (0xfeedfacf, 0x100000c, 2), "Expected an ARM64 executable")
     offset = 32

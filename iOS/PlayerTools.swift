@@ -108,6 +108,9 @@ struct CoinSheet: View {
     let didSend:(Int,Int,Bool)->Void
     private var item:Media { request.video }
     private var limit:Int { request.limit }
+    private var current:Bool {
+        request.matches(engine.source,owner:library.account?.id,session:library.historyScope.session)
+    }
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var count = 1
@@ -145,7 +148,9 @@ struct CoinSheet: View {
         }.interactiveDismissDisabled(sending).presentationDetents([.medium,.large])
             .task {
                 do {
+                    guard current else { throw Failure("视频或账号已更换") }
                     let data = try await Service.shared.owned(.getVideoRelation,request.relationFields,user:request.owner)
+                    guard !Task.isCancelled,current else { return }
                     guard let amount = VideoResponseState(request,data).coins else { throw Failure("未能确认已投硬币数") }
                     paid = amount
                 }
@@ -153,13 +158,15 @@ struct CoinSheet: View {
             }
     }
     private func send() async {
-        guard let me = library.account,request.matches(engine.source,owner:me.id),!sending,!done,let previous = paid, previous >= 0, (1...limit).contains(count), previous <= limit-count else { return }
+        guard let me = library.account,current,!sending,!done,let previous = paid, previous >= 0, (1...limit).contains(count), previous <= limit-count else { return }
         sending = true; error = nil
         defer { sending = false }
         do {
-            _ = try await Service.shared.owned(.coinVideo,["aid":String(item.aid),"multiply":String(count),"select_like":like ? "1" : "0"],user:me.id)
-            paid = previous+count; done = true
-            didSend(previous+count,count,like)
+            let quantity = count, alsoLike = like && likeStatusKnown
+            _ = try await Service.shared.owned(.coinVideo,["aid":String(item.aid),"multiply":String(quantity),"select_like":alsoLike ? "1" : "0"],user:me.id)
+            guard !Task.isCancelled,current else { return }
+            paid = previous+quantity; done = true
+            didSend(previous+quantity,quantity,alsoLike)
         } catch { self.error = error.localizedDescription }
     }
 }
