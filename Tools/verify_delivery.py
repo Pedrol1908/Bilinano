@@ -6,6 +6,7 @@ delivery check; importing it has no command-line or filesystem side effects.
 import argparse
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -313,7 +314,9 @@ def verify_delivery(device, preview, root=ROOT, report=None):
     if sums is not None:
         report.expect(sums.split() == [sha, ipa.name], "IPA SHA256SUMS mismatch")
     checked = subprocess.run([sys.executable, str(root / "Tools/check_ipa.py"), str(ipa)],
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace",
+                             env=dict(os.environ, PYTHONUTF8="1"))
     if checked.returncode:
         report.fail("check_ipa.py failed: " + (checked.stdout or "").strip())
     try:
