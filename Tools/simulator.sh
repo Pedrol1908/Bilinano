@@ -112,6 +112,31 @@ check_samples() {
     grep -F "/$asset 206 " build/http-trace.txt || return 1
   done
 }
+# This is separate evidence, never counted among the public playback processes.
+cold_replay() {
+  local flag="$1" name="$2" record="$3" old="$4"
+  local root result pid process
+  root="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp" || return 1
+  result="$root/$name-check.txt"
+  [[ ! -e "$result" ]] || { echo "Stale $name result"; return 1; }
+  xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' \
+    -AppleLocale zh_CN --ci-preview "$flag" | tee "build/$name-pid.txt" || return 1
+  pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$name-pid.txt" | tail -1)
+  [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$old" ]] || return 1
+  for n in {1..65}; do
+    [[ -s "$result" ]] && break
+    sleep 1
+  done
+  capture_screen "build/$name.png" || return 1
+  ps -p "$pid" -o pid=,comm= | tee -a "build/$record" | grep -F BiliPai || return 1
+  cat "$result" | tee "build/$name-check.txt" || return 1
+  grep -F " pid=$pid " "build/$name-check.txt" || return 1
+  if [[ "$flag" == "--fixture-cold" ]]; then
+    grep -F 'Fixture cold passed: cold source=upstream ' "build/$name-check.txt" || return 1
+  else
+    grep -F 'Offline passed: cold source=public ' "build/$name-check.txt" || return 1
+  fi
+}
 for page in fixture recovery loopback branch subtitles sms password discovery settings aicu authors notices push welcome plugins playback; do
   if [[ "$page" == "loopback" ]]; then
     : > build/loopback-check.txt
@@ -247,6 +272,13 @@ for page in fixture recovery loopback branch subtitles sms password discovery se
   next_pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$page-pid.txt" | tail -1)
   [[ "$next_pid" =~ ^[0-9]+$ ]]
   ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
+  if [[ "$page" == "fixture" ]]; then
+    : > build/fixture-cold-job.txt
+    if ! cold_replay --fixture-cold fixture-cold fixture-cold-job.txt "$next_pid"; then
+      echo "::error::Pinned local cold replay failed"
+      local_status=1
+    fi
+  fi
 done
 grep -F 'Recovery passed:' build/recovery-check.txt || local_status=1
 grep -F 'Branch passed:' build/branch-check.txt || local_status=1
@@ -254,13 +286,13 @@ grep -F 'Fixture passed:' build/fixture-check.txt || local_status=1
 grep -F 'Subtitles passed:' build/subtitles-check.txt || local_status=1
 if [[ "$local_status" != 0 ]]; then echo "::error::Local simulator playback checks failed"; fi
 grep -F 'Playback passed:' build/playback-check.txt
-result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/offline-check.txt"
+result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/offline-warm-check.txt"
 for n in {1..165}; do
   [[ -s "$result" ]] && break
   sleep 1
 done
-cat "$result" | tee build/offline-check.txt
-capture_screen build/offline.png
-ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
+cat "$result" | tee build/offline-warm-check.txt
+grep -F 'Warm replay passed:' build/offline-warm-check.txt
+cold_replay --public-cold offline jobs.txt "$next_pid"
 grep -F 'Offline passed:' build/offline-check.txt
 exit "$local_status"

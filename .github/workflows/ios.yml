@@ -86,6 +86,9 @@ jobs:
             build/plugin-check.txt
             build/playback-check.txt
             build/offline-check.txt
+            build/offline-warm-check.txt
+            build/fixture-cold-check.txt
+            build/fixture-cold-job.txt
             build/fixture-check.txt
             build/recovery-check.txt
             build/loopback-check.txt

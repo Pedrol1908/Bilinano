@@ -218,7 +218,7 @@ final class PlayerTests:XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for:[change],timeout:6),.completed,line:line)
         }
         let ids = ["pai-action-like","pai-action-coin","pai-action-favorite","pai-action-comment",
-                   "pai-action-later","pai-action-note","pai-action-cache"]
+                   "pai-action-dislike","pai-action-later","pai-action-note","pai-action-cache"]
         for id in ids {
             let button = app.buttons[id]
             XCTAssertTrue(button.waitForExistence(timeout:8),id)
@@ -243,8 +243,18 @@ final class PlayerTests:XCTestCase {
         let favorite = app.buttons["pai-action-favorite"]
         XCTAssertEqual(like.value as? String,"9999")
         XCTAssertFalse(like.isSelected)
+        like.press(forDuration:1.25)
+        expectStatus("等待三连确认")
+        XCTAssertEqual(like.value as? String,"9999")
+        XCTAssertFalse(like.isSelected)
+        let dislike = app.buttons["pai-action-dislike"]
+        XCTAssertTrue(dislike.waitForExistence(timeout:6))
+        dislike.tap()
+        expectStatus("已点踩")
+        XCTAssertTrue(dislike.isSelected)
         like.tap()
         expectValue(like,"1.0万")
+        XCTAssertFalse(dislike.isSelected)
         XCTAssertTrue(like.isSelected)
         like.tap()
         expectValue(like,"9999")

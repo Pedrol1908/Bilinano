@@ -2874,6 +2874,15 @@ extension Transport {
         install(video:SampleTransfer.file(SampleTransfer.video),audio:SampleTransfer.file(SampleTransfer.audio),
                 jump:0,autoplay:true)
     }
+    func playingCachedFiles(_ entry:SavedVideo) -> Bool {
+        func matches(_ player:AVPlayer,_ file:URL) -> Bool {
+            guard let asset = player.currentItem?.asset as? AVURLAsset, asset.url.isFileURL else { return false }
+            return asset.url.resolvingSymlinksInPath().path == file.resolvingSymlinksInPath().path
+        }
+        guard offline,source?.key == entry.id,hasAdvancingTracks,matches(player,entry.video) else { return false }
+        if let audio = entry.audio { return matches(sound,audio) }
+        return sound.currentItem == nil
+    }
     var hasAdvancingTracks:Bool {
         guard player.currentItem?.status == .readyToPlay,player.timeControlStatus == .playing,
               let item = player.currentItem,item.presentationSize.width > 0 else { return false }

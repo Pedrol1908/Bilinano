@@ -110,6 +110,15 @@ def write_preview(folder, build=133):
     (folder / "player-tests.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
     trace = ["missing 404"] + ["/%s 206 range" % asset for asset in V.ASSETS]
     (folder / "http-trace.txt").write_text("\n".join(trace) + "\n", encoding="utf-8")
+    if build >= 135:
+        (folder / "fixture-cold.png").write_bytes(png_bytes(800, 1500, color=(66, 193, 127)))
+        (folder / "fixture-cold-job.txt").write_text("2000 /private/var/mobile/BiliPai.app/BiliPai\n", encoding="utf-8")
+        diagnostics = " stage=offline api=0 video=0 audio=0 separate=true quality=0 duration=30 clock=5\n"
+        for key, data in [
+            ("fixture-cold", "Fixture cold passed: cold source=upstream pid=2000 bytes=1000 advances=3"),
+            ("offline-warm", "Warm replay passed: bytes=1234 danmakuSegments=0 captions=false"),
+            ("offline", "Offline passed: cold source=public pid=1017 bytes=1234 advances=5")]:
+            (folder / (key + "-check.txt")).write_text(data + diagnostics, encoding="utf-8")
     return folder
 
 
@@ -130,6 +139,26 @@ class VerifyDeliveryTests(unittest.TestCase):
             problems = V.verify_preview(preview, 134).problems
             self.assertTrue(any("testPlayerActions" in p for p in problems))
             self.assertTrue(any("player-actions.png" in p for p in problems))
+
+    def test_cold_replay_requires_its_own_files_and_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=135)
+            self.assertEqual(V.verify_preview(preview, 135).problems, [])
+            for path, before, after in [
+                 ("fixture-cold-job.txt","2000","1001"), ("fixture-cold-check.txt","advances=3","advances=1"),
+                 ("offline-check.txt","pid=1017","pid=1016"), ("offline-check.txt","public","upstream"),
+                 ("offline-check.txt","clock=5","clock=0"), ("offline-check.txt","stage=offline","stage=media"),
+                 ("offline-warm-check.txt","bytes=1234","bytes=0")]:
+                file = preview / path
+                original = file.read_text(encoding="utf-8")
+                file.write_text(original.replace(before,after), encoding="utf-8")
+                self.assertTrue(V.verify_preview(preview, 135).problems, (path, before))
+                file.write_text(original, encoding="utf-8")
+            (preview / "fixture-cold.png").unlink()
+            (preview / "offline-warm-check.txt").unlink()
+            problems = V.verify_preview(preview, 135).problems
+            self.assertTrue(any("fixture-cold.png" in p for p in problems))
+            self.assertTrue(any("offline-warm-check" in p for p in problems))
 
     def test_duplicates_and_mixed_results_fail(self):
         with tempfile.TemporaryDirectory() as tmp:

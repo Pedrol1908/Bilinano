@@ -206,6 +206,42 @@ def _player_png(report, preview, name, hashes):
         report.expect(info.display_width > info.display_height, "Player screenshot direction mismatch: " + name)
 
 
+def verify_cold(preview, report, jobs, hashes):
+    _, info = report.png(preview / "fixture-cold.png")
+    if info is not None:
+        digest = hashlib.sha256((preview / "fixture-cold.png").read_bytes()).hexdigest()
+        report.expect(digest not in hashes, "Duplicate screenshot content: fixture-cold.png")
+
+    sample = report.read(preview / "fixture-cold-job.txt")
+    match = re.fullmatch(r"\s*(\d+)\s+.+/BiliPai\.app/BiliPai\s*", sample or "")
+    pids = [line.split()[0] for line in jobs if line.strip()]
+    local_pid = match[1] if match else None
+    report.expect(bool(local_pid) and local_pid not in pids, "Fixture cold process evidence mismatch")
+
+    def check_replay(result, source, prefix, pid):
+        pattern = (re.escape(prefix + " passed: cold source=" + source) +
+                   r" pid=(\d+) bytes=([1-9]\d*) advances=(\d+) stage=offline api=0 video=0 audio=0 [^\n]*\bclock=(\d+)\b[^\n]*")
+        m = re.fullmatch(pattern, result)
+        report.expect(m is not None and m[1] == pid and int(m[3]) >= 3 and int(m[4]) >= 4 and
+                      re.findall(r"\b(api|audio|video|clock|pid|advances|bytes|source|stage)=", result) ==
+                      ["source","pid","bytes","advances","stage","api","video","audio","clock"],
+                      prefix + " cold replay evidence mismatch")
+
+    local = report.read(preview / "fixture-cold-check.txt")
+    if local is not None:
+        check_replay(local, "upstream", "Fixture cold", local_pid)
+        report.note(local)
+    # The primary checker reports a missing public replay, even after HTTP 412.
+    if (preview / "offline-check.txt").is_file():
+        public = report.read(preview / "offline-check.txt")
+        check_replay(public or "", "public", "Offline", pids[-1] if len(pids) >= len(PAGES) else None)
+    if (preview / "offline-check.txt").is_file() or (preview / "offline-warm-check.txt").is_file():
+        warm = report.read(preview / "offline-warm-check.txt")
+        if warm is not None:
+            report.expect(re.fullmatch(r"Warm replay passed: bytes=[1-9]\d* danmakuSegments=\d+ captions=(?:true|false) stage=offline api=0 video=0 audio=0 [^\n]*\bclock=(?:[4-9]|\d{2,})\b[^\n]*", warm) is not None,
+                          "Public warm cache replay evidence mismatch")
+
+
 def verify_preview(preview, build, report=None):
     """Verify the simulator preview directory for a given project build number."""
     report = report or Report()
@@ -248,6 +284,8 @@ def verify_preview(preview, build, report=None):
         pids = {s[1] for s in samples if s}
         report.expect(len(pids) >= len(PAGES) and all(samples),
                       "Process evidence: %d distinct processes, expected at least %d BiliPai samples" % (len(pids), len(PAGES)))
+    if build >= 135:
+        verify_cold(preview, report, jobs, hashes)
     launch = report.read(preview / "launch.txt")
     if launch is not None:
         report.expect("io.github.pedrol1908.bilipai" in launch, "Launch record mismatch")

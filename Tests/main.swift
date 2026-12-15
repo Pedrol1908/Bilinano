@@ -1599,6 +1599,140 @@ check((try? VideoFolders(videoActor,Wire(["list":[["id":9]]]))) == nil,"missing 
 editedVideoFolders.selected = [12,10,48]
 check((try? editedVideoFolders.changes(comparedWith:oldVideoFolders)) == nil,"reject unknown folder ID")
 
+// VideoActionFeedbackPolicy, VideoEngagementViewModel and ActionRepository.
+// This suite only creates local request fields. It never opens a connection.
+func exerciseTripleActions() throws {
+    let session = UUID()
+    let original = ActionTarget(statsActionMedia,owner:7,session:session)!
+    let repost = ActionTarget(statsActionMedia,owner:7,limit:1,session:session)!
+    let laterSession = ActionTarget(statsActionMedia,owner:7,session:UUID())!
+    let changedOwner = ActionTarget(statsActionMedia,owner:8,session:session)!
+    let changedVideo = ActionTarget(secondActionMedia,owner:7,session:session)!
+    let unreacted = Wire(["like":0,"dislike":0,"coin":0,"favorite":0])
+    let folderList = Wire(["list":[["id":44,"fid":88,"mid":7,"fav_state":0,"title":"默认收藏夹"],
+                                  ["id":17,"mid":7,"fav_state":0,"title":"稍后阅读"]]])
+    let folders = try VideoFolders(original,folderList)
+    let start = VideoResponseState(original,unreacted)
+    let clean = try TripleProgress(start,folders:folders)
+    check(clean.plan.cost == 2 && clean.plan.steps == [.like,.coin(2),.favorite(44)],"original triple order and two coins")
+    check(clean.plan.folderName == "默认收藏夹" && !clean.complete,"name comes from the first folder, not sorted id")
+    let plan = try TriplePlan(VideoResponseState(repost,unreacted),folders:VideoFolders(repost,folderList))
+    check(plan.steps == [.like,.coin(1),.favorite(44)] && plan.cost == 1,"reposts cost one coin")
+    let one = VideoResponseState(original,Wire(["like":0,"coin":1,"favorite":0]))
+    let topUp = try TriplePlan(one,folders:folders)
+    check(topUp.cost == 0 && topUp.steps == [.like,.favorite(44)],"never top up a prior coin to two")
+    let existing = try TripleProgress(VideoResponseState(original,Wire(["like":1,"coin":1,"favorite":1])),folders:nil)
+    check(existing.complete && existing.plan.steps.isEmpty && existing.plan.cost == 0,"already complete requires no action")
+    let coinOnly = try TriplePlan(VideoResponseState(original,Wire(["like":1,"coin":0,"favorite":1])),folders:nil)
+    check(coinOnly.steps == [.coin(2)],"skip prior favorite and like")
+    let missing = VideoResponseState(original,Wire(["like":1,"favorite":1]))
+    check((try? TriplePlan(missing,folders:nil)) == nil,"unknown cannot authorize spending")
+    check(VideoResponseState(original,Wire(["coin":false])).coins == nil,"false is not a personal coin count")
+    check((try? TriplePlan(start,folders:nil)) == nil,"no default folder, no coin request")
+    let empty = try VideoFolders(original,Wire(["count":0]))
+    check((try? TriplePlan(start,folders:empty)) == nil,"no empty default folder")
+    let moved = try VideoFolders(original,Wire(["list":[["id":48,"mid":7,"fav_state":0]]]))
+    let changed = try TriplePlan(start,folders:moved)
+    check(clean.plan != changed && clean.plan != topUp,"changed folder or payment invalidates confirmation")
+    let alreadySaved = try VideoFolders(original,testFolderList)
+    check((try? TriplePlan(start,folders:alreadySaved)) == nil,"favorite and folder disagreement prevents a charge")
+    let previousFolders = try VideoFolders(laterSession,folderList)
+    check((try? TriplePlan(start,folders:previousFolders)) == nil,"folder selection invalid after signing in again")
+    let malformedList = Wire(["list":[["id":0,"fav_state":0],["id":32,"fav_state":0]]])
+    check((try? VideoFolders(original,malformedList)) == nil,"never replace invalid first folder by the second")
+    let fractional = Wire(["list":[["id":12.9,"fav_state":0]]])
+    check((try? VideoFolders(original,fractional)) == nil,"do not truncate a malformed favorite folder id")
+    let impossible = VideoResponseState(repost,Wire(["like":1,"coin":2,"favorite":1]))
+    check((try? TriplePlan(impossible,folders:nil)) == nil,"invalid server coin count for a repost")
+
+    var full = clean
+    let id = original.id
+    for step in clean.plan.steps {
+        let next = full.take(current:id)
+        check(next == step,"only the next approved step is available")
+        let duplicate = full.take(current:id)
+        check(duplicate == nil,"a pending operation cannot be sent twice")
+        full.finish(.dislike(true),as:.confirmed,current:id)
+        check(full.pending == step,"unrelated response cannot complete an operation")
+        full.finish(step,as:.confirmed,current:id)
+        full.finish(step,as:.confirmed,current:id)
+    }
+    check(full.complete && full.outcomes.count == 3 && full.state.coins == 2,"triple finishes once")
+    check(full.state.stats?.like.intValue == 101 && full.state.stats?.favorite.intValue == 301 &&
+          full.state.stats?.coin.intValue == 202,"combined coin and like do not double-increment")
+    let after = full.take(current:id)
+    check(after == nil,"confirmation cannot be replayed")
+    for stale in [laterSession.id, changedOwner.id, changedVideo.id] {
+        var late = clean
+        _ = late.take(current:id)
+        late.finish(.like,as:.confirmed,current:stale)
+        let resumed = late.take(current:id)
+        check(late.stopped && late.state.liked == false && resumed == nil,"stale results cannot alter counts or continue")
+    }
+    var loggedOut = clean
+    let skipped = loggedOut.take(current:nil)
+    check(skipped == nil && loggedOut.stopped,"sign out cancels authorization")
+    var partial = clean
+    for step in clean.plan.steps {
+        _ = partial.take(current:id)
+        partial.finish(step,as:step == .coin(2) ? .rejected : .confirmed,current:id)
+    }
+    check(!partial.complete && partial.state.liked == true && partial.state.coins == 0 &&
+          partial.state.favorite == true,"preserve other successful actions after a rejected coin")
+    var mixed = clean
+    for step in clean.plan.steps {
+        _ = mixed.take(current:id)
+        mixed.finish(step,as:step == .like ? .rejected : .confirmed,current:id)
+    }
+    check(!mixed.complete && mixed.state.liked == true && mixed.outcomes.first == .rejected,
+          "combined like does not conceal an earlier rejected action")
+    for result in [TripleProgress.Result.uncertain,.blocked] {
+        var pending = clean
+        _ = pending.take(current:id)
+        pending.finish(.like,as:.confirmed,current:id)
+        _ = pending.take(current:id)
+        pending.finish(.coin(2),as:result,current:id)
+        pending.finish(.coin(2),as:.confirmed,current:id)
+        let retry = pending.take(current:id)
+        check(pending.stopped && retry == nil && pending.outcomes.count == 2 && pending.state.coins == 0 &&
+              pending.state.favorite == false,"uncertain charge or blocked request forbids retries and further actions")
+    }
+
+    var vote = start
+    vote.applyDislike(true)
+    check(vote.disliked == true && vote.stats?.like.intValue == 100,"dislike cannot decrease an unrelated like")
+    vote.applyLike(true)
+    check(vote.disliked == false && vote.stats?.like.intValue == 101,"like clears dislike")
+    vote.applyDislike(true)
+    vote.applyDislike(true)
+    check(vote.disliked == true && vote.liked == false && vote.stats?.like.intValue == 100,"only remove the prior like once")
+    vote.applyDislike(false)
+    check(vote.disliked == false && vote.liked == false,"undoing dislike never adds a like")
+    check(VideoMutation.dislike(true).accepts(65007) && !VideoMutation.dislike(false).accepts(65007),"already disliked")
+    check(VideoMutation.dislike(false).accepts(65005) && !VideoMutation.dislike(true).accepts(65005),"not disliked yet")
+    check(!VideoMutation.like.accepts(65005) && !VideoMutation.coin(1).accepts(65007),"dislike codes do not confirm unrelated actions")
+    check(VideoMutation.responseCode(Wire(["code":0])) == 0 && VideoMutation.responseCode(Wire(["code":"-101"])) == -101,"numeric API response")
+    for bad in [Wire(),Wire(["code":false]),Wire(["code":"0x"]),Wire(["code":0.5]),Wire(["code":""])] {
+        check(VideoMutation.responseCode(bad) == nil,"do not accept a malformed response as success")
+    }
+    let up = try VideoMutation.like.request(target:original,access:"local-fixture",timestamp:5)
+    let down = try VideoMutation.dislike(true).request(target:original,access:"local-fixture",timestamp:5)
+    let undo = try VideoMutation.dislike(false).request(target:original,access:nil,timestamp:5)
+    check(up.0.post && up.1 == ["aid":"12","like":"1"],"web like receives no app credential")
+    check(down.0.post && down.0.url == Endpoint.dislikeVideo.url && down.1["dislike"] == "0" &&
+          down.1["access_key"] == "local-fixture" && undo.1 == ["aid":"12","dislike":"1"],"first-party dislike directions")
+    let web = try VideoMutation.coin(2).request(target:original,access:nil,timestamp:5)
+    let app = try VideoMutation.coin(1,alsoLike:false).request(target:original,access:"local-fixture",timestamp:5)
+    check(web.0.post && web.0.url == Endpoint.coinVideo.url && web.1 == ["aid":"12","multiply":"2","select_like":"1"],"web coin with like")
+    check(app.0.post && app.0.url == Endpoint.coinVideoApp.url && app.1["select_like"] == "0" &&
+          app.1["ts"] == "5" && app.1["sign"]?.count == 32,"app coin is a single signed request")
+    let save = try VideoMutation.favorite(44).request(target:original,access:"local-fixture",timestamp:5)
+    check(save.0.post && save.1["access_key"] == nil && save.1["rid"] == "12" && save.1["add_media_ids"] == "44","favorite only the chosen media folder")
+    check((try? VideoMutation.coin(2).request(target:repost,access:nil,timestamp:1)) == nil &&
+          (try? VideoMutation.favorite(0).request(target:original,access:nil,timestamp:1)) == nil,"invalid costs and destinations refused")
+}
+try exerciseTripleActions()
+
 check(PlayerRestart.position(12.78,duration:90) == 12,"manual retry retains volatile progress without depending on history")
 check(PlayerRestart.position(85,duration:90) == 0 && PlayerRestart.position(84.999,duration:90) == 84,"within five seconds of the end starts over")
 check(PlayerRestart.position(12,duration:0) == 12 && PlayerRestart.position(.nan,duration:0) == nil && PlayerRestart.position(0,duration:90) == nil,"unknown clocks use the normal resume policy")

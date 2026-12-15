@@ -101,6 +101,8 @@ struct RateAction: View {
 struct VideoActionBar: View {
     let stats: VideoActionStats?
     let liked: Bool?
+    let disliked: Bool?
+    let dislikeEnabled: Bool
     let favorited: Bool?
     let coined: Bool
     let later: Bool
@@ -114,6 +116,8 @@ struct VideoActionBar: View {
     let cacheEnabled: Bool
     let shareURL: URL?
     let onLike: () -> Void
+    let onTriple: () -> Void
+    let onDislike: () -> Void
     let onCoin: () -> Void
     let onFavorite: () -> Void
     let onComment: () -> Void
@@ -150,34 +154,50 @@ struct VideoActionBar: View {
     }
     var body: some View {
         let shareText = metric(.share,fallback:"分享")
-        LazyVGrid(columns:columns,alignment:.center,spacing:2) {
-            item("pai-action-like","点赞",metric(.like,fallback:"点赞"),
-                 liked == true ? "hand.thumbsup.fill" : "hand.thumbsup",
-                 active:liked == true,selected:liked == true,enabled:enabled && likeEnabled,action:onLike)
-            item("pai-action-coin","投币",metric(.coin,fallback:"投币"),
-                 coined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
-                 active:coined,selected:coined,enabled:enabled && coinEnabled,action:onCoin)
-            item("pai-action-favorite","收藏",metric(.favorite,fallback:"收藏"),
-                 favorited == true ? "star.fill" : "star",
-                 active:favorited == true,selected:favorited == true,enabled:enabled && favoriteEnabled,action:onFavorite)
-            item("pai-action-comment","评论",metric(.reply,fallback:"评论"),"bubble.left",
-                 enabled:enabled,action:onComment)
-            if let shareURL {
-                ShareLink(item:shareURL) { face(shareText,"square.and.arrow.up",false) }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("pai-action-share")
-                    .accessibilityLabel("分享")
-                    .accessibilityValue(shareText)
-                    .accessibilityHint("分享当前视频")
+        VStack(spacing:2) {
+            LazyVGrid(columns:columns,alignment:.center,spacing:2) {
+                let text = metric(.like,fallback:"点赞")
+                Button(action:onLike) {
+                    face(text,liked == true ? "hand.thumbsup.fill" : "hand.thumbsup",liked == true)
+                }
+                .buttonStyle(LikePressStyle(longPress:onTriple))
+                .disabled(!enabled || !likeEnabled)
+                .accessibilityIdentifier("pai-action-like")
+                .accessibilityLabel("点赞").accessibilityValue(text)
+                .accessibilityHint("长按一键三连，确认后才会投币")
+                .accessibilityAddTraits(liked == true ? .isSelected : [])
+                item("pai-action-coin","投币",metric(.coin,fallback:"投币"),
+                     coined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
+                     active:coined,selected:coined,enabled:enabled && coinEnabled,action:onCoin)
+                item("pai-action-favorite","收藏",metric(.favorite,fallback:"收藏"),
+                     favorited == true ? "star.fill" : "star",
+                     active:favorited == true,selected:favorited == true,enabled:enabled && favoriteEnabled,action:onFavorite)
+                item("pai-action-comment","评论",metric(.reply,fallback:"评论"),"bubble.left",
+                     enabled:enabled,action:onComment)
             }
-            item("pai-action-later","稍后看",later ? "已添加" : "稍后看",
-                 later ? "clock.fill" : "clock",
-                 active:later,selected:later,enabled:enabled && laterEnabled,action:onLater)
-            item("pai-action-note","笔记","笔记","square.and.pencil",
-                 enabled:enabled,action:onNote)
-            item("pai-action-cache","缓存",saved ? "已缓存" : fetching ? "缓存中" : "缓存",
-                 saved ? "checkmark.circle.fill" : "arrow.down.to.line",
-                 active:saved,selected:saved,enabled:enabled && cacheEnabled,action:onCache)
+            let count = typeSize.isAccessibilitySize ? 2 : (shareURL == nil ? 4 : 5)
+            let secondary = Array(repeating:GridItem(.flexible(minimum:44),spacing:4,alignment:.top),count:count)
+            LazyVGrid(columns:secondary,alignment:.center,spacing:2) {
+                item("pai-action-dislike","点踩",disliked == true ? "已踩" : "点踩",
+                     disliked == true ? "hand.thumbsdown.fill" : "hand.thumbsdown",
+                     active:disliked == true,selected:disliked == true,enabled:enabled && dislikeEnabled,action:onDislike)
+                if let shareURL {
+                    ShareLink(item:shareURL) { face(shareText,"square.and.arrow.up",false) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("pai-action-share")
+                        .accessibilityLabel("分享")
+                        .accessibilityValue(shareText)
+                        .accessibilityHint("分享当前视频")
+                }
+                item("pai-action-later","稍后看",later ? "已添加" : "稍后看",
+                     later ? "clock.fill" : "clock",
+                     active:later,selected:later,enabled:enabled && laterEnabled,action:onLater)
+                item("pai-action-note","笔记","笔记","square.and.pencil",
+                     enabled:enabled,action:onNote)
+                item("pai-action-cache","缓存",saved ? "已缓存" : fetching ? "缓存中" : "缓存",
+                     saved ? "checkmark.circle.fill" : "arrow.down.to.line",
+                     active:saved,selected:saved,enabled:enabled && cacheEnabled,action:onCache)
+            }
         }
         .padding(.vertical,4).padding(.horizontal,2)
         .background(.quaternary.opacity(0.55),in:.rect(cornerRadius:16))
@@ -221,6 +241,7 @@ struct DetailPlayer: View {
     @State private var unfollow:ActionTarget?
     @State private var showSummary = false
     @State private var coinTarget:ActionTarget?
+    @State private var tripleTarget:ActionTarget?
     @State private var pickingCache = false
     @State private var showingCaptions = false
     @State private var projectionPanel = false
@@ -263,7 +284,7 @@ struct DetailPlayer: View {
     }
     private var editing:Bool {
         area == 1 || drawerOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
-            coinTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
+            coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
     }
     private var playbackLayout:some View {
         GeometryReader { geo in
@@ -387,7 +408,7 @@ struct DetailPlayer: View {
             drawerOpen = false
         }
         .onChange(of:library.historyScope) {
-            updatingFolders = nil; unfollow = nil; coinTarget = nil
+            updatingFolders = nil; unfollow = nil; coinTarget = nil; tripleTarget = nil
             if !engine.reloadAfterLogin() { close() }
         }
         .onDisappear { if expanded || !engine.inFullScreen { engine.stop() } }
@@ -455,8 +476,17 @@ struct DetailPlayer: View {
             }
         }
     }
+    private var interactionSheets:some View {
+        playbackSheets.sheet(item:$tripleTarget) { request in
+            VideoTripleSheet(target:request,engine:engine,totals:reactions?.stats) { result,reload in
+                guard target?.id == request.id else { return }
+                actions = result
+                if reload { reloadActions += 1 }
+            }
+        }
+    }
     var body:some View {
-        playbackSheets.sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
+        interactionSheets.sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
         .sheet(isPresented:$tools) {
             NavigationStack { BulletPreferences().toolbar { Button("完成") { tools = false } } }
         }
@@ -849,21 +879,30 @@ struct DetailPlayer: View {
         return VideoActionBar(
             stats: reactions?.stats ?? entry.actionStats,
             liked: reactions?.liked,
+            disliked: reactions?.disliked,
+            dislikeEnabled: !engine.offline && !actionBusy && (target == nil || reactions?.disliked != nil),
             favorited: reactions?.favorite,
             coined: (reactions?.coins ?? 0) > 0,
             later: later,
             saved: saved,
             fetching: fetching,
             enabled: entry.aid > 0 && engine.ready,
-            likeEnabled: !actionBusy && (target == nil || reactions?.liked != nil),
-            coinEnabled: !actionBusy,
-            favoriteEnabled: !actionBusy,
+            likeEnabled: !engine.offline && !actionBusy && (target == nil || reactions?.liked != nil),
+            coinEnabled: !engine.offline && !actionBusy,
+            favoriteEnabled: !engine.offline && !actionBusy,
             laterEnabled: !library.changing.contains(entry.id),
             cacheEnabled: !((fetching || saved) && engine.parts.count < 2),
             shareURL: entry.link,
             onLike: {
                 guard let request = target else { library.showLogin = true; return }
                 Task { await change(request,follow:nil) }
+            },
+            onTriple: {
+                if let target { tripleTarget = target } else { library.showLogin = true }
+            },
+            onDislike: {
+                guard let request = target else { library.showLogin = true; return }
+                Task { await changeDislike(request) }
             },
             onCoin: {
                 if let target { coinTarget = target } else { library.showLogin = true }
@@ -877,6 +916,23 @@ struct DetailPlayer: View {
             onCache: { pickingCache = true }
         )
     }
+    private func changeDislike(_ request:ActionTarget) async {
+        guard target?.id == request.id,!actionInFlight.contains(request.id),let old = reactions?.disliked else { return }
+        actionInFlight.insert(request.id)
+        defer { actionInFlight.remove(request.id) }
+        do {
+            try await Service.shared.perform(.dislike(!old),for:request)
+            guard target?.id == request.id,!Task.isCancelled else { return }
+            actions?.applyDislike(!old)
+            engine.notice = old ? "已取消点踩" : "已点踩"
+        } catch is CancellationError {
+            return
+        } catch {
+            guard target?.id == request.id else { return }
+            engine.notice = error.localizedDescription
+            reloadActions += 1
+        }
+    }
     private func change(_ request:ActionTarget,follow:Bool?) async {
         guard request.id == target?.id,!actionInFlight.contains(request.id),let previous = reactions else { return }
         actionInFlight.insert(request.id)
@@ -888,13 +944,16 @@ struct DetailPlayer: View {
                 if request.id == target?.id { actions?.follows = follow }
             } else {
                 guard let wasLiked = previous.liked else { return }
-                _ = try await Service.shared.owned(.likeVideo,["aid":String(request.video.aid),"like":wasLiked ? "2" : "1"],user:request.owner)
+                try await Service.shared.perform(wasLiked ? .unlike : .like,for:request)
                 if request.id == target?.id {
                     actions?.applyLike(!wasLiked)
                     engine.notice = wasLiked ? "已取消点赞" : "已点赞"
                 }
             }
-        } catch { if request.id == target?.id { engine.notice = error.localizedDescription } }
+        } catch is CancellationError { return }
+        catch {
+            if request.id == target?.id { engine.notice = error.localizedDescription; reloadActions += 1 }
+        }
     }
     @ViewBuilder private var partList: some View {
         if let resume = engine.resumeSuggestion,
@@ -1029,7 +1088,73 @@ struct Listen: View {
 
 #if DEBUG && targetEnvironment(simulator)
 // Exercise the same detail and AVPlayer instance as a user. No test account or signed media URL in logs.
+// Both cold launches use the production disk index and Transport. The public
+// replay cannot fall back to the pinned fixture or reuse the warm player.
+struct ColdPlaybackCheck: View {
+    @Environment(Library.self) private var library
+    @State private var engine = Transport()
+    @State private var status = "正在读取磁盘缓存"
+    private var fixture:Bool { ProcessInfo.processInfo.arguments.contains("--fixture-cold") }
+    private var name:String { fixture ? "fixture-cold" : "offline" }
+
+    var body:some View {
+        VStack {
+            NativePlayer(engine:engine,landscape:false).aspectRatio(16/9,contentMode:.fit)
+            Text(fixture ? "上游样本 · 重启后播放" : "公网下载 · 重启后播放").font(.headline)
+            Text(status)
+            Text(engine.playbackDiagnostics).font(.caption.monospacedDigit())
+            Spacer()
+        }
+        .task(id:library.ready) { if library.ready { await verify() } }
+        .onDisappear { engine.stop() }
+    }
+
+    private func verify() async {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let prefix = fixture ? "Fixture cold" : "Offline"
+        func fail(_ message:String) {
+            status = message
+            PlaybackCheck.report("\(prefix) failed: \(message) pid=\(pid) " + engine.playbackDiagnostics,name:name)
+        }
+        let key:String
+        if fixture {
+            key = SampleTransfer.sample.key
+        } else {
+            guard let expected = try? String(contentsOf:PlaybackCheck.publicKey,encoding:.utf8),
+                  !expected.isEmpty,expected != SampleTransfer.sample.key else {
+                fail("未找到本轮公网缓存标记"); return
+            }
+            key = expected
+        }
+        guard library.account == nil,!library.privacy.locked,
+              let copy = library.stored.first(where:{ $0.id == key }),
+              copy.bytes > 0,CacheTransfer.size(copy.video) > 0,
+              copy.audio.map({ CacheTransfer.size($0) > 0 }) ?? true else {
+            fail("重启后缓存缺失"); return
+        }
+        engine.start(copy.item,library:library,jump:3,forcedPlay:true)
+        var last:Double?
+        var advances = 0
+        for _ in 0..<125 {
+            do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+            if engine.error != nil { break }
+            guard engine.playingCachedFiles(copy),engine.clock >= 3 else { last = nil; advances = 0; continue }
+            if let last,engine.clock > last { advances += 1 }
+            else if let last,engine.clock < last { advances = 0 }
+            last = engine.clock
+            if advances >= 3,engine.clock >= 4 {
+                status = "已从磁盘重播"
+                let source = fixture ? "upstream" : "public"
+                PlaybackCheck.report("\(prefix) passed: cold source=\(source) pid=\(pid) bytes=\(copy.bytes) advances=\(advances) " + engine.playbackDiagnostics,name:name)
+                return
+            }
+        }
+        fail("本地音视频未连续前进")
+    }
+}
+
 struct PlaybackCheck: View {
+    static var publicKey:URL { FileManager.default.temporaryDirectory.appendingPathComponent("public-cache-key.txt") }
     @State private var sample:Media?
     @State private var problemText:String?
     var body:some View {
@@ -1059,7 +1184,7 @@ struct PlaybackCheck: View {
 extension DetailPlayer {
     private func exerciseOffline() async {
         guard let sample = engine.source,CacheJob.valid(sample),library.account == nil else {
-            PlaybackCheck.report("Unavailable public cache sample",name:"offline"); return
+            PlaybackCheck.report("Unavailable public cache sample",name:"offline-warm"); return
         }
         library.enqueueCache([sample],quality:16,resources:CacheOptions(captions:true,danmaku:true))
         // Give simctl time to capture the online player before switching the existing view.
@@ -1071,35 +1196,40 @@ extension DetailPlayer {
                 guard let persisted = disk?.first(where:{ $0.id == copy.id }),
                       persisted.bytes > 0, CacheTransfer.size(persisted.video) > 0,
                       persisted.audio.map({ CacheTransfer.size($0) > 0 }) ?? true else {
-                    PlaybackCheck.report("Offline persistence failed",name:"offline"); return
+                    PlaybackCheck.report("Offline persistence failed",name:"offline-warm"); return
                 }
                 let dm = persisted.resources?.segments.count ?? 0
                 let cc = persisted.resources?.captions == true
                 if cc, (try? await CacheTransfer.captions(persisted))?.isEmpty != false {
-                    PlaybackCheck.report("Subtitle cache unreadable",name:"offline"); return
+                    PlaybackCheck.report("Subtitle cache unreadable",name:"offline-warm"); return
                 }
                 if let n = persisted.resources?.segments.min() {
                     do { _ = try await CacheTransfer.bullets(persisted,segment:n) }
-                    catch { PlaybackCheck.report("Danmaku cache unreadable",name:"offline"); return }
+                    catch { PlaybackCheck.report("Danmaku cache unreadable",name:"offline-warm"); return }
                 }
                 engine.start(persisted.item,library:library,jump:3)
                 for _ in 0..<100 {
                     do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
                     if engine.error != nil { break }
                     if engine.offline,engine.hasAdvancingTracks,engine.clock >= 4 {
-                        PlaybackCheck.report("Offline passed: bytes=\(persisted.bytes) danmakuSegments=\(dm) captions=\(cc) " + engine.playbackDiagnostics,name:"offline")
+                        guard engine.playingCachedFiles(persisted),persisted.id != SampleTransfer.sample.key else {
+                            PlaybackCheck.report("Warm replay did not use public cache files",name:"offline-warm"); return
+                        }
+                        do { try persisted.id.write(to:PlaybackCheck.publicKey,atomically:true,encoding:.utf8) }
+                        catch { PlaybackCheck.report("Unable to persist public cache key",name:"offline-warm"); return }
+                        PlaybackCheck.report("Warm replay passed: bytes=\(persisted.bytes) danmakuSegments=\(dm) captions=\(cc) " + engine.playbackDiagnostics,name:"offline-warm")
                         return
                     }
                 }
-                PlaybackCheck.report("Local playback failed " + engine.playbackDiagnostics,name:"offline"); return
+                PlaybackCheck.report("Local playback failed " + engine.playbackDiagnostics,name:"offline-warm"); return
             }
             if let job = library.cacheJobs.first(where:{ $0.id == sample.key }),job.state == .failed {
                 let reason = job.issue.contains("http") ? "network" : String(job.issue.prefix(100))
-                PlaybackCheck.report("Cache failed \(job.track) \(job.offset) / \(job.total) \(reason)",name:"offline"); return
+                PlaybackCheck.report("Cache failed \(job.track) \(job.offset) / \(job.total) \(reason)",name:"offline-warm"); return
             }
             do { try await Task.sleep(for:.milliseconds(400)) } catch { return }
         }
-        PlaybackCheck.report("Cache timed out",name:"offline")
+        PlaybackCheck.report("Cache timed out",name:"offline-warm")
     }
     private func exercisePlayback() async {
         let fixture = ProcessInfo.processInfo.arguments.contains("--fixture")
@@ -1264,7 +1394,7 @@ struct PlayerActionsPreview: View {
     }()
     private static let sampleTarget = ActionTarget(PlayerActionsPreview.sampleMedia,owner:7,limit:2)!
     private static var seed: VideoResponseState {
-        VideoResponseState(PlayerActionsPreview.sampleTarget,Wire(["like":0,"favorite":0,"coin":0]))
+        VideoResponseState(PlayerActionsPreview.sampleTarget,Wire(["like":0,"dislike":0,"favorite":0,"coin":0]))
     }
     @State private var state = PlayerActionsPreview.seed
     @State private var status = "就绪"
@@ -1277,7 +1407,8 @@ struct PlayerActionsPreview: View {
                 Text("互动操作样本（构造响应）").font(.headline).accessibilityIdentifier("actions-probe")
                 Text(status).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("actions-status")
                 VideoActionBar(
-                    stats:state.stats, liked:state.liked, favorited:state.favorite,
+                    stats:state.stats, liked:state.liked, disliked:state.disliked, dislikeEnabled:true,
+                    favorited:state.favorite,
                     coined:(state.coins ?? 0) > 0, later:later, saved:saved, fetching:false,
                     enabled:true, likeEnabled:true, coinEnabled:true, favoriteEnabled:true,
                     laterEnabled:true, cacheEnabled:true, shareURL:state.target.video.link,
@@ -1290,6 +1421,11 @@ struct PlayerActionsPreview: View {
                         let next = state.liked != true
                         state.applyLike(next)
                         status = next ? "已点赞" : "已取消点赞"
+                    },
+                    onTriple:{ status = "等待三连确认" },
+                    onDislike:{
+                        state.applyDislike(state.disliked != true)
+                        status = state.disliked == true ? "已点踩" : "已取消点踩"
                     },
                     onCoin:{
                         let current = state.coins ?? 0

@@ -63,6 +63,7 @@ extension VideoActionStats {
 struct VideoResponseState {
     let target:ActionTarget
     var liked:Bool?
+    var disliked:Bool?
     var follows:Bool?
     var favorite:Bool?
     var coins:Int?
@@ -75,13 +76,15 @@ struct VideoResponseState {
             return ["0","1","true","false"].contains(field.text) ? field.yes : nil
         }
         liked = flag("like")
+        disliked = flag("dislike")
         follows = flag("attention")
         favorite = flag("favorite")
-        if let amount = Int(data["coin"].text),(0...2).contains(amount) { coins = amount }
+        if let amount = data["coin"].actionCount.intValue,(0...2).contains(amount) { coins = amount }
     }
     mutating func applyLike(_ value:Bool) {
         if let previous = liked,previous != value { stats?.add(value ? 1 : -1,to:.like) }
         liked = value
+        if value { disliked = false }
     }
     mutating func applyFavorite(_ value:Bool) {
         if let previous = favorite,previous != value { stats?.add(value ? 1 : -1,to:.favorite) }
@@ -119,9 +122,12 @@ struct VideoFolders {
         var original = Set<Int>()
         var seen = Set<Int>()
         for row in raw["list"].list {
-            let id = row["id"].int > 0 ? row["id"].int : row["fid"].int
-            guard id > 0 else { continue }
-            guard seen.insert(id).inserted,row["mid"].int == 0 || row["mid"].int == target.owner,
+            let primary = row["id"].actionCount.intValue
+            let fallback = row["fid"].actionCount.intValue
+            let owner = row["mid"].actionCount.intValue
+            let id = (primary ?? 0) > 0 ? primary : fallback
+            guard let id,id > 0,!row["id"].exists || primary != nil else { throw Failure("收藏夹编号不完整，请重新加载") }
+            guard seen.insert(id).inserted,!row["mid"].exists || owner == 0 || owner == target.owner,
                   ["0","1"].contains(row["fav_state"].text) else { throw Failure("收藏状态不完整，请重新加载") }
             entries.append(Entry(id:id,name:row["title"].text.trimmed.or("收藏夹"),count:max(0,row["media_count"].int),
                                  hidden:row["attr"].int & 1 == 1))

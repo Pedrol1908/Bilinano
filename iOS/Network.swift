@@ -71,7 +71,7 @@ private struct Profiles: Codable {
     struct Entry: Codable {
         let user: Account
         let values: [String:String]
-        // Not a cookie. Scoped to login devices and the first-party TV playback request.
+        // Not a cookie. Only used for first-party device, TV playback, coin and dislike requests.
         var hdAccess: String? = nil
     }
     var active = 0
@@ -119,6 +119,13 @@ private enum SessionVault {
             status = SecItemAdd(lookup.merging(attrs) { _, v in v } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Failure("登录信息未能写入钥匙串") }
+    }
+}
+
+private final class VideoActionSessionDelegate:NSObject,URLSessionTaskDelegate {
+    func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,
+                    newRequest request:URLRequest,completionHandler:@escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 
@@ -194,7 +201,7 @@ actor Service {
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
-    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false) async throws -> (Data, HTTPURLResponse) {
+    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false, videoAction:Bool = false) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
         let login = api.url.hasPrefix("https://passport.bilibili.com/")
@@ -202,7 +209,7 @@ actor Service {
         let session = override ?? (login ? [:] : cookies)
         if api.post && !login {
             guard let csrf = session["bili_jct"], !csrf.isEmpty else { throw Failure("请先登录", -101) }
-            fields["csrf"] = csrf
+            if api.url != Endpoint.coinVideoApp.url { fields["csrf"] = csrf }
             if api.url.contains("api.vc.bilibili.com/") ||
                 [Endpoint.likeDynamic.url,Endpoint.sendLiveDanmaku.url,Endpoint.deleteFeedItem.url,Endpoint.setFeedNotice.url].contains(api.url) {
                 fields["csrf_token"] = csrf
@@ -274,7 +281,11 @@ actor Service {
             return (Data(#"{"code":0,"data":{"captcha_key":"offline-unit-test"}}"#.utf8),response)
         }
         #endif
-        let (data, response) = try await http.data(for: request)
+        if videoAction {
+            guard !login, !asQuery, api.post, request.url?.query == nil, request.httpBody != nil,
+                  override == nil, json == nil, image == nil else { throw URLError(.badURL) }
+        }
+        let (data, response) = try await http.data(for: request, delegate:videoAction ? VideoActionSessionDelegate() : nil)
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse, response.url?.host == host else { throw URLError(.badServerResponse) }
@@ -368,6 +379,35 @@ actor Service {
         let data = try await exchange(.getReplyDetail,fields,override:[:])
         return try decode(data.0)
     }
+
+    // ActionRepository and VideoInteractionUseCase. Pass credentials only to the
+    // selected user's first-party endpoint, without redirects or resubmission.
+    func perform(_ step:VideoMutation,for target:ActionTarget) async throws {
+        try Task.checkCancellation()
+        let profiles = try SessionVault.read()
+        guard target.owner == profiles.active,let session = target.session,
+              profiles.scope?.session == session,cookies["DedeUserID"] == String(target.owner),
+              let current = profiles.entries.first(where:{ $0.user.id == target.owner }),
+              let stored = current.values["SESSDATA"],!stored.isEmpty,cookies["SESSDATA"] == stored else {
+            throw CancellationError()
+        }
+        guard let csrf = current.values["bili_jct"],!csrf.isEmpty,csrf == cookies["bili_jct"] else {
+            throw Failure("请重新登录",-101)
+        }
+        let (endpoint,fields) = try step.request(target:target,access:current.hdAccess,
+                                                 timestamp:Int(Date.now.timeIntervalSince1970))
+        let result = try await exchange(endpoint,fields,videoAction:true)
+        try Task.checkCancellation()
+        guard try SessionVault.read().scope?.session == session else { throw CancellationError() }
+        let root = try Wire(data:result.0)
+        guard let code = VideoMutation.responseCode(root) else { throw Failure("无法确认操作结果") }
+        guard !step.accepts(code) else { return }
+        if case .dislike = step,code == -101 {
+            throw Failure("点踩需要 App 鉴权，请通过 HD 或 TV 方式重新登录",-101)
+        }
+        throw Failure(step.title + "未完成（\(code)）",code)
+    }
+
     func owned(_ api: Endpoint, _ fields: [String:String], user: Int) async throws -> Wire {
         guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
         return try await request(api, fields)

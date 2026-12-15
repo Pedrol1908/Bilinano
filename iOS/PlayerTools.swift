@@ -158,16 +158,28 @@ struct CoinSheet: View {
             }
     }
     private func send() async {
-        guard let me = library.account,current,!sending,!done,let previous = paid, previous >= 0, (1...limit).contains(count), previous <= limit-count else { return }
+        guard library.account != nil,current,!sending,!done,let previous = paid, previous >= 0, (1...limit).contains(count), previous <= limit-count else { return }
         sending = true; error = nil
         defer { sending = false }
         do {
             let quantity = count, alsoLike = like && likeStatusKnown
-            _ = try await Service.shared.owned(.coinVideo,["aid":String(item.aid),"multiply":String(quantity),"select_like":alsoLike ? "1" : "0"],user:me.id)
+            let latest = try await Service.shared.playerRelation(request)
+            guard !Task.isCancelled,current else { return }
+            guard latest.coins == previous else {
+                paid = latest.coins
+                count = 1
+                error = "已投硬币数发生变化或无法核对，本次未提交。"
+                return
+            }
+            try await Service.shared.perform(.coin(quantity,alsoLike:alsoLike),for:request)
             guard !Task.isCancelled,current else { return }
             paid = previous+quantity; done = true
             didSend(previous+quantity,quantity,alsoLike)
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            guard !Task.isCancelled,current else { return }
+            paid = nil
+            self.error = "未能确认投币成功，请核对实际状态后再操作。"
+        }
     }
 }
 struct SendBullet: View {

@@ -346,7 +346,8 @@ struct PlayerFeedbackPill:View {
     }
     var body:some View {
         HStack(spacing:10) {
-            Image(systemName:value.icon).font(.body.weight(.semibold)).frame(width:24)
+            Image(systemName:value.icon).font(.body.weight(.semibold))
+                .frame(minWidth:24).fixedSize()
                 .contentTransition(.symbolEffect(.replace))
             if let progress = value.meter {
                 ViewThatFits(in:.horizontal) {
@@ -364,7 +365,7 @@ struct PlayerFeedbackPill:View {
                     .minimumScaleFactor(0.72).layoutPriority(1)
             }
         }
-        .padding(.horizontal,18).frame(minHeight:46)
+        .padding(.horizontal,18).padding(.vertical,6).frame(minHeight:46)
         .foregroundStyle(.white)
         .playerMaterial(Capsule())
         .accessibilityElement(children:.ignore)

@@ -48,6 +48,8 @@ struct BiliPaiApp: App {
                     RecoveryCheck()
                 } else if ProcessInfo.processInfo.arguments.contains("--fixture") {
                     LocalPlaybackCheck()
+                } else if ProcessInfo.processInfo.arguments.contains("--fixture-cold") || ProcessInfo.processInfo.arguments.contains("--public-cold") {
+                    ColdPlaybackCheck()
                 } else if ProcessInfo.processInfo.arguments.contains("--playback") {
                     PlaybackCheck()
                 } else { Root() }

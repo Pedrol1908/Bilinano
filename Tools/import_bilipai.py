@@ -89,7 +89,7 @@ getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getDynamicAuthorU
 getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
 getWatchLaterPage deleteMultipleFromWatchLater clearWatchLater copyWatchLaterToFavorite moveWatchLaterToFavorite
 batchDelFavResource copyFavResources moveFavResources cleanInvalidFavResource sortFavResources
-likeVideo hasLiked dealFavorite search getSpaceVideos getTrendingList getSearchSuggest
+likeVideo dislikeVideo hasLiked dealFavorite search getSpaceVideos getTrendingList getSearchSuggest
 getBangumiIndex getSeasonDetail getBangumiPlayUrl getBangumiPlayUrlLegacy generateQrCode pollQrCode
 generateHdQrCode pollHdQrCode getCaptcha getCountryList getWebKey sendSmsCode loginBySms loginByPassword
 sendSmsCodeByApp loginBySmsApp loginByPasswordApp
@@ -99,7 +99,7 @@ getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs
 getReplyReply addReply uploadCommentImage uploadPrivateMessageImage likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getUpowerRank getMemberGuard getSpaceMedalWall getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi updateBangumiFollowStatus updateBangumiFollowStatusBatch getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList
-reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
+reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo coinVideoApp getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
 searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
@@ -199,6 +199,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "VideoTriplePolicy.swift VideoTripleSheet.swift": "ApiClient AppSignUtils VideoActionSection ActionRepository VideoEngagementViewModel VideoInteractionUseCase VideoActionFeedbackPolicy VideoActionFeedbackMessagePolicy TripleActionVisualStatePolicy TripleActionMotionSpec VideoTriplePressState FavoriteFolderIdPolicy",
     "PlayerActions.swift VideoFolderSheet.swift": "ActionRepository UserActionRepository VideoEngagementViewModel VideoActionCountText VideoPlaybackViewModel VideoPlaybackPolicies VideoDetailFavoriteFolderOverlayAdapter FavoriteFolderIdPolicy FavoriteModels ListModels",
     "PlaybackInformation.swift": "VideoCodecSessionPolicy VideoSettingsPanel PiliPlaybackInformationDialog BluetoothAudioExperiencePolicy PlayerAudioBluetoothDialog VideoDecoderDiagnostics",
     "FullscreenTools.swift": "PlayerFeedbackGlass GestureLevelOverlay VideoPlayerGestureFeedback VideoCodecSessionPolicy VideoSettingsPanel VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerOverlay VideoPlayerZoomGestureModifier PlaybackSpeedPolicy SettingsModels VideoPlayerSection VideoPlayerGestureFeedback VideoPlayerSectionPolicy FullscreenPlayerOverlay PlayerGestureHandler GestureLevelOverlayPolicy VideoControlCenterMotion BottomControlBar TopControlBar PlayerEpisodeMenuPolicy",
@@ -279,6 +280,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoTriplePolicy.swift VideoTripleSheet.swift": ["VideoActionFeedbackPolicyTest","VideoActionFeedbackMessagePolicyTest","TripleActionVisualStatePolicyTest","TripleActionMotionSpecTest"],
     "ChapterControls.swift ChapterPolicy.swift": ["VideoGestureFeedbackPolicyTest", "GestureLevelOverlayPolicyTest", "PlayerPageBackdropPolicyTest"],
     "VideoQueuePolicy.swift PlayerDrawer.swift": ["EndScreenNextPromptPolicyTest", "VideoProgressScrubbingPolicyTest"],
     "ProgressHeatPolicy.swift": ["PbpProgressPolicyTest", "VideoProgressScrubbingPolicyTest"],
