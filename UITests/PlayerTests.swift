@@ -61,10 +61,21 @@ final class PlayerTests:XCTestCase {
     @MainActor func testPlayerSurface() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","-1"]
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","30"]
         app.launch()
+        defer {
+            // Preserve the actual frame on failure, even before the first control is found.
+            if (testRun?.failureCount ?? 0) > 0 {
+                try? XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("surface-diagnostic.png"))
+            }
+        }
         let play = app.buttons["pai-play"]
-        XCTAssertTrue(play.waitForExistence(timeout:35))
+        let found = play.waitForExistence(timeout:35)
+        if !found {
+            print("Local playback UI buttons",app.buttons.allElementsBoundByIndex.map { $0.identifier + " " + $0.label })
+            print("Cached sample unavailable",app.staticTexts["上游样本尚未缓存"].exists)
+        }
+        XCTAssertTrue(found)
         if play.label == "暂停" { play.tap() }
         func expectPlayLabel(_ label:String) {
             let predicate = NSPredicate(format:"label == %@",label)

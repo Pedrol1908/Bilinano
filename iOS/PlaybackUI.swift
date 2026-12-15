@@ -100,6 +100,7 @@ struct DetailPlayer: View {
     var jump: Int? = nil
     var playlist:[Media] = []
     var watchLater = false
+    var firstPlay: Bool? = nil
     @Environment(Library.self) private var library
     @State private var engine = Transport()
     @State private var chat = LiveChat()
@@ -521,7 +522,10 @@ struct DetailPlayer: View {
             if !Task.isCancelled,key == detailKey { relatedError = "相关推荐暂不可用" }
         }
     }
-    private func start() { engine.start(engine.source ?? item, library: library, jump: engine.original == nil ? jump : nil) }
+    private func start() {
+        let initial = engine.original == nil
+        engine.start(engine.source ?? item,library:library,jump:initial ? jump : nil,forcedPlay:initial ? firstPlay : nil)
+    }
     private func pageTab(_ title:String,_ id:Int) -> some View {
         Button { area = id } label: {
             Text(title).font(.subheadline.weight(area == id ? .bold : .medium))

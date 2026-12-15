@@ -135,7 +135,7 @@ struct PlayerSurface: View {
     @State private var requestedShots = false
     @AccessibilityFocusState private var focus: Bool
     private var preview: Double? { proposal ?? engine.dragPreview }
-    private var showing: Bool { visible || voiceOver || !engine.playing || engine.buffering || preview != nil }
+    private var showing: Bool { visible || voiceOver || focus || !engine.playing || engine.buffering || preview != nil }
     private var delay: Int? {
         PlayerSurfacePolicy.hideDelay(timeout,playing:engine.playing && !engine.buffering,
             accessible:voiceOver || focus,active:phase == .active && preview == nil)
@@ -172,6 +172,7 @@ struct PlayerSurface: View {
                 TimerAction(engine:engine)
                 if !expanded {
                     Button("使用系统播放控件") { UserDefaults.standard.set(false,forKey:"paiSurface") }
+                        .disabled(engine.inPictureInPicture)
                 }
             } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
                 .accessibilityLabel("更多播放操作")
@@ -188,6 +189,7 @@ struct PlayerSurface: View {
                 Image(systemName:engine.playing ? "pause.fill" : "play.fill").font(.title2)
                     .frame(width:50,height:50).background(.black.opacity(0.5),in:.circle)
             }.accessibilityLabel(engine.playing ? "暂停" : "播放").accessibilityIdentifier("pai-play")
+                .accessibilityFocused($focus)
             button("goforward","快进 \(amount) 秒") { engine.seek(engine.clock + Double(amount)) }
                 .background(.black.opacity(0.36),in:.circle)
         }
@@ -235,7 +237,7 @@ struct PlayerSurface: View {
         let delta = Int((target - engine.clock).rounded())
         let chapter = Chapter.at(target,in:engine.chapters)
         return VStack(spacing:4) {
-            if showShots, size.height >= 260, let image = shots?.frame(at:target) {
+            if showShots, !engine.offline, size.height >= 260, let image = shots?.frame(at:target) {
                 ShotTile(frame:image)
             }
             HStack(spacing:8) {
@@ -288,11 +290,11 @@ struct PlayerSurface: View {
             .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
             .shadow(color:.black.opacity(0.45),radius:2,y:1)
             .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:showing)
-            .accessibilityFocused($focus)
             .onChange(of:engine.controlsPulse) {
                 if visible && engine.playing && !voiceOver { visible = false } else { reveal() }
             }
             .onChange(of:engine.ready) { reveal() }
+            .onChange(of:focus) { if focus { reveal() } }
             .onChange(of:engine.playing) { reveal() }
             .onChange(of:expanded) { reveal() }
             .onChange(of:preview != nil) {

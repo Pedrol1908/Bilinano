@@ -33,7 +33,7 @@ struct BiliPaiApp: App {
                 } else if ProcessInfo.processInfo.arguments.contains("--surface-check") {
                     NavigationStack {
                         if let entry = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }) {
-                            DetailPlayer(item:entry.item,jump:3)
+                            DetailPlayer(item:entry.item,jump:3,firstPlay:false)
                         } else { Text("上游样本尚未缓存") }
                     }
                 } else if ProcessInfo.processInfo.arguments.contains("--subtitles") {
