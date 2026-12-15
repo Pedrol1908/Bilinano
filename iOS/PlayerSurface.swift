@@ -84,13 +84,13 @@ private struct ShotTile: View {
 private struct PlayerTimeline: View {
     let engine: Transport
     @Binding var drag: TimelineDrag?
+    @Binding var offerFine: Bool
     @AppStorage("playerFineScrub") private var fine = true
     @AppStorage("playerRelativeDrag") private var relative = false
     @AppStorage("playerSnap") private var snap = true
     let visible: Bool
     let finished: () -> Void
     let onFineGuide: () -> Void
-    @State private var offerFine = false
     @AppStorage("chapterPosition") private var position = 1
     @GestureState private var dragging = false
     @State private var targetKey: String?
@@ -185,15 +185,6 @@ private struct PlayerTimeline: View {
         .onDisappear { drag = nil; targetKey = nil }
         .frame(height:visible ? 30 : 2)
         .allowsHitTesting(visible && engine.ready && engine.duration > 0)
-        .confirmationDialog("开启上滑精准时间轴？",isPresented:$offerFine,titleVisibility:.visible) {
-            Button("开启") {
-                FineScrubGuide.markShown()
-                fine = true
-            }
-            Button("暂不",role:.cancel) {}
-        } message: {
-            Text("在进度条上按住并上滑，可更精细地定位。")
-        }
         .accessibilityElement()
         .accessibilityLabel("播放进度")
         .accessibilityValue(Format.clock(Int(time)) + " / " + Format.clock(Int(total)))
@@ -237,6 +228,7 @@ struct PlayerSurface: View {
     @State private var drag: TimelineDrag?
     @AppStorage("playerFineScrub") private var fine = true
     @State private var fineGuideVisible = false
+    @State private var offerFine = false
     @State private var shots: PlayerShots?
     @State private var requestedShots = false
     @AccessibilityFocusState private var focus: Bool
@@ -395,7 +387,7 @@ struct PlayerSurface: View {
         }
     }
     private func timeline(_ active:Bool) -> some View {
-        PlayerTimeline(engine:engine,drag:$drag,visible:active,finished:reveal,onFineGuide:beginFineGuide)
+        PlayerTimeline(engine:engine,drag:$drag,offerFine:$offerFine,visible:active,finished:reveal,onFineGuide:beginFineGuide)
             .padding(.horizontal,active ? 13 : 0)
     }
     private func beginFineGuide() {
@@ -497,6 +489,15 @@ struct PlayerSurface: View {
                     !Task.isCancelled, engine.source?.key == key, !engine.offline else { return }
                 shots = PlayerShots(data,duration:engine.duration)
             }
+        }
+        .confirmationDialog("开启上滑精准时间轴？",isPresented:$offerFine,titleVisibility:.visible) {
+            Button("开启") {
+                FineScrubGuide.markShown()
+                fine = true
+            }
+            Button("暂不",role:.cancel) {}
+        } message: {
+            Text("在进度条上按住并上滑，可更精细地定位。")
         }
     }
 }
