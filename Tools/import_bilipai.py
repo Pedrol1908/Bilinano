@@ -86,7 +86,7 @@ resume = kotlin("ResumePlaybackPolicy")
 # Resolve Retrofit annotations by method name, retaining the HTTP method.
 names = """
 getNavInfo getSpi getRecommendParams getPopularVideos getRankingVideos getRegionVideos getVideoInfo
-getRelatedVideos getPlayUrl getPlayUrlLegacy getTvPlayUrl getDanmakuSeg getReplyListLegacy getPlayerInfo getInteractEdgeInfo
+getRelatedVideos getPlayUrl getPlayUrlLegacy getTvPlayUrl getDanmakuSeg getDanmakuXml getReplyListLegacy getPlayerInfo getInteractEdgeInfo
 getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getDynamicAuthorUpdatesPortal getDynamicAuthorUpdatesPage getDynamicUplist getHistoryList
 getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
 getWatchLaterPage deleteMultipleFromWatchLater clearWatchLater copyWatchLaterToFavorite moveWatchLaterToFavorite
@@ -274,7 +274,7 @@ ports = {
     "Transport.swift PlaybackUI.swift": "DownloadListNavigationPolicy OfflineVideoRoutingPolicy VideoCodecSessionPolicy VideoSettingsPanel VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerSectionPolicy OfflineVideoPlayerScreen VideoDetailEntryWorkHandoff PlaybackLoadResult ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace VideoDetailPlaybackSessionEffects",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
-    "Danmaku.swift": "DanmakuProto DanmakuParser DataManager DanmakuManager AdvancedDanmakuData DanmakuMerger DanmakuSegmentWindowPolicy",
+    "Danmaku.swift": "DanmakuProto DanmakuParser DataManager DanmakuManager DanmakuContentRepository DanmakuPlaybackSyncPolicy VideoDanmakuRenderSurface DanmakuSettingsStore DanmakuSettingsPolicy AdvancedDanmakuData DanmakuMerger DanmakuSegmentWindowPolicy",
     "VideoQueuePolicy.swift PlayerDrawer.swift": "PlaylistManager EndScreenNextPromptPolicy PlayerUpNextAndDrawerOverlays VideoPlayerSection SettingsManager",
     "ProgressHeatPolicy.swift": "PbpModels PbpProgressPolicy DanmakuContentRepository DanmakuRepository VideoProgressScrubbingPolicy VideoRepository VideoPlaybackViewModel VideoPlayerSection VideoProgressBar PortraitProgressBar",
     "ContinuationPolicy.swift": "PlayerErrorRecoveryPolicy PlayerLifecyclePlaybackPolicy VideoPlayerSurfaceRecoveryEffects VideoPlaybackPolicies VideoPlayerZoomGestureModifier SharedContainerFreeDragPhysics VideoDetailFreeDragReturn VideoDetailInlineCollapseState TabletVideoLayout VideoPlayerOverlay ImmersiveStatusBarBackdrop InlineVideoStatusBarBackdrop VideoInfoDisplayPolicy VideoActionFeedbackPolicy CommentScrollMemory CommentReplyPreview RelatedVideoFilter RelatedVideoPublicationGate PlaylistTransportPreferences DownloadResumePolicy DownloadAssetPolicy DownloadPersistencePolicy DownloadTrackIntegrity OfflineEpisodeQueuePolicy LiveAudioOnlyPlaybackPolicy LiveDanmakuConnectionHealthPolicy PortraitPagerZoomAndKeyPolicy PortraitPagerSwitchPolicy HomeFeedRequestPolicy HomeFeedRequestCoordinator HomeFeedMergePolicy DynamicSettingsStore DynamicReturnAutoRefreshPolicy DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy HomeCoverReturnPrefetch ScrollCompactNavigation DampedDragAnimation AdvancedDanmakuData DanmakuMerger DanmakuSegmentWindowPolicy",
@@ -288,7 +288,8 @@ for targets, refs in ports.items():
 for target, cases in {
     "PlaybackSessionPolicy.swift": ["PlaybackPreferencesSettingsTest","PlaybackHeartbeatPolicyTest"],
     "Recovery.swift": ["PlayerErrorRecoveryPolicyTest","PlaybackStallRecoveryPolicyTest","VideoPlayerSurfacePolicyTest"],
-    "Danmaku.swift": ["DataManagerTimelineTest"],
+    "SubtitlePolicy.swift SubtitleUI.swift": ["BiliSubtitlePolicyTest", "SubtitleOverridePolicyTest", "SubtitleSeekEmulatorTest"],
+    "Danmaku.swift": ["DataManagerTimelineTest", "DanmakuPlaybackSyncPolicyTest", "DanmakuClickPolicyTest", "DanmakuClickCaptureTest"],
     "AuthorUpdates.swift AuthorPanel.swift": ["DynamicSettingsStoreTest","DynamicScreenStatePolicyTest","DynamicInteractionPolicyTest","DynamicMajorCardPolicyTest","DynamicRichTextPolicyTest"],
     "App.swift Design.swift CardPosters.swift": ["ScrollCompactNavigationPolicyTest","HomeCoverDecodeCacheTest","VideoCardScrollLiteVisualPolicyTest"],
     "VideoTriplePolicy.swift VideoTripleSheet.swift": ["VideoActionFeedbackPolicyTest","VideoActionFeedbackMessagePolicyTest","TripleActionVisualStatePolicyTest","TripleActionMotionSpecTest"],

@@ -28,15 +28,14 @@ enum DanmakuRules {
 
     enum Matcher: Equatable, Sendable {
         case keyword(String)
-        case regex(String)
+        case regex(NSRegularExpression)
         case userHash(String)
 
         func matches(_ content: String, userHash: String) -> Bool {
             switch self {
             case .keyword(let word):
                 return content.range(of: word, options: .caseInsensitive) != nil
-            case .regex(let pattern):
-                guard let expression = DanmakuRules.expression(pattern) else { return false }
+            case .regex(let expression):
                 let range = NSRange(content.startIndex..<content.endIndex, in: content)
                 return expression.firstMatch(in: content, options: [], range: range) != nil
             case .userHash(let rule):
@@ -46,6 +45,7 @@ enum DanmakuRules {
         }
     }
 
+    private static let lock = NSLock()
     private static var cache: [String: Matcher] = [:]
     private static var rejected = Set<String>()
 
@@ -56,9 +56,11 @@ enum DanmakuRules {
     // resolveDanmakuBlockRuleMatcher, with a small compiled-rule cache.
     static func matcher(_ rule: String) -> Matcher? {
         let normalized = rule.trimmed
+        lock.lock()
+        defer { lock.unlock() }
         if normalized.isEmpty || rejected.contains(normalized) { return nil }
         if let hit = cache[normalized] { return hit }
-        if cache.count > 1024 { cache.removeAll(); rejected.removeAll() }
+        if cache.count + rejected.count > 1024 { cache.removeAll(); rejected.removeAll() }
         guard let value = compile(normalized) else {
             rejected.insert(normalized)
             return nil
@@ -75,8 +77,8 @@ enum DanmakuRules {
             return body.isEmpty ? nil : .userHash(body)
         }
         if let body = regexBody(normalized) {
-            guard !body.isEmpty, expression(body) != nil else { return nil }
-            return .regex(body)
+            guard !body.isEmpty,let compiled = expression(body) else { return nil }
+            return .regex(compiled)
         }
         return .keyword(normalized)
     }

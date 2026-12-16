@@ -426,7 +426,10 @@ private struct PlaybackLayers:View {
                 }
             }
             if danmaku && !engine.bullets.isEmpty {
-                BulletOverlay(entries:engine.bullets,time:engine.clock)
+                TimelineView(.animation(minimumInterval:1.0/30.0,paused:!engine.playing || engine.buffering)) { _ in
+                    BulletOverlay(snapshot:engine.bullets,time:engine.bulletTime,
+                        videoBounds:engine.bulletBounds,hits:engine.bulletHits)
+                }
             }
             if engine.subtitles.mode != .off {
                 CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape || engine.inFullScreen)
@@ -650,6 +653,15 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         @objc private func tapped() {
             guard !engine.controlsLocked,engine.storyPrompt == nil else { return }
+            if !UIAccessibility.isVoiceOverRunning,!engine.inPictureInPicture,engine.ready,
+               engine.dragPreview == nil,!engine.storySwitching,
+               UserDefaults.standard.bool(forKey:"dmTap"),
+               UserDefaults.standard.object(forKey:"danmaku") as? Bool != false,
+               let layer = layers,
+               let row = engine.bulletHits.pick(tap.location(in:layer),at:engine.bulletTime,revision:engine.bullets.revision) {
+                engine.selectedBullet = BulletSelection(row:row)
+                return
+            }
             engine.controlsPulse &+= 1
         }
         func install(_ view:AVPlayerViewController,custom:Bool) {

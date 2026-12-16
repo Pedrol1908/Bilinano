@@ -2,9 +2,68 @@
 import SwiftUI
 import AVKit
 
+struct BulletSelection:Identifiable {
+    let id = UUID()
+    let row:Bullet
+}
+
+// The single-tap recognizer reads the last drawn rectangles. The transparent
+// overlay never intercepts drags, double taps, the scrubber, or VoiceOver.
+final class BulletHitMap:@unchecked Sendable {
+    struct Hit {
+        let rect:CGRect
+        let row:Bullet
+    }
+    private let lock = NSLock()
+    private var hits:[Hit] = []
+    private var revision:UUID?
+    private var time = 0.0
+    func clear() {
+        lock.withLock { hits = []; revision = nil }
+    }
+    func publish(_ drawn:[Hit],at time:Double,revision:UUID) {
+        lock.withLock { self.hits = drawn; self.time = time; self.revision = revision }
+    }
+    func pick(_ point:CGPoint,at time:Double,revision:UUID) -> Bullet? {
+        lock.withLock {
+            guard self.revision == revision,abs(self.time-time) < 0.4 else { return nil }
+            return hits.last { $0.rect.contains(point) }?.row
+        }
+    }
+}
+
+struct BulletMenu:View {
+    let row:Bullet
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("dmWords") private var words = ""
+    var body:some View {
+        NavigationStack {
+            List {
+                Text(row.rawText).textSelection(.enabled)
+                if row.likes > 0 { Label("\(row.likes)",systemImage:"hand.thumbsup") }
+                if row.duplicateCount > 1 { Label("相同内容 \(row.duplicateCount) 条",systemImage:"square.stack") }
+                if !row.userID.isEmpty,!row.mine(library.account?.id ?? 0) {
+                    let filtered = DanmakuRules.appendUserHash(words,userHash:row.userID)
+                    if DanmakuRules.parse(filtered) != DanmakuRules.parse(words) {
+                        Button("屏蔽该用户的弹幕",role:.destructive) {
+                            words = filtered
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("弹幕详情").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() } }
+        }.presentationDetents([.medium,.large])
+    }
+}
+
 struct BulletOverlay: View {
-    let entries: [Bullet]
-    let time: Double
+    let snapshot:BulletSnapshot
+    let time:Double
+    var videoBounds:CGRect = .zero
+    var hits:BulletHitMap? = nil
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("dmWords") private var words = ""
     @AppStorage("dmTop") private var top = false
@@ -14,35 +73,91 @@ struct BulletOverlay: View {
     @AppStorage("dmScale") private var scale = 1.0
     @AppStorage("dmDuration") private var duration = 7.0
     @AppStorage("dmArea") private var area = 1.0
+    @AppStorage("dmMerge") private var merge = true
+    @AppStorage("dmWindow") private var window = 15
+    @AppStorage("dmCount") private var count = 2
+    @AppStorage("dmSuppress") private var suppress = 0
+    @AppStorage("dmAdvanced") private var advanced = true
+    @AppStorage("dmTap") private var tap = false
+    @State private var prepared:BulletPresentation?
+    private struct Key:Equatable {
+        let revision:UUID
+        let options:BulletOptions
+    }
     var body: some View {
-        let filter = BulletFilter(words,top:top,bottom:bottom,scroll:scroll,color:color)
-        let speed = max(3.0, min(duration, 14.0))
-        let fontScale = max(0.6, min(scale, 2.0))
-        Canvas { context, size in
-            let lanes = max(1, min(10, Int(size.height * max(0.2,min(area,1.0)) / (25 * fontScale)) - 1))
-            var occupied = Array(repeating: -1.0, count: lanes)
-            var fixed = [4: -1.0, 5: -1.0]
-            context.addFilter(.shadow(color: .black.opacity(0.9), radius: 1, x: 1, y: 1))
-            for row in entries {
-                let t = time - row.start
-                if t < 0 { break }
-                if t > speed || !filter.allows(row) { continue }
-                let text = Text(row.text).font(.system(size: CGFloat(row.size) * 0.63 * fontScale, weight: row.bold ? .heavy : .semibold)).foregroundColor(Color(pai: row.color))
-                if row.mode == 4 || row.mode == 5 {
-                    guard t < 4, (fixed[row.mode] ?? -1) < row.start else { continue }
-                    fixed[row.mode] = row.start + 4
-                    context.draw(text, at: CGPoint(x: size.width / 2, y: row.mode == 4 ? size.height - 32 : 16))
-                    continue
-                }
-                guard let lane = occupied.firstIndex(where: { $0 <= row.start }) else { continue }
-                let resolved = context.resolve(text)
-                let width = resolved.measure(in: CGSize(width: 6000, height: 25)).width
-                let distance = size.width + width
-                occupied[lane] = row.start + speed * (width + 24) / max(1, distance)
-                let x = size.width - distance * t / speed
-                context.draw(resolved, at: CGPoint(x: x, y: CGFloat(lane+1) * 23 * fontScale), anchor: .leading)
+        let options = BulletOptions(words:words,top:top,bottom:bottom,scroll:scroll,color:color,
+            merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced)
+        let key = Key(revision:snapshot.revision,options:options)
+        Canvas { context,size in
+            guard let prepared,prepared.revision == key.revision,prepared.options == options,
+                  time.isFinite,size.width > 0,size.height > 0 else { return }
+            draw(prepared,in:&context,size:size)
+        }
+        .task(id:key) {
+            hits?.clear()
+            let next = await BulletPresentation.make(snapshot,options)
+            guard !Task.isCancelled else { return }
+            prepared = next
+        }
+        .onDisappear { hits?.clear() }
+        .opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func draw(_ timeline:BulletPresentation,in context:inout GraphicsContext,size:CGSize) {
+        let speed = max(3.0,min(duration,14.0))
+        let fontScale = max(0.6,min(scale,2.0))
+        let lanes = max(1,min(10,Int(size.height * max(0.2,min(area,1.0)) / (25*fontScale)) - 1))
+        var occupied = Array(repeating:-1.0,count:lanes)
+        var fixed = [4: -1.0,5: -1.0]
+        var drawn:[BulletHitMap.Hit] = []
+        var standard = context
+        standard.addFilter(.shadow(color:.black.opacity(0.9),radius:1,x:1,y:1))
+        for row in timeline.active(at:time,duration:max(4,speed)) {
+            let elapsed = time - row.start
+            let pinned = row.mode == 4 || row.mode == 5
+            guard elapsed < (pinned ? 4 : speed) else { continue }
+            let text = Text(row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
+                weight:row.bold ? .heavy : .semibold)).foregroundColor(Color(pai:row.color))
+            let resolved = standard.resolve(text)
+            let metrics = resolved.measure(in:CGSize(width:6000,height:120))
+            let center:CGPoint
+            if pinned {
+                guard (fixed[row.mode] ?? -1) <= row.start else { continue }
+                fixed[row.mode] = row.start + 4
+                center = CGPoint(x:size.width/2,y:row.mode == 4 ? size.height - 32 : 16)
+            } else {
+                guard let lane = occupied.firstIndex(where:{ $0 <= row.start }) else { continue }
+                let distance = size.width + metrics.width
+                occupied[lane] = row.start + speed * (metrics.width + 24) / max(1,distance)
+                let x = size.width + metrics.width/2 - distance * elapsed / speed
+                center = CGPoint(x:row.mode == 6 ? size.width-x : x,y:CGFloat(lane+1) * 23 * fontScale)
             }
-        }.opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
+            standard.draw(resolved,at:center)
+            if tap {
+                let rect = CGRect(x:center.x-metrics.width/2,y:center.y-metrics.height/2,width:metrics.width,height:metrics.height)
+                drawn.append(.init(rect:rect.insetBy(dx:-2,dy:-3),row:row))
+            }
+        }
+        hits?.publish(drawn,at:time,revision:timeline.revision)
+        let bounds = videoBounds.isEmpty || videoBounds.isInfinite ? CGRect(origin:.zero,size:size) : videoBounds
+        for row in timeline.advanced {
+            if row.start > time { break }
+            guard let spec = row.advanced,let ms = Int(exactly:((time-row.start)*1000).rounded(.down)),
+                  ms >= 0,ms < spec.durationMs else { continue }
+            var layer = context
+            layer.clip(to:Path(bounds))
+            let point = spec.position(at:ms)
+            layer.translateBy(x:bounds.minX + point.x*bounds.width,y:bounds.minY + point.y*bounds.height)
+            layer.opacity = spec.alpha(at:ms)
+            layer.rotate(by:.degrees(spec.rotateZ.truncatingRemainder(dividingBy:360)))
+            let yaw = spec.rotateY.truncatingRemainder(dividingBy:360) * .pi / 180
+            layer.scaleBy(x:cos(yaw),y:1)
+            if !spec.noStroke { layer.addFilter(.shadow(color:.black,radius:1,x:1,y:1)) }
+            let font = max(8,min(120,CGFloat(row.size)*bounds.width/672*fontScale))
+            let text = Text(row.text).font(.system(size:font,weight:row.bold ? .bold : .regular))
+                .foregroundColor(Color(pai:row.color))
+            layer.draw(text,at:CGPoint.zero,anchor:.topLeading)
+        }
     }
 }
 
@@ -569,7 +684,10 @@ struct DetailPlayer: View {
         }
         .sheet(isPresented:$showingSummary) { VideoSummary(item:entry, engine:engine) }
         .sheet(isPresented:$videoNotes) { VideoNoteSheet(item:entry,time:Int(engine.clock)) }
-        .sheet(isPresented:$sendingDM) { SendBullet(item:entry,time:engine.clock) }
+        .sheet(isPresented:$sendingDM) { SendBullet(item:entry,engine:engine) }
+        .sheet(item:Binding(get:{ engine.selectedBullet },set:{ engine.selectedBullet = $0 })) { selection in
+            BulletMenu(row:selection.row)
+        }
         .sheet(item:$updatingFolders) { request in
             VideoFolderSheet(target:request,engine:engine) { present in
                 if target?.id == request.id {

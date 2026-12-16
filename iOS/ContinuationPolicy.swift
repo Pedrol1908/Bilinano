@@ -258,11 +258,15 @@ enum VideoStatusBarBackdrop {
 // 677 DanmakuSegmentWindowPolicy.
 enum DanmakuSegmentWindow {
     static let segmentDurationMs = 360_000
-    static func index(positionMs: Double) -> Int { max(0, Int(floor((positionMs.isFinite ? max(0, positionMs) : 0) / Double(segmentDurationMs)))) + 1 }
+    static func index(positionMs: Double) -> Int {
+        guard positionMs.isFinite,positionMs > 0 else { return 1 }
+        guard let step = Int(exactly:floor(positionMs / Double(segmentDurationMs))),step < Int.max else { return Int.max }
+        return step + 1
+    }
     static func window(positionMs: Double, totalSegments: Int) -> [Int] {
         let total = max(1, totalSegments)
         let anchor = min(total, max(1, index(positionMs: positionMs)))
-        return [anchor - 1, anchor, anchor + 1].filter { $0 >= 1 && $0 <= total }
+        return (anchor > 1 ? [anchor-1] : []) + [anchor] + (anchor < total ? [anchor+1] : [])
     }
     static func shouldReplace(active: [Int], positionMs: Double, totalSegments: Int) -> Bool {
         Set(active) != Set(window(positionMs: positionMs, totalSegments: totalSegments))
@@ -293,7 +297,7 @@ struct DanmakuMergedItem: Equatable, Sendable {
 }
 enum DanmakuMergerPolicy {
     static func deduplicate(_ items: [DanmakuMergeItem]) -> [DanmakuMergeItem] {
-        var seen = Set<String>(); return items.filter { seen.insert($0.id).inserted }
+        var seen = Set<String>(); return items.filter { $0.id.isEmpty || seen.insert($0.id).inserted }
     }
     static func merge(_ source: [DanmakuMergeItem], intervalMs: Int = 15_000, countThreshold: Int = 2,
                       suppressThreshold: Int = 0, mergeIntoSingle: Bool = true) -> [DanmakuMergedItem] {
@@ -311,10 +315,14 @@ enum DanmakuMergerPolicy {
             }
             let base = batch[0], count = batch.count
             let text = count >= threshold ? base.text + " x\(count)" : base.text
-            output.append(DanmakuMergedItem(id:base.id,timeMs:base.timeMs,text:text,originalText:base.text,userID:base.userID,likes:batch.reduce(0){ $0 + $1.likes },count:count))
+            output.append(DanmakuMergedItem(id:base.id,timeMs:base.timeMs,text:text,originalText:base.text,userID:base.userID,likes:batch.reduce(0){ $0 + min(Int.max - $0,max(0,$1.likes)) },count:count))
         }
         for text in order {
             let items = groups[text] ?? []
+            if items.count == 1,let item = items.first {
+                output.append(DanmakuMergedItem(id:item.id,timeMs:item.timeMs,text:item.text,originalText:item.text,userID:item.userID,likes:item.likes,count:1))
+                continue
+            }
             var batch: [DanmakuMergeItem] = []
             for item in items {
                 if let first = batch.first, item.timeMs - first.timeMs > intervalMs { settle(batch); batch = [item] }
@@ -322,7 +330,7 @@ enum DanmakuMergerPolicy {
             }
             settle(batch)
         }
-        return output.sorted { $0.timeMs == $1.timeMs ? $0.id < $1.id : $0.timeMs < $1.timeMs }
+        return output.sorted { $0.timeMs < $1.timeMs }
     }
 }
 
@@ -339,6 +347,11 @@ struct AdvancedDanmaku: Equatable, Sendable {
         lhs.translationDurationMs == rhs.translationDurationMs && lhs.translationDelayMs == rhs.translationDelayMs &&
         lhs.noStroke == rhs.noStroke && lhs.easing == rhs.easing && lhs.path.count == rhs.path.count &&
         zip(lhs.path, rhs.path).allSatisfy { $0.x == $1.x && $0.y == $1.y }
+    }
+    func position(at elapsedMs:Int) -> (x:Double,y:Double) {
+        let linear = translationProgress(elapsedMs:elapsedMs)
+        let progress = easing == .quadraticEaseOut ? linear * (2 - linear) : linear
+        return pathPoint(at:progress)
     }
     func translationProgress(elapsedMs: Int) -> Double {
         guard elapsedMs > translationDelayMs, translationDurationMs > 0 else { return elapsedMs <= translationDelayMs ? 0 : 1 }

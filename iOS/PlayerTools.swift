@@ -11,9 +11,32 @@ struct BulletPreferences: View {
     @AppStorage("dmScale") private var scale = 1.0
     @AppStorage("dmDuration") private var duration = 7.0
     @AppStorage("dmArea") private var area = 1.0
+    @AppStorage("dmMerge") private var merge = true
+    @AppStorage("dmWindow") private var window = 15
+    @AppStorage("dmCount") private var count = 2
+    @AppStorage("dmSuppress") private var suppress = 0
+    @AppStorage("dmAdvanced") private var advanced = true
+    @AppStorage("dmOffset") private var offset = 0.0
+    @AppStorage("dmTap") private var tap = false
     @State private var importing = false
     var body: some View {
         Form {
+            Section("播放") {
+                Toggle("显示高级弹幕",isOn:$advanced)
+                Toggle("点按弹幕查看和屏蔽",isOn:$tap)
+                Stepper("时间偏移 \(offset, specifier: "%+.1f") 秒",value:$offset,in:-60...60,step:0.1)
+                if offset != 0 { Button("恢复同步") { offset = 0 } }
+            }
+            Section {
+                Toggle("合并重复弹幕",isOn:$merge)
+                if merge || suppress > 0 {
+                    Stepper("统计时长 \(window) 秒",value:$window,in:1...15)
+                }
+                if merge { Stepper("从 \(count) 条起显示次数",value:$count,in:2...10) }
+                Stepper(suppress == 0 ? "刷屏屏蔽已关闭" : "达到 \(suppress) 条时整组隐藏",value:$suppress,in:0...20)
+            } header: { Text("重复弹幕") } footer: {
+                Text("先应用屏蔽规则，再从第一条相同内容开始计时。关闭合并也可以单独隐藏刷屏弹幕。")
+            }
             Section("样式") {
                 control("不透明度",$opacity,0.2...1)
                 control("文字缩放",$scale,0.6...2)
@@ -184,7 +207,10 @@ struct CoinSheet: View {
 }
 struct SendBullet: View {
     let item: Media
-    let time: Double
+    let engine:Transport
+    @State private var time = 0.0
+    @State private var target:BulletWindow.Source?
+    @State private var owner:Int?
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var text = ""
@@ -214,14 +240,31 @@ struct SendBullet: View {
                     ToolbarItem(placement:.confirmationAction) { Button("发送") { Task { await send() } }.disabled(sending || text.trimmed.isEmpty) }
                 }
         }.interactiveDismissDisabled(sending).presentationDetents([.medium,.large])
+        .onAppear {
+            guard owner == nil,let me = library.account else { return }
+            owner = me.id
+            target = engine.postingTarget(for:item,user:me.id)
+            time = engine.clock
+        }
     }
     private func send() async {
-        guard let me = library.account, !sending else { return }
+        guard !sending else { return }
+        guard let me = library.account,me.id == owner,let target,target == engine.postingTarget(for:item,user:me.id),
+              time.isFinite,time >= 0,time <= Double(Int32.max)/1000 else {
+            message = "登录或播放内容已变化，请重新打开发送窗口"
+            return
+        }
         sending = true; defer { sending = false }
         let params = ["oid":String(item.cid),"aid":String(item.aid),"type":"1","msg":text.trimmed,"progress":String(Int(time*1000)),
                       "color":String(color),"fontsize":String(size),"mode":String(mode),"pool":"0","plat":"1"]
         do {
-            _ = try await Service.shared.owned(.sendDanmaku, params,user:me.id)
+            let data = try await Service.shared.owned(.sendDanmaku,params,user:me.id)
+            guard !Task.isCancelled,library.account?.id == me.id,target == engine.postingTarget(for:item,user:me.id) else {
+                close()
+                return
+            }
+            engine.echoBullet(.confirmed(data,text:text.trimmed,time:engine.bulletTime,mode:mode,
+                size:size,color:color,uid:me.id),target:target)
             close()
         } catch { message = error.localizedDescription }
     }

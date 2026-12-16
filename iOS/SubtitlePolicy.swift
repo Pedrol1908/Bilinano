@@ -6,6 +6,12 @@ enum CaptionMode: Int, CaseIterable {
     var label:String { ["关闭","主字幕","副字幕","双语"][rawValue] }
     var first:Bool { self == .primary || self == .bilingual }
     var second:Bool { self == .secondary || self == .bilingual }
+    // BiliSubtitlePolicy.normalizeSubtitleDisplayMode
+    func available(primary:Bool,secondary:Bool) -> Self {
+        guard self != .off,primary || secondary else { return .off }
+        if primary && secondary { return self }
+        return primary ? .primary : .secondary
+    }
 }
 
 enum CaptionAuto: Int, CaseIterable {

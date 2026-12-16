@@ -484,6 +484,11 @@ actor Service {
     func segment(cid: Int, number: Int, wifi:Bool = false) async throws -> Data {
         try await exchange(.getDanmakuSeg, ["type":"1","oid":"\(cid)","segment_index":"\(number)"],wifi:wifi).0
     }
+    func fallbackBullets(cid:Int) async throws -> Data {
+        guard cid > 0 else { throw Failure("无效的弹幕分段") }
+        let url = Endpoint.getDanmakuXml.url.replacingOccurrences(of:"{cid}",with:String(cid))
+        return try await exchange(Endpoint(url:url,post:false),[:],override:[:]).0
+    }
     func current() async throws -> Account? {
         let saved = try SessionVault.read()
         guard saved.current["SESSDATA"] != nil else { return nil }

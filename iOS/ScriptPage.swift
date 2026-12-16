@@ -113,7 +113,7 @@ private struct ScriptItem: View {
     @State private var selection: URL?
     @State private var error:String?
     @State private var playing = false
-    @State private var bullets:[Bullet] = []
+    @State private var bullets = BulletSnapshot()
     @State private var clock = 0.0
     private var streams:[(String,URL)] { PaiScript.streams(item) }
     var body: some View {
@@ -121,7 +121,7 @@ private struct ScriptItem: View {
             if playing {
                 ZStack {
                     VideoPlayer(player:player)
-                    if !bullets.isEmpty { BulletOverlay(entries:bullets,time:clock) }
+                    if !bullets.isEmpty { BulletOverlay(snapshot:bullets,time:clock) }
                 }.aspectRatio(16/9,contentMode:.fit)
                 if !script.manifest["danmakuFunctionName"].text.isEmpty && script.permissions.contains("DANMAKU_STREAM") {
                     Button("读取插件弹幕") { Task { await loadBullets() } }
@@ -147,7 +147,7 @@ private struct ScriptItem: View {
         }.navigationTitle(item["title"].text)
             .confirmationDialog("用系统播放器连接 \(selection?.host ?? "")？",isPresented:Binding(get:{selection != nil},set:{ if !$0 { selection = nil } }),titleVisibility:.visible,presenting:selection) { url in
                 Button("播放") {
-                    bullets = []; clock = 0
+                    bullets = BulletSnapshot(); clock = 0
                     player.replaceCurrentItem(with:AVPlayerItem(url:url)); playing = true; player.play()
                 }
             } message: { _ in Text("媒体服务器会收到播放请求和网络地址。") }
@@ -166,7 +166,7 @@ private struct ScriptItem: View {
         do {
             let data = try await ScriptRuntime.call(script,name:script.manifest["danmakuFunctionName"].text,args:["title":item["title"].text])
             let rules = PaiRules.active(scope:"danmaku")
-            bullets = data.list.prefix(10000).compactMap { row -> Bullet? in
+            let rows = data.list.prefix(10000).compactMap { row -> Bullet? in
                 let text = String(row["text"].text.prefix(300))
                 guard !text.isEmpty,row["timeMs"].int >= 0 else { return nil }
                 let mode = row["mode"].text
@@ -175,6 +175,7 @@ private struct ScriptItem: View {
                 return rules.transform(Bullet(start:Double(row["timeMs"].int)/1000,mode:mode == "top" ? 5 : mode == "bottom" ? 4 : 1,
                                               color:(color ?? 0xffffff) & 0xffffff,text:text))
             }.sorted { $0.start < $1.start }
+            bullets = BulletSnapshot(rows:rows)
         } catch { self.error = error.localizedDescription }
     }
 }

@@ -3404,5 +3404,112 @@ do {
 }
 let nestedHistory = VideoReport.page(Wire(["list":[["bvid":"BV1234567890","cid":11,"history":["cid":22],"title":"h"]],"cursor":["max":1,"view_at":1,"business":"archive"]]))
 check(nestedHistory.items.first?.cid == 22, "E03 history row prefers nested history.cid")
+check(CaptionMode.bilingual.available(primary:false,secondary:true) == .secondary &&
+      CaptionMode.bilingual.available(primary:true,secondary:false) == .primary,"one valid subtitle file keeps the surviving track")
+check(CaptionMode.off.available(primary:true,secondary:true) == .off &&
+      CaptionMode.primary.available(primary:false,secondary:false) == .off,"manual off and missing files leave subtitles disabled")
+check(CaptionMode.secondary.available(primary:true,secondary:false) == .primary &&
+      CaptionMode.primary.available(primary:false,secondary:true) == .secondary,"subtitle selection falls back to the available side")
+check(!PlaybackRemoteIntent.playIsNoop(requested:true,playing:false,buffering:false,interruption:false),
+      "a newly installed, paused player must receive play even with a prior request")
+// The real wire parser, source cache, filters and display model share these rows.
+// All fixtures are synthetic. No credential, network request or account write is needed.
+do {
+    func varint(_ raw:Int) -> [UInt8] {
+        var value = raw
+        var bytes:[UInt8] = []
+        while value >= 128 { bytes.append(UInt8(value & 127) | 128); value >>= 7 }
+        bytes.append(UInt8(value))
+        return bytes
+    }
+    func message(_ tag:Int,_ bytes:[UInt8]) -> [UInt8] {
+        varint(tag*8+2) + varint(bytes.count) + bytes
+    }
+    func entry(_ id:Int,_ text:String,mode:Int = 1,user:String = "alpha",likes:Int = 0,at:Int = 1000) -> [UInt8] {
+        var fields = [UInt8(8)] + varint(id)
+        fields += [16] + varint(at)
+        fields += [24] + varint(mode)
+        fields += message(7,Array(text.utf8))
+        fields += message(6,Array(user.utf8))
+        fields += [120] + varint(likes)
+        if id == 11 {
+            fields += message(12,Array("11".utf8))
+            fields += varint(28*8) + [2]
+            fields += varint(29*8) + [1]
+        }
+        return message(1,fields)
+    }
+    var fixture = entry(9,"同文",likes:4)
+    fixture += entry(10,"同文",user:"beta",likes:5)
+    fixture += entry(9,"同文",likes:4)
+    fixture += entry(0,"匿名") + entry(0,"匿名")
+    fixture += entry(11,"自己的",mode:6)
+    fixture += entry(12,#"[0,0,"1-0",4,"折线",30,0,336,219,2,1000,"true","","0","M0,0l100,0l0,100"]"#,mode:7)
+    fixture += entry(13,"[0,0]",mode:7)
+    fixture += entry(14,"ignored",mode:8)
+    let parsed = try Danmaku.parse(Data(fixture))
+    check(parsed.count == 7,"mode 7 survives the protobuf reader, invalid/script rows are skipped")
+    let reverse = parsed.first { $0.id == "11" }
+    check(reverse?.mode == 6 && reverse?.isSelf == true && reverse?.duplicateCount == 2,"wire metadata for reverse danmaku")
+    let advanced = parsed.last?.advanced
+    let middle = advanced?.position(at:2000)
+    check(advanced?.startTimeMs == 1000 && advanced?.content == "折线" && advanced?.position(at:500).x == 0,"advanced row starts at its media timestamp and honors delay")
+    check(abs((middle?.x ?? 0) - 100.0/672) < 0.0001 && abs((middle?.y ?? 0) - 50.0/438) < 0.0001,"quadratic easing respects path length")
+    check(advanced?.alpha(at:4000) == 0 && advanced?.translationProgress(elapsedMs:4000) == 1,"advanced row finishes with final opacity")
+    var cache = BulletWindow()
+    let session = UUID()
+    let identity = BulletWindow.Source(session:session,key:"A",cid:1,offline:false)
+    cache.move(to:identity,time:360,duration:3600)
+    let current = cache.next(now:1)!
+    check(current.segment == 2 && current.allowXML && cache.next(now:2) == nil,"one initial anchor request precedes neighbors")
+    let missing = cache.accept(current,rows:nil,now:2)
+    check(!missing,"failed requests are not empty segments")
+    let previous = cache.next(now:2)!
+    cache.accept(previous,rows:parsed,now:2)
+    let after = cache.next(now:3)!
+    cache.accept(after,rows:[],now:3)
+    check(cache.next(now:16.99) == nil && previous.segment == 1 && after.segment == 3,"healthy neighbors and empty results survive the retry interval")
+    let retry = cache.next(now:17)!
+    check(retry.segment == 2 && !retry.allowXML,"only the failed segment retries at 15 seconds")
+    cache.accept(retry,rows:[],now:17)
+    let rows = cache.rows
+    check(rows.filter { $0.text == "同文" }.count == 2 && rows.filter { $0.id.isEmpty }.count == 2,"IDs deduplicate without deleting independent anonymous records")
+    let merged = BulletOptions().visible(rows)
+    let first = merged.first { $0.rawText == "同文" }
+    check(first?.text == "同文 x2" && first?.likes == 9 && first?.id == "9" && first?.userID == "alpha","post-filter merge preserves the first identity and original text")
+    check(rows.first?.text == "同文" && BulletOptions(merge:false).visible(rows) == rows,"disabling merging restores independent rows")
+    let rules = DanmakuRules.appendUserHash("",userHash:"alpha")
+    let afterBlock = BulletOptions(words:rules).visible(rows)
+    check(afterBlock.first?.userID == "beta" && afterBlock.first?.text == "同文","blocking the first sender rebuilds the merge using raw rows")
+    check(!Bullet(userID:"12abc").mine(12) && Bullet(userID:"12").mine(12),"opaque hashes do not match numeric account IDs")
+    check(!BulletOptions(advanced:false).visible(rows).contains { $0.mode == 7 },"advanced visibility is independent of the standard layer")
+    let local = Bullet.confirmed(Wire(["dmid_str":"97"]),text:"本地",time:362,mode:1,size:25,color:0xffffff,uid:1)
+    let inserted = cache.add(local,for:identity)
+    let duplicate = cache.add(local,for:identity)
+    check(inserted && !duplicate && cache.rows.last?.text == "『 本地 』","confirmed echo inserts once, including while paused")
+    cache.move(to:identity,time:2500,duration:3600)
+    let stale = cache.next(now:20)!
+    cache.move(to:identity,time:360,duration:3600)
+    let returned = cache.next(now:21)!
+    let late = cache.accept(stale,rows:parsed,now:21)
+    check(!late && cache.pending == returned,"A-B-A seek discards stale completions")
+    cache.accept(returned,rows:[Bullet(start:362,text:"本地",id:"97")],now:22)
+    check(cache.rows.count == 1 && cache.rows.first == local,"server echo and replaced local timeline replay once")
+    let other = BulletWindow.Source(session:session,key:"B",cid:2,offline:true)
+    cache.move(to:other,time:360,duration:900)
+    let offline = cache.next(now:22)!
+    check(!offline.allowXML && cache.rows.isEmpty && !cache.add(local,for:identity),"offline and different-CID sources cannot reuse old data")
+    let xml = #"<i><d p="359.999,1,25,16777215,0,0,a,11">前</d><d p="360,5,18,7,0,0,b,12">后&amp;续</d><d p="720,6,25,7,0,0,c,13">第三</d><d p="1080,1,25,7">窗外</d></i>"#
+    let legacy = try Danmaku.parseXML(Data(xml.utf8))
+    check(legacy.count == 4 && legacy[1].text == "后&续" && legacy[1].userID == "b","legacy XML keeps IDs and exact boundaries")
+    cache.move(to:identity,time:360,duration:1800)
+    let xmlFirst = cache.next(now:24)!
+    cache.accept(xmlFirst,rows:legacy,now:24,wholeVideo:true)
+    check(cache.rows.map(\.id) == ["11","12","13"] && cache.next(now:25) == nil,"whole-video fallback is sliced into three disjoint segments")
+    cache.move(to:identity,time:720,duration:1800)
+    check(cache.rows.map(\.id) == ["12","13"],"window evicts the prior segment at exactly 720 seconds")
+    check((try? Danmaku.parseXML(Data("<!DOCTYPE i><i/>".utf8))) == nil,"reject XML declarations with externally defined types")
+    check(DanmakuSegmentWindow.index(positionMs:Double.greatestFiniteMagnitude) == Int.max,"extreme position never traps")
+}
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

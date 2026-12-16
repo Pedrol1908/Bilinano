@@ -167,7 +167,14 @@ enum SubtitleFontRegistry {
                     self?.message = track.label + " · " + error.localizedDescription
                 }
             }
-            if self?.selection == key { self?.busy = false }
+            guard let self,self.selection == key,!Task.isCancelled else { return }
+            self.busy = false
+            // A missing offline track must not hide a working companion track.
+            // Keep the selectors intact, so the user can retry either language.
+            if self.message != nil {
+                self.mode = value.available(primary:!self.rows(self.primary).isEmpty,
+                                            secondary:!self.rows(self.secondary).isEmpty)
+            }
         }
     }
 }
@@ -514,6 +521,20 @@ struct SubtitlePreview:View {
             }
             guard engine.hasAdvancingTracks else { throw Failure("双轨启动失败") }
             engine.pause()
+            let identity = session.identity
+            for (target,visible) in [(29.25,false),(4.0,true),(0.25,false),(4.0,true)] {
+                engine.seek(target)
+                for _ in 0..<60 {
+                    if engine.settledPreviewSeek(at:target) { break }
+                    try await Task.sleep(for:.milliseconds(80))
+                }
+                guard engine.settledPreviewSeek(at:target),session.identity == identity,session.mode == .bilingual,
+                      session.primary == zh,session.secondary == en else { throw Failure("字幕跳转时会话或双轨进度不符") }
+                for track in [zh,en] {
+                    let cue = CaptionDocument.row(session.rows(track),at:engine.clock,delay:session.offset)
+                    guard (cue != nil) == visible else { throw Failure("字幕静默段与回退不符") }
+                }
+            }
             prepared = true
             for _ in 0..<200 {
                 try await Task.sleep(for:.milliseconds(150))
@@ -523,7 +544,7 @@ struct SubtitlePreview:View {
                    CaptionDocument.row(session.rows(en),at:engine.clock,delay:session.offset) != nil {
                     try await Task.sleep(for:.seconds(1))
                     guard engine.inFullScreen,engine.hasAdvancingTracks else { continue }
-                    PlaybackCheck.report("Subtitles passed: reopened 3 chapters, cached zh/en, word spans, cancellation, swap, offset, full screen. " + engine.playbackDiagnostics,name:"subtitles")
+                    PlaybackCheck.report("Subtitles passed: reopened 3 chapters, cached zh/en, word spans, cancellation, swap, offset, silent gaps and backward seeks, full screen. " + engine.playbackDiagnostics,name:"subtitles")
                     return
                 }
             }

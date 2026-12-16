@@ -298,6 +298,7 @@ import MediaPlayer
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                resetBullets()
                 dragPreview = nil
                 showFeedback(nil)
             }
@@ -453,7 +454,9 @@ import MediaPlayer
               storyPrompt == nil,!storySwitching,candidate.time > clock,candidate.time < duration else { return }
         seek(candidate.time)
     }
-    private(set) var bullets: [Bullet] = []
+    private(set) var bullets = BulletSnapshot()
+    @ObservationIgnored let bulletHits = BulletHitMap()
+    var selectedBullet:BulletSelection?
     private(set) var resumeSuggestion: ResumeSuggestion?
     var suggestion: (cid: Int, position: Int)? {
         resumeSuggestion.map { (cid: $0.cid, position: $0.positionMs / 1000) }
@@ -629,8 +632,7 @@ import MediaPlayer
     @ObservationIgnored private var runner: Task<Void,Never>?
     @ObservationIgnored private var monitor: Task<Void,Never>?
     @ObservationIgnored private var comments: Task<Void,Never>?
-    @ObservationIgnored private var currentSegment = 0
-    @ObservationIgnored private var bulletWindow:[Int] = []
+    @ObservationIgnored private var bulletWindow = BulletWindow()
     @ObservationIgnored private var consumedCuts = Set<EpisodeCut.Kind>()
     @ObservationIgnored private var lastSaved = 0
     @ObservationIgnored private var hasPlayed = false
@@ -933,7 +935,7 @@ import MediaPlayer
             localCopy = copy
             if !audioOnly {
                 chapters = copy.resources?.chapters ?? []
-                subtitles.prepare(copy.resources?.availableCaptions ?? [],preferred:"",saved:copy,muted:volume == 0)
+                subtitles.prepare(copy.resources?.availableCaptions ?? [],preferred:"",saved:copy,muted:mutedByUser || volume == 0)
             }
             parts = OfflineParts.group(copy.item,all:library.stored.map(\.item))
             episodeGuide = EpisodeGuide(Wire(),media:copy.item,parts:parts)
@@ -1614,6 +1616,9 @@ import MediaPlayer
         lastCorrection = -Double.infinity
         pendingSeek = nil
         requestedTime = jump
+        // The previous item's waiting state must never consume the new item's play command.
+        playing = false
+        buffering = false
         requestedPlay = autoplay
         error = nil
         let session = AVAudioSession.sharedInstance()
@@ -1886,8 +1891,6 @@ import MediaPlayer
                 self.storyIssue = nil
                 if let streams = replacement {
                     self.save()
-                    self.comments?.cancel()
-                    self.bullets = []; self.currentSegment = 0
                     self.chapters = []
                     self.clearJumpSuggestion(); self.heat = nil; self.highlights = []
                     self.subtitles.reset()
@@ -1916,34 +1919,99 @@ import MediaPlayer
         }
     }
 
+    private func resetBullets() {
+        comments?.cancel()
+        comments = nil
+        bulletWindow = BulletWindow()
+        bullets = BulletSnapshot()
+        selectedBullet = nil
+        bulletHits.clear()
+    }
+
+    private var bulletSource:BulletWindow.Source? {
+        guard let item = source,item.cid > 0,!live,!audioOnly,let library,
+              historyScope == library.historyScope,owner == library.account?.id else { return nil }
+        return .init(session:iteration,key:item.key,cid:item.cid,offline:offline || localCopy != nil)
+    }
+
+    func postingTarget(for item:Media,user:Int) -> BulletWindow.Source? {
+        guard let identity = bulletSource,!identity.offline,user == owner,identity.key == item.key,
+              source?.bv == item.bv,item.cid == identity.cid,!storySwitching else { return nil }
+        return identity
+    }
+
+    func echoBullet(_ row:Bullet,target:BulletWindow.Source) {
+        guard target == bulletSource,!target.offline else { return }
+        updateBulletWindow(target)
+        if bulletWindow.add(row,for:target) {
+            bullets = BulletSnapshot(rows:bulletWindow.rows)
+        }
+    }
+
+    private func updateBulletWindow(_ identity:BulletWindow.Source) {
+        let previous = bulletWindow.pending
+        let changed = bulletWindow.move(to:identity,time:bulletTime,duration:duration)
+        if previous != bulletWindow.pending { comments?.cancel(); comments = nil }
+        if changed {
+            selectedBullet = nil
+            bullets = BulletSnapshot(rows:bulletWindow.rows)
+        }
+    }
+
+    var bulletBounds:CGRect {
+        guard let display,let overlay = display.contentOverlayView else { return .zero }
+        return overlay.convert(display.videoBounds,from:display.view)
+    }
+
+    var bulletTime:Double {
+        let offset = max(-60,min(60,UserDefaults.standard.double(forKey:"dmOffset")))
+        let current = player.currentTime().seconds
+        let position = pendingSeek == nil && current.isFinite && current >= 0 ? current : clock
+        return max(0,position-offset)
+    }
+
     private func fetchBullets() {
         #if DEBUG && targetEnvironment(simulator)
         if BranchPreview.enabled || testingMedia { return }
         #endif
-        guard let item = source, item.cid > 0 else { return }
-        let total = max(1, Int(ceil(max(1,duration) / 360)))
-        let window = DanmakuSegmentWindow.window(positionMs: max(0,clock) * 1000,totalSegments: total)
-        if bulletWindow == window { return }
-        bulletWindow = window
-        currentSegment = window.first ?? 1
-        comments?.cancel()
-        let token = iteration
-        let key = item.key
+        guard let identity = bulletSource,UserDefaults.standard.object(forKey:"danmaku") as? Bool != false else { return }
+        updateBulletWindow(identity)
+        guard let request = bulletWindow.next(now:ProcessInfo.processInfo.systemUptime) else { return }
         let copy = localCopy
         comments = Task { [weak self] in
-            var rows:[Bullet] = []
-            for segment in window {
-                if Task.isCancelled { return }
-                let part:[Bullet]
-                if let copy { part = (try? await CacheTransfer.bullets(copy,segment:segment)) ?? [] }
-                else { part = (try? await Danmaku.load(cid: item.cid, segment: segment)) ?? [] }
-                if Task.isCancelled { return }
-                rows += part
+            let result:(rows:[Bullet],whole:Bool)?
+            do {
+                try Task.checkCancellation()
+                if identity.offline {
+                    guard let copy,copy.item.cid == identity.cid else { throw Failure("没有本地弹幕") }
+                    #if DEBUG && targetEnvironment(simulator)
+                    if ProcessInfo.processInfo.arguments.contains("--surface-check"),copy.id == SampleTransfer.sample.key {
+                        // Only the UI fixture receives these synthetic comments. The actual
+                        // saved movie, clock, parser, filter, window and canvas are used.
+                        let xml = """
+                        <i><d p="0,1,25,16777215,0,0,a,501">前方高能</d>
+                        <d p="0.2,1,25,16777215,0,0,b,502">前方高能</d>
+                        <d p="1,7,36,65535,0,0,c,503">[0.1,0.32,"1-0.7",18,"轨迹测试",0,0,0.68,0.32,12,500,"false","","0"]</d></i>
+                        """
+                        result = (try Danmaku.parseXML(Data(xml.utf8)),true)
+                    } else {
+                        result = (try await CacheTransfer.bullets(copy,segment:request.segment),false)
+                    }
+                    #else
+                    result = (try await CacheTransfer.bullets(copy,segment:request.segment),false)
+                    #endif
+                } else {
+                    result = try await Danmaku.load(request)
+                }
+            } catch { result = nil }
+            guard let self,!Task.isCancelled,self.bulletWindow.pending == request else { return }
+            guard self.bulletSource == identity else { self.resetBullets(); return }
+            self.comments = nil
+            if self.bulletWindow.accept(request,rows:result?.rows,now:ProcessInfo.processInfo.systemUptime,
+                wholeVideo:result?.whole ?? false) {
+                self.bullets = BulletSnapshot(rows:self.bulletWindow.rows)
             }
-            var seen = Set<String>()
-            let unique = rows.filter { row in seen.insert("\(row.start)|(row.mode)|(row.userID)|(row.text)").inserted }.sorted { $0.start < $1.start }
-            guard let self,!Task.isCancelled,self.iteration == token,self.source?.key == key,self.bulletWindow == window else { return }
-            self.bullets = unique
+            self.fetchBullets()
         }
     }
     func jumpChapter(_ chapter:Chapter) {
@@ -1957,7 +2025,7 @@ import MediaPlayer
         refreshHighlights()
         let data = info["subtitle"]
         subtitles.prepare(CaptionTrack.read(data["subtitles"].list),preferred:data["lan"].text,
-                          saved:nil,muted:volume == 0)
+                          saved:nil,muted:mutedByUser || volume == 0)
     }
 
     func selectEpisode(_ row:EpisodeGuide.Row) {
@@ -2050,7 +2118,6 @@ import MediaPlayer
     }
     func play() {
         guard ready else { return }
-        if PlaybackRemoteIntent.playIsNoop(requested: requestedPlay, playing: player.timeControlStatus == .playing, buffering: buffering || player.timeControlStatus == .waitingToPlayAtSpecifiedRate, interruption: interruption.active) { return }
         if interruption.active {
             do { try AVAudioSession.sharedInstance().setActive(true) }
             catch { notice = "音频正在被其他应用使用，请稍后重试"; return }
@@ -2428,7 +2495,7 @@ import MediaPlayer
         story = nil; storyPrompt = nil; handledQuestion = nil
         storyDeadline = nil; storySeconds = nil; storySwitching = false
         resumeAfterQuestion = false; storyIssue = nil; choiceFailure = nil
-        comments?.cancel()
+        resetBullets()
         monitor?.cancel()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         finishToken = nil
@@ -2461,8 +2528,8 @@ import MediaPlayer
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorTracks = []; sponsorMarker = nil
         remoteSegments = []; sponsorMemory = SponsorDraftMemory(); sponsorCursor = SponsorCursor()
         applySponsorMute()
-        parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
-        clock = 0; duration = 0; quality = 0; currentSegment = 0; bulletWindow = []; lastSaved = 0
+        parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset()
+        clock = 0; duration = 0; quality = 0; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
         setTimer(0)
     }
@@ -2531,7 +2598,12 @@ import MediaPlayer
         guard commands.isEmpty else { return }
         let remote = MPRemoteCommandCenter.shared()
         let bindings: [(MPRemoteCommand, @MainActor (Transport) -> Void)] = [
-            (remote.playCommand, { $0.play() }),
+            (remote.playCommand, { session in
+                let status = session.player.timeControlStatus
+                guard !PlaybackRemoteIntent.playIsNoop(requested:session.requestedPlay,playing:status == .playing,
+                    buffering:status == .waitingToPlayAtSpecifiedRate,interruption:session.interruption.active) else { return }
+                session.play()
+            }),
             (remote.pauseCommand, { session in
                 guard session.interruption.active ||
                         !PlaybackRemoteIntent.pauseIsNoop(requested:session.requestedPlay,
@@ -2748,7 +2820,9 @@ extension Transport {
             if error != nil || (hasAdvancingTracks && clock >= 4) { break }
             try await Task.sleep(for:.milliseconds(150))
         }
-        guard hasAdvancingTracks,clock >= 4,audioHosts == [audio] else { throw Failure("视频切线后未能恢复双轨") }
+        guard requestedPlay,hasAdvancingTracks,clock >= 4,audioHosts == [audio] else {
+            throw Failure("视频切线后未能恢复双轨 wants=\(requestedPlay) buffering=\(buffering) clock=\(clock)")
+        }
         pause()
         // A stalled secondary resource must not reset the healthy video item.
         audioHosts = [slow,audio]
@@ -3104,6 +3178,11 @@ extension Transport {
         guard offline,source?.key == entry.id,hasAdvancingTracks,matches(player,entry.video) else { return false }
         if let audio = entry.audio { return matches(sound,audio) }
         return sound.currentItem == nil
+    }
+    func settledPreviewSeek(at target:Double) -> Bool {
+        pendingSeek == nil && audioSeek == nil && player.rate == 0 && sound.rate == 0 &&
+            abs(player.currentTime().seconds-target) < 0.15 && abs(sound.currentTime().seconds-audioTarget(target)) < 0.2 &&
+            abs(clock-target) < 0.15
     }
     var hasAdvancingTracks:Bool {
         guard player.currentItem?.status == .readyToPlay,player.timeControlStatus == .playing,
