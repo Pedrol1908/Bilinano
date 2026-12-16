@@ -157,15 +157,14 @@ struct VideoActionBar: View {
         VStack(spacing:2) {
             LazyVGrid(columns:columns,alignment:.center,spacing:2) {
                 let text = metric(.like,fallback:"点赞")
-                Button(action:onLike) {
+                ZStack {
                     face(text,liked == true ? "hand.thumbsup.fill" : "hand.thumbsup",liked == true)
+                        .opacity(enabled && likeEnabled ? 1 : 0.45)
+                        .accessibilityHidden(true).allowsHitTesting(false)
+                    VideoLikeControl(enabled:enabled && likeEnabled,selected:liked == true,
+                                     count:text,tap:onLike,triple:onTriple)
                 }
-                .buttonStyle(LikePressStyle(longPress:onTriple))
-                .disabled(!enabled || !likeEnabled)
-                .accessibilityIdentifier("pai-action-like")
-                .accessibilityLabel("点赞").accessibilityValue(text)
-                .accessibilityHint("长按一键三连，确认后才会投币")
-                .accessibilityAddTraits(liked == true ? .isSelected : [])
+                .frame(maxWidth:.infinity,minHeight:54)
                 item("pai-action-coin","投币",metric(.coin,fallback:"投币"),
                      coined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
                      active:coined,selected:coined,enabled:enabled && coinEnabled,action:onCoin)

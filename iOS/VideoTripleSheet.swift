@@ -1,36 +1,85 @@
 // GPL-3.0 · VideoActionSection, TripleActionMotionSpec and VideoEngagementViewModel.
 import SwiftUI
 
-// Exclusive recognition prevents a completed hold also toggling the like button.
-struct LikePressStyle:PrimitiveButtonStyle {
-    let longPress:() -> Void
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var held = false
-    init(longPress:@escaping () -> Void) { self.longPress = longPress }
-    func makeBody(configuration:Configuration) -> some View {
-        let hold = LongPressGesture(minimumDuration:0.9,maximumDistance:20)
-            .updating($held) { active,state,_ in state = active }
-        return configuration.label
-            .opacity(enabled ? 1 : 0.45)
-            .overlay(alignment:.top) {
-                Circle().trim(from:0,to:held ? 1 : 0)
-                    .stroke(Color.accentColor,style:StrokeStyle(lineWidth:2,lineCap:.round))
-                    .rotationEffect(.degrees(-90)).frame(width:32,height:32)
-                    .offset(y:-3).allowsHitTesting(false)
-                    .animation(held && !reduceMotion ? .linear(duration:0.9) : nil,value:held)
-            }
-            .contentShape(Rectangle())
-            .gesture(hold.exclusively(before:TapGesture()).onEnded { outcome in
-                guard enabled else { return }
-                switch outcome {
-                case .first(let completed): if completed { longPress() }
-                case .second: configuration.trigger()
-                }
-            })
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { if enabled { configuration.trigger() } }
-            .accessibilityAction(named:Text("一键三连")) { if enabled { longPress() } }
+import UIKit
+
+// A native button owns taps, keyboard and VoiceOver activation. A recognized
+// hold cancels that touch before the button can emit its primary action.
+struct VideoLikeControl:UIViewRepresentable {
+    let enabled:Bool
+    let selected:Bool
+    let count:String
+    let tap:() -> Void
+    let triple:() -> Void
+    static let holdSeconds:TimeInterval = 0.9
+
+    func makeCoordinator() -> Events { Events(self) }
+    func makeUIView(context:Context) -> UIButton {
+        let view = UIButton(type:.custom)
+        view.isAccessibilityElement = true
+        view.accessibilityIdentifier = "pai-action-like"
+        view.accessibilityLabel = "点赞"
+        view.accessibilityHint = "长按一键三连，确认后才会投币"
+        view.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name:"一键三连",target:context.coordinator,selector:#selector(Events.accessibleHold))
+        ]
+        view.addTarget(context.coordinator,action:#selector(Events.begin(_:)),for:.touchDown)
+        view.addTarget(context.coordinator,action:#selector(Events.cancel),for:[.touchCancel,.touchUpOutside,.touchDragExit])
+        view.addTarget(context.coordinator,action:#selector(Events.activate),for:.primaryActionTriggered)
+        let hold = UILongPressGestureRecognizer(target:context.coordinator,action:#selector(Events.hold(_:)))
+        hold.minimumPressDuration = Self.holdSeconds
+        hold.allowableMovement = 20
+        hold.cancelsTouchesInView = true
+        view.addGestureRecognizer(hold)
+        return view
+    }
+    func updateUIView(_ view:UIButton,context:Context) {
+        context.coordinator.owner = self
+        view.isEnabled = enabled
+        view.isSelected = selected
+        view.accessibilityValue = count
+        if !enabled { context.coordinator.cancel() }
+    }
+    func sizeThatFits(_ proposal:ProposedViewSize,uiView:UIButton,context:Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by:CGSize(width:44,height:54))
+    }
+    @MainActor final class Events:NSObject {
+        var owner:VideoLikeControl
+        private let ring = CAShapeLayer()
+        init(_ owner:VideoLikeControl) { self.owner = owner }
+        @objc func begin(_ button:UIButton) {
+            cancel()
+            guard owner.enabled,!UIAccessibility.isReduceMotionEnabled else { return }
+            let center = CGPoint(x:button.bounds.midX,y:button.bounds.minY+15)
+            ring.path = UIBezierPath(arcCenter:center,radius:15,startAngle:-CGFloat.pi/2,
+                                     endAngle:1.5 * CGFloat.pi,clockwise:true).cgPath
+            ring.fillColor = UIColor.clear.cgColor
+            ring.strokeColor = button.tintColor.cgColor
+            ring.lineWidth = 2
+            ring.lineCap = .round
+            button.layer.addSublayer(ring)
+            let draw = CABasicAnimation(keyPath:"strokeEnd")
+            draw.fromValue = 0
+            draw.toValue = 1
+            draw.duration = VideoLikeControl.holdSeconds
+            ring.add(draw,forKey:"hold")
+        }
+        @objc func cancel() { ring.removeAllAnimations(); ring.removeFromSuperlayer() }
+        @objc func activate() {
+            cancel()
+            if owner.enabled { owner.tap() }
+        }
+        @objc func accessibleHold() -> Bool {
+            guard owner.enabled else { return false }
+            owner.triple()
+            return true
+        }
+        @objc func hold(_ sender:UILongPressGestureRecognizer) {
+            cancel()
+            guard sender.state == .began,owner.enabled else { return }
+            (sender.view as? UIButton)?.cancelTracking(with:nil)
+            owner.triple()
+        }
     }
 }
 
