@@ -455,6 +455,7 @@ private final class BranchSurface:UIView {
 }
 private struct ScreenUnlock:View {
     let engine:Transport
+    @AppStorage("playerControlsTimeout") private var timeout = 0
     @State private var visible = true
     @State private var touch = 0
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -476,7 +477,8 @@ private struct ScreenUnlock:View {
         .task(id:touch) {
             // A paused picture, including the end frame, must keep an obvious
             // way out. VoiceOver always has access to the button.
-            do { try await Task.sleep(for:.seconds(3)) } catch { return }
+            guard let delay = PlayerSurfacePolicy.controlDelay(timeout,defaultSeconds:3) else { return }
+            do { try await Task.sleep(for:.seconds(delay)) } catch { return }
             visible = false
         }
     }

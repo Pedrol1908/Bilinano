@@ -126,7 +126,9 @@ final class PlayerTests:XCTestCase {
     @MainActor func testBilingualFullScreen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US","--ci-preview","--subtitles"]
+        // Use the same user-selectable window as the surface test. Under load,
+        // accessibility snapshots during an AVKit transition can take several seconds.
+        app.launchArguments = ["-AppleLanguages","(en)","-AppleLocale","en_US","--ci-preview","--subtitles","-playerControlsTimeout","30"]
         let capture = FileManager.default.temporaryDirectory.appendingPathComponent("bilipai-subtitles-captured")
         try? FileManager.default.removeItem(at:capture)
         app.launch()
@@ -148,6 +150,7 @@ final class PlayerTests:XCTestCase {
             if FileManager.default.fileExists(atPath:capture.path) { break }
             sleep(1)
         }
+        XCTAssertTrue(FileManager.default.fileExists(atPath:capture.path))
         XCTAssertEqual(app.state,.runningForeground)
         func openTools() {
             // Refresh the visibility window even when we found the button

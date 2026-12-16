@@ -2779,6 +2779,16 @@ for code in 0...8 {
 }
 check(PlayerSurfacePolicy.allowCollapse(7,tall:true,paused:false) && !PlayerSurfacePolicy.allowCollapse(7,tall:false,paused:false),"mixed tall and wide rule")
 check(PlayerSurfacePolicy.allowCollapse(4,tall:false,paused:true) && !PlayerSurfacePolicy.allowCollapse(4,tall:true,paused:false),"pause-only rule")
+check(PlayerSurfacePolicy.controlDelay(0,defaultSeconds:5) == 5 &&
+      PlayerSurfacePolicy.controlDelay(0,defaultSeconds:3) == 3,"native tools and shield keep their default intervals")
+check(PlayerSurfacePolicy.controlDelay(-1,defaultSeconds:3) == nil &&
+      PlayerSurfacePolicy.controlDelay(-1,defaultSeconds:5) == nil,"never hide also applies to the fullscreen lock")
+check([8,15,30].allSatisfy { seconds in
+    PlayerSurfacePolicy.controlDelay(seconds,defaultSeconds:5) == seconds &&
+    PlayerSurfacePolicy.controlDelay(seconds,defaultSeconds:3) == seconds
+},"selected duration applies to both native fullscreen controls")
+check(PlayerSurfacePolicy.controlDelay(-3,defaultSeconds:5) == 5 &&
+      PlayerSurfacePolicy.controlDelay(300,defaultSeconds:3) == 3,"invalid values fall back to the per-control default")
 check(PlayerSurfacePolicy.hideDelay(-1,playing:true,accessible:false,active:true) == nil,"permanent controls")
 check(PlayerSurfacePolicy.hideDelay(15,playing:true,accessible:false,active:true) == 15,"selected controls timeout")
 check(PlayerSurfacePolicy.hideDelay(8,playing:true,accessible:true,active:true) == nil && PlayerSurfacePolicy.hideDelay(8,playing:false,accessible:false,active:true) == nil,"readers and pause keep controls visible")

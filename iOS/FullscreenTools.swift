@@ -87,15 +87,17 @@ import AVKit
         button.setImage(UIImage(systemName:needsSound ? "speaker.slash.fill" : "slider.horizontal.3"),for:.normal)
         button.accessibilityLabel = needsSound ? "选择声音与全屏播放设置" : "全屏播放设置"
         button.isHidden = engine.storyPrompt != nil || engine.live || engine.controlsLocked
-        guard !UIAccessibility.isVoiceOverRunning else { return }
+        let selection = UserDefaults.standard.integer(forKey:"playerControlsTimeout")
+        guard !UIAccessibility.isVoiceOverRunning,
+              let delay = PlayerSurfacePolicy.controlDelay(selection,defaultSeconds:5) else { return }
         hide = Task { [weak self] in
-            do { try await Task.sleep(for:.seconds(5)) } catch { return }
+            do { try await Task.sleep(for:.seconds(delay)) } catch { return }
             // Keep the control reachable while paused, at the end or during
             // buffering. Count a fresh interval once playback resumes.
             while let playback = self?.engine, !playback.playing || playback.buffering {
                 do { try await Task.sleep(for:.milliseconds(500)) } catch { return }
                 guard self?.engine.playing == true,self?.engine.buffering == false else { continue }
-                do { try await Task.sleep(for:.seconds(5)) } catch { return }
+                do { try await Task.sleep(for:.seconds(delay)) } catch { return }
             }
             guard !Task.isCancelled,!UIAccessibility.isVoiceOverRunning else { return }
             self?.button.isHidden = true

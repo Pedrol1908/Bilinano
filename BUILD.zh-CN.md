@@ -46,6 +46,7 @@ python3 Tools/verify_delivery.py build build/preview
 - 构建 133 起，检查 player-drawer.png 和横向的 player-expanded.png。testPlayerSurface 还会打开全屏侧栏，点选“中段”，验证回到 00:08 时保持暂停。热度曲线和待播队列的策略用构造数据测试，另需真机核对来自 B 站的分段弹幕、实际推荐续播和交互。不得把离线样本的章节面板当成公网推荐验证。
 - 构建 132 起，testPlayerSurface 在 iPhone 检查展开时窗口变成横向，返回后恢复竖向。检查 fixture 里的双轨静音、音量恢复、自动跳过及撤销，另用真机核对方向锁定、竖屏按钮、精调和评论时间跳转。若服务器返回 412，记录出错阶段并保留原始证据，不得将本机样本算作公开播放或下载重播通过。
 - 构建 130 起增加 testPlayerSurface。它从上游样本的真实本机缓存进入播放详情，操作暂停、全屏、播放、再暂停和退出。检查 player-inline.png 和 player-expanded.png、原有的 testBilingualFullScreen 以及两个短信测试。另检验 authors.png、loopback.png、loopback-check.txt 与 HTTP 分段读取记录。
+- 构建 136 的双语字幕全屏测试使用与画内控件测试相同的 30 秒隐藏设置，核对截图回执、倍速、章节、比例和锁定解锁。默认全屏设置和解锁按钮分别保留 5 秒和 3 秒，选择从不时保持可见。
 - 构建 136 起，独立运行两次听视频。第一进程把上游本地 M4A 加入队列，定位到 8 秒并播放、暂停保存。第二进程打开自动续播选项后只进入听视频页，核对实际起播点与上一进程保存值相同，并确认同一个音频文件在播放。核对 listen-jobs.txt 的两个独立进程、listen-seed-check.txt、listen-resume-check.txt 和 listen-resume.png。两进程都不计入 18 个基础场景，也不能复用双轨复播的进程。此测试不涉及登录或云端写入。
 - 构建 135 起，testPlayerActions 还要在合成页面长按点赞，验证只触发三连入口且计数没变。点踩后单击点赞应取消点踩。普通字号第二排有分享时改为五项，辅助字号保持两列。模型测试单独验证顺序、重复与乱序回调、收藏夹变化、未知投币结果、会话变化、点踩方向和 App/Web 选路，不访问真实账户。测试页不提交真实三连。真实扣币不可撤销，不得代操作。
 - 构建 135 起，在上游样本缓存通过后，单独启动进程从磁盘复播。核对 fixture-cold.png、fixture-cold-job.txt、fixture-cold-check.txt，检查进程号、实际文件、播放时钟与音轨连续前进。该进程不计入 18 项基础场景。公网样本必须先通过 playback-check.txt、实际下载、同一进程的 offline-warm-check.txt，再重启核对对应缓存。offline.png、offline-check.txt、jobs.txt 中最后的进程号必须来自新的公网缓存复播进程。禁止用本地样本补公网结果。冷启动检查验证实际使用本地文件，物理断网仍需真机验证。

@@ -100,9 +100,15 @@ struct PlayerShots: Sendable {
 }
 
 enum PlayerSurfacePolicy {
+    // Native full-screen tools and the lock shield have different defaults,
+    // but must both respect the timeout selected in the player settings.
+    static func controlDelay(_ selection:Int,defaultSeconds:Int) -> Int? {
+        guard selection != -1 else { return nil }
+        return [8,15,30].contains(selection) ? selection : defaultSeconds
+    }
     static func hideDelay(_ selection: Int, playing: Bool, accessible: Bool, active: Bool) -> Int? {
-        guard active, playing, !accessible, selection != -1 else { return nil }
-        return [8,15,30].contains(selection) ? selection : 4
+        guard active, playing, !accessible else { return nil }
+        return controlDelay(selection,defaultSeconds:4)
     }
     enum Rule: Int, CaseIterable {
         case off, paused, always
