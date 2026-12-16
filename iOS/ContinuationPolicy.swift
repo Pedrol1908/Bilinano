@@ -255,3 +255,399 @@ enum VideoStatusBarBackdrop {
         return leftover <= 1 ? 0 : (leftover / 2).rounded(.down)
     }
 }
+
+// 677 DanmakuSegmentWindowPolicy.
+enum DanmakuSegmentWindow {
+    static let segmentDurationMs = 360_000
+    static func index(positionMs: Double) -> Int { max(0, Int(floor((positionMs.isFinite ? max(0, positionMs) : 0) / Double(segmentDurationMs)))) + 1 }
+    static func window(positionMs: Double, totalSegments: Int) -> [Int] {
+        let total = max(1, totalSegments)
+        let anchor = min(total, max(1, index(positionMs: positionMs)))
+        return [anchor - 1, anchor, anchor + 1].filter { $0 >= 1 && $0 <= total }
+    }
+    static func shouldReplace(active: [Int], positionMs: Double, totalSegments: Int) -> Bool {
+        Set(active) != Set(window(positionMs: positionMs, totalSegments: totalSegments))
+    }
+    static func shouldRequest(active: [Int], pending: [Int], inFlight: Bool, positionMs: Double, totalSegments: Int,
+                              hasMissing: Bool = false, sourceChanged: Bool = false) -> Bool {
+        let requested = Set(window(positionMs: positionMs, totalSegments: totalSegments))
+        if Set(active) == requested && !hasMissing && !sourceChanged { return false }
+        return !inFlight || Set(pending) != requested
+    }
+    static func shouldCancelPending(pending: [Int], positionMs: Double, totalSegments: Int) -> Bool {
+        !pending.isEmpty && Set(pending) != Set(window(positionMs: positionMs, totalSegments: totalSegments))
+    }
+}
+
+struct DanmakuMergeItem: Equatable, Sendable {
+    let id: String
+    let timeMs: Int
+    let text: String
+    let userID: String
+    let likes: Int
+    init(id: String = UUID().uuidString, timeMs: Int, text: String, userID: String = "", likes: Int = 0) {
+        self.id = id; self.timeMs = timeMs; self.text = text; self.userID = userID; self.likes = likes
+    }
+}
+struct DanmakuMergedItem: Equatable, Sendable {
+    let id: String; let timeMs: Int; let text: String; let originalText: String; let userID: String; let likes: Int; let count: Int
+}
+enum DanmakuMergerPolicy {
+    static func deduplicate(_ items: [DanmakuMergeItem]) -> [DanmakuMergeItem] {
+        var seen = Set<String>(); return items.filter { seen.insert($0.id).inserted }
+    }
+    static func merge(_ source: [DanmakuMergeItem], intervalMs: Int = 15_000, countThreshold: Int = 2,
+                      suppressThreshold: Int = 0, mergeIntoSingle: Bool = true) -> [DanmakuMergedItem] {
+        guard !source.isEmpty else { return [] }
+        let threshold = max(2, countThreshold), suppress = max(0, suppressThreshold)
+        var groups: [String: [DanmakuMergeItem]] = [:]
+        var order: [String] = []
+        for item in source { if groups[item.text] == nil { order.append(item.text) }; groups[item.text, default: []].append(item) }
+        var output: [DanmakuMergedItem] = []
+        func settle(_ batch: [DanmakuMergeItem]) {
+            guard !batch.isEmpty, !(suppress > 0 && batch.count >= suppress) else { return }
+            if batch.count == 1 || !mergeIntoSingle {
+                for item in batch { output.append(DanmakuMergedItem(id:item.id,timeMs:item.timeMs,text:item.text,originalText:item.text,userID:item.userID,likes:item.likes,count:1)) }
+                return
+            }
+            let base = batch[0], count = batch.count
+            let text = count >= threshold ? base.text + " x\(count)" : base.text
+            output.append(DanmakuMergedItem(id:base.id,timeMs:base.timeMs,text:text,originalText:base.text,userID:base.userID,likes:batch.reduce(0){ $0 + $1.likes },count:count))
+        }
+        for text in order {
+            let items = groups[text] ?? []
+            var batch: [DanmakuMergeItem] = []
+            for item in items {
+                if let first = batch.first, item.timeMs - first.timeMs > intervalMs { settle(batch); batch = [item] }
+                else { batch.append(item) }
+            }
+            settle(batch)
+        }
+        return output.sorted { $0.timeMs == $1.timeMs ? $0.id < $1.id : $0.timeMs < $1.timeMs }
+    }
+}
+
+enum DanmakuEasing: Equatable, Sendable { case linear, quadraticEaseOut }
+struct AdvancedDanmaku: Equatable, Sendable {
+    let content: String; let startTimeMs: Int; let durationMs: Int; let startX: Double; let startY: Double
+    let alphaStart: Double; let alphaEnd: Double; let rotateZ: Double; let rotateY: Double
+    let endX: Double; let endY: Double; let translationDurationMs: Int; let translationDelayMs: Int
+    let noStroke: Bool; let easing: DanmakuEasing; let path: [(x: Double, y: Double)]
+    static func == (lhs: AdvancedDanmaku, rhs: AdvancedDanmaku) -> Bool {
+        lhs.content == rhs.content && lhs.startTimeMs == rhs.startTimeMs && lhs.durationMs == rhs.durationMs &&
+        lhs.startX == rhs.startX && lhs.startY == rhs.startY && lhs.alphaStart == rhs.alphaStart && lhs.alphaEnd == rhs.alphaEnd &&
+        lhs.rotateZ == rhs.rotateZ && lhs.rotateY == rhs.rotateY && lhs.endX == rhs.endX && lhs.endY == rhs.endY &&
+        lhs.translationDurationMs == rhs.translationDurationMs && lhs.translationDelayMs == rhs.translationDelayMs &&
+        lhs.noStroke == rhs.noStroke && lhs.easing == rhs.easing && lhs.path.count == rhs.path.count &&
+        zip(lhs.path, rhs.path).allSatisfy { $0.x == $1.x && $0.y == $1.y }
+    }
+    func translationProgress(elapsedMs: Int) -> Double {
+        guard elapsedMs > translationDelayMs, translationDurationMs > 0 else { return elapsedMs <= translationDelayMs ? 0 : 1 }
+        return min(1, max(0, Double(elapsedMs - translationDelayMs) / Double(translationDurationMs)))
+    }
+    func alpha(at elapsedMs: Int) -> Double {
+        guard durationMs > 0 else { return alphaEnd }
+        let p = min(1, max(0, Double(elapsedMs) / Double(durationMs)))
+        return alphaStart + (alphaEnd - alphaStart) * p
+    }
+    func pathPoint(at progress: Double) -> (x: Double, y: Double) {
+        guard let first = path.first else { return (startX, startY) }
+        guard path.count > 1 else { return first }
+        let p = min(1, max(0, progress.isFinite ? progress : 0))
+        var lengths: [Double] = []
+        var total = 0.0
+        for i in 1..<path.count { let dx = path[i].x - path[i-1].x, dy = path[i].y - path[i-1].y; let l = hypot(dx, dy); lengths.append(l); total += l }
+        guard total > 0 else { return first }
+        var remaining = p * total
+        for i in 0..<lengths.count {
+            if remaining <= lengths[i] || i == lengths.count - 1 {
+                let t = lengths[i] > 0 ? min(1, remaining / lengths[i]) : 1
+                return (path[i].x + (path[i+1].x - path[i].x) * t, path[i].y + (path[i+1].y - path[i].y) * t)
+            }
+            remaining -= lengths[i]
+        }
+        return path.last ?? first
+    }
+}
+enum AdvancedDanmakuParser {
+    static let referenceWidth = 672.0, referenceHeight = 438.0
+    private static func coord(_ value: Double, width: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        let normalized = abs(value) <= 1 ? value : value / width
+        return min(1, max(0, normalized))
+    }
+    static func parse(_ text: String, startTimeMs: Int) -> AdvancedDanmaku? {
+        guard let data = text.data(using: .utf8), let raw = try? JSONSerialization.jsonObject(with: data),
+              let row = raw as? [Any], row.count >= 7, let duration = (row[3] as? NSNumber)?.doubleValue,
+              duration.isFinite, duration > 0, let content = row[4] as? String, !content.isEmpty,
+              let bx = (row[0] as? NSNumber)?.doubleValue, let by = (row[1] as? NSNumber)?.doubleValue else { return nil }
+        let startX = coord(bx, width: referenceWidth), startY = coord(by, width: referenceHeight)
+        let alphaRange = (row[2] as? String ?? "").split(separator: "-").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        let alphaStart = alphaRange.count >= 1 ? min(1, max(0, alphaRange[0])) : 1
+        let alphaEnd = alphaRange.count >= 2 ? min(1, max(0, alphaRange[1])) : alphaStart
+        let rz = (row[5] as? NSNumber)?.doubleValue ?? 0, ry = (row[6] as? NSNumber)?.doubleValue ?? 0
+        let ex = row.count > 7 ? (row[7] as? NSNumber)?.doubleValue : nil, ey = row.count > 8 ? (row[8] as? NSNumber)?.doubleValue : nil
+        let endX = ex.map { coord($0, width: referenceWidth) } ?? startX, endY = ey.map { coord($0, width: referenceHeight) } ?? startY
+        let td = row.count > 9 ? (row[9] as? NSNumber)?.doubleValue ?? 0 : 0, delay = row.count > 10 ? (row[10] as? NSNumber)?.doubleValue ?? 0 : 0
+        let noStroke: Bool = { if let b = row.count > 11 ? row[11] as? Bool : nil { return b }; if let s = row.count > 11 ? row[11] as? String : nil { return s.lowercased() == "true" }; return false }()
+        let easing: DanmakuEasing = row.count > 13 ? ((row[13] as? String) == "0" ? .quadraticEaseOut : .linear) : .linear
+        var path: [(x: Double, y: Double)] = []
+        if row.count > 14, let pathData = row[14] as? String, !pathData.isEmpty { path = parsePath(pathData) }
+        if path.isEmpty { path = [(startX, startY), (endX, endY)] }
+        else if let first = path.first, abs(first.x - startX) > 0.0001 || abs(first.y - startY) > 0.0001 { path.insert((startX, startY), at: 0) }
+        return AdvancedDanmaku(content: content, startTimeMs: startTimeMs, durationMs: Int((duration * 1000).rounded()),
+            startX: startX, startY: startY, alphaStart: alphaStart, alphaEnd: alphaEnd, rotateZ: rz, rotateY: ry,
+            endX: endX, endY: endY, translationDurationMs: Int((max(0, td) * 1000).rounded()),
+            translationDelayMs: Int(max(0, delay).rounded()), noStroke: noStroke, easing: easing, path: path)
+    }
+    private static func parsePath(_ source: String) -> [(x: Double, y: Double)] {
+        let chars = Array(source)
+        var i = 0; var command: Character = "M"; var cx = 0.0, cy = 0.0; var points: [(x: Double, y: Double)] = []
+        func number() -> Double? {
+            while i < chars.count, chars[i] == " " || chars[i] == "," { i += 1 }
+            guard i < chars.count else { return nil }
+            let start = i; if chars[i] == "-" || chars[i] == "+" { i += 1 }
+            var digits = false
+            while i < chars.count, chars[i].isNumber { digits = true; i += 1 }
+            if i < chars.count, chars[i] == "." { i += 1; while i < chars.count, chars[i].isNumber { digits = true; i += 1 } }
+            guard digits, let value = Double(String(chars[start..<i])), value.isFinite, abs(value) < 1e9 else { return nil }
+            return value
+        }
+        while i < chars.count {
+            let ch = chars[i]
+            if ch.isLetter { command = ch; i += 1; if command == "Z" || command == "z" { break } ; continue }
+            guard command == "M" || command == "m" || command == "L" || command == "l" || command == "H" || command == "h" || command == "V" || command == "v" else { break }
+            guard let a = number() else { break }
+            if command == "H" || command == "h" { cx = command == "h" ? cx + a : a; points.append((coord(cx, width: referenceWidth), coord(cy, width: referenceHeight))); command = command == "H" ? "L" : "l"; continue }
+            if command == "V" || command == "v" { cy = command == "v" ? cy + a : a; points.append((coord(cx, width: referenceWidth), coord(cy, width: referenceHeight))); command = command == "V" ? "L" : "l"; continue }
+            guard let b = number() else { break }
+            if command == "m" || command == "l" { cx += a; cy += b } else { cx = a; cy = b }
+            points.append((coord(cx, width: referenceWidth), coord(cy, width: referenceHeight)))
+            if command == "M" { command = "L" } else if command == "m" { command = "l" }
+        }
+        return points
+    }
+}
+
+// C01 VideoInfoDisplayPolicy / VideoActionFeedbackPolicy.
+struct VideoFeedbackPlacement: Equatable, Sendable { enum Anchor: Equatable, Sendable { case bottomCenter, bottomTrailing }; let anchor: Anchor; let bottomInset: Double; let sideInset: Double }
+enum VideoInfoPolicy {
+    static func initialExpanded(hasDescription: Bool, hasTags: Bool, defaultExpanded: Bool) -> Bool { defaultExpanded && (hasDescription || hasTags) }
+    static func ownerStats(followers: Int?, videos: Int?, format: (Int) -> String = { String($0) }) -> [String] {
+        var rows: [String] = []
+        if let followers, followers >= 0 { rows.append(format(followers) + "粉丝") }
+        if let videos, videos >= 0 { rows.append(format(videos) + "视频") }
+        return rows
+    }
+    static func descriptionTargets(_ text: String) -> [String] {
+        var targets: [String] = []
+        let ns = text as NSString
+        let url = try? NSRegularExpression(pattern: "(?:https?|ftp|file)://[^\\s]+", options: [.caseInsensitive])
+        var occupied: [NSRange] = []
+        for m in url?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] { occupied.append(m.range); targets.append(ns.substring(with: m.range)) }
+        let bv = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9])BV[a-zA-Z0-9]{10}(?![A-Za-z0-9])", options: [.caseInsensitive])
+        for m in bv?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            if occupied.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) { continue }
+            let id = ns.substring(with: m.range); targets.append("https://www.bilibili.com/video/" + id)
+        }
+        return targets
+    }
+    static func feedbackPlacement(fullscreen: Bool, landscape: Bool, bottomInset: Double) -> VideoFeedbackPlacement {
+        fullscreen && landscape ? VideoFeedbackPlacement(anchor:.bottomTrailing,bottomInset:bottomInset,sideInset:bottomInset) : VideoFeedbackPlacement(anchor:.bottomCenter,bottomInset:bottomInset,sideInset:0)
+    }
+    static func likeBurst(bottomInset: Double) -> VideoFeedbackPlacement { VideoFeedbackPlacement(anchor:.bottomCenter,bottomInset:bottomInset + 64,sideInset:16) }
+}
+final class CommentScrollMemory {
+    final class Session { var index = 0; var offset = 0.0; let aid: Int; let sort: Int; init(aid: Int, sort: Int) { self.aid = aid; self.sort = sort } }
+    private var sessions: [String: Session] = [:]
+    func open(aid: Int, sort: Int) -> Session { let key = "\(aid)#\(sort)"; if let old = sessions[key] { return old }; let next = Session(aid: aid, sort: sort); sessions[key] = next; return next }
+    func save(_ session: Session, index: Int, offset: Double) { guard sessions["\(session.aid)#\(session.sort)"] === session else { return }; session.index = max(0, index); session.offset = offset.isFinite ? max(0, offset) : 0 }
+    func clear() { sessions.removeAll() }
+}
+enum CommentReplyPolicy {
+    static func targets(replyID: Int?, replyRoot: Int?) -> (root: Int, parent: Int) {
+        guard let replyID, replyID > 0 else { return (0, 0) }
+        let root = replyRoot ?? 0
+        return root > 0 ? (root, replyID) : (replyID, replyID)
+    }
+    static func message(_ text: String, replyName: String?, replyRoot: Int?) -> String {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = (replyName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let root = replyRoot, root > 0, !name.isEmpty { return " 回复 @\(name) : \(body)" }
+        return body
+    }
+    static func shouldRecover(code: Int, offsetPresent: Bool, oid: Int, type: Int, root: Int, target: Int) -> Bool {
+        code == 12006 && !offsetPresent && oid > 0 && type > 0 && root > 0 && target > 0 && target != root
+    }
+}
+enum RelatedVideoPolicy {
+    static func filter(_ items: [Media], predicate: (Media) -> Bool) -> [Media] { items.filter(predicate) }
+    static func dedupe(_ items: [Media]) -> [Media] {
+        var seen = Set<String>(); return items.filter { seen.insert("\($0.aid)#\($0.bv)#\($0.cid)").inserted }
+    }
+}
+final class RelatedNavigationGate {
+    private var token = UUID()
+    func prepare(_ commit: @escaping () -> Void) -> () -> Void {
+        let id = UUID(); token = id; var fired = false
+        return { [weak self] in guard !fired, self?.token == id else { return }; fired = true; commit() }
+    }
+    func invalidate() { token = UUID() }
+}
+struct RelatedRowAnchor: Equatable, Sendable {
+    let bvid: String; let cid: Int; let row: Int; let listIndex: Int; let offset: Double
+    func indexAfterReorder(_ items: [Media]) -> Int? { items.firstIndex { $0.bv == bvid && $0.cid == cid } }
+}
+
+// F02/F03 pure download safety helpers.
+struct ResumableDownloadPlan: Equatable, Sendable {
+    let append: Bool; let rangeStartBytes: Int64; let initialDownloadedBytes: Int64; let totalBytes: Int64; let alreadyComplete: Bool
+    static func resolve(existingBytes: Int64, totalBytes: Int64, acceptsRanges: Bool) -> Self {
+        let existing = max(0, existingBytes), total = max(0, totalBytes)
+        if total > 0, existing == total { return Self(append:false,rangeStartBytes:total,initialDownloadedBytes:total,totalBytes:total,alreadyComplete:true) }
+        if acceptsRanges, existing > 0, total == 0 || existing < total { return Self(append:true,rangeStartBytes:existing,initialDownloadedBytes:existing,totalBytes:total,alreadyComplete:false) }
+        return Self(append:false,rangeStartBytes:0,initialDownloadedBytes:0,totalBytes:total,alreadyComplete:false)
+    }
+}
+enum DownloadAssetPolicy {
+    static let parallelThreshold: Int64 = 8 * 1024 * 1024
+    static func shouldUseParallelChunks(supportsRanges: Bool, totalBytes: Int64, maxChunks: Int = 4) -> Bool { supportsRanges && totalBytes >= parallelThreshold && maxChunks > 1 }
+    static func chunkRanges(totalBytes: Int64, chunks: Int) -> [ClosedRange<Int64>] {
+        guard totalBytes > 0, chunks > 0 else { return [] }
+        let count = min(Int64(chunks), totalBytes)
+        var result: [ClosedRange<Int64>] = []; var start: Int64 = 0
+        for index in 0..<count { let remaining = totalBytes - start; let left = Int64(count - Int64(index)); let size = (remaining + left - 1) / left; result.append(start...(start + size - 1)); start += size }
+        return result
+    }
+    static func shouldReuseCompleted(totalBytes: Int64, outputBytes: Int64) -> Bool { totalBytes > 0 && outputBytes == totalBytes }
+    static func shouldDiscardCompleted(totalBytes: Int64, outputBytes: Int64) -> Bool { totalBytes > 0 && outputBytes > totalBytes }
+    static func completedChunkBytes(received: Int64, expected: Int64) -> Int64 { (1...max(1, expected)).contains(received) ? received : 0 }
+}
+
+// G02/G03/G05 continuation policies.
+enum LiveAudioPolicy {
+    static func bindsVideoSurface(audioOnly: Bool) -> Bool { !audioOnly }
+    static func rendersDanmaku(enabled: Bool, audioOnly: Bool) -> Bool { enabled && !audioOnly }
+}
+enum LiveForegroundPolicy {
+    static func shouldRebindSurface(audioOnly: Bool, hasView: Bool, hasPlayer: Bool) -> Bool { !audioOnly && hasView && hasPlayer }
+    static func shouldKick(requested: Bool, playing: Bool, readyOrBuffering: Bool, resumeIntent: Bool = true, suppressed: Bool = false) -> Bool { !suppressed && resumeIntent && requested && !playing && readyOrBuffering }
+    static func shouldResume(wasActive: Bool, userPaused: Bool, sameRoom: Bool, ended: Bool) -> Bool { wasActive && !userPaused && sameRoom && !ended }
+}
+enum LiveDanmakuHealthAction: Equatable, Sendable { case keepAlive, reconnect }
+struct LiveDanmakuHealth: Equatable, Sendable {
+    var connectedAtMs: Int64 = -1; var lastServerFrameAtMs: Int64 = 0; var lastHeartbeatReplyAtMs: Int64 = 0
+    var lastBusinessMessageAtMs: Int64 = 0; var disconnectedByUser = false
+    static func connected(atMs: Int64) -> Self { var h = Self(); h.connectedAtMs = atMs; return h }
+    func heartbeatReply(atMs: Int64) -> Self { guard !disconnectedByUser else { return self }; var n = self; n.lastServerFrameAtMs = atMs; n.lastHeartbeatReplyAtMs = atMs; return n }
+    func businessMessage(atMs: Int64) -> Self { guard !disconnectedByUser else { return self }; var n = self; n.lastServerFrameAtMs = atMs; n.lastBusinessMessageAtMs = atMs; return n }
+    func serverFrame(atMs: Int64) -> Self { guard !disconnectedByUser else { return self }; var n = self; n.lastServerFrameAtMs = atMs; return n }
+    func disconnected() -> Self { var n = self; n.disconnectedByUser = true; return n }
+    func action(atMs: Int64, timeoutMs: Int64 = 75_000) -> LiveDanmakuHealthAction {
+        if disconnectedByUser || connectedAtMs < 0 { return .keepAlive }
+        let observed = lastServerFrameAtMs > 0 ? lastServerFrameAtMs : connectedAtMs
+        return atMs - observed > timeoutMs ? .reconnect : .keepAlive
+    }
+}
+enum PortraitFeedPolicy {
+    static let maxCachedMetadata = 160
+    static func itemKey(bv: String, cid: Int, index: Int, previous: [String]) -> String {
+        let base = cid > 0 ? "\(bv)#\(cid)" : bv
+        guard !base.isEmpty else { return "page:\(index)" }
+        return previous.contains(base) ? "\(base)#\(index)" : base
+    }
+    static func canPage(zoomScale: Double, commentOverlay: Bool = false, upPreview: Bool = false, sheetProgress: Double = 0) -> Bool { !PlayerZoom.zoomed(zoomScale) && !commentOverlay && !upPreview && sheetProgress <= 0.001 }
+    static func shouldRestoreTemporaryRate(isCurrentPage: Bool, isLongPressing: Bool, locked: Bool) -> Bool { (isLongPressing || locked) && !isCurrentPage }
+    static func trimMetadata(order: [String], maxSize: Int = maxCachedMetadata, keep: Set<String>) -> [String] {
+        var keys = order
+        while keys.count > maxSize, let index = keys.firstIndex(where: { !keep.contains($0) }) { keys.remove(at: index) }
+        return keys
+    }
+}
+
+// H01/H03/H05 continuation policies.
+enum HomeFeedRequestPolicy {
+    static func requestColumns(_ columns: Int) -> Int { min(4, max(1, columns)) }
+    static func windowSizeType(columns: Int) -> Int { columns <= 2 ? 1 : columns == 3 ? 2 : 3 }
+    enum Flush: Int { case initial = 5, refresh = 6, append = 8 }
+    static func pull(flush: Flush) -> String { flush == .append ? "false" : "true" }
+}
+struct HomeFeedSourceCursors: Equatable, Sendable {
+    private var values: [String: Int] = [:]
+    func index(for source: String) -> Int { max(0, values[source] ?? 0) }
+    mutating func advance(succeeded: [String], next: [String: Int]) { for source in succeeded { let candidate = next[source] ?? 0; values[source] = candidate > 0 ? candidate : index(for: source) + 1 } }
+    var storage: [String: Int] { values }
+    init(storage: [String: Int] = [:]) { for (k,v) in storage { values[k] = max(0, v) } }
+}
+enum DynamicReturnPolicy {
+    static let defaultMinutes = 5; static let minuteOptions = [0,3,5,10,30]; static let defaultRedDotVisible = true
+    static func normalizeMinutes(_ value: Int) -> Int { minuteOptions.contains(value) ? value : defaultMinutes }
+    static func label(minutes: Int) -> String { let n = normalizeMinutes(minutes); return n == 0 ? "关闭" : "\(n) 分钟" }
+    static func thresholdMs(minutes: Int) -> Int? { let n = normalizeMinutes(minutes); return n <= 0 ? nil : n * 60_000 }
+    static func displayedUpdates(_ updates: Set<Int>, redDotVisible: Bool) -> Set<Int> { redDotVisible ? updates : [] }
+    static func shouldCheckOnReturn(loaded: Bool, loggedIn: Bool, selectedUserID: Int?, refreshing: Bool, loading: Bool, leftAtMs: Int?, nowMs: Int, thresholdMs: Int?) -> Bool {
+        guard loaded, loggedIn, selectedUserID == nil, !refreshing, !loading, let leftAtMs, let thresholdMs else { return false }
+        return nowMs - leftAtMs >= thresholdMs
+    }
+    static func shouldAutoRefresh(updateCount: Int, active: Bool, selectedUserID: Int?, refreshing: Bool, loading: Bool, sameAccount: Bool) -> Bool {
+        sameAccount && active && selectedUserID == nil && !refreshing && !loading && updateCount > 0
+    }
+}
+struct HomeCoverReturnEntry: Equatable, Sendable {
+    let bvid: String; let url: String; let cacheKey: String; let width: Int; let height: Int
+    var estimatedDecodeBytes: Int? { guard width > 0, height > 0, width < Int.max / 4, height < Int.max / 4 else { return nil }; let (pixels, o1) = width.multipliedReportingOverflow(by: height); guard !o1 else { return nil }; let (bytes, o2) = pixels.multipliedReportingOverflow(by: 4); return o2 ? nil : bytes }
+}
+enum HomeCoverReturnPolicy {
+    static let maxDecodeBytes = 16 * 1024 * 1024; static let maxCount = 24; static let maxRegistered = 64; static let parallelism = 2
+    static func candidates(visible: [HomeCoverReturnEntry], sourceBvid: String?, maxCount: Int = maxCount, maxDecodeBytes: Int = maxDecodeBytes, clicked: HomeCoverReturnEntry? = nil) -> [HomeCoverReturnEntry] {
+        guard maxCount > 0, maxDecodeBytes > 0 else { return [] }
+        let source = (sourceBvid ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var keys = Set<String>(); var used = 0; var result: [HomeCoverReturnEntry] = []
+        func add(_ e: HomeCoverReturnEntry) { guard result.count < maxCount, !e.url.isEmpty, !e.cacheKey.isEmpty, !keys.contains(e.cacheKey), let bytes = e.estimatedDecodeBytes, bytes <= maxDecodeBytes - used else { return }; keys.insert(e.cacheKey); used += bytes; result.append(e) }
+        if let clicked, !source.isEmpty, clicked.bvid == source { add(clicked) }
+        if result.isEmpty, let first = visible.first(where: { !source.isEmpty && $0.bvid == source }) { add(first) }
+        for entry in visible { add(entry) }
+        return result
+    }
+}
+enum DockDragPolicy {
+    enum StartDecision: Equatable { case wait, start, cancel }
+    static func normalizedVelocity(_ velocity: Double, range: ClosedRange<Double>) -> Double { velocity / max(1, range.upperBound - range.lowerBound) }
+    static func dragStartDecision(dx: Double, dy: Double, touchSlop: Double, verticalAxisOnly: Bool, cancelOnCrossAxis: Bool = true) -> StartDecision {
+        let slop = max(0, touchSlop); let primary = verticalAxisOnly ? abs(dy) : abs(dx); let cross = verticalAxisOnly ? abs(dx) : abs(dy)
+        if max(primary, cross) <= slop { return .wait }
+        if cancelOnCrossAxis && cross > primary { return .cancel }
+        return .start
+    }
+    static func accumulateScroll(previous: Double, delta: Double) -> Double { previous * delta < 0 ? delta : previous + delta }
+    static func compactIntent(accumulatedPx: Double, thresholdPx: Double) -> Bool? { accumulatedPx >= thresholdPx ? true : (accumulatedPx <= -thresholdPx ? false : nil) }
+    static func shouldUseScrollCompact(enabled: Bool, hasAudio: Bool, retainingAudio: Bool, searchMergeEnabled: Bool = false) -> Bool { enabled && !hasAudio && !retainingAudio && !searchMergeEnabled }
+    static func compactExtent(expanded: Double, button: Double, progress: Double) -> Double { max(1, (expanded + (button - expanded) * min(1.03, max(-0.03, progress))).rounded()) }
+    static func shouldClip(progress: Double) -> Bool { progress > 0 }
+}
+
+// C05/E05 playlist transport and snapshot policy.
+enum PlaylistMode: String, Codable, Sendable { case sequential = "SEQUENTIAL", shuffle = "SHUFFLE", repeatOne = "REPEAT_ONE", repeatAll = "REPEAT_ALL" }
+struct PlaylistTransport: Codable, Equatable, Sendable { let playlistMode: PlaylistMode; let shuffleEnabled: Bool }
+struct PlaylistTransportSelection: Equatable, Sendable { let revision: Int; let transport: PlaylistTransport }
+struct PlaylistTransportPreferences: Sendable {
+    private var nextRevision = 0; private var savedRevision = 0
+    private(set) var saved = PlaylistTransport(playlistMode: .sequential, shuffleEnabled: false)
+    mutating func request(_ transport: PlaylistTransport) -> PlaylistTransportSelection { nextRevision += 1; return PlaylistTransportSelection(revision: nextRevision, transport: transport) }
+    @discardableResult mutating func commit(_ selection: PlaylistTransportSelection, remember: Bool) -> Bool { guard remember, selection.revision > savedRevision else { return false }; savedRevision = selection.revision; saved = selection.transport; return true }
+    mutating func restore(_ transport: PlaylistTransport) { nextRevision += 1; savedRevision = nextRevision; saved = transport }
+}
+enum ExternalPlaylistSource: String, Codable, Sendable { case none, watchLater, space, favorite, unknown }
+struct PlaylistSnapshot: Codable, Equatable, Sendable {
+    var items: [Media]; var currentIndex: Int; var savedTransport: PlaylistTransport; var isExternal: Bool
+    var source: ExternalPlaylistSource; var nextOverrideIndex: Int?; var userEdited: Bool
+}
+enum PlaylistPolicy {
+    static func resolveRestoredTransport(storedMode: PlaylistMode, storedShuffle: Bool) -> PlaylistTransport {
+        storedMode == .shuffle ? PlaylistTransport(playlistMode: .repeatAll, shuffleEnabled: true) : PlaylistTransport(playlistMode: storedMode, shuffleEnabled: storedShuffle)
+    }
+    static func resolveStartIndex(count: Int, requested: Int) -> Int { count <= 0 ? -1 : min(count - 1, max(0, requested)) }
+    static func validNextOverride(_ index: Int?, current: Int, count: Int) -> Int? { guard let index, count > 0, index >= 0, index < count, index != current else { return nil }; return index }
+    static func shouldApplyCollection(audio: Bool, keepExternal: Bool) -> Bool { audio && !keepExternal }
+    static func shouldYieldSpace(audio: Bool, source: ExternalPlaylistSource, pageCount: Int, playableSeasonCount: Int) -> Bool { audio && source == .space && (pageCount > 1 || playableSeasonCount > 1) }
+}

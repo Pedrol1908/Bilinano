@@ -15,7 +15,12 @@ enum VideoReport {
         let cursor = data["cursor"]
         let next = ["max":cursor["max"].text,"view_at":cursor["view_at"].text,"business":cursor["business"].text]
         let canLoad = !raw.isEmpty && (cursor["view_at"].int > 0 || cursor["max"].int > 0)
-        return Batch(items:raw.compactMap { Media($0) }, next:canLoad ? next : nil)
+        return Batch(items:raw.compactMap { row in
+            guard var item = Media(row) else { return nil }
+            let nested = row["history"]["cid"].int
+            if nested > 0 { item.cid = nested }
+            return item
+        }, next:canLoad ? next : nil)
     }
 }
 struct WatchRecap {
@@ -47,7 +52,7 @@ struct BulletFilter {
     func allows(_ row: Bullet) -> Bool {
         if hideTop && row.mode == 5 || hideBottom && row.mode == 4 || hideScroll && row.mode <= 3 { return false }
         if hideColor && row.color != 0xFFFFFF { return false }
-        return !DanmakuRules.blocks(content: row.text, rules: rules)
+        return !DanmakuRules.blocks(content: row.mergedOriginalText ?? row.text, rules: rules, userHash: row.userID)
     }
 }
 

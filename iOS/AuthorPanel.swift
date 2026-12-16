@@ -97,6 +97,7 @@ struct AuthorPanel:View {
     let me:Account
     @Bindable var directory:AuthorDirectory
     @AppStorage("dynamicOrder") private var order = FollowedAuthor.Order.updates.rawValue
+    @AppStorage("dynamicUpUpdateRedDotVisible") private var redDotVisible = DynamicReturnPolicy.defaultRedDotVisible
     var body:some View {
         let list = directory.list(me:me,order:FollowedAuthor.Order(rawValue:order) ?? .updates)
         HStack(spacing:4) {
@@ -125,6 +126,7 @@ struct AuthorPanel:View {
                         Text(option.label).tag(option.rawValue)
                     }
                 }
+                Toggle("显示 UP 更新红点",isOn:$redDotVisible)
                 Toggle("显示已隐藏头像",isOn:$directory.showHidden)
                 Button("刷新关注列表") { Task { await directory.load(me.id,refresh:true) } }
             } label: {
@@ -136,7 +138,8 @@ struct AuthorPanel:View {
         let id = person?.id
         let selected = directory.selected == id
         let label = person?.name ?? "全部动态"
-        let unread = !selected && id.map { directory.activity.visible.contains($0) } == true
+        let shownUpdates = DynamicReturnPolicy.displayedUpdates(directory.activity.visible, redDotVisible: redDotVisible)
+        let unread = !selected && id.map { shownUpdates.contains($0) } == true
         let live = id.map { directory.living($0) } == true
         let hidden = id.map { directory.hidden.contains($0) } == true
         return Button {

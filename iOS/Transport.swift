@@ -598,6 +598,7 @@ import MediaPlayer
     @ObservationIgnored private var monitor: Task<Void,Never>?
     @ObservationIgnored private var comments: Task<Void,Never>?
     @ObservationIgnored private var currentSegment = 0
+    @ObservationIgnored private var bulletWindow:[Int] = []
     @ObservationIgnored private var consumedCuts = Set<EpisodeCut.Kind>()
     @ObservationIgnored private var lastSaved = 0
     @ObservationIgnored private var hasPlayed = false
@@ -1865,17 +1866,29 @@ import MediaPlayer
         if BranchPreview.enabled || testingMedia { return }
         #endif
         guard let item = source, item.cid > 0 else { return }
-        let segment = Int(clock / 360) + 1
-        if currentSegment == segment { return }
-        currentSegment = segment
+        let total = max(1, Int(ceil(max(1,duration) / 360)))
+        let window = DanmakuSegmentWindow.window(positionMs: max(0,clock) * 1000,totalSegments: total)
+        if bulletWindow == window { return }
+        bulletWindow = window
+        currentSegment = window.first ?? 1
         comments?.cancel()
-        bullets = []
+        let token = iteration
+        let key = item.key
         let copy = localCopy
         comments = Task { [weak self] in
-            let rows:[Bullet]?
-            if let copy { rows = try? await CacheTransfer.bullets(copy,segment:segment) }
-            else { rows = try? await Danmaku.load(cid: item.cid, segment: segment) }
-            if !Task.isCancelled { self?.bullets = rows ?? [] }
+            var rows:[Bullet] = []
+            for segment in window {
+                if Task.isCancelled { return }
+                let part:[Bullet]
+                if let copy { part = (try? await CacheTransfer.bullets(copy,segment:segment)) ?? [] }
+                else { part = (try? await Danmaku.load(cid: item.cid, segment: segment)) ?? [] }
+                if Task.isCancelled { return }
+                rows += part
+            }
+            var seen = Set<String>()
+            let unique = rows.filter { row in seen.insert("\(row.start)|(row.mode)|(row.userID)|(row.text)").inserted }.sorted { $0.start < $1.start }
+            guard let self,!Task.isCancelled,self.iteration == token,self.source?.key == key,self.bulletWindow == window else { return }
+            self.bullets = unique
         }
     }
     func jumpChapter(_ chapter:Chapter) {
@@ -2394,7 +2407,7 @@ import MediaPlayer
         remoteSegments = []; sponsorMemory = SponsorDraftMemory(); sponsorCursor = SponsorCursor()
         applySponsorMute()
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(); bullets = []
-        clock = 0; duration = 0; quality = 0; currentSegment = 0; lastSaved = 0
+        clock = 0; duration = 0; quality = 0; currentSegment = 0; bulletWindow = []; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
         setTimer(0)
     }
