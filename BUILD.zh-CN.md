@@ -10,6 +10,10 @@
 
 如果智能体无法读取本机文件，将本文件发给它。需要 GitHub 写入权限时，在可信工具中直接登录。请勿把令牌、Apple 密码、证书或 Cookie 粘进对话或提交到 Git。
 
+## 本候选的来源固定
+
+本候选 `Android` 子模块与 `Tools/import_bilipai.py` 固定到上游 `cd3324cec6ccea539a72d8c24de92f113ad6b21d`（0.13.9，677），工程版本暂时保留 0.8.7（136）。只做本地提交，复核通过前不要推送或发布。
+
 ## 核对来源与更新
 
 1. 在独立目录克隆 https://github.com/Pedrol1908/Bilinano.git 并核对 git remote get-url origin、git status 和 git branch --show-current。只操作这个仓库的 main 与已获授权的 fork。不要复用同名旧目录，不要强推或覆盖本机未提交的修改。

@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "afc6bf1da645395cb5f2a858e2f26da36fa6903c"
+SHA = "cd3324cec6ccea539a72d8c24de92f113ad6b21d"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -213,7 +213,7 @@ ports = {
     "DownloadRecoveryPolicy.swift": "DownloadRetryPolicy DownloadProgressUpdateGate OfflinePlaybackErrorPolicy",
     "DownloadListPolicy.swift": "DownloadListQueryPolicy OfflineEpisodeQueuePolicy PinyinUtils",
     "Privacy.swift Welcome.swift": "PrivacyAuthenticationPolicy PrivacyAuthenticationPrompt OnboardingScreen OnboardingSettingsGuidePolicy",
-    "LiveChat.swift LiveProtocol.swift LiveLikeButton.swift": "LiveMessageEmote LiveRepository LiveInteractionSheets LivePlayerViewModel LivePlayerScreen DanmakuRepository LiveDanmakuClient LiveDanmakuConnectionHealthPolicy DanmakuProtocol LiveRealtimeMessagePolicy LiveDanmakuFilterPolicy LiveChatSection",
+    "LiveChat.swift LiveProtocol.swift LiveLikeButton.swift": "LiveMessageEmote LiveRepository LiveInteractionSheets LivePlayerViewModel LivePlayerScreen DanmakuRepository LiveDanmakuClient LiveDanmakuConnectionHealthPolicy DanmakuProtocol LiveRealtimeMessagePolicy LiveDanmakuFilterPolicy LiveChatSection LiveCardContainerTransition LiveRoomLayout LivePlayerControls BangumiPlayerScreen BangumiPlayerComponents BiliPaiNavDisplayHost",
     "LiveVotePolicy.swift": "LiveVotePanel LiveInteractionModels",
     "AbLoopPolicy.swift": "VideoAbLoopPolicy",
     "DanmakuRulePolicy.swift": "DanmakuKeywordFilterPolicy",
@@ -224,7 +224,7 @@ ports = {
     "SleepTimerPolicy.swift": "SleepTimerFadePolicy",
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift": "LocalSponsorStore SponsorBlockCommunityPolicy SponsorBlockPlugin SponsorBlockPlaybackSession SponsorBlockModels SponsorContributionDraftMemory",
     "SponsorBlockPolicy.swift SponsorBlockSettings.swift": "SponsorBlockCommunityPolicy SponsorBlockRepository SponsorBlockConfigStore SponsorBlockPlugin SponsorBlockPlaybackSession LocalSponsorStore SponsorBlockModels",
-    "PlayerSurface.swift PlayerSurfacePolicy.swift": "PlayerFeedbackGlass VideoDetailPlatformPolicy PortraitDetailPresentationPolicy BottomControlBar PlayerOrientationPolicy VideoshotResponse SeekPreviewBubble SeekPreviewFilmstrip VideoProgressScrubbingPolicy VideoProgressBar PortraitProgressBar PlayerControlsAutoHide PlayerControlRows VideoDetailScrollCoordinator VideoDetailInlineCollapseState CollapsedPlayerControls SettingsModels VideoPlayerOverlay VideoPlayerSectionPolicy PlayerGestureHandler VideoInfoSection VideoActionSection FineScrubbingGuide VideoDetailPhoneContent",
+    "PlayerSurface.swift PlayerSurfacePolicy.swift": "PlayerFeedbackGlass VideoDetailPlatformPolicy PortraitDetailPresentationPolicy BottomControlBar PlayerOrientationPolicy VideoshotResponse SeekPreviewBubble SeekPreviewFilmstrip VideoProgressScrubbingPolicy VideoProgressBar PortraitProgressBar PlayerControlsAutoHide PlayerControlRows VideoDetailScrollCoordinator VideoDetailInlineCollapseState CollapsedPlayerControls SettingsModels VideoPlayerOverlay VideoPlayerSectionPolicy PlayerGestureHandler VideoInfoSection VideoActionSection FineScrubbingGuide VideoDetailPhoneContent TabletVideoLayout TabletopDetailControls ImmersiveStatusBarBackdrop InlineVideoStatusBarBackdrop BottomBarChromeMotionSpec",
     "LivePlaybackPolicy.swift": "LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels",
     "SubtitleFontPolicy.swift": "SubtitleFontFile",
     "VideoNotePolicy.swift": "VideoNoteContentCodec VideoNoteTagPolicy VideoNoteModels VideoNoteRepository",
@@ -239,7 +239,7 @@ ports = {
     "FollowGroupOrderPage.swift": "FollowGroupOrderViewModel FollowGroupOrderRepository",
     "SpaceShopPolicy.swift": "SpaceShopRepository",
     "DynamicEditPolicy.swift": "DynamicCreateRepository DynamicCreateModels",
-    "ChapterControls.swift ChapterPolicy.swift": "PlayerFeedbackGlass GestureLevelOverlay GestureLevelOverlayPolicy VideoPlayerGestureFeedback PlayerPageBackdrop VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerOverlay VideoPlayerZoomGestureModifier OfflineVideoPlayerScreen VideoPlayerSectionPolicy FullscreenPlayerOverlay VideoDetailCommonOverlayAdapter InteractiveChoiceOverlay PlaybackCompletionPolicy FullscreenDoubleTapPolicy BangumiEpisodeSkipPolicy ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost",
+    "ChapterControls.swift ChapterPolicy.swift": "PlayerFeedbackGlass GestureLevelOverlay GestureLevelOverlayPolicy VideoPlayerGestureFeedback PlayerPageBackdrop VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerOverlay VideoPlayerZoomGestureModifier OfflineVideoPlayerScreen VideoPlayerSectionPolicy FullscreenPlayerOverlay VideoDetailCommonOverlayAdapter InteractiveChoiceOverlay PlaybackCompletionPolicy FullscreenDoubleTapPolicy BangumiEpisodeSkipPolicy ViewPointSegmentBarPolicy ViewPointSegmentBar PlayerInfoResponse TwoFingerSpeedGesturePolicy TwoFingerSpeedFeedbackOverlay LargeScreenVideoLayoutPolicy VideoPlayerDesktopPointerHost PortraitVideoPager",
     "PluginRules.swift PluginSettings.swift": "RuleEngine JsonRulePlugin JsonPluginManager JsonPluginEditorScreen",
     "ScriptModule.swift ScriptPage.swift": "BiliPaiJsRuntime BiliPaiJsPluginModels BiliPaiJsPluginContentScreen BiliPaiJsPluginInstallStore BiliPaiJsModuleResultCache",
     "Push.swift PushSettings.swift": "PushCrypto PushConfigTransfer PushConfigStore PushPayload PushIngressRouter CustomPushSettingsScreen BiliPaiNotificationDispatcher",
@@ -252,16 +252,16 @@ ports = {
     "Watch.swift PlayerTools.swift ShelfBrowser.swift": "FeedBatchDownload PlaylistManager WatchLaterPlaybackPolicy WatchLaterRepository WatchLaterScreen FavoriteDetailPolicy FavoriteManagementPolicy FavoriteResourceOrderPolicy FavoriteRepository VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
     "Space.swift ProfileImages.swift": "SpaceBannerPullConnection ProfileAvatarExpansion SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",
     "Browse.swift Discovery.swift": "BangumiFollowStatusPolicy PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
-    "AuthorUpdates.swift AuthorPanel.swift": "DynamicAuthorUpdatesApi DynamicModels DynamicViewModel DynamicScreenStatePolicy DynamicSidebar DynamicScreen",
+    "AuthorUpdates.swift AuthorPanel.swift": "DynamicAuthorUpdatesApi DynamicModels DynamicViewModel DynamicScreenStatePolicy DynamicSidebar DynamicScreen DynamicSettingsStore DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy DynamicDetailFallbackPolicy",
     "CommentBlockPolicy.swift CommentBlockSettings.swift": "CommentBlockRules CommentBlockPreference ContentFilterRules GoodsReplyFilter CommentMediaPolicy ReplyComponents BiliImageQualityPolicy FormatUtils",
-    "Social.swift Discussion.swift Activity.swift": "DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository",
+    "Social.swift Discussion.swift Activity.swift": "DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy ForwardedContent DynamicCard DynamicCommentSheet",
     "PictureUpload.swift PicturePicker.swift": "ChatViewModel ChatMessageMutationPolicy MessageRepository MessageSendPayloadFactory MessageResponse ResponseModels DynamicCreateRepository DynamicCreateModels DynamicPublishComposer CommentRepository CommentInputDialog VideoCommentViewModel",
     "CommentAnchor.swift LocatedDiscussion.swift": "MessageFeedCommon AicuNavigationPolicy CommentThreadLocation CommentRepository CommentDetailViewModel ResponseModels ApiClient",
     "NoticePolicy.swift NoticeFeed.swift": "MessageResponse MessageManagementModels MessageManagementRepository MessageRepository MessageAuxiliaryPages MessageFeedCommon AtMeScreen ReplyMeScreen LikeMeScreen LikeDetailScreen SystemNoticeScreen SystemNoticeContentPolicy ApiClient",
     "Mail.swift Inbox.swift": "MessageManagementRepository MessageAuxiliaryPages ChatMessageMutationPolicy ChatViewModel ChatScreen MessageResponse MessageRepository MessageSendPayloadFactory AccountLedgerRepository AccountLedgerResponse AccountLoginActivityResponse AccountLoginActivityRepository",
     "LoginApp.swift": "LoginAppAuthPolicy LoginCaptchaRetryPolicy PiliPlusLoginIdentityPolicy LoginRiskPolicy LoginViewModel LoginPhonePolicy AppSignUtils ApiClient",
     "Passport.swift Login.swift LoginSecurity.swift": "LoginViewModel LoginScreen LoginActivitySettingsScreen LoginActivityViewModel AccountLoginActivityRepository LoginActivityRequestPolicy AccountLoginActivityResponse PiliPlusLoginIdentityPolicy PiliPlusLoginIdentityStore AppSignUtils LoginRiskPolicy LoginCookieImportPolicy SessionRepository CaptchaModels LoginPhonePolicy GeetestConfigPolicy CaptchaManager BilibiliLoginQr",
-    "App.swift Design.swift CardPosters.swift": "VideoCardCoverRatio HomeCoverPreloadWindowPolicy HomeFeedCoverPreload HomeCoverRequestPolicy HorizontalVideoCardLayoutPolicy RelatedVideoItem HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens",
+    "App.swift Design.swift CardPosters.swift": "VideoCardCoverRatio HomeCoverPreloadWindowPolicy HomeFeedCoverPreload HomeCoverRequestPolicy HorizontalVideoCardLayoutPolicy RelatedVideoItem HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens HomeCardReturnFlags HomeCoverReturnPrefetch ScrollCompactNavigation DecorativeAnimationGate",
     "Policies.swift": "HomeNotInterestedPolicy HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
     "Models.swift": "FeedBatchDownload FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",
     "Network.swift Account.swift": "LiveRepository VideoCastPolicy FeedBatchDownload ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
@@ -271,10 +271,10 @@ ports = {
     "Library.swift": "ListenVideoScreen PlayHistoryStore PlaybackPreferencesSettings PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Projection.swift ProjectionPanel.swift": "VideoCastPolicy VideoRepository AppSignUtils DownloadTrackMuxer",
     "Recovery.swift": "AudioStreamSelectionPolicy AudioStreamModels PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects VideoPlayerSectionPolicy VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
-    "Transport.swift PlaybackUI.swift": "DownloadListNavigationPolicy OfflineVideoRoutingPolicy VideoCodecSessionPolicy VideoSettingsPanel VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerSectionPolicy OfflineVideoPlayerScreen VideoDetailEntryWorkHandoff PlaybackLoadResult ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
+    "Transport.swift PlaybackUI.swift": "DownloadListNavigationPolicy OfflineVideoRoutingPolicy VideoCodecSessionPolicy VideoSettingsPanel VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerSectionPolicy OfflineVideoPlayerScreen VideoDetailEntryWorkHandoff PlaybackLoadResult ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace VideoDetailPlaybackSessionEffects",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
-    "Danmaku.swift": "DanmakuProto DanmakuParser",
+    "Danmaku.swift": "DanmakuProto DanmakuParser DataManager DanmakuManager",
     "VideoQueuePolicy.swift PlayerDrawer.swift": "PlaylistManager EndScreenNextPromptPolicy PlayerUpNextAndDrawerOverlays VideoPlayerSection SettingsManager",
     "ProgressHeatPolicy.swift": "PbpModels PbpProgressPolicy DanmakuContentRepository DanmakuRepository VideoProgressScrubbingPolicy VideoRepository VideoPlaybackViewModel VideoPlayerSection VideoProgressBar PortraitProgressBar",
 }
@@ -286,19 +286,23 @@ for targets, refs in ports.items():
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
     "PlaybackSessionPolicy.swift": ["PlaybackPreferencesSettingsTest","PlaybackHeartbeatPolicyTest"],
+    "Recovery.swift": ["PlayerErrorRecoveryPolicyTest","PlaybackStallRecoveryPolicyTest","VideoPlayerSurfacePolicyTest"],
+    "Danmaku.swift": ["DataManagerTimelineTest"],
+    "AuthorUpdates.swift AuthorPanel.swift": ["DynamicSettingsStoreTest","DynamicScreenStatePolicyTest","DynamicInteractionPolicyTest","DynamicMajorCardPolicyTest","DynamicRichTextPolicyTest"],
+    "App.swift Design.swift CardPosters.swift": ["ScrollCompactNavigationPolicyTest","HomeCoverDecodeCacheTest","VideoCardScrollLiteVisualPolicyTest"],
     "VideoTriplePolicy.swift VideoTripleSheet.swift": ["VideoActionFeedbackPolicyTest","VideoActionFeedbackMessagePolicyTest","TripleActionVisualStatePolicyTest","TripleActionMotionSpecTest"],
     "ChapterControls.swift ChapterPolicy.swift": ["VideoGestureFeedbackPolicyTest", "GestureLevelOverlayPolicyTest", "PlayerPageBackdropPolicyTest"],
     "VideoQueuePolicy.swift PlayerDrawer.swift": ["EndScreenNextPromptPolicyTest", "VideoProgressScrubbingPolicyTest"],
     "ProgressHeatPolicy.swift": ["PbpProgressPolicyTest", "VideoProgressScrubbingPolicyTest"],
     "CommentBlockPolicy.swift CommentBlockSettings.swift": ["LocalCommentBlockTest", "CommentMediaPolicyTest", "ReplyComponentsPolicyTest"],
-    "PlayerSurface.swift PlayerSurfacePolicy.swift": ["VideoDetailFullscreenOrientationPolicyTest", "PlayerOrientationPolicyTest", "VideoshotDataTest", "VideoDetailScrollCoordinatorTest", "VideoProgressScrubbingPolicyTest", "SeekPreviewBubblePolicyTest"],
+    "PlayerSurface.swift PlayerSurfacePolicy.swift": ["VideoDetailFullscreenOrientationPolicyTest", "PlayerOrientationPolicyTest", "VideoshotDataTest", "VideoDetailScrollCoordinatorTest", "VideoProgressScrubbingPolicyTest", "SeekPreviewBubblePolicyTest", "TabletVideoLayoutPolicyTest", "ImmersiveStatusBarBackdropPolicyTest", "VideoPlayerOverlayPolicyTest", "BottomControlBarUiRegressionTest"],
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift": [
         "LocalSponsorStoreTest", "SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest",
         "SponsorContributionDraftMemoryTest",
     ]
 }.items():
     for case in cases:
-        matches = [path for path in tree if "/src/test/" in path and path.endswith("/" + case + ".kt")]
+        matches = [path for path in tree if ("/src/test/" in path or "/src/androidTest/" in path) and path.endswith("/" + case + ".kt")]
         if len(matches) != 1:
             raise ValueError((case, matches))
         original(matches[0])
