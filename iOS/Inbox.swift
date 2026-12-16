@@ -24,6 +24,9 @@ import SwiftUI
             items = combined.filter { seen.insert($0.id).inserted }
             more = batch.next != cursor ? batch.next : nil
             started = true
+        } catch is CancellationError {
+            // The view may have changed subject or account while a page was in flight.
+            return
         } catch {
             if token == version && !Task.isCancelled { self.error = error.localizedDescription }
         }

@@ -3,6 +3,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
 import sys
+from threading import Lock
+
+# ThreadingHTTPServer may finish a video failure and an audio range together.
+# One complete record per line is required by both independent verifiers.
+_trace_lock = Lock()
+
+def trace(record):
+    with _trace_lock:
+        sys.stdout.write(record + "\n")
+        sys.stdout.flush()
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "Android/app/src/debug/assets"
@@ -38,7 +49,7 @@ class Samples(BaseHTTPRequestHandler):
         route = ROUTES.get(self.path)
         if not route:
             if self.path == "/missing.mp4":
-                print("missing 404",flush=True)
+                trace("missing 404")
             self.send_error(404)
             return
         path, kind = route
@@ -66,7 +77,7 @@ class Samples(BaseHTTPRequestHandler):
                 with path.open("rb") as stream:
                     stream.seek(start)
                     self.wfile.write(stream.read(length))
-                print(f"{self.path} {status} {start} {end}",flush=True)
+                trace(f"{self.path} {status} {start} {end}")
             except (BrokenPipeError,ConnectionResetError):
                 pass
 

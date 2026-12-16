@@ -38,17 +38,76 @@ struct PictureStrip: View {
 
 // One hot-comment cursor per confirmed video and account. The initial request
 // can outlive a tab change, but never feeds a reply thread or a different sort.
-@MainActor final class VideoCommentPage {
+@MainActor @Observable final class VideoCommentPage {
     let subject:Subject
     let session:HistoryScope
     let page = CursorPage<Remark>()
+    let scroll:CommentScrollMemory
+    private(set) var current:CommentScrollMemory.Session
+    private(set) var secondary:CursorPage<Remark>?
+    var selected:CursorPage<Remark> { secondary ?? page }
     init(aid:Int,session:HistoryScope) {
         self.subject = Subject(id:String(aid),type:1)
         self.session = session
+        let memory = CommentScrollMemory()
+        self.scroll = memory
+        current = memory.open(aid:aid,sort:1)
+    }
+    func select(_ sort:Int) {
+        guard (0...2).contains(sort),current.sort != sort else { return }
+        secondary = sort == 1 ? nil : CursorPage<Remark>()
+        current = scroll.open(aid:current.aid,sort:sort)
     }
     func load() async {
         guard !Task.isCancelled,!page.started,!page.busy,page.error == nil else { return }
         await page.fetch(false) { try await Service.shared.comments(subject,root:nil,sort:1,cursor:$0) }
+    }
+}
+
+// Remember the offset in SwiftUI points for this particular subject and sort.
+// A delayed callback must carry the session that produced it.
+struct DiscussionPosition:ViewModifier {
+    let memory:VideoCommentPage?
+    let section:Int
+    let mediaKey:String
+    @State private var position = ScrollPosition(edge:.top)
+    @State private var scrolling:ObjectIdentifier?
+    private struct Destination:Hashable {
+        let session:ObjectIdentifier?
+        let section:Int
+        let key:String
+    }
+    func body(content:Content) -> some View {
+        let session = memory?.current
+        let id = session.map { ObjectIdentifier($0) }
+        let destination = Destination(session:id,section:section,key:mediaKey)
+        content.scrollPosition($position)
+            .task(id:destination) {
+                scrolling = nil
+                let y = session?.offset ?? 0
+                guard !Task.isCancelled else { return }
+                if y > 0 {
+                    // The retained cursor is rebound before the new panel can scroll.
+                    await Task.yield()
+                    guard !Task.isCancelled,memory?.current === session else { return }
+                    position.scrollTo(y:CGFloat(y))
+                } else { position.scrollTo(edge:.top) }
+            }
+            .onScrollPhaseChange { _,phase,context in
+                guard let memory,let session else { return }
+                if phase == .interacting { scrolling = id }
+                if phase == .idle,scrolling == id {
+                    let geo = context.geometry
+                    memory.scroll.save(session,index:0,offset:Double(geo.contentOffset.y+geo.contentInsets.top))
+                    scrolling = nil
+                }
+            }
+            .onScrollGeometryChange(for:Int.self) { geometry in
+                Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded())
+            } action: { _,y in
+                guard let memory,let session,scrolling == id else { return }
+                memory.scroll.save(session,index:0,offset:Double(y))
+            }
     }
 }
 
@@ -62,6 +121,40 @@ struct Discussion: View {
     var duration = 0
     @State private var openedThread: Remark?
     @AppStorage("commentRep") private var rep = false
+    @AppStorage("commentPreviewVisible") private var previewVisible = true
+    @AppStorage("commentPreviewLimit") private var previewLimit = 3
+    @State private var previews:[PreviewKey:[CommentPreview]] = [:]
+    @State private var previewRefused:HistoryScope?
+    private struct PreviewKey:Hashable {
+        let subject:Subject
+        let root:String
+        let scope:HistoryScope
+        let sort:Int
+        let count:Int
+        let epoch:ObjectIdentifier
+    }
+    private func previewKey(_ row:Remark) -> PreviewKey {
+        PreviewKey(subject:subject,root:row.id,scope:library.historyScope,sort:sort,
+            count:CommentPreview.target(limit:previewLimit,total:row.replies,existing:row.previews.count),
+            epoch:ObjectIdentifier(page))
+    }
+    private func loadPreview(_ item:Remark,key:PreviewKey) async {
+        guard root == nil,previewVisible,item.previews.count < key.count,previews[key] == nil,
+              previewRefused != key.scope,key == previewKey(item) else { return }
+        do {
+            try Task.checkCancellation()
+            let rows = try await Service.shared.previewReplies(key.subject,root:key.root,count:key.count)
+            guard !Task.isCancelled,key == previewKey(item),previewVisible else { return }
+            previews[key] = CommentPreview.merge(item.previews,with:rows,excluding:item.id,limit:key.count)
+        } catch {
+            guard !Task.isCancelled,key == previewKey(item) else { return }
+            if let code = (error as? Failure)?.code,[401,403,412,429,-101,-352,-412].contains(code) {
+                previewRefused = key.scope
+            }
+            // The full thread remains independently accessible on a short-page error.
+            previews[key] = item.previews
+        }
+    }
     @AppStorage(LocalCommentRules.storage) private var commentRules = Data()
     @State private var undo: LocalCommentRules.Edit?
     @State private var showRules = false
@@ -73,7 +166,29 @@ struct Discussion: View {
     @State private var expanded = false
     @Environment(Library.self) private var library
     @State private var page = CursorPage<Remark>()
-    @State private var sort = 1
+    @State private var localSort = 1
+    private var videoPage:VideoCommentPage? {
+        guard root == nil,highlighted == nil,let initial,initial.session == library.historyScope,
+              initial.subject == subject else { return nil }
+        return initial
+    }
+    private var sort:Int { videoPage?.current.sort ?? localSort }
+    private var sortBinding:Binding<Int> {
+        Binding(get:{ sort },set:{ value in
+            if let videoPage { videoPage.select(value) } else { localSort = value }
+        })
+    }
+    private struct ListKey:Hashable {
+        let scope:HistoryScope
+        let subject:Subject
+        let root:String?
+        let sort:Int
+        let owner:ObjectIdentifier?
+    }
+    private var listKey:ListKey {
+        ListKey(scope:library.historyScope,subject:subject,root:root?.id,sort:sort,
+            owner:videoPage.map { ObjectIdentifier($0) })
+    }
     @State private var target: Remark?
     @State private var draft = ""
     @State private var pictures = PictureDraft()
@@ -105,10 +220,10 @@ struct Discussion: View {
                 Button { showRules = true } label: {
                     Image(systemName:"line.3.horizontal.decrease.circle").frame(width:34,height:34)
                 }.accessibilityLabel("评论屏蔽")
-                Picker("排序", selection: $sort) {
+                Picker("排序", selection:sortBinding) {
                     Text("最热").tag(1); Text("最新").tag(0)
                     if root == nil { Text("回复最多").tag(2) }
-                }.pickerStyle(.menu)
+                }.pickerStyle(.menu).accessibilityIdentifier("comment-sort")
             }
             if hidden > 0 {
                 Button("本页隐藏了 \(hidden) 条评论，管理规则") { showRules = true }
@@ -143,11 +258,13 @@ struct Discussion: View {
             CursorFooter(page: page, empty: "暂无评论", load: load)
         }
         .padding(14)
-        .task(id: "\(subject.type)-\(subject.id)-\(sort)-\(root?.id ?? "")") {
-            if let initial,sort == 1,root == nil,highlighted == nil,
-               initial.subject == subject,initial.session == library.historyScope {
-                page = initial.page
-                await initial.load()
+        .task(id:listKey) {
+            previews.removeAll()
+            if let videoPage {
+                let selected = videoPage.selected
+                page = selected
+                if selected === videoPage.page { await videoPage.load() }
+                else if !selected.started,!selected.busy,selected.error == nil { await load(false) }
             } else {
                 page = CursorPage()
                 await load(true)
@@ -203,8 +320,9 @@ struct Discussion: View {
             Text(change.added.kind.title + " · " + change.added.value)
         }
         .problem($failure)
-        .onChange(of:library.account?.id) {
+        .onChange(of:library.historyScope) {
             publishing?.cancel(); pictures.clear(); syncDynamic = false; draft = ""; target = nil; openedThread = nil
+            previews.removeAll(); previewRefused = nil; undo = nil; removing = nil
         }
         .onDisappear { publishing?.cancel() }
         .confirmationDialog("删除这条评论？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
@@ -257,7 +375,9 @@ struct Discussion: View {
         Button("管理屏蔽规则") { showRules = true }
     }
     private func row(_ item:Remark,filter:LocalCommentFilter) -> some View {
-        let snippets = item.snippets.filter { !filter.blocks($0) }.prefix(2)
+        let key = previewKey(item)
+        let available = previews[key] ?? item.previews
+        let snippets = available.map(\.content).filter { !filter.blocks($0) }.prefix(previewVisible ? key.count : 0)
         return HStack(alignment: .top, spacing: 10) {
             if let profile = Media.author(item.mid, item.name, item.face) {
                 NavigationLink(value: profile) {
@@ -302,6 +422,11 @@ struct Discussion: View {
                         }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10).background(.quaternary, in: .rect(cornerRadius: 10))
                     }.buttonStyle(.plain)
+                    .accessibilityIdentifier("comment-replies-\(item.id)")
+                    .accessibilityValue("预览 \(snippets.count) 条")
+                    .task(id:previewVisible ? key : nil) {
+                        if previewVisible { await loadPreview(item,key:key) }
+                    }
                 }
             }
         }.contextMenu { blockActions(item) }
@@ -315,22 +440,36 @@ struct Discussion: View {
             .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
     }
     private func load(_ reset: Bool) async {
-        await page.fetch(reset) { try await Service.shared.comments(subject, root: root?.id, sort: sort, cursor: $0) }
+        let key = listKey
+        let cursorPage = page
+        await cursorPage.fetch(reset) { cursor in
+            let data = try await Service.shared.comments(key.subject,root:key.root,sort:key.sort,cursor:cursor)
+            try Task.checkCancellation()
+            guard key == listKey,cursorPage === page else { throw CancellationError() }
+            return data
+        }
     }
     private func post() async {
         guard let me = library.account else { library.showLogin = true; return }
         guard !working,!pictures.loading, !draft.trimmed.isEmpty || !pictures.photos.isEmpty else { return }
         working = true
         let message = draft
+        let scope = library.historyScope
+        let recipient = target
+        let thread = root
+        let current = page
+        let sync = syncDynamic
         defer { working = false }
         do {
             let imageList = try pictures.snapshot(for:me.id)
             let uploads = try await Service.shared.upload(imageList,for:.comment,user:me.id)
             try Task.checkCancellation()
-            let params = subject.post(message,root:root?.id,parent:target?.id ?? root?.id,
-                                      pictures:try UploadedPicture.comments(uploads),sync:syncDynamic)
+            guard library.historyScope == scope,library.account?.id == me.id,current === page,
+                  target?.id == recipient?.id,root?.id == thread?.id else { return }
+            let params = try subject.submission(message,thread:thread,reply:recipient,
+                pictures:try UploadedPicture.comments(uploads),sync:sync)
             let data = try await Service.shared.owned(.addReply,params,user:me.id)
-            guard library.account?.id == me.id,!Task.isCancelled else { return }
+            guard library.historyScope == scope,library.account?.id == me.id,current === page,!Task.isCancelled else { return }
             pictures.clear(); syncDynamic = false
             if draft == message { draft = "" }
             editing = false; target = nil
@@ -341,13 +480,17 @@ struct Discussion: View {
                 }
                 page.items.removeAll { $0.id == fresh.id }; page.items.insert(fresh, at: 0)
             } else { await load(true) }
-        } catch { failure = error.localizedDescription }
+        } catch {
+            if !Task.isCancelled,library.historyScope == scope,current === page { failure = error.localizedDescription }
+        }
     }
     private func change(_ item: Remark, action: Endpoint) async {
         guard let me = library.account else { library.showLogin = true; return }
         guard !working else { return }
         working = true
         defer { working = false }
+        let scope = library.historyScope
+        let current = page
         let deleting = action.url == Endpoint.deleteReply.url
         let positive = action.url == Endpoint.likeReply.url
         let enable = positive ? !item.liked : !item.disliked
@@ -356,7 +499,7 @@ struct Discussion: View {
         if !deleting { params["action"] = enable ? "1" : "0" }
         do {
             _ = try await Service.shared.owned(action,params,user:me.id)
-            guard library.account?.id == me.id else { return }
+            guard library.account?.id == me.id,scope == library.historyScope,current === page,!Task.isCancelled else { return }
             if deleting {
                 if highlighted?.id == item.id { removedHighlight = true }
                 page.items.removeAll { $0.id == item.id }
@@ -369,7 +512,9 @@ struct Discussion: View {
             copy.likes = max(0, item.likes + (copy.liked ? 1 : 0) - (item.liked ? 1 : 0))
             if let i = page.items.firstIndex(where:{ $0.id == item.id }) { page.items[i] = copy }
             else if highlighted?.id == item.id { page.items.insert(copy,at:0) }
-        } catch { failure = error.localizedDescription }
+        } catch {
+            if !Task.isCancelled,scope == library.historyScope,current === page { failure = error.localizedDescription }
+        }
     }
 }
 
@@ -402,3 +547,22 @@ private struct ReplyMessage: View {
         } else { Text(content).textSelection(.enabled) }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// No live subject, sign-in, upload or comment write in this test.
+struct DiscussionPreview:View {
+    @Environment(Library.self) private var library
+    @State private var memory:VideoCommentPage?
+    var body:some View {
+        ScrollView {
+            if let memory {
+                Discussion(subject:memory.subject,seek:{ _ in },initial:memory,duration:30)
+            }
+        }
+        .modifier(DiscussionPosition(memory:memory,section:1,mediaKey:"fixture"))
+        .navigationTitle("播放页评论")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id:library.historyScope) { memory = VideoCommentPage(aid:777,session:library.historyScope) }
+    }
+}
+#endif

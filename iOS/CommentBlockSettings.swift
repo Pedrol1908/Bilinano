@@ -2,6 +2,8 @@
 import SwiftUI
 
 struct CommentBlockSettings: View {
+    @AppStorage("commentPreviewVisible") private var previewVisible = true
+    @AppStorage("commentPreviewLimit") private var previewLimit = 3
     @AppStorage(LocalCommentRules.storage) private var stored = Data()
     @State private var kind: CommentMatch = .author
     @State private var input = ""
@@ -23,6 +25,12 @@ struct CommentBlockSettings: View {
     var body: some View {
         let current = rules
         Form {
+            Section("楼中楼") {
+                Toggle("显示回复预览",isOn:$previewVisible)
+                if previewVisible {
+                    Stepper("最多显示 \(previewLimit) 条",value:$previewLimit,in:1...10)
+                }
+            }
             Section {
                 Toggle("启用本地屏蔽",isOn:setting(\.enabled))
                 Picker("提及用户",selection:setting(\.mentions)) {

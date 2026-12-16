@@ -810,12 +810,21 @@ struct DetailPlayer: View {
                 .animation(.easeInOut(duration:0.25),value:engine.busy).allowsHitTesting(false)
         }
     }
+    private var currentDiscussion:VideoCommentPage? {
+        guard area == 1,!engine.offline,let warmDiscussion,warmDiscussion.session == library.historyScope,
+              warmDiscussion.subject == Subject(id:String(entry.aid),type:1) else { return nil }
+        return warmDiscussion
+    }
     private var details:some View {
         VStack(spacing:0) {
             controlBar
             Divider()
             ScrollView {
-                if area == 1 && entry.aid > 0 { Discussion(subject: Subject(id: String(entry.aid), type: 1),seek:engine.seek,initial:warmDiscussion,duration:Int(engine.duration)).id(entry.key) }
+                if area == 1 && entry.aid > 0 && !engine.offline {
+                    Discussion(subject:Subject(id:String(entry.aid),type:1),seek:engine.seek,
+                        initial:currentDiscussion,duration:Int(engine.duration))
+                        .id(entry.key + library.historyScope.session.uuidString)
+                }
                 else if area == 2 { noteList }
                 else {
                     VStack(alignment: .leading, spacing: 14) {
@@ -859,6 +868,7 @@ struct DetailPlayer: View {
                     }.padding(.horizontal,16).padding(.vertical,12)
                 }
             }
+            .modifier(DiscussionPosition(memory:currentDiscussion,section:area,mediaKey:entry.key))
             .simultaneousGesture(freeDragGesture,including:returnEnabled ? .all : .subviews)
             .onScrollGeometryChange(for:Int.self) { geometry in
                 let y = geometry.contentOffset.y + geometry.contentInsets.top

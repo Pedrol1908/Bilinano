@@ -3511,5 +3511,27 @@ do {
     check((try? Danmaku.parseXML(Data("<!DOCTYPE i><i/>".utf8))) == nil,"reject XML declarations with externally defined types")
     check(DanmakuSegmentWindow.index(positionMs:Double.greatestFiniteMagnitude) == Int.max,"extreme position never traps")
 }
+// Validate the actual request builder with synthetic roots, children and images.
+do {
+    let thread = Remark(Wire(["rpid_str":"1001","member":["uname":"主楼"],"replies":[
+        ["rpid_str":"91","content":["message":"精选"]],
+        ["rpid_str":"91","content":["message":"重复"]],
+        ["content":["message":"无标识预览"]]
+    ]]))!
+    let child = Remark(Wire(["rpid_str":"2002","member":["uname":" Alice "]]))!
+    let post = Subject(id:"123",type:1)
+    let plain = try post.submission(" 正文 ",thread:nil,reply:nil,pictures:nil,sync:true)
+    check(plain["message"] == "正文" && plain["sync_to_dynamic"] == "1" && plain["root"] == nil,"root comments may sync, without reply targets")
+    let main = try post.submission(" 你好 ",thread:thread,reply:nil,pictures:nil,sync:true)
+    check(main["parent"] == "1001" && main["root"] == "1001" && main["message"] == "你好" && main["sync_to_dynamic"] == nil,"a thread reply references the root twice")
+    let childPost = try post.submission(" 你好 ",thread:thread,reply:child,pictures:"[]",sync:true)
+    check(childPost["parent"] == "2002" && childPost["root"] == "1001" && childPost["message"] == " 回复 @Alice : 你好" && childPost["sync_to_dynamic"] == nil && childPost["pictures"] == "[]","nested reply sends the correct child prefix and root")
+    check((try? post.submission("x",thread:nil,reply:child,pictures:nil,sync:false)) == nil,"an orphan reply cannot become a new top-level post")
+    let fetched = ["1001","91","93","94"].compactMap { CommentPreview(Wire(["rpid":$0])) }
+    let expanded = CommentPreview.merge(thread.previews,with:fetched,excluding:thread.id,limit:3)
+    check(expanded.map(\.id) == ["91","inline-2","93"] && expanded.first?.content.body == "精选","server-selected preview comes first and excludes the root and duplicates")
+    check(CommentPreview.merge(thread.previews,with:[],excluding:thread.id,limit:1).count == 2,"a missing supplement retains all server-selected replies")
+    check(CommentPreview.target(limit:25,total:12,existing:0) == 10 && CommentPreview.target(limit:0,total:20,existing:0) == 1 && CommentPreview.target(limit:3,total:0,existing:0) == 0,"preview requests respect visible limits and totals")
+}
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

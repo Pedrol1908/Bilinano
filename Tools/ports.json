@@ -499,6 +499,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyComponentsPolicyTest.kt"
   ],
   "Social.swift Discussion.swift Activity.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicViewModel.kt",
@@ -509,13 +510,18 @@
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicRichTextPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoff.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemory.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentReplyPreview.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/comment/CommentDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/TopicRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/ForwardedContent.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicCard.kt",
-    "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicCommentSheet.kt"
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicCommentSheet.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentReplyPreviewTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentReplyTargetPolicyTest.kt"
   ],
   "PictureUpload.swift PicturePicker.swift": [
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
@@ -805,9 +811,9 @@
   "VideoQueuePolicy.swift PlayerDrawer.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/core/store/EndScreenNextPromptPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerUpNextAndDrawerOverlays.kt",
-    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/test/java/com/android/purebilibili/core/store/EndScreenNextPromptPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt"
   ],
@@ -845,6 +851,8 @@
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicInteractionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicMajorCardPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicRichTextPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemory.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentReplyPreview.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/HomeFeedMergePolicy.kt",
     "app/src/main/java/com/android/purebilibili/core/util/HomeCoverReturnPrefetch.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/components/ScrollCompactNavigation.kt",
@@ -856,8 +864,6 @@
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuSegmentWindowPolicy.kt",
     "app/src/main/java/com/android/purebilibili/navigation3/SharedContainerFreeDragPhysics.kt",
     "app/src/main/java/com/android/purebilibili/navigation3/VideoDetailFreeDragReturn.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemory.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentReplyPreview.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/RelatedVideoFilter.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/RelatedVideoPublicationGate.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistTransportPreferences.kt",

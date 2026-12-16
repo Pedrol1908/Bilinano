@@ -59,7 +59,8 @@ extension Service {
             let floor = try await fetch(first.root)
             guard floor.root == first.root else { throw Failure("回复与楼层不匹配") }
             return LocatedReplies(root:floor.entry,highlighted:first.entry)
-        } catch let error as Failure where error.code == 12006 {
+        } catch let error as Failure where CommentReplyPolicy.shouldRecover(code:error.code,offsetPresent:false,
+            oid:Int(anchor.subject.id) ?? 0,type:anchor.subject.type,root:first.root,target:anchor.requested) {
             // Never permit a reply to a guessed root when only the child is accessible.
             return LocatedReplies(root:nil,highlighted:first.entry)
         }

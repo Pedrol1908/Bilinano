@@ -331,5 +331,24 @@ final class PlayerTests:XCTestCase {
         XCTAssertGreaterThanOrEqual(largeShare.frame.height,44)
         try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-actions-large.png"))
         XCTAssertEqual(app.state,.runningForeground)
+
+        app.terminate()
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--comments-check",
+                               "-commentPreviewVisible","YES","-commentPreviewLimit","3"]
+        app.launch()
+        let replies = app.buttons["comment-replies-71"]
+        XCTAssertTrue(replies.waitForExistence(timeout:22))
+        expectValue(replies,"预览 3 条")
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-comments.png"))
+        replies.tap()
+        XCTAssertTrue(app.staticTexts["楼中楼正文"].waitForExistence(timeout:10))
+        app.buttons["完成"].tap()
+        XCTAssertTrue(app.buttons["comment-sort"].waitForExistence(timeout:8))
+        app.buttons["comment-sort"].tap()
+        let newest = app.buttons["最新"]
+        XCTAssertTrue(newest.waitForExistence(timeout:6))
+        newest.tap()
+        XCTAssertTrue(app.staticTexts["最新一条"].waitForExistence(timeout:10))
+        XCTAssertFalse(replies.exists)
     }
 }

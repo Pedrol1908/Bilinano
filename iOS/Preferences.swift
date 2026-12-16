@@ -28,12 +28,13 @@ enum ConfigProfile {
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea",
             "dmMerge","dmWindow","dmCount","dmSuppress","dmAdvanced","dmOffset","dmTap"],
+        "comments":["commentPreviewVisible","commentPreviewLimit"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
     static let allowed = Set(sections.values.flatMap { $0 })
     private static let ranges: [String:ClosedRange<Double>] = ["style":0...2,"coverRatio":0...2,"fullFrame":0...4,"completionChoice":0...4,"chapterPosition":0...2,"speedGesture":0...2,"holdSlide":0...2,"fixedSwipeSeconds":0...600,"jumpSeconds":5...60,"compactColumns":0...4,
         "captionAuto":0...4,"captionScale":0.5...2.5,"captionFullScale":0.5...2.5,"captionOpacity":0...1,"captionPadding":0...100,"captionBottom":0...200,"captionWeight":1...9,"captionStroke":0...5,
         "wideColumns":0...7,"tallColumns":0...6,"opacity":0.2...1,"dmScale":0.6...2,"dmDuration":3...14,"dmArea":0.2...1,
-        "dmWindow":1...15,"dmCount":2...10,"dmSuppress":0...20,"dmOffset":-60...60]
+        "commentPreviewLimit":1...10,"dmWindow":1...15,"dmCount":2...10,"dmSuppress":0...20,"dmOffset":-60...60]
     static func make(_ defaults: UserDefaults = .standard) throws -> Data {
         var groups: [String:[String:Any]] = [:]
         for (section,keys) in sections {

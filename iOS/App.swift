@@ -36,6 +36,8 @@ struct BiliPaiApp: App {
                             DetailPlayer(item:entry.item,jump:3,firstPlay:false)
                         } else { Text("上游样本尚未缓存") }
                     }
+                } else if ProcessInfo.processInfo.arguments.contains("--comments-check") {
+                    NavigationStack { DiscussionPreview() }
                 } else if ProcessInfo.processInfo.arguments.contains("--actions-check") {
                     NavigationStack { PlayerActionsPreview() }
                         .environment(\.dynamicTypeSize,ProcessInfo.processInfo.arguments.contains("--actions-large") ? .accessibility3 : .large)

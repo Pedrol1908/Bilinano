@@ -8,6 +8,11 @@ struct LocatedDiscussion:View {
     @State private var result:LocatedReplies?
     @State private var error:String?
     @State private var attempt = 0
+    private struct Request:Hashable {
+        let scope:HistoryScope
+        let anchor:CommentAnchor
+        let attempt:Int
+    }
 
     var body:some View {
         Group {
@@ -34,15 +39,16 @@ struct LocatedDiscussion:View {
             else { ProgressView("正在定位评论") }
         }
         .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
-        .task(id:"\(library.account?.id ?? 0)-\(attempt)") {
+        .task(id:Request(scope:library.historyScope,anchor:anchor,attempt:attempt)) {
+            let scope = library.historyScope
             let me = library.account?.id
             error = nil; result = nil
             do {
                 let thread = try await Service.shared.locate(anchor,user:me)
                 try Task.checkCancellation()
-                if me == library.account?.id { result = thread }
+                if me == library.account?.id,scope == library.historyScope { result = thread }
             } catch {
-                if !Task.isCancelled,me == library.account?.id { self.error = error.localizedDescription }
+                if !Task.isCancelled,me == library.account?.id,scope == library.historyScope { self.error = error.localizedDescription }
             }
         }
     }

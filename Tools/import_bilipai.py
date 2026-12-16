@@ -254,7 +254,7 @@ ports = {
     "Browse.swift Discovery.swift": "BangumiFollowStatusPolicy PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "AuthorUpdates.swift AuthorPanel.swift": "DynamicAuthorUpdatesApi DynamicModels DynamicViewModel DynamicScreenStatePolicy DynamicSidebar DynamicScreen DynamicSettingsStore DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy DynamicDetailFallbackPolicy",
     "CommentBlockPolicy.swift CommentBlockSettings.swift": "CommentBlockRules CommentBlockPreference ContentFilterRules GoodsReplyFilter CommentMediaPolicy ReplyComponents BiliImageQualityPolicy FormatUtils",
-    "Social.swift Discussion.swift Activity.swift": "DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy ForwardedContent DynamicCard DynamicCommentSheet",
+    "Social.swift Discussion.swift Activity.swift": "DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentScrollMemory CommentReplyPreview VideoPlaybackPolicies SettingsManager CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy ForwardedContent DynamicCard DynamicCommentSheet",
     "PictureUpload.swift PicturePicker.swift": "ChatViewModel ChatMessageMutationPolicy MessageRepository MessageSendPayloadFactory MessageResponse ResponseModels DynamicCreateRepository DynamicCreateModels DynamicPublishComposer CommentRepository CommentInputDialog VideoCommentViewModel",
     "CommentAnchor.swift LocatedDiscussion.swift": "MessageFeedCommon AicuNavigationPolicy CommentThreadLocation CommentRepository CommentDetailViewModel ResponseModels ApiClient",
     "NoticePolicy.swift NoticeFeed.swift": "MessageResponse MessageManagementModels MessageManagementRepository MessageRepository MessageAuxiliaryPages MessageFeedCommon AtMeScreen ReplyMeScreen LikeMeScreen LikeDetailScreen SystemNoticeScreen SystemNoticeContentPolicy ApiClient",
@@ -288,6 +288,7 @@ for targets, refs in ports.items():
 for target, cases in {
     "PlaybackSessionPolicy.swift": ["PlaybackPreferencesSettingsTest","PlaybackHeartbeatPolicyTest"],
     "Recovery.swift": ["PlayerErrorRecoveryPolicyTest","PlaybackStallRecoveryPolicyTest","VideoPlayerSurfacePolicyTest"],
+    "Social.swift Discussion.swift Activity.swift": ["CommentReplyPreviewTest","CommentReplyTargetPolicyTest"],
     "SubtitlePolicy.swift SubtitleUI.swift": ["BiliSubtitlePolicyTest", "SubtitleOverridePolicyTest", "SubtitleSeekEmulatorTest"],
     "Danmaku.swift": ["DataManagerTimelineTest", "DanmakuPlaybackSyncPolicyTest", "DanmakuClickPolicyTest", "DanmakuClickCaptureTest"],
     "AuthorUpdates.swift AuthorPanel.swift": ["DynamicSettingsStoreTest","DynamicScreenStatePolicyTest","DynamicInteractionPolicyTest","DynamicMajorCardPolicyTest","DynamicRichTextPolicyTest"],

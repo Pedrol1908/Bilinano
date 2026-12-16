@@ -23,6 +23,49 @@ struct Subject: Hashable {
         return params
     }
 }
+extension Subject {
+    // VideoPlaybackPolicies.resolveCommentReplyTargets and resolveCommentReplyMessage.
+    // Use the selected child as parent. A thread composer with no child replies to the root.
+    func submission(_ draft:String,thread:Remark?,reply:Remark?,pictures:String?,sync:Bool) throws -> [String:String] {
+        guard let thread else {
+            guard reply == nil else { throw Failure("回复对象已变化，请重新选择") }
+            return post(draft.trimmed,root:nil,parent:nil,pictures:pictures,sync:sync)
+        }
+        guard let rootID = Int(thread.id),rootID > 0,let parentID = Int((reply ?? thread).id),parentID > 0 else {
+            throw Failure("回复目标无效，请重新打开评论")
+        }
+        let child = parentID != rootID
+        let targets = CommentReplyPolicy.targets(replyID:parentID,replyRoot:child ? rootID : nil)
+        let message = CommentReplyPolicy.message(draft,replyName:reply?.name,replyRoot:child ? rootID : nil)
+        return post(message,root:String(targets.root),parent:String(targets.parent),pictures:pictures,sync:false)
+    }
+}
+
+struct CommentPreview:Identifiable,Sendable {
+    let id:String
+    let content:CommentContent
+    init?(_ raw:Wire,index:Int? = nil) {
+        let value = raw.first("rpid_str","rpid")
+        if !value.isEmpty,value != "0" { id = value }
+        else if let index { id = "inline-\(index)" }
+        else { return nil }
+        content = CommentContent(raw)
+    }
+    static func target(limit:Int,total:Int,existing:Int) -> Int {
+        min(max(1,min(10,limit)),max(total,existing))
+    }
+    static func merge(_ selected:[Self],with fetched:[Self],excluding root:String,limit:Int) -> [Self] {
+        var seen = Set<String>()
+        var rows = selected.filter { seen.insert($0.id).inserted }
+        guard rows.count < limit else { return rows }
+        for row in fetched where row.id != root && seen.insert(row.id).inserted {
+            rows.append(row)
+            if rows.count >= limit { break }
+        }
+        return rows
+    }
+}
+
 struct Remark: Identifiable {
     let id, name, face, text, date: String
     let mid, replies: Int
@@ -31,7 +74,8 @@ struct Remark: Identifiable {
     var likes: Int
     let singleAspect: Double
     let content: CommentContent
-    let snippets: [CommentContent]
+    let previews:[CommentPreview]
+    var snippets:[CommentContent] { previews.map(\.content) }
     init?(_ raw: Wire) {
         id = raw.first("rpid_str","rpid")
         guard !id.isEmpty, id != "0" else { return nil }
@@ -52,7 +96,8 @@ struct Remark: Identifiable {
         liked = raw["action"].int == 1
         disliked = raw["action"].int == 2
         content = CommentContent(raw)
-        snippets = raw["replies"].list.map(CommentContent.init)
+        let selected = raw["replies"].list.enumerated().compactMap { CommentPreview($0.element,index:$0.offset) }
+        previews = CommentPreview.merge(selected,with:[],excluding:id,limit:10)
     }
 }
 extension Media {
@@ -121,11 +166,48 @@ enum PostBody {
     }
 }
 extension Service {
+    // The selected samples from the first page come first. A visible row can
+    // fetch at most one small page, never an entire thread.
+    func previewReplies(_ subject:Subject,root:String,count:Int) async throws -> [CommentPreview] {
+        guard let oid = Int(subject.id),oid > 0,subject.type > 0,(Int(root) ?? 0) > 0,(1...10).contains(count) else { return [] }
+        var params = subject.fields
+        params["root"] = root
+        params["pn"] = "1"
+        params["ps"] = String(count)
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--comments-check") {
+            guard root == "71",count == 3,subject.id == "777" else { throw Failure("预览请求不符合样本") }
+            return ["71","72","73","74"].compactMap { key in
+                CommentPreview(Wire(["rpid_str":key,"member":["uname":"样本"],"content":["message":"补充回复 " + key]]))
+            }
+        }
+        #endif
+        let response = try await request(.getReplyReply,params)
+        try Task.checkCancellation()
+        return response["replies"].list.prefix(count).compactMap { CommentPreview($0) }
+    }
     func comments(_ subject: Subject, root: String?, sort: Int, cursor: [String:String]) async throws -> Batch<Remark> {
         var params = subject.fields
         let page = Int(cursor["pn"] ?? "1") ?? 1
         params["pn"] = String(page); params["ps"] = "20"; params["sort"] = String(sort)
         params["root"] = root
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--comments-check") {
+            guard subject.id == "777",subject.type == 1 else { throw Failure("评论主题不符") }
+            func sample(_ id:String,_ body:String) -> [String:Any] {
+                ["rpid_str":id,"member":["uname":"本地样本"],"content":["message":body]]
+            }
+            if let root {
+                guard root == "71" else { throw Failure("楼层不符") }
+                return Batch(items:[Remark(Wire(sample("72","楼中楼正文")))!],next:nil)
+            }
+            if sort != 1 { return Batch(items:[Remark(Wire(sample("90","最新一条")))!],next:nil) }
+            var row = sample("71","精选评论")
+            row["rcount"] = 5
+            row["replies"] = [sample("72","服务端精选回复")]
+            return Batch(items:[Remark(Wire(row))!],next:nil)
+        }
+        #endif
         let data = try await request(root == nil ? .getReplyListLegacy : .getReplyReply, params)
         let raw = data["replies"].list
         let pinned = page == 1 && root == nil ? [data["upper"]["top"],data["top"]["upper"]] : []
