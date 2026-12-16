@@ -354,7 +354,7 @@ struct PlayerFeedbackPill:View {
                     ruler(progress)
                     Color.clear.frame(width:0,height:0)
                 }
-            } else {
+            } else if !value.compactSpeed {
                 Text(value.label).font(.subheadline.weight(.medium))
                     .lineLimit(1).minimumScaleFactor(0.7)
             }

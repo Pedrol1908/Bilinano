@@ -709,6 +709,7 @@ import MediaPlayer
     @ObservationIgnored private var liveResolved:LiveResolved?
     var label: String { source?.title ?? "" }
     private var startedAt = 0
+    @ObservationIgnored private var heartbeat = PlaybackHeartbeat()
     private var owner: Int?
     @ObservationIgnored private var historyScope:HistoryScope?
     @ObservationIgnored private var preparedInfo:(key:String,response:Wire)?
@@ -768,6 +769,7 @@ import MediaPlayer
         stop()
         if replace { discardFailedPlayers() }
         self.library = library
+        heartbeat = PlaybackHeartbeat()
         startedAt = Int(Date.now.timeIntervalSince1970)
         owner = library.account?.id
         historyScope = library.historyScope
@@ -1455,7 +1457,13 @@ import MediaPlayer
         }
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    @ObservationIgnored private(set) var installedPosition:Double?
+    #endif
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil,preparedAudio:AVPlayerItem? = nil) {
+        #if DEBUG && targetEnvironment(simulator)
+        installedPosition = jump
+        #endif
         awaitingSound = false
         stage = offline ? "offline" : "media"
         clearFailureObservers()
@@ -1618,6 +1626,7 @@ import MediaPlayer
                 notice = SleepTimer.windDownMessage(afterCurrent: afterCurrent, lateNight: SleepTimer.isLateNightNow())
             }
         }
+        updateHeartbeat(flush:false)
         if hasPlayed && abs(Int(clock) - lastSaved) >= 10 {
             save()
             if audioOnly { updateNowPlaying() }
@@ -1730,6 +1739,7 @@ import MediaPlayer
                     self.clearJumpSuggestion(); self.heat = nil; self.highlights = []
                     self.subtitles.reset()
                     self.hasPlayed = false; self.lastSaved = 0
+                    self.heartbeat = PlaybackHeartbeat()
                     self.startedAt = Int(Date.now.timeIntervalSince1970)
                     self.duration = Double(streams.duration)
                     target.duration = streams.duration
@@ -1898,6 +1908,7 @@ import MediaPlayer
         playing = false
         buffering = false
         if audioOnly && ready { updateNowPlaying() }
+        updateHeartbeat(flush:true)
         save()
     }
     func toggle() { if playing { pause() } else { play() } }
@@ -2134,11 +2145,40 @@ import MediaPlayer
         }
         if sound.currentItem != nil { syncToPicture() }
     }
+    private func updateHeartbeat(flush:Bool) {
+        guard hasPlayed,!offline,!live,let owner,let source,source.cid > 0,
+              let library,let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id,PlaybackHeartbeat.permitted(UserDefaults.standard) else {
+            heartbeat = PlaybackHeartbeat()
+            return
+        }
+        let running = !flush && player.timeControlStatus == .playing && pendingSeek == nil
+        let now = ProcessInfo.processInfo.systemUptime
+        guard running || heartbeat.sessionStart != nil else { return }
+        heartbeat.sample(clock,playing:running,now:now)
+        guard running || flush,let start = heartbeat.sessionStart,
+              duration >= 1,duration < Double(Int.max),clock.isFinite,clock >= 0,clock < Double(Int.max),
+              heartbeat.due(position:Int(clock),now:now,flush:flush),
+              let fields = heartbeat.report(source,position:clock,duration:duration,start:start,
+                                            mid:scope.history,audio:audioOnly) else { return }
+        Task {
+            guard scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                  PlaybackHeartbeat.permitted(UserDefaults.standard) else { return }
+            do { try await Service.shared.playbackHeartbeat(fields,scope:scope) }
+            catch is CancellationError { return }
+            catch {
+                if scope.accepts(library.historyScope,loggedIn:library.account?.id) {
+                    library.syncFailure = "云端播放心跳未确认"
+                }
+            }
+        }
+    }
     private func save() {
         guard hasPlayed, let source, !live, UserDefaults.standard.object(forKey: "remember") as? Bool != false else { return }
         guard let library,let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
               owner == library.account?.id else { return }
-        library.record(source, position:clock,duration:duration,scope:historyScope)
+        library.record(source, position:clock,duration:duration,scope:historyScope,
+                       listenID:audioOnly && !watchLater ? original?.key : nil)
         let settings = UserDefaults.standard
         if !offline, let owner, settings.bool(forKey:"syncHistory"), !settings.bool(forKey:"privateMode"),
            let fields = VideoReport.parameters(source, position:clock, duration:duration, start:startedAt) {

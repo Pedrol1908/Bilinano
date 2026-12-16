@@ -32,6 +32,7 @@ private struct Shelf: Codable {
     var history: [Media] = []
     var notes: [Memo] = []
     var queue: [Media] = []
+    var lastListen:ListenBookmark?
     var terms: [String] = []
 }
 
@@ -253,6 +254,7 @@ private struct Shelf: Codable {
     private(set) var laterRevision = UUID()
     private(set) var changing = Set<String>()
     let listener = Transport()
+    private var listenStartup = ListenStartup()
 
     func restore() async {
         if ready { return }
@@ -294,7 +296,7 @@ private struct Shelf: Codable {
         shelf.terms.removeAll { term == nil || $0 == term }
         save()
     }
-    func record(_ item: Media, position: Double, duration: Double,scope:HistoryScope) {
+    func record(_ item: Media, position: Double, duration: Double,scope:HistoryScope,listenID:String? = nil) {
         guard scope.accepts(historyScope,loggedIn:account?.id),item.kind == .video, !item.bv.isEmpty, position.isFinite, position >= 1, duration.isFinite,
               duration > 0, !UserDefaults.standard.bool(forKey: "privateMode") else { return }
         var row = item
@@ -305,6 +307,11 @@ private struct Shelf: Codable {
         entries.removeAll { $0.key == row.key }
         entries.insert(row, at:0)
         history = Array(entries.prefix(400))
+        if let listenID,!listeningLater,let queued = shelf.queue.first(where:{ $0.key == listenID }),
+           queued.bv == item.bv,queued.episode == item.episode {
+            shelf.lastListen = ListenBookmark(scope:scope,queueID:listenID,itemID:item.key)
+            if alternateShelf != nil { save() }
+        }
         saveHistory()
     }
     func savedPosition(_ item: Media) -> Int {
@@ -314,8 +321,22 @@ private struct Shelf: Codable {
                                        viewedAt:historyScope.separate ? 0 : item.viewedAt,
                                        local:local?.progress ?? 0,duration:duration)
     }
-    func removeHistory(_ item: Media) { history.removeAll { $0.key == item.key }; saveHistory() }
-    func clearHistory() { history = []; saveHistory() }
+    func removeHistory(_ item: Media) {
+        history.removeAll { $0.key == item.key }
+        if shelf.lastListen?.itemID == item.key,shelf.lastListen?.history == historyScope.history {
+            shelf.lastListen = nil
+            if alternateShelf != nil { save() }
+        }
+        saveHistory()
+    }
+    func clearHistory() {
+        history = []
+        if shelf.lastListen?.history == historyScope.history {
+            shelf.lastListen = nil
+            if alternateShelf != nil { save() }
+        }
+        saveHistory()
+    }
     func addNote(_ text: String, to item: Media, at second: Int) {
         guard !text.trimmed.isEmpty else { return }
         shelf.notes.insert(Memo(id: UUID(), item: item, second: second, text: text.trimmed), at: 0)
@@ -355,8 +376,22 @@ private struct Shelf: Codable {
             if watchQueue?.isEmpty == true { endWatchQueue() }
             return
         }
+        if shelf.lastListen?.queueID == item.key { shelf.lastListen = nil }
         shelf.queue.removeAll { $0.key == item.key }
         save()
+    }
+    func resumeListenerOnEntry() {
+        guard ready,tab == 3 else { return }
+        let prefs = UserDefaults.standard
+        guard let (saved,position) = listenStartup.begin(
+            enabled:prefs.bool(forKey:"listenVideoAutoResume"),
+            active:listeningLater || listener.original != nil || listener.busy || privacy.locked,
+            privateMode:prefs.bool(forKey:"privateMode"),
+            remember:prefs.object(forKey:"remember") as? Bool != false,
+            bookmark:shelf.lastListen,scope:historyScope,queue:shelf.queue,history:history),
+            let entry = shelf.queue.first(where:{ $0.key == shelf.lastListen?.queueID }) else { return }
+        listener.watchLater = false
+        listener.start(entry,library:self,audioOnly:true,jump:position,part:saved.cid,forcedPlay:true)
     }
     func listen(_ item: Media) {
         guard !listeningLater || (!privacy.locked && queue.contains(where:{ $0.key == item.key })) else { return }

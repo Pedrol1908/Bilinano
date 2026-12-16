@@ -211,6 +211,7 @@ def verify_cold(preview, report, jobs, hashes):
     if info is not None:
         digest = hashlib.sha256((preview / "fixture-cold.png").read_bytes()).hexdigest()
         report.expect(digest not in hashes, "Duplicate screenshot content: fixture-cold.png")
+        hashes[digest] = "fixture-cold.png"
 
     sample = report.read(preview / "fixture-cold-job.txt")
     match = re.fullmatch(r"\s*(\d+)\s+.+/BiliPai\.app/BiliPai\s*", sample or "")
@@ -240,6 +241,35 @@ def verify_cold(preview, report, jobs, hashes):
         if warm is not None:
             report.expect(re.fullmatch(r"Warm replay passed: bytes=[1-9]\d* danmakuSegments=\d+ captions=(?:true|false) stage=offline api=0 video=0 audio=0 [^\n]*\bclock=(?:[4-9]|\d{2,})\b[^\n]*", warm) is not None,
                           "Public warm cache replay evidence mismatch")
+
+
+def verify_listen(preview, report, jobs, hashes):
+    data, info = report.png(preview / "listen-resume.png")
+    if info is not None:
+        report.expect(hashlib.sha256(data).hexdigest() not in hashes, "Duplicate screenshot content: listen-resume.png")
+        report.expect(info.display_width < info.display_height, "Listen screenshot must be portrait")
+    lines = (report.read(preview / "listen-jobs.txt") or "").splitlines()
+    samples = [re.fullmatch(r"\s*([1-9]\d*)\s+.+/BiliPai\.app/BiliPai\s*", line) for line in lines]
+    pids = [s[1] for s in samples if s]
+    cold = report.read(preview / "fixture-cold-job.txt") or ""
+    used = {line.split()[0] for line in [*jobs, cold] if line.strip()}
+    report.expect(len(lines) == len(pids) == len(set(pids)) == 2 and used.isdisjoint(pids),
+                  "Listen requires two independent simulator processes")
+    expected = 8
+    for index, name in enumerate(["listen-seed", "listen-resume"]):
+        result = report.read(preview / (name + "-check.txt")) or ""
+        pattern = (name + r" passed: pid=([1-9]\d*) start=(\d+) position=(\d+) jump=(\d+) file=m4a "
+                   r"stage=offline api=0 video=0 audio=0 separate=false quality=\d+ duration=\d+ clock=(\d+)\b[^\n]*")
+        match = re.fullmatch(pattern, result)
+        fields = re.findall(r"\b(pid|start|position|jump|file|stage|api|video|audio|separate|clock)=", result)
+        valid = (match is not None and len(pids) == 2 and pids[index] == match[1] and
+                 int(match[2]) == expected and expected <= int(match[3]) <= expected + 6 and
+                 (index == 0 or int(match[4]) == expected) and match[3] == match[5] and
+                 fields == "pid start position jump file stage api video audio separate clock".split())
+        report.expect(valid, name + " playback evidence mismatch")
+        if valid:
+            expected = int(match[3])
+            report.note(result)
 
 
 def verify_preview(preview, build, report=None):
@@ -286,6 +316,8 @@ def verify_preview(preview, build, report=None):
                       "Process evidence: %d distinct processes, expected at least %d BiliPai samples" % (len(pids), len(PAGES)))
     if build >= 135:
         verify_cold(preview, report, jobs, hashes)
+    if build >= 136:
+        verify_listen(preview, report, jobs, hashes)
     launch = report.read(preview / "launch.txt")
     if launch is not None:
         report.expect("io.github.pedrol1908.bilipai" in launch, "Launch record mismatch")

@@ -1,4 +1,4 @@
-// Generated from jay3-yy/BiliPai cf2d6596b5c57f9d8765c1c03db6c6b61952bdc2 by Tools/import_bilipai.py.
+// Generated from jay3-yy/BiliPai afc6bf1da645395cb5f2a858e2f26da36fa6903c by Tools/import_bilipai.py.
 // GPL-3.0. Edit the importer or source pin to update.
 struct Endpoint: Sendable {
     let url: String
@@ -146,6 +146,7 @@ struct Endpoint: Sendable {
     static let getPgcRanking = Endpoint(url: "https://api.bilibili.com/pgc/web/rank/list", post: false)
     static let getPgcSeasonRanking = Endpoint(url: "https://api.bilibili.com/pgc/season/rank/web/list", post: false)
     static let getFavoriteSeasonList = Endpoint(url: "https://api.bilibili.com/x/space/fav/season/list", post: false)
+    static let reportHeartbeat = Endpoint(url: "https://api.bilibili.com/x/report/heartbeat/mobile", post: true)
     static let reportHistory = Endpoint(url: "https://api.bilibili.com/x/v2/history/report", post: true)
     static let deleteHistoryItem = Endpoint(url: "https://api.bilibili.com/x/v2/history/delete", post: true)
     static let getHistoryShadow = Endpoint(url: "https://api.bilibili.com/x/v2/history/shadow", post: false)
@@ -234,9 +235,11 @@ enum Pai {
     static let regions: [(Int,String,String)] = [(1,"86","中国大陆"), (5,"852","中国香港特别行政区"), (2,"853","中国澳门特别行政区"), (3,"886","中国台湾"), (4,"1","美国"), (9,"1","加拿大"), (10,"81","日本"), (12,"82","韩国"), (11,"65","新加坡"), (13,"60","马来西亚"), (7,"61","澳大利亚"), (14,"44","英国"), (8,"33","法国"), (16,"49","德国")]
     static let tvApp = "4409e2ce8ffd12b8"
     static let tvSalt = "59b43e04ad6965f34319062b478f83dd"
+    static let mobileApp = "1d8b6e7d45233436"
+    static let mobileSalt = "560c52ccd288fed045859ed18bffd973"
     static let hdApp = "dfca71928277209b"
     static let hdSalt = "b5475a8825547a4fc26c7d518eaaa02e"
-    static let revision = "cf2d6596b5c57f9d8765c1c03db6c6b61952bdc2"
+    static let revision = "afc6bf1da645395cb5f2a858e2f26da36fa6903c"
     static let mixin = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
     static let homeTabs = ["RECOMMEND", "FOLLOW", "POPULAR", "LIVE", "GAME"]
     static let desktop = ["plat": "1", "feed_version": "V1", "x_num": "3", "y_num": "4", "pc_wx_install": "0", "pc_wx_gm_install": "0", "ps": "30"]

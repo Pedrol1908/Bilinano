@@ -89,6 +89,9 @@ jobs:
             build/offline-warm-check.txt
             build/fixture-cold-check.txt
             build/fixture-cold-job.txt
+            build/listen-jobs.txt
+            build/listen-seed-check.txt
+            build/listen-resume-check.txt
             build/fixture-check.txt
             build/recovery-check.txt
             build/loopback-check.txt

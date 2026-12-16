@@ -119,6 +119,15 @@ def write_preview(folder, build=133):
             ("offline-warm", "Warm replay passed: bytes=1234 danmakuSegments=0 captions=false"),
             ("offline", "Offline passed: cold source=public pid=1017 bytes=1234 advances=5")]:
             (folder / (key + "-check.txt")).write_text(data + diagnostics, encoding="utf-8")
+    if build >= 136:
+        (folder / "listen-resume.png").write_bytes(png_bytes(800, 1500, color=(68, 193, 127)))
+        (folder / "listen-jobs.txt").write_text(
+            "".join("%d /private/var/mobile/BiliPai.app/BiliPai\n" % pid for pid in (2001, 2002)), encoding="utf-8")
+        for name, pid, start, jump in [("listen-seed", 2001, 8, 0), ("listen-resume", 2002, 9, 9)]:
+            (folder / (name + "-check.txt")).write_text(
+                f"{name} passed: pid={pid} start={start} position={start+1} jump={jump} file=m4a "
+                f"stage=offline api=0 video=0 audio=0 separate=false quality=0 duration=30 clock={start+1}\n",
+                encoding="utf-8")
     return folder
 
 
@@ -128,6 +137,27 @@ class VerifyDeliveryTests(unittest.TestCase):
         quiet = contextlib.redirect_stdout(io.StringIO())
         quiet.__enter__()
         self.addCleanup(quiet.__exit__, None, None, None)
+
+    def test_listen_cold_resume_136(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=136)
+            self.assertEqual(V.verify_preview(preview, 136).problems, [])
+            for name, old, new in [
+                    ("jobs", "2002", "2001"), ("jobs", "2002", "2000"), ("jobs", "2002", "1000"),
+                    ("seed-check", "pid=2001", "pid=2002"), ("seed-check", "start=8", "start=6"),
+                    ("resume-check", "start=9", "start=8"), ("resume-check", "jump=9", "jump=0"),
+                    ("resume-check", "clock=10", "clock=8"), ("resume-check", "api=0", "api=412"),
+                    ("resume-check", "file=m4a", "file=mp4"), ("resume-check", "clock=10", "clock=10\npid=9")]:
+                path = preview / ("listen-" + name + ".txt")
+                text = path.read_text(encoding="utf-8")
+                path.write_text(text.replace(old, new), encoding="utf-8")
+                self.assertTrue(V.verify_preview(preview, 136).problems, (name, old))
+                path.write_text(text, encoding="utf-8")
+            image = preview / "listen-resume.png"
+            image.write_bytes((preview / "fixture-cold.png").read_bytes())
+            self.assertTrue(V.verify_preview(preview, 136).problems)
+            image.unlink()
+            self.assertTrue(V.verify_preview(preview, 136).problems)
 
     def test_actions_mandatory_for_134(self):
         with tempfile.TemporaryDirectory() as tmp:

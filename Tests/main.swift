@@ -109,6 +109,96 @@ check(VideoReport.parameters(historyItem,position:115,duration:120,start:50)?["p
 check(VideoReport.parameters(historyItem,position:114,duration:120,start:50)?["progress"] == "114", "history progress")
 check(VideoReport.parameters(historyItem,position:15,duration:0,start:50) == nil, "unknown duration")
 check(VideoReport.page(Wire(["list":[],"cursor":["max":1]])).next == nil, "history empty page")
+
+// 676 · PlaybackHeartbeatPolicyTest and PlaybackPreferencesSettingsTest.
+// All inputs are constructed. This test never writes history or accesses a service.
+func testPlaybackSession676() throws {
+    let suite = "heartbeat-tests-" + UUID().uuidString
+    if let prefs = UserDefaults(suiteName:suite) {
+        defer { prefs.removePersistentDomain(forName:suite) }
+        prefs.set(false,forKey:"syncHistory")
+        check(!PlaybackHeartbeat.permitted(prefs),"opting out disables heartbeats")
+        prefs.set(true,forKey:"syncHistory")
+        prefs.set(true,forKey:"privateMode")
+        check(!PlaybackHeartbeat.permitted(prefs),"privacy mode suppresses heartbeats")
+        prefs.set(false,forKey:"privateMode")
+        prefs.set(false,forKey:"remember")
+        check(!PlaybackHeartbeat.permitted(prefs),"do not report when progress memory is off")
+        prefs.set(true,forKey:"remember")
+        check(PlaybackHeartbeat.permitted(prefs),"only report with memory and sync enabled")
+    } else { check(false,"isolated heartbeat settings") }
+    let form = PlaybackHeartbeat.fields(aid:123,cid:456,mid:789,position:30,actual:25,start:1_700_000_000,
+        duration:300,maximum:35,session:"session-1",csrf:"fixture",track:"fixture-track",language:"zh-Hans")
+    check(form["aid"] == "123" && form["cid"] == "456" && form["mid"] == "789","heartbeats bind the history account and part")
+    check(form["last_play_progress_time"] == "30" && form["max_play_progress_time"] == "35","recent position and furthest media time differ")
+    check(form["total_time"] == "25" && form["actual_played_time"] == "25" && form["played_time"] == "25" && form["paused_time"] == "0","real listening time")
+    check(form["video_duration"] == "300" && form["start_ts"] == "1700000000" && form["session"] == "session-1","duration and start")
+    check(form["type"] == "3" && form["sub_type"] == "0" && form["sid"] == "0" && form["epid"] == "0","video type")
+    check(form["from"] == "6" && form["spmid"] == "main.videodetail.0.0" && form["is_audio_play"] == "2","video heartbeat source")
+    check(form["track_id"] == "fixture-track" && form["csrf"] == "fixture" && form["cur_language"] == "zh-Hans","optional fields")
+    check(form["real_played_time"] == nil && form["realtime"] == nil && form["bvid"] == nil,"no legacy web fields")
+    let start = PlaybackHeartbeat.fields(aid:0,cid:456,mid:0,position:-1,actual:-1,start:-1,session:" ",track:" ")
+    check(start["play_type"] == "1" && start["start_ts"] == "0" && start["played_time"] == "0" && start["max_play_progress_time"] == "0","initial values")
+    check(start["track_id"] == nil && start["session"] == nil && start["mid"] == nil && start["aid"] == nil && start["csrf"] == nil,"no unknown identifiers")
+    let pgc = PlaybackHeartbeat.fields(aid:123,cid:456,mid:654,position:60,actual:60,start:1_700_000_000,
+                                      episode:789,season:987,videoType:4,subtype:1,audio:true)
+    check(pgc["epid"] == "789" && pgc["sid"] == "987" && pgc["type"] == "4" && pgc["sub_type"] == "1" && pgc["is_audio_play"] == "1","audio and episode fields")
+    check(pgc["max_play_progress_time"] == "60" && pgc["play_type"] == "0","position sets a lower bound on maximum")
+    check(Endpoint.reportHeartbeat.url == "https://api.bilibili.com/x/report/heartbeat/mobile" &&
+          Endpoint.reportHeartbeat.post && Endpoint.reportHistory.url != Endpoint.reportHeartbeat.url,"official heartbeat and separate progress report")
+    var timer = PlaybackHeartbeat()
+    timer.sample(45,playing:true,now:1)
+    let first = timer.due(position:45,now:1,flush:false)
+    check(first,"initial heartbeat retains the resume point")
+    timer.sample(65,playing:false,now:11)
+    timer.sample(106,playing:false,now:16)
+    timer.sample(23,playing:true,now:31)
+    timer.sample(28,playing:false,now:36)
+    check(timer.elapsed == 15 && timer.maximum == 106,"real time ignores seeks, paused time and playback speed")
+    let early = timer.due(position:28,now:30,flush:false)
+    let interval = timer.due(position:28,now:31,flush:false)
+    let duplicate = timer.due(position:28,now:32,flush:true)
+    let flush = timer.due(position:27,now:33,flush:true)
+    check(!early && interval && !duplicate && flush,"30s interval, explicit flush and duplicate suppression")
+    var sample = historyItem
+    sample.progress = 28
+    sample.duration = 120
+    let audio = timer.report(sample,position:28,duration:120,start:50,mid:7,audio:true)
+    check(audio?["last_play_progress_time"] == "28" && audio?["max_play_progress_time"] == "106" &&
+          audio?["actual_played_time"] == "15" && audio?["is_audio_play"] == "1","audio playback telemetry")
+    check(timer.report(sample,position:.nan,duration:120,start:50,mid:7,audio:false) == nil &&
+          timer.report(sample,position:28,duration:.infinity,start:50,mid:7,audio:false) == nil &&
+          timer.report(sample,position:28,duration:120,start:50,mid:0,audio:false) == nil,"invalid progress and guest requests suppressed")
+    let normal = HistoryScope(primary:7)
+    var queueItem = sample
+    queueItem.cid = 0
+    let mark = ListenBookmark(scope:normal,queueID:queueItem.key,itemID:sample.key)
+    let decoded = try JSONDecoder().decode(ListenBookmark.self,from:JSONEncoder().encode(mark))
+    check(decoded == mark,"bookmark survives restart")
+    var gate = ListenStartup()
+    let off = gate.begin(enabled:false,active:false,privateMode:false,remember:true,bookmark:mark,scope:normal,queue:[queueItem],history:[sample])
+    check(off == nil && !gate.handled,"auto resume defaults off")
+    let resume = gate.begin(enabled:true,active:false,privateMode:false,remember:true,bookmark:mark,scope:HistoryScope(primary:7),queue:[queueItem],history:[sample])
+    check(resume?.0.key == sample.key && resume?.1 == 28,"resume last resolved part and time from the same account")
+    let reentry = gate.begin(enabled:true,active:false,privateMode:false,remember:true,bookmark:mark,scope:normal,queue:[queueItem],history:[sample])
+    check(reentry == nil,"no second resume in the same app run")
+    func mayResume(active:Bool = false,privacy:Bool = false,remember:Bool = true,scope:HistoryScope = HistoryScope(primary:7),
+                   removed:Bool = false,cleared:Bool = false) -> Bool {
+        var candidate = ListenStartup()
+        return candidate.begin(enabled:true,active:active,privateMode:privacy,remember:remember,bookmark:mark,
+                               scope:scope,queue:removed ? [] : [queueItem],history:cleared ? [] : [sample]) != nil
+    }
+    check(!mayResume(active:true) && !mayResume(privacy:true) && !mayResume(remember:false),"do not override active queues or privacy settings")
+    check(!mayResume(scope:HistoryScope(primary:8)) && !mayResume(scope:HistoryScope(primary:7,history:9)),"never resume another user's playback")
+    check(!mayResume(removed:true) && !mayResume(cleared:true),"removed queue entry or cleared history revokes resume")
+    check(PlayerFeedback.speed(1.5,temporary:true,lockable:true).compactSpeed &&
+          PlayerFeedback.speed(0.75,temporary:true,lockable:false).icon == "backward.fill" &&
+          !PlayerFeedback.speed(1.5,temporary:false,lockable:false).compactSpeed,"compact hold feedback retains manual speed label")
+    let pref = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"listenVideoAutoResume":true}}}"#.utf8))
+    check(pref["listenVideoAutoResume"] as? Bool == true,"listen auto resume in playback settings")
+}
+try testPlaybackSession676()
+
 check(WatchRecap([historyItem],days:7,now:101).completed == 1, "watch recap")
 let filterDM = BulletFilter("a,剧透",top:true,bottom:false,scroll:false,color:false)
 check(!filterDM.allows(Bullet(mode:5,text:"顶部")) && !filterDM.allows(Bullet(text:"剧透")) && filterDM.allows(Bullet(text:"弹幕")), "danmaku filters")

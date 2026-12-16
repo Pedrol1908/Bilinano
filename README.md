@@ -2,7 +2,14 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。当前版本的界面、功能规则和图标来自 BiliPai 0.13.7 (675)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。当前版本的界面、功能规则和图标来自 BiliPai 0.13.8 (676)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+
+## 0.8.7 的变化
+
+- 跟进上游 0.13.8（676）。在「设置」的播放选项里打开「进入听视频时自动续播」，下次启动后第一次进入「听视频」时，会从同一账号上次收听的分 P 和进度继续。此选项默认关闭。删除曲目、清除相应历史或开启隐私模式后不会自动播放。
+- 长按临时变速时，画面上只显示方向图标和实时倍速，旁白仍会读出操作含义。
+- 开启进度记忆和历史同步后，登录用户的在线播放会区分观看时长、当前位置和最远进度。真实账号的云端记录仍需本人核验。
+- 这一版没有覆盖上游全部功能，详情见 [功能对照](PORT.md)。
 
 ## 0.8.6 的变化
 
@@ -1119,7 +1126,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/cf2d6596b5c57f9d8765c1c03db6c6b61952bdc2) 固定到 [jay3-yy/BiliPai 的 cf2d659](https://github.com/jay3-yy/BiliPai/commit/cf2d6596b5c57f9d8765c1c03db6c6b61952bdc2)。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/afc6bf1da645395cb5f2a858e2f26da36fa6903c) 固定到 [jay3-yy/BiliPai 的 afc6bf1](https://github.com/jay3-yy/BiliPai/commit/afc6bf1da645395cb5f2a858e2f26da36fa6903c)。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

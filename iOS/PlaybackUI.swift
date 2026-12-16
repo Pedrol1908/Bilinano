@@ -1079,6 +1079,9 @@ struct Listen: View {
                 }
             }
             .navigationTitle("听视频")
+            .onChange(of:library.ready && library.tab == 3,initial:true) {
+                library.resumeListenerOnEntry()
+            }
             .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine) }
             .toolbar { if engine.original != nil { Button("停止") { engine.stop() } } }
         }
@@ -1087,6 +1090,76 @@ struct Listen: View {
 
 #if DEBUG && targetEnvironment(simulator)
 // Exercise the same detail and AVPlayer instance as a user. No test account or signed media URL in logs.
+// Exercise the normal audio queue in two fresh simulator processes. The
+// second process opens the actual Listen tab without manually starting a track.
+struct ListenReplayCheck:View {
+    @Environment(Library.self) private var library
+    private var seed:Bool { ProcessInfo.processInfo.arguments.contains("--listen-seed") }
+    var body:some View {
+        ZStack {
+            if library.ready && library.tab == 3 { Listen() }
+            else { ProgressView("正在读取听视频队列") }
+        }.task(id:library.ready) { if library.ready { await run() } }
+    }
+    private func run() async {
+        let engine = library.listener
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let name = seed ? "listen-seed" : "listen-resume"
+        func fail(_ reason:String) {
+            PlaybackCheck.report("\(name) failed: \(reason) pid=\(pid) " + engine.playbackDiagnostics,name:name)
+        }
+        guard library.account == nil,engine.original == nil,
+              let copy = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }),
+              let audio = copy.audio,CacheTransfer.size(audio) == 726830,
+              UserDefaults.standard.bool(forKey:"listenVideoAutoResume") == !seed else {
+            fail("启动条件不符"); return
+        }
+        let start:Int
+        if seed {
+            start = 8
+            library.enqueue(copy.item,play:true)
+        } else {
+            guard library.queue.contains(where:{ $0.key == copy.id }),
+                  let item = library.history.first(where:{ $0.key == copy.id }),
+                  (8...14).contains(item.progress) else { fail("曲目进度未持久化"); return }
+            start = item.progress
+            library.tab = 3
+        }
+        var first:Double?
+        var sought = false
+        for _ in 0..<160 {
+            do { try await Task.sleep(for:.milliseconds(150)) } catch { return }
+            if engine.error != nil { break }
+            guard engine.audioOnly,engine.offline,engine.ready,engine.source?.key == copy.id,
+                  let track = engine.player.currentItem,track.status == .readyToPlay,
+                  let asset = track.asset as? AVURLAsset,asset.url.isFileURL,
+                  asset.url.resolvingSymlinksInPath().path == audio.resolvingSymlinksInPath().path,
+                  engine.player.timeControlStatus == .playing,engine.player.rate > 0 else { continue }
+            if !seed,engine.installedPosition != Double(start) { fail("起播位置与上次记录不符"); return }
+            if seed && !sought {
+                engine.seek(Double(start))
+                sought = true
+                continue
+            }
+            let current = track.currentTime().seconds
+            guard current.isFinite,current >= Double(start)-0.2 else { continue }
+            guard current <= Double(start)+6 else { fail("起播偏移过大"); return }
+            if first == nil { first = current }
+            guard let first,current-first >= 0.55 else { continue }
+            engine.pause()
+            let position = Int(engine.clock)
+            guard position >= start,position <= start+6,
+                  library.history.first(where:{ $0.key == copy.id })?.progress == position else {
+                fail("暂停未保存进度"); return
+            }
+            let jump = Int(engine.installedPosition ?? -1)
+            PlaybackCheck.report("\(name) passed: pid=\(pid) start=\(start) position=\(position) jump=\(jump) file=m4a " + engine.playbackDiagnostics,name:name)
+            return
+        }
+        fail("上游音轨没有前进")
+    }
+}
+
 // Both cold launches use the production disk index and Transport. The public
 // replay cannot fall back to the pinned fixture or reuse the warm player.
 struct ColdPlaybackCheck: View {

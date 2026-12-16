@@ -170,6 +170,7 @@ struct SettingsPage: View {
     @AppStorage("tint") private var tint = Pai.iOSSystemBlue
     @AppStorage("quality") private var quality = 80
     @AppStorage("autoplay") private var autoplay = true
+    @AppStorage("listenVideoAutoResume") private var listenVideoAutoResume = false
     @AppStorage("skipOpEd") private var skipOpEd = false
     @AppStorage("remember") private var remember = true
     @AppStorage("showOnlineCount") private var online = false
@@ -233,6 +234,10 @@ struct SettingsPage: View {
                     Toggle("自动播放", isOn: $autoplay)
                     Toggle("自动跳过番剧片头和片尾",isOn:$skipOpEd)
                     Toggle("记忆播放进度", isOn: $remember)
+                    Toggle(isOn:$listenVideoAutoResume) {
+                        Text("进入听视频时自动续播")
+                        Text("启动后首次进入时，续播上次听到的曲目。需开启进度记忆并关闭隐私模式。")
+                    }.disabled(privateMode || !remember)
                     Toggle("播放页显示在线人数",isOn:$online)
                     Toggle("显示弹幕", isOn: $danmaku)
                     NavigationLink("音质与视频编码") { TrackSettings() }

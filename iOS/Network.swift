@@ -527,6 +527,29 @@ actor Service {
               target.values["SESSDATA"]?.isEmpty == false else { throw CancellationError() }
         return scope.separate ? target.values : cookies
     }
+    // HistoryRepository.reportPlayback signs the mobile form only after selecting
+    // the account. This does not replace the separate video progress report.
+    func playbackHeartbeat(_ input:[String:String],scope:HistoryScope) async throws {
+        try Task.checkCancellation()
+        let session = try historyCookies(scope)
+        let endpoint = Endpoint.reportHeartbeat
+        guard endpoint.post,endpoint.url == "https://api.bilibili.com/x/report/heartbeat/mobile",
+              input["mid"] == String(scope.history),let token = session["bili_jct"],!token.isEmpty,
+              PlaybackHeartbeat.permitted(UserDefaults.standard) else { throw CancellationError() }
+        var fields = input
+        fields["csrf"] = token
+        fields["appkey"] = Pai.mobileApp
+        fields["ts"] = String(Int(Date.now.timeIntervalSince1970))
+        let plain = fields.keys.sorted().map { $0 + "=" + (fields[$0] ?? "") }.joined(separator:"&")
+        fields["sign"] = Insecure.MD5.hash(data:Data((plain + Pai.mobileSalt).utf8))
+            .map { String(format:"%02x",$0) }.joined()
+        let response = try await exchange(endpoint,fields,override:session)
+        try Task.checkCancellation()
+        _ = try historyCookies(scope)
+        let reply = try Wire(data:response.0)
+        guard VideoMutation.responseCode(reply) == 0 else { throw Failure("云端播放心跳未确认") }
+    }
+
     func historyCall(_ call:HistoryCall,_ fields:[String:String] = [:],scope:HistoryScope) async throws -> Wire {
         var params = fields
         if call == .progress {

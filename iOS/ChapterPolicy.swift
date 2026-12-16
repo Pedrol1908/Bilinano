@@ -363,6 +363,10 @@ enum PlayerFeedback: Equatable, Sendable {
         guard level.isFinite else { return 0 }
         return Int((min(1,max(0,level))*100).rounded())
     }
+    var compactSpeed:Bool {
+        if case .speed(_,true,_) = self { return true }
+        return false
+    }
     static func speaker(_ level:Int) -> String {
         switch level {
         case ...0: return "speaker.slash.fill"
@@ -380,7 +384,7 @@ enum PlayerFeedback: Equatable, Sendable {
         switch self {
         case .volume(let n,let muted): return Self.speaker(muted ? 0 : n)
         case .brightness(let n): return n > 50 ? "sun.max.fill" : "sun.min.fill"
-        case .speed(_,let temporary,_): return temporary ? "forward.fill" : "speedometer"
+        case .speed(let rate,let temporary,_): return temporary ? (rate < 0.99 ? "backward.fill" : "forward.fill") : "speedometer"
         case .message(_,let symbol): return symbol
         }
     }

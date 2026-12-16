@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "cf2d6596b5c57f9d8765c1c03db6c6b61952bdc2"
+SHA = "afc6bf1da645395cb5f2a858e2f26da36fa6903c"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -50,6 +50,8 @@ def out(path, contents):
 
 api = kotlin("ApiClient")
 app_sign = kotlin("AppSignUtils")
+mobile_app = extract(app_sign, r'val ANDROID_APP_KEY = "(\w+)"')
+mobile_salt = extract(app_sign, r'val ANDROID_APP_SEC = "(\w+)"')
 phone = kotlin("LoginPhonePolicy")
 regions = re.findall(r'phoneRegion\(cid = (\d+), countryId = "(\d+)", name = localizedString\([^,]+, "([^"]+)"', phone)
 assert len(regions) >= 10
@@ -99,7 +101,7 @@ getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs
 getReplyReply addReply uploadCommentImage uploadPrivateMessageImage likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getUpowerRank getMemberGuard getSpaceMedalWall getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi updateBangumiFollowStatus updateBangumiFollowStatusBatch getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList
-reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo coinVideoApp getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
+reportHeartbeat reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo coinVideoApp getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
 searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
@@ -153,6 +155,8 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "    static let regions: [(Int,String,String)] = [" + ", ".join(f'({cid},"{dial}","{label}")' for cid,dial,label in regions) + "]",
         '    static let tvApp = "' + tv_key + '"',
         '    static let tvSalt = "' + tv_salt + '"',
+        '    static let mobileApp = "' + mobile_app + '"',
+        '    static let mobileSalt = "' + mobile_salt + '"',
         '    static let hdApp = "' + app_key + '"',
         '    static let hdSalt = "' + app_sec + '"',
         '    static let revision = "' + SHA + '"',
@@ -263,7 +267,8 @@ ports = {
     "Network.swift Account.swift": "LiveRepository VideoCastPolicy FeedBatchDownload ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
     "DashPolicy.swift TrackControls.swift": "VideoCodecSessionPolicy VideoQuality VideoResponse PlayerSettingsStore AudioStreamModels AudioStreamSelectionPolicy AdaptiveDashTrackPolicy VideoLoadPolicy BottomControlBar VideoSettingsPanel DownloadPreferenceControls",
     "Catalog.swift Explore.swift": "DownloadManager CdnUrlClassifier VideoResponse VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository SubtitleContentRepository",
-    "Library.swift": "PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
+    "PlaybackSessionPolicy.swift": "PlaybackHeartbeatPolicy HistoryRepository AppSignUtils BackgroundAudioService PlayHistoryStore AudioPlaybackProgressStore ListenVideoScreen PlaybackPreferencesSettings VideoPlaybackViewModel",
+    "Library.swift": "ListenVideoScreen PlayHistoryStore PlaybackPreferencesSettings PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Projection.swift ProjectionPanel.swift": "VideoCastPolicy VideoRepository AppSignUtils DownloadTrackMuxer",
     "Recovery.swift": "AudioStreamSelectionPolicy AudioStreamModels PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects VideoPlayerSectionPolicy VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
     "Transport.swift PlaybackUI.swift": "DownloadListNavigationPolicy OfflineVideoRoutingPolicy VideoCodecSessionPolicy VideoSettingsPanel VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerSectionPolicy OfflineVideoPlayerScreen VideoDetailEntryWorkHandoff PlaybackLoadResult ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace",
@@ -280,6 +285,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackSessionPolicy.swift": ["PlaybackPreferencesSettingsTest","PlaybackHeartbeatPolicyTest"],
     "VideoTriplePolicy.swift VideoTripleSheet.swift": ["VideoActionFeedbackPolicyTest","VideoActionFeedbackMessagePolicyTest","TripleActionVisualStatePolicyTest","TripleActionMotionSpecTest"],
     "ChapterControls.swift ChapterPolicy.swift": ["VideoGestureFeedbackPolicyTest", "GestureLevelOverlayPolicyTest", "PlayerPageBackdropPolicyTest"],
     "VideoQueuePolicy.swift PlayerDrawer.swift": ["EndScreenNextPromptPolicyTest", "VideoProgressScrubbingPolicyTest"],

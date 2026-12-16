@@ -137,7 +137,34 @@ cold_replay() {
     grep -F 'Offline passed: cold source=public ' "build/$name-check.txt" || return 1
   fi
 }
+check_listen_resume() {
+  local name enabled pid previous="" result
+  : > build/listen-jobs.txt
+  for name in listen-seed listen-resume; do
+    enabled=NO
+    if [[ "$name" == "listen-resume" ]]; then enabled=YES; fi
+    result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/$name-check.txt" || return 1
+    [[ ! -e "$result" ]] || return 1
+    xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' \
+      -AppleLocale zh_CN -listenVideoAutoResume "$enabled" --ci-preview "--$name" | tee "build/$name-pid.txt" || return 1
+    pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$name-pid.txt" | tail -1)
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$previous" ]] || return 1
+    for n in {1..64}; do
+      [[ -s "$result" ]] && break
+      sleep 1
+    done
+    if [[ "$name" == "listen-resume" ]]; then capture_screen build/listen-resume.png || return 1; fi
+    ps -p "$pid" -o pid=,comm= | tee -a build/listen-jobs.txt | grep -F BiliPai || return 1
+    cat "$result" | tee "build/$name-check.txt" || return 1
+    grep -F "$name passed: pid=$pid " "build/$name-check.txt" || return 1
+    previous="$pid"
+  done
+}
 for page in fixture recovery loopback branch subtitles sms password discovery settings aicu authors notices push welcome plugins playback; do
+  if [[ "$page" == "playback" ]] && ! check_listen_resume; then
+    echo "::error::Listen queue cold replay failed"
+    local_status=1
+  fi
   if [[ "$page" == "loopback" ]]; then
     : > build/loopback-check.txt
     if ! check_samples; then
