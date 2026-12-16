@@ -810,5 +810,21 @@
     "core-data/src/main/java/com/android/purebilibili/data/repository/DanmakuContentRepository.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt"
+  ],
+  "ContinuationPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerZoomGestureModifier.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ImmersiveStatusBarBackdrop.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/InlineVideoStatusBarBackdrop.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfaceRecoveryEffects.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/PlayerErrorRecoveryPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/navigation3/SharedContainerFreeDragPhysics.kt",
+    "app/src/main/java/com/android/purebilibili/navigation3/VideoDetailFreeDragReturn.kt",
+    "app/src/test/java/com/android/purebilibili/navigation3/SharedContainerFreeDragTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseStateTest.kt"
   ]
 }

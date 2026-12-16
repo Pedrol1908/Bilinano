@@ -232,6 +232,8 @@ struct PlayerSurface: View {
     @State private var shots: PlayerShots?
     @State private var requestedShots = false
     @AccessibilityFocusState private var focus: Bool
+    @State private var pinchBase: Double?
+    @State private var lastPanTranslation: CGSize = .zero
     private var preview: Double? { drag?.time ?? engine.dragPreview }
     private var showing: Bool { visible || voiceOver || focus || !engine.playing || engine.buffering || preview != nil }
     private var delay: Int? {
@@ -456,7 +458,38 @@ struct PlayerSurface: View {
     }
     var body:some View {
         GeometryReader { geo in
+            let pinchAllowed = PlayerZoomInput.allowsPinch(ready:engine.ready,audioOnly:engine.audioOnly,live:engine.live,pictureInPicture:engine.inPictureInPicture,hasError:engine.error != nil)
+            let panEnabled = engine.zoomScale > 1.01 && pinchBase == nil
             display(geo.size)
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        guard pinchAllowed else { return }
+                        if pinchBase == nil { pinchBase = engine.zoomScale }
+                        let base = pinchBase ?? engine.zoomScale
+                        engine.pinchZoom(base:base,factor:Double(value.magnification),centroid:(Double(geo.size.width/2),Double(geo.size.height/2)),width:Double(geo.size.width),height:Double(geo.size.height))
+                    }
+                    .onEnded { _ in
+                        guard pinchAllowed else { pinchBase = nil; return }
+                        let video = engine.player.currentItem?.presentationSize ?? .zero
+                        let fill = PlayerZoom.fillScale(width:Double(geo.size.width),height:Double(geo.size.height),videoWidth:Double(video.width),videoHeight:Double(video.height))
+                        engine.finishZoom(snap:true,fill:fill,width:Double(geo.size.width),height:Double(geo.size.height))
+                        pinchBase = nil
+                    },
+                including: pinchAllowed ? GestureMask.all : GestureMask.none
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { value in
+                        guard panEnabled, PlayerZoomInput.allowsPan(scale:engine.zoomScale,pinching:pinchBase != nil,controlsVisible:showing,chapterPosition:position,startX:Double(value.startLocation.x),startY:Double(value.startLocation.y),width:Double(geo.size.width),height:Double(geo.size.height)) else { lastPanTranslation = value.translation; return }
+                        let dx = value.translation.width - lastPanTranslation.width
+                        let dy = value.translation.height - lastPanTranslation.height
+                        lastPanTranslation = value.translation
+                        engine.panZoom(dx:Double(dx),dy:Double(dy),width:Double(geo.size.width),height:Double(geo.size.height))
+                    }
+                    .onEnded { _ in lastPanTranslation = .zero },
+                including: panEnabled ? GestureMask.all : GestureMask.none
+            )
             .overlay {
                 if preview == nil {
                     PlayerFeedbackLayer(engine:engine)

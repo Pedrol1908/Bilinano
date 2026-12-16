@@ -277,6 +277,7 @@ ports = {
     "Danmaku.swift": "DanmakuProto DanmakuParser DataManager DanmakuManager",
     "VideoQueuePolicy.swift PlayerDrawer.swift": "PlaylistManager EndScreenNextPromptPolicy PlayerUpNextAndDrawerOverlays VideoPlayerSection SettingsManager",
     "ProgressHeatPolicy.swift": "PbpModels PbpProgressPolicy DanmakuContentRepository DanmakuRepository VideoProgressScrubbingPolicy VideoRepository VideoPlaybackViewModel VideoPlayerSection VideoProgressBar PortraitProgressBar",
+    "ContinuationPolicy.swift": "PlayerErrorRecoveryPolicy PlayerLifecyclePlaybackPolicy VideoPlayerSurfaceRecoveryEffects VideoPlaybackPolicies VideoPlayerZoomGestureModifier SharedContainerFreeDragPhysics VideoDetailFreeDragReturn VideoDetailInlineCollapseState TabletVideoLayout VideoPlayerOverlay ImmersiveStatusBarBackdrop InlineVideoStatusBarBackdrop",
 }
 mapping = {}
 for targets, refs in ports.items():
@@ -294,6 +295,7 @@ for target, cases in {
     "ChapterControls.swift ChapterPolicy.swift": ["VideoGestureFeedbackPolicyTest", "GestureLevelOverlayPolicyTest", "PlayerPageBackdropPolicyTest"],
     "VideoQueuePolicy.swift PlayerDrawer.swift": ["EndScreenNextPromptPolicyTest", "VideoProgressScrubbingPolicyTest"],
     "ProgressHeatPolicy.swift": ["PbpProgressPolicyTest", "VideoProgressScrubbingPolicyTest"],
+    "ContinuationPolicy.swift": ["SharedContainerFreeDragTest", "VideoDetailInlineCollapseStateTest"],
     "CommentBlockPolicy.swift CommentBlockSettings.swift": ["LocalCommentBlockTest", "CommentMediaPolicyTest", "ReplyComponentsPolicyTest"],
     "PlayerSurface.swift PlayerSurfacePolicy.swift": ["VideoDetailFullscreenOrientationPolicyTest", "PlayerOrientationPolicyTest", "VideoshotDataTest", "VideoDetailScrollCoordinatorTest", "VideoProgressScrubbingPolicyTest", "SeekPreviewBubblePolicyTest", "TabletVideoLayoutPolicyTest", "ImmersiveStatusBarBackdropPolicyTest", "VideoPlayerOverlayPolicyTest", "BottomControlBarUiRegressionTest"],
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift": [

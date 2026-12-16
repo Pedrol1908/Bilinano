@@ -6,6 +6,7 @@ import AVFAudio
 import MediaPlayer
 
 @MainActor @Observable final class Transport {
+    private struct AudioChoiceState: Equatable { let request:Int; let sound:Streams.Sound? }
     private(set) var player = AVPlayer()
     private var sound = AVPlayer()
     @ObservationIgnored private weak var display:AVPlayerViewController?
@@ -42,14 +43,16 @@ import MediaPlayer
     func pictureInPicture(_ active:Bool,on controller:AVPlayerViewController) {
         guard controller === display else { return }
         inPictureInPicture = active
-        if active { controlsLocked = false }
+        if active { controlsLocked = false; zoomScale = 1; zoomPanX = 0; zoomPanY = 0 }
         applyFrame(force:true)
         surfaceWatch = SurfaceWatch()
     }
     func unbindDisplay(_ controller:AVPlayerViewController) {
         guard controller === display else { return }
+        // While PiP owns the video layer keep the weak controller reference;
+        // tick() releases the session after the system PiP window closes.
+        if inPictureInPicture { return }
         display = nil
-        inPictureInPicture = false
         surfaceWatch = SurfaceWatch()
     }
     private weak var library: Library?
@@ -222,6 +225,7 @@ import MediaPlayer
         codecs = next
         codecHint = nil
         recovery = SourceRecovery()
+        qualitySwitch.begin(from:currentVideo ?? track,to:track,position:position,autoplay:resume)
         install(track:track,streams:streams,jump:position,autoplay:resume)
     }
     private(set) var currentAudio:Streams.Sound?
@@ -501,6 +505,12 @@ import MediaPlayer
     @ObservationIgnored private weak var screenHost:UIView?
     @ObservationIgnored private var lastGravity:FrameMode.Gravity?
     @ObservationIgnored private var lastScale:CGFloat = 1
+    private(set) var zoomScale:Double = 1
+    private(set) var zoomPanX:Double = 0
+    private(set) var zoomPanY:Double = 0
+    @ObservationIgnored private var lastZoomScale:Double = 1
+    @ObservationIgnored private var lastZoomPanX:Double = 0
+    @ObservationIgnored private var lastZoomPanY:Double = 0
     var frameMode:FrameMode {
         frames.mode(for:source?.id ?? "",default:UserDefaults.standard.integer(forKey:"fullFrame"))
     }
@@ -530,7 +540,7 @@ import MediaPlayer
     }
     private func applyFrame(force:Bool = false) {
         guard let display else { return }
-        let bounds = screenHost?.bounds.size ?? .zero
+        let bounds = screenHost?.bounds.size ?? display.view.bounds.size
         let video = player.currentItem?.presentationSize ?? .zero
         let selected = inFullScreen && !live && !audioOnly ? frameMode : .fit
         let next = selected.gravity(full:inFullScreen,pip:inPictureInPicture,width:bounds.width,
@@ -540,16 +550,48 @@ import MediaPlayer
         let scale = CGFloat(selected.viewportScale(full:inFullScreen,pip:inPictureInPicture,
             width:Double(bounds.width),height:Double(bounds.height),
             videoWidth:Double(video.width),videoHeight:Double(video.height)))
-        // AVKit also handles native zoom. Do not overwrite a pinch on every tick.
-        guard force || lastGravity != next || abs(lastScale - scale) > 0.001 else { return }
+        let allowedZoom = !live && !audioOnly && !inPictureInPicture
+        let zoom = allowedZoom ? max(1,zoomScale) : 1
+        let panX = zoom > 1.01 ? zoomPanX : 0
+        let panY = zoom > 1.01 ? zoomPanY : 0
+        guard force || lastGravity != next || abs(lastScale - scale) > 0.001 || abs(lastZoomScale - zoom) > 0.001 || abs(lastZoomPanX - panX) > 0.001 || abs(lastZoomPanY - panY) > 0.001 else { return }
         lastGravity = next
         lastScale = scale
+        lastZoomScale = zoom
+        lastZoomPanX = panX
+        lastZoomPanY = panY
         switch next {
         case .fit: display.videoGravity = .resizeAspect
         case .fill: display.videoGravity = .resizeAspectFill
         case .stretch: display.videoGravity = .resize
         }
-        display.view.transform = scale == 1 ? .identity : CGAffineTransform(scaleX:scale,y:scale)
+        let total = scale * CGFloat(zoom)
+        if abs(total - 1) < 0.0001 && abs(panX) < 0.0001 && abs(panY) < 0.0001 {
+            display.view.transform = .identity
+        } else {
+            display.view.transform = CGAffineTransform(translationX:CGFloat(panX),y:CGFloat(panY)).scaledBy(x:total,y:total)
+        }
+    }
+    func resetZoom() { zoomScale = 1; zoomPanX = 0; zoomPanY = 0; applyFrame(force:true) }
+    func pinchZoom(base:Double,factor:Double,centroid:(Double,Double),width:Double,height:Double) {
+        guard width > 1,height > 1,factor.isFinite,factor > 0 else { return }
+        let next = PlayerZoom.rubberBand(current:base,factor:factor)
+        let p = PlayerZoom.pinch(x:zoomPanX,y:zoomPanY,centroid:centroid,dx:0,dy:0,old:zoomScale,new:next,width:width,height:height)
+        zoomScale = next; zoomPanX = p.x; zoomPanY = p.y
+        applyFrame(force:true)
+    }
+    func panZoom(dx:Double,dy:Double,width:Double,height:Double) {
+        guard zoomScale > 1.01 else { return }
+        let p = PlayerZoom.pan(x:zoomPanX,y:zoomPanY,dx:dx,dy:dy,scale:zoomScale,width:width,height:height)
+        zoomPanX = p.x; zoomPanY = p.y
+        applyFrame(force:true)
+    }
+    func finishZoom(snap:Bool,fill:Double,width:Double,height:Double) {
+        let r = PlayerZoom.release(scale:zoomScale,fill:fill,snap:snap)
+        zoomScale = r.scale
+        if r.resetPan || zoomScale <= 1.01 { zoomPanX = 0; zoomPanY = 0 }
+        else { let p = PlayerZoom.pan(x:zoomPanX,y:zoomPanY,dx:0,dy:0,scale:zoomScale,width:width,height:height); zoomPanX = p.x; zoomPanY = p.y }
+        applyFrame(force:true)
     }
     var audioOnly = false
     @ObservationIgnored private var runner: Task<Void,Never>?
@@ -692,6 +734,9 @@ import MediaPlayer
     }
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
     @ObservationIgnored private var recovery = SourceRecovery()
+    @ObservationIgnored private var timeoutRecovery = PlayerTimeoutRecovery()
+    @ObservationIgnored private var qualitySwitch = TrackSwitchGate<Streams.Track>()
+    @ObservationIgnored private var audioSwitch = TrackSwitchGate<AudioChoiceState>()
     private(set) var recoveryHint:String?
     @ObservationIgnored private var commands: [(MPRemoteCommand,Any)] = []
     @ObservationIgnored private var iteration = UUID()
@@ -1107,6 +1152,40 @@ import MediaPlayer
     }
     private func handleFailure(video:Bool,sound:Bool,error:NSError?,status:Int) {
         if usingProjection { restoreLocalTracks(failed:true); return }
+        if video, let rolled = qualitySwitch.rollback(for: currentVideo), let streams {
+            let track = rolled.previous
+            quality = track.id
+            recoveryHint = nil; error = nil
+            discardFailedPlayers()
+            install(track:track,streams:streams,jump:rolled.position,autoplay:rolled.autoplay && requestedPlay)
+            notice = "切换清晰度失败，已保留原清晰度"
+            return
+        }
+        if sound || audioOnly {
+            let current = AudioChoiceState(request:audioRequest,sound:currentAudio)
+            if let rolled = audioSwitch.rollback(for: current), let streams, let track = currentVideo {
+                audioRequest = rolled.previous.request
+                currentAudio = rolled.previous.sound
+                audioHosts = rolled.previous.sound?.track.urls ?? []
+                recoveryHint = nil; error = nil
+                discardFailedPlayers()
+                install(track:track,streams:streams,jump:rolled.position,autoplay:rolled.autoplay && requestedPlay)
+                notice = "音轨切换失败，已保留原音轨"
+                return
+            }
+        }
+        if PlayerTimeoutRecovery.isLocalTimeout(error,status:status) {
+            if !offline,!live,!compatible,!usingProjection,let streams,timeoutRecovery.consume(error,status:status) {
+                let resume = requestedPlay
+                let position = requestedTime
+                discardFailedPlayers()
+                recoveryHint = "播放器响应超时，正在本地重试"
+                install(track:codecs.select(streams,quality),streams:streams,jump:position,autoplay:resume)
+            } else {
+                finishRecovery("播放器操作超时，请手动重试",code:error?.code ?? status)
+            }
+            return
+        }
         let fault = SourceRecovery.classify(status:status,error:error)
         if fault == .denied {
             finishRecovery("平台限制了媒体请求，请稍后重试或在官方页面验证",code:status)
@@ -1237,12 +1316,13 @@ import MediaPlayer
         }
         let now = ProcessInfo.processInfo.systemUptime
         let running = main.status == .readyToPlay && player.timeControlStatus == .playing && pendingSeek == nil
+        let surfaceIdentity = String(describing: ObjectIdentifier(main)) + "|" + (source?.key ?? "") + "|" + (display.map { String(describing: ObjectIdentifier($0)) } ?? "0")
         if !audioOnly,let display,display.player === player {
             let size = main.presentationSize
             let visible = display.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
             let rendered = main.status == .readyToPlay && size.width > 0 && size.height > 0 && display.isReadyForDisplay
             if rendered,pendingSeek == nil,!firstFrame { firstFrame = true }
-            switch surfaceWatch.check(now:now,visible:visible,starting:running,hasFrame:rendered,inline:!inFullScreen) {
+            switch surfaceWatch.check(now:now,visible:visible,starting:running,hasFrame:rendered,inline:!inFullScreen,token:surfaceIdentity) {
             case .wait: break
             case .rebind:
                 // Keep the same item, playback position and audio player. Only
@@ -1375,9 +1455,13 @@ import MediaPlayer
     func changeAudio(_ request:Int) {
         guard ready || awaitingSound,owner == library?.account?.id,!usingProjection,!compatible,!checkingMP4,!storySwitching, !changingLanguage,
               (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }) else { return }
-        audioRequest = request
         audioRecovery = AudioRecovery()
-        UserDefaults.standard.set(request,forKey:"lastAudio")
+        if let streams {
+            let from = AudioChoiceState(request:audioRequest,sound:currentAudio)
+            let to = AudioChoiceState(request:request,sound:streams.selection(request,rate:rate).sound)
+            audioSwitch.begin(from:from,to:to,position:requestedTime,autoplay:requestedPlay || player.rate > 0 || buffering)
+        }
+        audioRequest = request
         refreshAudio()
     }
 
@@ -1472,6 +1556,8 @@ import MediaPlayer
         mainDeadline = PlaybackDeadline()
         soundDeadline = PlaybackDeadline()
         firstFrame = false
+        zoomScale = 1; zoomPanX = 0; zoomPanY = 0
+        lastZoomScale = 1; lastZoomPanX = 0; lastZoomPanY = 0
         surfaceWatch = SurfaceWatch()
         trackWatch = AudioTrackWatch()
         audioSeek = nil
@@ -1534,6 +1620,10 @@ import MediaPlayer
     }
 
     private func tick() -> Bool {
+        if inPictureInPicture,let display,display.isPictureInPictureActive == false {
+            pictureInPicture(false,on:display)
+            if !inFullScreen { stop(); return false }
+        }
         guard let main = player.currentItem else { return false }
         let failedVideo = main.status == .failed || player.status == .failed
         let failedAudio = sound.currentItem != nil && (sound.currentItem?.status == .failed || sound.status == .failed)
@@ -1567,6 +1657,13 @@ import MediaPlayer
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if main.status == .readyToPlay,player.timeControlStatus == .paused {
             requestedPlay = false
+        }
+        if main.status == .readyToPlay {
+            if let track = currentVideo { qualitySwitch.commit(ifReady: true, current: track) }
+            if audioOnly || sound.currentItem == nil || sound.currentItem?.status == .readyToPlay, let currentAudio,
+               audioSwitch.commit(ifReady: true, current: AudioChoiceState(request:audioRequest,sound:currentAudio)) {
+                UserDefaults.standard.set(audioRequest,forKey:"lastAudio")
+            }
         }
         if main.status == .readyToPlay,!buffering,sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
             recoveryHint = nil
@@ -1811,8 +1908,10 @@ import MediaPlayer
         recovery = SourceRecovery()
         samplePosition()
         let track = codecs.select(streams,q)
+        let resume = requestedPlay || player.rate > 0 || buffering
+        qualitySwitch.begin(from:currentVideo ?? streams.select(quality),to:track,position:clock,autoplay:resume)
         quality = track.id
-        install(track:track,streams:streams,jump:clock,autoplay:player.rate > 0 || buffering)
+        install(track:track,streams:streams,jump:clock,autoplay:resume)
     }
     func speed(_ value:Float) {
         guard value.isFinite,(0.1...8).contains(value),!live else { return }
@@ -1883,6 +1982,7 @@ import MediaPlayer
     }
     func play() {
         guard ready else { return }
+        if PlaybackRemoteIntent.playIsNoop(requested: requestedPlay, playing: player.timeControlStatus == .playing, buffering: buffering || player.timeControlStatus == .waitingToPlayAtSpecifiedRate, interruption: interruption.active) { return }
         if interruption.active {
             do { try AVAudioSession.sharedInstance().setActive(true) }
             catch { notice = "音频正在被其他应用使用，请稍后重试"; return }
@@ -1898,6 +1998,7 @@ import MediaPlayer
         if audioOnly { updateNowPlaying() }
     }
     func pause() {
+        if !interruption.active && PlaybackRemoteIntent.pauseIsNoop(requested: requestedPlay, playing: player.timeControlStatus == .playing, buffering: buffering || player.timeControlStatus == .waitingToPlayAtSpecifiedRate) { return }
         interruption.cancelResume()
         videoWatch.interrupt(); audioWatch.interrupt()
         mainDeadline.interrupt(); soundDeadline.interrupt()
@@ -2246,6 +2347,7 @@ import MediaPlayer
         mp4Work?.cancel(); mp4Work = nil
         compatible = false; checkingMP4 = false; priorStreams = nil; priorQuality = 0
         recovery = SourceRecovery(); recoveryHint = nil
+        timeoutRecovery.reset(); qualitySwitch.reset(); audioSwitch.reset()
         abLoop = AbLoop()
         audioRecovery = AudioRecovery(); audioSeek = nil
         languageWork?.cancel(); languageWork = nil
@@ -2278,6 +2380,8 @@ import MediaPlayer
         projectionExport?.discard(); projectionExport = nil
         videoHosts = []; audioHosts = []; requestedTime = 0; pendingSeek = nil
         firstFrame = false
+        zoomScale = 1; zoomPanX = 0; zoomPanY = 0
+        lastZoomScale = 1; lastZoomPanX = 0; lastZoomPanY = 0
         historyScope = nil
         preparedInfo = nil
         dragPreview = nil

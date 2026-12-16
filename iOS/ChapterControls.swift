@@ -113,6 +113,7 @@ struct PlaybackGestures: View {
     @AppStorage("speedGesture") private var axis = 0
     @AppStorage("pointerControl") private var pointer = false
     @AppStorage("wideSidePanel") private var side = true
+    @AppStorage("videoFreeDragReturn") private var freeDragReturn = false
     @AppStorage("completionChoice") private var completion = 0
     @AppStorage("continueParts") private var parts = false
     @AppStorage("continueList") private var list = false
@@ -179,6 +180,9 @@ struct PlaybackGestures: View {
                     Toggle("自动续播相关推荐",isOn:$related)
                 }
             } footer: { Text("普通视频会优先播放手动加入的待播视频。关闭推荐续播不会影响待播队列。查看评论或设置播完暂停时会停止。") }
+            Section {
+                Toggle("视频详情自由跟手返回",isOn:$freeDragReturn)
+            } footer: { Text("默认关闭。开启后可在播放器下方沿任意方向拖动详情页，拖过短边 24% 或快速外甩返回；播放器区域和向上滚动仍交给原控件。") }
             Section {
                 Picker("章节进度条",selection:$position) {
                     Text("隐藏").tag(0); Text("底部").tag(1); Text("顶部").tag(2)
@@ -553,7 +557,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     }
 
     static func dismantleUIViewController(_ controller:AVPlayerViewController,coordinator:Coordinator) {
-        controller.delegate = nil
+        if !coordinator.engine.inPictureInPicture { controller.delegate = nil }
         coordinator.engine.unbindDisplay(controller)
         coordinator.uninstall()
     }

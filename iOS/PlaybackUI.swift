@@ -221,6 +221,16 @@ struct DetailPlayer: View {
     @State private var storyRetry = 0
     @State private var tags:[String] = []
     @AppStorage("wideSidePanel") private var widePanel = true
+    @AppStorage("videoFreeDragReturn") private var freeDragReturn = false
+    @Environment(\.displayScale) private var displayScale
+    @State private var freeDragOffset = CGSize.zero
+    @State private var freeDragProgress: Double = 0
+    @State private var freeDragStart = CGPoint.zero
+    @State private var freeDragLast = CGPoint.zero
+    @State private var freeDragTime: Date?
+    @State private var freeDragVelocity = CGSize.zero
+    @State private var playerBottomY: CGFloat = 0
+    @State private var playerHostSize = CGSize.zero
     @AppStorage("chapterPosition") private var chapterPosition = 1
     @State private var relatedError: String?
     @State private var warmDiscussion:VideoCommentPage?
@@ -288,16 +298,19 @@ struct DetailPlayer: View {
     private var playbackLayout:some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height * 1.15
-            let split = !expanded && landscape && geo.size.width >= 900 && widePanel
+            let tabletPolicy = TabletVideoLayoutPolicy.resolve(widthDp: Int(geo.size.width), heightDp: Int(geo.size.height))
+            let infoWidth = geo.size.width * CGFloat(1 - tabletPolicy.primaryRatio)
+            let split = !expanded && landscape && geo.size.height >= 320 && infoWidth >= 280 && widePanel
             HStack(spacing:0) {
                 VStack(spacing:0) {
                     let tall = custom && entry.portrait
                     let preferred = min(geo.size.height * (tall ? 0.56 : 0.48),geo.size.width * (tall ? 1.28 : 9/16))
                     let small = folded && canFold && !landscape
-                    let height = expanded || landscape ? geo.size.height : (small ? 58 : preferred)
+                    let height = expanded || split ? geo.size.height : (small ? 58 : preferred)
                     let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
                     screen(landscape).frame(height:max(1,height - (bar ? 23 : 0)))
+                        .onGeometryChange(for: CGFloat.self) { proxy in proxy.frame(in: .global).maxY } action: { value in playerBottomY = value }
                         .accessibilityHidden(small)
                         .overlay {
                             if small {
@@ -308,10 +321,12 @@ struct DetailPlayer: View {
                             }
                         }
                     if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }
-                    if !landscape && !expanded { details }
+                    if !expanded && !split { details }
                 }.frame(maxWidth:.infinity)
-                if split { details.frame(width:min(430,geo.size.width * 0.36)) }
+                if split { details.frame(width:min(CGFloat(tabletPolicy.infoMaxWidthDp), infoWidth)) }
             }
+            .offset(x: freeDragProgress > 0 ? freeDragOffset.width : 0, y: freeDragProgress > 0 ? freeDragOffset.height : 0)
+            .scaleEffect(1 - 0.4 * CGFloat(min(1, freeDragProgress)), anchor: .center)
         }
         .background(Color.canvas)
         .accessibilityHidden(drawerOpen)
@@ -331,6 +346,38 @@ struct DetailPlayer: View {
         .onChange(of:custom) { if !custom { expanded = false } }
         .onChange(of:entry.key) { folded = false; suppressFold = false }
         .onChange(of:area) { folded = false; suppressFold = false }
+        .onGeometryChange(for: CGSize.self) { proxy in proxy.size } action: { size in playerHostSize = size }
+    }
+    private var freeDragGesture: some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .global)
+            .onChanged { value in
+                guard freeDragReturn,!expanded,!engine.inPictureInPicture,!engine.inFullScreen else { return }
+                let now = Date()
+                if freeDragTime == nil {
+                    let claim = FreeDragReturn.claim(enabled: freeDragReturn, downY: Double(value.startLocation.y), playerBottom: playerBottomY, totalDx: Double(value.translation.width), totalDy: Double(value.translation.height), touchSlop: 16, childConsumed: false, allowHorizontalSwipe: true, allowPullDown: true, postScrollUnconsumedX: 0, postScrollUnconsumedY: 0, density: Double(displayScale))
+                    guard claim == .claim else { return }
+                    freeDragStart = value.startLocation; freeDragLast = value.startLocation; freeDragTime = now
+                }
+                let dt = max(0.001, now.timeIntervalSince(freeDragTime ?? now))
+                let vx = Double(value.location.x - freeDragLast.x) / dt
+                let vy = Double(value.location.y - freeDragLast.y) / dt
+                freeDragLast = value.location; freeDragTime = now; freeDragVelocity = CGSize(width: vx, height: vy)
+                let width = Double(max(1, playerHostSize.width)), height = Double(max(1, playerHostSize.height))
+                freeDragOffset = value.translation
+                freeDragProgress = FreeDragReturn.progress(dx: Double(value.translation.width), dy: Double(value.translation.height), width: width, height: height)
+            }
+            .onEnded { value in
+                guard freeDragTime != nil else { return }
+                let width = Double(max(1, playerHostSize.width)), height = Double(max(1, playerHostSize.height))
+                let commit = FreeDragReturn.shouldCommit(dx: Double(value.translation.width), dy: Double(value.translation.height), velocityX: Double(freeDragVelocity.width), velocityY: Double(freeDragVelocity.height), width: width, height: height, density: Double(displayScale))
+                freeDragTime = nil; freeDragVelocity = .zero
+                if commit {
+                    freeDragOffset = .zero; freeDragProgress = 0
+                    close()
+                } else {
+                    withAnimation(.easeOut(duration: Double(FreeDragReturn.returnMs) / 1000)) { freeDragOffset = .zero; freeDragProgress = 0 }
+                }
+            }
     }
     private var playbackNavigation:some View {
         playbackLayout.toolbar {
@@ -386,6 +433,7 @@ struct DetailPlayer: View {
     }
     private var playbackSession:some View {
         playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput))
+        .simultaneousGesture(freeDragGesture, including: freeDragReturn && !expanded && !engine.inPictureInPicture ? GestureMask.all : GestureMask.none)
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
         .onChange(of:library.ready,initial:true) {
@@ -410,7 +458,10 @@ struct DetailPlayer: View {
             updatingFolders = nil; unfollow = nil; coinTarget = nil; tripleTarget = nil
             if !engine.reloadAfterLogin() { close() }
         }
-        .onDisappear { if expanded || !engine.inFullScreen { engine.stop() } }
+        .onDisappear {
+            let handoff = PlaybackHandoff.onDetailDisappear(fullScreen: expanded || engine.inFullScreen, pictureInPicture: engine.inPictureInPicture, handedOff: false)
+            if handoff == .stop { engine.stop() }
+        }
         #if DEBUG && targetEnvironment(simulator)
         .task { await exercisePlayback() }
         #endif

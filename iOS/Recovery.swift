@@ -193,8 +193,17 @@ struct SurfaceWatch {
     enum Action:Equatable { case wait, rebind, replace }
     private var since:TimeInterval?
     private var rebound = false
-    mutating func check(now:TimeInterval,visible:Bool,starting:Bool,hasFrame:Bool,inline:Bool) -> Action {
-        if hasFrame { self = SurfaceWatch(); return .wait }
+    private var identity:String?
+    mutating func bind(_ token:String) {
+        guard identity != token else { return }
+        self = SurfaceWatch(); identity = token
+    }
+    mutating func check(now:TimeInterval,visible:Bool,starting:Bool,hasFrame:Bool,inline:Bool,token:String? = nil) -> Action {
+        if let token {
+            if identity == nil { identity = token }
+            guard identity == token else { return .wait }
+        }
+        if hasFrame { let keep = token ?? identity; self = SurfaceWatch(); identity = keep; return .wait }
         guard visible,starting,now.isFinite else { since = nil; return .wait }
         guard let start = since,now >= start else { since = now; return .wait }
         let waited = (now-start)*1000
