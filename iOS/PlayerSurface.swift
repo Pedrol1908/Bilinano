@@ -456,40 +456,76 @@ struct PlayerSurface: View {
             }
         }
     }
+    private var pinchAllowed:Bool {
+        guard !engine.controlsLocked,!voiceOver,preview == nil,!drawerOpen,engine.storyPrompt == nil else { return false }
+        return PlayerZoomInput.allowsPinch(ready:engine.ready,audioOnly:engine.audioOnly,live:engine.live,
+            pictureInPicture:engine.inPictureInPicture,hasError:engine.error != nil)
+    }
+
+    private func zoomGesture(_ size:CGSize) -> some Gesture {
+        let width = Double(size.width)
+        let height = Double(size.height)
+        return MagnifyGesture()
+            .onChanged { value in
+                guard pinchAllowed else { return }
+                if pinchBase == nil { pinchBase = engine.zoomScale }
+                let center = (Double(value.startAnchor.x) * width, Double(value.startAnchor.y) * height)
+                engine.pinchZoom(base:pinchBase ?? engine.zoomScale,factor:Double(value.magnification),
+                    centroid:center,width:width,height:height)
+            }
+            .onEnded { _ in
+                defer { pinchBase = nil }
+                guard pinchAllowed else { return }
+                let video = engine.player.currentItem?.presentationSize ?? CGSize.zero
+                let fill = PlayerZoom.fillScale(width:width,height:height,
+                    videoWidth:Double(video.width),videoHeight:Double(video.height))
+                engine.finishZoom(snap:true,fill:fill,width:width,height:height)
+            }
+    }
+
+    private var panEnabled:Bool { pinchAllowed && engine.zoomScale > 1.01 && pinchBase == nil }
+    private func panGesture(_ size:CGSize) -> some Gesture {
+        let width = Double(size.width)
+        let height = Double(size.height)
+        return DragGesture(minimumDistance:2)
+            .onChanged { value in
+                guard panEnabled,PlayerZoomInput.allowsPan(scale:engine.zoomScale,pinching:pinchBase != nil,
+                    controlsVisible:showing,chapterPosition:position,startX:Double(value.startLocation.x),
+                    startY:Double(value.startLocation.y),width:width,height:height) else { return }
+                let dx = value.translation.width - lastPanTranslation.width
+                let dy = value.translation.height - lastPanTranslation.height
+                lastPanTranslation = value.translation
+                engine.panZoom(dx:Double(dx),dy:Double(dy),width:width,height:height)
+            }
+            .onEnded { _ in lastPanTranslation = .zero }
+    }
+
+    private func zoomableDisplay(_ size:CGSize) -> some View {
+        display(size)
+            .simultaneousGesture(zoomGesture(size),including:pinchAllowed ? .all : .subviews)
+            .simultaneousGesture(panGesture(size),including:panEnabled ? .all : .subviews)
+            .onChange(of:engine.source?.key) { pinchBase = nil; lastPanTranslation = .zero }
+            .onChange(of:pinchAllowed) { if !pinchAllowed { pinchBase = nil } }
+            .onChange(of:panEnabled) { if !panEnabled { lastPanTranslation = .zero } }
+            .onChange(of:size) { _,next in
+                if engine.zoomScale > 1.01 {
+                    engine.panZoom(dx:0,dy:0,width:Double(next.width),height:Double(next.height))
+                }
+            }
+    }
+
+    private func loadShots() async {
+        guard requestedShots,showShots,!engine.offline,!engine.live,engine.ready,
+              item.bv.hasPrefix("BV"),item.cid > 0 else { return }
+        let key = item.key
+        let params = ["bvid":item.bv,"cid":String(item.cid),"index":"1"]
+        guard let data = try? await Service.shared.request(.getVideoshot,params),
+              !Task.isCancelled,engine.source?.key == key,!engine.offline else { return }
+        shots = PlayerShots(data,duration:engine.duration)
+    }
     var body:some View {
         GeometryReader { geo in
-            let pinchAllowed = !engine.controlsLocked && !voiceOver && preview == nil && !drawerOpen && engine.storyPrompt == nil && PlayerZoomInput.allowsPinch(ready:engine.ready,audioOnly:engine.audioOnly,live:engine.live,pictureInPicture:engine.inPictureInPicture,hasError:engine.error != nil)
-            let panEnabled = pinchAllowed && engine.zoomScale > 1.01 && pinchBase == nil
-            display(geo.size)
-            .simultaneousGesture(
-                MagnifyGesture()
-                    .onChanged { value in
-                        guard pinchAllowed else { return }
-                        if pinchBase == nil { pinchBase = engine.zoomScale }
-                        let base = pinchBase ?? engine.zoomScale
-                        engine.pinchZoom(base:base,factor:Double(value.magnification),centroid:(Double(value.startAnchor.x*geo.size.width),Double(value.startAnchor.y*geo.size.height)),width:Double(geo.size.width),height:Double(geo.size.height))
-                    }
-                    .onEnded { _ in
-                        guard pinchAllowed else { pinchBase = nil; return }
-                        let video = engine.player.currentItem?.presentationSize ?? .zero
-                        let fill = PlayerZoom.fillScale(width:Double(geo.size.width),height:Double(geo.size.height),videoWidth:Double(video.width),videoHeight:Double(video.height))
-                        engine.finishZoom(snap:true,fill:fill,width:Double(geo.size.width),height:Double(geo.size.height))
-                        pinchBase = nil
-                    },
-                including: pinchAllowed ? GestureMask.all : GestureMask.subviews
-            )
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { value in
-                        guard panEnabled, PlayerZoomInput.allowsPan(scale:engine.zoomScale,pinching:pinchBase != nil,controlsVisible:showing,chapterPosition:position,startX:Double(value.startLocation.x),startY:Double(value.startLocation.y),width:Double(geo.size.width),height:Double(geo.size.height)) else { lastPanTranslation = value.translation; return }
-                        let dx = value.translation.width - lastPanTranslation.width
-                        let dy = value.translation.height - lastPanTranslation.height
-                        lastPanTranslation = value.translation
-                        engine.panZoom(dx:Double(dx),dy:Double(dy),width:Double(geo.size.width),height:Double(geo.size.height))
-                    }
-                    .onEnded { _ in lastPanTranslation = .zero },
-                including: panEnabled ? GestureMask.all : GestureMask.subviews
-            )
+            zoomableDisplay(geo.size)
             .overlay {
                 if preview == nil {
                     PlayerFeedbackLayer(engine:engine)
@@ -503,13 +539,6 @@ struct PlayerSurface: View {
                 if visible && engine.playing && !voiceOver { visible = false } else { reveal() }
             }
             .onChange(of:engine.ready) { reveal() }
-            .onChange(of:engine.source?.key) { pinchBase = nil; lastPanTranslation = .zero }
-            .onChange(of:pinchAllowed) { if !pinchAllowed { pinchBase = nil; lastPanTranslation = .zero } }
-            .onChange(of:geo.size) { _,size in
-                if engine.zoomScale > 1.01 {
-                    engine.panZoom(dx:0,dy:0,width:Double(size.width),height:Double(size.height))
-                }
-            }
             .onChange(of:focus) { if focus { reveal() } }
             .onChange(of:engine.playing) { reveal() }
             .onChange(of:expanded) { reveal() }
@@ -527,15 +556,7 @@ struct PlayerSurface: View {
                 do { try await Task.sleep(for:.seconds(FineScrubGuide.duration)) } catch { return }
                 if !Task.isCancelled { fineGuideVisible = false }
             }
-            .task(id:requestedShots && showShots) {
-                guard requestedShots, showShots, !engine.offline, !engine.live, engine.ready,
-                      item.bv.hasPrefix("BV"),item.cid > 0 else { return }
-                let key = item.key
-                guard let data = try? await Service.shared.request(.getVideoshot,
-                    ["bvid":item.bv,"cid":String(item.cid),"index":"1"]),
-                    !Task.isCancelled, engine.source?.key == key, !engine.offline else { return }
-                shots = PlayerShots(data,duration:engine.duration)
-            }
+            .task(id:requestedShots && showShots) { await loadShots() }
         }
         .confirmationDialog("开启上滑精准时间轴？",isPresented:$offerFine,titleVisibility:.visible) {
             Button("开启") {
