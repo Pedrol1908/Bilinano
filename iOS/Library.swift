@@ -38,6 +38,7 @@ private struct Shelf: Codable {
 
 @MainActor @Observable final class Library {
     let privacy = PrivacySession()
+    @ObservationIgnored var pictureOwner:Transport.PictureSession?
     private(set) var account: Account?
     private(set) var ready = false
     private var shelf = Shelf()
@@ -263,7 +264,10 @@ private struct Shelf: Codable {
         select(account)
     }
     func select(_ user: Account?) {
-        if account?.id != user?.id { pauseAllCache() }
+        if account?.id != user?.id {
+            pictureOwner?.delegate.engine.stop()
+            pauseAllCache()
+        }
         privacy.lock()
         endWatchQueue()
         account = user

@@ -52,7 +52,7 @@ struct BulletFilter {
     func allows(_ row: Bullet) -> Bool {
         if hideTop && row.mode == 5 || hideBottom && row.mode == 4 || hideScroll && row.mode <= 3 { return false }
         if hideColor && row.color != 0xFFFFFF { return false }
-        return !DanmakuRules.blocks(content: row.mergedOriginalText ?? row.text, rules: rules, userHash: row.userID)
+        return !DanmakuRules.blocks(content: row.text, rules: rules, userHash: row.userID)
     }
 }
 

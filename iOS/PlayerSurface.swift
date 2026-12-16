@@ -458,8 +458,8 @@ struct PlayerSurface: View {
     }
     var body:some View {
         GeometryReader { geo in
-            let pinchAllowed = PlayerZoomInput.allowsPinch(ready:engine.ready,audioOnly:engine.audioOnly,live:engine.live,pictureInPicture:engine.inPictureInPicture,hasError:engine.error != nil)
-            let panEnabled = engine.zoomScale > 1.01 && pinchBase == nil
+            let pinchAllowed = !engine.controlsLocked && !voiceOver && preview == nil && !drawerOpen && engine.storyPrompt == nil && PlayerZoomInput.allowsPinch(ready:engine.ready,audioOnly:engine.audioOnly,live:engine.live,pictureInPicture:engine.inPictureInPicture,hasError:engine.error != nil)
+            let panEnabled = pinchAllowed && engine.zoomScale > 1.01 && pinchBase == nil
             display(geo.size)
             .simultaneousGesture(
                 MagnifyGesture()
@@ -467,7 +467,7 @@ struct PlayerSurface: View {
                         guard pinchAllowed else { return }
                         if pinchBase == nil { pinchBase = engine.zoomScale }
                         let base = pinchBase ?? engine.zoomScale
-                        engine.pinchZoom(base:base,factor:Double(value.magnification),centroid:(Double(geo.size.width/2),Double(geo.size.height/2)),width:Double(geo.size.width),height:Double(geo.size.height))
+                        engine.pinchZoom(base:base,factor:Double(value.magnification),centroid:(Double(value.startAnchor.x*geo.size.width),Double(value.startAnchor.y*geo.size.height)),width:Double(geo.size.width),height:Double(geo.size.height))
                     }
                     .onEnded { _ in
                         guard pinchAllowed else { pinchBase = nil; return }
@@ -476,7 +476,7 @@ struct PlayerSurface: View {
                         engine.finishZoom(snap:true,fill:fill,width:Double(geo.size.width),height:Double(geo.size.height))
                         pinchBase = nil
                     },
-                including: pinchAllowed ? GestureMask.all : GestureMask.none
+                including: pinchAllowed ? GestureMask.all : GestureMask.subviews
             )
             .simultaneousGesture(
                 DragGesture(minimumDistance: 2)
@@ -488,7 +488,7 @@ struct PlayerSurface: View {
                         engine.panZoom(dx:Double(dx),dy:Double(dy),width:Double(geo.size.width),height:Double(geo.size.height))
                     }
                     .onEnded { _ in lastPanTranslation = .zero },
-                including: panEnabled ? GestureMask.all : GestureMask.none
+                including: panEnabled ? GestureMask.all : GestureMask.subviews
             )
             .overlay {
                 if preview == nil {
@@ -503,6 +503,13 @@ struct PlayerSurface: View {
                 if visible && engine.playing && !voiceOver { visible = false } else { reveal() }
             }
             .onChange(of:engine.ready) { reveal() }
+            .onChange(of:engine.source?.key) { pinchBase = nil; lastPanTranslation = .zero }
+            .onChange(of:pinchAllowed) { if !pinchAllowed { pinchBase = nil; lastPanTranslation = .zero } }
+            .onChange(of:geo.size) { _,size in
+                if engine.zoomScale > 1.01 {
+                    engine.panZoom(dx:0,dy:0,width:Double(size.width),height:Double(size.height))
+                }
+            }
             .onChange(of:focus) { if focus { reveal() } }
             .onChange(of:engine.playing) { reveal() }
             .onChange(of:expanded) { reveal() }

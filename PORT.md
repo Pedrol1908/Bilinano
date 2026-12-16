@@ -1,10 +1,12 @@
-# BiliPai 0.13.9 与 iOS 0.8.7 功能对照
+# BiliPai 0.13.9 与 iOS 0.8.8 功能对照
 
-本候选的上游为 [jay3-yy/BiliPai 的 cd3324c](https://github.com/jay3-yy/BiliPai/tree/cd3324cec6ccea539a72d8c24de92f113ad6b21d)，版本 0.13.9（677）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
+上游为 [jay3-yy/BiliPai 的 cd3324c](https://github.com/jay3-yy/BiliPai/tree/cd3324cec6ccea539a72d8c24de92f113ad6b21d)，版本 0.13.9（677）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
-## 0.8.7 之后（待复核）与上游 677
+## 0.8.8（137）与上游 677
 
-- 来源提交仅建立 677 追踪起点；各任务的实际移植范围、测试和未验证项见交付记录。
+- Transport 与 NativePlayer 对照 PlayerErrorRecoveryPolicy、PlayerLifecyclePlaybackPolicy 和 VideoPlayerSurfaceRecoveryEffects。按失败原因决定重试、换线或停止，切轨成功再记忆，音轨单独回滚。画中画的开始、失败、结束由 AVKit 委托确认，跨页面保留原控制器。待真机验证后台、切账号、连续换轨和音频路由。
+- PlayerSurface 与 PlaybackUI 对照 VideoPlayerZoomGestureModifier 和 VideoDetailFreeDragReturn。使用 SwiftUI 的点坐标及速度，按手势起点缩放，限制自由拖拽范围。未完整覆盖平板分栏和横竖屏动画。
+- 历史优先读 history.cid，动态红点显示单独控制。ContinuationPolicy 中的评论、弹幕、下载、直播与首页策略仅按已接入的入口计入功能，纯策略测试不能证明界面可用。
 
 ## 0.8.7（136）与上游 676
 

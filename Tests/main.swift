@@ -3194,12 +3194,20 @@ checkDrawer()
 
 // 677 continuation · A/B policy regressions. Constructed values only.
 do {
-    let localAV = NSError(domain: AVFoundationErrorDomain, code: -11800)
+    let unknownAV = NSError(domain: AVFoundationErrorDomain, code: -11800)
+    let localAV = NSError(domain: "BiliPaiPlayerTimeout", code: 1)
     let localText = NSError(domain: "AVFoundationErrorDomain", code: -11800, userInfo: [NSLocalizedDescriptionKey: "Detaching surface timed out."])
     let urlTimeout = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
     let wrappedURL = NSError(domain: AVFoundationErrorDomain, code: -11800, userInfo: [NSUnderlyingErrorKey: urlTimeout])
     check(PlayerTimeoutRecovery.isLocalTimeout(localAV) && PlayerTimeoutRecovery.isLocalTimeout(localText), "local AV timeout is distinct")
     check(!PlayerTimeoutRecovery.isLocalTimeout(urlTimeout) && !PlayerTimeoutRecovery.isLocalTimeout(wrappedURL), "URL timeouts stay on the network path")
+    check(!PlayerTimeoutRecovery.isLocalTimeout(unknownAV), "generic AVFoundation error must not override decoder or network recovery")
+    for status in [401,412,429,451] {
+        check(!PlayerTimeoutRecovery.isLocalTimeout(localText,status:status) &&
+              SourceRecovery.classify(status:status,error:localText) == .denied, "HTTP refusal wins over explicit player timeout")
+    }
+    let wrappedLocal = NSError(domain:"BiliPaiPlayerTimeout",code:1,userInfo:[NSUnderlyingErrorKey:urlTimeout])
+    check(!PlayerTimeoutRecovery.isLocalTimeout(wrappedLocal), "nested URL error wins over explicit player timeout")
     var timeoutRecovery = PlayerTimeoutRecovery()
     check(timeoutRecovery.consume(localAV) && !timeoutRecovery.consume(localAV), "local timeout retries at most once")
     timeoutRecovery.reset()
@@ -3219,6 +3227,9 @@ do {
     handoffWatch.bind("A")
     check(handoffWatch.check(now: 0, visible: true, starting: true, hasFrame: false, inline: true, token: "A") == .wait, "current surface identity starts a watch")
     check(handoffWatch.check(now: 5, visible: true, starting: true, hasFrame: false, inline: true, token: "B") == .wait && handoffWatch.check(now: 1.2, visible: true, starting: true, hasFrame: false, inline: true, token: "A") == .rebind, "stale callback neither rebinds nor resets the current watch")
+    check(FreeDragReturn.shouldCommit(dx:40,dy:0,velocityX:900,velocityY:0,width:390,height:844,density:1), "short outward fling in SwiftUI points")
+    check(!FreeDragReturn.shouldCommit(dx:93,dy:0,velocityX:0,velocityY:0,width:390,height:844,density:1) &&
+           FreeDragReturn.shouldCommit(dx:94,dy:0,velocityX:0,velocityY:0,width:390,height:844,density:1), "24 percent short side in points")
     check(FreeDragReturn.shouldCommit(dx: 40, dy: 50, velocityX: 0, velocityY: 0, width: 1080, height: 2400, density: 3) == false, "small slow free drag cancels")
     check(FreeDragReturn.shouldCommit(dx: 220, dy: -260, velocityX: 0, velocityY: 0, width: 1080, height: 2400, density: 3), "far free drag commits")
     check(FreeDragReturn.shouldCommit(dx: 110, dy: 40, velocityX: 2800, velocityY: 500, width: 1080, height: 2400, density: 3), "outward flick commits")
@@ -3272,6 +3283,7 @@ do {
     let newestSession = memory.open(aid: 123, sort: 2)
     memory.save(hotSession, index: 99, offset: 999)
     check(newestSession.index == 0 && newestSession.offset == 0, "C02 sort switch starts at top")
+    check(hotSession.index == 12 && hotSession.offset == 85 && memory.open(aid:123, sort:3).index == 0, "old scroll writes cannot revive stale sessions")
     memory.clear(); check(memory.open(aid: 123, sort: 3).index == 0, "C02 clear resets memory")
     let topTarget = CommentReplyPolicy.targets(replyID: 1001, replyRoot: 0)
     let subTarget = CommentReplyPolicy.targets(replyID: 2002, replyRoot: 1001)
@@ -3310,7 +3322,7 @@ do {
     check(DanmakuSegmentWindow.shouldCancelPending(pending: [4, 5, 6], positionMs: 0, totalSegments: 10) && !DanmakuSegmentWindow.shouldCancelPending(pending: [4, 5, 6], positionMs: 1_440_000, totalSegments: 10), "D02 return cancels stale pending window")
     let dupBullets = (0..<5).map { DanmakuMergeItem(id: "id\($0)", timeMs: $0 * 100, text: "重复弹幕") }
     let merged5 = DanmakuMergerPolicy.merge(dupBullets, intervalMs: 500)
-    check(merged5.count == 1 && merged5[0].text == "重复弹幕 x5" && merged5[0].duplicateCount == 5 && merged5[0].originalText == "重复弹幕", "D04 merge x5 keeps original")
+    check(merged5.count == 1 && merged5[0].text == "重复弹幕 x5" && merged5[0].count == 5 && merged5[0].originalText == "重复弹幕", "D04 merge x5 keeps original")
     check(DanmakuMergerPolicy.merge(Array(dupBullets.prefix(2)), intervalMs: 500, countThreshold: 3)[0].text == "重复弹幕", "D04 count threshold")
     check(DanmakuMergerPolicy.merge([DanmakuMergeItem(id: "a", timeMs: 0, text: "t"), DanmakuMergeItem(id: "b", timeMs: 600, text: "t")], intervalMs: 500).count == 2, "D04 outside window")
     let anchored = [0, 15_000, 15_001].map { DanmakuMergeItem(id: "t\($0)", timeMs: $0, text: "重复弹幕") }
@@ -3321,6 +3333,10 @@ do {
     check(likedMerged.map(\.timeMs) == [0, 20_000] && likedMerged.map(\.likes) == [13, 7] && liked.map(\.likes) == [3, 10, 7, 0], "D04 likes sum without mutating source")
     let sameText = [DanmakuMergeItem(id: "1", timeMs: 0, text: "同文"), DanmakuMergeItem(id: "2", timeMs: 0, text: "同文")]
     check(DanmakuMergerPolicy.deduplicate(sameText).count == 2 && DanmakuMergerPolicy.deduplicate([sameText[0], sameText[0]]).count == 1, "D01 identity dedupe not text dedupe")
+    check(DanmakuMergerPolicy.merge(dupBullets,suppressThreshold:5).isEmpty, "suppress counted groups at the configured threshold")
+    check(DanmakuMergerPolicy.merge(dupBullets,mergeIntoSingle:false).count == 5, "disabling merging preserves individual bullets")
+    check(AdvancedDanmakuParser.parse("[1,1,\"\",3,\"ok\"]",startTimeMs:0)?.translationDurationMs == 3000, "missing animation duration uses full duration")
+    check(AdvancedDanmakuParser.parse("[1,1,\"\",1e100,\"bad\"]",startTimeMs:0) == nil, "huge duration cannot trap during integer conversion")
     let adv = AdvancedDanmakuParser.parse("[0.5,0.3,\"1-0.5\",3,\"BAS 弹幕\",45,90,0.8,0.6,2,500,\"true\",\"\",\"0\",\"M0,0L100,100\"]", startTimeMs: 10_000)
     check(adv?.content == "BAS 弹幕" && adv?.durationMs == 3000 && adv?.translationDurationMs == 2000 && adv?.translationDelayMs == 500 && adv?.alphaStart == 1 && adv?.alphaEnd == 0.5 && adv?.rotateZ == 45 && adv?.rotateY == 90 && adv?.noStroke == true && adv?.easing == .quadraticEaseOut, "D03 mode7 fields")
     check(adv?.path.count == 3 && abs((adv?.path[2].x ?? 0) - 100.0 / 672.0) < 0.0001 && abs((adv?.path[2].y ?? 0) - 100.0 / 438.0) < 0.0001, "D03 path prepends start and normalizes pixels")

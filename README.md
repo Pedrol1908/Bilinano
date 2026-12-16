@@ -2,11 +2,13 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。本候选已接入上游 BiliPai 0.13.9（677）的核对来源，界面与行为仍在逐项移植；0.8.7 设备包对应 0.13.8 (676)，使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.13.9（677）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
 
-## 0.8.7 之后（待复核）
+## 0.8.8 的变化
 
-- 来源已固定到上游 0.13.9（677，cd3324c）。保留 0.8.7（136）版本号，逐项接入播放器、播放页、详情、离线与首页行为；实际覆盖和未验证项以复核报告为准。
+- 换轨后等新轨就绪再记住选择。单独换音轨失败时优先恢复原音轨。区分播放器自身超时、网络错误和服务端拒绝。
+- 从画中画委托跟踪小窗，切换账号或播放另一条视频时释放原播放器。缩放围绕捏合位置进行，详情页自由返回避开评论滚动、抽屉和系统返回区域。
+- 修正历史记录中分 P 的 CID 选择，增加动态 UP 更新红点开关。播放器连续操作、画中画和在线服务仍需真机验证。
 
 ## 0.8.7 的变化
 

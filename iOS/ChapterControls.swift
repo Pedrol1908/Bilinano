@@ -733,13 +733,13 @@ struct NativePlayer: UIViewControllerRepresentable {
             layers = nil
         }
         func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController) {
-            engine.pictureInPicture(true,on:playerViewController)
+            engine.beginPicture(playerViewController,delegate:self)
         }
         func playerViewControllerDidStopPictureInPicture(_ playerViewController:AVPlayerViewController) {
-            engine.pictureInPicture(false,on:playerViewController)
+            engine.finishPicture(playerViewController)
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,failedToStartPictureInPictureWithError error:Error) {
-            engine.pictureInPicture(false,on:playerViewController)
+            engine.finishPicture(playerViewController)
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
             engine.inFullScreen = true

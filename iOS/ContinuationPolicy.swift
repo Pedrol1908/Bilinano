@@ -7,23 +7,22 @@ import AVFoundation
 struct PlayerTimeoutRecovery: Sendable {
     private(set) var retries = 0
     static func isLocalTimeout(_ error: NSError?, status: Int = 0) -> Bool {
-        guard let error else { return false }
+        // Transport status and concrete network causes take precedence over
+        // wrapper text. AVError.unknown (-11800) by itself is not a timeout.
+        guard let error, !(400...599).contains(status),
+              SourceRecovery.classify(status:status,error:error) == .other else { return false }
         var cause: NSError? = error
-        var sawNetwork = false
         var local = false
         for _ in 0..<6 {
             guard let current = cause else { break }
-            if current.domain == NSURLErrorDomain { sawNetwork = true; break }
-            if current.domain == "BiliPaiPlayerTimeout" { local = true; break }
-            if current.domain == AVFoundationErrorDomain, current.code == -11800 { local = true }
-            let text = ([current.localizedDescription, current.localizedFailureReason ?? "", current.domain] +
-                        [current.userInfo[NSLocalizedDescriptionKey] as? String ?? ""]).joined(separator: " ").lowercased()
-            if text.contains("detaching surface timed out") || text.contains("setting foreground mode timed out") ||
-               text.contains("player release timed out") || text.contains("exotimeoutexception") { local = true }
+            if current.domain == NSURLErrorDomain { return false }
+            let text = [current.localizedDescription,current.localizedFailureReason ?? "",current.domain]
+                .joined(separator:" ").lowercased()
+            if current.domain == "BiliPaiPlayerTimeout" ||
+                text.contains("detaching surface timed out") || text.contains("setting foreground mode timed out") ||
+                text.contains("player release timed out") || text.contains("exotimeoutexception") { local = true }
             cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
         }
-        if sawNetwork { return false }
-        _ = status
         return local
     }
     mutating func consume(_ error: NSError?, status: Int = 0) -> Bool {
@@ -356,7 +355,13 @@ struct AdvancedDanmaku: Equatable, Sendable {
         let p = min(1, max(0, progress.isFinite ? progress : 0))
         var lengths: [Double] = []
         var total = 0.0
-        for i in 1..<path.count { let dx = path[i].x - path[i-1].x, dy = path[i].y - path[i-1].y; let l = hypot(dx, dy); lengths.append(l); total += l }
+        for i in 1..<path.count {
+            let dx = (path[i].x - path[i-1].x) * AdvancedDanmakuParser.referenceWidth
+            let dy = (path[i].y - path[i-1].y) * AdvancedDanmakuParser.referenceHeight
+            let length = hypot(dx,dy)
+            lengths.append(length)
+            total += length
+        }
         guard total > 0 else { return first }
         var remaining = p * total
         for i in 0..<lengths.count {
@@ -373,32 +378,46 @@ enum AdvancedDanmakuParser {
     static let referenceWidth = 672.0, referenceHeight = 438.0
     private static func coord(_ value: Double, width: Double) -> Double {
         guard value.isFinite else { return 0 }
-        let normalized = abs(value) <= 1 ? value : value / width
+        let normalized = value.rounded(.towardZero) == value ? value / width : value
         return min(1, max(0, normalized))
     }
     static func parse(_ text: String, startTimeMs: Int) -> AdvancedDanmaku? {
-        guard let data = text.data(using: .utf8), let raw = try? JSONSerialization.jsonObject(with: data),
-              let row = raw as? [Any], row.count >= 7, let duration = (row[3] as? NSNumber)?.doubleValue,
-              duration.isFinite, duration > 0, let content = row[4] as? String, !content.isEmpty,
-              let bx = (row[0] as? NSNumber)?.doubleValue, let by = (row[1] as? NSNumber)?.doubleValue else { return nil }
-        let startX = coord(bx, width: referenceWidth), startY = coord(by, width: referenceHeight)
-        let alphaRange = (row[2] as? String ?? "").split(separator: "-").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
-        let alphaStart = alphaRange.count >= 1 ? min(1, max(0, alphaRange[0])) : 1
-        let alphaEnd = alphaRange.count >= 2 ? min(1, max(0, alphaRange[1])) : alphaStart
-        let rz = (row[5] as? NSNumber)?.doubleValue ?? 0, ry = (row[6] as? NSNumber)?.doubleValue ?? 0
-        let ex = row.count > 7 ? (row[7] as? NSNumber)?.doubleValue : nil, ey = row.count > 8 ? (row[8] as? NSNumber)?.doubleValue : nil
-        let endX = ex.map { coord($0, width: referenceWidth) } ?? startX, endY = ey.map { coord($0, width: referenceHeight) } ?? startY
-        let td = row.count > 9 ? (row[9] as? NSNumber)?.doubleValue ?? 0 : 0, delay = row.count > 10 ? (row[10] as? NSNumber)?.doubleValue ?? 0 : 0
-        let noStroke: Bool = { if let b = row.count > 11 ? row[11] as? Bool : nil { return b }; if let s = row.count > 11 ? row[11] as? String : nil { return s.lowercased() == "true" }; return false }()
-        let easing: DanmakuEasing = row.count > 13 ? ((row[13] as? String) == "0" ? .quadraticEaseOut : .linear) : .linear
+        guard text.utf8.count <= 65_536,let data = text.data(using:.utf8),
+              let row = (try? JSONSerialization.jsonObject(with:data)) as? [Any],row.count >= 5,
+              let content = row[4] as? String,!content.isEmpty else { return nil }
+        func number(_ index:Int) -> Double? {
+            guard row.indices.contains(index) else { return nil }
+            let value = (row[index] as? NSNumber)?.doubleValue ?? Double(row[index] as? String ?? "")
+            guard let value,value.isFinite else { return nil }
+            return value
+        }
+        let duration = number(3) ?? 1
+        let td = number(9) ?? duration
+        let delay = number(10) ?? 0
+        guard duration > 0,td >= 0,delay >= 0,
+              let durationMS = Int(exactly:(duration * 1000).rounded(.towardZero)),durationMS > 0,
+              let tdMS = Int(exactly:(td * 1000).rounded(.towardZero)),
+              let delayMS = Int(exactly:delay.rounded(.towardZero)) else { return nil }
+        let startX = coord(number(0) ?? 0,width:referenceWidth)
+        let startY = coord(number(1) ?? 0,width:referenceHeight)
+        let parts = (row[2] as? String ?? "").components(separatedBy:"-")
+        var alphaStart = 1.0,alphaEnd = 1.0
+        if parts.count == 2,let a = Double(parts[0]),let b = Double(parts[1]),a.isFinite,b.isFinite {
+            alphaStart = min(1,max(0,a)); alphaEnd = min(1,max(0,b))
+        }
+        let rz = number(5) ?? 0,ry = number(6) ?? 0
+        let endX = number(7).map { coord($0,width:referenceWidth) } ?? startX
+        let endY = number(8).map { coord($0,width:referenceHeight) } ?? startY
+        let noStroke = row.count > 11 && ((row[11] as? Bool) == true || (row[11] as? String) == "true")
+        let easing:DanmakuEasing = number(13) == 0 ? .quadraticEaseOut : .linear
         var path: [(x: Double, y: Double)] = []
         if row.count > 14, let pathData = row[14] as? String, !pathData.isEmpty { path = parsePath(pathData) }
         if path.isEmpty { path = [(startX, startY), (endX, endY)] }
         else if let first = path.first, abs(first.x - startX) > 0.0001 || abs(first.y - startY) > 0.0001 { path.insert((startX, startY), at: 0) }
-        return AdvancedDanmaku(content: content, startTimeMs: startTimeMs, durationMs: Int((duration * 1000).rounded()),
+        return AdvancedDanmaku(content: content, startTimeMs: startTimeMs, durationMs: durationMS,
             startX: startX, startY: startY, alphaStart: alphaStart, alphaEnd: alphaEnd, rotateZ: rz, rotateY: ry,
-            endX: endX, endY: endY, translationDurationMs: Int((max(0, td) * 1000).rounded()),
-            translationDelayMs: Int(max(0, delay).rounded()), noStroke: noStroke, easing: easing, path: path)
+            endX: endX, endY: endY, translationDurationMs: tdMS,
+            translationDelayMs: delayMS, noStroke: noStroke, easing: easing, path: path)
     }
     private static func parsePath(_ source: String) -> [(x: Double, y: Double)] {
         let chars = Array(source)
@@ -459,10 +478,19 @@ enum VideoInfoPolicy {
 }
 final class CommentScrollMemory {
     final class Session { var index = 0; var offset = 0.0; let aid: Int; let sort: Int; init(aid: Int, sort: Int) { self.aid = aid; self.sort = sort } }
-    private var sessions: [String: Session] = [:]
-    func open(aid: Int, sort: Int) -> Session { let key = "\(aid)#\(sort)"; if let old = sessions[key] { return old }; let next = Session(aid: aid, sort: sort); sessions[key] = next; return next }
-    func save(_ session: Session, index: Int, offset: Double) { guard sessions["\(session.aid)#\(session.sort)"] === session else { return }; session.index = max(0, index); session.offset = offset.isFinite ? max(0, offset) : 0 }
-    func clear() { sessions.removeAll() }
+    private var current: Session?
+    func open(aid:Int, sort:Int) -> Session {
+        if let current,current.aid == aid,current.sort == sort { return current }
+        let next = Session(aid:aid,sort:sort)
+        current = next
+        return next
+    }
+    func save(_ session:Session,index:Int,offset:Double) {
+        guard current === session else { return }
+        session.index = max(0,index)
+        session.offset = offset.isFinite ? max(0,offset) : 0
+    }
+    func clear() { current = nil }
 }
 enum CommentReplyPolicy {
     static func targets(replyID: Int?, replyRoot: Int?) -> (root: Int, parent: Int) {

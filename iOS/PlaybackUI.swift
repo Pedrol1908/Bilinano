@@ -222,14 +222,18 @@ struct DetailPlayer: View {
     @State private var tags:[String] = []
     @AppStorage("wideSidePanel") private var widePanel = true
     @AppStorage("videoFreeDragReturn") private var freeDragReturn = false
-    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityVoiceOverEnabled) private var returnVoiceOver
+    @Environment(\.accessibilityReduceMotion) private var reduceReturnMotion
+    @GestureState private var returnTouchActive = false
+    @State private var returnDecision = FreeDragReturn.Claim.continueDrag
+    @State private var returnMedia:String?
     @State private var freeDragOffset = CGSize.zero
-    @State private var freeDragProgress: Double = 0
-    @State private var freeDragStart = CGPoint.zero
-    @State private var freeDragLast = CGPoint.zero
-    @State private var freeDragTime: Date?
-    @State private var freeDragVelocity = CGSize.zero
-    @State private var playerBottomY: CGFloat = 0
+    @State private var freeDragProgress:Double = 0
+    @State private var detailsAtTop = true
+    @State private var tagBounds = CGRect.zero
+    @State private var partBounds = CGRect.zero
+    @State private var chapterBounds = CGRect.zero
+    @State private var leavingDetail = false
     @State private var playerHostSize = CGSize.zero
     @AppStorage("chapterPosition") private var chapterPosition = 1
     @State private var relatedError: String?
@@ -310,7 +314,6 @@ struct DetailPlayer: View {
                     let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
                     screen(landscape).frame(height:max(1,height - (bar ? 23 : 0)))
-                        .onGeometryChange(for: CGFloat.self) { proxy in proxy.frame(in: .global).maxY } action: { value in playerBottomY = value }
                         .accessibilityHidden(small)
                         .overlay {
                             if small {
@@ -346,36 +349,61 @@ struct DetailPlayer: View {
         .onChange(of:custom) { if !custom { expanded = false } }
         .onChange(of:entry.key) { folded = false; suppressFold = false }
         .onChange(of:area) { folded = false; suppressFold = false }
-        .onGeometryChange(for: CGSize.self) { proxy in proxy.size } action: { size in playerHostSize = size }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            if playerHostSize != size && returnTouchActive { cancelReturn() }
+            playerHostSize = size
+        }
+        .onAppear { leavingDetail = false }
+        .onChange(of:returnTouchActive) { if !returnTouchActive { cancelReturn() } }
+        .onChange(of:entry.key) { cancelReturn() }
+        .onChange(of:returnEnabled) { if !returnEnabled { cancelReturn() } }
     }
-    private var freeDragGesture: some Gesture {
-        DragGesture(minimumDistance: 16, coordinateSpace: .global)
+    private var returnEnabled:Bool {
+        freeDragReturn && !expanded && !leavingDetail && !returnVoiceOver &&
+            !engine.inPictureInPicture && !engine.inFullScreen && !engine.controlsLocked &&
+            !drawerOpen && !sendingDM && !selectingEpisode && !engine.storySwitching && engine.storyPrompt == nil
+    }
+    private func cancelReturn() {
+        returnDecision = .continueDrag
+        returnMedia = nil
+        withAnimation(reduceReturnMotion ? nil : .easeOut(duration:Double(FreeDragReturn.returnMs)/1000)) {
+            freeDragOffset = .zero
+            freeDragProgress = 0
+        }
+    }
+    // Attach to the detail pane only. SwiftUI translation and velocity are
+    // measured in points, so all thresholds use a density of one.
+    private var freeDragGesture:some Gesture {
+        DragGesture(minimumDistance:16,coordinateSpace:.global)
+            .updating($returnTouchActive) { _,active,_ in active = true }
             .onChanged { value in
-                guard freeDragReturn,!expanded,!engine.inPictureInPicture,!engine.inFullScreen else { return }
-                let now = Date()
-                if freeDragTime == nil {
-                    let claim = FreeDragReturn.claim(enabled: freeDragReturn, downY: Double(value.startLocation.y), playerBottom: playerBottomY, totalDx: Double(value.translation.width), totalDy: Double(value.translation.height), touchSlop: 16, childConsumed: false, allowHorizontalSwipe: true, allowPullDown: true, postScrollUnconsumedX: 0, postScrollUnconsumedY: 0, density: Double(displayScale))
-                    guard claim == .claim else { return }
-                    freeDragStart = value.startLocation; freeDragLast = value.startLocation; freeDragTime = now
+                guard returnEnabled,returnDecision != .yield else { return }
+                if returnDecision == .continueDrag {
+                    let start = value.startLocation
+                    let child = tagBounds.contains(start) || partBounds.contains(start) || chapterBounds.contains(start)
+                    let dx = Double(value.translation.width),dy = Double(value.translation.height)
+                    let blocked = child || start.x < 24 || (!detailsAtTop && abs(dy) >= abs(dx))
+                    let decision = FreeDragReturn.claim(enabled:!blocked,downY:Double(start.y),playerBottom:0,
+                        totalDx:dx,totalDy:dy,touchSlop:16,childConsumed:blocked,
+                        allowHorizontalSwipe:!child && area != 1,allowPullDown:detailsAtTop,
+                        postScrollUnconsumedX:0,postScrollUnconsumedY:0,density:1)
+                    returnDecision = decision
+                    guard decision == .claim else { return }
+                    returnMedia = entry.key
                 }
-                let dt = max(0.001, now.timeIntervalSince(freeDragTime ?? now))
-                let vx = Double(value.location.x - freeDragLast.x) / dt
-                let vy = Double(value.location.y - freeDragLast.y) / dt
-                freeDragLast = value.location; freeDragTime = now; freeDragVelocity = CGSize(width: vx, height: vy)
-                let width = Double(max(1, playerHostSize.width)), height = Double(max(1, playerHostSize.height))
+                guard returnMedia == entry.key,!reduceReturnMotion else { return }
                 freeDragOffset = value.translation
-                freeDragProgress = FreeDragReturn.progress(dx: Double(value.translation.width), dy: Double(value.translation.height), width: width, height: height)
+                freeDragProgress = FreeDragReturn.progress(dx:Double(value.translation.width),
+                    dy:Double(value.translation.height),width:Double(playerHostSize.width),height:Double(playerHostSize.height))
             }
             .onEnded { value in
-                guard freeDragTime != nil else { return }
-                let width = Double(max(1, playerHostSize.width)), height = Double(max(1, playerHostSize.height))
-                let commit = FreeDragReturn.shouldCommit(dx: Double(value.translation.width), dy: Double(value.translation.height), velocityX: Double(freeDragVelocity.width), velocityY: Double(freeDragVelocity.height), width: width, height: height, density: Double(displayScale))
-                freeDragTime = nil; freeDragVelocity = .zero
-                if commit {
-                    freeDragOffset = .zero; freeDragProgress = 0
+                defer { cancelReturn() }
+                guard returnEnabled,returnDecision == .claim,returnMedia == entry.key else { return }
+                if FreeDragReturn.shouldCommit(dx:Double(value.translation.width),dy:Double(value.translation.height),
+                    velocityX:Double(value.velocity.width),velocityY:Double(value.velocity.height),
+                    width:Double(playerHostSize.width),height:Double(playerHostSize.height),density:1) {
+                    leavingDetail = true
                     close()
-                } else {
-                    withAnimation(.easeOut(duration: Double(FreeDragReturn.returnMs) / 1000)) { freeDragOffset = .zero; freeDragProgress = 0 }
                 }
             }
     }
@@ -433,7 +461,6 @@ struct DetailPlayer: View {
     }
     private var playbackSession:some View {
         playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput))
-        .simultaneousGesture(freeDragGesture, including: freeDragReturn && !expanded && !engine.inPictureInPicture ? GestureMask.all : GestureMask.none)
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
         .onChange(of:library.ready,initial:true) {
@@ -459,7 +486,7 @@ struct DetailPlayer: View {
             if !engine.reloadAfterLogin() { close() }
         }
         .onDisappear {
-            let handoff = PlaybackHandoff.onDetailDisappear(fullScreen: expanded || engine.inFullScreen, pictureInPicture: engine.inPictureInPicture, handedOff: false)
+            let handoff = PlaybackHandoff.onDetailDisappear(fullScreen: !expanded && engine.inFullScreen, pictureInPicture: engine.inPictureInPicture, handedOff: library.pictureOwner?.delegate.engine === engine)
             if handoff == .stop { engine.stop() }
         }
         #if DEBUG && targetEnvironment(simulator)
@@ -714,12 +741,14 @@ struct DetailPlayer: View {
                     }.padding(.horizontal,16).padding(.vertical,12)
                 }
             }
+            .simultaneousGesture(freeDragGesture,including:returnEnabled ? .all : .subviews)
             .onScrollGeometryChange(for:Int.self) { geometry in
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
                 // Keep enough scrollable content after the viewport grows.
                 let extra = geometry.contentSize.height - geometry.containerSize.height
                 return y <= 1 ? 0 : (y >= 125 && extra > 460 ? 2 : 1)
             } action: { _,level in
+                detailsAtTop = level == 0
                 if level == 0 { folded = false; suppressFold = false }
                 if level == 2, canFold, !suppressFold { folded = true }
             }
@@ -900,9 +929,12 @@ struct DetailPlayer: View {
             } else if engine.compatible {
                 Button { engine.returnFromMP4() } label: { Label("兼容播放 · 切回原线路",systemImage:"film") }
             } else { TrackSummary(engine:engine) }
-            if custom && !segments.isEmpty {
-                PlayerChapters(engine:engine,chapters:segments)
-            } else { ChapterList(engine:engine,segments:segments) }
+            Group {
+                if custom && !segments.isEmpty { PlayerChapters(engine:engine,chapters:segments) }
+                else { ChapterList(engine:engine,segments:segments) }
+            }
+            .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { chapterBounds = $0 }
+            .onDisappear { chapterBounds = .zero }
             if !tags.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
@@ -914,6 +946,8 @@ struct DetailPlayer: View {
                         }
                     }
                 }.scrollIndicators(.hidden)
+                .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { tagBounds = $0 }
+                .onDisappear { tagBounds = .zero }
             }
             if !entry.details.isEmpty {
                 DisclosureGroup("简介", isExpanded: $showSummary) {
@@ -1044,6 +1078,8 @@ struct DetailPlayer: View {
                     }
                 }
             }.scrollIndicators(.hidden)
+            .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { partBounds = $0 }
+            .onDisappear { partBounds = .zero }
         }
     }
     private var noteList: some View {

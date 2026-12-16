@@ -34,24 +34,55 @@ import MediaPlayer
         !firstFrame && !audioOnly && !inPictureInPicture && !usingProjection && !live &&
             error == nil && (busy || ready) && !player.isExternalPlaybackActive
     }
+    // Only the active PiP host is retained by the library. The engine has
+    // a weak library reference and ignores callbacks from replaced hosts.
+    struct PictureSession {
+        let controller:AVPlayerViewController
+        let delegate:NativePlayer.Coordinator
+    }
+    @ObservationIgnored private var detachedPicture = false
     func bindDisplay(_ controller:AVPlayerViewController) {
-        guard display !== controller else { return }
+        guard display !== controller else { detachedPicture = false; return }
+        endPictureOwnership()
         display = controller
         surfaceWatch = SurfaceWatch()
+    }
+    func beginPicture(_ controller:AVPlayerViewController,delegate:NativePlayer.Coordinator) {
+        guard controller === display,controller.player === player,let library else { return }
+        if let previous = library.pictureOwner,previous.delegate.engine !== self {
+            previous.delegate.engine.stop()
+        }
+        library.pictureOwner = PictureSession(controller:controller,delegate:delegate)
+        inPictureInPicture = true
+        controlsLocked = false
+        resetZoom()
+        surfaceWatch = SurfaceWatch()
+    }
+    private func endPictureOwnership() {
+        if let session = library?.pictureOwner,session.delegate.engine === self {
+            if detachedPicture { session.controller.delegate = nil }
+            library?.pictureOwner = nil
+        }
+        detachedPicture = false
         inPictureInPicture = false
     }
-    func pictureInPicture(_ active:Bool,on controller:AVPlayerViewController) {
-        guard controller === display else { return }
-        inPictureInPicture = active
-        if active { controlsLocked = false; zoomScale = 1; zoomPanX = 0; zoomPanY = 0 }
-        applyFrame(force:true)
+    func finishPicture(_ controller:AVPlayerViewController) {
+        guard controller === display,inPictureInPicture,
+              library?.pictureOwner?.controller === controller else { return }
+        let ownerGone = detachedPicture
+        endPictureOwnership()
         surfaceWatch = SurfaceWatch()
+        if ownerGone {
+            display = nil
+            stop()
+        } else { applyFrame(force:true) }
     }
     func unbindDisplay(_ controller:AVPlayerViewController) {
         guard controller === display else { return }
-        // While PiP owns the video layer keep the weak controller reference;
-        // tick() releases the session after the system PiP window closes.
-        if inPictureInPicture { return }
+        if inPictureInPicture,library?.pictureOwner?.controller === controller {
+            detachedPicture = true
+            return
+        }
         display = nil
         surfaceWatch = SurfaceWatch()
     }
@@ -201,6 +232,8 @@ import MediaPlayer
     @ObservationIgnored private var backupVariants:[Streams.Track] = []
     @ObservationIgnored private var languageWork:Task<Void,Never>?
     private var codecs = VideoCodecSession()
+    @ObservationIgnored private var previousCodecs:VideoCodecSession?
+    @ObservationIgnored private var pendingCodec:VideoCodec?
     private(set) var codecHint:String?
     private(set) var currentVideo:Streams.Track?
     var currentCodec:VideoCodec? { currentVideo.flatMap { VideoCodec.family($0.codec) } }
@@ -217,11 +250,10 @@ import MediaPlayer
         let track = next.select(streams,quality)
         guard track.id == quality,VideoCodec.family(track.codec) == codec else { return }
         samplePosition()
-        let resume = player.rate > 0 || buffering
+        let resume = requestedPlay || player.rate > 0 || buffering
         let position = clock
-        let preference = TrackPreference.saved().prioritizing(codec)
-        UserDefaults.standard.set(preference.first.rawValue,forKey:"firstCodec")
-        UserDefaults.standard.set(preference.second.rawValue,forKey:"secondCodec")
+        if previousCodecs == nil { previousCodecs = codecs }
+        pendingCodec = codec
         codecs = next
         codecHint = nil
         recovery = SourceRecovery()
@@ -807,6 +839,7 @@ import MediaPlayer
     }
 
     func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false) {
+        if let active = library.pictureOwner?.delegate.engine,active !== self { active.stop() }
         if !audioOnly { library.listener.pause() }
         let deadline = countdown
         let stopAtEnd = afterCurrent
@@ -1152,44 +1185,60 @@ import MediaPlayer
         return true
     }
     private func handleFailure(video:Bool,sound:Bool,error:NSError?,status:Int) {
-        if usingProjection { restoreLocalTracks(failed:true); return }
-        if video, let rolled = qualitySwitch.rollback(for: currentVideo), let streams {
-            let track = rolled.previous
-            quality = track.id
-            recoveryHint = nil; error = nil
-            discardFailedPlayers()
-            install(track:track,streams:streams,jump:rolled.position,autoplay:rolled.autoplay && requestedPlay)
-            notice = "切换清晰度失败，已保留原清晰度"
+        // Refusals and identity changes must win over all automatic actions,
+        // including a pending track rollback and a local timeout retry.
+        let fault = SourceRecovery.classify(status:status,error:error)
+        guard owner == library?.account?.id else {
+            finishRecovery("账号已更换，请重新打开视频",code:0)
             return
         }
-        if sound || audioOnly {
-            let current = AudioChoiceState(request:audioRequest,sound:currentAudio)
-            if let rolled = audioSwitch.rollback(for: current), let streams, let track = currentVideo {
-                audioRequest = rolled.previous.request
-                currentAudio = rolled.previous.sound
-                audioHosts = rolled.previous.sound?.track.urls ?? []
-                recoveryHint = nil; error = nil
-                discardFailedPlayers()
-                install(track:track,streams:streams,jump:rolled.position,autoplay:rolled.autoplay && requestedPlay)
-                notice = "音轨切换失败，已保留原音轨"
-                return
-            }
+        guard fault != .denied else {
+            finishRecovery("平台限制了媒体请求，请稍后重试或在官方页面验证",code:status)
+            return
         }
+        if usingProjection { restoreLocalTracks(failed:true); return }
         if PlayerTimeoutRecovery.isLocalTimeout(error,status:status) {
-            if !offline,!live,!compatible,!usingProjection,let streams,timeoutRecovery.consume(error,status:status) {
-                let resume = requestedPlay
-                let position = requestedTime
+            if !offline,!live,!compatible,let url = videoHosts.first,timeoutRecovery.consume(error,status:status) {
+                // Keep the currently working CDN, codec and audio selection.
                 discardFailedPlayers()
                 recoveryHint = "播放器响应超时，正在本地重试"
-                install(track:codecs.select(streams,quality),streams:streams,jump:position,autoplay:resume)
+                install(video:url,audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
             } else {
                 finishRecovery("播放器操作超时，请手动重试",code:error?.code ?? status)
             }
             return
         }
-        let fault = SourceRecovery.classify(status:status,error:error)
-        if fault == .denied {
-            finishRecovery("平台限制了媒体请求，请稍后重试或在官方页面验证",code:status)
+        if sound || audioOnly {
+            let current = AudioChoiceState(request:audioRequest,sound:currentAudio)
+            if let rolled = audioSwitch.rollback(for:current),let streams,let track = currentVideo {
+                audioRequest = rolled.previous.request
+                currentAudio = rolled.previous.sound
+                audioHosts = rolled.previous.sound?.track.urls ?? []
+                recoveryHint = nil
+                self.error = nil
+                if !video,!audioOnly,let url = audioHosts.first,let main = player.currentItem,
+                   main.status == .readyToPlay,player.status != .failed {
+                    ready = true
+                    replaceAudio(url,main:main)
+                    if requestedPlay && !interruption.active { player.playImmediately(atRate:rate) }
+                    watchPlayback(main)
+                } else {
+                    discardFailedPlayers()
+                    install(track:track,streams:streams,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
+                }
+                notice = "音轨切换失败，已恢复原音轨"
+                return
+            }
+        }
+        if let track = currentVideo,let streams,let rolled = qualitySwitch.rollback(for:track) {
+            if let previous = previousCodecs { codecs = previous }
+            previousCodecs = nil
+            pendingCodec = nil
+            recoveryHint = nil
+            self.error = nil
+            discardFailedPlayers()
+            install(track:rolled.previous,streams:streams,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
+            notice = "画质或编码切换失败，已恢复原画面"
             return
         }
         if live, let resolved = liveResolved {
@@ -1458,6 +1507,7 @@ import MediaPlayer
               (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }) else { return }
         audioRecovery = AudioRecovery()
         if let streams {
+            samplePosition()
             let from = AudioChoiceState(request:audioRequest,sound:currentAudio)
             let to = AudioChoiceState(request:request,sound:streams.selection(request,rate:rate).sound)
             audioSwitch.begin(from:from,to:to,position:requestedTime,autoplay:requestedPlay || player.rate > 0 || buffering)
@@ -1557,8 +1607,7 @@ import MediaPlayer
         mainDeadline = PlaybackDeadline()
         soundDeadline = PlaybackDeadline()
         firstFrame = false
-        zoomScale = 1; zoomPanX = 0; zoomPanY = 0
-        lastZoomScale = 1; lastZoomPanX = 0; lastZoomPanY = 0
+        resetZoom()
         surfaceWatch = SurfaceWatch()
         trackWatch = AudioTrackWatch()
         audioSeek = nil
@@ -1621,10 +1670,6 @@ import MediaPlayer
     }
 
     private func tick() -> Bool {
-        if inPictureInPicture,let display,display.isPictureInPictureActive == false {
-            pictureInPicture(false,on:display)
-            if !inFullScreen { stop(); return false }
-        }
         guard let main = player.currentItem else { return false }
         let failedVideo = main.status == .failed || player.status == .failed
         let failedAudio = sound.currentItem != nil && (sound.currentItem?.status == .failed || sound.status == .failed)
@@ -1633,7 +1678,7 @@ import MediaPlayer
             recover(video:failedVideo,sound:failedAudio,error:failure)
             return false
         }
-        if inFullScreen { applyFrame() }
+        if inFullScreen || zoomScale > 1.01 { applyFrame() }
         if inspectOutput(main) || switchStalledTrack(main) { return false }
         if live {
             let elapsed = player.currentTime().seconds
@@ -1659,8 +1704,18 @@ import MediaPlayer
         if main.status == .readyToPlay,player.timeControlStatus == .paused {
             requestedPlay = false
         }
-        if main.status == .readyToPlay {
-            if let track = currentVideo { qualitySwitch.commit(ifReady: true, current: track) }
+        if main.status == .readyToPlay,pendingSeek == nil,
+           sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
+            if let track = currentVideo,
+               qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive,current:track) {
+                if let codec = pendingCodec,codec == currentCodec {
+                    let preference = TrackPreference.saved().prioritizing(codec)
+                    UserDefaults.standard.set(preference.first.rawValue,forKey:"firstCodec")
+                    UserDefaults.standard.set(preference.second.rawValue,forKey:"secondCodec")
+                }
+                previousCodecs = nil
+                pendingCodec = nil
+            }
             if audioOnly || sound.currentItem == nil || sound.currentItem?.status == .readyToPlay, let currentAudio,
                audioSwitch.commit(ifReady: true, current: AudioChoiceState(request:audioRequest,sound:currentAudio)) {
                 UserDefaults.standard.set(audioRequest,forKey:"lastAudio")
@@ -2011,7 +2066,6 @@ import MediaPlayer
         if audioOnly { updateNowPlaying() }
     }
     func pause() {
-        if !interruption.active && PlaybackRemoteIntent.pauseIsNoop(requested: requestedPlay, playing: player.timeControlStatus == .playing, buffering: buffering || player.timeControlStatus == .waitingToPlayAtSpecifiedRate) { return }
         interruption.cancelResume()
         videoWatch.interrupt(); audioWatch.interrupt()
         mainDeadline.interrupt(); soundDeadline.interrupt()
@@ -2342,6 +2396,7 @@ import MediaPlayer
         }
     }
     func stop() {
+        endPictureOwnership()
         controlsLocked = false
         iteration = UUID()
         clearJumpSuggestion()
@@ -2366,6 +2421,7 @@ import MediaPlayer
         languageWork?.cancel(); languageWork = nil
         projectionQuality = nil
         codecs = VideoCodecSession(); codecHint = nil
+        previousCodecs = nil; pendingCodec = nil
         currentVideo = nil; currentAudio = nil; languages = []; changingLanguage = false
         audioRequest = Pai.autoAudio; audioHint = nil; backupVariants = []; awaitingSound = false
         branchWork?.cancel(); branchWork = nil
@@ -2393,8 +2449,7 @@ import MediaPlayer
         projectionExport?.discard(); projectionExport = nil
         videoHosts = []; audioHosts = []; requestedTime = 0; pendingSeek = nil
         firstFrame = false
-        zoomScale = 1; zoomPanX = 0; zoomPanY = 0
-        lastZoomScale = 1; lastZoomPanX = 0; lastZoomPanY = 0
+        resetZoom()
         historyScope = nil
         preparedInfo = nil
         dragPreview = nil
@@ -2476,12 +2531,22 @@ import MediaPlayer
         guard commands.isEmpty else { return }
         let remote = MPRemoteCommandCenter.shared()
         let bindings: [(MPRemoteCommand, @MainActor (Transport) -> Void)] = [
-            (remote.playCommand, { $0.play() }), (remote.pauseCommand, { $0.pause() }),
+            (remote.playCommand, { $0.play() }),
+            (remote.pauseCommand, { session in
+                guard session.interruption.active ||
+                        !PlaybackRemoteIntent.pauseIsNoop(requested:session.requestedPlay,
+                            playing:session.player.rate > 0 || session.sound.rate > 0,buffering:session.buffering) else { return }
+                session.pause()
+            }),
             (remote.nextTrackCommand, { $0.library?.next(1) }), (remote.previousTrackCommand, { $0.library?.next(-1) })
         ]
+        let token = iteration
         for (command,handler) in bindings {
             let target = command.addTarget { [weak self] _ in
-                Task { @MainActor in if let self { handler(self) } }
+                Task { @MainActor in
+                    guard let self,self.iteration == token,self.owner == self.library?.account?.id else { return }
+                    handler(self)
+                }
                 return .success
             }
             commands.append((command,target))
