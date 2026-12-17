@@ -51,12 +51,17 @@ jobs:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[device]')
     runs-on: xcode-27
     timeout-minutes: 85
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      BILIPAI_SIMULATOR_RUNTIME: "27.2"
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Compile SwiftUI for the simulator
         run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
           xcodebuild -project BiliPai.xcodeproj -scheme PlayerChecks -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
             ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing

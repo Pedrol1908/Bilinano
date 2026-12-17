@@ -6,22 +6,26 @@ stage="${1:-all}"
 if [[ "$stage" == "all" || "$stage" == "select" ]]; then
 xcrun simctl list devices available -j > build/devices.json
 udid=$(python3 - <<'PY'
-import json, re
+import json, os, re
+requested = os.environ.get("BILIPAI_SIMULATOR_RUNTIME", "")
 devices = json.load(open("build/devices.json"))["devices"]
 choices = []
 for key, items in devices.items():
     version = re.search(r"iOS-(\d+)-(\d+)", key)
     if not version or int(version[1]) < 27:
         continue
+    if requested and requested != ".".join(version.groups()):
+        continue
     for item in items:
-        if item["name"].startswith("iPhone"):
+        if item["name"].startswith("iPhone") and item.get("isAvailable", True):
             choices.append((item["name"] != "iPhone 17", int(version[2]), item["name"], item["udid"]))
 if not choices:
-    raise SystemExit("No available iOS 27 iPhone simulator")
+    raise SystemExit("No available iPhone simulator for iOS " + (requested or "27+"))
 print(sorted(choices)[0][-1])
 PY
 )
 echo "$udid" > build/udid
+echo "Simulator $udid (requested runtime: ${BILIPAI_SIMULATOR_RUNTIME:-27+})"
 xcrun simctl list devices | grep -F "$udid"
 fi
 udid=$(cat build/udid)
