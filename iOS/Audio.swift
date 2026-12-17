@@ -96,7 +96,7 @@ struct Soundtracks: View {
         }
     }
 }
-private struct SongDetail: View {
+struct SongDetail: View {
     let track: Wire
     let item: Media
     private var params: [String:String] { ["music_id":track["music_id"].text,"aid":String(item.aid),"cid":String(item.cid)] }

@@ -634,6 +634,7 @@ import MediaPlayer
     @ObservationIgnored private var monitor: Task<Void,Never>?
     @ObservationIgnored private var comments: Task<Void,Never>?
     @ObservationIgnored private var bulletWindow = BulletWindow()
+    @ObservationIgnored private var bulletDurationGate = BulletDurationGate()
     @ObservationIgnored private var consumedCuts = Set<EpisodeCut.Kind>()
     @ObservationIgnored private var lastSaved = 0
     @ObservationIgnored private var hasPlayed = false
@@ -1685,7 +1686,8 @@ import MediaPlayer
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 guard self?.tick() == true else { return }
-                try? await Task.sleep(for: .milliseconds(160))
+                let interval = self?.bulletDurationGate.waiting == true ? BulletDurationGate.pollMilliseconds : 160
+                try? await Task.sleep(for:.milliseconds(interval))
             }
         }
     }
@@ -1806,8 +1808,10 @@ import MediaPlayer
             if audioOnly { updateNowPlaying() }
         }
         if story != nil { updateStory() }
-        if !audioOnly && !live && UserDefaults.standard.object(forKey: "danmaku") as? Bool != false {
+        if !audioOnly && !live && UserDefaults.standard.object(forKey:"danmaku") as? Bool != false {
             fetchBullets()
+        } else if bulletWindow.source != nil || bulletDurationGate.waiting {
+            resetBullets()
         }
         return true
     }
@@ -1939,6 +1943,7 @@ import MediaPlayer
         comments?.cancel()
         comments = nil
         bulletWindow = BulletWindow()
+        bulletDurationGate = BulletDurationGate()
         bullets = BulletSnapshot()
         selectedBullet = nil
         bulletHits.clear()
@@ -1964,9 +1969,13 @@ import MediaPlayer
         }
     }
 
+    private var bulletDuration:Double {
+        BulletDurationGate.hint(player:duration,metadata:Double(source?.duration ?? 0))
+    }
+
     private func updateBulletWindow(_ identity:BulletWindow.Source) {
         let previous = bulletWindow.pending
-        let changed = bulletWindow.move(to:identity,time:bulletTime,duration:duration)
+        let changed = bulletWindow.move(to:identity,time:bulletTime,duration:bulletDuration)
         if previous != bulletWindow.pending { comments?.cancel(); comments = nil }
         if changed {
             selectedBullet = nil
@@ -1991,8 +2000,13 @@ import MediaPlayer
         if BranchPreview.enabled || testingMedia { return }
         #endif
         guard let identity = bulletSource,UserDefaults.standard.object(forKey:"danmaku") as? Bool != false else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // The monitor polls a little faster while AVPlayer is learning a duration.
+        // Existing segments, local files and local echoes never need this delay.
+        if bulletDurationGate.deferFirstWindow(cid:identity.cid,enabled:true,
+              cached:identity.offline || bulletWindow.source == identity,hint:bulletDuration,now:now) { return }
         updateBulletWindow(identity)
-        guard let request = bulletWindow.next(now:ProcessInfo.processInfo.systemUptime) else { return }
+        guard let request = bulletWindow.next(now:now) else { return }
         let copy = localCopy
         comments = Task { [weak self] in
             let result:(rows:[Bullet],whole:Bool)?

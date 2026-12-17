@@ -173,6 +173,7 @@ struct SettingsPage: View {
     @AppStorage("listenVideoAutoResume") private var listenVideoAutoResume = false
     @AppStorage("skipOpEd") private var skipOpEd = false
     @AppStorage("remember") private var remember = true
+    @AppStorage("videoDetailBGM") private var showDetailBGM = false
     @AppStorage("videoInfoDefaultExpanded") private var expandInfo = false
     @AppStorage("showOnlineCount") private var online = false
     @AppStorage("danmaku") private var danmaku = true
@@ -241,6 +242,7 @@ struct SettingsPage: View {
                     }.disabled(privateMode || !remember)
                     Toggle("播放页显示在线人数",isOn:$online)
                     Toggle("默认展开视频简介和标签",isOn:$expandInfo)
+                    Toggle("在视频标签中显示配乐",isOn:$showDetailBGM)
                     Toggle("显示弹幕", isOn: $danmaku)
                     NavigationLink("音质与视频编码") { TrackSettings() }
                     NavigationLink("字幕偏好与样式") { CaptionAppearance() }

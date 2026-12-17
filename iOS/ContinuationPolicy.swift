@@ -1,4 +1,4 @@
-// GPL-3.0 · 677 continuation policies for recovery, gestures, layout and collapse.
+// GPL-3.0 · BiliPai continuation policies for recovery, gestures, layout and collapse.
 import Foundation
 import CoreGraphics
 import AVFoundation
@@ -75,8 +75,84 @@ enum FreeDragReturn {
     static let previewFraction = 0.44
     static let maxVelocity = 4800.0
     static let maxProgress = 0.999
-    static let minScale = 0.60
+    static let minScale = 0.52
     static let returnMs = 170
+
+    // SharedContainerFreeDragPhysics. Values are in points relative to the
+    // host's center, so SwiftUI can apply scale, tilt and translation just once.
+    struct Pose:Equatable,Sendable {
+        var x = 0.0
+        var y = 0.0
+        var scale = 1.0
+        var tilt = 0.0
+        var rounding = 0.0
+    }
+    static func follow(dx:Double,dy:Double,touchX:Double,touchY:Double,width:Double,height:Double,grab:Pose) -> Pose {
+        guard width.isFinite,height.isFinite,width > 1,height > 1,dx.isFinite,dy.isFinite,
+              grab.scale.isFinite,grab.scale > 0 else { return Pose() }
+        let extent = referenceExtent(width:width,height:height)
+        let d = hypot(dx,dy) / extent
+        guard d.isFinite,d > 0 else { return grab }
+        let ease = 1 - exp(-1.65 * d)
+        let t = min(1,d)
+        let corner = t * (1 + t * (1 - t))
+        let scale = grab.scale + (minScale - grab.scale) * ease
+        let angle = grab.tilt + (1.2 * min(1,max(-1,dx / extent)) - grab.tilt) * corner
+        let radians = (angle - grab.tilt) * .pi / 180
+        let px = touchX.isFinite ? min(width,max(0,touchX)) - width / 2 : grab.x
+        let py = touchY.isFinite ? min(height,max(0,touchY)) - height / 2 : grab.y
+        let ax = (px - grab.x) * scale / grab.scale
+        let ay = (py - grab.y) * scale / grab.scale
+        return Pose(x:px + dx - (ax * cos(radians) - ay * sin(radians)),
+                    y:py + dy - (ax * sin(radians) + ay * cos(radians)),
+                    scale:scale,tilt:angle,rounding:grab.rounding + (1 - grab.rounding) * corner)
+    }
+    static func spring(_ start:Double,velocity:Double,omega:Double,elapsed:Double) -> Double {
+        guard start.isFinite,omega.isFinite,omega > 0 else { return 0 }
+        let t = elapsed.isFinite ? max(0,elapsed) : 0
+        if t == 0 { return start }
+        let v = velocity.isFinite ? min(maxVelocity,max(-maxVelocity,velocity)) : 0
+        return (start + (v + omega * start) * t) * exp(-omega * t)
+    }
+    private static func smooth(_ value:Double) -> Double {
+        let t = min(1,max(0,value))
+        return t * t * (3 - 2 * t)
+    }
+    struct Motion:Equatable {
+        private(set) var release:Double?
+        private var pose = Pose()
+        private var grab = Pose()
+        private var vx = 0.0,vy = 0.0
+        private var baseX = 0.0,baseY = 0.0
+        func sample(now:Double) -> Pose {
+            guard let release else { return pose }
+            let elapsed = max(0,now - release)
+            let remaining = 1 - elapsed * 1000 / Double(FreeDragReturn.returnMs)
+            if remaining <= 0 { return Pose() }
+            let envelope = FreeDragReturn.smooth(remaining / 0.15)
+            let ratio = FreeDragReturn.spring(1,velocity:0,omega:19,elapsed:elapsed) * envelope
+            return Pose(x:FreeDragReturn.spring(pose.x,velocity:vx,omega:20,elapsed:elapsed) * envelope,
+                        y:FreeDragReturn.spring(pose.y,velocity:vy,omega:20,elapsed:elapsed) * envelope,
+                        scale:1 + (pose.scale - 1) * ratio,tilt:pose.tilt * FreeDragReturn.smooth(ratio),
+                        rounding:pose.rounding * ratio)
+        }
+        mutating func begin(now:Double,dx:Double,dy:Double) {
+            grab = sample(now:now)
+            baseX = grab == Pose() ? 0 : dx
+            baseY = grab == Pose() ? 0 : dy
+            release = nil
+        }
+        mutating func follow(dx:Double,dy:Double,touchX:Double,touchY:Double,width:Double,height:Double) {
+            pose = FreeDragReturn.follow(dx:dx - baseX,dy:dy - baseY,touchX:touchX + baseX,touchY:touchY + baseY,
+                                         width:width,height:height,grab:grab)
+        }
+        mutating func cancel(now:Double,velocityX:Double,velocityY:Double) {
+            guard release == nil,pose != Pose() else { return }
+            release = now
+            vx = velocityX
+            vy = velocityY
+        }
+    }
     static func referenceExtent(width: Double, height: Double) -> Double {
         max(1, min(width, height) * 0.80)
     }
@@ -463,6 +539,52 @@ enum AdvancedDanmakuParser {
 
 // C01 VideoInfoDisplayPolicy / VideoActionFeedbackPolicy.
 struct VideoFeedbackPlacement: Equatable, Sendable { enum Anchor: Equatable, Sendable { case bottomCenter, bottomTrailing }; let anchor: Anchor; let bottomInset: Double; let sideInset: Double }
+// VideoDetailResponse, VideoPlaybackViewModel and VideoInfoSection. When the
+// session or CID changes, neither pending nor already visible tags may follow it.
+struct DetailTagRequest:Hashable,Sendable {
+    let bv:String
+    let cid:Int
+    let session:HistoryScope
+    init?(_ media:Media,scope:HistoryScope,online:Bool) {
+        guard online,media.kind == .video,media.episode == 0,!media.bv.isEmpty else { return nil }
+        bv = media.bv
+        cid = max(0,media.cid)
+        session = scope
+    }
+    var fields:[String:String] {
+        var query = ["bvid":bv]
+        if cid > 0 { query["cid"] = String(cid) }
+        return query
+    }
+}
+
+struct DetailTag:Identifiable,Equatable,Sendable {
+    let title:String
+    let music:String
+    let link:URL?
+    let isBGM:Bool
+    var id:String { isBGM ? "bgm:" + music.or(link?.absoluteString ?? title) : "tag:" + title }
+    var track:Wire { Wire(["music_title":title,"music_id":music,"jump_url":link?.absoluteString ?? ""]) }
+
+    static func parse(_ rows:[Wire]) -> [DetailTag] {
+        var seen = Set<String>()
+        return rows.compactMap { row -> DetailTag? in
+            let title = row["tag_name"].text.trimmed
+            guard !title.isEmpty else { return nil }
+            let bgm = row["tag_type"].text == "bgm"
+            let tag = DetailTag(title:title,music:bgm ? row["music_id"].text.trimmed : "",
+                                link:bgm ? row["jump_url"].text.biliLink : nil,isBGM:bgm)
+            guard !bgm || !tag.music.isEmpty || tag.link != nil,seen.insert(tag.id).inserted else { return nil }
+            return tag
+        }
+    }
+
+    static func visible(_ tags:[DetailTag],loaded:DetailTagRequest?,current:DetailTagRequest?,showBGM:Bool) -> [DetailTag] {
+        guard let current,loaded == current else { return [] }
+        return tags.filter { !$0.isBGM || showBGM }
+    }
+}
+
 // In-app routes for VideoInfoSection. Preserve unsupported part selectors on the website.
 enum DescriptionDestination: Hashable {
     case video(Media,Int?), profile(Media), topic(String), users(String)

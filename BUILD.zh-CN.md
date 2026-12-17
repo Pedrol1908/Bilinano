@@ -10,11 +10,15 @@
 
 如果智能体无法读取本机文件，将本文件发给它。需要 GitHub 写入权限时，在可信工具中直接登录。请勿把令牌、Apple 密码、证书或 Cookie 粘进对话或提交到 Git。
 
-## 0.8.11 的来源
+## 0.8.12 的来源
+
+上游 0.14.1 仍使用同一个版本名称，固定提交的版本码为 680。先核对 app/build.gradle.kts、Git 提交号、镜像 main 和 Android 子模块。复验标签接口的 bvid、cid 以及旧账号和旧分 P 结果隔离。模拟器短拖返回后在 testPlayerSurface 日志里查 video-detail-after-cancel，核对播放器回到原位且保持暂停。未经过 App 登录和本人确认，不要操作账号数据。
+
+## 0.8.11 的测试补充
 
 本版接入 VideoInfoSection 和相关推荐的父页返回。用同 BV 的两个 CID 测试重排与删除，分别核对暂停、播放、切换账号和导航取消。不要代用户点赞、投币或发布评论。构建 139 起核对 `player-comments.png`，140 起再核对 `player-introduction.png`。两张图都必须来自对应提交同一轮的模拟器测试，缺失或重复按未通过处理。
 
-`Android` 子模块与 `Tools/import_bilipai.py` 固定到上游 `cd3324cec6ccea539a72d8c24de92f113ad6b21d`（0.13.9，677）。更新前先核对两处提交号和个人镜像。0.8.7（136）是上游 676 的基线。0.8.8（137）首次模拟器复测发现换线后播放命令被旧缓冲状态拦截。检查 0.8.9 及之后的 recovery-check.txt 和 subtitles-check.txt，确认换线播放、暂停换轨及静默段跳转结果。播放器界面测试使用上游离线影片和本地构造的弹幕，不能作为真实发送或公网验收的依据。0.8.10 起另查 player-comments.png 和 testPlayerActions 的评论步骤，确认补齐预览、打开楼中楼、切换排序。
+`Android` 子模块与 `Tools/import_bilipai.py` 固定到上游 `0ea6fcb9fcd7329224cd113cc065a22f041ec733`（0.14.1，680）。更新前先核对两处提交号和个人镜像。0.8.7（136）是上游 676 的基线。0.8.8（137）首次模拟器复测发现换线后播放命令被旧缓冲状态拦截。检查 0.8.9 及之后的 recovery-check.txt 和 subtitles-check.txt，确认换线播放、暂停换轨及静默段跳转结果。播放器界面测试使用上游离线影片和本地构造的弹幕，不能作为真实发送或公网验收的依据。0.8.10 起另查 player-comments.png 和 testPlayerActions 的评论步骤，确认补齐预览、打开楼中楼、切换排序。
 
 ## 核对来源与更新
 

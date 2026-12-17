@@ -320,12 +320,20 @@ struct VideoActionBar: View {
 
 // Shared title details stay expanded or collapsed when the player switches tabs.
 struct VideoIntroduction:View {
+    let item:Media
     let text:AttributedString
-    let tags:[String]
+    let tags:[DetailTag]
     @Binding var choice:Bool?
     @Binding var tagBounds:CGRect
     @Binding var route:DescriptionDestination?
     @AppStorage("videoInfoDefaultExpanded") private var expandByDefault = false
+    private func chip(_ tag:DetailTag) -> some View {
+        HStack(spacing:4) {
+            if tag.isBGM { Image(systemName:"music.note") }
+            Text((tag.isBGM ? "" : "#") + tag.title)
+        }.lineLimit(1).font(.footnote).padding(.horizontal,10).padding(.vertical,6)
+            .background(.quaternary,in:Capsule()).frame(minHeight:44)
+    }
     private var expanded:Binding<Bool> {
         Binding(get:{
             choice ?? VideoInfoPolicy.initialExpanded(hasDescription:!text.characters.isEmpty,
@@ -364,10 +372,13 @@ struct VideoIntroduction:View {
                     if !tags.isEmpty {
                         ScrollView(.horizontal) {
                             HStack {
-                                ForEach(tags,id:\.self) { tag in
-                                    NavigationLink { TagVideos(tag:tag) } label: {
-                                        Text("#" + tag).lineLimit(1).font(.footnote).padding(.horizontal,10).padding(.vertical,6)
-                                            .background(.quaternary,in:Capsule())
+                                ForEach(tags) { tag in
+                                    if !tag.isBGM {
+                                        NavigationLink { TagVideos(tag:tag.title) } label: { chip(tag) }
+                                    } else if !tag.music.isEmpty {
+                                        NavigationLink { SongDetail(track:tag.track,item:item) } label: { chip(tag) }
+                                    } else if let url = tag.link {
+                                        Link(destination:url) { chip(tag) }
                                     }
                                 }
                             }
@@ -409,6 +420,20 @@ private struct ActionFeedback:View {
     }
 }
 
+private struct DetailDragTransform:ViewModifier {
+    let motion:FreeDragReturn.Motion
+    func body(content:Content) -> some View {
+        TimelineView(.animation(paused:motion.release == nil)) { _ in
+            let pose = motion.sample(now:ProcessInfo.processInfo.systemUptime)
+            content
+                .clipShape(RoundedRectangle(cornerRadius:CGFloat(22 * pose.rounding),style:.continuous))
+                .scaleEffect(CGFloat(pose.scale))
+                .rotationEffect(.degrees(pose.tilt))
+                .offset(x:CGFloat(pose.x),y:CGFloat(pose.y))
+        }
+    }
+}
+
 struct DetailPlayer: View {
     let item: Media
     var jump: Int? = nil
@@ -425,7 +450,15 @@ struct DetailPlayer: View {
     @State private var drawerOpen = false
     private var segments:[Chapter] { engine.chapters }
     @State private var storyRetry = 0
-    @State private var tags:[String] = []
+    @AppStorage("videoDetailBGM") private var showDetailBGM = false
+    @State private var loadedTags:[DetailTag] = []
+    @State private var loadedTagRequest:DetailTagRequest?
+    private var tagRequest:DetailTagRequest? {
+        DetailTagRequest(entry,scope:library.historyScope,online:engine.ready && engine.detailConfirmed)
+    }
+    private var tags:[DetailTag] {
+        DetailTag.visible(loadedTags,loaded:loadedTagRequest,current:tagRequest,showBGM:showDetailBGM)
+    }
     @AppStorage("wideSidePanel") private var widePanel = true
     @AppStorage("videoFreeDragReturn") private var freeDragReturn = false
     @Environment(\.accessibilityVoiceOverEnabled) private var returnVoiceOver
@@ -433,14 +466,17 @@ struct DetailPlayer: View {
     @GestureState private var returnTouchActive = false
     @State private var returnDecision = FreeDragReturn.Claim.continueDrag
     @State private var returnMedia:String?
-    @State private var freeDragOffset = CGSize.zero
-    @State private var freeDragProgress:Double = 0
+    @State private var dragMotion = FreeDragReturn.Motion()
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var observedDragCancel = false
+    #endif
     @State private var detailsAtTop = true
     @State private var tagBounds = CGRect.zero
     @State private var partBounds = CGRect.zero
     @State private var chapterBounds = CGRect.zero
     @State private var leavingDetail = false
-    @State private var playerHostSize = CGSize.zero
+    @State private var playerHostBounds = CGRect.zero
+    private var playerHostSize:CGSize { playerHostBounds.size }
     @AppStorage("chapterPosition") private var chapterPosition = 1
     @AppStorage("activeRules") private var activeRules = ""
     @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
@@ -553,8 +589,18 @@ struct DetailPlayer: View {
                 }.frame(maxWidth:.infinity)
                 if split { details.frame(width:min(CGFloat(tabletPolicy.infoMaxWidthDp), infoWidth)) }
             }
-            .offset(x: freeDragProgress > 0 ? freeDragOffset.width : 0, y: freeDragProgress > 0 ? freeDragOffset.height : 0)
-            .scaleEffect(1 - 0.4 * CGFloat(min(1, freeDragProgress)), anchor: .center)
+            .modifier(DetailDragTransform(motion:dragMotion))
+            .task(id:dragMotion.release) {
+                guard let ticket = dragMotion.release else { return }
+                try? await Task.sleep(for:.milliseconds(FreeDragReturn.returnMs))
+                guard !Task.isCancelled,dragMotion.release == ticket else { return }
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("--surface-check") {
+                    observedDragCancel = dragMotion.sample(now:ProcessInfo.processInfo.systemUptime) == FreeDragReturn.Pose()
+                }
+                #endif
+                dragMotion = FreeDragReturn.Motion()
+            }
         }
         .background(Color.canvas)
         .accessibilityHidden(drawerOpen)
@@ -584,27 +630,26 @@ struct DetailPlayer: View {
         .onChange(of:custom) { if !custom { expanded = false } }
         .onChange(of:entry.key) { folded = false; suppressFold = false }
         .onChange(of:area) { folded = false; suppressFold = false }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            if playerHostSize != size && returnTouchActive { cancelReturn() }
-            playerHostSize = size
+        .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { bounds in
+            if playerHostSize != bounds.size { cancelReturn(reset:true) }
+            playerHostBounds = bounds
         }
         .onAppear { leavingDetail = false }
         .onChange(of:returnTouchActive) { if !returnTouchActive { cancelReturn() } }
-        .onChange(of:entry.key) { cancelReturn() }
-        .onChange(of:returnEnabled) { if !returnEnabled { cancelReturn() } }
+        .onChange(of:entry.key) { cancelReturn(reset:true) }
+        .onChange(of:reduceReturnMotion) { if reduceReturnMotion { cancelReturn(reset:true) } }
+        .onChange(of:returnEnabled) { if !returnEnabled { cancelReturn(reset:true) } }
     }
     private var returnEnabled:Bool {
         freeDragReturn && !expanded && !leavingDetail && !returnVoiceOver &&
             !engine.inPictureInPicture && !engine.inFullScreen && !engine.controlsLocked &&
             !drawerOpen && !sendingDM && !selectingEpisode && !engine.storySwitching && engine.storyPrompt == nil
     }
-    private func cancelReturn() {
+    private func cancelReturn(velocity:CGSize = .zero,reset:Bool = false) {
         returnDecision = .continueDrag
         returnMedia = nil
-        withAnimation(reduceReturnMotion ? nil : .easeOut(duration:Double(FreeDragReturn.returnMs)/1000)) {
-            freeDragOffset = .zero
-            freeDragProgress = 0
-        }
+        if reset || reduceReturnMotion || leavingDetail { dragMotion = FreeDragReturn.Motion(); return }
+        dragMotion.cancel(now:ProcessInfo.processInfo.systemUptime,velocityX:Double(velocity.width),velocityY:Double(velocity.height))
     }
     // Attach to the detail pane only. SwiftUI translation and velocity are
     // measured in points, so all thresholds use a density of one.
@@ -625,14 +670,16 @@ struct DetailPlayer: View {
                     returnDecision = decision
                     guard decision == .claim else { return }
                     returnMedia = entry.key
+                    dragMotion.begin(now:ProcessInfo.processInfo.systemUptime,dx:dx,dy:dy)
                 }
                 guard returnMedia == entry.key,!reduceReturnMotion else { return }
-                freeDragOffset = value.translation
-                freeDragProgress = FreeDragReturn.progress(dx:Double(value.translation.width),
-                    dy:Double(value.translation.height),width:Double(playerHostSize.width),height:Double(playerHostSize.height))
+                dragMotion.follow(dx:Double(value.translation.width),dy:Double(value.translation.height),
+                                  touchX:Double(value.startLocation.x - playerHostBounds.minX),
+                                  touchY:Double(value.startLocation.y - playerHostBounds.minY),
+                                  width:Double(playerHostSize.width),height:Double(playerHostSize.height))
             }
             .onEnded { value in
-                defer { cancelReturn() }
+                defer { cancelReturn(velocity:value.velocity) }
                 guard returnEnabled,returnDecision == .claim,returnMedia == entry.key else { return }
                 if FreeDragReturn.shouldCommit(dx:Double(value.translation.width),dy:Double(value.translation.height),
                     velocityX:Double(value.velocity.width),velocityY:Double(value.velocity.height),
@@ -763,13 +810,13 @@ struct DetailPlayer: View {
                 statsKey = key
             }
         }
-        .task(id:engine.ready ? ownerKey + "/" + entry.bv : "") {
-            let video = entry.bv
-            tags = []
-            guard engine.ready,entry.episode == 0, !entry.bv.isEmpty, !engine.offline else { return }
-            if let list = try? await Service.shared.request(.getVideoTags,["bvid":video]), !Task.isCancelled,entry.bv == video {
-                var seen = Set<String>()
-                tags = list.list.map { $0["tag_name"].text.trimmed }.filter { !$0.isEmpty && seen.insert($0).inserted }
+        .task(id:tagRequest) {
+            guard let request = tagRequest else { loadedTags = []; loadedTagRequest = nil; return }
+            guard loadedTagRequest != request else { return }
+            if let result = try? await Service.shared.request(.getVideoTags,request.fields),
+               !Task.isCancelled,tagRequest == request {
+                loadedTags = DetailTag.parse(result.list)
+                loadedTagRequest = request
             }
         }
         .task(id:detailKey) { await prepareDiscussionAndRelated() }
@@ -1234,6 +1281,9 @@ struct DetailPlayer: View {
                 if engine.countdown != nil || engine.afterCurrent { TimerAction(engine: engine).font(.caption) }
             }
             Text(entry.title).font(.title3.weight(.semibold)).lineSpacing(3).textSelection(.enabled)
+                #if DEBUG && targetEnvironment(simulator)
+                .accessibilityIdentifier(observedDragCancel ? "video-detail-after-cancel" : "video-detail-title")
+                #endif
             PlaybackCounts(item:entry,engine:engine)
             if !engine.sponsorSegments.isEmpty {
                 Button { sponsorCompose = true } label: {
@@ -1262,7 +1312,7 @@ struct DetailPlayer: View {
             .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { chapterBounds = $0 }
             .onDisappear { chapterBounds = .zero }
             let rich = engine.episodeGuide.descriptionText
-            VideoIntroduction(text:rich.characters.isEmpty ? VideoInfoPolicy.linkedDescription(entry.details) : rich,
+            VideoIntroduction(item:entry,text:rich.characters.isEmpty ? VideoInfoPolicy.linkedDescription(entry.details) : rich,
                               tags:tags,choice:$showSummary,tagBounds:$tagBounds,route:$descriptionRoute)
         }
     }
@@ -1928,10 +1978,11 @@ struct PlayerActionsPreview: View {
                     failNextLike.toggle()
                     status = failNextLike ? "下次点赞失败：开" : "下次点赞失败：关"
                 }.buttonStyle(.bordered).accessibilityIdentifier("actions-fail-like")
-                VideoIntroduction(text:VideoInfoPolicy.richDescription([
+                VideoIntroduction(item:state.target.video,text:VideoInfoPolicy.richDescription([
                     Wire(["type":2,"raw_text":"创作成员","biz_id":7]),
                     Wire(["raw_text":"  视频 BV1xx411c7mD · #音乐#"] )
-                ],fallback:""),tags:["音乐","创作"],choice:$testExpansion,tagBounds:$testBounds,route:$testRoute)
+                ],fallback:""),tags:DetailTag.parse([Wire(["tag_name":"音乐"]),Wire(["tag_name":"创作"])]),
+                                  choice:$testExpansion,tagBounds:$testBounds,route:$testRoute)
                 Text("播放器手势反馈（构造值）").font(.headline)
                 VStack(spacing:10) {
                     PlayerFeedbackPill(value:.volume(68,muted:false))

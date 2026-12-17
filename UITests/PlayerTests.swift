@@ -61,7 +61,7 @@ final class PlayerTests:XCTestCase {
     @MainActor func testPlayerSurface() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","30"]
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","30","-videoFreeDragReturn","YES"]
         app.launch()
         defer {
             // Preserve the actual frame on failure, even before the first control is found.
@@ -120,6 +120,17 @@ final class PlayerTests:XCTestCase {
         XCTAssertTrue(tools.waitForNonExistence(timeout:8))
         expectGeometry(wide:false)
         XCTAssertTrue(play.exists)
+        let title = app.staticTexts["video-detail-title"]
+        XCTAssertTrue(title.waitForExistence(timeout:8))
+        let before = play.frame
+        let origin = title.coordinate(withNormalizedOffset:CGVector(dx:0.45,dy:0.5))
+        let end = origin.withOffset(CGVector(dx:52,dy:2))
+        origin.press(forDuration:0.08,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.24)
+        XCTAssertTrue(app.staticTexts["video-detail-after-cancel"].waitForExistence(timeout:8))
+        XCTAssertEqual(play.frame.midX,before.midX,accuracy:2)
+        XCTAssertEqual(play.frame.midY,before.midY,accuracy:2)
+        XCTAssertEqual(play.frame.width,before.width,accuracy:2)
+        expectPlayLabel("播放")
         XCTAssertEqual(app.state,.runningForeground)
     }
 

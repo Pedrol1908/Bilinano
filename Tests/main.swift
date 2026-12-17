@@ -3268,6 +3268,70 @@ do {
     check(!VideoStatusBarBackdrop.shouldRenderBlur(hasFrame: true, hasCover: false, collapseProgress: 0.2, reduceTransparency: true, increasedContrast: false) && VideoStatusBarBackdrop.fallbackOpacity(reduceTransparency: true, increasedContrast: false) == 1, "reduce transparency falls back to opaque readable backdrop")
 }
 
+// BiliPai 680 · detail tags follow the selected part and active account.
+do {
+    let source = Media(Wire(["bvid":"BV0000000001","aid":88,"cid":33]))!
+    let scope = HistoryScope(primary:8)
+    let tagRequest = DetailTagRequest(source,scope:scope,online:true)!
+    check(Endpoint.getVideoTags.url == "https://api.bilibili.com/x/web-interface/view/detail/tag" &&
+          tagRequest.fields == ["bvid":source.bv,"cid":"33"],"680 request tags for the current CID")
+    var first = source
+    first.cid = 0
+    check(DetailTagRequest(first,scope:scope,online:true)?.fields == ["bvid":source.bv] &&
+          DetailTagRequest(source,scope:scope,online:false) == nil,"no spurious CID and no offline request")
+    let tags = DetailTag.parse([Wire(["tag_name":" 音乐 "]),Wire(["tag_name":"音乐"]),
+        Wire(["tag_type":"bgm","tag_name":"音乐","music_id":"77"]),
+        Wire(["tag_type":"bgm","tag_name":"无法打开","jump_url":"https://example.invalid/song"]),
+        Wire(["tag_name":" "]),Wire(["tag_name":"视频"])])
+    check(tags.map(\.title) == ["音乐","音乐","视频"] && tags[1].track["music_id"].text == "77","keep song identity apart from the same named topic")
+    check(DetailTag.visible(tags,loaded:tagRequest,current:tagRequest,showBGM:false).map(\.title) == ["音乐","视频"], "680 hide soundtrack unless enabled")
+    check(DetailTag.visible(tags,loaded:tagRequest,current:tagRequest,showBGM:true) == tags,"680 opt in to soundtrack chip")
+    first.cid = 34
+    check(DetailTag.visible(tags,loaded:tagRequest,current:DetailTagRequest(first,scope:scope,online:true),showBGM:true).isEmpty &&
+          DetailTag.visible(tags,loaded:tagRequest,current:DetailTagRequest(source,scope:HistoryScope(primary:8),online:true),showBGM:true).isEmpty,
+          "680 ignore previous part and previous session responses")
+}
+
+do {
+    var gate = BulletDurationGate()
+    check(BulletDurationGate.hint(player:61,metadata:40) == 61 && BulletDurationGate.hint(player:.nan,metadata:40) == 40 &&
+          BulletDurationGate.hint(player:0,metadata:-1) == 0, "680 positive player duration wins over metadata")
+    check(gate.deferFirstWindow(cid:1,enabled:true,cached:false,hint:0,now:20) &&
+          gate.deferFirstWindow(cid:1,enabled:true,cached:false,hint:0,now:20.599) &&
+          !gate.deferFirstWindow(cid:1,enabled:true,cached:false,hint:0,now:20.6) && !gate.waiting,"unknown duration waits up to 600 ms")
+    check(!gate.deferFirstWindow(cid:0,enabled:true,cached:false,hint:0,now:21) &&
+          !gate.deferFirstWindow(cid:1,enabled:false,cached:false,hint:0,now:21) &&
+          !gate.deferFirstWindow(cid:1,enabled:true,cached:true,hint:0,now:21), "no duration delay for invalid, disabled, and cached sources")
+    check(gate.deferFirstWindow(cid:1,enabled:true,cached:false,hint:0,now:24) &&
+          !gate.deferFirstWindow(cid:1,enabled:true,cached:false,hint:102,now:24.1) && !gate.waiting, "known duration immediately releases first window")
+}
+
+do {
+    let initial = FreeDragReturn.Pose()
+    func pose(_ dx:Double,_ dy:Double) -> FreeDragReturn.Pose {
+        FreeDragReturn.follow(dx:dx,dy:dy,touchX:50,touchY:648,width:390,height:844,grab:initial)
+    }
+    check(pose(0,0) == initial && pose(.nan,18) == initial, "680 drag begins with exact size")
+    let a = pose(60,80),b = pose(-60,80)
+    check(a.scale == b.scale && a.tilt > 0 && abs(a.tilt + b.tilt) < 0.00001, "680 mirrored tilt and equal scale for equal distance")
+    let angle = a.tilt * Double.pi / 180
+    let x = a.x + a.scale * (-145 * cos(angle) - 226 * sin(angle))
+    let y = a.y + a.scale * (-145 * sin(angle) + 226 * cos(angle))
+    check(abs(x - (-145 + 60)) < 0.0001 && abs(y - (226 + 80)) < 0.0001, "680 off-center finger stays attached")
+    check(pose(313,0).scale < pose(312,0).scale && pose(1200,0).scale >= 0.52,"680 scale decays continuously past the old endpoint")
+    let error = FreeDragReturn.spring(40,velocity:620,omega:20,elapsed:0.00001)
+    check(abs((error - 40) / 0.00001 - 620) < 1, "680 return spring initial velocity")
+    var drag = FreeDragReturn.Motion()
+    drag.begin(now:10,dx:0,dy:0)
+    drag.follow(dx:60,dy:80,touchX:50,touchY:648,width:390,height:844)
+    drag.cancel(now:11,velocityX:100,velocityY:0)
+    let held = drag.sample(now:11.06)
+    check(drag.sample(now:11.2) == initial && held != initial && held != a, "680 exact rest after cancel")
+    drag.begin(now:11.06,dx:20,dy:0)
+    drag.follow(dx:20,dy:0,touchX:100,touchY:540,width:390,height:844)
+    check(drag.sample(now:11.06) == held && drag.release == nil, "680 regrab follows the in-flight pose without a jump")
+}
+
 // VideoInfoDisplayPolicy, VideoInfoSection and RelatedVideoNavigationReturnPolicyTest.
 do {
     check(VideoInfoPolicy.initialExpanded(hasDescription:false,hasTags:true,defaultExpanded:true), "C01 only tags honor preference")

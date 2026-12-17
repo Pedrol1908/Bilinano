@@ -133,6 +133,26 @@ enum Danmaku {
 
 // A request owns only a single segment. Retain a pending neighbor when the
 // anchor moves one segment, and reject an old response even on an A-B-A seek.
+// VideoPlayerDanmakuLoadPolicy. Durations use the AVPlayer time base (seconds).
+struct BulletDurationGate {
+    static let pollMilliseconds = 100
+    static let maximumWait = 0.6
+    private var began:Double?
+    var waiting:Bool { began != nil }
+
+    static func hint(player:Double,metadata:Double) -> Double {
+        if player.isFinite,player > 0 { return player }
+        return metadata.isFinite ? max(0,metadata) : 0
+    }
+    mutating func deferFirstWindow(cid:Int,enabled:Bool,cached:Bool,hint:Double,now:Double) -> Bool {
+        guard cid > 0,enabled,!cached,hint <= 0,now.isFinite else { began = nil; return false }
+        if let start = began {
+            guard now >= start,now < start + Self.maximumWait else { began = nil; return false }
+        } else { began = now }
+        return true
+    }
+}
+
 struct BulletWindow {
     struct Source:Equatable,Sendable {
         let session:UUID
