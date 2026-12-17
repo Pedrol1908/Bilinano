@@ -38,6 +38,25 @@ if [[ "$stage" == "launch" || "$stage" == "all" ]]; then
   xcrun simctl launch "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN --ci-preview | tee build/launch.txt
   if [[ "$stage" == "launch" ]]; then exit 0; fi
 fi
+# Bound each simulator launch separately so a stalled CoreSimulator
+# command cannot consume the time required for all of the UI checks.
+sim_launch() {
+  python3 - "$@" <<'PY'
+import subprocess, sys
+try:
+    result = subprocess.run(["xcrun", "simctl", "launch", *sys.argv[1:]], timeout=150)
+except subprocess.TimeoutExpired:
+    sys.exit("CoreSimulator launch timed out after 150 seconds")
+sys.exit(result.returncode)
+PY
+}
+case "$stage" in
+  verify-samples) pages=(fixture recovery loopback branch) ;;
+  verify-player|verify-actions) pages=(subtitles) ;;
+  verify-playback) pages=(sms password discovery settings aicu authors notices push welcome plugins playback) ;;
+  verify|all) pages=(fixture recovery loopback branch subtitles sms password discovery settings aicu authors notices push welcome plugins playback) ;;
+  *) echo "Unknown simulator stage: $stage" >&2; exit 2 ;;
+esac
 # Retry only CoreSimulator's screen-surface timeout; other errors remain fatal.
 capture_screen() {
   local target="$1" status=0 attempt
@@ -53,12 +72,14 @@ capture_screen() {
     fi
   done
 }
-sleep 15
-capture_screen build/home.png
-pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' build/launch.txt | tail -1)
-[[ "$pid" =~ ^[0-9]+$ ]]
-ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
-grep -F 'BiliPai' build/jobs.txt
+if [[ "$stage" == "all" || "$stage" == "verify" || "$stage" == "verify-samples" ]]; then
+  sleep 15
+  capture_screen build/home.png
+  pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' build/launch.txt | tail -1)
+  [[ "$pid" =~ ^[0-9]+$ ]]
+  ps -p "$pid" -o pid=,comm= | tee build/jobs.txt
+  grep -F 'BiliPai' build/jobs.txt
+fi
 
 # Debug-only launch arguments select real views without requesting QR tickets or sending messages.
 local_status=0
@@ -94,7 +115,7 @@ prepare_samples() {
 check_samples() {
   local result next_pid
   prepare_samples || return 1
-  xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' \
+  sim_launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' \
     -AppleLocale zh_CN --ci-preview --loopback | tee build/loopback-pid.txt || return 1
   result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/loopback-check.txt" || return 1
   for n in {1..105}; do
@@ -119,7 +140,7 @@ cold_replay() {
   root="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp" || return 1
   result="$root/$name-check.txt"
   [[ ! -e "$result" ]] || { echo "Stale $name result"; return 1; }
-  xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' \
+  sim_launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' \
     -AppleLocale zh_CN --ci-preview "$flag" | tee "build/$name-pid.txt" || return 1
   pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$name-pid.txt" | tail -1)
   [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$old" ]] || return 1
@@ -145,7 +166,7 @@ check_listen_resume() {
     if [[ "$name" == "listen-resume" ]]; then enabled=YES; fi
     result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/$name-check.txt" || return 1
     [[ ! -e "$result" ]] || return 1
-    xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' \
+    sim_launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' \
       -AppleLocale zh_CN -listenVideoAutoResume "$enabled" --ci-preview "--$name" | tee "build/$name-pid.txt" || return 1
     pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$name-pid.txt" | tail -1)
     [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$previous" ]] || return 1
@@ -160,7 +181,8 @@ check_listen_resume() {
     previous="$pid"
   done
 }
-for page in fixture recovery loopback branch subtitles sms password discovery settings aicu authors notices push welcome plugins playback; do
+for page in "${pages[@]}"; do
+  echo "Checking $stage / $page"
   if [[ "$page" == "playback" ]] && ! check_listen_resume; then
     echo "::error::Listen queue cold replay failed"
     local_status=1
@@ -182,55 +204,73 @@ for page in fixture recovery loopback branch subtitles sms password discovery se
     run_player_test() {
       local name="$1"
       xcrun simctl terminate "$udid" "$id" >/dev/null 2>&1 || true
+      echo "Starting $name"
+      local status=0
       xcodebuild test-without-building -project BiliPai.xcodeproj -scheme PlayerChecks \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/sim \
         -parallel-testing-enabled NO "-only-testing:BiliPaiUITests/PlayerTests/$name" \
-        >> build/player-tests.log 2>&1
+        >> build/player-tests.log 2>&1 || status=$?
+      echo "Finished $name with status $status"
+      tail -16 build/player-tests.log
+      return "$status"
     }
-    : > build/player-tests.log
-    run_player_test testBilingualFullScreen &
-    test_pid=$!
-    captured=0
-    for n in {1..160}; do
-      if ! kill -0 "$test_pid" 2>/dev/null; then break; fi
-      result="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)/tmp/subtitles-check.txt"
-      if [[ -s "$result" ]]; then
-        cat "$result" | tee build/subtitles-check.txt
-        capture_screen build/subtitles.png
-        if ps -axo pid=,comm= | grep -F "/$udid/" | grep 'BiliPai.app/BiliPai$' | tee -a build/jobs.txt; then
-          captured=1
-          runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
-          if [[ -n "$runner" && -d "$runner/tmp" ]]; then
-            touch "$runner/tmp/bilipai-subtitles-captured"
+    if [[ "$stage" != "verify-actions" ]]; then
+      : > build/player-tests.log
+      run_player_test testBilingualFullScreen &
+      test_pid=$!
+      captured=0
+      for n in {1..160}; do
+        if ! kill -0 "$test_pid" 2>/dev/null; then break; fi
+        result="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)/tmp/subtitles-check.txt"
+        if [[ -s "$result" ]]; then
+          cat "$result" | tee build/subtitles-check.txt
+          capture_screen build/subtitles.png
+          if ps -axo pid=,comm= | grep -F "/$udid/" | grep 'BiliPai.app/BiliPai$' | tee -a build/jobs.txt; then
+            captured=1
+            runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
+            if [[ -n "$runner" && -d "$runner/tmp" ]]; then
+              touch "$runner/tmp/bilipai-subtitles-captured"
+            fi
           fi
+          break
         fi
-        break
-      fi
-      sleep 1
-    done
-    if ! wait "$test_pid"; then
-      local_status=1
-      # Preserve the app exception and stack if the simulator terminated it.
-      for report in "$HOME"/Library/Logs/DiagnosticReports/BiliPai-*.ips; do
-        if [[ -f "$report" ]]; then cp "$report" build/player-crash.ips; fi
+        sleep 1
       done
-      xcrun simctl spawn "$udid" log show --last 6m --style compact \
-        --predicate 'process == "BiliPai" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "exception")' \
-        > build/player-failure.log 2>&1 || true
-    fi
-    if ! run_player_test testPlayerSurface; then local_status=1; fi
-    runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
-    if [[ -n "$runner" && -s "$runner/tmp/surface-diagnostic.png" ]]; then
-      cp "$runner/tmp/surface-diagnostic.png" "build/surface-diagnostic.png"
-    fi
-    for image in player-inline player-expanded player-drawer; do
-      if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
-        cp "$runner/tmp/$image.png" "build/$image.png"
-      else
-        echo "Missing $image.png screenshot from PlayerTests"
+      if ! wait "$test_pid"; then
         local_status=1
+        # Preserve the app exception and stack if the simulator terminated it.
+        for report in "$HOME"/Library/Logs/DiagnosticReports/BiliPai-*.ips; do
+          if [[ -f "$report" ]]; then cp "$report" build/player-crash.ips; fi
+        done
+        xcrun simctl spawn "$udid" log show --last 6m --style compact \
+          --predicate 'process == "BiliPai" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "exception")' \
+          > build/player-failure.log 2>&1 || true
       fi
-    done
+      if ! run_player_test testPlayerSurface; then local_status=1; fi
+      runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
+      if [[ -n "$runner" && -s "$runner/tmp/surface-diagnostic.png" ]]; then
+        cp "$runner/tmp/surface-diagnostic.png" "build/surface-diagnostic.png"
+      fi
+      for image in player-inline player-expanded player-drawer; do
+        if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
+          cp "$runner/tmp/$image.png" "build/$image.png"
+        else
+          echo "Missing $image.png screenshot from PlayerTests"
+          local_status=1
+        fi
+      done
+      if [[ "$captured" != 1 ]]; then
+        local_status=1
+        capture_screen build/subtitles-diagnostic.png
+      fi
+      grep -F 'Subtitles passed:' build/subtitles-check.txt || local_status=1
+      if [[ "$stage" == "verify-player" ]]; then
+        for test in testBilingualFullScreen testPlayerSurface; do
+          grep -F "$test]' passed" build/player-tests.log || local_status=1
+        done
+        exit "$local_status"
+      fi
+    fi
     for test in testSMSInput testWebSMSSubmit; do
       if ! run_player_test "$test"; then local_status=1; fi
     done
@@ -256,10 +296,7 @@ for page in fixture recovery loopback branch subtitles sms password discovery se
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done
     tail -40 build/player-tests.log
-    if [[ "$captured" != 1 ]]; then
-      local_status=1
-      capture_screen build/subtitles-diagnostic.png
-    fi
+    if [[ "$stage" == "verify-actions" ]]; then exit "$local_status"; fi
     continue
   fi
   if [[ "$page" == "fixture" ]]; then
@@ -268,7 +305,7 @@ for page in fixture recovery loopback branch subtitles sms password discovery se
     cp Android/app/src/debug/assets/player_speed_{video.mp4,standard.m4a,hires.flac} "$temp/"
     cp Android/app/src/debug/assets/player_parity_en.mp4 "$temp/"
   fi
-  xcrun simctl launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN --ci-preview "--$page" | tee "build/$page-pid.txt"
+  sim_launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN --ci-preview "--$page" | tee "build/$page-pid.txt"
   sleep 9
   if [[ "$page" == "plugins" ]]; then
     result="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp/plugin-check.txt"
@@ -318,6 +355,7 @@ done
 grep -F 'Recovery passed:' build/recovery-check.txt || local_status=1
 grep -F 'Branch passed:' build/branch-check.txt || local_status=1
 grep -F 'Fixture passed:' build/fixture-check.txt || local_status=1
+if [[ "$stage" == "verify-samples" ]]; then exit "$local_status"; fi
 grep -F 'Subtitles passed:' build/subtitles-check.txt || local_status=1
 if [[ "$local_status" != 0 ]]; then echo "::error::Local simulator playback checks failed"; fi
 grep -F 'Playback passed:' build/playback-check.txt

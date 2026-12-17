@@ -50,7 +50,7 @@ jobs:
   simulator:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[device]')
     runs-on: xcode-27
-    timeout-minutes: 52
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v6
         with:
@@ -68,11 +68,24 @@ jobs:
         timeout-minutes: 14
         run: bash Tools/simulator.sh install
       - name: Launch BiliPai
+        id: launch
         timeout-minutes: 8
         run: bash Tools/simulator.sh launch
-      - name: Capture home screen and verify launched process
-        timeout-minutes: 28
-        run: bash Tools/simulator.sh verify
+      - name: Check home, cold replay, recovery and loopback
+        timeout-minutes: 16
+        run: bash Tools/simulator.sh verify-samples
+      - name: Verify bilingual subtitles and player gestures
+        if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
+        timeout-minutes: 17
+        run: bash Tools/simulator.sh verify-player
+      - name: Verify SMS, comments and selection controls
+        if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
+        timeout-minutes: 26
+        run: bash Tools/simulator.sh verify-actions
+      - name: Check remaining screens, listening and public replay
+        if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
+        timeout-minutes: 16
+        run: bash Tools/simulator.sh verify-playback
       - name: Collect launch evidence
         if: always()
         uses: actions/upload-artifact@v6
