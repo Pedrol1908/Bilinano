@@ -316,87 +316,105 @@ struct Subscriptions: View {
     }
 }
 
-struct SeasonPanel: View {
-    let season: Media
+struct SeasonPanel:View {
+    let catalog:SeasonCatalog
+    let scope:HistoryScope
+    @Binding var busy:Bool
     @Environment(Library.self) private var library
-    @State private var follow = false
-    @State private var status = 0
-    @State private var busy = false
-    @State private var data = Wire()
-    @State private var failure: String?
+    @State private var followed:Bool?
+    @State private var updatedStatus:Int?
+    @State private var failure:String?
     @State private var confirm = false
-    var body: some View {
-        VStack(alignment: .leading,spacing: 12) {
-            HStack(alignment:.top,spacing:12) {
-                Cover(season.cover).frame(width: 90,height: 122).clipShape(.rect(cornerRadius: 12))
-                VStack(alignment: .leading,spacing: 7) {
-                    Text(season.title).font(.headline)
-                    Text(data["new_ep"]["desc"].text).font(.subheadline).foregroundStyle(.secondary)
-                    if data["rating"]["score"].exists {
-                        HStack(spacing:10) {
-                            Label(data["rating"]["score"].text,systemImage:"star.fill").foregroundStyle(.orange)
-                            if data["rating"]["count"].int > 0 { Text(Format.count(data["rating"]["count"].int) + " 人评分").font(.caption).foregroundStyle(.secondary) }
-                        }
+    private var season:Media { catalog.parent }
+    private var data:Wire { catalog.data }
+    private var follow:Bool { followed ?? data["user_status"]["follow"].yes }
+    private var status:Int { updatedStatus ?? data["user_status"]["follow_status"].int }
+    private var valid:Bool { scope.primary > 0 && scope.accepts(library.historyScope,loggedIn:library.account?.id) }
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack(alignment:.top,spacing:14) {
+                Cover(season.cover).frame(width:86,height:116).clipShape(.rect(cornerRadius:12))
+                VStack(alignment:.leading,spacing:7) {
+                    Text(season.title).font(.headline).lineLimit(3)
+                    if !catalog.metadata.isEmpty {
+                        Text(catalog.metadata.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
                     }
-                    let views = data["stat"]["views"].int
-                    let favorites = data["stat"]["favorites"].int
-                    if views > 0 || favorites > 0 {
-                        HStack(spacing:12) {
-                            if views > 0 { Label(Format.count(views) + " 播放",systemImage:"play.circle") }
-                            if favorites > 0 { Label(Format.count(favorites) + " 追番",systemImage:"heart") }
-                        }.font(.caption).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Button(follow ? "取消追番" : "追番") {
-                            if library.account == nil { library.showLogin = true }
-                            else if follow { confirm = true }
-                            else { Task { await update() } }
-                        }.buttonStyle(.borderedProminent).disabled(busy || !data.exists)
-                        if follow {
-                            Menu("状态 · " + BangumiFollowStatus.label(status)) {
-                                ForEach(BangumiFollowStatus.allCases,id:\.rawValue) { option in
-                                    Button(option.label) { Task { await updateStatus(option.rawValue) } }
-                                }
-                            }.buttonStyle(.bordered).disabled(busy)
-                        }
-                        if data["media_id"].int > 0 {
-                            NavigationLink("剧评") { Reviews(media: data["media_id"].int) }.buttonStyle(.bordered)
-                        }
-                    }
-                }
-                Spacer()
+                    score
+                    stats
+                }.frame(maxWidth:.infinity,alignment:.leading)
             }
-            if !data["evaluate"].text.isEmpty {
-                DisclosureGroup("简介") { Text(data["evaluate"].text).font(.subheadline) }
+            if !catalog.restrictions.isEmpty {
+                Text(catalog.restrictions.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
             }
-        }.padding().background(Color.paper,in:.rect(cornerRadius: 18))
-            .task(id: season.season) {
-                do {
-                    data = try await Service.shared.request(.getSeasonDetail, ["season_id":String(season.season)])
-                    follow = data["user_status"]["follow"].yes
-                    status = data["user_status"]["follow_status"].int
-                } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack(spacing:10) { actions }.font(.subheadline)
             }
+            if !data["evaluate"].text.plain.isEmpty {
+                DisclosureGroup("简介") {
+                    Text(data["evaluate"].text.plain).font(.subheadline)
+                        .frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
+                }.font(.subheadline.weight(.medium)).accessibilityIdentifier("season-summary")
+            }
+        }.padding().background(Color.paper,in:.rect(cornerRadius:18))
             .confirmationDialog("取消追番？",isPresented:$confirm) {
                 Button("取消追番",role:.destructive) { Task { await update() } }
             }.problem($failure)
     }
-    private func updateStatus(_ value:Int) async {
-        guard !busy else { return }
-        busy = true; defer { busy = false }
-        do {
-            try await Service.shared.updateBangumiFollowStatus(seasonID:season.season,status:value)
-            status = value
-        } catch { failure = error.localizedDescription }
+    @ViewBuilder private var score:some View {
+        if data["rating"]["score"].exists {
+            HStack(spacing:10) {
+                Label(data["rating"]["score"].text,systemImage:"star.fill").foregroundStyle(.orange)
+                if data["rating"]["count"].int > 0 {
+                    Text(Format.count(data["rating"]["count"].int) + " 人评分").foregroundStyle(.secondary)
+                }
+            }.font(.caption)
+        }
     }
-    private func update() async {
-        guard !busy else { return }
-        busy = true; defer { busy = false }
+    private var stats:some View {
+        let views = data["stat"]["views"].int
+        let favorites = data["stat"]["favorites"].int
+        return HStack(spacing:10) {
+            if views > 0 { Label(Format.count(views) + " 播放",systemImage:"play.circle") }
+            if favorites > 0 { Label(Format.count(favorites) + " 追番",systemImage:"heart") }
+        }.font(.caption).foregroundStyle(.secondary)
+    }
+    @ViewBuilder private var actions:some View {
+        Button {
+            if library.account == nil { library.showLogin = true }
+            else if follow { confirm = true }
+            else { Task { await update() } }
+        } label: {
+            Label(follow ? "已追番" : "追番",systemImage:follow ? "checkmark" : "plus")
+        }.buttonStyle(.borderedProminent).disabled(busy)
+        if follow {
+            Menu("状态 · " + BangumiFollowStatus.label(status)) {
+                ForEach(BangumiFollowStatus.allCases,id:\.rawValue) { value in
+                    Button(value.label) { Task { await update(status:value.rawValue) } }
+                }
+            }.buttonStyle(.bordered).disabled(busy)
+        }
+        if catalog.canReview {
+            NavigationLink("剧评") { Reviews(media:data["media_id"].int) }.buttonStyle(.bordered)
+        }
+    }
+
+    private func update(status value:Int? = nil) async {
+        guard !busy,valid else { return }
+        busy = true
+        defer { busy = false }
+        let previous = follow
         do {
-            _ = try await Service.shared.request(follow ? .unfollowBangumi : .followBangumi,
-                                                 ["season_id":String(season.season),"csrf":Service.shared.csrf])
-            follow.toggle()
-        } catch { failure = error.localizedDescription }
+            if let value {
+                try await Service.shared.updateBangumiFollowStatus(seasonID:season.season,status:value,scope:scope)
+                if valid { updatedStatus = value }
+            } else {
+                let endpoint:Endpoint = previous ? .unfollowBangumi : .followBangumi
+                _ = try await Service.shared.seasonRequest(endpoint,["season_id":String(season.season)],scope:scope)
+                if valid { followed = !previous; updatedStatus = 0 }
+            }
+        } catch is CancellationError {
+        } catch { if valid { failure = error.localizedDescription } }
     }
 }
 struct Schedule: View {

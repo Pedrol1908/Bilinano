@@ -412,6 +412,25 @@ actor Service {
         guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
         return try await request(api, fields)
     }
+    // Season metadata includes account-specific progress. A subsequent page
+    // or follow action must never use a different login or history binding.
+    func seasonRequest(_ api:Endpoint,_ fields:[String:String],scope:HistoryScope) async throws -> Wire {
+        func validate() throws {
+            try Task.checkCancellation()
+            if scope.primary > 0 {
+                guard try SessionVault.read().scope == scope,
+                      cookies["DedeUserID"] == String(scope.primary) else { throw CancellationError() }
+            } else if api.post || cookies["DedeUserID"]?.isEmpty == false {
+                throw CancellationError()
+            }
+        }
+        try validate()
+        let response:Wire
+        if api.post { response = try await owned(api,fields,user:scope.primary) }
+        else { response = try await request(api,fields) }
+        try validate()
+        return response
+    }
     // The account, CSRF and the fields covered by WBI must belong to one session.
     func likeRoom(_ target:LiveLikeTarget,count:Int) async throws {
         let snapshot = generation

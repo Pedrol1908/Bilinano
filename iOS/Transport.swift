@@ -937,7 +937,7 @@ import MediaPlayer
             if watchLater && !explicitPart && historyScope?.separate != true {
                 return WatchPlayback.position(input,resolved:resolved,remember:remember,privateMode:defaults.bool(forKey:"privateMode"))
             }
-            guard remember else { return 0 }
+            guard remember,resolved.episode == 0 || !defaults.bool(forKey:"privateMode") else { return 0 }
             let saved = max(0,library.savedPosition(resolved))
             if explicitPart { return PlayerRestart.position(Double(saved),duration:Double(resolved.duration)) ?? 0 }
             return saved
@@ -1390,7 +1390,12 @@ import MediaPlayer
             let size = main.presentationSize
             let visible = display.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
             let rendered = main.status == .readyToPlay && size.width > 0 && size.height > 0 && display.isReadyForDisplay
-            if rendered,pendingSeek == nil,!firstFrame { firstFrame = true }
+            if rendered,pendingSeek == nil,!firstFrame {
+                firstFrame = true
+                if let source = self.source,source.episode > 0,let scope = self.historyScope {
+                    self.library?.didRenderEpisode(source,scope:scope)
+                }
+            }
             switch surfaceWatch.check(now:now,visible:visible,starting:running,hasFrame:rendered,inline:!inFullScreen,token:surfaceIdentity) {
             case .wait: break
             case .rebind:
@@ -1950,7 +1955,7 @@ import MediaPlayer
     }
 
     private var bulletSource:BulletWindow.Source? {
-        guard let item = source,item.cid > 0,!live,!audioOnly,let library,
+        guard let item = source,item.cid > 0,item.episodeHidesBullets != true,!live,!audioOnly,let library,
               historyScope == library.historyScope,owner == library.account?.id else { return nil }
         return .init(session:iteration,key:item.key,cid:item.cid,offline:offline || localCopy != nil)
     }

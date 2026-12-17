@@ -44,6 +44,12 @@ private struct Shelf: Codable {
     private var shelf = Shelf()
     private var shelfName: String { "library-\(account?.id ?? 0).json" }
     private(set) var historyScope = HistoryScope()
+    private(set) var seasonPlayback:SeasonPlayback?
+    func didRenderEpisode(_ item:Media,scope:HistoryScope) {
+        guard scope.accepts(historyScope,loggedIn:account?.id),let current = SeasonPlayback(item),
+              current != seasonPlayback,!UserDefaults.standard.bool(forKey:"privateMode") else { return }
+        seasonPlayback = current
+    }
     private(set) var historyUser:Account?
     private var alternateShelf:Shelf?
     private(set) var history:[Media] {
@@ -54,6 +60,7 @@ private struct Shelf: Codable {
         }
     }
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
+        if scope != historyScope { seasonPlayback = nil }
         historyScope = scope
         historyUser = user
         syncFailure = nil
@@ -301,7 +308,8 @@ private struct Shelf: Codable {
         save()
     }
     func record(_ item: Media, position: Double, duration: Double,scope:HistoryScope,listenID:String? = nil) {
-        guard scope.accepts(historyScope,loggedIn:account?.id),item.kind == .video, !item.bv.isEmpty, position.isFinite, position >= 1, duration.isFinite,
+        guard scope.accepts(historyScope,loggedIn:account?.id),item.kind == .video,
+              !item.bv.isEmpty || SeasonPlayback(item) != nil, position.isFinite, position >= 1, duration.isFinite,
               duration > 0, !UserDefaults.standard.bool(forKey: "privateMode") else { return }
         var row = item
         row.progress = Int(min(position,duration))

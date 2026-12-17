@@ -213,6 +213,34 @@ final class PlayerTests:XCTestCase {
 
     // Constructed responses only: verifies the production action bar, count
     // labels, selected feedback, failure rollback, coin limit and large text.
+    @MainActor func testSeasonSections() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--season-check"]
+        app.launch()
+        let all = app.descendants(matching:.any)
+        let main = app.buttons["season-section-0"]
+        let preview = app.buttons["season-section-2"]
+        let first = all["season-episode-11"]
+        let second = all["season-episode-12"]
+        XCTAssertTrue(main.waitForExistence(timeout:25))
+        XCTAssertTrue(preview.exists)
+        XCTAssertTrue(first.waitForExistence(timeout:8))
+        XCTAssertTrue(second.exists)
+        XCTAssertTrue(all["season-play"].exists)
+        preview.tap()
+        let trailer = all["season-episode-21"]
+        XCTAssertTrue(trailer.waitForExistence(timeout:10))
+        XCTAssertTrue(all["season-disabled-22"].waitForExistence(timeout:8))
+        XCTAssertFalse(all["season-episode-22"].exists)
+        XCTAssertFalse(first.exists)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("season-preview.png"))
+        main.tap()
+        XCTAssertTrue(second.waitForExistence(timeout:8))
+        XCTAssertTrue(first.exists)
+        XCTAssertFalse(trailer.exists)
+        XCTAssertEqual(app.state,.runningForeground)
+    }
+
     @MainActor func testPlayerActions() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -36,6 +36,12 @@ struct BiliPaiApp: App {
                             DetailPlayer(item:entry.item,jump:3,firstPlay:false)
                         } else { Text("上游样本尚未缓存") }
                     }
+                } else if ProcessInfo.processInfo.arguments.contains("--season-check") {
+                    NavigationStack {
+                        if let parent = Media(Wire(["season_id":42,"title":"BiliPai 分集测试","ep_id":11]),kind:.season) {
+                            CatalogPage(parent:parent)
+                        }
+                    }
                 } else if ProcessInfo.processInfo.arguments.contains("--comments-check") {
                     NavigationStack { DiscussionPreview() }
                 } else if ProcessInfo.processInfo.arguments.contains("--actions-check") {
@@ -69,6 +75,7 @@ struct BiliPaiApp: App {
                 .task {
                     #if DEBUG && targetEnvironment(simulator)
                     if ProcessInfo.processInfo.arguments.contains("--sms-input-check") ||
+                        ProcessInfo.processInfo.arguments.contains("--season-check") ||
                         ProcessInfo.processInfo.arguments.contains("--actions-check") { return }
                     #endif
                     await library.restore()

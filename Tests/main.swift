@@ -2648,6 +2648,109 @@ check(seasonGroups.count == 2 && seasonGroups[0].title == "正片" && seasonGrou
 check(seasonGroups[1].items[0].episode == 1003 && seasonGroups[1].items[0].title == "第SP1集 幕后","chapter episodes keep episode id and fallback title")
 check(SeasonSection.read(Wire(["episodes":[],"section":[]]), parent: seasonParentFixture).isEmpty,"empty season detail has no sections")
 
+// BangumiSectionMergePolicyTest / BangumiExternalPlaylistPolicyTest /
+// BangumiResumePolicyTest / BangumiSeasonActionPolicyTest.
+private func checkSeasonSections() {
+    let season = Media(Wire(["season_id":42,"title":"测试番剧"]),kind:.season)!
+    let ep1:[String:Any] = ["id":11,"title":"1","long_title":"开场","cid":111,"duration":1440000]
+    let ep2:[String:Any] = ["id":12,"title":"2","cid":112,"duration":1500000,"aid":1201,"badge":"会员"]
+    let pv1:[String:Any] = ["id":21,"cid":121,"show_title":"先导预告","duration":64000]
+    let pv2:[String:Any] = ["id":22,"cid":122,"show_title":"正式预告","duration":98000]
+    let embedded:[String:Any] = ["id":2,"title":"预告","episodes":[pv1]]
+    let extra:[String:Any] = ["id":2,"title":"PV","episodes":[pv1,pv2]]
+    let alt:[String:Any] = ["id":11,"title":"不应替换","cid":911]
+    let fallback:Wire = Wire(["main_section":["episodes":[alt,ep2]],"section":[extra]] as [String:Any])
+    let incomplete = Wire(["season_id":42,"episodes":[ep1]] as [String:Any])
+    check(SeasonCatalog.needsSupplement(incomplete),"missing sections request a supplement")
+    check(SeasonCatalog.needsSupplement(Wire(["episodes":[],"section":[]])),"empty main still requests a supplement")
+    check(SeasonCatalog.needsSupplement(Wire(["episodes":[ep1],"section":NSNull()] as [String:Any])),"null sections request a supplement")
+    check(!SeasonCatalog.needsSupplement(Wire(["episodes":[ep1],"section":[]])),"explicit empty sections are authoritative with main")
+    check(!SeasonCatalog.matches(Wire(["season_id":43]),parent:season),"reject a mismatched season")
+    check(!SeasonCatalog.matches(Wire(),parent:season),"reject an absent detail payload")
+    check(SeasonSection.read(Wire(["season_id":41]),parent:season,extra:fallback).isEmpty,"never use another season's supplement as a detail")
+    let mismatch = Wire(["season_id":43,"section":[extra]] as [String:Any])
+    check(SeasonSection.read(incomplete,parent:season,extra:mismatch).count == 1,"extra sections must be for this season")
+    let supplement = SeasonCatalog(parent:season,detail:Wire(["season_id":42]),extra:fallback)
+    check(supplement.sections.map(\.id) == [0,2],"fallback can fill both main and extension")
+    let failed = SeasonCatalog(parent:season,detail:incomplete,incomplete:true)
+    check(failed.incomplete && failed.sections.first?.items.first?.episode == 11,"failed fallback keeps embedded main")
+    let detail:[String:Any] = [
+        "season_id":42,"media_id":57,"title":"正片测试","episodes":[ep1],"section":[embedded],
+        "user_status":["progress":["last_ep_id":22,"last_time":35]],
+        "publish":["pub_time_show":"2026年1月开播"],"season_type_name":"番剧",
+        "areas":[["name":"日本"],["name":"中国"],["name":"第三项"]],"styles":["原创","热血","原创","第四项"],
+        "seasons":[["season_id":42,"season_title":"第一季"],["season_id":43,"season_title":"第二季"],
+                   ["season_id":43,"season_title":"重复"]]
+    ]
+    let catalog = SeasonCatalog(parent:season,detail:Wire(detail),extra:fallback)
+    check(catalog.sections.map(\.title) == ["正片","预告"],"embedded section titles and order win")
+    check(catalog.sections.first?.items.map(\.episode) == [11,12],"only append new main episodes")
+    check(catalog.sections.last?.items.map(\.episode) == [21,22],"merge preview section and remove duplicates")
+    check(catalog.group(for:999) == nil && catalog.group(for:0) == nil,"unknown group is not the main playlist")
+    let main = catalog.sections[0].playlist
+    let preview = catalog.sections[1].playlist
+    check(main.count == 2 && main[0].cid == 111 && main[0].title == "第1集 开场","embedded episode wins and remains playable without BV")
+    check(main[0].aid == 0 && main[0].bv.isEmpty && main[0].id == "ep11" && main[0].season == 42,"PGC identity never reuses ep id as aid")
+    check(main[0].duration == 1440 && main[1].duration == 1500,"convert duration from milliseconds")
+    check(main[1].episodeBadge == "会员" && main[1].episodeRestriction == nil && main[1].aid == 1201,"badge is not an access decision")
+    check(Media(Wire(ep1)) == nil,"ordinary video still needs BV")
+    check(catalog.group(for:22)?.playlist.map(\.episode) == [21,22],"only advance within preview group")
+    check(EpisodeGuide.playlist(preview).current(preview[1],collection:true)?.number == "2","preview playlist start index")
+    check(EpisodeGuide.playlist(preview).current(main[0],collection:true) == nil,"main cannot match a preview playlist")
+    check(catalog.seasons.map(\.title) == ["第一季","第二季"],"related seasons exclude duplicate rows")
+    check(catalog.metadata == ["番剧","2026年1月开播","日本","中国","原创","热血"],"metadata follows source order and limits")
+    check(catalog.canReview && catalog.restrictions.isEmpty,"missing flags do not fabricate restrictions")
+    let playing = SeasonPlayback(preview[0])
+    check(catalog.current(playing:nil,local:[],remember:true,cloud:true)?.episode == 22,"history can select a preview")
+    check(catalog.current(playing:nil,local:[],remember:true,cloud:false)?.episode == 11,"a separate history account ignores primary progress")
+    check(catalog.current(playing:nil,local:[],remember:false,cloud:true)?.episode == 11,"respect disabled resume")
+    check(catalog.current(playing:playing,local:[],remember:true,cloud:true)?.episode == 21,"current playback takes precedence after navigation")
+    var another = preview[0]
+    another.season = 900
+    check(catalog.current(playing:SeasonPlayback(another),local:[],remember:true,cloud:true)?.episode == 22,"ignore a different season after navigation")
+    let route = Media(Wire(["season_id":42,"ep_id":12]),kind:.season)!
+    let explicit = SeasonCatalog(parent:route,detail:Wire(detail),extra:fallback)
+    check(explicit.current(playing:nil,local:[],remember:true,cloud:true)?.episode == 12,"explicit entry episode before history")
+    check(explicit.resume(main[1],local:[],remember:true,cloud:true) == 0,"never seek using a different episode")
+    check(catalog.resume(preview[1],local:[],remember:true,cloud:true) == 35,"last_time is seconds")
+    check(catalog.resume(preview[1],local:[],remember:true,cloud:false) == 0,"separate cloud sessions cannot leak position")
+    var replay = preview[1]
+    replay.progress = 17
+    check(catalog.resume(preview[1],local:[replay],remember:true,cloud:true) == 17,"respect local replay before stale server progress")
+    check(catalog.resume(preview[1],local:[replay],remember:false,cloud:true) == 0,"private mode suppresses saved positions")
+    replay.progress = 97
+    check(catalog.resume(preview[1],local:[replay],remember:true,cloud:true) == 0,"finished preview restarts")
+    let restricted:[String:Any] = [
+        "media_id":57,"rights":["area_limit":1,"allow_dm":0,"allow_download":0,"allow_review":0,"is_preview":1],
+        "payment":["tip":"按平台规则观看","price":"8"],"episodes":[ep1]]
+    let denied = SeasonCatalog(parent:season,detail:Wire(restricted))
+    check(!denied.canReview && denied.restrictions == ["试看","地区受限","不可下载","暂不可点评","无弹幕","按平台规则观看"],"restriction labels and review policy")
+    check(denied.sections[0].playlist.isEmpty && denied.sections[0].items[0].episodeHidesBullets == true,"restricted episodes stay visible but do not play")
+    check(SeasonPlayback(denied.sections[0].items[0]) == nil,"restricted rows cannot become current")
+    let missing = Wire(["episodes":[["id":15],["cid":121],["cid":121],["bvid":"BV0000000103"],
+                                     ["bvid":"BV0000000103"],["title":"PV"],["title":"PV"]]] as [String:Any])
+    let display = SeasonSection.read(missing,parent:season)
+    check(display.count == 1 && display[0].items.count == 4 && display[0].playlist.isEmpty,"missing ID dedupes by cid, bv, then title without starting an invalid video")
+    let titled:[String:Any] = ["title":"SP","type":4,"episodes":[pv1]]
+    let more:[String:Any] = ["title":"SP","type":4,"episodes":[pv2]]
+    let other:[String:Any] = ["title":"SP","type":5,"episodes":[ep1]]
+    let noID = SeasonSection.read(Wire(["section":[titled,more,other]]),parent:season)
+    check(noID.count == 2 && noID[0].items.count == 2 && noID[0].id != noID[1].id,"fallback section keys use type and title")
+    let blank:[String:Any] = ["id":2,"title":"  ","episodes":[pv1]]
+    let filled = SeasonSection.read(Wire(["section":[blank]]),parent:season,extra:fallback)
+    check(filled.last?.title == "PV" && filled.last?.items.count == 2,"fill a missing section title")
+    let reason:[String:Any] = ["code":6002003,"message":"地区限制"]
+    let deniedPayload = Wire(["not_playable_reason":reason])
+    var blocked = false
+    do { try Streams.requireAccess(deniedPayload) }
+    catch let failure as Failure { blocked = failure.code == 6002003 && failure.message.contains("地区限制") }
+    catch {}
+    check(blocked,"successful envelope with no video_info preserves the restriction instead of falling back")
+    let previewPayload = Wire(["video_info":["quality":16],"not_playable_reason":reason] as [String:Any])
+    check((try? Streams.requireAccess(previewPayload)) != nil,"available nested video remains authoritative")
+}
+checkSeasonSections()
+
 // Live vote panel follows LiveRepository.parseLiveVoteInfo: trim text, drop empty
 // questions/options and clamp percentages before the SwiftUI card renders them.
 let votePanelFixture = Wire(["code":0,"data":["vote_info":[

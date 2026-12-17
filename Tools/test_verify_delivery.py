@@ -108,7 +108,11 @@ def write_preview(folder, build=133):
         (folder / "player-comments.png").write_bytes(png_bytes(800, 1500, color=(72, 182, 106)))
     if build >= 140:
         (folder / "player-introduction.png").write_bytes(png_bytes(800, 1500, color=(73, 182, 106)))
-    for case in V.CASES + (["testPlayerActions"] if build >= 134 else []):
+    cases = V.CASES + (["testPlayerActions"] if build >= 134 else [])
+    if build >= 142:
+        (folder / "season-preview.png").write_bytes(png_bytes(800, 1500, color=(84, 196, 107)))
+        cases.append("testSeasonSections")
+    for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
     (folder / "player-tests.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -276,6 +280,19 @@ class VerifyDeliveryTests(unittest.TestCase):
         for data in bad:
             with self.assertRaises(V.PNGError):
                 V.inspect_png(data)
+
+    def test_season_evidence_is_required_since_build_142(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=142)
+            self.assertEqual(V.verify_preview(preview, 142).problems, [])
+            image = preview / "season-preview.png"
+            image.unlink()
+            log = preview / "player-tests.log"
+            log.write_text(log.read_text(encoding="utf-8").replace("testSeasonSections", "wrong"), encoding="utf-8")
+            problems = V.verify_preview(preview, 142).problems
+            self.assertTrue(any(image.name in s for s in problems))
+            self.assertTrue(any("testSeasonSections" in s for s in problems))
+            self.assertEqual(V.verify_preview(preview, 141).problems, [])
 
     def test_preview_full_positive(self):
         with tempfile.TemporaryDirectory() as tmp:

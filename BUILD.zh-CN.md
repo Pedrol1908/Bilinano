@@ -10,6 +10,12 @@
 
 如果智能体无法读取本机文件，将本文件发给它。需要 GitHub 写入权限时，在可信工具中直接登录。请勿把令牌、Apple 密码、证书或 Cookie 粘进对话或提交到 Git。
 
+## 0.8.13 的验证范围
+
+继续固定上游 680。来源清单包含 547 个上游对象和 225 个端点。参考 `BangumiSectionMergePolicyTest`、`BangumiResumePolicyTest`、`BangumiSeasonActionPolicyTest`、`BangumiExternalPlaylistPolicyTest`，先运行本地导入、来源核对、Swift 结构和 17 项 Python 测试，再在 Xcode 27 编译模型断言、设备版和模拟器版。
+
+从构建 142 起，6 项独立界面测试必须全部通过。新增 `testSeasonSections` 使用无账号的本地两段响应，核对先显示两集正片、切换到预告、第二条不可播放、切回正片，保存 `season-preview.png`。需要另行验证实际番剧切集首帧、跨季返回、账号切换、受限视频提示和云端进度。保留 0.8.12 短拖取消回弹的实际手势检查。公网详情出现 HTTP 412 时保留失败记录，不能把构造数据写成公网通过。
+
 ## 0.8.12 的来源
 
 上游 0.14.1 仍使用同一个版本名称，固定提交的版本码为 680。先核对 app/build.gradle.kts、Git 提交号、镜像 main 和 Android 子模块。复验标签接口的 bvid、cid 以及旧账号和旧分 P 结果隔离。模拟器短拖返回后在 testPlayerSurface 日志里查 video-detail-after-cancel，核对播放器回到原位且保持暂停。未经过 App 登录和本人确认，不要操作账号数据。

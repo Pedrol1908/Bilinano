@@ -156,6 +156,13 @@ struct Streams: Sendable {
     var ordinary:Sound? { sounds.first { $0.kind == .standard } }
 
     static func requireAccess(_ root:Wire) throws {
+        // A successful envelope can still contain a rights refusal. Check it
+        // before parsing tracks so a denial never triggers the legacy endpoint.
+        let reason = root["not_playable_reason"]
+        if root["video_info"].valueMap == nil,reason.valueMap != nil {
+            let code = Int(reason["code"].text) ?? -1
+            throw Failure(reason["message"].text.plain.or("平台暂未授权播放") + "（\(code)）",code)
+        }
         guard root["v_voucher"].text.trimmed.isEmpty, root["video_info"]["v_voucher"].text.trimmed.isEmpty else {
             throw Failure("平台要求安全验证，请在哔哩哔哩官方页面完成验证后重试",-352)
         }

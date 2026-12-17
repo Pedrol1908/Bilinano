@@ -147,24 +147,35 @@ extension Service {
                 return item
             }
         }
-        let data = try await request(.getSeasonDetail, ["season_id":"\(parent.season)"])
-        return data["episodes"].list.compactMap { row in
-            guard var item = Media(row) else { return nil }
-            item.episode = row["id"].int
-            item.cuts = EpisodeCut.read(row["skip"])
-            item.season = parent.season
-            item.title = row.first("show_title","share_copy").or("第\(row["title"].text)集 " + row["long_title"].text)
-            item.name = parent.title
-            item.duration = row["duration"].int / 1000
-            item.details = data["evaluate"].text
-            return item
-        }
+        throw Failure("该条目不是用户投稿列表")
     }
 
-    func seasonSections(for parent:Media) async throws -> [SeasonSection] {
-        let data = try await request(.getSeasonDetail, ["season_id":"\(parent.season)"])
-        return SeasonSection.read(data,parent:parent)
+    // BangumiRepository: the main response owns the metadata and progress.
+    // A missing section array is different from an explicit empty one.
+    func seasonCatalog(_ parent:Media, scope:HistoryScope) async throws -> SeasonCatalog {
+        guard parent.kind == .season,parent.season > 0 else { throw Failure("番剧编号无效") }
+        let fields = ["season_id":String(parent.season)]
+        let detail = try await seasonRequest(.getSeasonDetail,fields,scope:scope)
+        try Task.checkCancellation()
+        guard SeasonCatalog.matches(detail,parent:parent) else { throw Failure("详情与当前番剧不符，请重试") }
+        var extra = Wire()
+        var incomplete = false
+        if SeasonCatalog.needsSupplement(detail) {
+            do {
+                let response = try await seasonRequest(.getSeasonSections,fields,scope:scope)
+                if SeasonCatalog.matches(response,parent:parent) { extra = response }
+                else { incomplete = true }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                incomplete = true
+            }
+        }
+        try Task.checkCancellation()
+        return SeasonCatalog(parent:parent,detail:detail,extra:extra,incomplete:incomplete)
     }
+
     func history() async throws -> [Media] {
         let data = try await request(.getHistoryList, ["ps":"30","type":"archive"])
         return data["list"].list.compactMap { Media($0) }.distinct()
@@ -200,29 +211,164 @@ struct SeasonSection: Identifiable, Equatable, Sendable {
     let id:Int
     let title:String
     let items:[Media]
-    static func read(_ data:Wire, parent:Media) -> [SeasonSection] {
-        func media(_ row:Wire) -> Media? {
-            guard var item = Media(row) else { return nil }
-            item.episode = row["id"].int
-            item.cuts = EpisodeCut.read(row["skip"])
-            item.season = parent.season
-            item.title = row.first("show_title","share_copy").or("第\(row["title"].text)集 " + row["long_title"].text)
-            item.name = parent.title
-            item.duration = row["duration"].int / 1000
-            item.details = data["evaluate"].text
-            return item
+    var playlist:[Media] { items.filter { $0.episode > 0 && $0.cid > 0 && $0.episodeRestriction == nil } }
+
+    private enum Identity:Hashable {
+        case id(Int), cid(Int), bv(String), title(String,String), section(Int,String)
+        static func episode(_ row:Wire) -> Self {
+            if let id = Int(row.first("id","ep_id")),id > 0 { return .id(id) }
+            if row["cid"].int > 0 { return .cid(row["cid"].int) }
+            if !row["bvid"].text.trimmed.isEmpty { return .bv(row["bvid"].text) }
+            return .title(row["title"].text,row["long_title"].text)
         }
+        static func group(_ row:Wire) -> Self {
+            if row["id"].int > 0 { return .id(row["id"].int) }
+            return .section(row["type"].int,row["title"].text.trimmed)
+        }
+    }
+
+    static func read(_ data:Wire, parent:Media, extra:Wire = Wire()) -> [SeasonSection] {
+        guard SeasonCatalog.matches(data,parent:parent) else { return [] }
+        let supplement = SeasonCatalog.matches(extra,parent:parent) ? extra : Wire()
+        func media(_ rows:[Wire]) -> [Media] {
+            var seen = Set<Identity>()
+            return rows.compactMap { row -> Media? in
+                guard let item = Media(episodeRow:row,parent:parent,detail:data),
+                      seen.insert(.episode(row)).inserted else { return nil }
+                return item
+            }
+        }
+        let main = media(data["episodes"].list + supplement["main_section"]["episodes"].list)
         var sections:[SeasonSection] = []
-        let main = data["episodes"].list.compactMap(media)
-        if !main.isEmpty { sections.append(SeasonSection(id:0,title:"正片",items:main)) }
-        for (index,row) in data["section"].list.enumerated() {
-            let items = row["episodes"].list.compactMap(media)
-            guard !items.isEmpty else { continue }
-            let id = row["id"].int > 0 ? row["id"].int : -(index + 1)
-            let title = row["title"].text.isEmpty ? "章节" : row["title"].text
-            sections.append(SeasonSection(id:id,title:title,items:items))
+        if !main.isEmpty { sections.append(.init(id:0,title:"正片",items:main)) }
+        // Append in wire order and only fill blanks from the supplementary response.
+        var groups:[(id:Int,title:String,rows:[Wire])] = []
+        var indices:[Identity:Int] = [:]
+        for row in data["section"].list + supplement["section"].list {
+            let key = Identity.group(row)
+            let title = row["title"].text.plain
+            if let i = indices[key] {
+                if groups[i].title.isEmpty { groups[i].title = title }
+                groups[i].rows += row["episodes"].list
+            } else {
+                indices[key] = groups.count
+                let id = row["id"].int > 0 ? row["id"].int : -(groups.count+1)
+                groups.append((id,title,row["episodes"].list))
+            }
+        }
+        for (index,group) in groups.enumerated() {
+            let items = media(group.rows)
+            if !items.isEmpty {
+                sections.append(.init(id:group.id,title:group.title.or("扩展内容 \(index + 1)"),items:items))
+            }
         }
         return sections
+    }
+}
+
+// BangumiResumePolicy / BangumiSeasonActionPolicy. Only the tiny playback
+// identity crosses the detail/player boundary, not the response or the account.
+struct SeasonPlayback:Equatable,Sendable {
+    let season:Int
+    let episode:Int
+    init?(_ item:Media) {
+        guard item.kind == .video,item.season > 0,item.episode > 0,item.cid > 0,
+              item.episodeRestriction == nil else { return nil }
+        season = item.season
+        episode = item.episode
+    }
+}
+
+struct SeasonCatalog:Sendable {
+    let parent:Media
+    let data:Wire
+    let sections:[SeasonSection]
+    let incomplete:Bool
+    let seasons:[Media]
+    let metadata:[String]
+    let restrictions:[String]
+    var canReview:Bool { data["media_id"].int > 0 && Self.permits(data["rights"],"allow_review") }
+
+    static func needsSupplement(_ detail:Wire) -> Bool {
+        detail["episodes"].list.isEmpty || !detail["section"].exists
+    }
+    static func matches(_ detail:Wire,parent:Media) -> Bool {
+        parent.kind == .season && parent.season > 0 && detail.valueMap != nil &&
+            (detail["season_id"].int <= 0 || detail["season_id"].int == parent.season)
+    }
+    private static func permits(_ rights:Wire,_ field:String) -> Bool {
+        !rights[field].exists || rights[field].int != 0
+    }
+    private static func unique(_ values:[String]) -> [String] {
+        var seen = Set<String>()
+        return values.map(\.plain).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+    init(parent:Media,detail:Wire,extra:Wire = Wire(),incomplete:Bool = false) {
+        let info = Self.matches(detail,parent:parent) ? detail : Wire()
+        data = info
+        self.incomplete = incomplete
+        var season = parent
+        season.title = info["title"].text.plain.or(parent.title)
+        season.cover = info["cover"].text.or(parent.cover)
+        self.parent = season
+        sections = SeasonSection.read(info,parent:season,extra:extra)
+        seasons = info["seasons"].list.compactMap { row -> Media? in
+            guard var next = Media(row,kind:.season) else { return nil }
+            next.title = row.first("season_title","title").plain.or("季度 \(next.season)")
+            return next
+        }.distinct()
+        var tags = [info["season_type_name"].text,info["publish"].first("pub_time_show","pub_time")]
+        tags += info["areas"].list.map { $0["name"].text.plain }.filter { !$0.isEmpty }.prefix(2)
+        tags += info["styles"].list.map { $0.text.plain }.filter { !$0.isEmpty }.prefix(3)
+        tags.append(info["new_ep"]["desc"].text)
+        metadata = Self.unique(tags)
+        let rights = info["rights"]
+        var labels:[String] = []
+        if rights["is_preview"].yes { labels.append("试看") }
+        if rights["area_limit"].yes { labels.append("地区受限") }
+        if !Self.permits(rights,"allow_download") { labels.append("不可下载") }
+        if !Self.permits(rights,"allow_review") { labels.append("暂不可点评") }
+        if !Self.permits(rights,"allow_dm") { labels.append("无弹幕") }
+        let payment = info["payment"]
+        if !payment["tip"].text.trimmed.isEmpty { labels.append(payment["tip"].text) }
+        else if !payment["price"].text.trimmed.isEmpty { labels.append("付费 " + payment["price"].text) }
+        else if !payment["vip_price"].text.trimmed.isEmpty { labels.append("大会员 " + payment["vip_price"].text) }
+        else { labels.append(payment.first("promotion","vip_promotion")) }
+        if info["user_status"]["vip"].yes { labels.append("大会员") }
+        restrictions = Self.unique(labels)
+    }
+
+    func group(for episode:Int) -> SeasonSection? {
+        guard episode > 0 else { return nil }
+        return sections.first { group in group.items.contains { $0.episode == episode } }
+    }
+    func current(playing:SeasonPlayback?,local:[Media],remember:Bool,cloud:Bool) -> Media? {
+        let all = sections.flatMap(\.items)
+        if let playing,playing.season == parent.season,
+           let item = all.first(where:{ $0.episode == playing.episode }) { return item }
+        if parent.episode > 0,let item = all.first(where:{ $0.episode == parent.episode }) { return item }
+        if remember {
+            if let saved = local.first(where:{ entry in
+                entry.season == parent.season && entry.episode > 0 && all.contains { $0.key == entry.key }
+            }),let item = all.first(where:{ $0.key == saved.key }) { return item }
+            let last = data["user_status"]["progress"]["last_ep_id"].int
+            if cloud,last > 0,let item = all.first(where:{ $0.episode == last }) { return item }
+        }
+        return all.first
+    }
+
+    // Cloud last_time is in seconds. Never apply it to another explicitly
+    // selected episode, a different history account, or after a local replay.
+    func resume(_ item:Media,local:[Media],remember:Bool,cloud:Bool) -> Int {
+        guard remember,item.season == parent.season,item.episode > 0,item.episodeRestriction == nil else { return 0 }
+        let progress = data["user_status"]["progress"]
+        let seconds:Int
+        if let record = local.first(where:{ $0.key == item.key && $0.season == item.season }) {
+            seconds = record.progress
+        } else if cloud,progress["last_ep_id"].int == item.episode {
+            seconds = progress["last_time"].int
+        } else { return 0 }
+        return PlayerRestart.position(Double(max(0,seconds)),duration:Double(item.duration)) ?? 0
     }
 }
 
@@ -303,7 +449,9 @@ enum MediaRoute {
 extension Service {
     func streams(for media:Media,quality:Int,language:String = "",preference:TrackPreference = .saved()) async throws -> Streams {
         var params = ["cid":String(media.cid),"qn":String(quality),"fnver":"0","fnval":"4048","fourk":"1"]
+        if let reason = media.episodeRestriction { throw Failure(reason) }
         if media.episode > 0 {
+            guard media.cid > 0 else { throw Failure("缺少分集编号") }
             params["ep_id"] = String(media.episode)
             params["fnval"] = "12240"
             let primary = try await request(.getBangumiPlayUrl, params)
@@ -428,11 +576,10 @@ extension Service {
                                   body:body,signed:true)
     }
 
-    // FollowGroupOrderRepository: the sortable group ids and their new order.
-    func updateBangumiFollowStatus(seasonID:Int,status:Int) async throws {
-        guard BangumiFollowStatus(rawValue: status) != nil else { throw Failure("追番状态无效") }
-        _ = try await request(.updateBangumiFollowStatus,
-                              ["season_id":String(seasonID),"status":String(status),"csrf":csrf])
+    func updateBangumiFollowStatus(seasonID:Int,status:Int,scope:HistoryScope) async throws {
+        guard seasonID > 0,BangumiFollowStatus(rawValue: status) != nil else { throw Failure("追番状态无效") }
+        _ = try await seasonRequest(.updateBangumiFollowStatus,
+                                    ["season_id":String(seasonID),"status":String(status)],scope:scope)
     }
     func updateBangumiFollowStatusBatch(seasonIDs:[Int],status:Int) async throws {
         guard BangumiFollowStatus(rawValue: status) != nil else { throw Failure("追番状态无效") }

@@ -52,6 +52,7 @@ struct Endpoint: Sendable {
     static let getSearchSuggest = Endpoint(url: "https://s.search.bilibili.com/main/suggest", post: false)
     static let getBangumiIndex = Endpoint(url: "https://api.bilibili.com/pgc/season/index/result", post: false)
     static let getSeasonDetail = Endpoint(url: "https://api.bilibili.com/pgc/view/web/season", post: false)
+    static let getSeasonSections = Endpoint(url: "https://api.bilibili.com/pgc/web/season/section", post: false)
     static let getBangumiPlayUrl = Endpoint(url: "https://api.bilibili.com/pgc/player/web/v2/playurl", post: false)
     static let getBangumiPlayUrlLegacy = Endpoint(url: "https://api.bilibili.com/pgc/player/web/playurl", post: false)
     static let generateQrCode = Endpoint(url: "https://passport.bilibili.com/x/passport-login/web/qrcode/generate", post: false)

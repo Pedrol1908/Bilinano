@@ -168,6 +168,9 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
     var season = 0
     var episode = 0
     var cuts:[EpisodeCut]?
+    var episodeBadge:String?
+    var episodeRestriction:String?
+    var episodeHidesBullets:Bool?
     var mid = 0
     var title = ""
     var cover = ""
@@ -204,6 +207,46 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
         case .user: return URL(string: "https://space.bilibili.com/\(mid)")
         }
     }
+    // BangumiEpisode.id is an ep_id, never the ordinary video aid. An episode
+    // without a BV can still be playable via the PGC API. Incomplete rows are
+    // display-only, so their ids must not fall through to ordinary video calls.
+    init?(episodeRow row:Wire, parent:Media, detail:Wire) {
+        guard parent.kind == .season, parent.season > 0, row.valueMap != nil,
+              !row["ad_info"].exists, !row["business_info"].exists, !row["is_ad"].yes,
+              row["card_type"].text != "cm" else { return nil }
+        season = parent.season
+        episode = max(0, Int(row.first("id","ep_id")) ?? 0)
+        cid = max(0,row["cid"].int)
+        aid = max(0,row["aid"].int)
+        bv = Media(row)?.bv ?? ""
+        let number = row["title"].text.plain
+        let subtitle = row["long_title"].text.plain
+        title = row.first("show_title","share_copy").plain
+        guard episode > 0 || cid > 0 || !bv.isEmpty || !number.isEmpty ||
+              !subtitle.isEmpty || !title.isEmpty else { return nil }
+        if title.isEmpty {
+            title = [number.isEmpty ? "" : "第\(number)集",subtitle].filter { !$0.isEmpty }.joined(separator:" ").or("分集")
+        }
+        cover = row["cover"].text.or(parent.cover)
+        name = parent.title
+        duration = max(0,row["duration"].int) / 1000
+        details = detail["evaluate"].text.plain
+        cuts = EpisodeCut.read(row["skip"])
+        episodeBadge = row["badge"].text.plain
+        excludedFromBatch = true
+        let rights = detail["rights"]
+        episodeHidesBullets = rights["allow_dm"].exists && rights["allow_dm"].int == 0
+        if rights["area_limit"].yes || row["rights"]["area_limit"].yes {
+            episodeRestriction = "地区受限"
+        } else if row["not_playable_reason"].valueMap != nil {
+            episodeRestriction = row["not_playable_reason"]["message"].text.plain.or("暂不可播放")
+        } else if row["season_id"].int > 0 && row["season_id"].int != season {
+            episodeRestriction = "分集与当前季度不符"
+        } else if episode <= 0 || cid <= 0 {
+            episodeRestriction = "缺少分集编号，暂不可播放"
+        }
+    }
+
     init?(_ row: Wire, kind: Kind = .video) {
         guard !row["ad_info"].exists, !row["business_info"].exists, !row["is_ad"].yes,
               row["card_type"].text != "cm" else { return nil }
@@ -248,7 +291,9 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
             guard bv.hasPrefix("BV"), bv.utf8.count == 12, bv.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else { return nil }
         case .season:
             season = row["season_id"].int
+            episode = max(0,Int(row.first("ep_id","episode_id")) ?? 0)
             guard season > 0 else { return nil }
+            if title.isEmpty { title = row["season_title"].text.plain }
         case .user:
             guard mid > 0 else { return nil }
             title = name

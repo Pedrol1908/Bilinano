@@ -244,7 +244,15 @@ for page in fixture recovery loopback branch subtitles sms password discovery se
         local_status=1
       fi
     done
-    for test in testBilingualFullScreen testPlayerSurface testSMSInput testWebSMSSubmit testPlayerActions; do
+    if ! run_player_test testSeasonSections; then local_status=1; fi
+    runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
+    if [[ -n "$runner" && -s "$runner/tmp/season-preview.png" ]]; then
+      cp "$runner/tmp/season-preview.png" "build/season-preview.png"
+    else
+      echo "Missing season-preview.png from testSeasonSections"
+      local_status=1
+    fi
+    for test in testBilingualFullScreen testPlayerSurface testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections; do
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done
     tail -40 build/player-tests.log
