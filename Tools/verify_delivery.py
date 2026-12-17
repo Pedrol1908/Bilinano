@@ -195,7 +195,7 @@ def _player_png(report, preview, name, hashes):
     else:
         hashes[digest] = name + ".png"
     report.note("  [显示尺寸] %s %d × %d" % (name + ".png", info.display_width, info.display_height))
-    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply"):
+    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume"):
         report.expect(info.orientation in (None, 1), "Unexpected inline screenshot orientation: %s" % name)
         report.expect(info.display_width < info.display_height, "Player screenshot direction mismatch: " + name)
     else:
@@ -303,6 +303,8 @@ def verify_preview(preview, build, report=None):
         controls.append("season-preview")
     if build >= 143:
         controls.append("comment-reply")
+    if build >= 144:
+        controls.append("queue-resume")
     for name in controls:
         _player_png(report, preview, name, hashes)
     if build >= 131:
@@ -337,6 +339,13 @@ def verify_preview(preview, build, report=None):
         required_cases = CASES + (["testPlayerActions"] if build >= 134 else [])
         if build >= 142:
             required_cases.append("testSeasonSections")
+        if build >= 144:
+            required_cases.append("testVideoQueueRestart")
+            restarted = re.search(r"Video queue processes ([1-9][0-9]*) -> ([1-9][0-9]*)", log)
+            report.expect(restarted is not None and restarted[1] != restarted[2],
+                          "Video queue restore must run in a new process")
+            report.expect(all(log.count(k) >= 2 for k in ("queue-current-102", "drawer-play-101", "queue-shuffle", "queue-loop")),
+                          "Missing video queue selection and restart evidence")
         if build >= 143:
             report.expect(all(k in log for k in ("comment-reply-field", "comment-compose", "取消回复")),
                           "Missing direct reply and composer evidence")

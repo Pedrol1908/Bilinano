@@ -213,6 +213,43 @@ final class PlayerTests:XCTestCase {
 
     // Constructed responses only: verifies the production action bar, count
     // labels, selected feedback, failure rollback, coin limit and large text.
+    @MainActor func testVideoQueueRestart() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let base = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview",
+                    "--queue-check","-privateMode","NO","-privacyLock","NO"]
+        app.launchArguments = base + ["--queue-seed"]
+        app.launch()
+        func verifySelection() {
+            XCTAssertTrue(app.descendants(matching:.any)["queue-current-102"].waitForExistence(timeout:20))
+            XCTAssertTrue(app.buttons["drawer-play-101"].waitForExistence(timeout:8))
+            XCTAssertEqual(app.buttons["drawer-play-101"].value as? String,"下一条播放")
+            XCTAssertTrue(app.buttons["drawer-play-201"].waitForExistence(timeout:6))
+            XCTAssertFalse(app.buttons["drawer-play-301"].exists)
+        }
+        verifySelection()
+        let process = app.staticTexts["queue-process"]
+        let firstPID = try XCTUnwrap(Int(process.label.filter { $0.isNumber }))
+        let random = app.buttons["queue-shuffle"]
+        let loop = app.buttons["queue-loop"]
+        XCTAssertEqual(random.value as? String,"关")
+        random.tap()
+        loop.tap()
+        XCTAssertEqual(random.value as? String,"开")
+        XCTAssertEqual(loop.value as? String,"开")
+        app.terminate()
+        app.launchArguments = base + ["--queue-resume"]
+        app.launch()
+        verifySelection()
+        let secondPID = try XCTUnwrap(Int(process.label.filter { $0.isNumber }))
+        XCTAssertNotEqual(firstPID,secondPID)
+        print("Video queue processes \(firstPID) -> \(secondPID)")
+        XCTAssertEqual(random.value as? String,"开")
+        XCTAssertEqual(loop.value as? String,"开")
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("queue-resume.png"))
+        XCTAssertEqual(app.state,.runningForeground)
+    }
+
     @MainActor func testSeasonSections() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--season-check"]

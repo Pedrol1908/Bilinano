@@ -3264,25 +3264,142 @@ check(surfaceSettings["phoneExpansion"] as? Int == 2 && surfaceSettings["playerH
 check(surfaceSettings["playerControlsTimeout"] == nil && surfaceSettings["playerCollapseMode"] == nil &&
       surfaceSettings["localCommentBlockRules"] == nil,"ignore invalid player options and private comment rules")
 
+// PlaylistManagerShufflePolicyTest and PlaylistMemoryCheckpointTest.
+private func checkVideoQueueRecovery() throws {
+    let a1 = Media(Wire(["bvid":"BV0000000010","cid":101,"title":"第一段"]))!
+    let a2 = Media(Wire(["bvid":"BV0000000010","cid":102,"title":"第二段"]))!
+    let b = Media(Wire(["bvid":"BV0000000011","cid":201,"title":"视频 B"]))!
+    let c = Media(Wire(["bvid":"BV0000000012","cid":301,"title":"视频 C"]))!
+    let d = Media(Wire(["bvid":"BV0000000013","cid":401,"title":"视频 D"]))!
+    var q = VideoUpNext()
+    check(q.current == nil && q.previous == nil && q.items.isEmpty,"empty queue has no active item")
+    check(q.put(a2,first:false,current:a1) && q.current == a1 && q.items == [a2],"same BV distinct CID can queue")
+    check(!q.put(a2,first:false,current:a1) && !q.put(a1,first:true,current:a1),"same identity cannot duplicate")
+    check(q.put(b,first:false,current:a1) && q.put(c,first:false,current:a1),"append two other videos")
+    check(q.queued(after:a1,mode:.ordered) == a2 && q.queued(after:d,mode:.ordered) == nil,"opening unrelated detail does not autoplay saved queue")
+    check(q.confirm(a2) && q.current == a2 && q.previous == a1,"switch selection by cid")
+    q.setShuffle(true)
+    let old = q.revision
+    check(q.put(a1,first:true,current:a2) && q.lineup == [a2,a1,b,c],"move earlier part after current")
+    check(old != q.revision,"queue edits invalidate earlier requests")
+    q.move(2,to:0)
+    check(q.lineup == [a2,c,a1,b] && q.selected == a2.key && q.designated == a1.key,"move unrelated item keeps current and next")
+    q.remove(c)
+    q.remove(a2)
+    check(q.lineup == [a2,a1,b] && q.queued(after:a2,mode:.automatic) == a1,"removing another item preserves override and refuses current")
+    let persisted = try JSONEncoder().encode(q.snapshot)
+    let snapshot = try JSONDecoder().decode(PlaylistSnapshot.self,from:persisted)
+    var restored = VideoUpNext(stored:snapshot)
+    check(restored.snapshot == q.snapshot && restored.revision != q.revision,"checkpoint restores queue order and allocates a new session")
+    check(restored.confirm(a1) && restored.designated == nil && restored.previous == a2,"first rendered frame consumes override once")
+    check(restored.confirm(a2,goingBack:true) && restored.queued(after:a2,mode:.ordered) == a1,"go back and replay shuffle history")
+    check(restored.confirm(a1) && restored.queued(after:a1,mode:.ordered) == b,"forward does not reset visited tracks")
+    restored.clear()
+    check(restored.current == a1 && restored.items.isEmpty && restored.previous == nil,"clear keeps only playing item")
+    check(restored.put(c,first:false,current:b) && restored.lineup == [b,c],"do not revive old playback after clearing a queue")
+    var legacy = snapshot
+    legacy.traversal = nil
+    legacy.savedTransport = PlaylistTransport(playlistMode:.shuffle,shuffleEnabled:false)
+    legacy.currentIndex = 99
+    legacy.nextOverrideIndex = 99
+    let oldBytes = try JSONEncoder().encode(legacy)
+    let oldCopy = VideoUpNext(stored:try JSONDecoder().decode(PlaylistSnapshot.self,from:oldBytes))
+    check(oldCopy.shuffled && oldCopy.loop && oldCopy.current == b && oldCopy.designated == nil,"legacy shuffle migrates to repeat all and bounds the cursor")
+    legacy.isExternal = true
+    check(VideoUpNext(stored:legacy).lineup.isEmpty,"external lists cannot overwrite the video queue")
+    var missingCID = c
+    missingCID.cid = 0
+    var awaiting = VideoUpNext()
+    check(awaiting.put(missingCID,first:true,current:a1),"an unresolved recommendation can be queued")
+    check(!awaiting.confirm(d) && awaiting.designated == missingCID.key,"unrelated completion cannot consume override")
+    check(awaiting.confirm(c) && awaiting.current == c && awaiting.lineup.count == 2 && awaiting.designated == nil,"adopt resolved cid without duplication")
+    var blocked = b
+    blocked.episode = 321
+    check(!awaiting.put(blocked,first:true,current:c),"episodes stay in the season playlist")
+    blocked.episode = 0
+    blocked.interactive = true
+    check(!awaiting.put(blocked,first:false,current:c),"interactive branches stay in their own session")
+    var invalid = snapshot
+    invalid.items = [a1,a1,blocked,a2]
+    invalid.currentIndex = 2
+    invalid.nextOverrideIndex = 3
+    let cleaned = VideoUpNext(stored:invalid)
+    check(cleaned.lineup == [a1,a2] && cleaned.selected == a1.key && cleaned.designated == a2.key,"clean duplicate and invalid rows without shifting identity")
+    var multipart = VideoUpNext()
+    _ = multipart.put(b,first:true,current:a1)
+    check(multipart.next(current:a1,related:[c],mode:.ordered,allowRelated:true,hasNextPart:true) == nil,
+          "ordered playback finishes parts before the designated queue entry")
+    check(multipart.next(current:a1,related:[c],mode:.loop,allowRelated:true,hasNextPart:false,inCollection:true) == nil,
+          "collection playback never leaks into the local queue")
+    check(!multipart.confirm(a2) && !multipart.confirm(a2,partOrigin:b.key) &&
+          !multipart.confirm(d,partOrigin:a1.key),"unrelated videos and stale part changes cannot replace the active slot")
+    check(multipart.confirm(a2,partOrigin:a1.key) && multipart.lineup == [a2,b] && multipart.current == a2 &&
+          multipart.designated == b.key,"advance to unqueued part in place and keep the designated item")
+    check(multipart.next(current:a2,related:[c],mode:.ordered,allowRelated:true,hasNextPart:false) == b,
+          "after the last part the queue takes precedence over related videos")
+    _ = multipart.put(a1,first:false,current:a2)
+    check(multipart.confirm(a1,partOrigin:a2.key) && multipart.lineup == [a2,b,a1] && multipart.current == a1,
+          "explicit part keeps its own slot")
+    var sequence = VideoUpNext()
+    _ = sequence.put(b,first:false,current:a1)
+    _ = sequence.confirm(b)
+    check(sequence.queued(after:b,mode:.ordered) == nil && sequence.queued(after:b,mode:.loop) == a1,"sequential stops, loop wraps")
+    sequence.setLoop(true)
+    check(sequence.queued(after:b,mode:.ordered) == a1 && sequence.queued(after:b,mode:.stop) == nil &&
+          sequence.queued(after:b,mode:.repeatOne) == nil,"repeat-one and stop still override queue loop")
+    // Restart in the middle of a round and append a page. Keep receipts by
+    // identity so reordering or inserting a new item never replays a visited CID.
+    var random = VideoUpNext()
+    let lease = random.revision
+    random.appendPage([a1,a2,b,b,c],current:a1,revision:lease)
+    check(random.lineup == [a1,a2,b,c],"page append skips current and duplicate items")
+    random.appendPage([d],current:a1,revision:lease)
+    check(random.lineup == [a1,a2,b,c],"late page cannot add to a new queue revision")
+    random.setShuffle(true)
+    var visited:Set<String> = [a1.key]
+    for index in 0..<4 {
+        guard let current = random.current,let candidate = random.queued(after:current,mode:.ordered) else {
+            check(false,"shuffle unexpectedly stopped at \(index)")
+            return
+        }
+        check(visited.insert(candidate.key).inserted && candidate == random.queued(after:current,mode:.ordered),"stable preview and no repeat in a round")
+        check(random.confirm(candidate),"confirm new queue item")
+        if index == 0 {
+            random.move(0,to:2)
+            check(random.put(d,first:false,current:candidate),"append late arrival to active queue")
+            random = VideoUpNext(stored:try JSONDecoder().decode(PlaylistSnapshot.self,from:JSONEncoder().encode(random.snapshot)))
+        }
+    }
+    check(visited == Set([a1.key,a2.key,b.key,c.key,d.key]),"random visits every part once after a restart")
+    if let current = random.current {
+        check(random.queued(after:current,mode:.ordered) == nil,"ordered shuffle stops after one pass")
+        random.setLoop(true)
+        let next = random.queued(after:current,mode:.ordered)
+        check(next != nil && next != current,"repeat-all starts a fresh cycle away from the current part")
+    }
+}
+try checkVideoQueueRecovery()
+
 private func checkDrawer() {
     let initial = Media(Wire(["bvid":"BV0000000001","cid":1,"title":"开场"]))!
     let a = Media(Wire(["bvid":"BV0000000002","cid":2,"title":"中段"]))!
     let b = Media(Wire(["bvid":"BV0000000003","cid":3,"title":"结尾"]))!
     var queue = VideoUpNext()
-    check(!queue.put(initial,first:true,current:initial.bv),"skip current video")
-    check(queue.put(a,first:false,current:initial.bv) && queue.put(b,first:false,current:initial.bv),"append upcoming")
-    check(!queue.put(b,first:false,current:initial.bv) && queue.items == [a,b],"do not duplicate queue")
-    check(queue.put(b,first:true,current:initial.bv) && queue.items == [b,a],"play next promotes an existing item")
+    check(!queue.put(initial,first:true,current:initial),"skip current video")
+    check(queue.put(a,first:false,current:initial) && queue.put(b,first:false,current:initial),"append upcoming")
+    check(!queue.put(b,first:false,current:initial) && queue.items == [a,b],"do not duplicate queue")
+    check(queue.put(b,first:true,current:initial) && queue.items == [b,a],"play next promotes an existing item")
     func pick(_ mode:CompletionChoice = .automatic,related:Bool = false,part:Bool = false) -> Media? {
-        queue.next(current:initial.bv,related:[initial,a],mode:mode,allowRelated:related,hasNextPart:part)
+        queue.next(current:initial,related:[initial,a],mode:mode,allowRelated:related,hasNextPart:part)
     }
     check(pick(related:true) == b && pick() == b,"explicit up next before related")
     check(pick(.stop) == nil && pick(.repeatOne) == nil && pick(part:true) == nil,"repeat, stop and remaining parts take priority")
     queue.move(0,to:1)
     queue.move(10,to:0)
-    check(pick() == a,"reordering retains queue")
-    queue.remove(a.bv)
-    queue.remove(b.bv)
+    check(queue.items == [a,b] && pick() == b,"reorder keeps the user-designated next item")
+    queue.remove(b)
+    check(pick() == a,"removing the override restores queue order")
+    queue.remove(a)
     check(pick() == nil && pick(related:true) == a,"related videos require opt-in and skip current")
     check(VideoUpNext.seconds(position:25,duration:29,style:2) == nil &&
           VideoUpNext.seconds(position:22,duration:30,style:2) == 8,"short clips do not show the countdown")

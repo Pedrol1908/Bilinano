@@ -296,7 +296,15 @@ for page in "${pages[@]}"; do
       echo "Missing season-preview.png from testSeasonSections"
       local_status=1
     fi
-    for test in testBilingualFullScreen testPlayerSurface testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections; do
+    if ! run_player_test testVideoQueueRestart; then local_status=1; fi
+    runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
+    if [[ -n "$runner" && -s "$runner/tmp/queue-resume.png" ]]; then
+      cp "$runner/tmp/queue-resume.png" "build/queue-resume.png"
+    else
+      echo "Missing queue-resume.png from testVideoQueueRestart"
+      local_status=1
+    fi
+    for test in testBilingualFullScreen testPlayerSurface testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections testVideoQueueRestart; do
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done
     tail -40 build/player-tests.log

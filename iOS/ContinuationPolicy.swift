@@ -977,6 +977,8 @@ enum ExternalPlaylistSource: String, Codable, Sendable { case none, watchLater, 
 struct PlaylistSnapshot: Codable, Equatable, Sendable {
     var items: [Media]; var currentIndex: Int; var savedTransport: PlaylistTransport; var isExternal: Bool
     var source: ExternalPlaylistSource; var nextOverrideIndex: Int?; var userEdited: Bool
+    // Older snapshots have no traversal cursor. Seed the first round at currentIndex.
+    var traversal:VideoTraversal? = nil
 }
 enum PlaylistPolicy {
     static func resolveRestoredTransport(storedMode: PlaylistMode, storedShuffle: Bool) -> PlaylistTransport {

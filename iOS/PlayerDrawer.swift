@@ -5,26 +5,28 @@ struct DrawerActions:View {
     let engine:Transport
     let item:Media
     var body:some View {
-        let queue = engine.upcoming.items
-        let index = queue.firstIndex { $0.bv == item.bv }
+        let state = engine.upcoming
+        let revision = state.revision
+        let rows = state.items
+        let index = rows.firstIndex { VideoUpNext.matches($0,item) }
         Menu {
-            if index != 0 {
-                Button { engine.putInDrawer(item,first:true) } label: {
+            if state.designated != item.key {
+                Button { engine.putInDrawer(item,first:true,revision:revision) } label: {
                     Label("下一条播放",systemImage:"text.line.first.and.arrowtriangle.forward")
                 }
             }
             if let index {
                 if index > 0 {
-                    Button("上移") { move(-1) }
+                    Button("上移") { engine.editDrawer(revision) { $0.move(index,to:index-1) } }
                 }
-                if index+1 < queue.count {
-                    Button("下移") { move(1) }
+                if index+1 < rows.count {
+                    Button("下移") { engine.editDrawer(revision) { $0.move(index,to:index+1) } }
                 }
-                Button(role:.destructive) { engine.upcoming.remove(item.bv) } label: {
+                Button(role:.destructive) { engine.editDrawer(revision) { $0.remove(rows[index]) } } label: {
                     Label("移出待播队列",systemImage:"minus.circle")
                 }
             } else {
-                Button { engine.putInDrawer(item,first:false) } label: {
+                Button { engine.putInDrawer(item,first:false,revision:revision) } label: {
                     Label("加入待播队列",systemImage:"text.append")
                 }
             }
@@ -33,10 +35,7 @@ struct DrawerActions:View {
                 .font(.body.weight(.semibold)).frame(width:34,height:42).contentShape(Rectangle())
         }
         .accessibilityLabel(index == nil ? "加入待播队列" : "编辑待播队列")
-    }
-    private func move(_ offset:Int) {
-        guard let index = engine.upcoming.items.firstIndex(where:{ $0.bv == item.bv }) else { return }
-        engine.upcoming.move(index,to:index+offset)
+        .accessibilityIdentifier("drawer-edit-\(item.key)")
     }
 }
 
@@ -46,7 +45,7 @@ struct PlayerDrawer:View {
     @State private var selected = 0
     private var related:[Media] {
         guard engine.canShowDrawer,let source = engine.source else { return [] }
-        return engine.recommendations.filter { VideoUpNext.valid($0,current:source.bv) }
+        return engine.recommendations.filter { VideoUpNext.valid($0,current:source) }
     }
     private var queue:[Media] { engine.canShowDrawer ? engine.upcoming.items : [] }
     private var tabs:[Int] {
@@ -127,11 +126,67 @@ struct PlayerDrawer:View {
             }.onAppear { if let active { proxy.scrollTo(active,anchor:.center) } }
         }
     }
+    private func queueControls(_ state:VideoUpNext) -> some View {
+        let revision = state.revision
+        return VStack(alignment:.leading,spacing:10) {
+            if let item = state.current {
+                let selected = item.key == engine.source?.key
+                Button {
+                    engine.playFromDrawer(item)
+                    open = false
+                } label: {
+                    Label((selected ? "正在播放 · " : "继续队列 · ") + item.title,
+                          systemImage:selected ? "waveform" : "play.fill")
+                        .font(.caption.weight(.medium)).lineLimit(2)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                }.disabled(selected).accessibilityIdentifier("queue-current-\(item.cid)")
+            }
+            HStack(spacing:12) {
+                Button {
+                    engine.editDrawer(revision) { $0.setShuffle(!state.shuffled) }
+                } label: {
+                    Label("随机",systemImage:"shuffle").foregroundStyle(state.shuffled ? Color.accentColor : Color.secondary)
+                }.accessibilityIdentifier("queue-shuffle").accessibilityValue(state.shuffled ? "开" : "关")
+                Button {
+                    engine.editDrawer(revision) { $0.setLoop(!state.loop) }
+                } label: {
+                    Label("循环",systemImage:"repeat").foregroundStyle(state.loop ? Color.accentColor : Color.secondary)
+                }.accessibilityIdentifier("queue-loop").accessibilityValue(state.loop ? "开" : "关")
+                Spacer(minLength:0)
+                if state.selected == engine.source?.key,let previous = state.previous {
+                    Button {
+                        engine.playFromDrawer(previous,previous:true)
+                        open = false
+                    } label: { Image(systemName:"backward.end.fill").frame(width:32,height:36) }
+                        .accessibilityLabel("队列上一条")
+                }
+                if let item = engine.source,let next = state.queued(after:item,mode:.ordered) {
+                    Button {
+                        engine.playFromDrawer(next)
+                        open = false
+                    } label: { Image(systemName:"forward.end.fill").frame(width:32,height:36) }
+                        .accessibilityLabel("队列下一条")
+                }
+            }.font(.subheadline.weight(.medium))
+        }
+        .padding(10).background(.white.opacity(0.08),in:.rect(cornerRadius:12))
+    }
     private func videos(_ rows:[Media]) -> some View {
-        ScrollView {
+        let state = engine.upcoming
+        return ScrollView {
             LazyVStack(spacing:12) {
+                if current == 1 && !rows.isEmpty { queueControls(state) }
+                if current == 0 && !rows.isEmpty {
+                    Button {
+                        engine.appendRecommendations(rows,revision:state.revision)
+                        selected = 1
+                    } label: {
+                        Label("将本页推荐加入待播队列",systemImage:"text.append")
+                            .font(.subheadline.weight(.medium)).padding(.vertical,6)
+                    }
+                }
                 if rows.isEmpty {
-                    Text(current == 1 ? "可从相关推荐加入待播视频" : "暂无相关推荐")
+                    Text(current == 1 ? "可从相关推荐或选集加入待播视频" : "暂无相关推荐")
                         .font(.subheadline).foregroundStyle(.secondary).padding(.top,40)
                 }
                 ForEach(rows,id:\.key) { video in
@@ -149,19 +204,84 @@ struct PlayerDrawer:View {
                                         }
                                     }
                                 VStack(alignment:.leading,spacing:6) {
+                                    if current == 1,state.designated == video.key {
+                                        Text("下一条播放").font(.caption2.bold()).foregroundStyle(.tint)
+                                            .accessibilityIdentifier("queue-next-\(video.cid)")
+                                    }
                                     Text(video.title).font(.subheadline.weight(.medium)).lineLimit(2)
                                     Text(video.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }.frame(maxWidth:.infinity,alignment:.leading)
                             }.contentShape(Rectangle())
-                        }
+                        }.accessibilityIdentifier("drawer-play-\(video.cid)")
+                            .accessibilityValue(state.designated == video.key ? "下一条播放" : "播放")
                         DrawerActions(engine:engine,item:video)
                     }
                 }
                 if current == 1 && !rows.isEmpty {
-                    Button("清空待播队列",role:.destructive) { engine.upcoming = VideoUpNext() }
+                    Button("清空待播队列",role:.destructive) { engine.editDrawer(state.revision) { $0.clear() } }
                         .font(.footnote).padding(.vertical,10)
                 }
             }.padding(14)
         }.id(current)
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// A separate, guest-only file survives termination. The second launch has no
+// seed path, so a missing, stale, or unreadable snapshot cannot fabricate a pass.
+struct VideoQueuePreview:View {
+    @Environment(Library.self) private var library
+    @State private var engine = Transport()
+    @State private var loaded = false
+    @State private var failure = ""
+    @State private var open = true
+    var body:some View {
+        Group {
+            if !failure.isEmpty { Text(failure) }
+            else if loaded {
+                VStack(spacing:4) {
+                    Text("进程 \(ProcessInfo.processInfo.processIdentifier)")
+                        .font(.caption).accessibilityIdentifier("queue-process")
+                    PlayerDrawer(engine:engine,open:$open)
+                }
+            }
+            else { ProgressView() }
+        }.task {
+            guard !loaded else { return }
+            library.select(nil)
+            let scope = library.historyScope
+            if ProcessInfo.processInfo.arguments.contains("--queue-seed") {
+                guard let a1 = Media(Wire(["bvid":"BV0000000010","cid":101,"title":"A · 第一段"])),
+                      let a2 = Media(Wire(["bvid":"BV0000000010","cid":102,"title":"A · 第二段"])),
+                      let b = Media(Wire(["bvid":"BV0000000011","cid":201,"title":"视频 B"])),
+                      let c = Media(Wire(["bvid":"BV0000000012","cid":301,"title":"视频 C"])) else {
+                    failure = "队列样本错误"
+                    return
+                }
+                let stale = library.videoQueue.revision
+                library.editVideoQueue(scope:scope,revision:stale) { state in
+                    state = VideoUpNext()
+                    state.put(a2,first:false,current:a1)
+                    state.put(b,first:false,current:a1)
+                    state.put(c,first:false,current:a1)
+                    state.confirm(a2)
+                    state.put(a1,first:true,current:a2)
+                    state.move(2,to:0)
+                    state.remove(c)
+                }
+                // Both callbacks must be ignored, even if the account id is unchanged.
+                library.editVideoQueue(scope:scope,revision:stale) { $0.clear() }
+                library.editVideoQueue(scope:HistoryScope(),revision:library.videoQueue.revision) { $0.clear() }
+            }
+            let state = library.videoQueue
+            guard state.current?.cid == 102,state.items.map(\.cid) == [101,201],
+                  state.designated == state.items.first?.key else {
+                failure = "待播队列顺序、分 P 或指定下一条未恢复"
+                return
+            }
+            engine.inspectQueue(library)
+            loaded = true
+        }
+    }
+}
+#endif

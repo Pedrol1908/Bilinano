@@ -7,6 +7,7 @@ struct BiliPaiApp: App {
     @State private var library = Library()
     @Environment(\.scenePhase) private var phase
     @AppStorage("reduceMotion") private var reduceMotion = false
+    @AppStorage("privateMode") private var privateMode = false
     @AppStorage("style") private var style = 0
     @AppStorage("sakura") private var skin = false
     @AppStorage("tint") private var tint = Pai.iOSSystemBlue
@@ -36,6 +37,8 @@ struct BiliPaiApp: App {
                             DetailPlayer(item:entry.item,jump:3,firstPlay:false)
                         } else { Text("上游样本尚未缓存") }
                     }
+                } else if ProcessInfo.processInfo.arguments.contains("--queue-check") {
+                    VideoQueuePreview()
                 } else if ProcessInfo.processInfo.arguments.contains("--season-check") {
                     NavigationStack {
                         if let parent = Media(Wire(["season_id":42,"title":"BiliPai 分集测试","ep_id":11]),kind:.season) {
@@ -72,9 +75,11 @@ struct BiliPaiApp: App {
                 .tint(skin ? Color.sakura("bottomBarSelectedTint") : Color(pai:tint))
                 .preferredColorScheme(style == 1 ? .light : style == 2 ? .dark : nil)
                 .onChange(of:phase) { if phase == .background { library.privacy.lock() } }
+                .onChange(of:privateMode) { library.resetTemporaryQueue() }
                 .task {
                     #if DEBUG && targetEnvironment(simulator)
                     if ProcessInfo.processInfo.arguments.contains("--sms-input-check") ||
+                        ProcessInfo.processInfo.arguments.contains("--queue-check") ||
                         ProcessInfo.processInfo.arguments.contains("--season-check") ||
                         ProcessInfo.processInfo.arguments.contains("--actions-check") { return }
                     #endif

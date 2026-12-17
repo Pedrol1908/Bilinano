@@ -40,6 +40,18 @@ struct EpisodePanel:View {
                                     EpisodeLine(row:row,active:active?.id == row.id,progress:progress(row))
                                 }.buttonStyle(.plain).id(row.id)
                                     .accessibilityIdentifier("episode-\(row.id)")
+                                    .contextMenu {
+                                        if engine.canShowDrawer,let source = engine.source,
+                                           VideoUpNext.valid(row.item,current:source) {
+                                            let revision = engine.upcoming.revision
+                                            Button("下一条播放",systemImage:"text.line.first.and.arrowtriangle.forward") {
+                                                enqueue(row,first:true,revision:revision)
+                                            }
+                                            Button("加入待播队列",systemImage:"text.append") {
+                                                enqueue(row,first:false,revision:revision)
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
@@ -80,6 +92,11 @@ struct EpisodePanel:View {
               let match = library.history.first(where:{ $0.key == row.item.key }),
               match.progress > 0, match.duration > 0 else { return nil }
         return min(1,Double(match.progress)/Double(match.duration))
+    }
+    private func enqueue(_ row:EpisodeGuide.Row,first:Bool,revision:UUID) {
+        var item = row.item
+        if row.part { item.title = row.number + " · " + row.title }
+        engine.putInDrawer(item,first:first,revision:revision)
     }
     private func play(_ row:EpisodeGuide.Row) {
         guard engine.source != nil,engine.ready,engine.storyPrompt == nil,!engine.storySwitching else { return }

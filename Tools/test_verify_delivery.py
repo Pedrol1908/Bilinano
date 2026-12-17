@@ -115,6 +115,11 @@ def write_preview(folder, build=133):
     if build >= 143:
         (folder / "comment-reply.png").write_bytes(png_bytes(800, 1500, color=(85, 197, 111)))
         lines.append("comment-reply-field comment-compose 取消回复")
+    if build >= 144:
+        (folder / "queue-resume.png").write_bytes(png_bytes(800, 1500, color=(97, 204, 114)))
+        lines.extend(["queue-current-102 drawer-play-101 queue-shuffle queue-loop"] * 2)
+        lines.append("Video queue processes 9001 -> 9002")
+        cases.append("testVideoQueueRestart")
     for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -309,6 +314,22 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("Duplicate screenshot" in s for s in problems))
             self.assertTrue(any("Missing direct reply" in s for s in problems))
             self.assertEqual(V.verify_preview(preview, 142).problems, [])
+
+    def test_video_queue_checkpoint_since_build_144(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=144)
+            self.assertEqual(V.verify_preview(preview, 144).problems, [])
+            image = preview / "queue-resume.png"
+            image.unlink()
+            log = preview / "player-tests.log"
+            text = log.read_text(encoding="utf-8").replace("queue-current-102", "wrong", 1)
+            log.write_text(text.replace("testVideoQueueRestart", "wrong").replace("9002", "9001"), encoding="utf-8")
+            problems = V.verify_preview(preview, 144).problems
+            self.assertTrue(any(image.name in s for s in problems))
+            self.assertTrue(any("testVideoQueueRestart" in s for s in problems))
+            self.assertTrue(any("Missing video queue" in s for s in problems))
+            self.assertTrue(any("new process" in s for s in problems))
+            self.assertEqual(V.verify_preview(preview, 143).problems, [])
 
     def test_preview_full_positive(self):
         with tempfile.TemporaryDirectory() as tmp:

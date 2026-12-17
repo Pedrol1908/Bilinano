@@ -481,7 +481,13 @@ import MediaPlayer
             historyScope == library?.historyScope && owner == library?.account?.id
     }
     @ObservationIgnored var playlist:[Media] = []
-    var upcoming = VideoUpNext()
+    @ObservationIgnored private var queueRevision:UUID?
+    @ObservationIgnored private var previousQueueKey:String?
+    @ObservationIgnored private var queuePartOrigin:String?
+    var upcoming:VideoUpNext {
+        guard canShowDrawer,let library else { return VideoUpNext() }
+        return library.videoQueue
+    }
     var recommendations:[Media] = []
     var relatedPlaybackIntent:Bool { requestedPlay && !interruption.active && error == nil }
     var canShowDrawer:Bool {
@@ -495,19 +501,54 @@ import MediaPlayer
         let prefs = UserDefaults.standard
         let mode = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
         let lastPart = parts.isEmpty || parts.last?.id == source.cid
-        return upcoming.next(current:source.bv,related:recommendations,mode:mode,
-            allowRelated:prefs.bool(forKey:"continueRelated") && episodeGuide.continuation(source).isEmpty,
-            hasNextPart:!lastPart)
+        return upcoming.next(current:source,related:recommendations,mode:mode,
+            allowRelated:prefs.bool(forKey:"continueRelated"),hasNextPart:!lastPart,
+            inCollection:!episodeGuide.continuation(source).isEmpty)
     }
-    func playFromDrawer(_ video:Media) {
+    func playFromDrawer(_ video:Media,previous:Bool = false) {
         guard let library,let source,canShowDrawer,!controlsLocked,!inPictureInPicture,
-              VideoUpNext.valid(video,current:source.bv),
-              upcoming.items.contains(video) || recommendations.contains(video) else { return }
-        start(video,library:library,jump:0,continuing:true,forcedPlay:true)
+              VideoUpNext.valid(video,current:source),
+              upcoming.lineup.contains(video) || recommendations.contains(video) else { return }
+        let back = previous && upcoming.previous?.key == video.key
+        start(video,library:library,jump:0,part:video.cid > 0 ? video.cid : nil,continuing:true,forcedPlay:true)
+        if back { previousQueueKey = video.key }
     }
-    func putInDrawer(_ item:Media,first:Bool) {
-        guard let source,canShowDrawer,recommendations.contains(item) || upcoming.items.contains(item) else { return }
-        upcoming.put(item,first:first,current:source.bv)
+    func editDrawer(_ revision:UUID,_ change:(inout VideoUpNext)->Void) {
+        guard canShowDrawer,let library,let scope = historyScope else { return }
+        library.editVideoQueue(scope:scope,revision:revision,change)
+    }
+    func appendRecommendations(_ rows:[Media],revision:UUID) {
+        guard canShowDrawer,let source,source.cid > 0,rows == recommendations.filter({ VideoUpNext.valid($0,current:source) }) else { return }
+        editDrawer(revision) { queue in
+            queue.appendPage(rows,current:source,revision:revision)
+        }
+    }
+    func putInDrawer(_ item:Media,first:Bool,revision:UUID) {
+        guard let source,canShowDrawer,source.cid > 0,
+              recommendations.contains(item) || upcoming.items.contains(item) ||
+              episodeGuide.groups.contains(where:{ group in group.rows.contains { $0.item.key == item.key } }) else { return }
+        editDrawer(revision) { queue in
+            queue.put(item,first:first,current:source)
+        }
+    }
+    #if DEBUG && targetEnvironment(simulator)
+    func inspectQueue(_ library:Library) {
+        guard ProcessInfo.processInfo.arguments.contains("--queue-check"),library.account == nil else { return }
+        self.library = library
+        owner = nil
+        historyScope = library.historyScope
+        source = library.videoQueue.current
+    }
+    #endif
+    private func confirmDrawerSelection() {
+        guard canShowDrawer,let source,let revision = queueRevision else { return }
+        let previous = previousQueueKey == source.key
+        editDrawer(revision) { queue in
+            queue.confirm(source,goingBack:previous,partOrigin:queuePartOrigin)
+        }
+        queuePartOrigin = nil
+        previousQueueKey = nil
+        queueRevision = nil
     }
     @ObservationIgnored var watchLater = false
     @ObservationIgnored var interacting = false
@@ -837,7 +878,7 @@ import MediaPlayer
     func reloadAfterLogin() -> Bool {
         guard let library,let selected = source else { return true }
         if historyScope != library.historyScope || owner != library.account?.id {
-            upcoming = VideoUpNext()
+            queueRevision = nil; previousQueueKey = nil
             recommendations = []
         }
         if owner == library.account?.id {
@@ -859,6 +900,8 @@ import MediaPlayer
         if !audioOnly { library.listener.pause() }
         let deadline = countdown
         let stopAtEnd = afterCurrent
+        let partOrigin = continuing && part != nil && canShowDrawer && source?.bv == input.bv
+            && source?.key == library.videoQueue.selected ? source?.key : nil
         let replace = error != nil || player.status == .failed || sound.status == .failed ||
             player.currentItem?.status == .failed || sound.currentItem?.status == .failed
         stop()
@@ -875,7 +918,9 @@ import MediaPlayer
         self.continuing = continuing
         onlineRequested = online
         original = input
-        upcoming.remove(input.bv)
+        queueRevision = library.videoQueue.revision
+        queuePartOrigin = partOrigin
+        previousQueueKey = nil
         var chosen = input
         if let part { chosen.cid = part; chosen.progress = 0; chosen.viewedAt = 0 }
         source = chosen
@@ -1392,6 +1437,7 @@ import MediaPlayer
             let rendered = main.status == .readyToPlay && size.width > 0 && size.height > 0 && display.isReadyForDisplay
             if rendered,pendingSeek == nil,!firstFrame {
                 firstFrame = true
+                confirmDrawerSelection()
                 if let source = self.source,source.episode > 0,let scope = self.historyScope {
                     self.library?.didRenderEpisode(source,scope:scope)
                 }
@@ -2484,8 +2530,8 @@ import MediaPlayer
                              autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:advance),
                              interacting:interacting)
         if let candidate = nextSuggestion,
-           !upcoming.items.isEmpty || next == .stop {
-            start(candidate,library:library,jump:0,continuing:true,forcedPlay:true)
+           upcoming.queued(after:source,mode:mode) != nil || next == .stop {
+            start(candidate,library:library,jump:0,part:candidate.cid > 0 ? candidate.cid : nil,continuing:true,forcedPlay:true)
             return
         }
         switch next {

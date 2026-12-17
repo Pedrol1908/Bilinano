@@ -4,6 +4,7 @@ import SwiftUI
 struct History: View {
     @Environment(Library.self) private var library
     @State private var online = false
+    @AppStorage("privateMode") private var privateMode = false
     @State private var page = CursorPage<Media>()
     @State private var filter = ""
     @State private var content = HistoryContentFilter.all
@@ -29,6 +30,19 @@ struct History: View {
                 if online && content != .all && content != .video {
                     Text("云端历史按视频取回，切到“本机”才能按番剧、直播或专栏筛选。")
                         .font(.footnote).foregroundStyle(.secondary).listRowSeparator(.hidden)
+                }
+                if !online,!privateMode,filter.isEmpty,content == .all || content == .video,
+                   library.videoQueue.lineup.count > 1,let current = library.videoQueue.current {
+                    NavigationLink {
+                        Detail(item:current)
+                    } label: {
+                        Label {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text("继续待播队列").font(.subheadline.weight(.medium))
+                                Text(current.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        } icon: { Image(systemName:"text.line.first.and.arrowtriangle.forward") }
+                    }.accessibilityIdentifier("history-continue-queue")
                 }
                 if library.historyScope.separate,let profile = library.historyUser {
                     Label("观看历史 · " + profile.name,systemImage:"person.crop.circle").font(.footnote)

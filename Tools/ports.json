@@ -62,6 +62,7 @@
   ],
   "EpisodeGuide.swift EpisodePanel.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoDisplayPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
@@ -418,15 +419,16 @@
     "app/src/main/java/com/android/purebilibili/feature/login/OfficialQrAuthorizationContent.kt"
   ],
   "History.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/PersonalRecapScreen.kt"
   ],
   "Watch.swift PlayerTools.swift ShelfBrowser.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuFilterPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/components/LiveChatSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/FavoriteManagementPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterScreen.kt",
@@ -712,10 +714,10 @@
     "app/src/test/java/com/android/purebilibili/data/repository/PlaybackHeartbeatPolicyTest.kt"
   ],
   "Library.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadAssetPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/policy/BangumiResumePolicy.kt",
@@ -760,13 +762,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerAspectRatioSession.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionEffects.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoDisplayPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadListNavigationPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoff.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
@@ -845,8 +847,14 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/resolver/NextPlaybackResolver.kt",
     "app/src/main/java/com/android/purebilibili/core/store/EndScreenNextPromptPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerUpNextAndDrawerOverlays.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/resolver/NextPlaybackResolverTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlayInOrderNextPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistManagerShufflePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistMemoryCheckpointTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistTransportPreferencesTest.kt",
     "app/src/test/java/com/android/purebilibili/core/store/EndScreenNextPromptPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt"
   ],

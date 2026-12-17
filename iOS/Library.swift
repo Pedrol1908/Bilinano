@@ -44,6 +44,37 @@ private struct Shelf: Codable {
     private var shelf = Shelf()
     private var shelfName: String { "library-\(account?.id ?? 0).json" }
     private(set) var historyScope = HistoryScope()
+    // Independent from watch later, history and the listening queue. The main
+    // actor serializes edits and atomic writes, including the final selection.
+    private var savedVideoQueue = VideoUpNext()
+    private var temporaryVideoQueue = VideoUpNext()
+    private var queueIsPrivate:Bool { UserDefaults.standard.bool(forKey:"privateMode") }
+    private var queueFile:String {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--queue-check") { return "ui-test-video-queue.json" }
+        #endif
+        return "video-queue-\(historyScope.primary)-\(historyScope.history).json"
+    }
+    var videoQueue:VideoUpNext {
+        if privacy.locked { return VideoUpNext() }
+        return queueIsPrivate ? temporaryVideoQueue : savedVideoQueue
+    }
+    func resetTemporaryQueue() {
+        temporaryVideoQueue = VideoUpNext()
+        seasonPlayback = nil
+    }
+    func editVideoQueue(scope:HistoryScope,revision:UUID,_ change:(inout VideoUpNext)->Void) {
+        guard !privacy.locked,scope.accepts(historyScope,loggedIn:account?.id) else { return }
+        var queue = videoQueue
+        guard queue.revision == revision else { return }
+        change(&queue)
+        guard queue.revision != revision else { return }
+        if queueIsPrivate { temporaryVideoQueue = queue; return }
+        do {
+            try LibraryFiles.write(queue.snapshot,name:queueFile)
+            savedVideoQueue = queue
+        } catch { message = "保存待播队列失败 · \(error.localizedDescription)" }
+    }
     private(set) var seasonPlayback:SeasonPlayback?
     func didRenderEpisode(_ item:Media,scope:HistoryScope) {
         guard scope.accepts(historyScope,loggedIn:account?.id),let current = SeasonPlayback(item),
@@ -60,8 +91,9 @@ private struct Shelf: Codable {
         }
     }
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
-        if scope != historyScope { seasonPlayback = nil }
+        if scope != historyScope { resetTemporaryQueue() }
         historyScope = scope
+        savedVideoQueue = VideoUpNext(stored:LibraryFiles.read(PlaylistSnapshot.self,name:queueFile))
         historyUser = user
         syncFailure = nil
         alternateShelf = scope.separate ? (LibraryFiles.read(Shelf.self,name:"library-\(scope.history).json") ?? Shelf()) : nil

@@ -1050,7 +1050,7 @@ struct DetailPlayer: View {
                                     ForEach(related,id:\.key) { video in
                                         HStack(spacing:4) {
                                             VideoCard(item:video,compact:true,onOpen:{ chooseRelated(video) })
-                                            if engine.canShowDrawer,VideoUpNext.valid(video,current:entry.bv) {
+                                            if engine.canShowDrawer,VideoUpNext.valid(video,current:entry) {
                                                 DrawerActions(engine:engine,item:video)
                                             }
                                         }.id(video.key)
