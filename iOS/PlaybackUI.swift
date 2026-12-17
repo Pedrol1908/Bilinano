@@ -318,6 +318,97 @@ struct VideoActionBar: View {
     }
 }
 
+// Shared title details stay expanded or collapsed when the player switches tabs.
+struct VideoIntroduction:View {
+    let text:AttributedString
+    let tags:[String]
+    @Binding var choice:Bool?
+    @Binding var tagBounds:CGRect
+    @Binding var route:DescriptionDestination?
+    @AppStorage("videoInfoDefaultExpanded") private var expandByDefault = false
+    private var expanded:Binding<Bool> {
+        Binding(get:{
+            choice ?? VideoInfoPolicy.initialExpanded(hasDescription:!text.characters.isEmpty,
+                                                       hasTags:!tags.isEmpty,defaultExpanded:expandByDefault)
+        },set:{ choice = $0 })
+    }
+
+    var body:some View {
+        if !text.characters.isEmpty || !tags.isEmpty {
+            Button {
+                expanded.wrappedValue.toggle()
+            } label: {
+                HStack(spacing:8) {
+                    Label(tags.isEmpty ? "视频简介" : (text.characters.isEmpty ? "视频标签" : "简介和标签"),
+                          systemImage:"text.alignleft")
+                    Spacer()
+                    Image(systemName:expanded.wrappedValue ? "chevron.up" : "chevron.down").font(.caption.bold())
+                }.font(.subheadline.weight(.medium)).frame(minHeight:44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            .accessibilityIdentifier("player-info-toggle")
+            .accessibilityValue(expanded.wrappedValue ? "已展开" : "已收起")
+            if expanded.wrappedValue {
+                VStack(alignment:.leading,spacing:12) {
+                    if !text.characters.isEmpty {
+                        Text(text).textSelection(.enabled).lineSpacing(4)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                            .environment(\.openURL,OpenURLAction { url in
+                                if let target = DescriptionDestination(url) {
+                                    route = target
+                                    return .handled
+                                }
+                                guard let safe = url.absoluteString.secureURL else { return .discarded }
+                                return .systemAction(safe)
+                            })
+                    }
+                    if !tags.isEmpty {
+                        ScrollView(.horizontal) {
+                            HStack {
+                                ForEach(tags,id:\.self) { tag in
+                                    NavigationLink { TagVideos(tag:tag) } label: {
+                                        Text("#" + tag).lineLimit(1).font(.footnote).padding(.horizontal,10).padding(.vertical,6)
+                                            .background(.quaternary,in:Capsule())
+                                    }
+                                }
+                            }
+                        }.scrollIndicators(.hidden)
+                        .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { tagBounds = $0 }
+                        .onDisappear { tagBounds = .zero }
+                    }
+                }.font(.subheadline)
+            }
+        }
+    }
+}
+
+private struct ActionConfirmation:Identifiable {
+    let id = UUID()
+    let target:String
+    let message:String
+    var like = false
+}
+
+private struct ActionFeedback:View {
+    let confirmation:ActionConfirmation
+    let expanded:Bool
+    var body:some View {
+        GeometryReader { geo in
+            let bottom = expanded ? 108.0 : 16.0
+            let placement = confirmation.like ? VideoInfoPolicy.likeBurst(bottomInset:bottom) :
+                VideoInfoPolicy.feedbackPlacement(fullscreen:expanded,landscape:geo.size.width > geo.size.height,bottomInset:bottom)
+            Label(confirmation.message,systemImage:confirmation.like ? "hand.thumbsup.fill" : "checkmark.circle.fill")
+                .font(.subheadline.weight(.semibold)).lineLimit(2)
+                .padding(.horizontal,16).padding(.vertical,10)
+                .background(.regularMaterial,in:Capsule())
+                .shadow(color:.black.opacity(0.12),radius:6,y:2)
+                .padding(.bottom,min(CGFloat(placement.bottomInset),geo.size.height * 0.45))
+                .padding(.horizontal,CGFloat(placement.sideInset))
+                .frame(maxWidth:.infinity,maxHeight:.infinity,
+                       alignment:placement.anchor == .bottomTrailing ? .bottomTrailing : .bottom)
+        }.allowsHitTesting(false)
+    }
+}
+
 struct DetailPlayer: View {
     let item: Media
     var jump: Int? = nil
@@ -351,7 +442,18 @@ struct DetailPlayer: View {
     @State private var leavingDetail = false
     @State private var playerHostSize = CGSize.zero
     @AppStorage("chapterPosition") private var chapterPosition = 1
-    @State private var relatedError: String?
+    @AppStorage("activeRules") private var activeRules = ""
+    @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
+    @AppStorage("homeHiddenMids") private var hiddenMids = ""
+    @AppStorage("homeHiddenKeywords") private var hiddenKeywords = ""
+    @State private var relatedError:String?
+    @State private var relatedSource:[Media] = []
+    @State private var relatedKey = ""
+    @State private var relatedRoute:Media?
+    @State private var departure = RelatedDeparture()
+    @State private var heldParent:RelatedReturn?
+    @State private var awaitingAnchor:RelatedRowAnchor?
+    @State private var restoreScroll:RelatedScrollTarget?
     @State private var warmDiscussion:VideoCommentPage?
     @State private var relatedRetry = 0
     @State private var preparingRelated = false
@@ -367,7 +469,15 @@ struct DetailPlayer: View {
     @State private var reloadActions = 0
     @State private var updatingFolders:ActionTarget?
     @State private var unfollow:ActionTarget?
-    @State private var showSummary = false
+    @State private var showSummary:Bool?
+    @State private var descriptionRoute:DescriptionDestination?
+    @State private var confirmation:ActionConfirmation?
+    @State private var statsForOwner:[String] = []
+    @State private var statsKey = ""
+    private var ownerKey:String {
+        guard engine.detailConfirmed,!engine.offline,entry.episode == 0,entry.mid > 0 else { return "" }
+        return "\(entry.bv)/\(entry.mid)/\(library.historyScope.session)"
+    }
     @State private var coinTarget:ActionTarget?
     @State private var tripleTarget:ActionTarget?
     @State private var pickingCache = false
@@ -452,6 +562,16 @@ struct DetailPlayer: View {
             if drawerOpen {
                 PlayerDrawer(engine:engine,open:$drawerOpen)
                     .transition(.move(edge:.trailing).combined(with:.opacity))
+            }
+        }
+        .overlay {
+            if let confirmation,confirmation.target == target?.id {
+                ActionFeedback(confirmation:confirmation,expanded:expanded)
+                    .task(id:confirmation.id) {
+                        AccessibilityNotification.Announcement(confirmation.message).post()
+                        try? await Task.sleep(for:.seconds(2))
+                        if !Task.isCancelled,self.confirmation?.id == confirmation.id { self.confirmation = nil }
+                    }
             }
         }
         .animation(.easeOut(duration:0.2),value:drawerOpen)
@@ -578,31 +698,41 @@ struct DetailPlayer: View {
         playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput))
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
-        .onChange(of:library.ready,initial:true) {
-            if library.ready, engine.original == nil {
-                engine.playlist = playlist
-                engine.watchLater = watchLater
-                start()
-            }
-        }
+        .onAppear { enterPlayback() }
+        .onChange(of:library.ready) { enterPlayback() }
+        .onChange(of:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords]) { projectRelated() }
+        .onChange(of:area) { if area != 0 { restoreScroll = nil; awaitingAnchor = nil } }
+        .onChange(of:relatedRoute) { if relatedRoute == nil { departure.cancel() } }
         .task(id:custom && playerHeat ? engine.heatKey : "") {
             await engine.loadHeat(custom && playerHeat ? engine.heatKey : "")
         }
         .onReceive(NotificationCenter.default.publisher(for:.sponsorChanged)) { _ in engine.refreshSponsor() }
         .onChange(of:editing) { engine.interacting = editing }
-        .onChange(of:entry.id) { drawerOpen = false; relatedError = nil; area = 0 }
+        .onChange(of:entry.id) {
+            drawerOpen = false; relatedError = nil; area = 0
+            showSummary = nil; confirmation = nil
+        }
         .onChange(of:expanded) { if !expanded { drawerOpen = false } }
         .onChange(of:engine.canShowDrawer) { if !engine.canShowDrawer { drawerOpen = false } }
         .onChange(of:drawerUnavailable) {
             drawerOpen = false
         }
         .onChange(of:library.historyScope) {
-            updatingFolders = nil; unfollow = nil; coinTarget = nil; tripleTarget = nil
-            if !engine.reloadAfterLogin() { close() }
+            updatingFolders = nil; unfollow = nil; coinTarget = nil; tripleTarget = nil; confirmation = nil
+            relatedSource = []; relatedKey = ""; restoreScroll = nil; awaitingAnchor = nil
+            departure.cancel()
+            if heldParent != nil || !engine.reloadAfterLogin() { close() }
         }
         .onDisappear {
             let handoff = PlaybackHandoff.onDetailDisappear(fullScreen: !expanded && engine.inFullScreen, pictureInPicture: engine.inPictureInPicture, handedOff: library.pictureOwner?.delegate.engine === engine)
-            if handoff == .stop { engine.stop() }
+            if handoff == .stop {
+                if let child = relatedRoute,let parent = engine.source,engine.detailConfirmed {
+                    heldParent = departure.commit(child,parent:parent,session:library.historyScope,
+                                                  seconds:engine.clock,playing:engine.relatedPlaybackIntent)
+                }
+                departure.cancel()
+                engine.stop()
+            }
         }
         #if DEBUG && targetEnvironment(simulator)
         .task { await exercisePlayback() }
@@ -624,10 +754,20 @@ struct DetailPlayer: View {
                 engine.storyUnavailable(for:key)
             }
         }
-        .task(id: engine.ready ? entry.bv : "") {
+        .task(id:ownerKey) {
+            let key = ownerKey, mid = entry.mid
+            guard !key.isEmpty,key != statsKey else { return }
+            if let card = try? await Service.shared.request(.getUserCard,["mid":String(mid),"photo":"false"]),
+               !Task.isCancelled,key == ownerKey {
+                statsForOwner = VideoInfoPolicy.cardLabels(card,owner:mid)
+                statsKey = key
+            }
+        }
+        .task(id:engine.ready ? ownerKey + "/" + entry.bv : "") {
+            let video = entry.bv
             tags = []
             guard engine.ready,entry.episode == 0, !entry.bv.isEmpty, !engine.offline else { return }
-            if let list = try? await Service.shared.request(.getVideoTags,["bvid":entry.bv]), !Task.isCancelled {
+            if let list = try? await Service.shared.request(.getVideoTags,["bvid":video]), !Task.isCancelled,entry.bv == video {
                 var seen = Set<String>()
                 tags = list.list.map { $0["tag_name"].text.trimmed }.filter { !$0.isEmpty && seen.insert($0).inserted }
             }
@@ -652,6 +792,15 @@ struct DetailPlayer: View {
     private var playbackSheets:some View {
         @Bindable var model = engine
         return playbackData.problem($model.notice)
+        .navigationDestination(item:$relatedRoute) { video in Detail(item:video) }
+        .navigationDestination(item:$descriptionRoute) { destination in
+            switch destination {
+            case .profile(let author): CatalogPage(parent:author)
+            case .video(let media,let at): Detail(item:media,jump:at)
+            case .topic(let key): TagVideos(tag:key)
+            case .users(let name): TagVideos(tag:name,people:true)
+            }
+        }
         .sheet(isPresented:$showingCaptions) {
             CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
         }
@@ -693,7 +842,7 @@ struct DetailPlayer: View {
                 if target?.id == request.id {
                     if actions?.target.id == request.id { actions?.applyFavorite(present) }
                     else { reloadActions += 1 }
-                    engine.notice = present ? "已收藏" : "已取消收藏"
+                    confirmation = ActionConfirmation(target:request.id,message:present ? "已收藏" : "已取消收藏")
                 }
             }
         }
@@ -847,15 +996,15 @@ struct DetailPlayer: View {
                             if !related.isEmpty {
                                 Text("相关推荐").font(.headline)
                                 LazyVStack(spacing: 8) {
-                                    ForEach(related) { video in
+                                    ForEach(related,id:\.key) { video in
                                         HStack(spacing:4) {
-                                            VideoCard(item:video,compact:true)
+                                            VideoCard(item:video,compact:true,onOpen:{ chooseRelated(video) })
                                             if engine.canShowDrawer,VideoUpNext.valid(video,current:entry.bv) {
                                                 DrawerActions(engine:engine,item:video)
                                             }
-                                        }
+                                        }.id(video.key)
                                     }
-                                }
+                                }.scrollTargetLayout()
                             } else if let relatedError {
                                 HStack {
                                     Text(relatedError).font(.caption).foregroundStyle(.secondary)
@@ -868,7 +1017,13 @@ struct DetailPlayer: View {
                     }.padding(.horizontal,16).padding(.vertical,12)
                 }
             }
-            .modifier(DiscussionPosition(memory:currentDiscussion,section:area,mediaKey:entry.key))
+            .modifier(DiscussionPosition(memory:currentDiscussion,section:area,mediaKey:entry.key,
+                                         related:area == 0 ? restoreScroll : nil))
+            .onScrollGeometryChange(for:Int.self) { geometry in
+                Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded())
+            } action: { _,y in
+                if area == 0 { departure.scrollY = Double(y) }
+            }
             .simultaneousGesture(freeDragGesture,including:returnEnabled ? .all : .subviews)
             .onScrollGeometryChange(for:Int.self) { geometry in
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
@@ -906,21 +1061,58 @@ struct DetailPlayer: View {
             try await Task.sleep(for:.milliseconds(34))
             guard key == detailKey else { return }
             async let comments:Void = first.load()
-            try await Task.sleep(for:.milliseconds(34))
-            guard key == detailKey else { return }
-            let rows = try? await Service.shared.related(current.bv)
-            try Task.checkCancellation()
-            guard key == detailKey else { return }
-            if let rows { engine.recommendations = rows } else { relatedError = "相关推荐暂不可用" }
+            // RelatedVideoPublicationGate. Let both success and failure finish primary loading first.
+            while engine.busy {
+                try await Task.sleep(for:.milliseconds(80))
+                guard key == detailKey else { return }
+            }
+            guard key == detailKey,!Task.isCancelled else { return }
+            if relatedKey != key {
+                let rows = try await Service.shared.related(current.bv)
+                try Task.checkCancellation()
+                guard key == detailKey else { return }
+                relatedSource = rows
+                relatedKey = key
+            }
+            projectRelated()
             preparingRelated = false
             _ = await comments
         } catch {
             if !Task.isCancelled,key == detailKey { relatedError = "相关推荐暂不可用" }
         }
     }
-    private func start() {
-        let initial = engine.original == nil
-        engine.start(engine.source ?? item,library:library,jump:initial ? jump : nil,forcedPlay:initial ? firstPlay : nil)
+    private func projectRelated() {
+        guard !relatedKey.isEmpty,relatedKey == detailKey,!engine.offline else { return }
+        let filters:[PaiRules] = activeRules.isEmpty ? [] : PaiRules.active(scope:"feed")
+        let visible = RelatedVideoPolicy.visible(relatedSource,current:entry.bv,hiddenVideos:hiddenBvids,
+                          hiddenAuthors:hiddenMids,keywords:hiddenKeywords,project:{ filters.transform($0) })
+        engine.recommendations = visible
+        relatedError = visible.isEmpty ? (relatedSource.isEmpty ? "暂时没有相关推荐" : "推荐内容已被过滤") : nil
+        if let anchor = awaitingAnchor {
+            restoreScroll = RelatedScrollTarget(anchor:anchor,items:visible)
+            awaitingAnchor = nil
+        }
+    }
+    private func chooseRelated(_ child:Media) {
+        guard relatedRoute == nil,engine.detailConfirmed,let parent = engine.source,
+              let row = related.firstIndex(where:{ $0.key == child.key }),!engine.inPictureInPicture else { return }
+        departure.select(child,row:row,parent:parent,session:library.historyScope)
+        restoreScroll = nil
+        relatedRoute = child
+    }
+    private func enterPlayback() {
+        guard library.ready,engine.original == nil else { return }
+        engine.playlist = playlist
+        engine.watchLater = watchLater
+        if let snapshot = heldParent {
+            heldParent = nil
+            guard snapshot.accepts(library.historyScope) else { close(); return }
+            awaitingAnchor = snapshot.anchor
+            engine.start(snapshot.parent,library:library,jump:snapshot.position,continuing:true,
+                         forcedPlay:snapshot.play,online:true)
+        } else {
+            engine.start(item,library:library,jump:jump,forcedPlay:firstPlay)
+        }
     }
     private func pageTab(_ title:String,_ id:Int) -> some View {
         Button { area = id } label: {
@@ -1022,9 +1214,15 @@ struct DetailPlayer: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Cover(entry.avatar, symbol: "person.fill").frame(width: 38,height: 38).clipShape(Circle())
-                if let user = Media.author(entry.mid, entry.name, entry.avatar) {
-                    NavigationLink(value: user) { Text(entry.name.or("UP 主空间")).font(.subheadline.bold()) }
-                } else { Text(entry.name.or("BiliPai")).font(.subheadline.bold()) }
+                VStack(alignment:.leading,spacing:3) {
+                    if let user = Media.author(entry.mid, entry.name, entry.avatar) {
+                        NavigationLink(value:user) { Text(entry.name.or("UP 主空间")).font(.subheadline.bold()) }
+                    } else { Text(entry.name.or("BiliPai")).font(.subheadline.bold()) }
+                    if !ownerKey.isEmpty,statsKey == ownerKey,!statsForOwner.isEmpty {
+                        Text(statsForOwner.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(2).minimumScaleFactor(0.85)
+                    }
+                }
                 Spacer()
                 if let request = target,request.owner != entry.mid,entry.mid > 0,let follows = reactions?.follows {
                     Button(follows ? "已关注" : "关注") {
@@ -1063,25 +1261,9 @@ struct DetailPlayer: View {
             }
             .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { chapterBounds = $0 }
             .onDisappear { chapterBounds = .zero }
-            if !tags.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(tags,id:\.self) { tag in
-                            NavigationLink { TagVideos(tag:tag) } label: {
-                                Text("#" + tag).lineLimit(1).font(.footnote).padding(.horizontal,10).padding(.vertical,6)
-                                    .background(.quaternary,in:Capsule())
-                            }
-                        }
-                    }
-                }.scrollIndicators(.hidden)
-                .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { tagBounds = $0 }
-                .onDisappear { tagBounds = .zero }
-            }
-            if !entry.details.isEmpty {
-                DisclosureGroup("简介", isExpanded: $showSummary) {
-                    Text(entry.details).frame(maxWidth: .infinity,alignment: .leading).textSelection(.enabled)
-                }.font(.subheadline).foregroundStyle(.secondary)
-            }
+            let rich = engine.episodeGuide.descriptionText
+            VideoIntroduction(text:rich.characters.isEmpty ? VideoInfoPolicy.linkedDescription(entry.details) : rich,
+                              tags:tags,choice:$showSummary,tagBounds:$tagBounds,route:$descriptionRoute)
         }
     }
     private var actionBar: some View {
@@ -1136,7 +1318,7 @@ struct DetailPlayer: View {
             try await Service.shared.perform(.dislike(!old),for:request)
             guard target?.id == request.id,!Task.isCancelled else { return }
             actions?.applyDislike(!old)
-            engine.notice = old ? "已取消点踩" : "已点踩"
+            confirmation = ActionConfirmation(target:request.id,message:old ? "已取消点踩" : "已点踩")
         } catch is CancellationError {
             return
         } catch {
@@ -1153,13 +1335,16 @@ struct DetailPlayer: View {
             if let follow {
                 guard request.video.mid > 0,request.video.mid != request.owner,previous.follows == !follow else { return }
                 _ = try await Service.shared.owned(.modifyRelation,["fid":String(request.video.mid),"act":follow ? "1" : "2"],user:request.owner)
-                if request.id == target?.id { actions?.follows = follow }
+                if request.id == target?.id,!Task.isCancelled {
+                    actions?.follows = follow
+                    confirmation = ActionConfirmation(target:request.id,message:follow ? "已关注" : "已取消关注")
+                }
             } else {
                 guard let wasLiked = previous.liked else { return }
                 try await Service.shared.perform(wasLiked ? .unlike : .like,for:request)
-                if request.id == target?.id {
+                if request.id == target?.id,!Task.isCancelled {
                     actions?.applyLike(!wasLiked)
-                    engine.notice = wasLiked ? "已取消点赞" : "已点赞"
+                    confirmation = ActionConfirmation(target:request.id,message:wasLiked ? "已取消点赞" : "已点赞",like:!wasLiked)
                 }
             }
         } catch is CancellationError { return }
@@ -1609,7 +1794,7 @@ struct RecoveryCheck:View {
             do {
                 try await engine.exerciseRecovery(library)
                 result = "备用视频和音频线路已恢复"
-                PlaybackCheck.report("Recovery passed: simulated decoder error to pinned AVC while paused, delayed video, delayed and missing audio keeping the video item, ordinary audio fallback, 96 kHz FLAC to 48 kHz AAC and back keeping video, single-file H.264/AAC, native rapid paused seeks, mute, sync calibration, paused and playing track replacement, synchronized 1.5x resume, speed lock, unlock, manual override with three synchronized advances, missing picture, wrong audio track, interruptions and offline P1/P2/P1. " + engine.playbackDiagnostics,name:"recovery")
+                PlaybackCheck.report("Recovery passed: simulated decoder error to pinned AVC while paused, delayed video, delayed and missing audio keeping the video item, ordinary audio fallback, 96 kHz FLAC to 48 kHz AAC and back keeping video, single-file H.264/AAC, native rapid paused seeks, mute, sync calibration, paused and playing track replacement, synchronized 1.5x resume, speed lock, unlock, manual override with three synchronized advances, missing picture, wrong audio track, interruption resume, manual pause and denied resumption, offline P1/P2/P1. " + engine.playbackDiagnostics,name:"recovery")
             } catch {
                 result = error.localizedDescription
                 PlaybackCheck.report("Recovery failed: " + result + " " + engine.playbackDiagnostics,name:"recovery")
@@ -1688,6 +1873,9 @@ struct PlayerActionsPreview: View {
     @State private var later = false
     @State private var saved = false
     @State private var failNextLike = false
+    @State private var testExpansion:Bool? = false
+    @State private var testBounds = CGRect.zero
+    @State private var testRoute:DescriptionDestination?
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
@@ -1740,6 +1928,10 @@ struct PlayerActionsPreview: View {
                     failNextLike.toggle()
                     status = failNextLike ? "下次点赞失败：开" : "下次点赞失败：关"
                 }.buttonStyle(.bordered).accessibilityIdentifier("actions-fail-like")
+                VideoIntroduction(text:VideoInfoPolicy.richDescription([
+                    Wire(["type":2,"raw_text":"创作成员","biz_id":7]),
+                    Wire(["raw_text":"  视频 BV1xx411c7mD · #音乐#"] )
+                ],fallback:""),tags:["音乐","创作"],choice:$testExpansion,tagBounds:$testBounds,route:$testRoute)
                 Text("播放器手势反馈（构造值）").font(.headline)
                 VStack(spacing:10) {
                     PlayerFeedbackPill(value:.volume(68,muted:false))

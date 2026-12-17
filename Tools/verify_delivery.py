@@ -195,7 +195,7 @@ def _player_png(report, preview, name, hashes):
     else:
         hashes[digest] = name + ".png"
     report.note("  [显示尺寸] %s %d × %d" % (name + ".png", info.display_width, info.display_height))
-    if name in ("player-inline", "player-actions", "player-actions-large"):
+    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction"):
         report.expect(info.orientation in (None, 1), "Unexpected inline screenshot orientation: %s" % name)
         report.expect(info.display_width < info.display_height, "Player screenshot direction mismatch: " + name)
     else:
@@ -295,6 +295,10 @@ def verify_preview(preview, build, report=None):
         controls.append("player-drawer")
     if build >= 134:
         controls.extend(["player-actions", "player-actions-large"])
+    if build >= 139:
+        controls.append("player-comments")
+    if build >= 140:
+        controls.append("player-introduction")
     for name in controls:
         _player_png(report, preview, name, hashes)
     if build >= 131:
@@ -307,6 +311,9 @@ def verify_preview(preview, build, report=None):
     if recovery is not None and build >= 133:
         report.expect("three synchronized advances" in recovery,
                       "Missing three synchronized track advances after manual speed change")
+    if recovery is not None and build >= 140:
+        report.expect("manual pause and denied resumption" in recovery,
+                      "Missing pause and denied resumption checks")
     jobs_text = report.read(preview / "jobs.txt")
     jobs = jobs_text.splitlines() if jobs_text is not None else []
     if jobs_text is not None:

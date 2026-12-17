@@ -192,7 +192,7 @@ extension Service {
     }
     func related(_ bv: String) async throws -> [Media] {
         let data = try await request(.getRelatedVideos, ["bvid":bv])
-        return data.list.compactMap { Media($0) }.filter { $0.bv != bv }.distinct()
+        return RelatedVideoPolicy.dedupe(data.list.compactMap { Media($0) }.filter { $0.bv != bv })
     }
 }
 

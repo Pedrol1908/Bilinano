@@ -483,6 +483,7 @@ import MediaPlayer
     @ObservationIgnored var playlist:[Media] = []
     var upcoming = VideoUpNext()
     var recommendations:[Media] = []
+    var relatedPlaybackIntent:Bool { requestedPlay && !interruption.active && error == nil }
     var canShowDrawer:Bool {
         guard let source,let library else { return false }
         return !audioOnly && !offline && !live && !usingProjection && !watchLater && playlist.isEmpty &&
@@ -647,7 +648,8 @@ import MediaPlayer
     @ObservationIgnored private var soundDeadline = PlaybackDeadline()
     private var mutedByUser = false
     @ObservationIgnored private var routeToken:NSObjectProtocol?
-    @ObservationIgnored private var interruptionToken:NSObjectProtocol?
+    @ObservationIgnored private var inactiveToken:NSObjectProtocol?
+    @ObservationIgnored private var resumptionToken:NSObjectProtocol?
     @ObservationIgnored private var interruption = PlaybackInterruption()
     private(set) var syncOffset = 0
     private(set) var routeLabel = "未识别"
@@ -722,16 +724,26 @@ import MediaPlayer
         updateRoute(session)
         guard routeToken == nil else { return }
         let token = iteration
-        interruptionToken = NotificationCenter.default.addObserver(forName:AVAudioSession.interruptionNotification,object:session,queue:.main) { [weak self] event in
-            let type = (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue
-            let options = (event.userInfo?[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
-            Task { @MainActor in
-                guard let self,self.iteration == token,let type,let reason = AVAudioSession.InterruptionType(rawValue:type) else { return }
-                switch reason {
-                case .began: self.interruptionBegan()
-                case .ended: self.interruptionEnded(allowed:AVAudioSession.InterruptionOptions(rawValue:options).contains(.shouldResume))
-                @unknown default: self.pause()
-                }
+        // iOS 27 separates the reason for deactivation from the later recommendation.
+        // An activation change initiated by this app must not arm automatic playback.
+        inactiveToken = NotificationCenter.default.addObserver(
+            forName:AVAudioSession.didBecomeInactiveNotification,object:session,queue:.main
+        ) { [weak self] event in
+            guard let context = event.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext,
+                  context.source == .system else { return }
+            MainActor.assumeIsolated {
+                guard let self,self.iteration == token else { return }
+                self.interruptionBegan()
+            }
+        }
+        resumptionToken = NotificationCenter.default.addObserver(
+            forName:AVAudioSession.resumptionRecommendationNotification,object:session,queue:.main
+        ) { [weak self] event in
+            let context = event.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
+            let allowed = context?.recommendation == .shouldResume
+            MainActor.assumeIsolated {
+                guard let self,self.iteration == token else { return }
+                self.interruptionEnded(allowed:allowed)
             }
         }
         routeToken = NotificationCenter.default.addObserver(forName:AVAudioSession.routeChangeNotification,object:session,queue:.main) { [weak self] note in
@@ -755,6 +767,7 @@ import MediaPlayer
         guard interruption.active else { return }
         let resume = interruption.end(allowed:allowed)
         guard resume,ready,error == nil,owner == library?.account?.id,
+              historyScope == nil || historyScope == library?.historyScope,
               storyPrompt == nil,!storySwitching,countdown.map({ $0 > Date.now }) ?? true else {
             if player.rate != 0 || sound.rate != 0 { pause() }
             return
@@ -916,7 +929,10 @@ import MediaPlayer
         let autoplay = forcedPlay ?? (continuing || audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true))
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
         func startPosition(_ resolved:Media) -> Int {
-            if let jump { return jump }
+            if let jump {
+                if continuing,input.cid > 0 { return RelatedReturn.seek(jump,from:input,to:resolved) }
+                return jump
+            }
             if watchLater && !explicitPart && historyScope?.separate != true {
                 return WatchPlayback.position(input,resolved:resolved,remember:remember,privateMode:defaults.bool(forKey:"privateMode"))
             }
@@ -2472,8 +2488,10 @@ import MediaPlayer
         if let saved = heldRate.release(force:true) { rate = saved; player.defaultRate = saved }
         if let routeToken { NotificationCenter.default.removeObserver(routeToken) }
         routeToken = nil
-        if let interruptionToken { NotificationCenter.default.removeObserver(interruptionToken) }
-        interruptionToken = nil
+        if let inactiveToken { NotificationCenter.default.removeObserver(inactiveToken) }
+        if let resumptionToken { NotificationCenter.default.removeObserver(resumptionToken) }
+        inactiveToken = nil
+        resumptionToken = nil
         interruption = PlaybackInterruption()
         runner?.cancel()
         runner = nil
@@ -3053,6 +3071,15 @@ extension Transport {
         pause()
         interruptionEnded(allowed:true)
         guard !playing,player.rate == 0,sound.rate == 0 else { throw Failure("手动暂停后不应自动恢复") }
+        play()
+        guard requestedPlay else { throw Failure("未能开始禁止恢复测试") }
+        interruptionBegan()
+        interruptionEnded(allowed:false)
+        interruptionEnded(allowed:true)
+        try await Task.sleep(for:.milliseconds(250))
+        guard !playing,!requestedPlay,player.rate == 0,sound.rate == 0 else {
+            throw Failure("系统不建议恢复时不应由迟到通知重新播放")
+        }
         try await exerciseAudioFormats()
         try await exerciseCachedParts(library,video:good,audio:audio)
         // Leave the preview on a valid advancing pair after the temporary cache was removed.

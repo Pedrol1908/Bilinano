@@ -307,6 +307,17 @@ final class PlayerTests:XCTestCase {
         expectValue(cache,"已缓存")
         XCTAssertTrue(cache.isSelected)
 
+        let intro = app.buttons["player-info-toggle"]
+        XCTAssertTrue(intro.waitForExistence(timeout:8))
+        expectValue(intro,"已收起")
+        intro.tap()
+        expectValue(intro,"已展开")
+        XCTAssertTrue(app.buttons["#音乐"].waitForExistence(timeout:8))
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-introduction.png"))
+        intro.tap()
+        expectValue(intro,"已收起")
+        XCTAssertFalse(app.buttons["#音乐"].exists)
+
         // Relaunch with an accessibility text size and dark appearance. The
         // adaptive grid must keep every action readable and at least 44 points.
         app.terminate()

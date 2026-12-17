@@ -88,7 +88,7 @@ def write_preview(folder, build=133):
         current = current.replace(V.CURRENT_FIXTURE_MARKER, V.LEGACY_FIXTURE_MARKER)
     (folder / "fixture-check.txt").write_text(current + "\n", encoding="utf-8")
     (folder / "recovery-check.txt").write_text(
-        "Recovery passed: manual override with three synchronized advances. api=0 video=0 audio=0 clock=42\n",
+        "Recovery passed: manual override with three synchronized advances. manual pause and denied resumption. api=0 video=0 audio=0 clock=42\n",
         encoding="utf-8")
     for key in ("loopback", "branch", "subtitles", "playback", "offline"):
         (folder / (key + "-check.txt")).write_text(
@@ -104,6 +104,10 @@ def write_preview(folder, build=133):
     if build >= 134:
         for i, name in enumerate(["player-actions", "player-actions-large"]):
             (folder / (name + ".png")).write_bytes(png_bytes(800, 1500, color=(48+i, 193, 127)))
+    if build >= 139:
+        (folder / "player-comments.png").write_bytes(png_bytes(800, 1500, color=(72, 182, 106)))
+    if build >= 140:
+        (folder / "player-introduction.png").write_bytes(png_bytes(800, 1500, color=(73, 182, 106)))
     for case in V.CASES + (["testPlayerActions"] if build >= 134 else []):
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -137,6 +141,25 @@ class VerifyDeliveryTests(unittest.TestCase):
         quiet = contextlib.redirect_stdout(io.StringIO())
         quiet.__enter__()
         self.addCleanup(quiet.__exit__, None, None, None)
+
+    def test_comment_and_intro_screens_are_distinct(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=140)
+            self.assertEqual(V.verify_preview(preview, 140).problems, [])
+            audio = preview / "recovery-check.txt"
+            original = audio.read_text(encoding="utf-8")
+            audio.write_text(original.replace("denied resumption", ""), encoding="utf-8")
+            self.assertTrue(any("denied resumption" in s for s in V.verify_preview(preview, 140).problems))
+            audio.write_text(original, encoding="utf-8")
+            intro = preview / "player-introduction.png"
+            comments = preview / "player-comments.png"
+            intro.write_bytes(comments.read_bytes())
+            self.assertTrue(any("Duplicate screenshot" in s for s in V.verify_preview(preview, 140).problems))
+            intro.unlink()
+            self.assertEqual(V.verify_preview(preview, 139).problems, [])
+            self.assertTrue(any(intro.name in s for s in V.verify_preview(preview, 140).problems))
+            comments.unlink()
+            self.assertTrue(any(comments.name in s for s in V.verify_preview(preview, 139).problems))
 
     def test_listen_cold_resume_136(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -3268,6 +3268,55 @@ do {
     check(!VideoStatusBarBackdrop.shouldRenderBlur(hasFrame: true, hasCover: false, collapseProgress: 0.2, reduceTransparency: true, increasedContrast: false) && VideoStatusBarBackdrop.fallbackOpacity(reduceTransparency: true, increasedContrast: false) == 1, "reduce transparency falls back to opaque readable backdrop")
 }
 
+// VideoInfoDisplayPolicy, VideoInfoSection and RelatedVideoNavigationReturnPolicyTest.
+do {
+    check(VideoInfoPolicy.initialExpanded(hasDescription:false,hasTags:true,defaultExpanded:true), "C01 only tags honor preference")
+    check(!VideoInfoPolicy.initialExpanded(hasDescription:true,hasTags:true,defaultExpanded:false), "C01 collapsed by default")
+    check(VideoInfoPolicy.cardLabels(Wire(["card":["mid":"9"],"follower":0,"archive_count":-1]),owner:9) == ["0粉丝"], "C01 actual zero in user card")
+    check(VideoInfoPolicy.cardLabels(Wire(["archive_count":"0","follower":true]),owner:9) == ["0视频"], "C01 invalid boolean cannot become a count")
+    check(VideoInfoPolicy.cardLabels(Wire(["card":["mid":"7"],"follower":0]),owner:9).isEmpty, "C01 ignore mismatched creator")
+    check(VideoInfoPolicy.likeBurst(bottomInset:0).anchor == .bottomTrailing, "C01 like above controls aligned to trailing edge")
+    let note = "🎧 https://www.bilibili.com/video/BV1xx411c7mD?t=42，bv1xx411c7mD #苹果# @甲"
+    let text = VideoInfoPolicy.linkedDescription(note)
+    check(String(text.characters) == note, "C01 preserve characters and punctuation")
+    let targets = text.runs.compactMap { $0.link }.compactMap { DescriptionDestination($0) }
+    let clip = Media(Wire(["bvid":"BV1xx411c7mD","title":"BV1xx411c7mD"]))!
+    check(targets == [.video(clip,42),.video(clip,nil),.topic("苹果"),.users("甲")],"C01 route links once and in source order")
+    let profile = VideoInfoPolicy.richDescription([Wire(["type":2,"raw_text":"作者","biz_id":"37"]),Wire(["raw_text":" 分享"])],fallback:"旧内容")
+    check(String(profile.characters) == "@作者 分享" && profile.runs.first?.link?.absoluteString == "https://space.bilibili.com/37","C01 desc_v2 uses exact MID")
+    check(String(VideoInfoPolicy.richDescription([Wire(["raw_text":"  "])],fallback:"简介").characters) == "简介","C01 blank segments fall back")
+    check(VideoInfoPolicy.descriptionTargets("file:///BV1xx411c7mD ftp://server/BV1xx411c7mD abBV1xx411c7mD").isEmpty, "C01 unsupported schemes and invalid boundaries")
+    check(DescriptionDestination(URL(string:"https://bilibili.com.invalid/video/BV1xx411c7mD")!) == nil &&
+          DescriptionDestination(URL(string:"https://www.bilibili.com/video/BV1xx411c7mD?p=3")!) == nil, "C01 never reinterpret other hosts or lose part selectors")
+}
+do {
+    let source = Media(Wire(["bvid":"BV0000000001","aid":1,"cid":1]))!
+    let a = Media(Wire(["bvid":"BV0000000002","aid":2,"cid":21,"title":"A","mid":7,"dimension":["width":100,"height":200]]))!
+    var a2 = a; a2.cid = 22; a2.title = "B"
+    let b = Media(Wire(["bvid":"BV0000000003","aid":3,"cid":31,"title":"C","mid":8]))!
+    let raw = [source,a,a,a2,b]
+    func projected(videos:String = "",owners:String = "",keywords:String = "") -> [Media] {
+        RelatedVideoPolicy.visible(raw,current:source.bv,hiddenVideos:videos,hiddenAuthors:owners,keywords:keywords,project:{ $0 })
+    }
+    check(projected() == [a,a2,b] && projected()[0].portrait, "C04 keep server order, both parts and dimensions")
+    check(projected(videos:b.bv,keywords:"a") == [a2] && projected(owners:"7") == [b], "C04 settings filter before continuing playback")
+    check(RelatedVideoPolicy.visible(raw,current:source.bv,hiddenVideos:"",hiddenAuthors:"",keywords:"",project:{ _ in nil }).isEmpty, "C04 all hidden")
+    let anchor = RelatedRowAnchor(bvid:a2.bv,cid:22,row:1,listIndex:3,offset:140)
+    check(anchor.indexAfterReorder([a2,a,b]) == 2 && anchor.indexAfterReorder([a,b,a2]) == 4 &&
+          anchor.indexAfterReorder([b,a2,a2]) == 3 && anchor.indexAfterReorder([a,b]) == nil, "C04 exact upstream reorder examples include header rows")
+    let gate = RelatedDeparture(), session = HistoryScope(primary:8)
+    gate.scrollY = 156
+    gate.select(a,row:0,parent:source,session:session)
+    gate.select(a2,row:1,parent:source,session:session)
+    let saved = gate.commit(a2,parent:source,session:session,seconds:33.8,playing:false)
+    check(saved?.position == 33 && saved?.play == false && saved?.anchor.offset == 156 && saved?.anchor.cid == 22, "C04 latest accepted row keeps paused parent")
+    check(saved?.accepts(HistoryScope(primary:8)) == false && saved?.accepts(session) == true, "C04 new session cannot replay another scope")
+    check(gate.commit(a2,parent:source,session:session,seconds:0,playing:true) == nil, "C04 committed once")
+    gate.select(b,row:2,parent:source,session:session)
+    check(gate.commit(b,parent:a2,session:session,seconds:0,playing:true) == nil, "C04 late return cannot replace new media")
+    check(RelatedReturn.seek(33,from:a,to:a2) == 0 && RelatedReturn.seek(33,from:a,to:a) == 33, "C04 no progress from a removed part")
+}
+
 // 677 continuation · C/D/E/F/G/H policy regressions. Constructed values only.
 do {
     check(VideoInfoPolicy.initialExpanded(hasDescription: false, hasTags: false, defaultExpanded: true) == false && VideoInfoPolicy.initialExpanded(hasDescription: true, hasTags: false, defaultExpanded: true), "C01 description expansion")
@@ -3301,7 +3350,7 @@ do {
     let m2 = Media(Wire(["bvid": "BV0000000002", "cid": 22, "title": "B"]))!
     let m3 = Media(Wire(["bvid": "BV0000000001", "cid": 23, "title": "A2"]))!
     let anchor = RelatedRowAnchor(bvid: "BV0000000002", cid: 22, row: 1, listIndex: 3, offset: 140)
-    check(anchor.indexAfterReorder([m1, m2, m3]) == 1 && anchor.indexAfterReorder([m1, m3, m2]) == 2 && anchor.indexAfterReorder([m1, m3]) == nil, "C04 return anchor uses BV and CID")
+    check(anchor.indexAfterReorder([m1, m2, m3]) == 3 && anchor.indexAfterReorder([m1, m3, m2]) == 4 && anchor.indexAfterReorder([m1, m3]) == nil, "C04 return anchor uses BV and CID")
     check(RelatedVideoPolicy.dedupe([m1, m3]).count == 2, "C04 distinct parts are not collapsed by BV")
     var prefs = PlaylistTransportPreferences(); let baseTransport = PlaylistTransport(playlistMode: .repeatAll, shuffleEnabled: false); prefs.restore(baseTransport)
     let temporary = prefs.request(PlaylistTransport(playlistMode: .repeatOne, shuffleEnabled: true))

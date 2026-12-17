@@ -117,6 +117,7 @@ struct VideoCard: View {
     var aspect: CGFloat? = nil
     @AppStorage("coverRatio") private var ratioID = CardRatio.standard.rawValue
     var compact = false
+    var onOpen:(() -> Void)? = nil
     var later = false
     var playlist:[Media] = []
     @Environment(Library.self) private var library
@@ -183,7 +184,8 @@ struct VideoCard: View {
     }
     var body: some View {
         Group {
-            if playlist.isEmpty { NavigationLink(value:item) { cardLabel } }
+            if let onOpen { Button(action:onOpen) { cardLabel } }
+            else if playlist.isEmpty { NavigationLink(value:item) { cardLabel } }
             else { NavigationLink { Detail(item:item,playlist:playlist,watchLater:later) } label: { cardLabel } }
         }
         .buttonStyle(.plain)

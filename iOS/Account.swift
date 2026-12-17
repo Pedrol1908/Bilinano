@@ -173,6 +173,7 @@ struct SettingsPage: View {
     @AppStorage("listenVideoAutoResume") private var listenVideoAutoResume = false
     @AppStorage("skipOpEd") private var skipOpEd = false
     @AppStorage("remember") private var remember = true
+    @AppStorage("videoInfoDefaultExpanded") private var expandInfo = false
     @AppStorage("showOnlineCount") private var online = false
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("opacity") private var opacity = 0.9
@@ -239,6 +240,7 @@ struct SettingsPage: View {
                         Text("启动后首次进入时，续播上次听到的曲目。需开启进度记忆并关闭隐私模式。")
                     }.disabled(privateMode || !remember)
                     Toggle("播放页显示在线人数",isOn:$online)
+                    Toggle("默认展开视频简介和标签",isOn:$expandInfo)
                     Toggle("显示弹幕", isOn: $danmaku)
                     NavigationLink("音质与视频编码") { TrackSettings() }
                     NavigationLink("字幕偏好与样式") { CaptionAppearance() }

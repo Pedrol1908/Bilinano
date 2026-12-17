@@ -225,6 +225,7 @@ struct CatalogPage: View {
 
 struct TagVideos: View {
     let tag:String
+    var people = false
     @State private var page = Pages()
     var body: some View {
         ScrollView {
@@ -232,10 +233,10 @@ struct TagVideos: View {
                 ForEach(page.items) { item in VideoCard(item:item,compact:true) }
                 PagerFooter(page:page) { await load(false) }
             }.padding(12)
-        }.navigationTitle("#" + tag)
+        }.navigationTitle((people ? "@" : "#") + tag)
             .task { if page.items.isEmpty { await load(true) } }.refreshable { await load(true) }
     }
     private func load(_ reset:Bool) async {
-        await page.fetch(reset:reset) { try await Service.shared.search(tag,kind:.video,order:"",page:$0+1) }
+        await page.fetch(reset:reset) { try await Service.shared.search(tag,kind:people ? .bili_user : .video,order:"",page:$0+1) }
     }
 }

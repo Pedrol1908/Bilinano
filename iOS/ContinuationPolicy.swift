@@ -463,6 +463,36 @@ enum AdvancedDanmakuParser {
 
 // C01 VideoInfoDisplayPolicy / VideoActionFeedbackPolicy.
 struct VideoFeedbackPlacement: Equatable, Sendable { enum Anchor: Equatable, Sendable { case bottomCenter, bottomTrailing }; let anchor: Anchor; let bottomInset: Double; let sideInset: Double }
+// In-app routes for VideoInfoSection. Preserve unsupported part selectors on the website.
+enum DescriptionDestination: Hashable {
+    case video(Media,Int?), profile(Media), topic(String), users(String)
+    init?(_ link:URL) {
+        guard let url = link.absoluteString.biliLink,let host = url.host?.lowercased(),
+              let components = URLComponents(url:url,resolvingAgainstBaseURL:false) else { return nil }
+        let parts = url.path.split(separator:"/").map(String.init)
+        let query = components.queryItems ?? []
+        func value(_ name:String) -> String? { query.first { $0.name == name }?.value }
+        switch host {
+        case "bilibili.com","www.bilibili.com","m.bilibili.com":
+            guard parts.count == 2,parts[0] == "video",parts[1].uppercased().hasPrefix("BV"),
+                  value("p") == nil || value("p") == "1" else { return nil }
+            let id = "BV" + String(parts[1].dropFirst(2))
+            guard let item = Media(Wire(["bvid":id,"title":id])) else { return nil }
+            let at = value("t").flatMap { Int($0) }.flatMap { (0...604800).contains($0) ? $0 : nil }
+            self = .video(item,at)
+        case "space.bilibili.com":
+            guard parts.count == 1,let mid = Int(parts[0]),let author = Media.author(mid,"UP 主") else { return nil }
+            self = .profile(author)
+        case "search.bilibili.com":
+            guard let key = value("keyword")?.trimmed,!key.isEmpty else { return nil }
+            if parts == ["all"] { self = .topic(key) }
+            else if parts == ["upuser"] { self = .users(key) }
+            else { return nil }
+        default: return nil
+        }
+    }
+}
+
 enum VideoInfoPolicy {
     static func initialExpanded(hasDescription: Bool, hasTags: Bool, defaultExpanded: Bool) -> Bool { defaultExpanded && (hasDescription || hasTags) }
     static func ownerStats(followers: Int?, videos: Int?, format: (Int) -> String = { String($0) }) -> [String] {
@@ -471,23 +501,79 @@ enum VideoInfoPolicy {
         if let videos, videos >= 0 { rows.append(format(videos) + "视频") }
         return rows
     }
-    static func descriptionTargets(_ text: String) -> [String] {
-        var targets: [String] = []
-        let ns = text as NSString
-        let url = try? NSRegularExpression(pattern: "(?:https?|ftp|file)://[^\\s]+", options: [.caseInsensitive])
-        var occupied: [NSRange] = []
-        for m in url?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] { occupied.append(m.range); targets.append(ns.substring(with: m.range)) }
-        let bv = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9])BV[a-zA-Z0-9]{10}(?![A-Za-z0-9])", options: [.caseInsensitive])
-        for m in bv?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
-            if occupied.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) { continue }
-            let id = ns.substring(with: m.range); targets.append("https://www.bilibili.com/video/" + id)
+    static func cardLabels(_ data:Wire,owner:Int) -> [String] {
+        guard owner > 0,!data["card"]["mid"].exists || data["card"]["mid"].int == owner else { return [] }
+        return ownerStats(followers:data["follower"].actionCount.intValue,
+                          videos:data["archive_count"].actionCount.intValue,format:Format.count)
+    }
+    // VideoInfoSection gives URLs precedence over inline IDs, topics and @mentions.
+    // Keep unsupported schemes as plain text and never turn their path into a BV link.
+    private static let matchers:[NSRegularExpression] = [
+        #"(?i)(?:https?|ftp|file)://[-a-zA-Z0-9+&@#/%?=~_|!:,.;]*[-a-zA-Z0-9+&@#/%=~_|]"#,
+        #"(?i)(?<![A-Za-z0-9])BV[a-zA-Z0-9]{10}(?![A-Za-z0-9])"#,
+        #"#[^#\s，。,.!?！？；;:：、]+#?"#,
+        #"@[^\s@,，。:：;；!！?？/\\]{1,32}"#
+    ].compactMap { try? NSRegularExpression(pattern:$0) }
+
+    static func linkedDescription(_ text:String) -> AttributedString {
+        let range = NSRange(text.startIndex...,in:text)
+        var matches:[(NSRange,URL?)] = []
+        var claimed = IndexSet()
+        for (kind,regex) in matchers.enumerated() {
+            for match in regex.matches(in:text,range:range) {
+                let span = match.range.location..<NSMaxRange(match.range)
+                guard !claimed.intersects(integersIn:span),let part = Range(match.range,in:text) else { continue }
+                let word = String(text[part])
+                let url:URL?
+                switch kind {
+                case 0: url = word.secureURL
+                case 1: url = URL(string:"https://www.bilibili.com/video/BV" + String(word.dropFirst(2)))
+                default:
+                    let key = kind == 2 ? word.trimmingCharacters(in:CharacterSet(charactersIn:"#")) : String(word.dropFirst())
+                    guard !key.isEmpty else { continue }
+                    var link = URLComponents()
+                    link.scheme = "https"; link.host = "search.bilibili.com"
+                    link.path = kind == 2 ? "/all" : "/upuser"
+                    link.queryItems = [URLQueryItem(name:"keyword",value:key)]
+                    url = link.url
+                }
+                claimed.insert(integersIn:span)
+                matches.append((match.range,url))
+            }
         }
-        return targets
+        var result = AttributedString()
+        var from = text.startIndex
+        for (span,url) in matches.sorted(by:{ $0.0.location < $1.0.location }) {
+            guard let range = Range(span,in:text) else { continue }
+            result.append(AttributedString(String(text[from..<range.lowerBound])))
+            var label = AttributedString(String(text[range]))
+            label.link = url
+            result.append(label)
+            from = range.upperBound
+        }
+        result.append(AttributedString(String(text[from...])))
+        return result
+    }
+    static func richDescription(_ segments:[Wire],fallback:String) -> AttributedString {
+        var result = AttributedString()
+        for segment in segments {
+            let raw = segment["raw_text"].text
+            let id = segment["biz_id"].int
+            if segment["type"].int == 2,id > 0,!raw.trimmed.isEmpty {
+                var user = AttributedString("@" + raw)
+                user.link = URL(string:"https://space.bilibili.com/\(id)")
+                result.append(user)
+            } else { result.append(linkedDescription(raw)) }
+        }
+        return String(result.characters).trimmed.isEmpty ? linkedDescription(fallback) : result
+    }
+    static func descriptionTargets(_ text:String) -> [String] {
+        linkedDescription(text).runs.compactMap { $0.link?.absoluteString }
     }
     static func feedbackPlacement(fullscreen: Bool, landscape: Bool, bottomInset: Double) -> VideoFeedbackPlacement {
         fullscreen && landscape ? VideoFeedbackPlacement(anchor:.bottomTrailing,bottomInset:bottomInset,sideInset:bottomInset) : VideoFeedbackPlacement(anchor:.bottomCenter,bottomInset:bottomInset,sideInset:0)
     }
-    static func likeBurst(bottomInset: Double) -> VideoFeedbackPlacement { VideoFeedbackPlacement(anchor:.bottomCenter,bottomInset:bottomInset + 64,sideInset:16) }
+    static func likeBurst(bottomInset: Double) -> VideoFeedbackPlacement { VideoFeedbackPlacement(anchor:.bottomTrailing,bottomInset:bottomInset + 64,sideInset:16) }
 }
 final class CommentScrollMemory {
     final class Session { var index = 0; var offset = 0.0; let aid: Int; let sort: Int; init(aid: Int, sort: Int) { self.aid = aid; self.sort = sort } }
@@ -523,8 +609,59 @@ enum CommentReplyPolicy {
 }
 enum RelatedVideoPolicy {
     static func filter(_ items: [Media], predicate: (Media) -> Bool) -> [Media] { items.filter(predicate) }
-    static func dedupe(_ items: [Media]) -> [Media] {
-        var seen = Set<String>(); return items.filter { seen.insert("\($0.aid)#\($0.bv)#\($0.cid)").inserted }
+    static func dedupe(_ items:[Media]) -> [Media] {
+        var seen = Set<String>()
+        return items.filter { seen.insert($0.key).inserted }
+    }
+    static func visible(_ rows:[Media],current:String,hiddenVideos:String,hiddenAuthors:String,
+                        keywords:String,project:(Media) -> Media?) -> [Media] {
+        let candidates = rows.filter { $0.kind == .video && !$0.bv.isEmpty && $0.bv != current }
+        let filtered = HomeNotInterested.filter(candidates,bvids:HomeNotInterested.values(hiddenVideos),
+            mids:HomeNotInterested.mids(hiddenAuthors),keywords:HomeNotInterested.values(keywords))
+        return dedupe(filtered.compactMap(project))
+    }
+}
+
+struct RelatedReturn:Sendable {
+    let parent:Media
+    let session:HistoryScope
+    let position:Int
+    let play:Bool
+    let anchor:RelatedRowAnchor
+    func accepts(_ current:HistoryScope) -> Bool { current == session }
+    static func seek(_ position:Int,from:Media,to:Media) -> Int {
+        from.key == to.key ? max(0,position) : 0
+    }
+}
+
+// The link may disappear before the navigation has committed. Never pause in
+// the button handler. Only the still current departure can produce a snapshot.
+final class RelatedDeparture {
+    private let gate = RelatedNavigationGate()
+    private var pending:(() -> Void)?
+    private var accepted:RelatedRowAnchor?
+    private var sourceKey = ""
+    private var account:HistoryScope?
+    private var childKey = ""
+    var scrollY = 0.0
+    func select(_ item:Media,row:Int,parent:Media,session:HistoryScope) {
+        sourceKey = parent.key
+        account = session
+        childKey = item.key
+        let anchor = RelatedRowAnchor(bvid:item.bv,cid:item.cid,row:row,listIndex:row,offset:scrollY)
+        pending = gate.prepare { [weak self] in self?.accepted = anchor }
+    }
+    func commit(_ item:Media,parent:Media,session:HistoryScope,seconds:Double,playing:Bool) -> RelatedReturn? {
+        defer { cancel() }
+        guard parent.key == sourceKey,item.key == childKey,account == session else { return nil }
+        pending?()
+        guard let anchor = accepted else { return nil }
+        let at = seconds.isFinite ? Int(min(2_147_483_647,max(0,seconds))) : 0
+        return RelatedReturn(parent:parent,session:session,position:at,play:playing,anchor:anchor)
+    }
+    func cancel() {
+        gate.invalidate(); pending = nil; accepted = nil
+        sourceKey = ""; childKey = ""; account = nil
     }
 }
 final class RelatedNavigationGate {
@@ -537,7 +674,13 @@ final class RelatedNavigationGate {
 }
 struct RelatedRowAnchor: Equatable, Sendable {
     let bvid: String; let cid: Int; let row: Int; let listIndex: Int; let offset: Double
-    func indexAfterReorder(_ items: [Media]) -> Int? { items.firstIndex { $0.bv == bvid && $0.cid == cid } }
+    func indexAfterReorder(_ items:[Media]) -> Int? {
+        // RelatedVideoItem has a single column. Account for rows before the recommendations.
+        let matching = items.indices.filter { items[$0].bv == bvid && items[$0].cid == cid }
+        guard let closest = matching.min(by:{ abs($0 - row) < abs($1 - row) }) else { return nil }
+        return listIndex - row + closest
+    }
+    var key:String { "\(bvid)#\(cid)" }
 }
 
 // F02/F03 pure download safety helpers.

@@ -30,12 +30,14 @@ struct EpisodeGuide:Sendable {
     var team:[Contributor] = []
     var badges:[String] = []
     var coinLimit = 2
+    var descriptionText = AttributedString()
     var hasParts:Bool { groups.first?.id == -1 }
     var hasCollection:Bool { groups.contains { $0.id >= 0 } }
     var available:Bool { !groups.isEmpty }
 
     init() {}
     init(_ raw:Wire, media:Media, parts:[Part]) {
+        descriptionText = VideoInfoPolicy.richDescription(raw["desc_v2"].list,fallback:media.details)
         coinLimit = raw["copyright"].int == 2 ? 1 : 2
         if raw["is_upower_exclusive"].yes {
             badges.append(raw["is_upower_preview"].yes ? "充电专属 · 可试看" : "充电专属")

@@ -66,27 +66,47 @@ struct PictureStrip: View {
 
 // Remember the offset in SwiftUI points for this particular subject and sort.
 // A delayed callback must carry the session that produced it.
+struct RelatedScrollTarget:Hashable {
+    let id = UUID()
+    let key:String?
+    let offset:Double
+    init(anchor:RelatedRowAnchor,items:[Media]) {
+        // Use the actual scroll offset if the same row stayed in place. If the
+        // source has changed, locate the part by identity, never by BV alone.
+        let index = anchor.indexAfterReorder(items)
+        key = index != nil && index != anchor.listIndex ? anchor.key : nil
+        offset = max(0,anchor.offset)
+    }
+}
+
 struct DiscussionPosition:ViewModifier {
     let memory:VideoCommentPage?
     let section:Int
     let mediaKey:String
+    var related:RelatedScrollTarget? = nil
     @State private var position = ScrollPosition(edge:.top)
     @State private var scrolling:ObjectIdentifier?
     private struct Destination:Hashable {
         let session:ObjectIdentifier?
         let section:Int
         let key:String
+        let related:UUID?
     }
     func body(content:Content) -> some View {
         let session = memory?.current
         let id = session.map { ObjectIdentifier($0) }
-        let destination = Destination(session:id,section:section,key:mediaKey)
+        let destination = Destination(session:id,section:section,key:mediaKey,related:related?.id)
         content.scrollPosition($position)
             .task(id:destination) {
                 scrolling = nil
                 let y = session?.offset ?? 0
                 guard !Task.isCancelled else { return }
-                if y > 0 {
+                if section == 0,let related {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    if let key = related.key { position.scrollTo(id:key,anchor:.center) }
+                    else { position.scrollTo(y:CGFloat(related.offset)) }
+                } else if y > 0 {
                     // The retained cursor is rebound before the new panel can scroll.
                     await Task.yield()
                     guard !Task.isCancelled,memory?.current === session else { return }

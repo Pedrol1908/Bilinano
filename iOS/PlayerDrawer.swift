@@ -134,7 +134,7 @@ struct PlayerDrawer:View {
                     Text(current == 1 ? "可从相关推荐加入待播视频" : "暂无相关推荐")
                         .font(.subheadline).foregroundStyle(.secondary).padding(.top,40)
                 }
-                ForEach(rows) { video in
+                ForEach(rows,id:\.key) { video in
                     HStack(spacing:4) {
                         Button {
                             open = false
