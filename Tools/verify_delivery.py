@@ -305,6 +305,8 @@ def verify_preview(preview, build, report=None):
         controls.append("comment-reply")
     if build >= 144:
         controls.append("queue-resume")
+    if build >= 145:
+        controls.append("player-zoom")
     for name in controls:
         _player_png(report, preview, name, hashes)
     if build >= 131:
@@ -346,6 +348,10 @@ def verify_preview(preview, build, report=None):
                           "Video queue restore must run in a new process")
             report.expect(all(log.count(k) >= 2 for k in ("queue-current-102", "drawer-play-101", "queue-shuffle", "queue-loop")),
                           "Missing video queue selection and restart evidence")
+        if build >= 145:
+            gesture = re.search(r"^Viewport pinch percent (\d+) seek 8 -> (\d+) paused reset\s*$", log, re.M)
+            report.expect(gesture is not None and 101 < int(gesture[1]) <= 500 and 10 <= int(gesture[2]) <= 20
+                          and "pai-reset-zoom" in log, "Missing player pinch, paused seek or reset evidence")
         if build >= 143:
             report.expect(all(k in log for k in ("comment-reply-field", "comment-compose", "取消回复")),
                           "Missing direct reply and composer evidence")

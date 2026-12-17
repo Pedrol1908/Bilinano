@@ -61,7 +61,7 @@ final class PlayerTests:XCTestCase {
     @MainActor func testPlayerSurface() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","30","-videoFreeDragReturn","YES"]
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","30","-videoFreeDragReturn","YES","-speedGesture","2","-screenDrags","YES","-pinchZoomSnapAndBadgeEnabled","YES"]
         app.launch()
         defer {
             // Preserve the actual frame on failure, even before the first control is found.
@@ -116,6 +116,34 @@ final class PlayerTests:XCTestCase {
         let arrived = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label BEGINSWITH %@", "00:08"),object:clock)
         XCTAssertEqual(XCTWaiter.wait(for:[arrived],timeout:8),.completed)
         expectPlayLabel("播放")
+        let restore = app.buttons["pai-reset-zoom"]
+        XCTAssertFalse(restore.exists)
+        let beforeZoom = play.frame
+        app.pinch(withScale:2.0,velocity:1.4)
+        XCTAssertTrue(restore.waitForExistence(timeout:8))
+        let factor = Double(restore.value as? String ?? "") ?? 0
+        XCTAssertGreaterThan(factor,1.01)
+        XCTAssertLessThanOrEqual(factor,5)
+        XCTAssertTrue(clock.label.hasPrefix("00:08"))
+        expectPlayLabel("播放")
+        XCTAssertEqual(play.frame.midX,beforeZoom.midX,accuracy:2)
+        XCTAssertEqual(play.frame.width,beforeZoom.width,accuracy:2)
+        XCTAssertEqual(tools.value as? String,"1×")
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-zoom.png"))
+        // After both contacts lift, use one finger below the play button.
+        let drag = app.coordinate(withNormalizedOffset:CGVector(dx:0.42,dy:0.65))
+        drag.press(forDuration:0.07,thenDragTo:drag.withOffset(CGVector(dx:145,dy:0)),
+                   withVelocity:.slow,thenHoldForDuration:0.08)
+        let moved = XCTNSPredicateExpectation(predicate:NSPredicate(format:"NOT (label BEGINSWITH %@)","00:08"),object:clock)
+        XCTAssertEqual(XCTWaiter.wait(for:[moved],timeout:8),.completed)
+        let reached = Int(clock.label.dropFirst(3).prefix(2)) ?? -1
+        XCTAssertTrue((10...20).contains(reached))
+        XCTAssertEqual(Double(restore.value as? String ?? "") ?? 0,factor,accuracy:0.01)
+        expectPlayLabel("播放")
+        restore.tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout:6))
+        expectPlayLabel("播放")
+        print("Viewport pinch percent \(Int((factor*100).rounded())) seek 8 -> \(reached) paused reset")
         expand.tap()
         XCTAssertTrue(tools.waitForNonExistence(timeout:8))
         expectGeometry(wide:false)

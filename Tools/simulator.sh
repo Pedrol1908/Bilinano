@@ -255,7 +255,7 @@ for page in "${pages[@]}"; do
       if [[ -n "$runner" && -s "$runner/tmp/surface-diagnostic.png" ]]; then
         cp "$runner/tmp/surface-diagnostic.png" "build/surface-diagnostic.png"
       fi
-      for image in player-inline player-expanded player-drawer; do
+      for image in player-inline player-expanded player-drawer player-zoom; do
         if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
           cp "$runner/tmp/$image.png" "build/$image.png"
         else

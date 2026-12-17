@@ -232,8 +232,7 @@ struct PlayerSurface: View {
     @State private var shots: PlayerShots?
     @State private var requestedShots = false
     @AccessibilityFocusState private var focus: Bool
-    @State private var pinchBase: Double?
-    @State private var lastPanTranslation: CGSize = .zero
+    @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
     private var preview: Double? { drag?.time ?? engine.dragPreview }
     private var showing: Bool { visible || voiceOver || focus || !engine.playing || engine.buffering || preview != nil }
     private var delay: Int? {
@@ -456,62 +455,23 @@ struct PlayerSurface: View {
             }
         }
     }
-    private var pinchAllowed:Bool {
-        guard !engine.controlsLocked,!voiceOver,preview == nil,!drawerOpen,engine.storyPrompt == nil else { return false }
-        return PlayerZoomInput.allowsPinch(ready:engine.ready,audioOnly:engine.audioOnly,live:engine.live,
-            pictureInPicture:engine.inPictureInPicture,hasError:engine.error != nil)
-    }
-
-    private func zoomGesture(_ size:CGSize) -> some Gesture {
-        let width = Double(size.width)
-        let height = Double(size.height)
-        return MagnifyGesture()
-            .onChanged { value in
-                guard pinchAllowed else { return }
-                if pinchBase == nil { pinchBase = engine.zoomScale }
-                let center = (Double(value.startAnchor.x) * width, Double(value.startAnchor.y) * height)
-                engine.pinchZoom(base:pinchBase ?? engine.zoomScale,factor:Double(value.magnification),
-                    centroid:center,width:width,height:height)
+    @ViewBuilder private var restoreButton:some View {
+        if PlayerZoom.zoomed(engine.zoomScale),preview == nil,!drawerOpen,!engine.controlsLocked,
+           !engine.inPictureInPicture,engine.storyPrompt == nil,engine.ready {
+            Button {
+                engine.resetZoom(animated:true)
+                reveal()
+            } label: {
+                Label(zoomBadge ? String(format:"%.1f× · 还原",engine.zoomScale) : "还原画面",
+                      systemImage:"arrow.down.right.and.arrow.up.left")
+                    .font(.caption.bold().monospacedDigit()).padding(.horizontal,12)
+                    .frame(minHeight:36).background(.black.opacity(0.74),in:.capsule)
             }
-            .onEnded { _ in
-                defer { pinchBase = nil }
-                guard pinchAllowed else { return }
-                let video = engine.player.currentItem?.presentationSize ?? CGSize.zero
-                let fill = PlayerZoom.fillScale(width:width,height:height,
-                    videoWidth:Double(video.width),videoHeight:Double(video.height))
-                engine.finishZoom(snap:true,fill:fill,width:width,height:height)
-            }
-    }
-
-    private var panEnabled:Bool { pinchAllowed && engine.zoomScale > 1.01 && pinchBase == nil }
-    private func panGesture(_ size:CGSize) -> some Gesture {
-        let width = Double(size.width)
-        let height = Double(size.height)
-        return DragGesture(minimumDistance:2)
-            .onChanged { value in
-                guard panEnabled,PlayerZoomInput.allowsPan(scale:engine.zoomScale,pinching:pinchBase != nil,
-                    controlsVisible:showing,chapterPosition:position,startX:Double(value.startLocation.x),
-                    startY:Double(value.startLocation.y),width:width,height:height) else { return }
-                let dx = value.translation.width - lastPanTranslation.width
-                let dy = value.translation.height - lastPanTranslation.height
-                lastPanTranslation = value.translation
-                engine.panZoom(dx:Double(dx),dy:Double(dy),width:width,height:height)
-            }
-            .onEnded { _ in lastPanTranslation = .zero }
-    }
-
-    private func zoomableDisplay(_ size:CGSize) -> some View {
-        display(size)
-            .simultaneousGesture(zoomGesture(size),including:pinchAllowed ? .all : .subviews)
-            .simultaneousGesture(panGesture(size),including:panEnabled ? .all : .subviews)
-            .onChange(of:engine.source?.key) { pinchBase = nil; lastPanTranslation = .zero }
-            .onChange(of:pinchAllowed) { if !pinchAllowed { pinchBase = nil } }
-            .onChange(of:panEnabled) { if !panEnabled { lastPanTranslation = .zero } }
-            .onChange(of:size) { _,next in
-                if engine.zoomScale > 1.01 {
-                    engine.panZoom(dx:0,dy:0,width:Double(next.width),height:Double(next.height))
-                }
-            }
+            .accessibilityLabel("还原画面")
+            .accessibilityValue(String(format:"%.2f",engine.zoomScale))
+            .accessibilityIdentifier("pai-reset-zoom")
+            .padding(.leading,14).padding(.top,showing ? (position == 2 ? 76 : 48) : 12)
+        }
     }
 
     private func loadShots() async {
@@ -525,7 +485,15 @@ struct PlayerSurface: View {
     }
     var body:some View {
         GeometryReader { geo in
-            zoomableDisplay(geo.size)
+            display(geo.size)
+            .overlay(alignment:.topLeading) { restoreButton }
+            .onChange(of:geo.size) { _,next in
+                guard next.width > 1,next.height > 1 else { return }
+                if !expanded && !engine.verticalVideo { engine.resetZoom() }
+                else if PlayerZoom.zoomed(engine.zoomScale) {
+                    engine.panZoom(dx:0,dy:0,width:Double(next.width),height:Double(next.height))
+                }
+            }
             .overlay {
                 if preview == nil {
                     PlayerFeedbackLayer(engine:engine)
@@ -541,7 +509,10 @@ struct PlayerSurface: View {
             .onChange(of:engine.ready) { reveal() }
             .onChange(of:focus) { if focus { reveal() } }
             .onChange(of:engine.playing) { reveal() }
-            .onChange(of:expanded) { reveal() }
+            .onChange(of:expanded) {
+                if !expanded && !engine.verticalVideo { engine.resetZoom() }
+                reveal()
+            }
             .onChange(of:preview != nil) {
                 if preview == nil { reveal() }
                 else if geo.size.height >= (filmstrip ? 206 : 260) { requestedShots = true }

@@ -120,6 +120,9 @@ def write_preview(folder, build=133):
         lines.extend(["queue-current-102 drawer-play-101 queue-shuffle queue-loop"] * 2)
         lines.append("Video queue processes 9001 -> 9002")
         cases.append("testVideoQueueRestart")
+    if build >= 145:
+        (folder / "player-zoom.png").write_bytes(png_bytes(1500, 800, color=(28, 105, 214)))
+        lines.extend(["pai-reset-zoom", "Viewport pinch percent 204 seek 8 -> 14 paused reset"])
     for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -314,6 +317,23 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("Duplicate screenshot" in s for s in problems))
             self.assertTrue(any("Missing direct reply" in s for s in problems))
             self.assertEqual(V.verify_preview(preview, 142).problems, [])
+
+    def test_player_zoom_and_single_finger_seek_since_build_145(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=145)
+            self.assertEqual(V.verify_preview(preview, 145).problems, [])
+            image = preview / "player-zoom.png"
+            image.write_bytes((preview / "player-expanded.png").read_bytes())
+            log = preview / "player-tests.log"
+            text = log.read_text(encoding="utf-8")
+            for before, after in [("percent 204", "percent 100"), ("percent 204", "percent 501"),
+                                  ("8 -> 14", "8 -> 8"), ("paused reset", "reset"),
+                                  ("pai-reset-zoom", "other")]:
+                log.write_text(text.replace(before, after), encoding="utf-8")
+                problems = V.verify_preview(preview, 145).problems
+                self.assertTrue(any("Duplicate screenshot content" in s for s in problems))
+                self.assertTrue(any("Missing player pinch" in s for s in problems))
+            self.assertEqual(V.verify_preview(preview, 144).problems, [])
 
     def test_video_queue_checkpoint_since_build_144(self):
         with tempfile.TemporaryDirectory() as tmp:

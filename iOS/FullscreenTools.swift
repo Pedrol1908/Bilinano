@@ -36,7 +36,9 @@ import AVKit
             dim.isUserInteractionEnabled = false
             dim.backgroundColor = .black
             dim.alpha = 0
-            overlay.insertSubview(dim,at:0)
+            if overlay === engine.customScreen,let video = overlay.subviews.first {
+                overlay.insertSubview(dim,aboveSubview:video)
+            } else { overlay.insertSubview(dim,at:0) }
         }
         button.setImage(UIImage(systemName:"slider.horizontal.3"),for:.normal)
         button.backgroundColor = UIColor.black.withAlphaComponent(0.58)
@@ -71,6 +73,17 @@ import AVKit
             host.addGestureRecognizer(gesture)
         }
         showTools()
+    }
+    func suppressSingleFinger(_ active:Bool) {
+        if active {
+            mode = nil
+            engine.dragPreview = nil
+            if pressing { finishPress() }
+            engine.showFeedback(nil)
+        }
+        track.isEnabled = !active
+        hold.isEnabled = !active
+        reveal.isEnabled = !active
     }
     func unmount() {
         engine.dragPreview = nil

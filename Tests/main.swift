@@ -2191,6 +2191,57 @@ var frameMemory = FrameSession()
 frameMemory.set(.ratio4x3,for:"BV1")
 check(frameMemory.mode(for:"BV1",default:0) == .ratio4x3 && frameMemory.mode(for:"BV2",default:5) == .ratio16x9,"frame memory keeps the new modes")
 
+// VideoPlayerZoomGestureModifier, VideoPlayerSectionPolicyTest and
+// PlayerZoomGestureUiRegressionTest. Coordinates are in an unscaled 240pt viewport.
+do {
+    func pair(_ x:Double,_ y:Double,_ radius:Double) -> ViewportGesture.Sample {
+        ViewportGesture.Sample(x-radius,y,x+radius,y)!
+    }
+    let origin = pair(120,120,36)
+    check(ViewportGesture.Sample(0,0,0,0) == nil && ViewportGesture.Sample(.nan,0,0,1) == nil,
+          "two contacts must be separate and finite")
+    check(ViewportGesture.Sample(156,120,84,120) == origin,"contact order does not change the centroid")
+    check(!ViewportGesture.allowsTransform(full:false,verticalVideo:false,locked:false),"regular inline player leaves two fingers to chapters")
+    check(ViewportGesture.allowsTransform(full:false,verticalVideo:true,locked:false),"tall inline allows zoom")
+    check(ViewportGesture.allowsTransform(full:true,verticalVideo:false,locked:false),"expanded allows zoom")
+    check(!ViewportGesture.allowsTransform(full:true,verticalVideo:true,locked:true),"lock wins over zoom")
+    var pinch = ViewportGesture(start:origin,scale:1,canZoom:true,axis:2)
+    check(pinch.move(pair(122,119,39)) == .waiting,"pinch jitter stays below slop")
+    check(pinch.move(pair(120,120,72)) == .transform(anchor:origin,dx:0,dy:0,factor:2),"pinch wins over speed and applies initial span")
+    check(pinch.pinching,"pinch release may snap")
+    check(pinch.move(pair(150,112,90)) == .transform(anchor:pair(120,120,72),dx:30,dy:-8,factor:1.25),
+          "pinch continues with incremental scale and a moving midpoint")
+    check(pinch.move(pair(180,112,90)) == .transform(anchor:pair(150,112,90),dx:30,dy:0,factor:1),
+          "two-finger pan after pinch cannot acquire speed")
+    check(pinch.chapterFraction(elapsed:0.1,width:300) == nil,"a pinch cannot become a chapter tap")
+    let follow = PlayerZoom.pinch(x:10,y:-20,centroid:(160,100),dx:20,dy:12,old:2,new:3,width:240,height:240)
+    check(follow.x == 15 && follow.y == -8,"anchored zoom adds the new midpoint displacement exactly once")
+    var movement = ViewportGesture(start:origin,scale:2,canZoom:true,axis:2)
+    check(movement.move(pair(180,120,37)) == .transform(anchor:origin,dx:60,dy:0,factor:1),"parallel swipe on enlarged picture pans without stepping rate")
+    check(!movement.pinching,"parallel swipe must not trigger snap")
+    check(movement.move(pair(182,120,54)) == .transform(anchor:pair(180,120,37),dx:2,dy:0,factor:1.5),
+          "transition from parallel motion to pinch retains initial radius")
+    var speed = ViewportGesture(start:origin,scale:1,canZoom:true,axis:2)
+    check(speed.move(pair(131,120,45)) == .waiting,"competing speed requires a higher pinch threshold")
+    check(speed.move(pair(140,120,51)) == .speed(axis:2,dx:20,dy:0),"drag that dominates span takes horizontal speed")
+    check(speed.move(pair(122,145,90)) == .speed(axis:2,dx:2,dy:25),"locked speed does not turn into pinch")
+    check(!speed.pinching && speed.chapterFraction(elapsed:0.1,width:300) == nil,"speed cannot snap or skip")
+    var vertical = ViewportGesture(start:origin,scale:1,canZoom:true,axis:1)
+    check(vertical.move(pair(150,120,36)) == .waiting,"vertical rate ignores horizontal travel")
+    check(vertical.move(pair(120,40,36)) == .speed(axis:1,dx:0,dy:-80),"vertical speed lock")
+    var left = ViewportGesture(start:pair(60,120,30),scale:1,canZoom:false,axis:0)
+    check(left.chapterFraction(elapsed:0.26,width:240) == 0.25,"two-finger chapter accepts 260ms")
+    check(left.chapterFraction(elapsed:0.261,width:240) == nil,"long two-finger press is not a chapter tap")
+    check(left.chapterFraction(elapsed:-1,width:240) == nil && left.chapterFraction(elapsed:0.1,width:0) == nil,
+          "stale and invalid chapter measurements are rejected")
+    check(left.move(pair(76,120,30)) == .waiting && left.move(pair(60,120,30)) == .waiting,
+          "regular inline swipe does not transform")
+    check(left.chapterFraction(elapsed:0.1,width:240) == nil,"a returning swipe does not switch chapters")
+    var reset = ViewportGesture(start:origin,scale:1,canZoom:true,axis:0)
+    check(reset.chapterFraction(elapsed:0.1,width:240) == nil,"center tap does not change chapters")
+    check(reset.move(pair(120,120,45)) == .transform(anchor:origin,dx:0,dy:0,factor:1.25),"no competing speed uses regular slop")
+}
+
 // VideoPlayerZoomGestureModifier: rubber band, fill snap and pan clamp.
 check(abs(PlayerZoom.rubberBand(current:1,factor:0.95) - 0.9825) < 1e-9 && PlayerZoom.rubberBand(current:1,factor:0.5) == PlayerZoom.minimum,"pinch below 1x is damped and floored")
 check(PlayerZoom.rubberBand(current:2,factor:1.5) == 3,"pinch inside the range is raw")

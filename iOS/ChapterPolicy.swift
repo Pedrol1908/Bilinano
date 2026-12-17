@@ -217,6 +217,75 @@ enum PlayerZoom {
     }
 }
 
+// VideoPlayerZoomGestureModifier and PlayerZoomGestureUiRegressionTest.
+// Work in the unscaled viewport. One pair owns the stream until both fingers lift.
+struct ViewportGesture {
+    struct Sample:Equatable {
+        let x,y,radius:Double
+        init?(_ ax:Double,_ ay:Double,_ bx:Double,_ by:Double) {
+            x = ax/2 + bx/2
+            y = ay/2 + by/2
+            radius = hypot(ax-bx,ay-by)/2
+            guard x.isFinite,y.isFinite,radius.isFinite,radius > 0 else { return nil }
+        }
+    }
+    enum Action:Equatable {
+        case waiting
+        case transform(anchor:Sample,dx:Double,dy:Double,factor:Double)
+        case speed(axis:Int,dx:Double,dy:Double)
+    }
+    let first:Sample
+    private let canZoom:Bool
+    private let startedZoomed:Bool
+    private let speedAxis:Int
+    private let slop = 8.0
+    private var applied:Sample
+    private var speedLocked = false
+    private var moving = false
+    private var maxTravel = 0.0
+    private(set) var pinching = false
+
+    static func allowsTransform(full:Bool,verticalVideo:Bool,locked:Bool) -> Bool {
+        !locked && (full || verticalVideo)
+    }
+    init(start:Sample,scale:Double,canZoom:Bool,axis:Int) {
+        first = start
+        applied = start
+        self.canZoom = canZoom
+        startedZoomed = PlayerZoom.zoomed(scale)
+        speedAxis = !startedZoomed && (axis == 1 || axis == 2) ? axis : 0
+    }
+    mutating func move(_ sample:Sample) -> Action {
+        let dx = sample.x - first.x, dy = sample.y - first.y
+        let distance = hypot(dx,dy)
+        let radiusChange = abs(sample.radius-first.radius)
+        guard distance.isFinite,radiusChange.isFinite else { return .waiting }
+        maxTravel = max(maxTravel,distance,radiusChange)
+        let wasPinching = pinching
+        if canZoom && !pinching && !speedLocked {
+            pinching = speedAxis == 0 ? radiusChange >= slop :
+                radiusChange >= slop*1.25 && radiusChange > distance*0.75
+        }
+        if speedAxis != 0 && !pinching {
+            let primary = abs(speedAxis == 1 ? dy : dx)
+            let secondary = abs(speedAxis == 1 ? dx : dy)
+            if primary >= slop*1.5 && primary > secondary { speedLocked = true }
+            if speedLocked { return .speed(axis:speedAxis,dx:dx,dy:dy) }
+        }
+        guard canZoom,pinching || moving || (startedZoomed && distance >= slop) else { return .waiting }
+        // Moving parallel fingers must not drift in scale or trigger fill snap.
+        let factor = pinching ? sample.radius / (wasPinching ? applied.radius : first.radius) : 1
+        guard factor.isFinite,factor > 0 else { return .waiting }
+        defer { applied = sample; moving = true }
+        return .transform(anchor:applied,dx:sample.x-applied.x,dy:sample.y-applied.y,factor:factor)
+    }
+    func chapterFraction(elapsed:Double,width:Double) -> Double? {
+        guard !moving,!speedLocked,maxTravel < slop*1.5,(0...0.260).contains(elapsed),
+              width.isFinite,width > 0,Chapter.tapSide(first.x/width) != nil else { return nil }
+        return first.x/width
+    }
+}
+
 enum TwoFingerRate {
     static func target(_ original:Float, axis:Int, x:Double, y:Double, width:Double, height:Double,
                        locked:Bool = false, rates:[Float] = Pai.speeds) -> Float? {

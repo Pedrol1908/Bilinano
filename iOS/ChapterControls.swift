@@ -123,6 +123,7 @@ struct PlaybackGestures: View {
     @AppStorage("fullFrame") private var frame = FrameMode.fit.rawValue
     @AppStorage("rememberFrame") private var rememberFrame = false
     @AppStorage("screenDrags") private var screenDrags = true
+    @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
     @AppStorage("fixedSwipeSeconds") private var fixed = 0
     @AppStorage("holdToSpeed") private var holdToSpeed = true
     @AppStorage("holdSlide") private var slide = 1
@@ -197,7 +198,8 @@ struct PlaybackGestures: View {
                     }
                 }
                 Toggle("记住全屏画面调整",isOn:$rememberFrame)
-            } footer: { Text("退出全屏后恢复自动适配。关闭记忆时，全屏菜单里的调整只用于当前视频及其分 P。") }
+                if custom { Toggle("缩放时吸附铺满并显示倍率",isOn:$zoomBadge) }
+            } footer: { Text("退出全屏后恢复自动适配。关闭记忆时，全屏菜单里的调整只用于当前视频及其分 P。全屏或播放竖向视频时，双指捏合缩放，放大后双指平移，轻点还原画面。单指仍可在全屏调整进度。") }
             Section {
                 Toggle("全屏单指滑动",isOn:$screenDrags)
                 if screenDrags {
@@ -540,7 +542,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         self.activePlayer = engine.player
     }
     func makeCoordinator() -> Coordinator { Coordinator(engine) }
-    func makeUIViewController(context:Context) -> AVPlayerViewController {
+    func makeUIViewController(context:Context) -> UIViewController {
         let native = AVPlayerViewController()
         native.showsPlaybackControls = !custom
         native.player = activePlayer
@@ -548,10 +550,17 @@ struct NativePlayer: UIViewControllerRepresentable {
         native.canStartPictureInPictureAutomaticallyFromInline = true
         native.videoGravity = .resizeAspect
         native.delegate = context.coordinator
-        context.coordinator.install(native,custom:custom)
+        let viewport = custom ? PlayerViewport(native) : nil
+        context.coordinator.install(native,viewport:viewport)
+        if let viewport { return viewport }
         return native
     }
-    func updateUIViewController(_ controller:AVPlayerViewController,context:Context) {
+    private static func native(_ container:UIViewController) -> AVPlayerViewController? {
+        if let viewport = container as? PlayerViewport { return viewport.native }
+        return container as? AVPlayerViewController
+    }
+    func updateUIViewController(_ container:UIViewController,context:Context) {
+        guard let controller = Self.native(container) else { return }
         if controller.player !== activePlayer { controller.player = activePlayer }
         context.coordinator.landscape = landscape
         context.coordinator.axis = axis
@@ -559,7 +568,8 @@ struct NativePlayer: UIViewControllerRepresentable {
         if custom { context.coordinator.setExpanded(expanded,direction:direction,portrait:portraitAction) }
     }
 
-    static func dismantleUIViewController(_ controller:AVPlayerViewController,coordinator:Coordinator) {
+    static func dismantleUIViewController(_ container:UIViewController,coordinator:Coordinator) {
+        guard let controller = native(container) else { return }
         if !coordinator.engine.inPictureInPicture { controller.delegate = nil }
         coordinator.engine.unbindDisplay(controller)
         coordinator.uninstall()
@@ -597,7 +607,87 @@ struct NativePlayer: UIViewControllerRepresentable {
         private let twice = UITapGestureRecognizer()
         private let chapters = UITapGestureRecognizer()
         private var chapterTaps = ChapterTap()
-        private var inputGestures:[UIGestureRecognizer] { [twice,chapters,pan,wheel] }
+        private weak var viewport:PlayerViewport?
+        private let contacts = PlayerContacts(target:nil,action:nil)
+        private var pair:ViewportGesture?
+        private var pairKey:String?
+        private var pairSize = CGSize.zero
+        private var pairStarted = 0.0
+        private var pairRate:Float = 1
+        private var pairWasFull = false
+        private var pairValid:Bool {
+            guard let host = viewport?.viewIfLoaded,let pairKey else { return false }
+            return pairKey == engine.source?.key && pairSize == host.bounds.size && full == pairWasFull &&
+                !engine.controlsLocked && !engine.storySwitching && engine.storyPrompt == nil &&
+                !UIAccessibility.isVoiceOverRunning && PlayerZoomInput.allowsPinch(ready:engine.ready,
+                    audioOnly:engine.audioOnly,live:engine.live,pictureInPicture:engine.inPictureInPicture,
+                    hasError:engine.error != nil)
+        }
+        private func configurePair() {
+            contacts.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+            contacts.cancelsTouchesInView = false
+            contacts.delegate = self
+            contacts.suppressSingle = { [weak self] active in
+                guard let self else { return }
+                self.tools?.suppressSingleFinger(active)
+                self.tap.isEnabled = !active
+                self.twice.isEnabled = !active
+            }
+            contacts.onBegin = { [weak self] sample,time in self?.beginPair(sample,at:time) }
+            contacts.onMove = { [weak self] sample in self?.movePair(sample) }
+            contacts.onFinish = { [weak self] time,cancel in self?.endPair(at:time,cancelled:cancel) }
+        }
+        private func beginPair(_ start:ViewportGesture.Sample,at time:Double) {
+            guard let host = viewport?.viewIfLoaded else { return }
+            pairKey = engine.source?.key
+            pairStarted = time
+            pairSize = host.bounds.size
+            pairWasFull = full
+            guard pairValid else { return }
+            engine.resumeZoomGesture()
+            pairRate = engine.rate
+            let transform = ViewportGesture.allowsTransform(full:full,verticalVideo:engine.verticalVideo,
+                                                            locked:engine.controlsLocked)
+            pair = ViewportGesture(start:start,scale:engine.zoomScale,canZoom:transform,axis:full ? axis : 0)
+        }
+        private func movePair(_ sample:ViewportGesture.Sample) {
+            guard pairValid else { endPair(at:0,cancelled:true); return }
+            guard let action = pair?.move(sample) else { return }
+            let w = Double(pairSize.width),h = Double(pairSize.height)
+            switch action {
+            case .waiting: break
+            case let .transform(anchor,dx,dy,factor):
+                engine.pinchZoom(anchor:anchor,dx:dx,dy:dy,factor:factor,width:w,height:h)
+            case let .speed(axis,dx,dy):
+                if let speed = TwoFingerRate.target(pairRate,axis:axis,x:dx,y:dy,width:w,height:h,
+                                                    locked:true,rates:RateChoices.menu()),engine.rate != speed {
+                    engine.speed(speed)
+                    tools?.showTools()
+                }
+            }
+        }
+        private func endPair(at time:Double,cancelled:Bool) {
+            defer { pair = nil; pairKey = nil }
+            guard let pair,let key = pairKey,key == engine.source?.key else { chapterTaps = ChapterTap(); return }
+            let valid = !cancelled && pairValid
+            let size = viewport?.viewIfLoaded?.bounds.size ?? pairSize
+            if pair.pinching || engine.zoomScale < 1 || engine.zoomScale > PlayerZoom.ceiling {
+                let snap = UserDefaults.standard.object(forKey:"pinchZoomSnapAndBadgeEnabled") as? Bool != false
+                engine.finishZoom(snap:valid && pair.pinching && snap,width:Double(size.width),
+                                  height:Double(size.height),animated:valid)
+            }
+            guard valid,!engine.chapters.isEmpty,
+                  UserDefaults.standard.object(forKey:"twoFingerChapter") as? Bool != false,
+                  let fraction = pair.chapterFraction(elapsed:time-pairStarted,width:Double(size.width)) else {
+                chapterTaps = ChapterTap()
+                return
+            }
+            seekChapter(key:key,x:fraction,at:time)
+        }
+        private var inputGestures:[UIGestureRecognizer] {
+            if viewport != nil { return [twice,contacts,wheel] }
+            return [twice,chapters,pan,wheel]
+        }
         private func moveGestures(to host:UIView) {
             chapterTaps = ChapterTap()
             for item in inputGestures where item.view !== host {
@@ -640,10 +730,10 @@ struct NativePlayer: UIViewControllerRepresentable {
                 guard let self, let controller = self.controller, self.requested == enabled,
                       self.expanded != enabled else { return }
                 self.expanded = enabled
-                if enabled {
-                    self.engine.customScreen = controller.view
+                if enabled,let viewport = self.viewport {
+                    self.engine.customScreen = viewport.view
                     self.engine.inFullScreen = true
-                    self.attachChoices(controller)
+                    self.attachChoices(viewport)
                     self.orient(controller,direction:direction,portrait:portrait)
                 } else {
                     self.restoreOrientation()
@@ -664,13 +754,16 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
             engine.controlsPulse &+= 1
         }
-        func install(_ view:AVPlayerViewController,custom:Bool) {
-            if custom {
+        func install(_ view:AVPlayerViewController,viewport:PlayerViewport?) {
+            self.viewport = viewport
+            let host:UIView = viewport?.view ?? view.view
+            if viewport != nil {
+                configurePair()
                 tap.addTarget(self,action:#selector(tapped))
                 tap.cancelsTouchesInView = false
                 tap.require(toFail:twice)
                 tap.delegate = self
-                view.view.addGestureRecognizer(tap)
+                host.addGestureRecognizer(tap)
             }
             controller = view
             engine.bindDisplay(view)
@@ -690,8 +783,8 @@ struct NativePlayer: UIViewControllerRepresentable {
                 gesture.addTarget(self,action:#selector(move(_:)))
                 gesture.delegate = self; gesture.cancelsTouchesInView = false
             }
-            moveGestures(to:view.view)
-            if let overlay = view.contentOverlayView {
+            moveGestures(to:host)
+            if let overlay = viewport?.view ?? view.contentOverlayView {
                 let content = layerConfiguration().makeContentView()
                 content.isUserInteractionEnabled = false
                 embed(content,in:overlay)
@@ -714,7 +807,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             box.engine = engine
             box.autoresizingMask = [.flexibleWidth,.flexibleHeight]
             let controls = FullscreenTools(engine:engine)
-            controls.mount(parent.view,overlay:controller?.contentOverlayView)
+            controls.mount(parent.view,overlay:viewport?.view ?? controller?.contentOverlayView)
             tools = controls
             engine.fullscreenTools = controls
             parent.view.addSubview(box)
@@ -731,7 +824,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             tools = nil
             surface?.removeFromSuperview()
             surface = nil
-            if let host = controller?.viewIfLoaded { moveGestures(to:host) }
+            if let host = viewport?.viewIfLoaded ?? controller?.viewIfLoaded { moveGestures(to:host) }
             engine.inFullScreen = false
         }
         func uninstall() {
@@ -780,6 +873,9 @@ struct NativePlayer: UIViewControllerRepresentable {
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
             if gestureRecognizer === tap { return !engine.controlsLocked }
             guard engine.ready,!engine.controlsLocked,!engine.inPictureInPicture,!engine.storySwitching,engine.storyPrompt == nil else { return false }
+            if gestureRecognizer === contacts {
+                return !engine.live && !engine.audioOnly && engine.error == nil && !UIAccessibility.isVoiceOverRunning
+            }
             if gestureRecognizer === chapters {
                 return !engine.live && !engine.chapters.isEmpty && !UIAccessibility.isVoiceOverRunning &&
                     UserDefaults.standard.object(forKey:"twoFingerChapter") as? Bool != false
@@ -792,9 +888,11 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool { true }
         @objc private func chapterTap(_ gesture:UITapGestureRecognizer) {
-            guard let view = gesture.view,view.bounds.width > 0,let key = engine.source?.key,
-                  let forward = chapterTaps.take(key:key,x:gesture.location(in:view).x/view.bounds.width,
-                                                 at:ProcessInfo.processInfo.systemUptime),
+            guard let view = gesture.view,view.bounds.width > 0,let key = engine.source?.key else { return }
+            seekChapter(key:key,x:Double(gesture.location(in:view).x/view.bounds.width),at:ProcessInfo.processInfo.systemUptime)
+        }
+        private func seekChapter(key:String,x:Double,at time:Double) {
+            guard let forward = chapterTaps.take(key:key,x:x,at:time),
                   let target = Chapter.adjacent(engine.clock,in:engine.chapters,forward:forward) else { return }
             engine.jumpChapter(target)
             engine.showFeedback(.message((forward ? "下一章 " : "上一章 ") + String(target.text.prefix(12)),

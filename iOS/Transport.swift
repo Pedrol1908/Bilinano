@@ -46,6 +46,9 @@ import MediaPlayer
         endPictureOwnership()
         display = controller
         surfaceWatch = SurfaceWatch()
+        // A new AVKit host must not inherit the previous host's transform cache.
+        if zoomScale != 1 || zoomPanX != 0 || zoomPanY != 0 { resetZoom() }
+        else { applyFrame(force:true) }
     }
     func beginPicture(_ controller:AVPlayerViewController,delegate:NativePlayer.Coordinator) {
         guard controller === display,controller.player === player,let library else { return }
@@ -628,7 +631,7 @@ import MediaPlayer
             width:Double(bounds.width),height:Double(bounds.height),
             videoWidth:Double(video.width),videoHeight:Double(video.height)))
         let allowedZoom = !live && !audioOnly && !inPictureInPicture
-        let zoom = allowedZoom ? max(1,zoomScale) : 1
+        let zoom = allowedZoom ? zoomScale : 1
         let panX = zoom > 1.01 ? zoomPanX : 0
         let panY = zoom > 1.01 ? zoomPanY : 0
         guard force || lastGravity != next || abs(lastScale - scale) > 0.001 || abs(lastZoomScale - zoom) > 0.001 || abs(lastZoomPanX - panX) > 0.001 || abs(lastZoomPanY - panY) > 0.001 else { return }
@@ -649,12 +652,37 @@ import MediaPlayer
             display.view.transform = CGAffineTransform(translationX:CGFloat(panX),y:CGFloat(panY)).scaledBy(x:total,y:total)
         }
     }
-    func resetZoom() { zoomScale = 1; zoomPanX = 0; zoomPanY = 0; applyFrame(force:true) }
-    func pinchZoom(base:Double,factor:Double,centroid:(Double,Double),width:Double,height:Double) {
+    func resetZoom(animated:Bool = false) {
+        zoomScale = 1
+        zoomPanX = 0
+        zoomPanY = 0
+        settleFrame(animated:animated)
+    }
+    private func settleFrame(animated:Bool) {
+        guard animated,!UIAccessibility.isReduceMotionEnabled,!UserDefaults.standard.bool(forKey:"reduceMotion") else {
+            applyFrame(force:true)
+            return
+        }
+        UIView.animate(withDuration:0.32,delay:0,usingSpringWithDamping:0.82,initialSpringVelocity:0,
+                       options:[.beginFromCurrentState,.allowUserInteraction],animations:{ self.applyFrame(force:true) })
+    }
+    func resumeZoomGesture() {
+        guard let view = display?.viewIfLoaded,view.layer.animationKeys()?.contains("transform") == true,
+              let transform = view.layer.presentation()?.affineTransform(),lastScale > 0 else { return }
+        view.layer.removeAnimation(forKey:"transform")
+        zoomScale = min(PlayerZoom.maximum,max(PlayerZoom.minimum,Double(transform.a / lastScale)))
+        zoomPanX = Double(transform.tx)
+        zoomPanY = Double(transform.ty)
+        applyFrame(force:true)
+    }
+    func pinchZoom(anchor:ViewportGesture.Sample,dx:Double,dy:Double,factor:Double,width:Double,height:Double) {
         guard width > 1,height > 1,factor.isFinite,factor > 0 else { return }
-        let next = PlayerZoom.rubberBand(current:base,factor:factor)
-        let p = PlayerZoom.pinch(x:zoomPanX,y:zoomPanY,centroid:centroid,dx:0,dy:0,old:zoomScale,new:next,width:width,height:height)
-        zoomScale = next; zoomPanX = p.x; zoomPanY = p.y
+        let next = factor == 1 ? zoomScale : PlayerZoom.rubberBand(current:zoomScale,factor:factor)
+        let p = PlayerZoom.pinch(x:zoomPanX,y:zoomPanY,centroid:(anchor.x,anchor.y),dx:dx,dy:dy,
+                                 old:zoomScale,new:next,width:width,height:height)
+        zoomScale = next
+        zoomPanX = p.x
+        zoomPanY = p.y
         applyFrame(force:true)
     }
     func panZoom(dx:Double,dy:Double,width:Double,height:Double) {
@@ -663,12 +691,22 @@ import MediaPlayer
         zoomPanX = p.x; zoomPanY = p.y
         applyFrame(force:true)
     }
-    func finishZoom(snap:Bool,fill:Double,width:Double,height:Double) {
-        let r = PlayerZoom.release(scale:zoomScale,fill:fill,snap:snap)
-        zoomScale = r.scale
-        if r.resetPan || zoomScale <= 1.01 { zoomPanX = 0; zoomPanY = 0 }
-        else { let p = PlayerZoom.pan(x:zoomPanX,y:zoomPanY,dx:0,dy:0,scale:zoomScale,width:width,height:height); zoomPanX = p.x; zoomPanY = p.y }
-        applyFrame(force:true)
+    func finishZoom(snap:Bool,width:Double,height:Double,animated:Bool) {
+        let size = player.currentItem?.presentationSize ?? .zero
+        let fill = PlayerZoom.fillScale(width:width,height:height,
+                                        videoWidth:Double(size.width),videoHeight:Double(size.height))
+        let result = PlayerZoom.release(scale:zoomScale,fill:fill,snap:snap)
+        zoomScale = result.scale
+        let p = PlayerZoom.pan(x:zoomPanX,y:zoomPanY,dx:0,dy:0,scale:zoomScale,width:width,height:height)
+        zoomPanX = result.resetPan ? 0 : p.x
+        zoomPanY = result.resetPan ? 0 : p.y
+        settleFrame(animated:animated)
+        if result.snappedToFill { showFeedback(.message("已铺满画面","arrow.up.left.and.arrow.down.right")) }
+    }
+    var verticalVideo:Bool {
+        let size = player.currentItem?.presentationSize ?? .zero
+        if size.width > 0,size.height > 0 { return size.height > size.width }
+        return source?.portrait == true
     }
     var audioOnly = false
     @ObservationIgnored private var runner: Task<Void,Never>?
