@@ -66,16 +66,32 @@ struct CommentPreview:Identifiable,Sendable {
     }
 }
 
+// ReplyComponents.resolveReplyPrimaryTapTarget. Inline timestamps and
+// thread previews have their own explicit destinations.
+enum ReplyPrimaryTap:Equatable {
+    case reply, thread, none
+    static func resolve(canReply:Bool,hasThread:Bool) -> Self {
+        canReply ? .reply : (hasThread ? .thread : .none)
+    }
+}
+
 struct Remark: Identifiable {
     let id, name, face, text, date: String
-    let mid, replies: Int
+    let mid:Int
+    var replies:Int
     let pictures: [String]
     var liked, disliked: Bool
     var likes: Int
     let singleAspect: Double
     let content: CommentContent
-    let previews:[CommentPreview]
+    var previews:[CommentPreview]
     var snippets:[CommentContent] { previews.map(\.content) }
+    var canReply:Bool { (Int(id) ?? 0) > 0 }
+    mutating func includeReply(_ preview:CommentPreview) {
+        guard preview.id != id,!previews.contains(where:{ $0.id == preview.id }) else { return }
+        replies = min(Int.max - 1,max(replies,previews.count)) + 1
+        previews = Array(([preview] + previews).prefix(10))
+    }
     init?(_ raw: Wire) {
         id = raw.first("rpid_str","rpid")
         guard !id.isEmpty, id != "0" else { return nil }

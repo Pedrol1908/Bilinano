@@ -112,6 +112,9 @@ def write_preview(folder, build=133):
     if build >= 142:
         (folder / "season-preview.png").write_bytes(png_bytes(800, 1500, color=(84, 196, 107)))
         cases.append("testSeasonSections")
+    if build >= 143:
+        (folder / "comment-reply.png").write_bytes(png_bytes(800, 1500, color=(85, 197, 111)))
+        lines.append("comment-reply-field comment-compose 取消回复")
     for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -293,6 +296,19 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any(image.name in s for s in problems))
             self.assertTrue(any("testSeasonSections" in s for s in problems))
             self.assertEqual(V.verify_preview(preview, 141).problems, [])
+
+    def test_direct_reply_evidence_since_build_143(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=143)
+            self.assertEqual(V.verify_preview(preview, 143).problems, [])
+            image = preview / "comment-reply.png"
+            image.write_bytes((preview / "season-preview.png").read_bytes())
+            log = preview / "player-tests.log"
+            log.write_text(log.read_text(encoding="utf-8").replace("comment-reply-field", ""), encoding="utf-8")
+            problems = V.verify_preview(preview, 143).problems
+            self.assertTrue(any("Duplicate screenshot" in s for s in problems))
+            self.assertTrue(any("Missing direct reply" in s for s in problems))
+            self.assertEqual(V.verify_preview(preview, 142).problems, [])
 
     def test_preview_full_positive(self):
         with tempfile.TemporaryDirectory() as tmp:

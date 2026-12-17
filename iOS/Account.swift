@@ -6,49 +6,97 @@ struct Profile: View {
     @Environment(Library.self) private var library
     @State private var settings = false
     @State private var signOut = false
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 14) {
-                        ProfileImages(images:[library.account?.face ?? ""],avatar:true,size:62)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(library.account?.name ?? "未登录").font(.title3.bold())
-                            if let user = library.account {
-                                Text("LV\(user.level)  ·  UID \(String(user.id))").font(.caption).foregroundStyle(.secondary)
-                            } else { Button("登录") { library.showLogin = true } }
-                        }
-                    }.padding(.vertical, 8)
-                }
-                Section {
-                    NavigationLink { Discovery() } label: { Label("分区与发现", systemImage: "square.grid.2x2") }
-                    NavigationLink { PrivacyGate { Inbox() } } label: { Label("消息中心", systemImage: "envelope").badge(library.unread) }
-                    NavigationLink { PrivacyGate { ShelfBrowser() } } label: { Label("稍后再看", systemImage: "clock") }
-                    NavigationLink { PrivacyGate { SavedList(mode: .favorites) } } label: { Label("我的收藏", systemImage: "star") }
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @State private var railOffset = 0.0
+    @State private var feedOffset = 0.0
+
+    @ViewBuilder private var identity:some View {
+        Section {
+            HStack(spacing: 14) {
+                ProfileImages(images:[library.account?.face ?? ""],avatar:true,size:62)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(library.account?.name ?? "未登录").font(.title3.bold())
                     if let user = library.account {
-                        NavigationLink { BrowsePage(source: .people(user.id, .following)) } label: { Label("我的关注", systemImage: "person.2") }
-                        NavigationLink { FollowGroupOrderPage() } label: { Label("关注分组排序", systemImage: "arrow.up.arrow.down") }
-                        NavigationLink { BrowsePage(source: .people(user.id, .fans)) } label: { Label("我的粉丝", systemImage: "person.2.wave.2") }
-                        NavigationLink { BrowsePage(source: .liked(user.id)) } label: { Label("点赞视频", systemImage: "hand.thumbsup") }
-                        NavigationLink { PrivacyGate { Subscriptions(mid: user.id) } } label: { Label("追番与订阅", systemImage: "heart") }
-                    }
-                    NavigationLink { BangumiIndex() } label: { Label("番剧", systemImage: "tv") }
-                    NavigationLink { PrivacyGate { SavedList(mode: .offline) } } label: { Label("离线缓存", systemImage: "arrow.down.circle") }
-                    NavigationLink { PrivacyGate { SavedList(mode: .notes) } } label: { Label("本机笔记", systemImage: "note.text") }
+                        Text("LV\(user.level)  ·  UID \(String(user.id))").font(.caption).foregroundStyle(.secondary)
+                    } else { Button("登录") { library.showLogin = true } }
                 }
-                Section {
-                    NavigationLink { AicuPage() } label: { Label("Aicu 公开记录查询", systemImage: "text.magnifyingglass") }
-                    Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
-                    if library.account != nil {
-                        NavigationLink { PrivacyGate { LedgerPage() } } label: { Label("硬币、经验与登录记录", systemImage: "list.bullet.rectangle") }
-                    }
-                    if library.account != nil {
-                        NavigationLink { TransferScreen(sending:true) } label: { Label("传输登录到本人设备", systemImage:"iphone.gen3.radiowaves.left.and.right") }
-                        NavigationLink { AuthorizeScanner() } label: { Label("扫码打开官方授权页", systemImage:"qrcode.viewfinder") }
-                    }
-                    NavigationLink { AccountPicker() } label: { Label("切换或添加账号", systemImage: "person.2") }
-                    if library.account != nil {
-                        Button("退出登录", role: .destructive) { signOut = true }
+            }.padding(.vertical, 8)
+        }
+    }
+    @ViewBuilder private var shortcuts:some View {
+        Section {
+            NavigationLink { Discovery() } label: { Label("分区与发现", systemImage: "square.grid.2x2") }
+            NavigationLink { PrivacyGate { Inbox() } } label: { Label("消息中心", systemImage: "envelope").badge(library.unread) }
+            NavigationLink { PrivacyGate { ShelfBrowser() } } label: { Label("稍后再看", systemImage: "clock") }
+            NavigationLink { PrivacyGate { SavedList(mode: .favorites) } } label: { Label("我的收藏", systemImage: "star") }
+            if let user = library.account {
+                NavigationLink { BrowsePage(source: .people(user.id, .following)) } label: { Label("我的关注", systemImage: "person.2") }
+                NavigationLink { FollowGroupOrderPage() } label: { Label("关注分组排序", systemImage: "arrow.up.arrow.down") }
+                NavigationLink { BrowsePage(source: .people(user.id, .fans)) } label: { Label("我的粉丝", systemImage: "person.2.wave.2") }
+                NavigationLink { BrowsePage(source: .liked(user.id)) } label: { Label("点赞视频", systemImage: "hand.thumbsup") }
+                NavigationLink { PrivacyGate { Subscriptions(mid: user.id) } } label: { Label("追番与订阅", systemImage: "heart") }
+            }
+            NavigationLink { BangumiIndex() } label: { Label("番剧", systemImage: "tv") }
+            NavigationLink { PrivacyGate { SavedList(mode: .offline) } } label: { Label("离线缓存", systemImage: "arrow.down.circle") }
+            NavigationLink { PrivacyGate { SavedList(mode: .notes) } } label: { Label("本机笔记", systemImage: "note.text") }
+        }
+    }
+    @ViewBuilder private var preferences:some View {
+        Section {
+            NavigationLink { AicuPage() } label: { Label("Aicu 公开记录查询", systemImage: "text.magnifyingglass") }
+            Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
+            if library.account != nil {
+                NavigationLink { PrivacyGate { LedgerPage() } } label: { Label("硬币、经验与登录记录", systemImage: "list.bullet.rectangle") }
+            }
+            if library.account != nil {
+                NavigationLink { TransferScreen(sending:true) } label: { Label("传输登录到本人设备", systemImage:"iphone.gen3.radiowaves.left.and.right") }
+                NavigationLink { AuthorizeScanner() } label: { Label("扫码打开官方授权页", systemImage:"qrcode.viewfinder") }
+            }
+            NavigationLink { AccountPicker() } label: { Label("切换或添加账号", systemImage: "person.2") }
+            if library.account != nil {
+                Button("退出登录", role: .destructive) { signOut = true }
+            }
+        }
+    }
+    private var split:some View {
+        let depth = ProfileScroll.depth(rail:railOffset,feed:feedOffset)
+        let shift = reducedMotion ? 0 : ProfileScroll.parallax(offset:depth,height:240)
+        return HStack(spacing:0) {
+            List {
+                identity
+                preferences
+            }
+            .scrollContentBackground(.hidden)
+            .onScrollGeometryChange(for:Double.self) { geo in
+                Double(geo.contentOffset.y + geo.contentInsets.top)
+            } action: { _,value in railOffset = value }
+            List {
+                shortcuts
+            }
+            .scrollContentBackground(.hidden)
+            .onScrollGeometryChange(for:Double.self) { geo in
+                Double(geo.contentOffset.y + geo.contentInsets.top)
+            } action: { _,value in feedOffset = value }
+        }
+        .background(alignment:.top) {
+            LinearGradient(colors:[Color.accentColor.opacity(0.14),.clear],
+                           startPoint:.top,endPoint:.bottom)
+                .frame(height:240).offset(y:CGFloat(shift)).allowsHitTesting(false)
+        }
+        .background(Color.canvas)
+        .onDisappear { railOffset = 0; feedOffset = 0 }
+    }
+    var body:some View {
+        NavigationStack {
+            Group {
+                if sizeClass == .regular && !typeSize.isAccessibilitySize { split }
+                else {
+                    List {
+                        identity
+                        shortcuts
+                        preferences
                     }
                 }
             }

@@ -10,6 +10,12 @@
 
 如果智能体无法读取本机文件，将本文件发给它。需要 GitHub 写入权限时，在可信工具中直接登录。请勿把令牌、Apple 密码、证书或 Cookie 粘进对话或提交到 Git。
 
+## 0.8.14 的验证范围
+
+上游固定在 0.14.2（681）。先检查本地 Kotlin 导入、来源对象、Swift 结构和 18 项 Python 测试。核对 Swift 模型测试中的回复优先级、拖拽缩放下限和双栏实际偏移量。0.8.12 中使用的指数缩放与解析弹簧已随上游更新替换。
+
+构建 143 起，保留六个独立界面测试。`testPlayerActions` 使用本地构造数据在原评论框输入草稿，再点正文输入独立回复，保存 `comment-reply.png`。取消后核对原草稿，随后仍须能打开楼中楼并切换排序。禁止向真实接口发出测试评论。真机另行验证输入法、硬件键盘、账号切换、平板滚动，以及时间戳跳转与正文回复互不冲突。
+
 ## 0.8.13 的验证范围
 
 继续固定上游 680。来源清单包含 547 个上游对象和 225 个端点。参考 `BangumiSectionMergePolicyTest`、`BangumiResumePolicyTest`、`BangumiSeasonActionPolicyTest`、`BangumiExternalPlaylistPolicyTest`，先运行本地导入、来源核对、Swift 结构和 17 项 Python 测试，再在 Xcode 27 编译模型断言、设备版和模拟器版。
@@ -24,7 +30,7 @@
 
 本版接入 VideoInfoSection 和相关推荐的父页返回。用同 BV 的两个 CID 测试重排与删除，分别核对暂停、播放、切换账号和导航取消。不要代用户点赞、投币或发布评论。构建 139 起核对 `player-comments.png`，140 起再核对 `player-introduction.png`。两张图都必须来自对应提交同一轮的模拟器测试，缺失或重复按未通过处理。
 
-`Android` 子模块与 `Tools/import_bilipai.py` 固定到上游 `0ea6fcb9fcd7329224cd113cc065a22f041ec733`（0.14.1，680）。更新前先核对两处提交号和个人镜像。0.8.7（136）是上游 676 的基线。0.8.8（137）首次模拟器复测发现换线后播放命令被旧缓冲状态拦截。检查 0.8.9 及之后的 recovery-check.txt 和 subtitles-check.txt，确认换线播放、暂停换轨及静默段跳转结果。播放器界面测试使用上游离线影片和本地构造的弹幕，不能作为真实发送或公网验收的依据。0.8.10 起另查 player-comments.png 和 testPlayerActions 的评论步骤，确认补齐预览、打开楼中楼、切换排序。
+`Android` 子模块与 `Tools/import_bilipai.py` 固定到上游 `a6fabf8509623dae3eb2d5407bb831f4ceac55f0`（0.14.2，681）。更新前先核对两处提交号和个人镜像。0.8.7（136）是上游 676 的基线。0.8.8（137）首次模拟器复测发现换线后播放命令被旧缓冲状态拦截。检查 0.8.9 及之后的 recovery-check.txt 和 subtitles-check.txt，确认换线播放、暂停换轨及静默段跳转结果。播放器界面测试使用上游离线影片和本地构造的弹幕，不能作为真实发送或公网验收的依据。0.8.10 起另查 player-comments.png 和 testPlayerActions 的评论步骤，确认补齐预览、打开楼中楼、切换排序。
 
 ## 核对来源与更新
 

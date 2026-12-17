@@ -390,6 +390,23 @@ final class PlayerTests:XCTestCase {
         XCTAssertTrue(replies.waitForExistence(timeout:22))
         expectValue(replies,"预览 3 条")
         try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-comments.png"))
+        let composer = app.descendants(matching:.any).matching(identifier:"comment-compose").firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout:8))
+        composer.tap()
+        composer.typeText("681")
+        let body = app.descendants(matching:.any).matching(identifier:"精选评论").firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout:8))
+        body.tap()
+        let reply = app.descendants(matching:.any).matching(identifier:"comment-reply-field").firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout:10))
+        reply.tap()
+        reply.typeText("42")
+        XCTAssertEqual(reply.value as? String,"42")
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("comment-reply.png"))
+        app.buttons["取消回复"].tap()
+        XCTAssertTrue(reply.waitForNonExistence(timeout:8))
+        XCTAssertTrue(composer.waitForExistence(timeout:8))
+        XCTAssertEqual(composer.value as? String,"681")
         replies.tap()
         XCTAssertTrue(app.staticTexts["楼中楼正文"].waitForExistence(timeout:10))
         app.buttons["完成"].tap()

@@ -70,12 +70,24 @@ enum PlaybackRemoteIntent {
     }
 }
 
+// ProfileLayoutPolicy: both iPad panes share one background. SwiftUI
+// provides the measured scroll offset already corrected for the pinned inset.
+enum ProfileScroll {
+    static func depth(rail:Double,feed:Double) -> Double {
+        max(0,rail.isFinite ? rail : 0,feed.isFinite ? feed : 0)
+    }
+    static func parallax(offset:Double,height:Double) -> Double {
+        guard height.isFinite,offset.isFinite,height > 0,offset > 0 else { return 0 }
+        return -min(offset * 0.35,height * 0.45)
+    }
+}
+
 enum FreeDragReturn {
     enum Claim: Equatable { case continueDrag, claim, yield }
     static let previewFraction = 0.44
     static let maxVelocity = 4800.0
     static let maxProgress = 0.999
-    static let minScale = 0.52
+    static let minScale = 0.60
     static let returnMs = 170
 
     // SharedContainerFreeDragPhysics. Values are in points relative to the
@@ -93,10 +105,9 @@ enum FreeDragReturn {
         let extent = referenceExtent(width:width,height:height)
         let d = hypot(dx,dy) / extent
         guard d.isFinite,d > 0 else { return grab }
-        let ease = 1 - exp(-1.65 * d)
-        let t = min(1,d)
+        let t = min(1,d / maxProgress)
         let corner = t * (1 + t * (1 - t))
-        let scale = grab.scale + (minScale - grab.scale) * ease
+        let scale = grab.scale + (minScale - grab.scale) * corner
         let angle = grab.tilt + (1.2 * min(1,max(-1,dx / extent)) - grab.tilt) * corner
         let radians = (angle - grab.tilt) * .pi / 180
         let px = touchX.isFinite ? min(width,max(0,touchX)) - width / 2 : grab.x
@@ -107,12 +118,24 @@ enum FreeDragReturn {
                     y:py + dy - (ax * sin(radians) + ay * cos(radians)),
                     scale:scale,tilt:angle,rounding:grab.rounding + (1 - grab.rounding) * corner)
     }
-    static func spring(_ start:Double,velocity:Double,omega:Double,elapsed:Double) -> Double {
-        guard start.isFinite,omega.isFinite,omega > 0 else { return 0 }
-        let t = elapsed.isFinite ? max(0,elapsed) : 0
-        if t == 0 { return start }
-        let v = velocity.isFinite ? min(maxVelocity,max(-maxVelocity,velocity)) : 0
-        return (start + (v + omega * start) * t) * exp(-omega * t)
+    // The iOS detail has no shared host animation to query. Drive its open
+    // fraction using the same 170 ms cubic transition as the 681 preview.
+    static func returnFraction(_ fraction:Double) -> Double {
+        guard fraction.isFinite,fraction > 0 else { return 0 }
+        guard fraction < 1 else { return 1 }
+        func curve(_ t:Double,_ a:Double,_ b:Double) -> Double {
+            let u = 1 - t
+            return 3*u*u*t*a + 3*u*t*t*b + t*t*t
+        }
+        var low = 0.0,high = 1.0
+        for _ in 0..<22 {
+            let t = (low + high) / 2
+            if curve(t,0.28,0.48) < fraction { low = t } else { high = t }
+        }
+        return curve((low + high) / 2,0.33,1)
+    }
+    static func releaseVelocity(_ value:Double) -> Double {
+        value.isFinite ? min(maxVelocity,max(-maxVelocity,value)) : 0
     }
     private static func smooth(_ value:Double) -> Double {
         let t = min(1,max(0,value))
@@ -124,17 +147,22 @@ enum FreeDragReturn {
         private var grab = Pose()
         private var vx = 0.0,vy = 0.0
         private var baseX = 0.0,baseY = 0.0
+        private var depth = 0.0
         func sample(now:Double) -> Pose {
             guard let release else { return pose }
-            let elapsed = max(0,now - release)
-            let remaining = 1 - elapsed * 1000 / Double(FreeDragReturn.returnMs)
-            if remaining <= 0 { return Pose() }
-            let envelope = FreeDragReturn.smooth(remaining / 0.15)
-            let ratio = FreeDragReturn.spring(1,velocity:0,omega:19,elapsed:elapsed) * envelope
-            return Pose(x:FreeDragReturn.spring(pose.x,velocity:vx,omega:20,elapsed:elapsed) * envelope,
-                        y:FreeDragReturn.spring(pose.y,velocity:vy,omega:20,elapsed:elapsed) * envelope,
-                        scale:1 + (pose.scale - 1) * ratio,tilt:pose.tilt * FreeDragReturn.smooth(ratio),
-                        rounding:pose.rounding * ratio)
+            guard now.isFinite,now > release else { return pose }
+            let elapsed = now - release
+            let progress = elapsed * 1000 / Double(FreeDragReturn.returnMs)
+            if progress >= 1 { return Pose() }
+            let remaining = 1 - FreeDragReturn.returnFraction(progress)
+            let edge = min(0.08,depth * 0.25)
+            let tail = edge > 0 ? FreeDragReturn.smooth(depth * remaining / edge) : 0
+            let inertia = min(0.17,elapsed) * remaining * remaining * tail
+            return Pose(x:pose.x * remaining + vx * inertia,
+                        y:pose.y * remaining + vy * inertia,
+                        scale:1 + (pose.scale - 1) * remaining,
+                        tilt:pose.tilt * FreeDragReturn.smooth(remaining),
+                        rounding:pose.rounding * remaining)
         }
         mutating func begin(now:Double,dx:Double,dy:Double) {
             grab = sample(now:now)
@@ -145,12 +173,14 @@ enum FreeDragReturn {
         mutating func follow(dx:Double,dy:Double,touchX:Double,touchY:Double,width:Double,height:Double) {
             pose = FreeDragReturn.follow(dx:dx - baseX,dy:dy - baseY,touchX:touchX + baseX,touchY:touchY + baseY,
                                          width:width,height:height,grab:grab)
+            let d = FreeDragReturn.progress(dx:dx - baseX,dy:dy - baseY,width:width,height:height)
+            if d > 0 || grab == Pose() { depth = FreeDragReturn.previewFraction * d }
         }
         mutating func cancel(now:Double,velocityX:Double,velocityY:Double) {
             guard release == nil,pose != Pose() else { return }
             release = now
-            vx = velocityX
-            vy = velocityY
+            vx = FreeDragReturn.releaseVelocity(velocityX)
+            vy = FreeDragReturn.releaseVelocity(velocityY)
         }
     }
     static func referenceExtent(width: Double, height: Double) -> Double {

@@ -210,6 +210,10 @@ struct Discussion: View {
             owner:videoPage.map { ObjectIdentifier($0) })
     }
     @State private var target: Remark?
+    @State private var replyDraft = ""
+    @State private var replyPictures = PictureDraft()
+    @State private var replyFailure:String?
+    @FocusState private var replyEditing:Bool
     @State private var draft = ""
     @State private var pictures = PictureDraft()
     @State private var syncDynamic = false
@@ -300,6 +304,9 @@ struct Discussion: View {
                 enhancedIDs = ids
             }
         }
+        .sheet(item:$target,onDismiss:clearReply) { item in
+            replyEditor(item)
+        }
         .sheet(item:$openedThread) { item in
             NavigationStack {
                 ScrollView {
@@ -340,7 +347,11 @@ struct Discussion: View {
             Text(change.added.kind.title + " · " + change.added.value)
         }
         .problem($failure)
+        .onChange(of:listKey) { _,_ in
+            if target != nil { publishing?.cancel(); target = nil }
+        }
         .onChange(of:library.historyScope) {
+            clearReply()
             publishing?.cancel(); pictures.clear(); syncDynamic = false; draft = ""; target = nil; openedThread = nil
             previews.removeAll(); previewRefused = nil; undo = nil; removing = nil
         }
@@ -349,15 +360,53 @@ struct Discussion: View {
             Button("删除评论", role: .destructive) { Task { await change(item, action: .deleteReply) } }
         }
     }
-    private var composer: some View {
-        VStack(alignment: .leading) {
-            if let target {
-                HStack {
-                    Text("回复 @\(target.name)").lineLimit(1).font(.caption)
-                    Spacer()
-                    Button("取消回复") { self.target = nil }.font(.caption)
+    private func clearReply() {
+        replyDraft = ""
+        replyPictures.clear()
+        replyFailure = nil
+        replyEditing = false
+    }
+    private func replyEditor(_ item:Remark) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment:.leading,spacing:14) {
+                    Text(item.text).lineLimit(3).font(.callout).foregroundStyle(.secondary)
+                    TextField("写下回复",text:$replyDraft,axis:.vertical)
+                        .lineLimit(3...8).textFieldStyle(.roundedBorder).focused($replyEditing)
+                        .accessibilityIdentifier("comment-reply-field")
+                    if library.account != nil { PicturePicker(draft:replyPictures,use:.comment) }
+                    if let replyFailure { Text(replyFailure).font(.footnote).foregroundStyle(.red) }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding().disabled(working)
+            }
+            .navigationTitle("回复 @" + item.name).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button("取消回复") { target = nil }.disabled(working)
+                }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("发布") { publishing = Task { await post(reply:item) } }
+                        .disabled(working || replyPictures.loading || (replyDraft.trimmed.isEmpty && replyPictures.photos.isEmpty))
                 }
             }
+            .task(id:item.id) {
+                await Task.yield()
+                if !Task.isCancelled,target?.id == item.id { replyEditing = true }
+            }
+        }.presentationDetents([.medium,.large]).interactiveDismissDisabled(working)
+    }
+    private func beginReply(_ item:Remark) {
+        guard !working,target == nil,openedThread == nil else { return }
+        let action = ReplyPrimaryTap.resolve(canReply:item.canReply && root?.canReply != false,
+            hasThread:root == nil && (item.replies > 0 || !item.previews.isEmpty))
+        editing = false
+        switch action {
+        case .reply: target = item
+        case .thread: openedThread = item
+        case .none: break
+        }
+    }
+    private var composer: some View {
+        VStack(alignment: .leading) {
             if library.account != nil {
                 PicturePicker(draft:pictures,use:.comment)
                 if root == nil && target == nil && (editing || !draft.trimmed.isEmpty || !pictures.photos.isEmpty) {
@@ -366,7 +415,7 @@ struct Discussion: View {
             }
             HStack(alignment: .bottom) {
                 TextField("写下评论", text: $draft, axis: .vertical).lineLimit(1...6)
-                    .textFieldStyle(.roundedBorder).focused($editing)
+                    .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")
                 Button("发布") { publishing = Task { await post() } }.buttonStyle(.borderedProminent)
                     .disabled(working || pictures.loading || (draft.trimmed.isEmpty && pictures.photos.isEmpty))
             }
@@ -412,7 +461,7 @@ struct Discussion: View {
                         Image(systemName:"ellipsis").frame(width:30,height:24)
                     }.accessibilityLabel("评论屏蔽操作")
                 }
-                ReplyMessage(content:item.text,duration:duration,seek:seek).font(.body)
+                ReplyMessage(content:item.text,duration:duration,seek:seek,reply:{ beginReply(item) }).font(.body)
                 PictureStrip(images:item.pictures,replyAspect:item.singleAspect)
                 HStack(spacing: 15) {
                     Text(item.date).lineLimit(1).foregroundStyle(.secondary)
@@ -423,11 +472,7 @@ struct Discussion: View {
                     Button { Task { await change(item, action: .hateReply) } } label: {
                         Image(systemName: item.disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                     }.accessibilityLabel("踩")
-                    if root != nil {
-                        Button("回复") { target = item; editing = true }
-                    } else {
-                        replies(item) { Text("回复") }
-                    }
+                    Button("回复") { beginReply(item) }.accessibilityIdentifier("reply-button-\(item.id)")
                     if item.mid == library.account?.id {
                         Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("删除")
                     }
@@ -449,7 +494,11 @@ struct Discussion: View {
                     }
                 }
             }
-        }.contextMenu { blockActions(item) }
+        }.contextMenu {
+            if item.canReply { Button("回复",systemImage:"arrowshape.turn.up.left") { beginReply(item) } }
+            Button("复制正文",systemImage:"doc.on.doc") { UIPasteboard.general.string = item.text }
+            blockActions(item)
+        }
     }
     @ViewBuilder private func replies<Label:View>(_ item:Remark,@ViewBuilder label:() -> Label) -> some View {
         if seek != nil { Button { openedThread = item } label: { label() } }
@@ -469,39 +518,65 @@ struct Discussion: View {
             return data
         }
     }
-    private func post() async {
-        guard let me = library.account else { library.showLogin = true; return }
-        guard !working,!pictures.loading, !draft.trimmed.isEmpty || !pictures.photos.isEmpty else { return }
-        working = true
-        let message = draft
-        let scope = library.historyScope
-        let recipient = target
-        let thread = root
+    private func post(reply recipient:Remark? = nil) async {
+        guard !working,target?.id == recipient?.id else { return }
+        guard let me = library.account else {
+            if recipient != nil { replyFailure = "请先登录后再回复" }
+            else { library.showLogin = true }
+            return
+        }
+        let attachments = recipient == nil ? pictures : replyPictures
+        let message = recipient == nil ? draft : replyDraft
+        guard !attachments.loading,!message.trimmed.isEmpty || !attachments.photos.isEmpty else { return }
+        let key = listKey
         let current = page
-        let sync = syncDynamic
+        let thread = root ?? recipient
+        let child = root == nil ? nil : recipient
+        let sync = thread == nil && syncDynamic
+        working = true
         defer { working = false }
+        func active() -> Bool {
+            !Task.isCancelled && library.account?.id == me.id && listKey == key &&
+                current === page && target?.id == recipient?.id
+        }
         do {
-            let imageList = try pictures.snapshot(for:me.id)
+            let imageList = try attachments.snapshot(for:me.id)
             let uploads = try await Service.shared.upload(imageList,for:.comment,user:me.id)
-            try Task.checkCancellation()
-            guard library.historyScope == scope,library.account?.id == me.id,current === page,
-                  target?.id == recipient?.id,root?.id == thread?.id else { return }
-            let params = try subject.submission(message,thread:thread,reply:recipient,
+            guard active() else { return }
+            let params = try subject.submission(message,thread:thread,reply:child,
                 pictures:try UploadedPicture.comments(uploads),sync:sync)
             let data = try await Service.shared.owned(.addReply,params,user:me.id)
-            guard library.historyScope == scope,library.account?.id == me.id,current === page,!Task.isCancelled else { return }
-            pictures.clear(); syncDynamic = false
-            if draft == message { draft = "" }
-            editing = false; target = nil
+            guard active() else { return }
+            attachments.clear()
+            if recipient == nil {
+                syncDynamic = false
+                if draft == message { draft = "" }
+                editing = false
+            } else { target = nil }
             if let fresh = Remark(data["reply"]) {
                 if fresh.mid == library.account?.id && UserDefaults.standard.bool(forKey:"logComments") {
-                    library.saveReceipt(PostReceipt(id:fresh.id,oid:subject.id,type:subject.type,root:root?.id ?? fresh.id,
+                    library.saveReceipt(PostReceipt(id:fresh.id,oid:subject.id,type:subject.type,root:thread?.id ?? fresh.id,
                                                     text:fresh.text,when:Int(Date.now.timeIntervalSince1970)))
                 }
-                page.items.removeAll { $0.id == fresh.id }; page.items.insert(fresh, at: 0)
+                if let recipient,root == nil {
+                    // Direct root replies belong inside the thread, never in the top-level feed.
+                    guard let i = page.items.firstIndex(where:{ $0.id == recipient.id }),
+                          let preview = CommentPreview(data["reply"]) else { await load(true); return }
+                    let oldKey = previewKey(page.items[i])
+                    let existing = previews.removeValue(forKey:oldKey) ?? page.items[i].previews
+                    page.items[i].includeReply(preview)
+                    let nextKey = previewKey(page.items[i])
+                    previews[nextKey] = CommentPreview.merge([preview],with:existing,excluding:recipient.id,limit:nextKey.count)
+                } else {
+                    page.items.removeAll { $0.id == fresh.id }
+                    page.items.insert(fresh,at:0)
+                }
             } else { await load(true) }
         } catch {
-            if !Task.isCancelled,library.historyScope == scope,current === page { failure = error.localizedDescription }
+            if active() {
+                if recipient != nil { replyFailure = error.localizedDescription }
+                else { failure = error.localizedDescription }
+            }
         }
     }
     private func change(_ item: Remark, action: Endpoint) async {
@@ -542,28 +617,44 @@ private struct ReplyMessage: View {
     let content:String
     let duration:Int
     let seek:((Double)->Void)?
+    var reply:(()->Void)? = nil
+    // Give time markers their own URL instead of attaching a tap recognizer
+    // to the whole paragraph, which would trigger reply and seek together.
+    private func prose(_ text:String) -> AttributedString {
+        var value = AttributedString(text)
+        if reply != nil {
+            value.link = URL(string:"bilipai-reply://compose")
+            value.foregroundColor = Color.primary
+            value.underlineStyle = nil
+        }
+        return value
+    }
     private var linked:AttributedString {
         var result = AttributedString()
         var from = content.startIndex
         for marker in ReplyMedia.moments(content,limit:duration) {
-            result.append(AttributedString(String(content[from..<marker.range.lowerBound])))
+            result.append(prose(String(content[from..<marker.range.lowerBound])))
             var segment = AttributedString(String(content[marker.range]))
             segment.link = URL(string:"bilipai-time://seek/" + String(marker.seconds))
             result.append(segment)
             from = marker.range.upperBound
         }
-        result.append(AttributedString(String(content[from...])))
+        result.append(prose(String(content[from...])))
         return result
     }
     var body: some View {
-        if let seek,duration > 0 {
-            Text(linked).textSelection(.enabled)
+        if let seek,duration > 0,!ReplyMedia.moments(content,limit:duration).isEmpty {
+            Text(linked)
                 .environment(\.openURL,OpenURLAction { url in
+                    if url.scheme == "bilipai-reply",let reply { reply(); return .handled }
                     guard url.scheme == "bilipai-time",url.host == "seek",
                           let seconds = Int(url.lastPathComponent),(0...duration).contains(seconds) else { return .discarded }
                     seek(Double(seconds))
                     return .handled
                 })
+        } else if let reply {
+            Text(content).contentShape(Rectangle()).onTapGesture(perform:reply)
+                .accessibilityAction(named:Text("回复"),reply)
         } else { Text(content).textSelection(.enabled) }
     }
 }

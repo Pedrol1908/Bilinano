@@ -510,6 +510,7 @@
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicInteractionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicMajorCardPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicRichTextPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyComponents.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoff.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemory.kt",
@@ -522,6 +523,7 @@
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/ForwardedContent.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicCard.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicCommentSheet.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyComponentsPolicyTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentReplyPreviewTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentReplyTargetPolicyTest.kt"
   ],
@@ -654,8 +656,11 @@
     "app/src/main/java/com/android/purebilibili/feature/login/LoginViewModel.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/LoginActivityRequestPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SessionRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/profile/ProfileScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/profile/ProfileLayoutPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/LoginModels.kt"
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/LoginModels.kt",
+    "app/src/test/java/com/android/purebilibili/feature/profile/ProfileLayoutPolicyTest.kt"
   ],
   "DashPolicy.swift TrackControls.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/VideoQuality.kt",
@@ -887,6 +892,7 @@
     "app/src/main/java/com/android/purebilibili/feature/home/HomeFeedMergePolicy.kt",
     "app/src/main/java/com/android/purebilibili/core/util/HomeCoverReturnPrefetch.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/components/ScrollCompactNavigation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/profile/ProfileLayoutPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoCatalogRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfaceRecoveryEffects.kt",
@@ -900,6 +906,7 @@
     "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/AdvancedDanmakuData.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuMerger.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuSegmentWindowPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/navigation3/SettingsSharedContainerTransition.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistTransportPreferences.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadPersistencePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/live/LiveAudioOnlyPlaybackPolicy.kt",

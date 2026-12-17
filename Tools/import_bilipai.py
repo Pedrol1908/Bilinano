@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "0ea6fcb9fcd7329224cd113cc065a22f041ec733"
+SHA = "a6fabf8509623dae3eb2d5407bb831f4ceac55f0"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -254,7 +254,7 @@ ports = {
     "Browse.swift Discovery.swift": "BangumiFollowStatusPolicy PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "AuthorUpdates.swift AuthorPanel.swift": "DynamicAuthorUpdatesApi DynamicModels DynamicViewModel DynamicScreenStatePolicy DynamicSidebar DynamicScreen DynamicSettingsStore DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy DynamicDetailFallbackPolicy",
     "CommentBlockPolicy.swift CommentBlockSettings.swift": "CommentBlockRules CommentBlockPreference ContentFilterRules GoodsReplyFilter CommentMediaPolicy ReplyComponents BiliImageQualityPolicy FormatUtils",
-    "Social.swift Discussion.swift Activity.swift": "DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentScrollMemory CommentReplyPreview VideoPlaybackPolicies SettingsManager CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy ForwardedContent DynamicCard DynamicCommentSheet",
+    "Social.swift Discussion.swift Activity.swift": "ReplyComponents DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentScrollMemory CommentReplyPreview VideoPlaybackPolicies SettingsManager CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy ForwardedContent DynamicCard DynamicCommentSheet",
     "PictureUpload.swift PicturePicker.swift": "ChatViewModel ChatMessageMutationPolicy MessageRepository MessageSendPayloadFactory MessageResponse ResponseModels DynamicCreateRepository DynamicCreateModels DynamicPublishComposer CommentRepository CommentInputDialog VideoCommentViewModel",
     "CommentAnchor.swift LocatedDiscussion.swift": "MessageFeedCommon AicuNavigationPolicy CommentThreadLocation CommentRepository CommentDetailViewModel ResponseModels ApiClient",
     "NoticePolicy.swift NoticeFeed.swift": "MessageResponse MessageManagementModels MessageManagementRepository MessageRepository MessageAuxiliaryPages MessageFeedCommon AtMeScreen ReplyMeScreen LikeMeScreen LikeDetailScreen SystemNoticeScreen SystemNoticeContentPolicy ApiClient",
@@ -264,7 +264,7 @@ ports = {
     "App.swift Design.swift CardPosters.swift": "VideoCardCoverRatio HomeCoverPreloadWindowPolicy HomeFeedCoverPreload HomeCoverRequestPolicy HorizontalVideoCardLayoutPolicy RelatedVideoItem HomeScreen VideoCard HomeFeedMergePolicy AppSpacingTokens AppShapeTokens HomeCardReturnFlags HomeCoverReturnPrefetch ScrollCompactNavigation DecorativeAnimationGate",
     "Policies.swift": "HomeNotInterestedPolicy HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
     "Models.swift": "FeedBatchDownload FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",
-    "Network.swift Account.swift": "LiveRepository VideoCastPolicy FeedBatchDownload ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
+    "Network.swift Account.swift": "ProfileScreen ProfileLayoutPolicy LiveRepository VideoCastPolicy FeedBatchDownload ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
     "DashPolicy.swift TrackControls.swift": "BangumiRepository VideoCodecSessionPolicy VideoQuality VideoResponse PlayerSettingsStore AudioStreamModels AudioStreamSelectionPolicy AdaptiveDashTrackPolicy VideoLoadPolicy BottomControlBar VideoSettingsPanel DownloadPreferenceControls",
     "Catalog.swift Explore.swift": "DownloadManager CdnUrlClassifier VideoResponse VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository BangumiSeasonActionPolicy BangumiResumePolicy BangumiDetailScreen BangumiDetailEpisodePanels BangumiDetailComponents SubtitleContentRepository",
     "PlaybackSessionPolicy.swift": "PlaybackHeartbeatPolicy HistoryRepository AppSignUtils BackgroundAudioService PlayHistoryStore AudioPlaybackProgressStore ListenVideoScreen PlaybackPreferencesSettings VideoPlaybackViewModel",
@@ -277,7 +277,7 @@ ports = {
     "Danmaku.swift": "DanmakuProto DanmakuParser DataManager DanmakuManager DanmakuContentRepository DanmakuPlaybackSyncPolicy VideoDanmakuRenderSurface DanmakuSettingsStore DanmakuSettingsPolicy AdvancedDanmakuData DanmakuMerger DanmakuSegmentWindowPolicy",
     "VideoQueuePolicy.swift PlayerDrawer.swift": "PlaylistManager EndScreenNextPromptPolicy PlayerUpNextAndDrawerOverlays VideoPlayerSection SettingsManager",
     "ProgressHeatPolicy.swift": "PbpModels PbpProgressPolicy DanmakuContentRepository DanmakuRepository VideoProgressScrubbingPolicy VideoRepository VideoPlaybackViewModel VideoPlayerSection VideoProgressBar PortraitProgressBar",
-    "ContinuationPolicy.swift": "VideoDetailResponse VideoDetailTransitionPolicy VideoDetailParentUiSnapshot VideoInfoSection VideoCatalogRepository RelatedVideoItem PlayerErrorRecoveryPolicy PlayerLifecyclePlaybackPolicy VideoPlayerSurfaceRecoveryEffects VideoPlaybackPolicies VideoPlayerZoomGestureModifier SharedContainerFreeDragPhysics VideoDetailFreeDragReturn VideoDetailInlineCollapseState TabletVideoLayout VideoPlayerOverlay ImmersiveStatusBarBackdrop InlineVideoStatusBarBackdrop VideoInfoDisplayPolicy VideoActionFeedbackPolicy CommentScrollMemory CommentReplyPreview RelatedVideoFilter RelatedVideoPublicationGate PlaylistTransportPreferences DownloadResumePolicy DownloadAssetPolicy DownloadPersistencePolicy DownloadTrackIntegrity OfflineEpisodeQueuePolicy LiveAudioOnlyPlaybackPolicy LiveDanmakuConnectionHealthPolicy PortraitPagerZoomAndKeyPolicy PortraitPagerSwitchPolicy HomeFeedRequestPolicy HomeFeedRequestCoordinator HomeFeedMergePolicy DynamicSettingsStore DynamicReturnAutoRefreshPolicy DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy HomeCoverReturnPrefetch ScrollCompactNavigation DampedDragAnimation AdvancedDanmakuData DanmakuMerger DanmakuSegmentWindowPolicy",
+    "ContinuationPolicy.swift": "ProfileLayoutPolicy SettingsSharedContainerTransition SharedContainerFreeDragPhysics VideoDetailResponse VideoDetailTransitionPolicy VideoDetailParentUiSnapshot VideoInfoSection VideoCatalogRepository RelatedVideoItem PlayerErrorRecoveryPolicy PlayerLifecyclePlaybackPolicy VideoPlayerSurfaceRecoveryEffects VideoPlaybackPolicies VideoPlayerZoomGestureModifier SharedContainerFreeDragPhysics VideoDetailFreeDragReturn VideoDetailInlineCollapseState TabletVideoLayout VideoPlayerOverlay ImmersiveStatusBarBackdrop InlineVideoStatusBarBackdrop VideoInfoDisplayPolicy VideoActionFeedbackPolicy CommentScrollMemory CommentReplyPreview RelatedVideoFilter RelatedVideoPublicationGate PlaylistTransportPreferences DownloadResumePolicy DownloadAssetPolicy DownloadPersistencePolicy DownloadTrackIntegrity OfflineEpisodeQueuePolicy LiveAudioOnlyPlaybackPolicy LiveDanmakuConnectionHealthPolicy PortraitPagerZoomAndKeyPolicy PortraitPagerSwitchPolicy HomeFeedRequestPolicy HomeFeedRequestCoordinator HomeFeedMergePolicy DynamicSettingsStore DynamicReturnAutoRefreshPolicy DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy HomeCoverReturnPrefetch ScrollCompactNavigation DampedDragAnimation AdvancedDanmakuData DanmakuMerger DanmakuSegmentWindowPolicy",
 }
 mapping = {}
 for targets, refs in ports.items():
@@ -286,10 +286,11 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Network.swift Account.swift": ["ProfileLayoutPolicyTest"],
     "Catalog.swift Explore.swift": ["BangumiSectionMergePolicyTest","BangumiExternalPlaylistPolicyTest","BangumiResumePolicyTest","BangumiSeasonActionPolicyTest"],
     "PlaybackSessionPolicy.swift": ["PlaybackPreferencesSettingsTest","PlaybackHeartbeatPolicyTest"],
     "Recovery.swift": ["PlayerErrorRecoveryPolicyTest","PlaybackStallRecoveryPolicyTest","VideoPlayerSurfacePolicyTest"],
-    "Social.swift Discussion.swift Activity.swift": ["CommentReplyPreviewTest","CommentReplyTargetPolicyTest"],
+    "Social.swift Discussion.swift Activity.swift": ["ReplyComponentsPolicyTest","CommentReplyPreviewTest","CommentReplyTargetPolicyTest"],
     "SubtitlePolicy.swift SubtitleUI.swift": ["BiliSubtitlePolicyTest", "SubtitleOverridePolicyTest", "SubtitleSeekEmulatorTest"],
     "Danmaku.swift": ["VideoPlayerDanmakuLoadPolicyTest", "DataManagerTimelineTest", "DanmakuPlaybackSyncPolicyTest", "DanmakuClickPolicyTest", "DanmakuClickCaptureTest"],
     "AuthorUpdates.swift AuthorPanel.swift": ["DynamicSettingsStoreTest","DynamicScreenStatePolicyTest","DynamicInteractionPolicyTest","DynamicMajorCardPolicyTest","DynamicRichTextPolicyTest"],

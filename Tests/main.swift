@@ -3421,18 +3421,53 @@ do {
     let x = a.x + a.scale * (-145 * cos(angle) - 226 * sin(angle))
     let y = a.y + a.scale * (-145 * sin(angle) + 226 * cos(angle))
     check(abs(x - (-145 + 60)) < 0.0001 && abs(y - (226 + 80)) < 0.0001, "680 off-center finger stays attached")
-    check(pose(313,0).scale < pose(312,0).scale && pose(1200,0).scale >= 0.52,"680 scale decays continuously past the old endpoint")
-    let error = FreeDragReturn.spring(40,velocity:620,omega:20,elapsed:0.00001)
-    check(abs((error - 40) / 0.00001 - 620) < 1, "680 return spring initial velocity")
+    // Upstream 681 replaces 680's exponential scale with a fixed floor.
+    let frames = (0...100).map { pose(0,Double($0)*10) }
+    check(zip(frames,frames.dropFirst()).allSatisfy { $0.0.scale >= $0.1.scale },"681 drag scale never increases while moving away")
+    check(abs(pose(312,0).scale - 0.60) < 0.0001 && pose(1200,0).scale == pose(312,0).scale,
+          "681 stop resizing after reaching sixty percent")
+    check(abs(pose(0,1000).y - pose(0,900).y - 100) < 0.001,"681 still follows finger past the scaling endpoint")
+    let curve = (0...100).map { FreeDragReturn.returnFraction(Double($0)/100) }
+    check(curve.first == 0 && curve.last == 1 && zip(curve,curve.dropFirst()).allSatisfy { $0.0 <= $0.1 },"681 bounded open fraction")
+    check(FreeDragReturn.releaseVelocity(.nan) == 0 && FreeDragReturn.releaseVelocity(-6200) == -4800 &&
+          FreeDragReturn.releaseVelocity(0) == 0,"681 zero is a measured release and extreme velocities are bounded")
     var drag = FreeDragReturn.Motion()
     drag.begin(now:10,dx:0,dy:0)
     drag.follow(dx:60,dy:80,touchX:50,touchY:648,width:390,height:844)
     drag.cancel(now:11,velocityX:100,velocityY:0)
+    check(drag.sample(now:11) == a,"681 short cancellation starts with the full released pose")
     let held = drag.sample(now:11.06)
+    let remaining = 1 - FreeDragReturn.returnFraction(60.0/170)
+    check(abs(held.x - (a.x * remaining + 6 * remaining * remaining)) < 0.001 &&
+          abs(held.y - a.y * remaining) < 0.001,"681 bounded two-dimensional inertia during cancel")
     check(drag.sample(now:11.2) == initial && held != initial && held != a, "680 exact rest after cancel")
     drag.begin(now:11.06,dx:20,dy:0)
     drag.follow(dx:20,dy:0,touchX:100,touchY:540,width:390,height:844)
     check(drag.sample(now:11.06) == held && drag.release == nil, "680 regrab follows the in-flight pose without a jump")
+}
+
+// ReplyComponentsPolicyTest and ProfileLayoutPolicyTest (681).
+do {
+    check(ReplyPrimaryTap.resolve(canReply:true,hasThread:true) == .reply,"reply action takes precedence over opening a thread")
+    check(ReplyPrimaryTap.resolve(canReply:true,hasThread:false) == .reply,"direct reply works on a child")
+    check(ReplyPrimaryTap.resolve(canReply:false,hasThread:true) == .thread,"a thread remains reachable without a reply action")
+    check(ReplyPrimaryTap.resolve(canReply:false,hasThread:false) == .none,"no synthetic target")
+    let subject = Subject(id:"777",type:1)
+    var root = Remark(Wire(["rpid_str":"71","rcount":5] as [String:Any]))!
+    let child = Remark(Wire(["rpid_str":"72","member":["uname":"样本"]] as [String:Any]))!
+    let preview = CommentPreview(Wire(["rpid_str":"72"]))!
+    root.includeReply(preview)
+    root.includeReply(preview)
+    check(root.replies == 6 && root.previews.map(\.id) == ["72"],"direct reply appears once under the correct parent")
+    let fields = try subject.submission("正文",thread:root,reply:nil,pictures:nil,sync:true)
+    check(fields["root"] == "71" && fields["parent"] == "71" && fields["message"] == "正文" && fields["sync_to_dynamic"] == nil,
+          "direct response is not a public dynamic")
+    let nested = try subject.submission("正文",thread:root,reply:child,pictures:nil,sync:true)
+    check(nested["root"] == "71" && nested["parent"] == "72" && nested["sync_to_dynamic"] == nil,"reply sheet keeps parent and root separate")
+    check(ProfileScroll.depth(rail:0,feed:18.5) == 18.5 && ProfileScroll.depth(rail:50,feed:18.5) == 50,"profile header uses deeper measured pane")
+    check(ProfileScroll.depth(rail:-12,feed:.nan) == 0 && ProfileScroll.depth(rail:4,feed:.infinity) == 4,"ignore overscroll and invalid geometry")
+    check(ProfileScroll.parallax(offset:100,height:300) == -35 && ProfileScroll.parallax(offset:1000,height:300) == -135,"profile parallax clamps at 45 percent")
+    check(ProfileScroll.parallax(offset:-10,height:300) == 0 && ProfileScroll.parallax(offset:100,height:0) == 0,"profile no pull overshoot")
 }
 
 // VideoInfoDisplayPolicy, VideoInfoSection and RelatedVideoNavigationReturnPolicyTest.

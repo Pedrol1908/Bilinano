@@ -736,13 +736,17 @@ struct DetailPlayer: View {
     }
     private var acceptsInput:Bool {
         !engine.controlsLocked && !editing && !showInformation && !showingCaptions &&
+        !library.showLogin && showSummary == nil && !leavingDetail && !engine.inPictureInPicture &&
         engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary
     }
     private var drawerUnavailable:Bool {
         engine.storyPrompt != nil || engine.controlsLocked || engine.inPictureInPicture || engine.error != nil
     }
     private var playbackSession:some View {
-        playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput))
+        playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput,expanded:expanded,
+            escapeEnabled:expanded && !editing && !showInformation && !showingCaptions && !tools &&
+                !soundtrack && !showingSummary && showSummary == nil && !library.showLogin && engine.storyPrompt == nil,
+            exitExpanded:{ expanded = false }))
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
         .onAppear { enterPlayback() }

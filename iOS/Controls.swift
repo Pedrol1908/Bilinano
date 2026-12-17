@@ -5,25 +5,52 @@ import GameController
 struct PlaybackInputs: ViewModifier {
     let engine: Transport
     let enabled: Bool
+    let expanded:Bool
+    let escapeEnabled:Bool
+    let exitExpanded:()->Void
+    @State private var editingText = false
+    @State private var activeKey:String?
     @AppStorage("keyboardControls") private var keyboard = true
     @AppStorage("gamepad") private var gamepad = false
     @AppStorage("jumpSeconds") private var step = 10
     @AppStorage("danmaku") private var danmaku = true
     @Environment(\.scenePhase) private var phase
-    func body(content: Content) -> some View {
+    private var keyboardSession:String? {
+        guard keyboard,phase == .active,!engine.live,!engine.inPictureInPicture,!editingText,
+              enabled || escapeEnabled else { return nil }
+        return "\(expanded)-\(enabled)-\(escapeEnabled)-\(engine.source?.key ?? "")"
+    }
+    func body(content:Content) -> some View {
         content
             .background {
-                if enabled && keyboard && !engine.live {
+                if let session = keyboardSession,activeKey == session {
                     HStack {
-                        Button("播放或暂停") { engine.toggle() }.keyboardShortcut(.space,modifiers:[])
-                        Button("快进") { seek(1) }.keyboardShortcut(.rightArrow,modifiers:[])
-                        Button("快退") { seek(-1) }.keyboardShortcut(.leftArrow,modifiers:[])
-                        Button("切换弹幕") { danmaku.toggle() }.keyboardShortcut("d",modifiers:[])
-                    }.frame(width:1,height:1).clipped().opacity(0.001).accessibilityHidden(true)
+                        if enabled {
+                            Button("播放或暂停") { engine.toggle() }.keyboardShortcut(.space,modifiers:[])
+                            Button("快进") { seek(1) }.keyboardShortcut(.rightArrow,modifiers:[])
+                            Button("快退") { seek(-1) }.keyboardShortcut(.leftArrow,modifiers:[])
+                            Button("切换弹幕") { danmaku.toggle() }.keyboardShortcut("d",modifiers:[])
+                        }
+                        if escapeEnabled {
+                            Button("退出全屏",action:exitExpanded).keyboardShortcut(.escape,modifiers:[])
+                        }
+                    }.frame(width:1,height:1).clipped().opacity(0.001).accessibilityHidden(true).allowsHitTesting(false)
                 }
             }
-            .task(id:"\(enabled)-\(gamepad)-\(phase)") {
-                guard enabled,gamepad,phase == .active else { return }
+            // Register shortcuts after the foreground layout becomes active,
+            // without taking first responder from a text field or presenting a software keyboard.
+            .task(id:keyboardSession) {
+                activeKey = nil
+                guard let session = keyboardSession else { return }
+                do { try await Task.sleep(for:.milliseconds(17)) } catch { return }
+                if !Task.isCancelled,session == keyboardSession { activeKey = session }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:UITextField.textDidBeginEditingNotification)) { _ in editingText = true }
+            .onReceive(NotificationCenter.default.publisher(for:UITextField.textDidEndEditingNotification)) { _ in editingText = false }
+            .onReceive(NotificationCenter.default.publisher(for:UITextView.textDidBeginEditingNotification)) { _ in editingText = true }
+            .onReceive(NotificationCenter.default.publisher(for:UITextView.textDidEndEditingNotification)) { _ in editingText = false }
+            .task(id:"\(enabled)-\(gamepad)-\(phase)-\(editingText)") {
+                guard enabled,gamepad,!editingText,phase == .active else { return }
                 var last = Set<Int>()
                 while !Task.isCancelled {
                     if let pad = GCController.current?.extendedGamepad ?? GCController.controllers().first?.extendedGamepad {
@@ -55,6 +82,7 @@ struct PlayerInputSettings: View {
                 LabeledContent("暂停或播放",value:"空格")
                 LabeledContent("快退或快进",value:"← / →")
                 LabeledContent("显示或隐藏弹幕",value:"D")
+                LabeledContent("退出自定义全屏",value:"Esc")
             } footer: { Text("评论输入与直播期间停用键盘快捷键。") }
             Section("已配对的扩展手柄") {
                 Toggle("使用手柄控制",isOn:$gamepad)
