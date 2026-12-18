@@ -558,10 +558,10 @@ struct FoldedPlayer: View {
                     }
                     Spacer()
                 }.contentShape(Rectangle())
-            }.accessibilityLabel("展开播放器")
+            }.accessibilityLabel("展开播放器").accessibilityIdentifier("pai-unfold")
             Button { engine.toggle() } label: {
                 Image(systemName:engine.playing ? "pause.fill" : "play.fill").frame(width:44,height:44)
-            }.accessibilityLabel(engine.playing ? "暂停" : "播放")
+            }.accessibilityLabel(engine.playing ? "暂停" : "播放").accessibilityIdentifier("pai-fold-play")
         }.buttonStyle(.plain).padding(.horizontal,14).frame(maxHeight:.infinity)
             .background(Color.canvas)
     }

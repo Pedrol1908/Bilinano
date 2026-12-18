@@ -532,11 +532,12 @@ struct DetailPlayer: View {
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @State private var expanded = false
     @State private var portraitAction = false
-    @State private var folded = false
-    @State private var suppressFold = false
+    @State private var inlinePlayer = InlinePlayerMotion()
+    @AppStorage("pauseOnPlayerCollapse") private var pauseOnFold = false
+    @AppStorage("reduceMotion") private var steadyPlayer = false
     private var custom: Bool { useSurface && item.kind != .live && !engine.live }
     private var canFold: Bool {
-        custom && !expanded && engine.ready && !engine.inPictureInPicture &&
+        custom && engine.ready && !engine.inPictureInPicture &&
         engine.error == nil && engine.storyPrompt == nil &&
         PlayerSurfacePolicy.allowCollapse(collapseMode,tall:entry.portrait,paused:!engine.playing && !engine.buffering)
     }
@@ -570,24 +571,32 @@ struct DetailPlayer: View {
                 VStack(spacing:0) {
                     let tall = custom && entry.portrait
                     let preferred = min(geo.size.height * (tall ? 0.56 : 0.48),geo.size.width * (tall ? 1.28 : 9/16))
-                    let small = folded && canFold && !landscape
-                    let height = expanded || split ? geo.size.height : (small ? 58 : preferred)
+                    let pane = inlinePane(geo.size,expandedHeight:preferred,portrait:!landscape)
+                    let height = expanded || split ? geo.size.height : preferred - CGFloat(pane.travel)
                     let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
                     screen(landscape).frame(height:max(1,height - (bar ? 23 : 0)))
-                        .accessibilityHidden(small)
+                        .clipped()
+                        .accessibilityHidden(pane.folded)
+                        .allowsHitTesting(!pane.folded)
                         .overlay {
-                            if small {
+                            Color.black.opacity(InlineViewport.scrim(pane.progress)).allowsHitTesting(false)
+                            if pane.progress > 0.55 {
                                 FoldedPlayer(engine:engine,unfold:{
-                                    folded = false
-                                    suppressFold = true
+                                    inlinePlayer.expand(engine:engine,reduced:pane.reduced)
                                 },close:{ close() })
+                                .opacity(InlineViewport.toolbar(pane.progress))
+                                .allowsHitTesting(pane.folded)
+                                .accessibilityHidden(!pane.folded)
                             }
                         }
                     if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }
-                    if !expanded && !split { details }
+                    if !expanded && !split { details(pane) }
                 }.frame(maxWidth:.infinity)
-                if split { details.frame(width:min(CGFloat(tabletPolicy.infoMaxWidthDp), infoWidth)) }
+                if split {
+                    details(inlinePane(geo.size,expandedHeight:0,portrait:false))
+                        .frame(width:min(CGFloat(tabletPolicy.infoMaxWidthDp),infoWidth))
+                }
             }
             .modifier(DetailDragTransform(motion:dragMotion))
             .task(id:dragMotion.release) {
@@ -626,10 +635,10 @@ struct DetailPlayer: View {
         .toolbar(custom ? .hidden : .visible, for: .navigationBar)
         .statusBarHidden(expanded)
         .persistentSystemOverlays(expanded ? .hidden : .automatic)
-        .onChange(of:canFold) { if !canFold { folded = false } }
+        .onChange(of:canFold) { if !canFold { engine.discardInlinePause() } }
+        .onChange(of:pauseOnFold) { engine.discardInlinePause() }
         .onChange(of:custom) { if !custom { expanded = false } }
-        .onChange(of:entry.key) { folded = false; suppressFold = false }
-        .onChange(of:area) { folded = false; suppressFold = false }
+        .onChange(of:phase) { if phase != .active { engine.discardInlinePause() } }
         .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { bounds in
             if playerHostSize != bounds.size { cancelReturn(reset:true) }
             playerHostBounds = bounds
@@ -1015,11 +1024,20 @@ struct DetailPlayer: View {
               warmDiscussion.subject == Subject(id:String(entry.aid),type:1) else { return nil }
         return warmDiscussion
     }
-    private var details:some View {
+    private func inlinePane(_ size:CGSize,expandedHeight:CGFloat,portrait:Bool) -> InlinePlayerPane {
+        let viewport = InlineViewport(key:entry.key + library.historyScope.session.uuidString,
+            width:Double(size.width),height:Double(size.height),expanded:Double(expandedHeight),
+            enabled:canFold,visible:portrait && !expanded)
+        return InlinePlayerPane(motion:inlinePlayer,layout:viewport,engine:engine,
+                                reduced:reduceReturnMotion || steadyPlayer)
+    }
+    private func details(_ pane:InlinePlayerPane) -> some View {
         VStack(spacing:0) {
             controlBar
             Divider()
-            ScrollView {
+            InlineScrollingContent(pane:pane,tracker:DiscussionPosition(memory:currentDiscussion,section:area,
+                mediaKey:entry.key,related:area == 0 ? restoreScroll : nil,pane:pane)) {
+                Group {
                 if area == 1 && entry.aid > 0 && !engine.offline {
                     Discussion(subject:Subject(id:String(entry.aid),type:1),seek:engine.seek,
                         initial:currentDiscussion,duration:Int(engine.duration))
@@ -1067,25 +1085,16 @@ struct DetailPlayer: View {
                         }
                     }.padding(.horizontal,16).padding(.vertical,12)
                 }
+                }
             }
-            .modifier(DiscussionPosition(memory:currentDiscussion,section:area,mediaKey:entry.key,
-                                         related:area == 0 ? restoreScroll : nil))
             .onScrollGeometryChange(for:Int.self) { geometry in
                 Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded())
             } action: { _,y in
-                if area == 0 { departure.scrollY = Double(y) }
+                if area == 0 { departure.scrollY = max(0,Double(y)-pane.travel) }
+                let top = y <= 1 && pane.travel < 1
+                if detailsAtTop != top { detailsAtTop = top }
             }
             .simultaneousGesture(freeDragGesture,including:returnEnabled ? .all : .subviews)
-            .onScrollGeometryChange(for:Int.self) { geometry in
-                let y = geometry.contentOffset.y + geometry.contentInsets.top
-                // Keep enough scrollable content after the viewport grows.
-                let extra = geometry.contentSize.height - geometry.containerSize.height
-                return y <= 1 ? 0 : (y >= 125 && extra > 460 ? 2 : 1)
-            } action: { _,level in
-                detailsAtTop = level == 0
-                if level == 0 { folded = false; suppressFold = false }
-                if level == 2, canFold, !suppressFold { folded = true }
-            }
         }
     }
     // VideoDetailEntryWorkHandoff staggers the two secondary reads after
@@ -1174,6 +1183,7 @@ struct DetailPlayer: View {
                     if area == id { Capsule().fill(Color.accentColor).frame(width:22,height:3) }
                 }
         }.accessibilityAddTraits(area == id ? .isSelected : [])
+            .accessibilityIdentifier("pai-tab-\(id)")
     }
     private var controlBar: some View {
         HStack(spacing: 12) {

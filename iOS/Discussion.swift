@@ -84,49 +84,82 @@ struct DiscussionPosition:ViewModifier {
     let section:Int
     let mediaKey:String
     var related:RelatedScrollTarget? = nil
+    var pane:InlinePlayerPane? = nil
     @State private var position = ScrollPosition(edge:.top)
-    @State private var scrolling:ObjectIdentifier?
+    @State private var scrolling:Destination?
+    @State private var attached:UUID?
+    @State private var token:Int?
     private struct Destination:Hashable {
         let session:ObjectIdentifier?
         let section:Int
         let key:String
         let related:UUID?
+        let layout:InlineViewport?
+        let restore:Int?
+    }
+    private func store(_ y:Double,session:CommentScrollMemory.Session?) {
+        pane?.motion.remember(y,section:section,owner:attached)
+        if let memory,let session { memory.scroll.save(session,index:0,offset:y) }
+    }
+    private func restore(_ session:CommentScrollMemory.Session?) async {
+        scrolling = nil
+        token = nil
+        if let pane { attached = pane.motion.attach(pane.layout) }
+        let offset = session?.offset ?? (pane?.motion.offset(section) ?? 0)
+        let travel = pane?.travel ?? 0
+        // Rebind layout and the retained comment cursor before measuring the list.
+        await Task.yield()
+        guard !Task.isCancelled,scrolling == nil,memory?.current === session else { return }
+        if section == 0,let related,pane?.motion.takeRelated(related) != false {
+            if let key = related.key { position.scrollTo(id:key,anchor:.center) }
+            else { position.scrollTo(y:CGFloat(related.offset+travel)) }
+        } else if offset+travel > 0 {
+            position.scrollTo(y:CGFloat(offset+travel))
+        } else { position.scrollTo(edge:.top) }
     }
     func body(content:Content) -> some View {
         let session = memory?.current
-        let id = session.map { ObjectIdentifier($0) }
-        let destination = Destination(session:id,section:section,key:mediaKey,related:related?.id)
+        let destination = Destination(session:session.map { ObjectIdentifier($0) },section:section,
+            key:mediaKey,related:related?.id,layout:pane?.layout,restore:pane?.motion.restoreRevision)
         content.scrollPosition($position)
-            .task(id:destination) {
+            .task(id:destination) { await restore(session) }
+            .onDisappear {
+                pane?.motion.detach(attached)
+                attached = nil
                 scrolling = nil
-                let y = session?.offset ?? 0
-                guard !Task.isCancelled else { return }
-                if section == 0,let related {
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                    if let key = related.key { position.scrollTo(id:key,anchor:.center) }
-                    else { position.scrollTo(y:CGFloat(related.offset)) }
-                } else if y > 0 {
-                    // The retained cursor is rebound before the new panel can scroll.
-                    await Task.yield()
-                    guard !Task.isCancelled,memory?.current === session else { return }
-                    position.scrollTo(y:CGFloat(y))
-                } else { position.scrollTo(edge:.top) }
+                token = nil
             }
             .onScrollPhaseChange { _,phase,context in
-                guard let memory,let session else { return }
-                if phase == .interacting { scrolling = id }
-                if phase == .idle,scrolling == id {
-                    let geo = context.geometry
-                    memory.scroll.save(session,index:0,offset:Double(geo.contentOffset.y+geo.contentInsets.top))
+                let geo = context.geometry
+                let y = max(0,Double(geo.contentOffset.y+geo.contentInsets.top))
+                if phase == .interacting {
+                    scrolling = destination
+                    if let pane { token = pane.motion.begin(attached,at:y,engine:pane.engine) }
+                }
+                guard scrolling == destination else { return }
+                if phase == .decelerating,let pane,let token {
+                    pane.motion.release(token,speed:Double(context.velocity?.dy ?? 0))
+                }
+                if phase == .idle {
                     scrolling = nil
+                    defer { token = nil }
+                    guard let pane,let token else {
+                        if self.pane == nil { store(y,session:session) }
+                        return
+                    }
+                    pane.motion.finish(token,y:y,engine:pane.engine,reduced:pane.reduced) { result in
+                        store(result.listOffset,session:session)
+                        if abs(result.y-y) > 0.5 { position.scrollTo(y:CGFloat(result.y)) }
+                    }
                 }
             }
             .onScrollGeometryChange(for:Int.self) { geometry in
                 Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded())
             } action: { _,y in
-                guard let memory,let session,scrolling == id else { return }
-                memory.scroll.save(session,index:0,offset:Double(y))
+                guard scrolling == destination else { return }
+                if let pane,let token {
+                    if let list = pane.motion.follow(token,y:Double(y)) { store(list,session:session) }
+                } else if pane == nil { store(Double(y),session:session) }
             }
     }
 }

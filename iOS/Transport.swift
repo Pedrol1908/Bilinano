@@ -57,6 +57,7 @@ import MediaPlayer
         }
         library.pictureOwner = PictureSession(controller:controller,delegate:delegate)
         inPictureInPicture = true
+        invalidateFoldPause()
         controlsLocked = false
         resetZoom()
         surfaceWatch = SurfaceWatch()
@@ -297,10 +298,43 @@ import MediaPlayer
     @ObservationIgnored private var audioHosts = [URL]()
     @ObservationIgnored private var pendingSeek:UUID?
     @ObservationIgnored private var requestedTime:Double = 0
-    @ObservationIgnored private var requestedPlay = false
+    @ObservationIgnored private var requestedPlay = false {
+        didSet { if requestedPlay != oldValue { invalidateFoldPause() } }
+    }
+    @ObservationIgnored private var inlineCommand = 0
+    @ObservationIgnored private var foldOwner:InlinePauseOwner?
+    var currentInlineCommand:InlinePauseOwner? {
+        guard let key = source?.key else { return nil }
+        return InlinePauseOwner(key:key,command:inlineCommand)
+    }
+    private func invalidateFoldPause() {
+        inlineCommand &+= 1
+        foldOwner = nil
+    }
+    func settledInlinePlayer(collapsed:Bool,command:InlinePauseOwner) {
+        guard let current = currentInlineCommand,current == command else { return }
+        let active = UserDefaults.standard.bool(forKey:"pauseOnPlayerCollapse") && ready && !live &&
+            !audioOnly && !inFullScreen && !inPictureInPicture && !usingProjection && !interruption.active &&
+            error == nil && !storySwitching && storyPrompt == nil && owner == library?.account?.id &&
+            (historyScope == nil || historyScope == library?.historyScope) &&
+            (countdown.map { $0 > Date.now } ?? true)
+        let action = InlinePauseOwner.action(active:active,collapsed:collapsed,
+            playing:player.timeControlStatus == .playing,requested:requestedPlay,
+            ended:duration > 0 && clock >= duration - 0.2,owner:foldOwner,current:current)
+        if !collapsed { foldOwner = nil }
+        switch action {
+        case .pause:
+            pause()
+            foldOwner = currentInlineCommand
+        case .resume: play()
+        case .none: break
+        }
+    }
+    func discardInlinePause() { invalidateFoldPause() }
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                invalidateFoldPause()
                 resetBullets()
                 dragPreview = nil
                 showFeedback(nil)
@@ -1434,6 +1468,7 @@ import MediaPlayer
                 guard let self,self.iteration == token,self.player.currentItem === expected,self.source?.key == media.key else { return }
                 guard self.library?.account?.id == expectedUser else { throw Failure("账号已更换，请重新打开视频") }
                 if let end = self.countdown,end <= .now {
+                    self.invalidateFoldPause()
                     self.requestedPlay = false
                     self.setTimer(0)
                 }
@@ -2237,6 +2272,7 @@ import MediaPlayer
     }
     func play() {
         guard ready else { return }
+        invalidateFoldPause()
         if interruption.active {
             do { try AVAudioSession.sharedInstance().setActive(true) }
             catch { notice = "音频正在被其他应用使用，请稍后重试"; return }
@@ -2252,6 +2288,7 @@ import MediaPlayer
         if audioOnly { updateNowPlaying() }
     }
     func pause() {
+        invalidateFoldPause()
         interruption.cancelResume()
         videoWatch.interrupt(); audioWatch.interrupt()
         mainDeadline.interrupt(); soundDeadline.interrupt()
@@ -2582,6 +2619,7 @@ import MediaPlayer
         }
     }
     func stop() {
+        invalidateFoldPause()
         endPictureOwnership()
         controlsLocked = false
         iteration = UUID()

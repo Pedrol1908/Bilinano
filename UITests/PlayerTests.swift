@@ -136,9 +136,9 @@ final class PlayerTests:XCTestCase {
         print("Viewport drag",drag.screenPoint,"button",play.frame,"window",app.frame)
         drag.press(forDuration:0.07,thenDragTo:drag.withOffset(CGVector(dx:145,dy:0)),
                    withVelocity:.slow,thenHoldForDuration:0.08)
-        print("Viewport clock after drag",clock.label)
         let moved = XCTNSPredicateExpectation(predicate:NSPredicate(format:"NOT (label BEGINSWITH %@)","00:08"),object:clock)
         XCTAssertEqual(XCTWaiter.wait(for:[moved],timeout:8),.completed)
+        print("Viewport clock after drag",clock.label)
         let reached = Int(clock.label.dropFirst(3).prefix(2)) ?? -1
         XCTAssertTrue((10...20).contains(reached))
         XCTAssertEqual(Double(restore.value as? String ?? "") ?? 0,factor,accuracy:0.01)
@@ -163,6 +163,56 @@ final class PlayerTests:XCTestCase {
         XCTAssertEqual(play.frame.width,before.width,accuracy:2)
         expectPlayLabel("播放")
         XCTAssertEqual(app.state,.runningForeground)
+    }
+
+    @MainActor func testInlinePlayerCollapse() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check",
+                               "-playerControlsTimeout","30","-videoFreeDragReturn","NO",
+                               "-playerCollapseMode","3","-pauseOnPlayerCollapse","YES"]
+        app.launch()
+        defer {
+            if (testRun?.failureCount ?? 0) > 0 {
+                try? XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("inline-diagnostic.png"))
+            }
+        }
+        let play = app.buttons["pai-play"]
+        let unfold = app.buttons["pai-unfold"]
+        let compact = app.buttons["pai-fold-play"]
+        func expect(_ button:XCUIElement,_ label:String) {
+            XCTAssertTrue(button.waitForExistence(timeout:8))
+            let value = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@",label),object:button)
+            XCTAssertEqual(XCTWaiter.wait(for:[value],timeout:6),.completed)
+        }
+        func fold() {
+            let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.53,dy:0.79))
+            let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.53,dy:0.40))
+            start.press(forDuration:0.08,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.12)
+            XCTAssertTrue(unfold.waitForExistence(timeout:8))
+            expect(compact,"播放")
+        }
+        XCTAssertTrue(play.waitForExistence(timeout:35))
+        if play.label == "播放" { play.tap() }
+        expect(play,"暂停")
+        XCTAssertEqual(app.state,.runningForeground)
+        fold()
+        XCTAssertFalse(play.exists)
+        app.buttons["pai-tab-2"].tap()
+        expect(compact,"播放")
+        app.buttons["pai-tab-0"].tap()
+        expect(compact,"播放")
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-folded.png"))
+        unfold.tap()
+        expect(play,"暂停")
+        play.tap()
+        expect(play,"播放")
+        fold()
+        unfold.tap()
+        expect(play,"播放")
+        XCTAssertTrue(unfold.waitForNonExistence(timeout:5))
+        XCTAssertEqual(app.state,.runningForeground)
+        print("Inline player collapsed, retained tabs, resumed own pause and preserved manual pause")
     }
 
     @MainActor func testBilingualFullScreen() throws {

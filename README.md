@@ -2,7 +2,12 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.14.2（681）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.14.3（682）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+
+## 0.8.17 的播放页
+
+- 在「章节与播放手势」为竖向或宽屏画面选择上滑折叠条件。滚动简介、评论或笔记时，播放器随手指收起。拉回列表顶部继续下拉或点折叠条可展开。
+- 切换标签时保留播放器高度。可另行开启「折叠时自动暂停」。手动暂停的视频展开后仍保持暂停。
 
 ## 0.8.16 的播放手势
 
@@ -1183,7 +1188,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/a6fabf8509623dae3eb2d5407bb831f4ceac55f0) 固定到 [jay3-yy/BiliPai 的 a6fabf8](https://github.com/jay3-yy/BiliPai/commit/a6fabf8509623dae3eb2d5407bb831f4ceac55f0)（0.14.2，681）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/56b1d2d0f3b085c3ffd626bf5ca08c6306cafd62) 固定到 [jay3-yy/BiliPai 的 56b1d2d](https://github.com/jay3-yy/BiliPai/commit/56b1d2d0f3b085c3ffd626bf5ca08c6306cafd62)（0.14.3，682）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

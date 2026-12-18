@@ -123,6 +123,16 @@ def write_preview(folder, build=133):
     if build >= 145:
         (folder / "player-zoom.png").write_bytes(png_bytes(1500, 800, color=(28, 105, 214)))
         lines.extend(["pai-reset-zoom", "Viewport pinch percent 204 seek 8 -> 14 paused reset"])
+    if build >= 146:
+        (folder / "player-folded.png").write_bytes(png_bytes(800, 1500, color=(37, 105, 217)))
+        cases.append("testInlinePlayerCollapse")
+        lines.extend(["Viewport clock after drag 00:14 / 00:30",
+                      "Viewport input down 2 at (162.0, 203.0) inside (750.0, 382.0)",
+                      "Viewport input pair released",
+                      "Viewport input down 1 at (305.0, 259.0) inside (750.0, 382.0)",
+                      "Viewport input seek 8.0 -> 14.1 dx 145.0"])
+        lines.extend(["pai-unfold pai-fold-play pai-tab-2 pai-tab-0",
+                      "Inline player collapsed, retained tabs, resumed own pause and preserved manual pause"])
     for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -317,6 +327,43 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("Duplicate screenshot" in s for s in problems))
             self.assertTrue(any("Missing direct reply" in s for s in problems))
             self.assertEqual(V.verify_preview(preview, 142).problems, [])
+
+    def test_swipe_trace_matches_paused_clock_since_build_146(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=146)
+            log = preview / "player-tests.log"
+            text = log.read_text(encoding="utf-8")
+            self.assertTrue(V.valid_viewport_swipe(text))
+            for before, after in [
+                ("down 2", "down 3"), ("pair released", "pair cancelled"),
+                ("down 1", "down 2"), ("seek 8.0", "seek 0.0"),
+                ("14.1", "8.0"), ("dx 145.0", "dx -145.0"), ("dx 145.0", "dx 0"),
+                ("paused reset", "playing reset"), ("percent 204", "percent 501"),
+                ("percent 204", "percent 101"), ("00:14", "00:13"),
+                ("8 -> 14", "8 -> 22"), ("14.1", "15.0"),
+                ("pair released", "pair released\nViewport input down 3 at (0, 0)"),
+                ("dx 145.0", "dx 145.0\nViewport input seek 8.0 -> 14.1 dx 145.0"),
+            ]:
+                with self.subTest(before=before, after=after):
+                    self.assertFalse(V.valid_viewport_swipe(text.replace(before, after)))
+            log.write_text(text.replace("pair released", "pair cancelled"), encoding="utf-8")
+            self.assertTrue(any("contact" in s for s in V.verify_preview(preview, 146).problems))
+            self.assertEqual(V.verify_preview(preview, 145).problems, [])
+
+    def test_collapse_and_pause_ownership_since_build_146(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=146)
+            self.assertEqual(V.verify_preview(preview, 146).problems, [])
+            image = preview / "player-folded.png"
+            image.unlink()
+            log = preview / "player-tests.log"
+            text = log.read_text(encoding="utf-8").replace("testInlinePlayerCollapse", "unrelated")
+            log.write_text(text.replace("pai-tab-2", "other"), encoding="utf-8")
+            problems = V.verify_preview(preview, 146).problems
+            self.assertTrue(any("testInlinePlayerCollapse" in s for s in problems))
+            self.assertTrue(any("Missing collapsed player" in s for s in problems))
+            self.assertTrue(any(image.name in s for s in problems))
+            self.assertEqual(V.verify_preview(preview, 145).problems, [])
 
     def test_player_zoom_and_single_finger_seek_since_build_145(self):
         with tempfile.TemporaryDirectory() as tmp:

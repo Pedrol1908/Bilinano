@@ -195,7 +195,7 @@ def _player_png(report, preview, name, hashes):
     else:
         hashes[digest] = name + ".png"
     report.note("  [显示尺寸] %s %d × %d" % (name + ".png", info.display_width, info.display_height))
-    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume"):
+    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume", "player-folded"):
         report.expect(info.orientation in (None, 1), "Unexpected inline screenshot orientation: %s" % name)
         report.expect(info.display_width < info.display_height, "Player screenshot direction mismatch: " + name)
     else:
@@ -272,6 +272,31 @@ def verify_listen(preview, report, jobs, hashes):
             report.note(result)
 
 
+def valid_viewport_swipe(log):
+    """Match XCTest's paused clock to the recognizer's new, single contact."""
+    summary = re.findall(r"^Viewport pinch percent (\d{1,3}) seek 8 -> (\d{2}) paused reset$", log, re.M)
+    clock = re.findall(r"^Viewport clock after drag 00:(\d{2}) / 00:30$", log, re.M)
+    if len(summary) != 1 or len(clock) != 1:
+        return False
+    zoom, reached = map(int, summary[0])
+    if not (101 < zoom <= 500 and 10 <= reached <= 20 and reached == int(clock[0])):
+        return False
+    events = [line for line in log.splitlines() if line.startswith("Viewport input ")]
+    seeks = [i for i, line in enumerate(events) if line.startswith("Viewport input seek ")]
+    if len(seeks) != 1 or seeks[0] < 3:
+        return False
+    i = seeks[0]
+    pair, release, single, seek = events[i-3:i+1]
+    if not (pair.startswith("Viewport input down 2 at ") and release == "Viewport input pair released"
+            and single.startswith("Viewport input down 1 at ")):
+        return False
+    match = re.fullmatch(r"Viewport input seek (\d+(?:\.\d+)?) -> (\d+(?:\.\d+)?) dx (\d+(?:\.\d+)?)", seek)
+    if not match:
+        return False
+    start, end, dx = map(float, match.groups())
+    return 8 <= start < 9 and reached <= end < reached + 1 and 0 < dx <= 200
+
+
 def verify_preview(preview, build, report=None):
     """Verify the simulator preview directory for a given project build number."""
     report = report or Report()
@@ -307,6 +332,8 @@ def verify_preview(preview, build, report=None):
         controls.append("queue-resume")
     if build >= 145:
         controls.append("player-zoom")
+    if build >= 146:
+        controls.append("player-folded")
     for name in controls:
         _player_png(report, preview, name, hashes)
     if build >= 131:
@@ -355,6 +382,12 @@ def verify_preview(preview, build, report=None):
         if build >= 143:
             report.expect(all(k in log for k in ("comment-reply-field", "comment-compose", "取消回复")),
                           "Missing direct reply and composer evidence")
+        if build >= 146:
+            report.expect(valid_viewport_swipe(log), "Missing or inconsistent contact and paused clock evidence")
+            required_cases.append("testInlinePlayerCollapse")
+            report.expect(all(k in log for k in ("pai-unfold", "pai-fold-play", "pai-tab-2", "pai-tab-0",
+                          "Inline player collapsed, retained tabs, resumed own pause and preserved manual pause")),
+                          "Missing collapsed player or pause ownership evidence")
         for case in required_cases:
             report.expect(case + "]' passed" in log and case + "]' failed" not in log,
                           "UI test missing or failed: " + case)

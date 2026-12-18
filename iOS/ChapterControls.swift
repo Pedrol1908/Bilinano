@@ -94,6 +94,7 @@ struct PlaybackGestures: View {
     @AppStorage("playerGlass") private var glassFeedback = true
     @AppStorage("playerControlsTimeout") private var timeout = 0
     @AppStorage("playerCollapseMode") private var collapseMode = 0
+    @AppStorage("pauseOnPlayerCollapse") private var pauseOnFold = false
     @AppStorage("playerShowShots") private var showShots = true
     @AppStorage("playerFilmstrip") private var filmstrip = true
     @AppStorage("phoneExpansion") private var direction = 0
@@ -165,9 +166,11 @@ struct PlaybackGestures: View {
                     }
                     collapsePicker("上滑折叠较高画面",tall:true)
                     collapsePicker("上滑折叠宽屏画面",tall:false)
+                    Toggle("折叠时自动暂停",isOn:$pauseOnFold)
+                        .disabled(collapseMode == 0)
                 }
             } footer: {
-                Text("关闭后使用系统播放控件。折叠时可以继续播放，点开小窗即可还原。预览图仅在联网播放时按需获取。")
+                Text("关闭后使用系统播放控件。默认折叠时继续播放。开启自动暂停后，只有折叠引起的暂停才会在展开时恢复。切换标签和旋转屏幕不会自动暂停。预览图仅在联网播放时按需获取。")
             }
             Section {
                 Picker("播放结束时",selection:$completion) {

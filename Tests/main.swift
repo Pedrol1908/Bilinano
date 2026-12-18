@@ -2191,6 +2191,94 @@ var frameMemory = FrameSession()
 frameMemory.set(.ratio4x3,for:"BV1")
 check(frameMemory.mode(for:"BV1",default:0) == .ratio4x3 && frameMemory.mode(for:"BV2",default:5) == .ratio16x9,"frame memory keeps the new modes")
 
+// VideoDetailInlineCollapseStateTest / InlineCollapseMotionTest and
+// PlayerCollapseAutoPausePolicyTest. Y is positive towards later rows.
+do {
+    func pane(_ key:String = "A",height:Double = 258,visible:Bool = true,enabled:Bool = true) -> InlineViewport {
+        InlineViewport(key:key,width:400,height:800,expanded:height,enabled:enabled,visible:visible)
+    }
+    let wide = pane(),tall = pane(height:458)
+    check(wide.range == 200 && pane(height:37).range == 0 && pane(enabled:false).range == 0,"inline compact height is bounded")
+    check(InlineViewport.scrim(0.5) == 0.21 && InlineViewport.scrim(5) == 0.42,"darken the picture without washing it out")
+    check(InlineViewport.toolbar(0.55) == 0 && abs(InlineViewport.toolbar(1)-1) < 0.001,"toolbar begins late")
+    check(InlineViewport.target(travel:0,range:100,velocity:800) == nil &&
+          InlineViewport.target(travel:100,range:100,velocity:-800) == nil,"list keeps momentum at either endpoint")
+    check(InlineViewport.target(travel:49,range:100,velocity:0) == 0 &&
+          InlineViewport.target(travel:50,range:100,velocity:0) == 100,"slow drags settle at halfway")
+    check(InlineViewport.target(travel:12,range:100,velocity:400) == 100 &&
+          InlineViewport.target(travel:95,range:100,velocity:-400) == 0,"fast reversal overrides midpoint")
+    var sample = InlineTravel()
+    sample.attach(wide)
+    let run = sample.begin(at:0)
+    var displayed = sample
+    var heights = 0
+    var listOffset:Double?
+    for y in 1...20000 {
+        listOffset = sample.follow(run,y:Double(y))
+        if sample.differsInHeight(from:displayed) { displayed = sample; heights += 1 }
+    }
+    check(heights == 200 && displayed.travel == 200,"list motion after collapse never republishes player height")
+    check(listOffset == 19800 && sample.finish(run,y:20000)?.y == 20000,"height gating keeps the full list offset")
+    print("Inline height trace inputs 20000 updates \(heights) list \(Int(listOffset ?? -1))")
+    var motion = InlineTravel()
+    motion.attach(wide)
+    let intro = motion.begin(at:0)
+    check(motion.follow(intro,y:0.5) == 0.5 && motion.travel == 0,"ignore subpoint layout jitter")
+    check(motion.follow(intro,y:70) == 0 && motion.travel == 70,"header consumes first seventy points")
+    check(motion.display(tall) == 140 && motion.travel == 70,"new height displays current fraction before reconciliation")
+    motion.attach(pane(visible:false))
+    check(motion.travel == 0 && motion.display(tall) == 140,"temporary zero travel retains fraction")
+    motion.attach(tall)
+    check(motion.travel == 140,"expanded-height-only change scales visible progress")
+    motion.attach(wide)
+    check(motion.travel == 70 && motion.finish(intro,y:200) == nil,"late release from previous viewport has no effect")
+    let comments = motion.begin(at:70)
+    check(motion.follow(comments,y:275) == 75 && motion.travel == 200,"overflow belongs to the selected list")
+    let closed = motion.finish(comments,y:275)
+    check(closed?.collapsed == true && closed?.listOffset == 75 && closed?.y == 275,"completed collapse owns the pause")
+    check(motion.finish(comments,y:200) == nil,"settle cannot run twice")
+    let list = motion.begin(at:275)
+    check(motion.follow(list,y:225) == 25 && motion.travel == 200,"pull list back before expanding")
+    check(motion.finish(list,y:225)?.collapsed == nil,"scrolling the list alone never pauses")
+    let reverse = motion.begin(at:225)
+    check(motion.follow(reverse,y:170) == 0 && motion.travel == 170,"pulling past the list top expands")
+    motion.release(reverse,speed:700)
+    let opened = motion.finish(reverse,y:165)
+    check(opened?.collapsed == false && opened?.y == 0,"fast pull expands even near the collapsed end")
+    check(closed?.generation != motion.generation,"late animation callback loses ownership")
+    let first = motion.begin(at:0)
+    _ = motion.follow(first,y:150)
+    let second = motion.begin(at:150)
+    check(motion.finish(first,y:200) == nil && motion.travel == 150,"a new drag detaches an old fling")
+    _ = motion.follow(second,y:98)
+    motion.attach(pane("B"))
+    check(motion.travel == 0 && motion.finish(second,y:100) == nil,"switching part invalidates old offset and settle")
+    let fresh = motion.begin(at:0)
+    _ = motion.follow(fresh,y:40)
+    motion.release(fresh,speed:450)
+    check(motion.finish(fresh,y:40)?.travel == 200,"fast swipe closes on new part")
+    motion.attach(pane("B",enabled:false))
+    check(motion.travel == 0,"disabling restores expanded geometry")
+    let off = motion.begin(at:0)
+    check(motion.follow(off,y:190) == 190 && motion.finish(off,y:190)?.collapsed == nil,"disabled keeps list movement independent")
+    let owner = InlinePauseOwner(key:"A",command:2)
+    let changed = InlinePauseOwner(key:"A",command:3)
+    func command(_ collapsed:Bool,_ playing:Bool,_ previous:InlinePauseOwner?,_ current:InlinePauseOwner,
+                 ended:Bool = false,active:Bool = true) -> InlinePauseOwner.Action {
+        InlinePauseOwner.action(active:active,collapsed:collapsed,playing:playing,requested:playing,
+                                ended:ended,owner:previous,current:current)
+    }
+    check(command(true,true,nil,owner) == .pause,"user closure pauses actual playback when enabled")
+    check(command(true,false,nil,owner) == .none,"already paused remains user-owned")
+    check(command(false,false,owner,owner) == .resume,"only collapse-owned pause resumes")
+    check(command(false,false,owner,changed) == .none,"manual pause or timer invalidates resume")
+    check(command(false,false,owner,InlinePauseOwner(key:"B",command:2)) == .none,"cannot resume a new part")
+    check(command(false,false,owner,owner,ended:true) == .none,"no accidental restart at end")
+    check(command(true,true,nil,owner,active:false) == .none,"disabled or background never pauses")
+    check(InlinePauseOwner.action(active:true,collapsed:true,playing:false,requested:true,ended:false,
+                                  owner:nil,current:owner) == .none,"buffering is not playing")
+}
+
 // After both fingers lift a fresh drag must seek in the original viewport.
 do {
     func fresh() -> ViewportSwipe { ViewportSwipe(key:"A",x:305,y:261,width:750,height:382)! }

@@ -260,6 +260,7 @@ struct InlineCollapseState: Sendable {
     private var lastRange = 0.0
     private var lastWidth = 0.0
     private var lastHeight = 0.0
+    private var lastExpanded = 0.0
     private var pendingFraction: Double?
     private var lastEnabled: Bool?
     init(offsetPx: Double = 0, restoreRequested: Bool = false) {
@@ -276,22 +277,30 @@ struct InlineCollapseState: Sendable {
     }
     mutating func updateOffset(_ value: Double) { offsetPx = value.isFinite ? min(0, value) : 0 }
     mutating func reset() { autoPaused = false; pendingFraction = nil; offsetPx = 0; restoreRequested = false; layoutReconciled = false }
-    mutating func reconcileLayout(collapseEnabled: Bool, collapseRangePx: Double, widthPx: Double = 0, heightPx: Double = 0) {
-        if lastEnabled == collapseEnabled, lastRange == collapseRangePx, lastWidth == widthPx, lastHeight == heightPx { return }
+    mutating func reconcileLayout(collapseEnabled:Bool,collapseRangePx:Double,widthPx:Double = 0,
+                                  heightPx:Double = 0,expandedHeightPx:Double = 0) {
+        let range = collapseRangePx.isFinite ? max(0,collapseRangePx) : 0
+        let expanded = expandedHeightPx.isFinite && expandedHeightPx > 0 ? expandedHeightPx : lastExpanded
+        if lastEnabled == collapseEnabled,lastRange == range,lastWidth == widthPx,
+           lastHeight == heightPx,lastExpanded == expanded { return }
         lastEnabled = collapseEnabled
         let windowChanged = lastWidth > 0 && widthPx > 0 && (widthPx != lastWidth || heightPx != lastHeight)
+        let resized = lastExpanded > 0 && lastExpanded != expanded
         if !collapseEnabled { pendingFraction = nil }
-        else if windowChanged || pendingFraction != nil {
-            let fraction = pendingFraction ?? (lastRange > 0 ? min(1, max(0, -offsetPx / lastRange)) : 0)
-            pendingFraction = collapseRangePx <= 0 ? fraction : nil
-            offsetPx = -fraction * collapseRangePx
-            layoutReconciled = false; restoreRequested = false
+        else if windowChanged || resized || pendingFraction != nil || (range == 0 && lastRange > 0) {
+            let fraction = pendingFraction ?? (lastRange > 0 ? min(1,max(0,-offsetPx / lastRange)) : 0)
+            pendingFraction = range == 0 ? fraction : nil
+            offsetPx = -fraction * range
+            layoutReconciled = false
+            restoreRequested = false
         }
-        lastRange = collapseRangePx; lastWidth = widthPx; lastHeight = heightPx
+        lastRange = range
+        lastWidth = widthPx
+        lastHeight = heightPx
+        lastExpanded = expanded
         if offsetPx >= 0 { return }
         if !collapseEnabled { restore(); return }
-        let minimum = -max(0, collapseRangePx)
-        if offsetPx < minimum { offsetPx = minimum; layoutReconciled = true }
+        if offsetPx < -range { offsetPx = -range; layoutReconciled = true }
     }
     mutating func restore() { pendingFraction = nil; offsetPx = 0; restoreRequested = true; layoutReconciled = false }
     mutating func consume(_ delta: Double) -> Double {
