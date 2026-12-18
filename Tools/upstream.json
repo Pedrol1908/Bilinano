@@ -458,6 +458,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailPlayerCollapsePolicyTest.kt": "6a84bd43fab7ab165d45d17b1eb2fc848f469d8fb4e5ea49c7749bf7f70039a8",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailScrollStatePersistenceStructureTest.kt": "bb3cc2ae89b3e811ab5fb5dda9f5c68e2d27509a99a225be9e8ac3c1701e3703",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt": "136b14a9f040af0c6ffca4a0da5d2bc14ce33714cd3e8abf14d52b8d87316ae2",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt": "481d88c20fc54fb5408b2c9e86daac10593201c45df700581fcc23b0639f1b4b",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt": "8e8e619f1ac9b8002d0792da6ae51c06bb9d2fd002292e303fdb0cca1d8096d9",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitleOverridePolicyTest.kt": "171a3665d855fc652e223a62f222ba9e709b93e32e413ebce653a1ae4f21b14b",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyComponentsPolicyTest.kt": "5171ffd478071df1bdf8a0ec88d42c1ecf3159a1d1bb70b823f7dafb71ec651d",

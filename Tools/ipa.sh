@@ -6,6 +6,8 @@ test "${sdk%%.*}" -ge 27 || { echo "Requires iOS 27+ SDK"; exit 1; }
 mkdir -p build
 xcrun swiftc -swift-version 5 -O -whole-module-optimization iOS/TimedDanmakuPolicy.swift Tests/TimedDanmakuBench.swift -o build/test-danmaku
 build/test-danmaku
+xcrun swiftc -swift-version 5 -O -whole-module-optimization iOS/Generated.swift iOS/SurfaceOutputPolicy.swift Tests/SurfaceBench.swift -o build/test-surface
+build/test-surface
 xcodebuild -project BiliPai.xcodeproj -scheme BiliPai -configuration Release \
   -destination 'generic/platform=iOS' -sdk iphoneos -derivedDataPath build/device \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build

@@ -187,39 +187,6 @@ enum PlayerRestart {
     }
 }
 
-// PlaybackFirstFrameTracker and VideoPlayerSurfaceRecoveryEffects. Each watch
-// belongs to just one AVPlayerItem, even if an automatic switch keeps the CID.
-struct SurfaceWatch {
-    enum Action:Equatable { case wait, rebind, replace }
-    private var since:TimeInterval?
-    private var rebound = false
-    private var identity:String?
-    mutating func bind(_ token:String) {
-        guard identity != token else { return }
-        self = SurfaceWatch(); identity = token
-    }
-    mutating func check(now:TimeInterval,visible:Bool,starting:Bool,hasFrame:Bool,inline:Bool,token:String? = nil) -> Action {
-        if let token {
-            if identity == nil { identity = token }
-            guard identity == token else { return .wait }
-        }
-        if hasFrame { let keep = token ?? identity; self = SurfaceWatch(); identity = keep; return .wait }
-        guard visible,starting,now.isFinite else { since = nil; return .wait }
-        guard let start = since,now >= start else { since = now; return .wait }
-        let waited = (now-start)*1000
-        if inline,!rebound,waited >= Double(Pai.surfaceTimeoutMS) {
-            rebound = true
-            since = now
-            return .rebind
-        }
-        if waited >= Double(Pai.frameTimeoutMS) {
-            since = nil
-            return .replace
-        }
-        return .wait
-    }
-}
-
 // An audio AVPlayer can report .playing for a file with only video. The mute
 // and volume controls are deliberately not used as track availability signals.
 struct AudioTrackWatch {
@@ -228,6 +195,21 @@ struct AudioTrackWatch {
         guard expected,ready,!selected,now.isFinite else { since = nil; return false }
         guard let start = since,now >= start else { since = now; return false }
         return (now-start)*1000 >= Double(Pai.frameTimeoutMS)
+    }
+}
+
+// VideoPlaybackUseCase and PlayerLifecyclePlaybackPolicy. Only seed intent
+// once per new item. A completed request must not restore its initial value.
+enum PlaybackStart {
+    static func requested(forced:Bool?,live:Bool,continuing:Bool,audio:Bool,autoplay:Bool) -> Bool {
+        forced ?? (live || continuing || audio || autoplay)
+    }
+
+    enum Resume { case cancel, pending, play }
+    static func resume(allowed:Bool,valid:Bool,ready:Bool,waiting:Bool) -> Resume {
+        guard allowed,valid else { return .cancel }
+        if ready { return .play }
+        return waiting ? .pending : .cancel
     }
 }
 

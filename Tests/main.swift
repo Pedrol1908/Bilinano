@@ -1908,6 +1908,49 @@ check(!silentTrack.missing(now:5,expected:true,ready:true,selected:true) && !sil
 check(!silentTrack.missing(now:12,expected:false,ready:true,selected:false) && !silentTrack.missing(now:16,expected:true,ready:false,selected:false),"do not mistake a single-file or still loading item for failed audio")
 check(premiumOnly.isDash && (try? Streams(Wire(["durl":[["url":"https://v.test/s.mp4"]]])))?.isDash == false,"distinguish missing independent audio and a muxed response")
 
+do {
+    let item = NSObject(),host = NSObject(),other = NSObject()
+    let token = SurfaceWatch.Output(item,host)
+    let stale = SurfaceWatch.Output(other,host)
+    var watch = SurfaceWatch()
+    watch.bind(token)
+    func step(_ now:Double,_ position:Double? = nil,visible:Bool = true,frame:Bool = false,
+              inline:Bool = true,loss:Bool = true,old:Bool = false) -> SurfaceWatch.Action {
+        watch.check(now:now,visible:visible,starting:position != nil,hasFrame:frame,inline:inline,
+                    token:old ? stale : token,pausedLoss:loss,position:position)
+    }
+    check(Pai.surfaceDelayMS == 80,"initial paused output delay from BiliPai")
+    check(step(0,loss:false) == .wait && step(1,loss:false) == .wait,"no output loss on a fresh paused item")
+    check(step(2,inline:false) == .wait && step(3,inline:false) == .wait,"never detach AVKit fullscreen")
+    check(step(4) == .wait && step(4.06) == .wait,"allow output to settle")
+    check(step(5,visible:false) == .wait && step(9) == .wait,"background is excluded from the initial wait")
+    check(step(15,old:true) == .wait && step(9.09) == .rebind,"ignore a replaced item's delayed callback")
+    check(step(10) == .wait && step(190) == .wait,"a paused item may stay paused indefinitely")
+    check(step(200,4) == .wait && step(204,4) == .wait,"stationary playback cannot trigger another attachment")
+    check(step(205,5) == .wait && step(206) == .wait,"a pause resets the retry clock")
+    check(step(207,5) == .wait && step(208.21,6) == .rebind,"retry once only after time actually advanced")
+    check(step(209,7) == .wait && step(210,frame:true) == .wait,"new frame clears recovery state")
+    check(step(211) == .wait && step(211.1) == .rebind,"a later loss can recover independently")
+    watch.bind(stale)
+    check(step(218,old:true) == .wait && step(218.1,old:true) == .rebind,"new item does not inherit prior timing")
+}
+// Resolve the preference once. Every pause can then clear that intent.
+for mask in 0..<16 {
+    let live = mask & 1 != 0, continuing = mask & 2 != 0
+    let audio = mask & 4 != 0, enabled = mask & 8 != 0
+    for override in [nil, false, true] as [Bool?] {
+        let requested = PlaybackStart.requested(forced:override,live:live,continuing:continuing,audio:audio,autoplay:enabled)
+        check(requested == (override ?? (mask != 0)), "startup override and defaults \(mask) \(String(describing:override))")
+    }
+    let resume = PlaybackStart.resume(allowed:live,valid:continuing,ready:audio,waiting:enabled)
+    let expected:PlaybackStart.Resume
+    switch mask {
+    case 7,15: expected = .play
+    case 11: expected = .pending
+    default: expected = .cancel
+    }
+    check(resume == expected, "resume once or wait for the matching source \(mask)")
+}
 var audioBreak = PlaybackInterruption()
 audioBreak.begin(playing:true,requested:true)
 audioBreak.begin(playing:false,requested:false)
@@ -3726,9 +3769,12 @@ do {
     check(PlaybackRemoteIntent.pauseIsNoop(requested: false, playing: false, buffering: false) && !PlaybackRemoteIntent.pauseIsNoop(requested: true, playing: true, buffering: false), "duplicate remote pause is idempotent")
     check(PlaybackHandoff.onDetailDisappear(fullScreen: false, pictureInPicture: true, handedOff: false) == .keep && PlaybackHandoff.onDetailDisappear(fullScreen: false, pictureInPicture: false, handedOff: false) == .stop, "PiP handoff retains the player; a real exit stops it")
     var handoffWatch = SurfaceWatch()
-    handoffWatch.bind("A")
-    check(handoffWatch.check(now: 0, visible: true, starting: true, hasFrame: false, inline: true, token: "A") == .wait, "current surface identity starts a watch")
-    check(handoffWatch.check(now: 5, visible: true, starting: true, hasFrame: false, inline: true, token: "B") == .wait && handoffWatch.check(now: 1.2, visible: true, starting: true, hasFrame: false, inline: true, token: "A") == .rebind, "stale callback neither rebinds nor resets the current watch")
+    let monitorA = NSObject(),monitorB = NSObject()
+    let a = SurfaceWatch.Output(monitorA,monitorA)
+    let b = SurfaceWatch.Output(monitorA,monitorB)
+    handoffWatch.bind(a)
+    check(handoffWatch.check(now: 0, visible: true, starting: true, hasFrame: false, inline: true, token: a) == .wait, "current surface identity starts a watch")
+    check(handoffWatch.check(now: 5, visible: true, starting: true, hasFrame: false, inline: true, token: b) == .wait && handoffWatch.check(now: 1.2, visible: true, starting: true, hasFrame: false, inline: true, token: a) == .rebind, "stale callback neither rebinds nor resets the current watch")
     check(FreeDragReturn.shouldCommit(dx:40,dy:0,velocityX:900,velocityY:0,width:390,height:844,density:1), "short outward fling in SwiftUI points")
     check(!FreeDragReturn.shouldCommit(dx:93,dy:0,velocityX:0,velocityY:0,width:390,height:844,density:1) &&
            FreeDragReturn.shouldCommit(dx:94,dy:0,velocityX:0,velocityY:0,width:390,height:844,density:1), "24 percent short side in points")

@@ -798,9 +798,9 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfaceRecoveryEffects.kt",
     "core-player/src/main/java/com/android/purebilibili/core/player/PlayerErrorRecoveryPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt",
-    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackStallRecoveryPolicyTest.kt",
-    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfacePolicyTest.kt"
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackStallRecoveryPolicyTest.kt"
   ],
   "Transport.swift PlaybackUI.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
@@ -837,6 +837,8 @@
     "app/src/main/java/com/android/purebilibili/feature/audio/screen/ListenVideoScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/BangumiCurrentPlaybackTracker.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoRoutingPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoDetailPlayerFactory.kt",
     "app/src/main/java/com/android/purebilibili/navigation3/SharedContainerFreeDragPhysics.kt",
     "app/src/main/java/com/android/purebilibili/navigation3/VideoDetailFreeDragReturn.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerDanmakuLoadPolicy.kt",
@@ -878,6 +880,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoChoicePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoVariablePolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/InteractVideoResponse.kt"
+  ],
+  "SurfaceOutputPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTracker.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfaceRecoveryEffects.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfacePolicyTest.kt"
   ],
   "TimedDanmakuPolicy.swift": [
     "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/TimedDanmakuWindow.kt",

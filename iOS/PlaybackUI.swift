@@ -1926,9 +1926,9 @@ struct RecoveryCheck:View {
                 return
             }
             do {
-                try await engine.exerciseRecovery(library)
+                let startup = try await engine.exerciseRecovery(library)
                 result = "备用视频和音频线路已恢复"
-                PlaybackCheck.report("Recovery passed: simulated decoder error to pinned AVC while paused, delayed video, delayed and missing audio keeping the video item, ordinary audio fallback, 96 kHz FLAC to 48 kHz AAC and back keeping video, single-file H.264/AAC, native rapid paused seeks, mute, sync calibration, paused and playing track replacement, synchronized 1.5x resume, speed lock, unlock, manual override with three synchronized advances, missing picture, wrong audio track, interruption resume, manual pause and denied resumption, offline P1/P2/P1. " + engine.playbackDiagnostics,name:"recovery")
+                PlaybackCheck.report("Recovery passed: simulated decoder error to pinned AVC while paused, delayed video, delayed and missing audio keeping the video item, ordinary audio fallback, 96 kHz FLAC to 48 kHz AAC and back keeping video, single-file H.264/AAC, native rapid paused seeks, mute, sync calibration, paused and playing track replacement, synchronized 1.5x resume, speed lock, unlock, manual override with three synchronized advances, missing picture, wrong audio track, interruption resume, manual pause and denied resumption, offline P1/P2/P1. " + startup + " " + engine.playbackDiagnostics,name:"recovery")
             } catch {
                 result = error.localizedDescription
                 PlaybackCheck.report("Recovery failed: " + result + " " + engine.playbackDiagnostics,name:"recovery")

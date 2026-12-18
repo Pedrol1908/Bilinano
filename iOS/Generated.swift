@@ -254,6 +254,7 @@ enum Pai {
     static let transferRawLimit = 512_000
     static let transferMinSize = 512
     static let frameTimeoutMS = 2_500
+    static let surfaceDelayMS = 80
     static let surfaceTimeoutMS = 1200
     static let startTimeoutMS = 5_000
     static let stallTimeoutMS = 10_000

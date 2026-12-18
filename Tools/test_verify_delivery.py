@@ -7,6 +7,7 @@ import contextlib
 import io
 import importlib.util
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -87,8 +88,11 @@ def write_preview(folder, build=133):
     if build < 133:
         current = current.replace(V.CURRENT_FIXTURE_MARKER, V.LEGACY_FIXTURE_MARKER)
     (folder / "fixture-check.txt").write_text(current + "\n", encoding="utf-8")
+    startup = ("Startup pid=1002 pause=0@2000 unplug=0@2000 interruptedUnplug=0@2000 "
+               "denied=0@2000 expired=0@2000 early=1@2900 late=1@2730. "
+               "Output ms=262 play=0 v=17330/17330 a=17328/17328. " if build >= 149 else "")
     (folder / "recovery-check.txt").write_text(
-        "Recovery passed: manual override with three synchronized advances. manual pause and denied resumption. api=0 video=0 audio=0 clock=42\n",
+        "Recovery passed: manual override with three synchronized advances. manual pause and denied resumption. " + startup + "api=0 video=0 audio=0 clock=42\n",
         encoding="utf-8")
     for key in ("loopback", "branch", "subtitles", "playback", "offline"):
         (folder / (key + "-check.txt")).write_text(
@@ -341,6 +345,42 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("Duplicate screenshot" in s for s in problems))
             self.assertTrue(any("Missing direct reply" in s for s in problems))
             self.assertEqual(V.verify_preview(preview, 142).problems, [])
+
+    def test_paused_output_must_keep_both_clocks_and_intent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=149)
+            path = preview / "recovery-check.txt"
+            initial = path.read_text(encoding="utf-8")
+            self.assertTrue(V.check_paused_output(initial))
+            for old, new in [("play=0", "play=1"), ("ms=262", "ms=70"), ("Output ", "Output Output "),
+                             ("/17328", "/17700"), ("/17330", "/18000"), ("17328", "23000")]:
+                with self.subTest(field=old):
+                    self.assertFalse(V.check_paused_output(initial.replace(old, new)))
+            path.write_text(initial.replace("Output ", "Other "), encoding="utf-8")
+            self.assertTrue(any("paused output" in p for p in V.verify_preview(preview, 149).problems))
+            self.assertEqual(V.verify_preview(preview, 148).problems, [])
+
+    def test_startup_cancellation_and_resumption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=149)
+            path = preview / "recovery-check.txt"
+            initial = path.read_text(encoding="utf-8")
+            self.assertEqual(V.verify_preview(preview, 149).problems, [])
+            jobs = (preview / "jobs.txt").read_text(encoding="utf-8").splitlines()
+            samples = [re.match(r"([0-9]+) ", s) for s in jobs]
+            for before, after in [
+                ("pid=1002", "pid=1001"), ("Startup ", "Startup Startup "),
+                ("pause=0", "pause=1"), ("unplug=0", "unplug=1"),
+                ("interruptedUnplug=0", "interruptedUnplug=1"),
+                ("expired=0", "expired=1"), ("denied=0@2000", "denied=0@2400"),
+                ("early=1@2900", "early=1@2000"), ("late=1", "late=0"),
+                ("late=1", "late=2"), ("early=1@2900 ", ""), ("early", "late"),
+            ]:
+                with self.subTest(before=before, after=after):
+                    self.assertFalse(V.check_pending_start(initial.replace(before, after), samples))
+            path.write_text(initial.replace("unplug=0", "unplug=1"), encoding="utf-8")
+            self.assertTrue(any("startup commands" in p for p in V.verify_preview(preview, 149).problems))
+            self.assertEqual(V.verify_preview(preview, 148).problems, [])
 
     def test_bullet_overlay_return_fold_and_reopen(self):
         with tempfile.TemporaryDirectory() as tmp:

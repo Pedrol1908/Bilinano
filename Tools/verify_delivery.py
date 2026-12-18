@@ -272,6 +272,43 @@ def verify_listen(preview, report, jobs, hashes):
             report.note(result)
 
 
+def check_paused_output(recovery):
+    if not recovery or recovery.count("Output ") != 1:
+        return False
+    found = re.search(r"\bOutput ms=([1-9]\d{1,4}) play=0 v=(\d{4,5})/(\d{4,5}) a=(\d{4,5})/(\d{4,5})\. ", recovery)
+    if not found:
+        return False
+    elapsed, v1, v2, a1, a2 = map(int, found.groups())
+    return (elapsed >= 80 and all(0 < value < 30000 for value in (v1, v2, a1, a2))
+            and abs(v1 - v2) <= 100 and abs(a1 - a2) <= 100 and abs(v1 - a1) <= 650)
+
+
+def check_pending_start(recovery, samples):
+    if not recovery or recovery.count("Startup ") != 1:
+        return False
+    index = PAGES.index("recovery")
+    if len(samples) <= index or not samples[index]:
+        return False
+    match = re.search(r"\bStartup pid=([1-9]\d*) ([^.]+)\. ", recovery)
+    if not match or match[1] != samples[index][1]:
+        return False
+    names = ("pause", "unplug", "interruptedUnplug", "denied", "expired", "early", "late")
+    signals = match[2].split()
+    if len(signals) != len(names):
+        return False
+    for name, text in zip(names, signals):
+        evidence = re.fullmatch(name + r"=([01])@([1-9]\d{3,4})", text)
+        if not evidence:
+            return False
+        plays, position = map(int, evidence.groups())
+        if name in ("early", "late"):
+            if plays != 1 or not 2500 <= position < 30000:
+                return False
+        elif plays != 0 or not 1650 <= position <= 2350:
+            return False
+    return True
+
+
 def check_bullet_host(log):
     # Match both traces to the same processes that ran the existing gestures.
     sessions = {}
@@ -386,6 +423,11 @@ def verify_preview(preview, build, report=None):
     if jobs_text is not None:
         samples = [re.fullmatch(r"\s*(\d+)\s+.+/BiliPai\.app/BiliPai\s*", line) for line in jobs]
         pids = {s[1] for s in samples if s}
+        if build >= 149:
+            report.expect(check_paused_output(recovery),
+                          "Missing or inconsistent paused output evidence")
+            report.expect(check_pending_start(recovery, samples),
+                          "Missing or inconsistent startup commands, timing or recovery process")
         report.expect(len(pids) >= len(PAGES) and all(samples),
                       "Process evidence: %d distinct processes, expected at least %d BiliPai samples" % (len(pids), len(PAGES)))
     if build >= 135:

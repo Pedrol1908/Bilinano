@@ -334,6 +334,7 @@ import MediaPlayer
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                surfaceWatch = SurfaceWatch()
                 invalidateFoldPause()
                 resetBullets()
                 dragPreview = nil
@@ -863,7 +864,9 @@ import MediaPlayer
         }
         routeToken = NotificationCenter.default.addObserver(forName:AVAudioSession.routeChangeNotification,object:session,queue:.main) { [weak self] note in
             let raw = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue
-            Task { @MainActor in
+            // Consume a disconnect on the same turn, before a pending load or
+            // a later, explicit Play can overtake the notification.
+            MainActor.assumeIsolated {
                 guard let self,self.iteration == token else { return }
                 if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self.pause() }
                 self.updateRoute(AVAudioSession.sharedInstance())
@@ -880,20 +883,27 @@ import MediaPlayer
     }
     private func interruptionEnded(allowed:Bool) {
         guard interruption.active else { return }
-        let resume = interruption.end(allowed:allowed)
-        guard resume,ready,error == nil,owner == library?.account?.id,
-              historyScope == nil || historyScope == library?.historyScope,
-              storyPrompt == nil,!storySwitching,countdown.map({ $0 > Date.now }) ?? true else {
-            if player.rate != 0 || sound.rate != 0 { pause() }
-            return
+        let valid = error == nil && owner == library?.account?.id &&
+            (historyScope == nil || historyScope == library?.historyScope) &&
+            storyPrompt == nil && !storySwitching && (countdown.map { $0 > Date.now } ?? true)
+        let decision = PlaybackStart.resume(allowed:interruption.end(allowed:allowed),valid:valid,
+                                            ready:ready,waiting:busy || awaitingSound)
+        switch decision {
+        case .cancel:
+            if requestedPlay || player.rate != 0 || sound.rate != 0 { pause() }
+        case .pending:
+            // Resolving the media or replacing a failed track. There is no
+            // current item to play yet. A later pause can still revoke this.
+            requestedPlay = true
+        case .play:
+            let session = AVAudioSession.sharedInstance()
+            do {
+                try session.setActive(true)
+                updateRoute(session)
+                syncToPicture()
+                play()
+            } catch { notice = "音频中断结束后未能恢复，请点播放重试" }
         }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setActive(true)
-            updateRoute(session)
-            syncToPicture()
-            play()
-        } catch { notice = "音频中断结束后未能恢复，请点播放重试" }
     }
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
     @ObservationIgnored private var recovery = SourceRecovery()
@@ -1003,11 +1013,17 @@ import MediaPlayer
         stage = "start"
         countdown = deadline
         afterCurrent = stopAtEnd
+        requestedPlay = PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
+            continuing:continuing,audio:audioOnly,autoplay:UserDefaults.standard.object(forKey:"autoplay") as? Bool ?? true)
+        // Pauses, another player taking over, and audio route notifications
+        // can precede the first suspension in resolve, even for local files.
+        observeOutput(AVAudioSession.sharedInstance())
+        if audioOnly { configureRemote() }
         let token = iteration
         runner = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,forcedPlay:forcedPlay)
+                try await self.resolve(chosen,jump:jump,explicitPart:part != nil)
                 try Task.checkCancellation()
             } catch {
                 if token == self.iteration && !Task.isCancelled {
@@ -1019,7 +1035,7 @@ import MediaPlayer
         }
     }
 
-    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,forcedPlay:Bool?) async throws {
+    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool) async throws {
         guard let library else { return }
         if input.kind == .live {
             let defaults = UserDefaults.standard
@@ -1038,14 +1054,13 @@ import MediaPlayer
             liveURLIndex = pick.url
             seedLiveProbes(resolved.candidates)
             guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
-            install(video: url, audio: nil, jump: 0, autoplay: forcedPlay ?? true)
+            install(video: url, audio: nil, jump: 0, autoplay: requestedPlay)
             return
         }
         let defaults = UserDefaults.standard
         audioRequest = TrackPreference.saved(defaults).audio
         let preferred = defaults.integer(forKey: "quality")
         let target = preferred > 0 ? preferred : 80
-        let autoplay = forcedPlay ?? (continuing || audioOnly || (defaults.object(forKey: "autoplay") as? Bool ?? true))
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
         func startPosition(_ resolved:Media) -> Int {
             if let jump {
@@ -1078,7 +1093,7 @@ import MediaPlayer
             duration = Double(copy.item.duration)
             loadSponsorSegments(copy.item)
             let position = startPosition(copy.item)
-            install(video: copy.video, audio: copy.audio, jump: Double(position), autoplay: autoplay)
+            install(video: copy.video, audio: copy.audio, jump: Double(position), autoplay: requestedPlay)
             return
         }
         // VideoPlaybackUseCase starts both calls when the feed already supplied a CID.
@@ -1166,7 +1181,7 @@ import MediaPlayer
             if !scope.separate && !audioOnly { preparedInfo = (item.key,response) }
         }
         let at = HistoryScope.initialPosition(local:startPosition(item),remote:remote,duration:duration)
-        install(track:track,streams:result,jump:Double(at),autoplay:autoplay,selection:choice,prepared:main,preparedAudio:separate)
+        install(track:track,streams:result,jump:Double(at),autoplay:requestedPlay,selection:choice,prepared:main,preparedAudio:separate)
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -1468,11 +1483,6 @@ import MediaPlayer
                 try Task.checkCancellation()
                 guard let self,self.iteration == token,self.player.currentItem === expected,self.source?.key == media.key else { return }
                 guard self.library?.account?.id == expectedUser else { throw Failure("账号已更换，请重新打开视频") }
-                if let end = self.countdown,end <= .now {
-                    self.invalidateFoldPause()
-                    self.requestedPlay = false
-                    self.setTimer(0)
-                }
                 self.streams = updated
                 if !updated.languages.isEmpty { self.languages = updated.languages }
                 self.busy = false
@@ -1496,6 +1506,7 @@ import MediaPlayer
         }
     }
     private func inspectOutput(_ main:AVPlayerItem) -> Bool {
+        guard main === player.currentItem else { return false }
         guard !live,!storySwitching,storyPrompt == nil,!changingLanguage,!player.isExternalPlaybackActive,
               !inPictureInPicture else {
             surfaceWatch = SurfaceWatch()
@@ -1504,11 +1515,13 @@ import MediaPlayer
         }
         let now = ProcessInfo.processInfo.systemUptime
         let running = main.status == .readyToPlay && player.timeControlStatus == .playing && pendingSeek == nil
-        let surfaceIdentity = String(describing: ObjectIdentifier(main)) + "|" + (source?.key ?? "") + "|" + (display.map { String(describing: ObjectIdentifier($0)) } ?? "0")
-        if !audioOnly,let display,display.player === player {
+        if !audioOnly,let display,display.player === player || display.player == nil {
             let size = main.presentationSize
-            let visible = display.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
-            let rendered = main.status == .readyToPlay && size.width > 0 && size.height > 0 && display.isReadyForDisplay
+            let view = display.viewIfLoaded
+            let visible = view?.window?.windowScene?.activationState == .foregroundActive &&
+                (view?.bounds.width ?? 0) > 1 && (view?.bounds.height ?? 0) > 1 && view?.isHidden != true
+            let attached = display.player === player
+            let rendered = attached && main.status == .readyToPlay && size.width > 0 && size.height > 0 && display.isReadyForDisplay
             if rendered,pendingSeek == nil,!firstFrame {
                 firstFrame = true
                 confirmDrawerSelection()
@@ -1516,12 +1529,16 @@ import MediaPlayer
                     self.library?.didRenderEpisode(source,scope:scope)
                 }
             }
-            switch surfaceWatch.check(now:now,visible:visible,starting:running,hasFrame:rendered,inline:!inFullScreen,token:surfaceIdentity) {
+            let pausedLoss = !rendered && (firstFrame || !attached) && main.status == .readyToPlay &&
+                !requestedPlay && player.timeControlStatus == .paused && pendingSeek == nil && !usingProjection
+            switch surfaceWatch.check(now:now,visible:visible,starting:running,hasFrame:rendered,
+                inline:!inFullScreen,token:.init(main,display),pausedLoss:pausedLoss,
+                position:!rendered && running ? main.currentTime().seconds : nil) {
             case .wait: break
             case .rebind:
                 // Keep the same item, playback position and audio player. Only
                 // reattach our own inline surface, never AVKit's PiP window.
-                display.player = nil
+                if attached { display.player = nil }
                 display.player = player
             case .replace:
                 if offline {
@@ -1738,6 +1755,7 @@ import MediaPlayer
 
     #if DEBUG && targetEnvironment(simulator)
     @ObservationIgnored private(set) var installedPosition:Double?
+    @ObservationIgnored private var playCommands = 0
     #endif
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil,preparedAudio:AVPlayerItem? = nil) {
         #if DEBUG && targetEnvironment(simulator)
@@ -1761,11 +1779,11 @@ import MediaPlayer
         // The previous item's waiting state must never consume the new item's play command.
         playing = false
         buffering = false
-        requestedPlay = autoplay
+        requestedPlay = autoplay && !interruption.active
         error = nil
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: audioOnly ? .default : .moviePlayback)
-        try? session.setActive(true)
+        if !interruption.active { try? session.setActive(true) }
         observeOutput(session)
         monitor?.cancel()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
@@ -1794,8 +1812,8 @@ import MediaPlayer
         clock = 0
         if jump > 0 { seek(jump) }
         else if separate && syncOffset < 0 { syncToPicture() }
-        if autoplay && !interruption.active { play() }
-        if audioOnly { configureRemote() }
+        if !expireSleepTimer(),requestedPlay { play() }
+        if audioOnly { updateNowPlaying() }
         watchPlayback(main)
     }
     private func watchPlayback(_ main:AVPlayerItem) {
@@ -1915,18 +1933,7 @@ import MediaPlayer
                 if running && target == 0 && syncOffset > 0 && sound.rate != 0 { sound.pause() }
             }
         }
-        if let countdown {
-            let left = countdown.timeIntervalSinceNow
-            // SleepTimerFadePolicy: the window never exceeds what is left.
-            let window = SleepTimer.fadeWindow(remaining: left, enabled: fadeEnabled, configured: fadeSeconds)
-            let scale = window > 0 ? SleepTimer.fadeFactor(elapsed: window - left, total: window) : 1
-            applyVolume(scale)
-            if left <= 0 {
-                pause()
-                setTimer(0)
-                notice = SleepTimer.windDownMessage(afterCurrent: afterCurrent, lateNight: SleepTimer.isLateNightNow())
-            }
-        }
+        if countdown != nil,!expireSleepTimer() { adjustVolume(0) }
         updateHeartbeat(flush:false)
         if hasPlayed && abs(Int(clock) - lastSaved) >= 10 {
             save()
@@ -2250,6 +2257,15 @@ import MediaPlayer
                                   offset:syncOffset,rate:rate,seeking:pendingSeek != nil || audioSeek != nil) else { return }
         sound.playImmediately(atRate:rate)
     }
+    // Also checked at installation. A timer can expire while the old monitor
+    // is gone and the new source is still loading.
+    private func expireSleepTimer() -> Bool {
+        guard let countdown,countdown <= .now else { return false }
+        pause()
+        setTimer(0)
+        notice = SleepTimer.windDownMessage(afterCurrent:afterCurrent,lateNight:SleepTimer.isLateNightNow())
+        return true
+    }
     func setTimer(_ minutes: Int) {
         countdown = minutes > 0 ? Date.now.addingTimeInterval(Double(minutes * 60)) : nil
         afterCurrent = minutes == -1
@@ -2272,7 +2288,10 @@ import MediaPlayer
         adjustVolume(0)
     }
     func play() {
-        guard ready else { return }
+        guard ready else {
+            if busy,!interruption.active,error == nil { requestedPlay = true }
+            return
+        }
         invalidateFoldPause()
         if interruption.active {
             do { try AVAudioSession.sharedInstance().setActive(true) }
@@ -2283,6 +2302,9 @@ import MediaPlayer
         if !live && duration > 0 && clock >= duration - 0.2 { seek(0) }
         player.defaultRate = rate
         sound.defaultRate = rate
+        #if DEBUG && targetEnvironment(simulator)
+        playCommands += 1
+        #endif
         player.playImmediately(atRate: rate)
         resumeAlignedSound()
         playing = true
@@ -2954,7 +2976,7 @@ extension Transport {
         guard quality == 16 else { throw Failure("播放中未恢复低档") }
     }
 
-    func exerciseRecovery(_ library:Library) async throws {
+    func exerciseRecovery(_ library:Library) async throws -> String {
         guard ProcessInfo.processInfo.arguments.contains("--recovery"),library.account == nil else {
             throw Failure("只能在空白模拟器中运行")
         }
@@ -3086,6 +3108,7 @@ extension Transport {
               abs(sound.currentTime().seconds-anchor) < 0.35,player.rate == 0,sound.rate == 0 else {
             throw Failure("注入解码错误后未能保留暂停进度或切换至 AVC")
         }
+        let output = try await exercisePausedOutput()
         let matrix = try Streams(Wire(["dash":["duration":30,
             "video":[["id":80,"baseUrl":videoURL,"codecs":"avc1"],["id":16,"baseUrl":videoURL,"codecs":"avc1"]],
             "audio":[["id":30232,"baseUrl":audioURL,"bandwidth":96000]]]]))
@@ -3223,7 +3246,7 @@ extension Transport {
             throw Failure("系统不建议恢复时不应由迟到通知重新播放")
         }
         try await exerciseAudioFormats()
-        try await exerciseCachedParts(library,video:good,audio:audio)
+        let starts = try await exerciseCachedParts(library,video:good,audio:audio)
         // Leave the preview on a valid advancing pair after the temporary cache was removed.
         source = SampleTransfer.sample; original = source; duration = 30
         streams = matrix
@@ -3233,6 +3256,40 @@ extension Transport {
             if error != nil || (firstFrame && hasAdvancingTracks && clock > 6.5) { break }
         }
         guard firstFrame,hasAdvancingTracks,clock > 6.5,quality == 16 else { throw Failure("缓存测试后无法恢复双轨播放") }
+        return starts + " " + output
+    }
+    private func exercisePausedOutput() async throws -> String {
+        guard let host = display,host.player === player,host.isReadyForDisplay,
+              let main = player.currentItem,let audio = sound.currentItem,!requestedPlay,
+              player.rate == 0,sound.rate == 0 else { throw Failure("缺少可暂停的输出") }
+        let commands = playCommands
+        let before = main.currentTime().seconds
+        let beforeAudio = audio.currentTime().seconds
+        // Isolate the two samples from the periodic monitor. SwiftUI may
+        // restore a nil player on a redraw, so keep the output detached
+        // until the second observation and check synchronous ownership.
+        monitor?.cancel()
+        defer { if player.currentItem === main { watchPlayback(main) } }
+        let start = ProcessInfo.processInfo.systemUptime
+        host.player = nil
+        guard !inspectOutput(main),host.player == nil else { throw Failure("暂停帧恢复未等待输出稳定") }
+        try await Task.sleep(for:.milliseconds(Pai.surfaceDelayMS + 60))
+        host.player = nil
+        guard !inspectOutput(main),host.player === player else { throw Failure("暂停后丢失的输出没有重接") }
+        for _ in 0..<55 {
+            try await Task.sleep(for:.milliseconds(100))
+            if host.isReadyForDisplay { break }
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime-start
+        let after = main.currentTime().seconds
+        let afterAudio = audio.currentTime().seconds
+        guard host === display,host.player === player,host.isReadyForDisplay,
+              player.currentItem === main,sound.currentItem === audio,
+              abs(before-after) < 0.1,abs(beforeAudio-afterAudio) < 0.1,
+              playCommands == commands,!requestedPlay,player.rate == 0,sound.rate == 0 else {
+            throw Failure("重接画面后输出、时钟或暂停意图改变")
+        }
+        return "Output ms=\(Int(elapsed*1000)) play=\(playCommands-commands) v=\(Int(before*1000))/\(Int(after*1000)) a=\(Int(beforeAudio*1000))/\(Int(afterAudio*1000))."
     }
     private func exerciseAudioFormats() async throws {
         let video = SampleTransfer.file(SampleTransfer.video)
@@ -3288,7 +3345,79 @@ extension Transport {
         pause()
         speed(1.5)
     }
-    private func exerciseCachedParts(_ library:Library,video:URL,audio:URL) async throws {
+    // Same production start and resolver as ordinary playback. Inject each
+    // event before yielding to the resolver. Detect even a transient play()
+    // that a later pause would have concealed.
+    private func exercisePendingStart(_ item:Media,library:Library) async throws -> String {
+        enum Signal:String,CaseIterable { case pause, unplug, interruptedUnplug, denied, expired, early, late }
+        func disconnect() {
+            NotificationCenter.default.post(name:AVAudioSession.routeChangeNotification,
+                object:AVAudioSession.sharedInstance(),
+                userInfo:[AVAudioSessionRouteChangeReasonKey:NSNumber(value:AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue)])
+        }
+        var results:[String] = []
+        for signal in Signal.allCases {
+            let before = playCommands
+            start(item,library:library,jump:2,continuing:true,forcedPlay:true)
+            guard busy,!ready,requestedPlay,let runner = self.runner else { throw Failure("没有进入待起播状态") }
+            switch signal {
+            case .pause: pause()
+            case .unplug: disconnect()
+            case .interruptedUnplug:
+                interruptionBegan()
+                disconnect()
+                interruptionEnded(allowed:true)
+            case .denied:
+                interruptionBegan()
+                interruptionEnded(allowed:false)
+                interruptionEnded(allowed:true)
+            case .expired: countdown = Date.now.addingTimeInterval(-1)
+            case .early:
+                interruptionBegan()
+                interruptionEnded(allowed:true)
+            case .late: interruptionBegan()
+            }
+            await runner.value
+            guard ready,offline,error == nil,!busy,source?.key == item.key,
+                  let picture = player.currentItem,let audio = sound.currentItem else {
+                throw Failure("起播验证未安装双轨 \(signal.rawValue)")
+            }
+            if signal == .late {
+                guard interruption.active,playCommands == before,!requestedPlay,
+                      player.rate == 0,sound.rate == 0 else { throw Failure("系统允许之前不应播放") }
+                interruptionEnded(allowed:true)
+                interruptionEnded(allowed:true)
+            }
+            let shouldRun = signal == .early || signal == .late
+            for _ in 0..<75 {
+                try await Task.sleep(for:.milliseconds(100))
+                if error != nil { break }
+                if shouldRun {
+                    if hasAdvancingTracks,clock > 2.5 { break }
+                } else if picture.status == .readyToPlay,audio.status == .readyToPlay,pendingSeek == nil {
+                    try await Task.sleep(for:.milliseconds(240))
+                    break
+                }
+            }
+            let commands = playCommands-before
+            guard error == nil,countdown == nil,!interruption.active,requestedPlay == shouldRun,
+                  player.currentItem === picture,sound.currentItem === audio,
+                  picture.status == .readyToPlay,audio.status == .readyToPlay,
+                  commands == (shouldRun ? 1 : 0) else {
+                throw Failure("待起播命令错误 \(signal.rawValue) 次数 \(commands) \(playbackDiagnostics)")
+            }
+            if shouldRun {
+                guard hasAdvancingTracks,clock > 2.5 else { throw Failure("中断后双轨未前进 \(signal.rawValue)") }
+            } else {
+                guard !playing,!buffering,player.rate == 0,sound.rate == 0,pendingSeek == nil,
+                      abs(clock-2) < 0.35 else { throw Failure("加载时取消后仍然播放 \(signal.rawValue)") }
+            }
+            let ms = Int(clock*1000)
+            results.append("\(signal.rawValue)=\(commands)@\(ms)")
+        }
+        return "Startup pid=\(ProcessInfo.processInfo.processIdentifier) " + results.joined(separator:" ") + "."
+    }
+    private func exerciseCachedParts(_ library:Library,video:URL,audio:URL) async throws -> String {
         let manager = FileManager.default
         let bv = "BV" + String(UUID().uuidString.prefix(8)) + "00"
         var created:[SavedVideo] = []
@@ -3311,6 +3440,7 @@ extension Transport {
             try manager.copyItem(at:audio,to:target)
         }
         library.stored.append(contentsOf:created)
+        let starts = try await exercisePendingStart(created[0].item,library:library)
         start(created[0].item,library:library,jump:2,continuing:true)
         for cid in [1,2,1] {
             if cid != source?.cid {
@@ -3328,6 +3458,7 @@ extension Transport {
                 throw Failure("切换缓存 P\(cid) 时画面、进度或声音错误 frame=\(firstFrame) clock=\(clock)")
             }
         }
+        return starts
     }
     func beginBranchTest(_ library:Library) throws {
         guard BranchPreview.enabled else { throw Failure("未启用测试") }
