@@ -627,6 +627,10 @@ struct NativePlayer: UIViewControllerRepresentable {
             contacts.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
             contacts.cancelsTouchesInView = false
             contacts.delegate = self
+            contacts.singleKey = { [weak self] in self?.tools?.swipeKey }
+            contacts.onSwipe = { [weak self] mode,state,point,delta in
+                self?.tools?.customDrag(mode,state:state,point:point,delta:delta)
+            }
             contacts.suppressSingle = { [weak self] active in
                 guard let self else { return }
                 self.tools?.suppressSingleFinger(active)

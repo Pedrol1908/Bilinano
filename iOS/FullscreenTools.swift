@@ -67,6 +67,7 @@ import AVKit
         hold.addTarget(self,action:#selector(press(_:)))
         reveal.addTarget(self,action:#selector(showTools))
         for gesture in [track,hold,reveal] as [UIGestureRecognizer] {
+            if gesture === track,host === engine.customScreen { continue }
             gesture.delegate = self
             gesture.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
             gesture.cancelsTouchesInView = false
@@ -81,7 +82,6 @@ import AVKit
             if pressing { finishPress() }
             engine.showFeedback(nil)
         }
-        track.isEnabled = !active
         hold.isEnabled = !active
         reveal.isEnabled = !active
     }
@@ -234,10 +234,26 @@ import AVKit
         if mode == .seek { return engine.duration > 0 }
         return mode != nil
     }
+    var swipeKey:String? {
+        guard engine.inFullScreen,engine.ready,!engine.live,!engine.controlsLocked,!engine.inPictureInPicture,
+              engine.storyPrompt == nil,!engine.storySwitching,engine.error == nil,!pressing,
+              UserDefaults.standard.object(forKey:"screenDrags") as? Bool != false else { return nil }
+        return engine.source?.key
+    }
+    func customDrag(_ action:ScreenDrag,state:UIGestureRecognizer.State,point:CGPoint,delta:CGPoint) {
+        guard let host = engine.customScreen else { return }
+        if state == .began { mode = action }
+        applyDrag(host,state:state,point:point,delta:delta)
+    }
     @objc private func drag(_ gesture:UIPanGestureRecognizer) {
-        guard let view = gesture.view,let mode else { return }
-        if gesture.state == .cancelled || gesture.state == .failed { self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil); return }
-        if gesture.state == .began {
+        guard let view = gesture.view else { return }
+        applyDrag(view,state:gesture.state,point:gesture.location(in:view),delta:gesture.translation(in:view))
+    }
+    private func applyDrag(_ view:UIView,state:UIGestureRecognizer.State,point:CGPoint,delta:CGPoint) {
+        guard let mode else { return }
+        if state == .cancelled || state == .failed { self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil); return }
+        if state == .began {
+            guard mode != .seek || engine.duration > 0 else { self.mode = nil; return }
             key = engine.source?.key
             lastStep = nil
             switch mode {
@@ -248,8 +264,6 @@ import AVKit
         }
         guard key == engine.source?.key,engine.ready,engine.storyPrompt == nil else { self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil); return }
         let size = view.bounds.size
-        let delta = gesture.translation(in:view)
-        let point = gesture.location(in:view)
         switch mode {
         case .seek:
             let fixed = UserDefaults.standard.integer(forKey:"fixedSwipeSeconds")
@@ -257,22 +271,27 @@ import AVKit
             let cancel = ScreenDrag.cancel(x:point.x,y:point.y,width:size.width,height:size.height)
             if !cancel,lastStep != Int(target) { selection.selectionChanged(); lastStep = Int(target) }
             if view === engine.customScreen {
-                engine.dragPreview = cancel || gesture.state == .ended ? nil : target
+                engine.dragPreview = cancel || state == .ended ? nil : target
                 if cancel { hint("松手取消",symbol:"xmark.circle") } else if engine.feedback != nil { engine.showFeedback(nil) }
             } else { hint(cancel ? "松手取消" : Format.clock(Int(target)) + " / " + Format.clock(Int(engine.duration))) }
-            if gesture.state == .ended,!cancel,ScreenDrag.commit(start:anchor,target:target) { engine.seek(target) }
+            if state == .ended,!cancel,ScreenDrag.commit(start:anchor,target:target) {
+                #if DEBUG && targetEnvironment(simulator)
+                PlayerContacts.record("seek \(anchor) -> \(target) dx \(delta.x)")
+                #endif
+                engine.seek(target)
+            }
         case .volume:
             let level = max(0,min(1,anchor-delta.y/max(1,size.height)))
             engine.adjustVolume(Float(level)-engine.volume)
             engine.showFeedback(.volume(PlayerFeedback.percentage(level),muted:engine.userMuted),
-                                seconds:gesture.state == .ended ? 0.28 : nil)
+                                seconds:state == .ended ? 0.28 : nil)
         case .shade:
             let level = max(0.1,min(1,anchor-delta.y/max(1,size.height)))
             dim.alpha = 1-level
             engine.showFeedback(.brightness(PlayerFeedback.percentage(level)),
-                                seconds:gesture.state == .ended ? 0.28 : nil)
+                                seconds:state == .ended ? 0.28 : nil)
         }
-        if gesture.state == .ended { self.mode = nil }
+        if state == .ended { self.mode = nil }
     }
     @objc private func press(_ gesture:UILongPressGestureRecognizer) {
         guard let view = gesture.view else { finishPress(force:true); return }

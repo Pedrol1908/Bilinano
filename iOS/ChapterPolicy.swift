@@ -365,6 +365,36 @@ enum PlayerTap:Equatable {
 }
 
 // VideoPlayerSectionPolicy.kt and FullscreenPlayerOverlay.kt
+// A new single-finger session starts only on a fresh down in the unscaled
+// viewport. Never use the last remaining finger of a pinch as the origin.
+struct ViewportSwipe {
+    let key:String
+    let x,y,width,height:Double
+    private(set) var mode:ScreenDrag?
+    private(set) var invalid = false
+    init?(key:String,x:Double,y:Double,width:Double,height:Double) {
+        guard !key.isEmpty,ScreenDrag.accepts(x:x,y:y,width:width,height:height) else { return nil }
+        self.key = key
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+    mutating func update(key:String?,x:Double,y:Double,width:Double,height:Double,touches:Int) -> ScreenDrag? {
+        guard !invalid, touches == 1,key == self.key,width == self.width,height == self.height,
+              x.isFinite,y.isFinite else {
+            invalid = true
+            mode = nil
+            return nil
+        }
+        if let mode { return mode }
+        let dx = x-self.x,dy = y-self.y
+        guard hypot(dx,dy) >= 8 else { return nil }
+        mode = ScreenDrag.mode(x:self.x,width:width,dx:dx,dy:dy)
+        return mode
+    }
+}
+
 enum ScreenDrag:Equatable {
     case seek, volume, shade
     static func accepts(x:Double,y:Double,width:Double,height:Double) -> Bool {

@@ -2191,6 +2191,28 @@ var frameMemory = FrameSession()
 frameMemory.set(.ratio4x3,for:"BV1")
 check(frameMemory.mode(for:"BV1",default:0) == .ratio4x3 && frameMemory.mode(for:"BV2",default:5) == .ratio16x9,"frame memory keeps the new modes")
 
+// After both fingers lift a fresh drag must seek in the original viewport.
+do {
+    func fresh() -> ViewportSwipe { ViewportSwipe(key:"A",x:305,y:261,width:750,height:382)! }
+    var one = fresh()
+    check(one.update(key:"A",x:310,y:261,width:750,height:382,touches:1) == nil,"unscaled swipe ignores tap jitter")
+    check(one.update(key:"A",x:321,y:262,width:750,height:382,touches:1) == .seek,"first clear horizontal swipe claims seek")
+    check(one.update(key:"A",x:450,y:247,width:750,height:382,touches:1) == .seek,"horizontal mode survives a curved path")
+    let target = ScreenDrag.target(start:8,duration:30,dx:450-one.x,width:one.width,fixed:0) ?? -1
+    check(target > 13 && target < 14 && ScreenDrag.commit(start:8,target:target),"145 point playback drag advances from 8s while zoomed")
+    check(one.update(key:"A",x:452,y:247,width:750,height:382,touches:2) == nil && one.invalid,"a second contact cancels the swipe")
+    check(one.update(key:"A",x:475,y:247,width:750,height:382,touches:1) == nil,"remaining pinch contact cannot seek")
+    var switched = fresh()
+    check(switched.update(key:"B",x:450,y:261,width:750,height:382,touches:1) == nil && switched.invalid,"swipe never transfers parts")
+    var rotated = fresh()
+    check(rotated.update(key:"A",x:450,y:261,width:382,height:750,touches:1) == nil && rotated.invalid,"rotation drops stale coordinates")
+    check(ViewportSwipe(key:"A",x:401,y:365,width:750,height:382) == nil,"the scrubber owns the bottom edge")
+    var left = ViewportSwipe(key:"A",x:88,y:145,width:750,height:382)!
+    check(left.update(key:"A",x:87,y:185,width:750,height:382,touches:1) == .shade,"custom vertical dimmer uses stable bounds")
+    var right = ViewportSwipe(key:"A",x:635,y:155,width:750,height:382)!
+    check(right.update(key:"A",x:634,y:102,width:750,height:382,touches:1) == .volume,"custom vertical volume uses stable bounds")
+}
+
 // VideoPlayerZoomGestureModifier, VideoPlayerSectionPolicyTest and
 // PlayerZoomGestureUiRegressionTest. Coordinates are in an unscaled 240pt viewport.
 do {

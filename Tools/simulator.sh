@@ -251,6 +251,10 @@ for page in "${pages[@]}"; do
           > build/player-failure.log 2>&1 || true
       fi
       if ! run_player_test testPlayerSurface; then local_status=1; fi
+      viewport_data="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)"
+      if [[ -n "$viewport_data" && -s "$viewport_data/tmp/viewport-input.txt" ]]; then
+        cat "$viewport_data/tmp/viewport-input.txt" | tee -a build/player-tests.log
+      fi
       runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
       if [[ -n "$runner" && -s "$runner/tmp/surface-diagnostic.png" ]]; then
         cp "$runner/tmp/surface-diagnostic.png" "build/surface-diagnostic.png"

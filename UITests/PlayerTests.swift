@@ -131,9 +131,12 @@ final class PlayerTests:XCTestCase {
         XCTAssertEqual(tools.value as? String,"1×")
         try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-zoom.png"))
         // After both contacts lift, use one finger below the play button.
-        let drag = app.coordinate(withNormalizedOffset:CGVector(dx:0.42,dy:0.65))
+        let drag = play.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
+            .withOffset(CGVector(dx:-70,dy:78))
+        print("Viewport drag",drag.screenPoint,"button",play.frame,"window",app.frame)
         drag.press(forDuration:0.07,thenDragTo:drag.withOffset(CGVector(dx:145,dy:0)),
                    withVelocity:.slow,thenHoldForDuration:0.08)
+        print("Viewport clock after drag",clock.label)
         let moved = XCTNSPredicateExpectation(predicate:NSPredicate(format:"NOT (label BEGINSWITH %@)","00:08"),object:clock)
         XCTAssertEqual(XCTWaiter.wait(for:[moved],timeout:8),.completed)
         let reached = Int(clock.label.dropFirst(3).prefix(2)) ?? -1
