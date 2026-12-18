@@ -275,11 +275,11 @@ final class PlayerTests:XCTestCase {
         let card = app.buttons["pai-chapter-card-8"]
         XCTAssertTrue(next.waitForExistence(timeout:6))
         XCTAssertTrue(card.waitForExistence(timeout:6))
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-folded.png"))
         let gap = card.frame.minY-next.frame.maxY
+        print("Inline chapter gap points \(Int(gap.rounded()))")
         XCTAssertGreaterThanOrEqual(gap,-1)
         XCTAssertLessThanOrEqual(gap,24)
-        print("Inline chapter gap points \(Int(gap.rounded()))")
-        try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-folded.png"))
         unfold.tap()
         expect(play,"暂停")
         play.tap()

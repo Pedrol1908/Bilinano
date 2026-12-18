@@ -573,6 +573,9 @@ struct FoldedPlayer: View {
 }
 
 struct PlayerChapters: View {
+    // A lazy horizontal scroll view has no intrinsic cross-axis length.
+    // Give it the two-line card height at the current Dynamic Type size.
+    @ScaledMetric(relativeTo:.subheadline) private var stripHeight:CGFloat = 64
     let engine: Transport
     let chapters: [Chapter]
     private var active: Double? { Chapter.at(engine.clock,in:chapters)?.id }
@@ -587,7 +590,7 @@ struct PlayerChapters: View {
             }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    LazyHStack(spacing:9) {
+                    LazyHStack(alignment:.top,spacing:9) {
                         ForEach(chapters) { chapter in
                             Button { engine.jumpChapter(chapter) } label: {
                                 card(chapter,playing:active == chapter.id)
@@ -597,6 +600,7 @@ struct PlayerChapters: View {
                         }
                     }
                 }
+                .frame(height:max(64,stripHeight),alignment:.top)
                 .scrollIndicators(.hidden)
                 .onChange(of:active,initial:true) {
                     if let active { proxy.scrollTo(active,anchor:.center) }
