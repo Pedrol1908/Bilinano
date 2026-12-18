@@ -290,7 +290,17 @@ for page in "${pages[@]}"; do
       run_screen_test testInlinePlayerCollapse inline player-folded
       collect_bullet_trace testInlinePlayerCollapse
       run_screen_test testLandscapeComments panel comments-right comments-left
+      touch build/mini-started
       run_screen_test testMiniPlayback mini player-mini player-restored
+      if ! grep -Fq "testMiniPlayback]' passed" build/player-tests.log; then
+        for report in "$HOME"/Library/Logs/DiagnosticReports/BiliPai-*.ips; do
+          if [[ -f "$report" && "$report" -nt build/mini-started ]]; then cp "$report" build/mini-crash.ips; fi
+        done
+        xcrun simctl spawn "$udid" log show --last 6m --style compact \
+          --predicate 'process == "BiliPai" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "exception")' \
+          > build/mini-failure.log 2>&1 || true
+        if [[ ! -s build/mini-diagnostic.png ]]; then capture_screen build/mini-launch-diagnostic.png || true; fi
+      fi
       mini_root="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)"
       if [[ -n "$mini_root" && -s "$mini_root/tmp/mini-check.txt" ]]; then
         cat "$mini_root/tmp/mini-check.txt" | tee build/mini-check.txt | tee -a build/player-tests.log

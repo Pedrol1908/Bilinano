@@ -322,15 +322,17 @@ private struct MiniOverlay:View {
 #if DEBUG && targetEnvironment(simulator)
 struct MiniPlayerPreview:View {
     @Environment(Library.self) private var library
+    @State private var open = false
     var body:some View {
         NavigationStack {
             if library.ready,let copy = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }) {
-                NavigationLink {
-                    DetailPlayer(item:copy.item,jump:3,firstPlay:false)
-                } label: {
+                Button { open = true } label: {
                     Label("打开离线双轨样本",systemImage:"play.rectangle")
                 }.accessibilityIdentifier("mini-source")
                     .navigationTitle("小窗播放")
+                    .navigationDestination(isPresented:$open) {
+                        DetailPlayer(item:copy.item,jump:3,firstPlay:false)
+                    }
             } else { Text("等待上游双轨样本") }
         }
     }

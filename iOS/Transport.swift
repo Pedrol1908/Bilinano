@@ -827,6 +827,24 @@ import MediaPlayer
         soundDeadline.interrupt()
         alignAudio(to:audioTarget(clock))
     }
+    private func alignRunningSound() -> Bool {
+        guard hasSeparateAudio,!live,!usingProjection,!player.isExternalPlaybackActive,
+              player.timeControlStatus == .playing,player.rate == rate,requestedPlay,!interruption.active,
+              pendingSeek == nil,audioSeek == nil,sound.timeControlStatus == .playing,
+              sound.status == .readyToPlay,sound.currentItem?.status == .readyToPlay else { return false }
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        guard let next = SoundSync.anchor(video:player.currentTime().seconds,rate:rate,
+                                          offset:syncOffset,duration:duration) else { return false }
+        let anchor = CMTimeAdd(now,CMTime(seconds:SoundSync.lead,preferredTimescale:1_000_000))
+        // setRate(_:time:atHostTime:) requires explicit control of stalling.
+        // Keep AVKit's video clock untouched. Pause, seek and a speed change
+        // supersede the scheduled audio rate through the same AVPlayer.
+        sound.automaticallyWaitsToMinimizeStalling = false
+        sound.setRate(rate,time:CMTime(seconds:next,preferredTimescale:600),atHostTime:anchor)
+        lastCorrection = ProcessInfo.processInfo.systemUptime
+        soundDeadline.repositioned()
+        return true
+    }
     private func alignAudio(to target:Double) {
         guard let item = sound.currentItem,target.isFinite,target >= 0 else { return }
         let ticket = UUID()
@@ -2021,7 +2039,7 @@ import MediaPlayer
                 let restarting = running && sound.rate == 0 && abs(target-audioTime) > 0.035
                 // Never keep interrupting a network preroll with correction seeks.
                 if audioSeek == nil,sound.timeControlStatus != .waitingToPlayAtSpecifiedRate,correction || restarting {
-                    alignAudio(to:target)
+                    if !running || !alignRunningSound() { alignAudio(to:target) }
                 }
                 if running && target > 0 && sound.rate != rate { sound.playImmediately(atRate:rate) }
                 if running && target == 0 && syncOffset > 0 && sound.rate != 0 { sound.pause() }
@@ -3286,6 +3304,7 @@ extension Transport {
         var consecutive = 0
         var lastVideo = player.currentTime().seconds
         var lastAudio = sound.currentTime().seconds
+        var timing:[String] = []
         for _ in 0..<20 {
             try await Task.sleep(for:.milliseconds(120))
             let pictureTime = player.currentTime().seconds
@@ -3293,12 +3312,14 @@ extension Transport {
             let synchronized = hasAdvancingTracks && !heldRate.locked && rate == 1.5 &&
                 abs(player.rate-1.5) < 0.01 && abs(sound.rate-1.5) < 0.01 &&
                 abs(pictureTime-audioTime) < 0.25 && pictureTime > lastVideo && audioTime > lastAudio
+            let delta = String(format:"%.3f",pictureTime-audioTime)
+            timing.append("\(delta)/\(audioSeek == nil ? 0 : 1)/\(hasAdvancingTracks ? 1 : 0)")
             consecutive = synchronized ? consecutive+1 : 0
             if consecutive >= 3 { break }
             lastVideo = pictureTime
             lastAudio = audioTime
         }
-        guard consecutive >= 3 else { throw Failure("手动调速后双轨未持续同步前进") }
+        guard consecutive >= 3 else { throw Failure("手动调速后双轨未持续同步前进 \(timing.joined(separator:","))") }
         // The upstream M4A and MP4 each contain exactly one elementary track.
         // Both can advance their clocks even in the wrong player.
         for badVideo in [true,false] {

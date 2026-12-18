@@ -105,6 +105,17 @@ struct AudioRecovery {
 }
 
 enum SoundSync {
+    // An immediate seek to a moving clock is already late by the time audio
+    // renders. Project the calibrated media time to the next host-clock anchor.
+    static let lead = 0.12
+    static func anchor(video:Double,rate:Float,offset:Int,duration:Double) -> Double? {
+        guard video.isFinite,video >= 0,rate.isFinite,(0.1...8).contains(rate),
+              duration.isFinite,duration > 0 else { return nil }
+        let projected = video + lead * Double(rate)
+        let target = SoundCalibration.position(projected,offset:offset,duration:duration)
+        guard projected < duration,target > 0,target < duration else { return nil }
+        return target
+    }
     // Restart in the same turn when both paused clocks are already aligned.
     // A pending seek, route delay or unready track belongs to the normal sync loop.
     static func canResume(video:Double,audio:Double,offset:Int,rate:Float,seeking:Bool) -> Bool {
