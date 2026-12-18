@@ -195,7 +195,7 @@ def _player_png(report, preview, name, hashes):
     else:
         hashes[digest] = name + ".png"
     report.note("  [显示尺寸] %s %d × %d" % (name + ".png", info.display_width, info.display_height))
-    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume", "player-folded"):
+    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume", "player-folded", "player-mini", "player-restored"):
         report.expect(info.orientation in (None, 1), "Unexpected inline screenshot orientation: %s" % name)
         report.expect(info.display_width < info.display_height, "Player screenshot direction mismatch: " + name)
     else:
@@ -309,6 +309,39 @@ def check_pending_start(recovery, samples):
     return True
 
 
+def check_mini_handoff(trace, log):
+    """Match the two physical item clocks and the only explicit play across four hosts."""
+    if not trace or not log:
+        return False
+    names = "detail float forward back playing paused restored again closed".split()
+    lines = trace.splitlines()
+    if len(lines) != len(names) or lines != [row for row in log.splitlines() if row.startswith("Mini ") and " plays=" in row]:
+        return False
+    session = None
+    samples = []
+    for index, (line, name) in enumerate(zip(lines, names)):
+        row = re.fullmatch(r"Mini ([A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}) (\w+) v=(\d{1,5}) a=(\d{1,5}) plays=(\d{1,3})", line)
+        if not row or row[2] != name or int(row[5]) != (0 if index < 4 else 1):
+            return False
+        if session is not None and row[1] != session:
+            return False
+        session = row[1]
+        v, a = int(row[3]), int(row[4])
+        if max(v, a) > 30000 or abs(v - a) > (650 if name == "playing" else 240):
+            return False
+        samples.append((v, a))
+    for (v, a), target in zip(samples[:4], (3000, 3000, 13000, 3000)):
+        if abs(v - target) > 160 or abs(a - target) > 210:
+            return False
+    moving, paused = samples[4:6]
+    if min(moving) < 3500 or moving[0] < 4100 or paused[0] + 50 < moving[0]:
+        return False
+    for restored in samples[6:8]:
+        if any(abs(x - y) > 50 for x, y in zip(restored, paused)):
+            return False
+    return samples[-1] == (0, 0) and log.count("Mini handoff paused seek play pause restore auto close passed") == 1
+
+
 def check_bullet_host(log):
     # Match both traces to the same processes that ran the existing gestures.
     sessions = {}
@@ -403,6 +436,8 @@ def verify_preview(preview, build, report=None):
         controls.append("player-folded")
     if build >= 147:
         controls.extend(("comments-right", "comments-left"))
+    if build >= 150:
+        controls.extend(("player-mini", "player-restored"))
     for name in controls:
         _player_png(report, preview, name, hashes)
     if build >= 131:
@@ -477,6 +512,10 @@ def verify_preview(preview, build, report=None):
                           "精选评论", "最新一条", "comment-sort")), "Missing fullscreen comment positions, sort or paused restore")
         if build >= 148:
             report.expect(check_bullet_host(log), "Missing or inconsistent bullet overlay transition evidence")
+        if build >= 150:
+            required_cases.append("testMiniPlayback")
+            trace = report.read(preview / "mini-check.txt")
+            report.expect(check_mini_handoff(trace, log), "Missing or inconsistent mini playback handoff evidence")
         for case in required_cases:
             report.expect(case + "]' passed" in log and case + "]' failed" not in log,
                           "UI test missing or failed: " + case)

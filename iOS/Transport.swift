@@ -40,8 +40,39 @@ import MediaPlayer
         let controller:AVPlayerViewController
         let delegate:NativePlayer.Coordinator
     }
+    @ObservationIgnored var seat = VideoSeat()
     @ObservationIgnored private var detachedPicture = false
-    func bindDisplay(_ controller:AVPlayerViewController) {
+    func ownsDisplay(_ controller:AVPlayerViewController?) -> Bool {
+        controller != nil && controller === display
+    }
+    var supportsMini:Bool {
+        guard let library,let source else { return false }
+        return ready && !busy && !audioOnly && !live && !usingProjection && !player.isExternalPlaybackActive &&
+            error == nil && !inPictureInPicture && !controlsLocked && !storySwitching && story == nil &&
+            storyPrompt == nil && source.interactive != true && library.activeVideo === self &&
+            historyScope == library.historyScope && owner == library.account?.id && !library.privacy.locked
+    }
+    func transferToMini(from token:UUID,explicit:Bool,navigating:Bool) -> Bool {
+        guard let library,library.mini == nil,let scope = historyScope else { return false }
+        let prefs = UserDefaults.standard
+        let mode = MiniPlayerMode(rawValue:prefs.integer(forKey:"miniPlayerMode")) ?? .off
+        guard mode.allowsMini(active:supportsMini,navigating:navigating,
+            stop:prefs.bool(forKey:"stopPlaybackOnExit"),
+            background:prefs.object(forKey:"backgroundPlaybackEnabled") as? Bool ?? true,
+            explicit:explicit) else { return false }
+        let session = MiniSession(engine:self,scope:scope)
+        guard seat.leave(token,to:session.id) else { return false }
+        invalidateFoldPause()
+        interacting = false
+        dragPreview = nil
+        resetZoom()
+        library.mini = session
+        return true
+    }
+    func bindDisplay(_ controller:AVPlayerViewController,mini:Bool = false) {
+        #if DEBUG && targetEnvironment(simulator)
+        miniDisplay = mini
+        #endif
         guard display !== controller else { detachedPicture = false; return }
         endPictureOwnership()
         display = controller
@@ -51,7 +82,8 @@ import MediaPlayer
         else { applyFrame(force:true) }
     }
     func beginPicture(_ controller:AVPlayerViewController,delegate:NativePlayer.Coordinator) {
-        guard controller === display,controller.player === player,let library else { return }
+        guard controller === display,controller.player === player,player.currentItem != nil,
+              let library,library.activeVideo === self,historyScope == library.historyScope else { return }
         if let previous = library.pictureOwner,previous.delegate.engine !== self {
             previous.delegate.engine.stop()
         }
@@ -979,15 +1011,19 @@ import MediaPlayer
     }
 
     func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false) {
+        if let old = library.mini,old.engine !== self { library.closeMini(old) }
         if let active = library.pictureOwner?.delegate.engine,active !== self { active.stop() }
-        if !audioOnly { library.listener.pause() }
+        if !audioOnly {
+            library.listener.pause()
+            library.activeVideo = self
+        }
         let deadline = countdown
         let stopAtEnd = afterCurrent
         let partOrigin = continuing && part != nil && canShowDrawer && source?.bv == input.bv
             && source?.key == library.videoQueue.selected ? source?.key : nil
         let replace = error != nil || player.status == .failed || sound.status == .failed ||
             player.currentItem?.status == .failed || sound.currentItem?.status == .failed
-        stop()
+        resetPlayback()
         if replace { discardFailedPlayers() }
         self.library = library
         heartbeat = PlaybackHeartbeat()
@@ -1756,6 +1792,55 @@ import MediaPlayer
     #if DEBUG && targetEnvironment(simulator)
     @ObservationIgnored private(set) var installedPosition:Double?
     @ObservationIgnored private var playCommands = 0
+    @ObservationIgnored private var miniDisplay = false
+    @ObservationIgnored private var proofVideo:AVPlayerItem?
+    @ObservationIgnored private var proofAudio:AVPlayerItem?
+    @ObservationIgnored private var proofPosition = 0.0
+    @ObservationIgnored private var proofIteration:UUID?
+    @ObservationIgnored private var proofLog = ""
+    private(set) var miniProof = ""
+    private func recordMini(_ name:String) {
+        miniProof = name
+        let v = player.currentItem?.currentTime().seconds ?? 0
+        let a = sound.currentItem?.currentTime().seconds ?? 0
+        guard v.isFinite,a.isFinite else { return }
+        let vms = Int((v * 1000).rounded()),ams = Int((a * 1000).rounded())
+        let session = proofIteration?.uuidString ?? ""
+        proofLog += "Mini \(session) \(name) v=\(vms) a=\(ams) plays=\(playCommands)\n"
+        try? Data(proofLog.utf8).write(to:FileManager.default.temporaryDirectory.appendingPathComponent("mini-check.txt"),options:.atomic)
+    }
+    private func inspectMini() {
+        guard ProcessInfo.processInfo.arguments.contains("--mini-check"),offline,ready,firstFrame,
+              let display,display.viewIfLoaded?.window != nil,display.isReadyForDisplay,display.player === player,
+              let main = player.currentItem,let audio = sound.currentItem,
+              source?.key == SampleTransfer.sample.key,library?.activeVideo === self,
+              miniDisplay ? seat.floating != nil : seat.detail != nil else { return }
+        if miniProof.isEmpty {
+            guard !miniDisplay,!playing,!requestedPlay,settledPreviewSeek(at:3) else { return }
+            proofIteration = iteration
+            proofVideo = main
+            proofAudio = audio
+            recordMini("detail")
+            return
+        }
+        guard proofIteration == iteration,proofVideo === main,proofAudio === audio else { return }
+        if miniProof == "back",miniDisplay,hasAdvancingTracks,clock > 4.2 {
+            recordMini("playing")
+            return
+        }
+        guard !playing,!requestedPlay,pendingSeek == nil,audioSeek == nil,player.rate == 0,sound.rate == 0 else { return }
+        switch miniProof {
+        case "detail" where miniDisplay && settledPreviewSeek(at:3): recordMini("float")
+        case "float" where miniDisplay && settledPreviewSeek(at:13): recordMini("forward")
+        case "forward" where miniDisplay && settledPreviewSeek(at:3): recordMini("back")
+        case "playing" where miniDisplay && settledPreviewSeek(at:clock):
+            proofPosition = clock
+            recordMini("paused")
+        case "paused" where !miniDisplay && settledPreviewSeek(at:proofPosition): recordMini("restored")
+        case "restored" where miniDisplay && settledPreviewSeek(at:proofPosition): recordMini("again")
+        default: break
+        }
+    }
     #endif
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil,preparedAudio:AVPlayerItem? = nil) {
         #if DEBUG && targetEnvironment(simulator)
@@ -1795,6 +1880,12 @@ import MediaPlayer
         }
         let separate = !audioOnly && audio != nil
         player.allowsExternalPlayback = !separate
+        if !audioOnly {
+            let prefs = UserDefaults.standard
+            let background = prefs.object(forKey:"backgroundPlaybackEnabled") as? Bool ?? true
+            player.audiovisualBackgroundPlaybackPolicy = background && !prefs.bool(forKey:"stopPlaybackOnExit")
+                ? .continuesIfPossible : .pauses
+        }
         sound.allowsExternalPlayback = false
         let main = prepared ?? asset(audioOnly ? audio ?? video : video)
         if !separate && !live { main.audioTimePitchAlgorithm = .spectral }
@@ -1852,6 +1943,9 @@ import MediaPlayer
         } else {
             samplePosition()
         }
+        #if DEBUG && targetEnvironment(simulator)
+        inspectMini()
+        #endif
         if abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
             seek(Double(start) / 1000)
         }
@@ -2288,6 +2382,7 @@ import MediaPlayer
         adjustVolume(0)
     }
     func play() {
+        if audioOnly,let library,let current = library.mini { library.closeMini(current) }
         guard ready else {
             if busy,!interruption.active,error == nil { requestedPlay = true }
             return
@@ -2642,6 +2737,24 @@ import MediaPlayer
         }
     }
     func stop() {
+        if library?.activeVideo === self { library?.activeVideo = nil }
+        if let current = library?.mini,current.engine === self {
+            _ = seat.take(current.id,detail:nil)
+            library?.mini = nil
+        }
+        resetPlayback()
+        #if DEBUG && targetEnvironment(simulator)
+        if miniProof == "again",library?.mini == nil,library?.activeVideo == nil,
+           player.currentItem == nil,sound.currentItem == nil,player.rate == 0,sound.rate == 0,
+           routeToken == nil,inactiveToken == nil,resumptionToken == nil,finishToken == nil,
+           failureTokens.isEmpty,comments == nil,runner == nil,monitor == nil {
+            recordMini("closed")
+        }
+        proofVideo = nil
+        proofAudio = nil
+        #endif
+    }
+    private func resetPlayback() {
         invalidateFoldPause()
         endPictureOwnership()
         controlsLocked = false
@@ -2679,6 +2792,7 @@ import MediaPlayer
         resumeAfterQuestion = false; storyIssue = nil; choiceFailure = nil
         resetBullets()
         monitor?.cancel()
+        monitor = nil
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         finishToken = nil
         pause()

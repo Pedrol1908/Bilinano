@@ -172,6 +172,7 @@ struct PlaybackGestures: View {
             } footer: {
                 Text("关闭后使用系统播放控件。默认折叠时继续播放。开启自动暂停后，只有折叠引起的暂停才会在展开时恢复。切换标签和旋转屏幕不会自动暂停。预览图仅在联网播放时按需获取。")
             }
+            MiniPlaybackSettings()
             Section {
                 Picker("播放结束时",selection:$completion) {
                     ForEach(CompletionChoice.allCases,id:\.rawValue) { choice in Text(choice.title).tag(choice.rawValue) }
@@ -560,6 +561,12 @@ struct NativePlayer: UIViewControllerRepresentable {
     @AppStorage("pointerControl") private var pointer = false
     // Capture the observed reference when the enclosing SwiftUI body is
     // evaluated so AVKit is rebound when recovery replaces a failed player.
+    @AppStorage("miniPlayerMode") private var miniMode = 0
+    @AppStorage("backgroundPlaybackEnabled") private var backgroundPlayback = true
+    @AppStorage("stopPlaybackOnExit") private var stopOnExit = false
+    private var automaticPicture:Bool {
+        (MiniPlayerMode(rawValue:miniMode) ?? .off).allowsSystem(active:true,stop:stopOnExit,background:backgroundPlayback)
+    }
     private let activePlayer:AVPlayer
     private let custom: Bool
     private let expanded: Bool
@@ -582,7 +589,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         native.showsPlaybackControls = !custom
         native.player = activePlayer
         native.allowsPictureInPicturePlayback = true
-        native.canStartPictureInPictureAutomaticallyFromInline = true
+        native.canStartPictureInPictureAutomaticallyFromInline = automaticPicture
         native.videoGravity = .resizeAspect
         native.delegate = context.coordinator
         let viewport = custom ? PlayerViewport(native) : nil
@@ -596,6 +603,8 @@ struct NativePlayer: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ container:UIViewController,context:Context) {
         guard let controller = Self.native(container) else { return }
+        guard engine.ownsDisplay(controller) else { return }
+        controller.canStartPictureInPictureAutomaticallyFromInline = automaticPicture
         if controller.player !== activePlayer { controller.player = activePlayer }
         context.coordinator.updateLayers(landscape:landscape,host:bulletHost)
         context.coordinator.axis = axis
@@ -606,8 +615,9 @@ struct NativePlayer: UIViewControllerRepresentable {
     static func dismantleUIViewController(_ container:UIViewController,coordinator:Coordinator) {
         guard let controller = native(container) else { return }
         if !coordinator.engine.inPictureInPicture { controller.delegate = nil }
-        coordinator.engine.unbindDisplay(controller)
         coordinator.uninstall()
+        coordinator.engine.unbindDisplay(controller)
+        if !coordinator.engine.inPictureInPicture { controller.player = nil }
     }
 
     @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate, @preconcurrency AVPlayerViewControllerDelegate {
@@ -771,7 +781,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             requested = enabled
             Task { @MainActor [weak self] in
                 guard let self, let controller = self.controller, self.requested == enabled,
-                      self.expanded != enabled else { return }
+                      self.expanded != enabled,self.engine.ownsDisplay(controller) else { return }
                 self.expanded = enabled
                 if enabled,let viewport = self.viewport {
                     self.engine.customScreen = viewport.view
@@ -841,7 +851,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             box.addSubview(content)
         }
         private func attachChoices(_ parent:UIViewController) {
-            guard surface == nil else { return }
+            guard surface == nil,engine.ownsDisplay(controller) else { return }
             // AVKit may present on a different host. Move our own recognizers
             // as a group so a double tap is never handled by both views.
             moveGestures(to:parent.view)
@@ -861,18 +871,23 @@ struct NativePlayer: UIViewControllerRepresentable {
             surface = box
         }
         private func leaveFullScreen() {
-            engine.customScreen = nil
-            engine.fullscreenTools = nil
+            let current = engine.ownsDisplay(controller)
+            if current {
+                engine.customScreen = nil
+                engine.fullscreenTools = nil
+            }
             tools?.unmount()
             tools = nil
             surface?.removeFromSuperview()
             surface = nil
             if let host = viewport?.viewIfLoaded ?? controller?.viewIfLoaded { moveGestures(to:host) }
-            engine.inFullScreen = false
+            if current { engine.inFullScreen = false }
         }
         func uninstall() {
-            restoreOrientation()
-            engine.showFeedback(nil)
+            if engine.ownsDisplay(controller) {
+                restoreOrientation()
+                engine.showFeedback(nil)
+            }
             requested = false
             tap.view?.removeGestureRecognizer(tap)
             leaveFullScreen()
@@ -890,6 +905,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             engine.finishPicture(playerViewController)
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
+            guard engine.ownsDisplay(playerViewController) else { return }
             engine.inFullScreen = true
             let target = coordinator.viewController(forKey:.to) ?? playerViewController
             let scheduled = coordinator.animate(alongsideTransition:nil) { [weak self,weak target] context in

@@ -449,7 +449,24 @@ struct DetailPlayer: View {
     var watchLater = false
     var firstPlay: Bool? = nil
     @Environment(Library.self) private var library
-    @State private var engine = Transport()
+    @State private var engine:Transport
+    @State private var token:UUID
+    @State private var restoring:Bool
+    @State private var miniRequest:Bool?
+    private let finishRestore:(() -> Void)?
+    init(item:Media,jump:Int? = nil,playlist:[Media] = [],watchLater:Bool = false,
+         firstPlay:Bool? = nil,resume:MiniResume? = nil,finishRestore:(() -> Void)? = nil) {
+        self.item = item
+        self.jump = jump
+        self.playlist = playlist
+        self.watchLater = watchLater
+        self.firstPlay = firstPlay
+        self.finishRestore = finishRestore
+        _engine = State(initialValue:resume?.session.engine ?? Transport())
+        _token = State(initialValue:resume?.id ?? UUID())
+        _restoring = State(initialValue:resume != nil)
+        _expanded = State(initialValue:resume?.expanded == true && (UserDefaults.standard.object(forKey:"paiSurface") as? Bool ?? true))
+    }
     @State private var chat = LiveChat()
     @AppStorage("realTimeLive") private var realtime = true
     @Environment(\.scenePhase) private var phase
@@ -554,7 +571,18 @@ struct DetailPlayer: View {
     }
     @State private var sendingDM = false
     @AppStorage("danmaku") private var danmaku = true
-    @Environment(\.dismiss) private var close
+    @Environment(\.dismiss) private var dismissDetail
+    private func close() {
+        if let finishRestore { finishRestore() }
+        else { dismissDetail() }
+    }
+    private func leaveVideo(mini:Bool = false) {
+        guard !leavingDetail else { return }
+        if mini && !engine.supportsMini { return }
+        miniRequest = mini
+        leavingDetail = true
+        close()
+    }
     private var entry: Media { engine.source ?? item }
     private var target:ActionTarget? {
         guard engine.ready,!engine.offline,!engine.live else { return nil }
@@ -595,7 +623,7 @@ struct DetailPlayer: View {
                             if pane.progress > 0.55 {
                                 FoldedPlayer(engine:engine,unfold:{
                                     inlinePlayer.expand(engine:engine,reduced:pane.reduced)
-                                },close:{ close() })
+                                },close:{ leaveVideo() })
                                 .opacity(InlineViewport.toolbar(pane.progress))
                                 .allowsHitTesting(pane.folded)
                                 .accessibilityHidden(!pane.folded)
@@ -717,13 +745,17 @@ struct DetailPlayer: View {
                 if FreeDragReturn.shouldCommit(dx:Double(value.translation.width),dy:Double(value.translation.height),
                     velocityX:Double(value.velocity.width),velocityY:Double(value.velocity.height),
                     width:Double(playerHostSize.width),height:Double(playerHostSize.height),density:1) {
-                    leavingDetail = true
-                    close()
+                    leaveVideo()
                 }
             }
     }
     private var playbackNavigation:some View {
         playbackLayout.toolbar {
+            if !custom,finishRestore != nil {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button("返回") { leaveVideo() }
+                }
+            }
             if let url = entry.link {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
@@ -809,8 +841,15 @@ struct DetailPlayer: View {
             if heldParent != nil || !engine.reloadAfterLogin() { close() }
         }
         .onDisappear {
+            guard engine.seat.detail == token else { return }
             let handoff = PlaybackHandoff.onDetailDisappear(fullScreen: !expanded && engine.inFullScreen, pictureInPicture: engine.inPictureInPicture, handedOff: library.pictureOwner?.delegate.engine === engine)
             if handoff == .stop {
+                if let explicit = miniRequest,phase == .active,
+                   engine.transferToMini(from:token,explicit:explicit,navigating:relatedRoute != nil || descriptionRoute != nil) {
+                    miniRequest = nil
+                    return
+                }
+                guard engine.seat.leave(token,to:nil) else { return }
                 if let child = relatedRoute,let parent = engine.source,engine.detailConfirmed {
                     heldParent = departure.commit(child,parent:parent,session:library.historyScope,
                                                   seconds:engine.clock,playing:engine.relatedPlaybackIntent)
@@ -967,7 +1006,8 @@ struct DetailPlayer: View {
                 .id(custom)
             if custom && !engine.controlsLocked && engine.storyPrompt == nil {
                 if engine.error == nil {
-                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,close:{ close() },
+                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,close:{ leaveVideo() },
+                        mini:engine.supportsMini ? { leaveVideo(mini:true) } : nil,
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
                         sponsor:{ sponsorCompose = true },info:{ showInformation = true },
@@ -1025,7 +1065,7 @@ struct DetailPlayer: View {
         .overlay(alignment:.topLeading) {
             if custom && (engine.error != nil || engine.storyPrompt != nil) {
                 Button {
-                    if expanded { expanded = false } else { close() }
+                    if expanded { expanded = false } else { leaveVideo() }
                 } label: {
                     Image(systemName:"chevron.left").frame(width:40,height:40)
                         .foregroundStyle(.white).background(.black.opacity(0.55),in:.circle)
@@ -1231,7 +1271,15 @@ struct DetailPlayer: View {
         relatedRoute = child
     }
     private func enterPlayback() {
-        guard library.ready,engine.original == nil else { return }
+        guard library.ready else { return }
+        miniRequest = nil
+        if restoring {
+            guard engine.seat.detail == token,engine.original != nil,library.activeVideo === engine else { close(); return }
+            restoring = false
+            return
+        }
+        guard engine.original == nil else { return }
+        engine.seat.enter(token)
         engine.playlist = playlist
         engine.watchLater = watchLater
         if let snapshot = heldParent {
@@ -1284,6 +1332,9 @@ struct DetailPlayer: View {
             }
             Menu {
                 if !engine.live {
+                    if engine.supportsMini {
+                        Button { leaveVideo(mini:true) } label: { Label("应用内小窗",systemImage:"pip.enter") }
+                    }
                     Toggle("BiliPai 播放控件",isOn:$useSurface).disabled(engine.inPictureInPicture)
                 }
                 if engine.canShowDrawer,!engine.upcoming.items.isEmpty || !related.isEmpty {

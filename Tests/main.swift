@@ -4229,5 +4229,43 @@ do {
     check(CommentPreview.merge(thread.previews,with:[],excluding:thread.id,limit:1).count == 2,"a missing supplement retains all server-selected replies")
     check(CommentPreview.target(limit:25,total:12,existing:0) == 10 && CommentPreview.target(limit:0,total:20,existing:0) == 1 && CommentPreview.target(limit:3,total:0,existing:0) == 0,"preview requests respect visible limits and totals")
 }
+do {
+    for option in MiniPlayerMode.allCases {
+        func mini(_ manual:Bool,_ enabled:Bool = true,_ leaving:Bool = false,
+                  _ stop:Bool = false,_ background:Bool = true) -> Bool {
+            option.allowsMini(active:enabled,navigating:leaving,stop:stop,background:background,explicit:manual)
+        }
+        check(mini(false) == (option == .inApp || option == .both),"auto mini is opt-in per mode")
+        check(mini(true,true,false,true,false) && !mini(true,false) && !mini(true,true,true),"explicit mini requires an owner and cannot follow the next video")
+        check(!mini(false,true,false,true) && !mini(false,true,false,false,false),"no automatic mini with either exit veto")
+        check(option.allowsSystem(active:true,stop:false,background:true) == (option == .system || option == .both) &&
+              !option.allowsSystem(active:true,stop:true,background:true) && !option.allowsSystem(active:false,stop:false,background:true) &&
+              !option.allowsSystem(active:true,stop:false,background:false),"automatic PiP eligibility")
+    }
+    let first = UUID(),next = UUID(),a = UUID(),b = UUID()
+    var seat = VideoSeat()
+    seat.enter(first)
+    check(seat.leave(first,to:a) && !seat.leave(first,to:nil),"duplicate disappear cannot stop mini")
+    check(!seat.take(b,detail:nil) && seat.take(a,detail:next) && !seat.take(a,detail:nil),"restore consumes exactly one owner")
+    check(!seat.leave(first,to:a) && seat.leave(next,to:b) && !seat.take(a,detail:nil),"late close after re-entering mini has no effect")
+    check(seat.take(b,detail:nil) && seat == VideoSeat(),"close releases the active seat")
+    let screen = CGSize(width:390,height:844)
+    let phone = MiniLayout(screen:screen,aspect:16.0/9,requested:nil)
+    check(phone.width == 220 && phone.height == 123.75 && phone.seek && phone.expand && phone.close && !phone.headerPlay,"phone transport layout")
+    check(phone.minWidth == 168 && phone.maxWidth == 366 && phone.clamp(nil) == CGPoint(x:158,y:608.25),"phone resize and bottom-right entry")
+    check(phone.clamp(CGPoint(x:-12,y:-20)) == CGPoint(x:12,y:62) &&
+          phone.clamp(CGPoint(x:5000,y:5000)) == phone.clamp(nil),"drag remains clear of top and bottom controls")
+    check(phone.stash(12,previous:nil) == nil && phone.stash(-16,previous:nil) == .left &&
+          phone.stash(-7,previous:.left) == .left && phone.stash(-6,previous:.left) == nil &&
+          phone.stash(186,previous:nil) == .right && phone.stash(.nan,previous:.right) == nil,"edge pull uses hysteresis")
+    let vertical = MiniLayout(screen:screen,aspect:9.0/16,requested:nil)
+    check(vertical.height == 201.5 && vertical.close && !vertical.expand && vertical.bottom && !vertical.seek,"portrait keeps minor actions in the menu")
+    let compact = MiniLayout(screen:screen,aspect:2.5,requested:100)
+    check(compact.width == 168 && compact.headerPlay && !compact.bottom && !compact.expand,"short player merges transport into first row")
+    let wide = MiniLayout(screen:CGSize(width:1024,height:800),aspect:.nan,requested:.infinity)
+    check(wide.width == 300 && wide.radius == 17 && wide.handleWidth == 42,"tablet defaults and invalid inputs")
+    let landscape = MiniLayout(screen:CGSize(width:844,height:390),aspect:0.2,requested:2000)
+    check(landscape.height <= 196.001 && abs(landscape.width / landscape.height - 0.45) < 0.0001,"rotation fits portrait output")
+}
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -1,4 +1,21 @@
 {
+  "MiniPlayerPolicy.swift MiniPlayer.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPositionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayChromePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayShellPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPollingPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryAction.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerManagerLeakCleanupTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPositionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayChromePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayShellPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryActionTest.kt"
+  ],
   "VideoTriplePolicy.swift VideoTripleSheet.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
     "core-data/src/main/java/com/android/purebilibili/core/network/AppSignUtils.kt",
@@ -311,6 +328,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailFullscreenOrientationPolicyTest.kt"
   ],
   "InlinePlayerPolicy.swift InlinePlayer.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailTransitionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlatformPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinator.kt",
@@ -320,7 +338,6 @@
     "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerCollapseFlingConnection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerCollapseAutoPausePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerCollapsePlaybackEffect.kt",
-    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseStateTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseMotionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailScrollStatePersistenceStructureTest.kt",
@@ -340,6 +357,7 @@
   ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerFeedbackGlass.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerGestureFeedback.kt",
@@ -352,7 +370,6 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlayPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
-    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/TwoFingerSpeedGesturePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerZoomAndKeyPolicy.kt",
     "app/src/main/java/com/android/purebilibili/core/ui/SharedTransitionProvider.kt",
@@ -552,12 +569,12 @@
   ],
   "Social.swift Discussion.swift Activity.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinator.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseState.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerCollapseFlingConnection.kt",
-    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicScreenStatePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/dynamic/DynamicScreen.kt",
@@ -913,9 +930,9 @@
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/DanmakuClickCaptureTest.kt"
   ],
   "VideoQueuePolicy.swift PlayerDrawer.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
-    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/resolver/NextPlaybackResolver.kt",
     "app/src/main/java/com/android/purebilibili/core/store/EndScreenNextPromptPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerUpNextAndDrawerOverlays.kt",

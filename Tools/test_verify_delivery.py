@@ -151,6 +151,17 @@ def write_preview(folder, build=133):
         for state, covered in [("running", 0), ("hidden", 1), ("running", 0), ("hidden", 1), ("still", 0)]:
             lines.append(f"Bullet host pid 2002 {state} covered {covered} return 0 frame 1 top 40 bottom 64")
         lines.append("Bullet trace end")
+    if build >= 150:
+        cases.append("testMiniPlayback")
+        (folder / "player-mini.png").write_bytes(png_bytes(800, 1500, color=(83, 158, 119)))
+        (folder / "player-restored.png").write_bytes(png_bytes(800, 1500, color=(103, 153, 121)))
+        lines.append("Mini handoff paused seek play pause restore auto close passed")
+        states = "detail float forward back playing paused restored again closed".split()
+        trace = []
+        for i, (label, v) in enumerate(zip(states, (3000, 3000, 13000, 3000, 4600, 5250, 5250, 5250, 0))):
+            trace.append(f"Mini 01234567-89AB-CDEF-0123-456789ABCDEF {label} v={v} a={v} plays={int(i >= 4)}")
+        (folder / "mini-check.txt").write_text("\n".join(trace) + "\n", encoding="utf-8")
+        lines.extend(trace)
     for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -382,6 +393,32 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("startup commands" in p for p in V.verify_preview(preview, 149).problems))
             self.assertEqual(V.verify_preview(preview, 148).problems, [])
 
+    def test_mini_handoff_requires_one_session_and_matching_clocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=150)
+            self.assertEqual(V.verify_preview(preview, 150).problems, [])
+            trace = (preview / "mini-check.txt").read_text(encoding="utf-8")
+            log = (preview / "player-tests.log").read_text(encoding="utf-8")
+            for old, new in [("01234567", "22222222"), ("plays=0", "plays=1"), ("forward", "back"),
+                             ("v=13000", "v=3000"), ("playing v=4600", "playing v=3000"),
+                             ("restored v=5250", "restored v=5330"), ("a=5250", "a=4130"),
+                             ("again v=5250", "again v=5100"), ("closed v=0", "closed v=20")]:
+                with self.subTest(old=old):
+                    self.assertFalse(V.check_mini_handoff(trace.replace(old, new, 1), log.replace(old, new, 1)))
+            self.assertFalse(V.check_mini_handoff(trace + trace, log + trace))
+            self.assertFalse(V.check_mini_handoff(trace, log.replace("again v=5250", "again v=5251")))
+
+    def test_mini_handoff_artifacts_since_build_150(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=150)
+            (preview / "mini-check.txt").unlink()
+            (preview / "player-restored.png").unlink()
+            log = preview / "player-tests.log"
+            log.write_text(log.read_text(encoding="utf-8").replace("testMiniPlayback", "other"), encoding="utf-8")
+            problems = V.verify_preview(preview, 150).problems
+            for part in ("mini playback", "testMiniPlayback", "player-restored.png"):
+                self.assertTrue(any(part in p for p in problems))
+
     def test_bullet_overlay_return_fold_and_reopen(self):
         with tempfile.TemporaryDirectory() as tmp:
             preview = write_preview(Path(tmp) / "preview", build=148)
@@ -413,6 +450,7 @@ class VerifyDeliveryTests(unittest.TestCase):
             "testPlayerSurface": ["surface", "player-inline", "player-expanded", "player-drawer", "player-zoom"],
             "testInlinePlayerCollapse": ["inline", "player-folded"],
             "testLandscapeComments": ["panel", "comments-right", "comments-left"],
+            "testMiniPlayback": ["mini", "player-mini", "player-restored"],
             "testPlayerActions": ["", "player-actions", "player-actions-large", "player-comments", "player-introduction", "comment-reply"],
             "testSeasonSections": ["", "season-preview"],
             "testVideoQueueRestart": ["", "queue-resume"],

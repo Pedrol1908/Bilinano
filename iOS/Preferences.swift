@@ -24,7 +24,7 @@ enum PrivacyFields {
 enum ConfigProfile {
     static let sections = [
         "appearance":["glass","coverRatio","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
-        "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","playerGlass","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","nextVideoPrompt","playerDrawerHint","continueRelated"],
+        "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","playerGlass","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"],
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea",
             "dmMerge","dmWindow","dmCount","dmSuppress","dmAdvanced","dmOffset","dmTap"],
@@ -68,7 +68,7 @@ enum ConfigProfile {
                     if let n = RateChoices.parse(raw.text),key != "holdRate" || n >= 1 { values[key] = Double((n*100).rounded())/100 }
                 } else if key == "defaultAudio" {
                     if Pai.audioQuality[raw.int] != nil || [Pai.autoAudio,Pai.followLastAudio].contains(raw.int) { values[key] = raw.int }
-                } else if let accepted = ["phoneExpansion":[0,1,2,3],"nextVideoPrompt":[0,1,2],
+                } else if let accepted = ["miniPlayerMode":[0,1,2,3],"phoneExpansion":[0,1,2,3],"nextVideoPrompt":[0,1,2],
                             "playerControlsTimeout":[-1,0,8,15,30],"playerCollapseMode":Array(0...8)][key] {
                     if let n = Int(raw.text),accepted.contains(n) { values[key] = n }
                 } else if key == "quality" {

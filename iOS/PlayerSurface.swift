@@ -210,6 +210,7 @@ struct PlayerSurface: View {
             (engine.canShowDrawer && (!engine.upcoming.items.isEmpty || !engine.recommendations.isEmpty)))
     }
     let close: () -> Void
+    let mini:(() -> Void)?
     let captions: () -> Void
     let parts: () -> Void
     let sponsor: () -> Void
@@ -253,6 +254,7 @@ struct PlayerSurface: View {
     private var header: some View {
         HStack(spacing:0) {
             button("chevron.left",expanded ? "退出全屏" : "返回",exit)
+                .accessibilityIdentifier("pai-back")
             if engine.sponsorMuted {
                 Label("片段静音",systemImage:"speaker.slash.fill").font(.caption).lineLimit(1)
             } else if expanded {
@@ -261,6 +263,12 @@ struct PlayerSurface: View {
                 Label("离线",systemImage:"arrow.down.circle.fill").font(.caption.weight(.semibold))
             }
             Spacer(minLength:4)
+            if let mini,!expanded {
+                button("pip.enter","应用内小窗",mini).accessibilityIdentifier("pai-mini")
+                    #if DEBUG && targetEnvironment(simulator)
+                    .accessibilityValue(engine.miniProof)
+                    #endif
+            }
             if let comments {
                 button("text.bubble","全屏评论",comments)
                     .accessibilityIdentifier("pai-comments")
@@ -277,6 +285,9 @@ struct PlayerSurface: View {
                     .accessibilityLabel("分享视频")
             }
             Menu {
+                if let mini,expanded {
+                    Button(action:mini) { Label("应用内小窗",systemImage:"pip.enter") }
+                }
                 Button(action:sponsor) { Label("标记社区片段",systemImage:"plus.rectangle.on.rectangle") }
                 Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
                 TimerAction(engine:engine)

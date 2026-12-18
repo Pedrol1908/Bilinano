@@ -31,6 +31,8 @@ struct BiliPaiApp: App {
                     NavigationStack { PushSettings() }
                 } else if ProcessInfo.processInfo.arguments.contains("--plugins") {
                     NavigationStack { PluginSettings() }.task { await ScriptRuntime.verifyCookbook() }
+                } else if ProcessInfo.processInfo.arguments.contains("--mini-check") {
+                    MiniPlayerPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("--surface-check") {
                     NavigationStack {
                         if let entry = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }) {
@@ -70,6 +72,7 @@ struct BiliPaiApp: App {
                 Root()
                 #endif
             }
+                .modifier(MiniPlayerHost())
                 .environment(library)
                 .transaction { if reduceMotion { $0.disablesAnimations = true } }
                 .tint(skin ? Color.sakura("bottomBarSelectedTint") : Color(pai:tint))

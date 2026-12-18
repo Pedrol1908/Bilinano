@@ -165,6 +165,65 @@ final class PlayerTests:XCTestCase {
         XCTAssertEqual(app.state,.runningForeground)
     }
 
+    @MainActor func testMiniPlayback() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview",
+                               "--mini-check","-miniPlayerMode","1","-playerControlsTimeout","30",
+                               "-backgroundPlaybackEnabled","YES","-stopPlaybackOnExit","NO"]
+        app.launch()
+        let temp = FileManager.default.temporaryDirectory
+        func capture(_ name:String) throws {
+            try XCUIScreen.main.screenshot().pngRepresentation.write(to:temp.appendingPathComponent(name + ".png"))
+        }
+        defer {
+            if (testRun?.failureCount ?? 0) > 0 {
+                print("Mini controls",app.buttons.allElementsBoundByIndex.map { "\($0.identifier):\($0.label)=\($0.value ?? "-")" })
+                try? capture("mini-diagnostic")
+            }
+        }
+        func wait(_ button:XCUIElement,_ state:String) {
+            let expected = NSPredicate(format:"exists == true AND hittable == true AND value == %@",state)
+            let condition = XCTNSPredicateExpectation(predicate:expected,object:button)
+            XCTAssertEqual(XCTWaiter.wait(for:[condition],timeout:16),.completed,"Mini stage " + state)
+        }
+        let open = app.buttons["mini-source"]
+        XCTAssertTrue(open.waitForExistence(timeout:22))
+        open.tap()
+        let handoff = app.buttons["pai-mini"]
+        let mini = app.buttons["mini-play"]
+        wait(handoff,"detail")
+        handoff.tap()
+        wait(mini,"float")
+        XCTAssertEqual(mini.label,"播放")
+        XCTAssertFalse(app.buttons["pai-play"].exists)
+        try capture("player-mini")
+        app.buttons["mini-forward"].tap()
+        wait(mini,"forward")
+        app.buttons["mini-back"].tap()
+        wait(mini,"back")
+        mini.tap()
+        wait(mini,"playing")
+        XCTAssertEqual(mini.label,"暂停")
+        mini.tap()
+        wait(mini,"paused")
+        app.buttons["mini-menu"].tap()
+        let detail = app.buttons.matching(NSPredicate(format:"identifier == 'mini-detail' OR label == '返回播放详情'")).firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout:6))
+        detail.tap()
+        wait(handoff,"restored")
+        XCTAssertEqual(app.buttons["pai-play"].label,"播放")
+        XCTAssertFalse(mini.exists)
+        try capture("player-restored")
+        app.buttons["pai-back"].tap()
+        wait(mini,"again")
+        XCTAssertEqual(mini.label,"播放")
+        app.buttons["mini-close"].tap()
+        XCTAssertTrue(mini.waitForNonExistence(timeout:8))
+        XCTAssertTrue(open.isHittable)
+        print("Mini handoff paused seek play pause restore auto close passed")
+    }
+
     @MainActor func testLandscapeComments() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

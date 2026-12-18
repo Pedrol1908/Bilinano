@@ -290,13 +290,22 @@ for page in "${pages[@]}"; do
       run_screen_test testInlinePlayerCollapse inline player-folded
       collect_bullet_trace testInlinePlayerCollapse
       run_screen_test testLandscapeComments panel comments-right comments-left
+      run_screen_test testMiniPlayback mini player-mini player-restored
+      mini_root="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)"
+      if [[ -n "$mini_root" && -s "$mini_root/tmp/mini-check.txt" ]]; then
+        cat "$mini_root/tmp/mini-check.txt" | tee build/mini-check.txt | tee -a build/player-tests.log
+        grep -Eq '^Mini [A-F0-9-]+ closed v=0 a=0 plays=1$' build/mini-check.txt || local_status=1
+      else
+        echo "Missing mini playback trace"
+        local_status=1
+      fi
       if [[ "$captured" != 1 ]]; then
         local_status=1
         capture_screen build/subtitles-diagnostic.png
       fi
       grep -F 'Subtitles passed:' build/subtitles-check.txt || local_status=1
       if [[ "$stage" == "verify-player" ]]; then
-        for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments; do
+        for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments testMiniPlayback; do
           grep -F "$test]' passed" build/player-tests.log || local_status=1
         done
         exit "$local_status"
@@ -308,7 +317,7 @@ for page in "${pages[@]}"; do
     run_screen_test testPlayerActions "" player-actions player-actions-large player-comments player-introduction comment-reply
     run_screen_test testSeasonSections "" season-preview
     run_screen_test testVideoQueueRestart "" queue-resume
-    for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections testVideoQueueRestart; do
+    for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments testMiniPlayback testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections testVideoQueueRestart; do
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done
     tail -40 build/player-tests.log

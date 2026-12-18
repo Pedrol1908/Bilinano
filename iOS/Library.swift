@@ -39,6 +39,13 @@ private struct Shelf: Codable {
 @MainActor @Observable final class Library {
     let privacy = PrivacySession()
     @ObservationIgnored var pictureOwner:Transport.PictureSession?
+    @ObservationIgnored weak var activeVideo:Transport?
+    var mini:MiniSession?
+    func closeMini(_ session:MiniSession) {
+        guard mini?.id == session.id,session.engine.seat.take(session.id,detail:nil) else { return }
+        mini = nil
+        session.engine.stop()
+    }
     private(set) var account: Account?
     private(set) var ready = false
     private var shelf = Shelf()
@@ -91,7 +98,10 @@ private struct Shelf: Codable {
         }
     }
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
-        if scope != historyScope { resetTemporaryQueue() }
+        if scope != historyScope {
+            if let mini { closeMini(mini) }
+            resetTemporaryQueue()
+        }
         historyScope = scope
         savedVideoQueue = VideoUpNext(stored:LibraryFiles.read(PlaylistSnapshot.self,name:queueFile))
         historyUser = user
@@ -303,6 +313,7 @@ private struct Shelf: Codable {
         select(account)
     }
     func select(_ user: Account?) {
+        if let mini { closeMini(mini) }
         if account?.id != user?.id {
             pictureOwner?.delegate.engine.stop()
             pauseAllCache()
