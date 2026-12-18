@@ -405,6 +405,24 @@ private struct PlaybackLayers:View {
     let engine:Transport
     let nativeFeedback:Bool
     let landscape:Bool
+    let host:BulletHostState
+    @State private var hasBounds = false
+    #if DEBUG && targetEnvironment(simulator)
+    private static var layerTrace = ""
+    private func traceLine(_ mode:BulletHostState.Work) -> String {
+        let top = Int(engine.bulletChrome.top.rounded())
+        let bottom = Int(engine.bulletChrome.bottom.rounded())
+        return "\(mode.rawValue) covered \(host.covered ? 1 : 0) return \(host.returning ? 1 : 0) frame \(engine.firstFrame ? 1 : 0) top \(top) bottom \(bottom)"
+    }
+    private func record(_ event:String) {
+        guard ProcessInfo.processInfo.arguments.contains("--surface-check") else { return }
+        let line = "Bullet host pid \(ProcessInfo.processInfo.processIdentifier) " + event + "\n"
+        guard !Self.layerTrace.hasSuffix(line) else { return }
+        Self.layerTrace += line
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bullet-host.txt")
+        try? Self.layerTrace.write(to:url,atomically:true,encoding:.utf8)
+    }
+    #endif
     @AppStorage("danmaku") private var danmaku = true
     var body:some View {
         ZStack {
@@ -431,16 +449,27 @@ private struct PlaybackLayers:View {
                 }
             }
             if danmaku && !engine.bullets.isEmpty {
-                TimelineView(.animation(minimumInterval:1.0/30.0,paused:!engine.playing || engine.buffering)) { _ in
+                let work = host.work(visible:hasBounds,firstFrame:engine.firstFrame,
+                                     playing:engine.playing,buffering:engine.buffering,
+                                     picture:engine.inPictureInPicture,audio:engine.audioOnly)
+                TimelineView(.animation(minimumInterval:1.0/30.0,paused:work != .running)) { _ in
                     BulletOverlay(snapshot:engine.bullets,time:engine.bulletTime,
-                        videoBounds:engine.bulletBounds,hits:engine.bulletHits)
+                        videoBounds:engine.bulletBounds,hits:engine.bulletHits,
+                        chrome:engine.bulletChrome,paint:work != .hidden)
                 }
+                .opacity(work == .hidden ? 0 : 1)
+                #if DEBUG && targetEnvironment(simulator)
+                .onChange(of:traceLine(work),initial:true) { _,line in record(line) }
+                #endif
             }
             if engine.subtitles.mode != .off {
                 CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape || engine.inFullScreen)
             }
             if nativeFeedback { PlayerFeedbackLayer(engine:engine) }
         }
+        .onGeometryChange(for:Bool.self) { proxy in
+            proxy.size.width > 1 && proxy.size.height > 1
+        } action: { hasBounds = $0 }
         .animation(.easeOut(duration:0.16),value:engine.firstFrame)
         .allowsHitTesting(false)
     }
@@ -535,8 +564,11 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let custom: Bool
     private let expanded: Bool
     private let portraitAction:Bool
+    private let bulletHost:BulletHostState
     @AppStorage("phoneExpansion") private var direction = 0
-    init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false) {
+    init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false,
+         bulletHost:BulletHostState = BulletHostState()) {
+        self.bulletHost = bulletHost
         self.portraitAction = portraitAction
         self.custom = custom
         self.expanded = expanded
@@ -565,7 +597,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     func updateUIViewController(_ container:UIViewController,context:Context) {
         guard let controller = Self.native(container) else { return }
         if controller.player !== activePlayer { controller.player = activePlayer }
-        context.coordinator.landscape = landscape
+        context.coordinator.updateLayers(landscape:landscape,host:bulletHost)
         context.coordinator.axis = axis
         context.coordinator.pointer = pointer
         if custom { context.coordinator.setExpanded(expanded,direction:direction,portrait:portraitAction) }
@@ -582,10 +614,13 @@ struct NativePlayer: UIViewControllerRepresentable {
         let engine:Transport
         var axis = 0
         var pointer = false
-        var landscape = false {
-            didSet {
-                if oldValue != landscape { layers?.configuration = layerConfiguration() }
-            }
+        private var landscape = false
+        private var bulletHost = BulletHostState()
+        func updateLayers(landscape:Bool,host:BulletHostState) {
+            guard self.landscape != landscape || bulletHost != host else { return }
+            self.landscape = landscape
+            bulletHost = host
+            layers?.configuration = layerConfiguration()
         }
         private var full:Bool { engine.inFullScreen }
         // AVKit can move its content overlay to a different controller when
@@ -596,7 +631,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             let playback = engine
             let wide = landscape
             let native = tap.view == nil
-            return UIHostingConfiguration { PlaybackLayers(engine:playback,nativeFeedback:native,landscape:wide) }
+            let state = bulletHost
+            return UIHostingConfiguration { PlaybackLayers(engine:playback,nativeFeedback:native,landscape:wide,host:state) }
                 .margins(.all,0)
         }
         private var surface:BranchSurface?

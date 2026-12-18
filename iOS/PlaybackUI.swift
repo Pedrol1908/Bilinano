@@ -64,6 +64,8 @@ struct BulletOverlay: View {
     let time:Double
     var videoBounds:CGRect = .zero
     var hits:BulletHitMap? = nil
+    var chrome = BulletChrome()
+    var paint = true
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("dmWords") private var words = ""
     @AppStorage("dmTop") private var top = false
@@ -89,7 +91,7 @@ struct BulletOverlay: View {
             merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced)
         let key = Key(revision:snapshot.revision,options:options)
         Canvas { context,size in
-            guard let prepared,prepared.revision == key.revision,prepared.options == options,
+            guard paint,let prepared,prepared.revision == key.revision,prepared.options == options,
                   time.isFinite,size.width > 0,size.height > 0 else { return }
             draw(prepared,in:&context,size:size)
         }
@@ -100,13 +102,15 @@ struct BulletOverlay: View {
             prepared = next
         }
         .onDisappear { hits?.clear() }
+        .onChange(of:paint) { if !paint { hits?.clear() } }
         .opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func draw(_ timeline:BulletPresentation,in context:inout GraphicsContext,size:CGSize) {
         let speed = max(3.0,min(duration,14.0))
         let fontScale = max(0.6,min(scale,2.0))
-        let lanes = max(1,min(10,Int(size.height * max(0.2,min(area,1.0)) / (25*fontScale)) - 1))
+        let band = chrome.band(size.height)
+        let lanes = max(1,min(10,Int(band.height * max(0.2,min(area,1.0)) / (25*fontScale)) - 1))
         var occupied = Array(repeating:-1.0,count:lanes)
         var fixed = [4: -1.0,5: -1.0]
         var drawn:[BulletHitMap.Hit] = []
@@ -120,17 +124,22 @@ struct BulletOverlay: View {
                 weight:row.bold ? .heavy : .semibold)).foregroundColor(Color(pai:row.color))
             let resolved = standard.resolve(text)
             let metrics = resolved.measure(in:CGSize(width:6000,height:120))
+            guard band.height >= metrics.height else { continue }
             let center:CGPoint
             if pinned {
                 guard (fixed[row.mode] ?? -1) <= row.start else { continue }
                 fixed[row.mode] = row.start + 4
-                center = CGPoint(x:size.width/2,y:row.mode == 4 ? size.height - 32 : 16)
+                let wanted = row.mode == 4 ? band.bottom-32 : band.top+16
+                guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
+                center = CGPoint(x:size.width/2,y:y)
             } else {
                 guard let lane = occupied.firstIndex(where:{ $0 <= row.start }) else { continue }
                 let distance = size.width + metrics.width
                 occupied[lane] = row.start + speed * (metrics.width + 24) / max(1,distance)
                 let x = size.width + metrics.width/2 - distance * elapsed / speed
-                center = CGPoint(x:row.mode == 6 ? size.width-x : x,y:CGFloat(lane+1) * 23 * fontScale)
+                let wanted = band.top + Double(lane+1) * 23 * fontScale
+                guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
+                center = CGPoint(x:row.mode == 6 ? size.width-x : x,y:y)
             }
             standard.draw(resolved,at:center)
             if tap {
@@ -577,7 +586,7 @@ struct DetailPlayer: View {
                     let height = expanded || split ? geo.size.height : preferred - CGFloat(pane.travel)
                     let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
-                    screen(landscape).frame(height:max(1,height - (bar ? 23 : 0)))
+                    screen(landscape,covered:pane.folded).frame(height:max(1,height - (bar ? 23 : 0)))
                         .clipped()
                         .accessibilityHidden(pane.folded)
                         .allowsHitTesting(!pane.folded)
@@ -946,10 +955,15 @@ struct DetailPlayer: View {
             }.presentationDetents([.medium])
         }
     }
-    private func screen(_ landscape:Bool) -> some View {
+    private var returningVideo:Bool {
+        returnDecision == .claim || dragMotion.release != nil
+    }
+    private func screen(_ landscape:Bool,covered:Bool) -> some View {
         ZStack {
             Color.black
-            NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded,portraitAction:portraitAction)
+            NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded,portraitAction:portraitAction,
+                         bulletHost:BulletHostState(covered:covered,background:phase == .background,
+                                                   dragging:returningVideo,removing:leavingDetail))
                 .id(custom)
             if custom && !engine.controlsLocked && engine.storyPrompt == nil {
                 if engine.error == nil {

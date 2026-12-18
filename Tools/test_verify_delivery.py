@@ -140,6 +140,13 @@ def write_preview(folder, build=133):
         lines.extend(["pai-chapter-card-8 pai-chapter-next", "Inline chapter gap points 8"])
         lines.extend(["pai-comments-side pai-comments-close 精选评论 最新一条 comment-sort",
                       "Landscape comments right 780 left 337 width 874 reopened latest paused"])
+    if build >= 148:
+        lines.extend(["Bullet trace testPlayerSurface",
+                      "Bullet host pid 2001 still covered 0 return 1 frame 1 top 40 bottom 64",
+                      "Bullet trace end", "Bullet trace testInlinePlayerCollapse"])
+        for state, covered in [("running", 0), ("hidden", 1), ("running", 0), ("hidden", 1), ("still", 0)]:
+            lines.append(f"Bullet host pid 2002 {state} covered {covered} return 0 frame 1 top 40 bottom 64")
+        lines.append("Bullet trace end")
     for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -334,6 +341,79 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("Duplicate screenshot" in s for s in problems))
             self.assertTrue(any("Missing direct reply" in s for s in problems))
             self.assertEqual(V.verify_preview(preview, 142).problems, [])
+
+    def test_bullet_overlay_return_fold_and_reopen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=148)
+            log = preview / "player-tests.log"
+            text = log.read_text(encoding="utf-8")
+            self.assertEqual(V.verify_preview(preview, 148).problems, [])
+            for before, after in [
+                ("return 1", "return 0"), ("return 1 frame 1", "return 1 frame 0"),
+                ("top 40", "top 0"), ("bottom 64", "bottom 0"),
+                ("pid 2002", "pid 2001"), ("running covered 0", "still covered 0"),
+                ("hidden covered 1", "running covered 1"),
+                ("2002 still covered 0", "2002 running covered 0"),
+                ("Bullet trace testPlayerSurface", "Bullet trace testOther"),
+            ]:
+                with self.subTest(change=before):
+                    self.assertFalse(V.check_bullet_host(text.replace(before, after)))
+            log.write_text(text.replace("hidden covered 1", "running covered 1"), encoding="utf-8")
+            self.assertTrue(any("bullet overlay" in s for s in V.verify_preview(preview, 148).problems))
+            self.assertEqual(V.verify_preview(preview, 147).problems, [])
+
+    def test_screenshot_collector_checks_each_output(self):
+        import shlex
+        script = (ROOT / "Tools" / "simulator.sh").read_text(encoding="utf-8")
+        start = script.index("    run_screen_test() {")
+        end = script.index("\n    }", start) + 6
+        function = script[start:end]
+        cases = [shlex.split(line) for line in script.splitlines() if line.lstrip().startswith("run_screen_test test")]
+        expected = {
+            "testPlayerSurface": ["surface", "player-inline", "player-expanded", "player-drawer", "player-zoom"],
+            "testInlinePlayerCollapse": ["inline", "player-folded"],
+            "testLandscapeComments": ["panel", "comments-right", "comments-left"],
+            "testPlayerActions": ["", "player-actions", "player-actions-large", "player-comments", "player-introduction", "comment-reply"],
+            "testSeasonSections": ["", "season-preview"],
+            "testVideoQueueRestart": ["", "queue-resume"],
+        }
+        self.assertEqual(len(cases), len(expected))
+        self.assertEqual({row[1]: row[2:] for row in cases}, expected)
+        # Only the two external inputs are replaced. Execute the same helper used on macOS.
+        shell = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "build").mkdir()
+            source = base / "runner" / "tmp"
+            source.mkdir(parents=True)
+            for name in ["one", "two", "panel-diagnostic"]:
+                (source / (name + ".png")).write_bytes(name.encode())
+            (source / "empty.png").touch()
+            command = """
+set -eu
+udid=sim id=sample local_status=0
+run_player_test() { [[ "$1" == "Pass" ]]; }
+xcrun() { printf '%s' runner; }
+""" + function + """
+run_screen_test Pass panel one two
+test "$local_status" -eq 0
+test -s build/panel-diagnostic.png
+run_screen_test Pass "" missing
+test "$local_status" -eq 1
+local_status=0
+run_screen_test Pass "" empty
+test "$local_status" -eq 1
+local_status=0
+run_screen_test Fail "" one
+test "$local_status" -eq 1
+local_status=0
+xcrun() { return 1; }
+run_screen_test Pass panel one
+test "$local_status" -eq 1
+"""
+            subprocess.run([shell, "-c", command], cwd=tmp, capture_output=True, check=True)
+            self.assertEqual(sorted(p.name for p in (base / "build").iterdir()), ["one.png", "panel-diagnostic.png", "two.png"])
+            self.assertEqual((base / "build" / "two.png").read_bytes(), b"two")
 
     def test_landscape_panel_geometry_and_retention_since_build_147(self):
         with tempfile.TemporaryDirectory() as tmp:

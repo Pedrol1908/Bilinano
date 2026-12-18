@@ -492,6 +492,7 @@ import MediaPlayer
         seek(candidate.time)
     }
     private(set) var bullets = BulletSnapshot()
+    var bulletChrome = BulletChrome()
     @ObservationIgnored let bulletHits = BulletHitMap()
     var selectedBullet:BulletSelection?
     private(set) var resumeSuggestion: ResumeSuggestion?

@@ -2191,6 +2191,41 @@ var frameMemory = FrameSession()
 frameMemory.set(.ratio4x3,for:"BV1")
 check(frameMemory.mode(for:"BV1",default:0) == .ratio4x3 && frameMemory.mode(for:"BV2",default:5) == .ratio16x9,"frame memory keeps the new modes")
 
+// NavigationDanmakuReturnPolicyTest, VideoPlayerSectionPolicyTest and
+// regression for ordinary text overlapping the player header in player-zoom.png.
+do {
+    var state = BulletHostState()
+    func work(visible:Bool = true,frame:Bool = true,playing:Bool = true,buffering:Bool = false,
+              picture:Bool = false,audio:Bool = false) -> BulletHostState.Work {
+        state.work(visible:visible,firstFrame:frame,playing:playing,buffering:buffering,picture:picture,audio:audio)
+    }
+    check(!state.returning && work() == .running,"normal playback runs without focus polling")
+    check(work(playing:false) == .still && work(buffering:true) == .still,"pause and buffering preserve a frame")
+    check(work(visible:false) == .hidden && work(picture:true) == .hidden && work(audio:true) == .hidden,
+          "zero-size video, external PiP and audio-only stop the local canvas")
+    state.dragging = true
+    check(state.returning && work() == .running,"return preview retains the shared AVKit frame")
+    check(work(frame:false) == .still && work(playing:false) == .still,"no surface and no play intent both freeze the preview")
+    state.dragging = false
+    state.removing = true
+    check(state.returning && work() == .running && work(frame:false) == .still,"removal follows surface visibility")
+    state.covered = true
+    check(work() == .hidden,"collapsed player overrides a late return")
+    state.covered = false
+    state.background = true
+    check(work() == .hidden,"background wins over a stale gesture")
+    state = BulletHostState()
+    check(work() == .running,"cancelled transition leaves no retained pause")
+    let inset = BulletChrome(top:40,bottom:64).band(382)
+    check(inset.top == 40 && inset.bottom == 318 && inset.height == 278,"reserve measured control bars")
+    check(inset.center(23,textHeight:24) == 52 && inset.center(350,textHeight:24) == 306,
+          "ordinary and fixed comments cannot paint through chrome")
+    check(inset.center(190,textHeight:20) == 190,"unobstructed center stays in place")
+    check(BulletChrome(top:42,bottom:65).band(58).center(22,textHeight:24) == nil,"short player may have no safe text area")
+    check(BulletChrome(top:.nan,bottom:-100).band(140).height == 140,"transient invalid measurements discarded")
+    check(BulletChrome().band(.infinity).height == 0,"ignore unmeasured infinite host")
+}
+
 // TimedDanmakuWindowTest. Compare out-of-order entries, inclusive endpoints,
 // gaps, repeated frames and backwards seeks with a full interval scan.
 do {

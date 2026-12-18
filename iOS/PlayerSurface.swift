@@ -405,18 +405,24 @@ struct PlayerSurface: View {
             VStack(spacing:-6) {
                 header
                 if position == 2 { timeline(true) }
+            }
+            .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
+                engine.bulletChrome.top = height
             }.background(LinearGradient(colors:[.black.opacity(0.66),.clear],startPoint:.top,endPoint:.bottom))
             Spacer(minLength:0)
             VStack(spacing:-6) {
                 if position != 2 { timeline(true) }
                 bottom.padding(.leading,13).padding(.trailing,3)
+            }
+            .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
+                engine.bulletChrome.bottom = height
             }.background(LinearGradient(colors:[.clear,.black.opacity(0.76)],startPoint:.top,endPoint:.bottom))
         }
     }
     private func display(_ size:CGSize) -> some View {
         ZStack {
             if showing {
-                chrome
+                chrome.onDisappear { engine.bulletChrome = BulletChrome() }
                 if let preview { bubble(preview,size:size).offset(y:position == 2 ? 12 : -12) }
                 else if engine.ready && !engine.busy && !engine.buffering && size.height > 164 &&
                          (engine.feedback == nil || size.height > 250) {

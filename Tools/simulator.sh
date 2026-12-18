@@ -218,6 +218,23 @@ for page in "${pages[@]}"; do
       tail -16 build/player-tests.log
       return "$status"
     }
+    run_screen_test() {
+      local case_name="$1" diagnostic="$2" runner image
+      shift 2
+      run_player_test "$case_name" || local_status=1
+      runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
+      if [[ -n "$runner" && -n "$diagnostic" && -s "$runner/tmp/$diagnostic-diagnostic.png" ]]; then
+        cp "$runner/tmp/$diagnostic-diagnostic.png" build/
+      fi
+      for image in "$@"; do
+        if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
+          cp "$runner/tmp/$image.png" build/
+        else
+          echo "Missing $image.png from $case_name"
+          local_status=1
+        fi
+      done
+    }
     if [[ "$stage" != "verify-actions" ]]; then
       : > build/player-tests.log
       run_player_test testBilingualFullScreen &
@@ -250,47 +267,29 @@ for page in "${pages[@]}"; do
           --predicate 'process == "BiliPai" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "exception")' \
           > build/player-failure.log 2>&1 || true
       fi
-      if ! run_player_test testPlayerSurface; then local_status=1; fi
+      collect_bullet_trace() {
+        local target
+        target="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)"
+        if [[ -n "$target" && -s "$target/tmp/bullet-host.txt" ]]; then
+          {
+            echo "Bullet trace $1"
+            cat "$target/tmp/bullet-host.txt"
+            echo "Bullet trace end"
+          } | tee -a build/player-tests.log
+        else
+          echo "Missing bullet overlay state for $1"
+          local_status=1
+        fi
+      }
+      run_screen_test testPlayerSurface surface player-inline player-expanded player-drawer player-zoom
+      collect_bullet_trace testPlayerSurface
       viewport_data="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)"
       if [[ -n "$viewport_data" && -s "$viewport_data/tmp/viewport-input.txt" ]]; then
         cat "$viewport_data/tmp/viewport-input.txt" | tee -a build/player-tests.log
       fi
-      runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
-      if [[ -n "$runner" && -s "$runner/tmp/surface-diagnostic.png" ]]; then
-        cp "$runner/tmp/surface-diagnostic.png" "build/surface-diagnostic.png"
-      fi
-      for image in player-inline player-expanded player-drawer player-zoom; do
-        if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
-          cp "$runner/tmp/$image.png" "build/$image.png"
-        else
-          echo "Missing $image.png screenshot from PlayerTests"
-          local_status=1
-        fi
-      done
-      if ! run_player_test testInlinePlayerCollapse; then local_status=1; fi
-      runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
-      if [[ -n "$runner" && -s "$runner/tmp/inline-diagnostic.png" ]]; then
-        cp "$runner/tmp/inline-diagnostic.png" "build/inline-diagnostic.png"
-      fi
-      if [[ -n "$runner" && -s "$runner/tmp/player-folded.png" ]]; then
-        cp "$runner/tmp/player-folded.png" "build/player-folded.png"
-      else
-        echo "Missing player-folded.png from testInlinePlayerCollapse"
-        local_status=1
-      fi
-      if ! run_player_test testLandscapeComments; then local_status=1; fi
-      runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
-      if [[ -n "$runner" && -s "$runner/tmp/panel-diagnostic.png" ]]; then
-        cp "$runner/tmp/panel-diagnostic.png" "build/panel-diagnostic.png"
-      fi
-      for image in comments-right comments-left; do
-        if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
-          cp "$runner/tmp/$image.png" "build/$image.png"
-        else
-          echo "Missing $image.png screenshot from testLandscapeComments"
-          local_status=1
-        fi
-      done
+      run_screen_test testInlinePlayerCollapse inline player-folded
+      collect_bullet_trace testInlinePlayerCollapse
+      run_screen_test testLandscapeComments panel comments-right comments-left
       if [[ "$captured" != 1 ]]; then
         local_status=1
         capture_screen build/subtitles-diagnostic.png
@@ -306,32 +305,9 @@ for page in "${pages[@]}"; do
     for test in testSMSInput testWebSMSSubmit; do
       if ! run_player_test "$test"; then local_status=1; fi
     done
-    if ! run_player_test testPlayerActions; then local_status=1; fi
-    runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
-    for image in player-actions player-actions-large player-comments player-introduction comment-reply; do
-      if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
-        cp "$runner/tmp/$image.png" "build/$image.png"
-      else
-        echo "Missing $image.png from testPlayerActions"
-        local_status=1
-      fi
-    done
-    if ! run_player_test testSeasonSections; then local_status=1; fi
-    runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
-    if [[ -n "$runner" && -s "$runner/tmp/season-preview.png" ]]; then
-      cp "$runner/tmp/season-preview.png" "build/season-preview.png"
-    else
-      echo "Missing season-preview.png from testSeasonSections"
-      local_status=1
-    fi
-    if ! run_player_test testVideoQueueRestart; then local_status=1; fi
-    runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
-    if [[ -n "$runner" && -s "$runner/tmp/queue-resume.png" ]]; then
-      cp "$runner/tmp/queue-resume.png" "build/queue-resume.png"
-    else
-      echo "Missing queue-resume.png from testVideoQueueRestart"
-      local_status=1
-    fi
+    run_screen_test testPlayerActions "" player-actions player-actions-large player-comments player-introduction comment-reply
+    run_screen_test testSeasonSections "" season-preview
+    run_screen_test testVideoQueueRestart "" queue-resume
     for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections testVideoQueueRestart; do
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done

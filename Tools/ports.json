@@ -355,6 +355,8 @@
     "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/TwoFingerSpeedGesturePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerZoomAndKeyPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/ui/SharedTransitionProvider.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/PlayerPageBackdrop.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailCommonOverlayAdapter.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/InteractiveChoiceOverlay.kt",
@@ -368,6 +370,8 @@
     "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerDesktopPointerHost.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/test/java/com/android/purebilibili/core/ui/NavigationDanmakuReturnPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoGestureFeedbackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlayPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/PlayerPageBackdropPolicyTest.kt"

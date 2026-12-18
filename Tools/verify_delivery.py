@@ -272,6 +272,36 @@ def verify_listen(preview, report, jobs, hashes):
             report.note(result)
 
 
+def check_bullet_host(log):
+    # Match both traces to the same processes that ran the existing gestures.
+    sessions = {}
+    for name in ("testPlayerSurface", "testInlinePlayerCollapse"):
+        blocks = re.findall(r"^Bullet trace " + name + r"\n((?:Bullet host .*\n)+)Bullet trace end$", log, re.M)
+        if len(blocks) != 1:
+            return False
+        rows = re.findall(r"^Bullet host pid ([1-9]\d*) (hidden|still|running) covered ([01]) return ([01]) frame ([01]) top (\d{1,4}) bottom (\d{1,4})$", blocks[0], re.M)
+        if not rows or len(rows) != len(blocks[0].splitlines()) or len({r[0] for r in rows}) != 1:
+            return False
+        sessions[name] = rows
+    surface, inline = sessions.values()
+    if surface[0][0] == inline[0][0]:
+        return False
+    if not any(r[1:5] == ("still", "0", "1", "1") for r in surface):
+        return False
+    if not any(r[1] == "still" and int(r[5]) >= 40 and int(r[6]) >= 40 for r in surface):
+        return False
+    if any(r[2] == "1" and r[1] != "hidden" for r in inline):
+        return False
+    expected = iter([("running", "0"), ("hidden", "1"), ("running", "0"), ("hidden", "1"), ("still", "0")])
+    required = next(expected)
+    for row in inline:
+        if row[1:3] == required:
+            required = next(expected, None)
+            if required is None:
+                return True
+    return False
+
+
 def valid_viewport_swipe(log):
     """Match XCTest's paused clock to the recognizer's new, single contact."""
     summary = re.findall(r"^Viewport pinch percent (\d{1,3}) seek 8 -> (\d{2}) paused reset$", log, re.M)
@@ -403,6 +433,8 @@ def verify_preview(preview, build, report=None):
                 positions = 0 < left < width / 2 < right < width and right - left > 100
             report.expect(positions and all(k in log for k in ("pai-comments-side", "pai-comments-close",
                           "精选评论", "最新一条", "comment-sort")), "Missing fullscreen comment positions, sort or paused restore")
+        if build >= 148:
+            report.expect(check_bullet_host(log), "Missing or inconsistent bullet overlay transition evidence")
         for case in required_cases:
             report.expect(case + "]' passed" in log and case + "]' failed" not in log,
                           "UI test missing or failed: " + case)

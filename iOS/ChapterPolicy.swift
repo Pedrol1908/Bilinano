@@ -564,3 +564,41 @@ struct HeldRate {
         return saved
     }
 }
+
+// VideoPlayerSectionHosts, VideoPlayerSectionPolicy.shouldPauseDanmakuForTransition
+// and SharedTransitionProvider.shouldKeepPlayerDanmakuWorkForReturn.
+struct BulletHostState:Equatable,Sendable {
+    var covered = false
+    var background = false
+    var dragging = false
+    var removing = false
+    var returning:Bool { dragging || removing }
+    enum Work:String { case hidden, still, running }
+    func work(visible:Bool,firstFrame:Bool,playing:Bool,buffering:Bool,picture:Bool,audio:Bool) -> Work {
+        guard visible,!covered,!background,!picture,!audio else { return .hidden }
+        // SwiftUI keeps a single AVKit host during the interactive return.
+        // Only a return without a live video frame suspends that timeline.
+        if returning && !firstFrame { return .still }
+        return playing && !buffering ? .running : .still
+    }
+}
+
+// Keep the ordinary text and its hit rectangles in the same area. Advanced
+// tracks have authored video coordinates and must not move with the controls.
+struct BulletChrome:Equatable,Sendable {
+    var top = 0.0
+    var bottom = 0.0
+    struct Band:Equatable {
+        let top,bottom:Double
+        var height:Double { bottom-top }
+        func center(_ wanted:Double,textHeight:Double) -> Double? {
+            guard textHeight > 0,textHeight <= height,textHeight.isFinite,wanted.isFinite else { return nil }
+            return min(bottom-textHeight/2,max(top+textHeight/2,wanted))
+        }
+    }
+    func band(_ height:Double) -> Band {
+        let limit = height.isFinite ? max(0,height) : 0
+        let start = top.isFinite ? min(limit,max(0,top)) : 0
+        return Band(top:start,bottom:max(start,limit-(bottom.isFinite ? max(0,bottom) : 0)))
+    }
+}
