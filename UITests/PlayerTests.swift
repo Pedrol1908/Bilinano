@@ -165,6 +165,75 @@ final class PlayerTests:XCTestCase {
         XCTAssertEqual(app.state,.runningForeground)
     }
 
+    @MainActor func testLandscapeComments() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview",
+                               "--surface-check","--comments-check","-phoneExpansion","0",
+                               "-playerControlsTimeout","30","-commentPreviewVisible","YES","-commentPreviewLimit","3"]
+        app.launch()
+        let tmp = FileManager.default.temporaryDirectory
+        defer {
+            if (testRun?.failureCount ?? 0) > 0 {
+                try? XCUIScreen.main.screenshot().pngRepresentation.write(to:tmp.appendingPathComponent("panel-diagnostic.png"))
+            }
+        }
+        let play = app.buttons["pai-play"]
+        let expand = app.buttons["pai-expand"]
+        let open = app.buttons["pai-comments"]
+        let side = app.buttons["pai-comments-side"]
+        let close = app.buttons["pai-comments-close"]
+        let hot = app.descendants(matching:.any).matching(identifier:"精选评论").firstMatch
+        let latest = app.staticTexts["最新一条"]
+        func awaitSide(_ left:Bool) {
+            let expected = left ? "移到右侧" : "移到左侧"
+            XCTAssertTrue(side.waitForExistence(timeout:10))
+            let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@",expected),object:side)
+            XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:8),.completed)
+            XCTAssertEqual(side.frame.midX < app.frame.midX,left)
+        }
+        XCTAssertTrue(play.waitForExistence(timeout:35))
+        XCTAssertEqual(play.label,"播放")
+        XCTAssertFalse(open.exists)
+        expand.tap()
+        let wide = XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in
+            app.frame.width > app.frame.height
+        },object:app)
+        XCTAssertEqual(XCTWaiter.wait(for:[wide],timeout:12),.completed)
+        XCTAssertTrue(open.waitForExistence(timeout:8))
+        open.tap()
+        awaitSide(false)
+        XCTAssertTrue(hot.waitForExistence(timeout:10))
+        let wideWidth = app.frame.width
+        let right = side.frame.midX
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:tmp.appendingPathComponent("comments-right.png"))
+        side.tap()
+        awaitSide(true)
+        let left = side.frame.midX
+        XCTAssertTrue(hot.exists)
+        XCTAssertGreaterThan(right-left,100)
+        app.buttons["comment-sort"].tap()
+        XCTAssertTrue(app.buttons["最新"].waitForExistence(timeout:8))
+        app.buttons["最新"].tap()
+        XCTAssertTrue(latest.waitForExistence(timeout:10))
+        XCTAssertFalse(hot.exists)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to:tmp.appendingPathComponent("comments-left.png"))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout:8))
+        XCTAssertTrue(play.waitForExistence(timeout:8))
+        XCTAssertEqual(play.label,"播放")
+        open.tap()
+        awaitSide(true)
+        XCTAssertTrue(latest.waitForExistence(timeout:8))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout:8))
+        expand.tap()
+        XCTAssertTrue(app.staticTexts["video-detail-title"].waitForExistence(timeout:12))
+        XCTAssertFalse(open.exists)
+        XCTAssertEqual(play.label,"播放")
+        print("Landscape comments right \(Int(right)) left \(Int(left)) width \(Int(wideWidth)) reopened latest paused")
+    }
+
     @MainActor func testInlinePlayerCollapse() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -202,6 +271,14 @@ final class PlayerTests:XCTestCase {
         expect(compact,"播放")
         app.buttons["pai-tab-0"].tap()
         expect(compact,"播放")
+        let next = app.buttons["pai-chapter-next"]
+        let card = app.buttons["pai-chapter-card-8"]
+        XCTAssertTrue(next.waitForExistence(timeout:6))
+        XCTAssertTrue(card.waitForExistence(timeout:6))
+        let gap = card.frame.minY-next.frame.maxY
+        XCTAssertGreaterThanOrEqual(gap,-1)
+        XCTAssertLessThanOrEqual(gap,24)
+        print("Inline chapter gap points \(Int(gap.rounded()))")
         try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-folded.png"))
         unfold.tap()
         expect(play,"暂停")

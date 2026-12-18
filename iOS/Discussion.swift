@@ -42,21 +42,20 @@ struct PictureStrip: View {
     let subject:Subject
     let session:HistoryScope
     let page = CursorPage<Remark>()
-    let scroll:CommentScrollMemory
-    private(set) var current:CommentScrollMemory.Session
+    private(set) var positions:PlaybackCommentPositions
+    var current:CommentScrollMemory.Session { positions.current }
+    var commentDraft = ""
     private(set) var secondary:CursorPage<Remark>?
     var selected:CursorPage<Remark> { secondary ?? page }
     init(aid:Int,session:HistoryScope) {
         self.subject = Subject(id:String(aid),type:1)
         self.session = session
-        let memory = CommentScrollMemory()
-        self.scroll = memory
-        current = memory.open(aid:aid,sort:1)
+        self.positions = PlaybackCommentPositions(aid:aid)
     }
     func select(_ sort:Int) {
         guard (0...2).contains(sort),current.sort != sort else { return }
         secondary = sort == 1 ? nil : CursorPage<Remark>()
-        current = scroll.open(aid:current.aid,sort:sort)
+        positions.select(sort)
     }
     func load() async {
         guard !Task.isCancelled,!page.started,!page.busy,page.error == nil else { return }
@@ -85,6 +84,7 @@ struct DiscussionPosition:ViewModifier {
     let mediaKey:String
     var related:RelatedScrollTarget? = nil
     var pane:InlinePlayerPane? = nil
+    var wide = false
     @State private var position = ScrollPosition(edge:.top)
     @State private var scrolling:Destination?
     @State private var attached:UUID?
@@ -99,7 +99,7 @@ struct DiscussionPosition:ViewModifier {
     }
     private func store(_ y:Double,session:CommentScrollMemory.Session?) {
         pane?.motion.remember(y,section:section,owner:attached)
-        if let memory,let session { memory.scroll.save(session,index:0,offset:y) }
+        if let memory,let session { memory.positions.save(session,wide:wide,offset:y) }
     }
     private func restore(_ session:CommentScrollMemory.Session?) async {
         scrolling = nil
@@ -109,7 +109,7 @@ struct DiscussionPosition:ViewModifier {
         let travel = pane?.travel ?? 0
         // Rebind layout and the retained comment cursor before measuring the list.
         await Task.yield()
-        guard !Task.isCancelled,scrolling == nil,memory?.current === session else { return }
+        guard !Task.isCancelled,scrolling == nil,memory?.positions.session(wide:wide) === session else { return }
         if section == 0,let related,pane?.motion.takeRelated(related) != false {
             if let key = related.key { position.scrollTo(id:key,anchor:.center) }
             else { position.scrollTo(y:CGFloat(related.offset+travel)) }
@@ -118,7 +118,7 @@ struct DiscussionPosition:ViewModifier {
         } else { position.scrollTo(edge:.top) }
     }
     func body(content:Content) -> some View {
-        let session = memory?.current
+        let session = memory?.positions.session(wide:wide)
         let destination = Destination(session:session.map { ObjectIdentifier($0) },section:section,
             key:mediaKey,related:related?.id,layout:pane?.layout,restore:pane?.motion.restoreRevision)
         content.scrollPosition($position)
@@ -172,6 +172,7 @@ struct Discussion: View {
     var seek: ((Double)->Void)? = nil
     var initial:VideoCommentPage? = nil
     var duration = 0
+    var panel = false
     @State private var openedThread: Remark?
     @AppStorage("commentRep") private var rep = false
     @AppStorage("commentPreviewVisible") private var previewVisible = true
@@ -218,7 +219,8 @@ struct Discussion: View {
     @State private var hiddenIDs = Set<String>()
     @State private var expanded = false
     @Environment(Library.self) private var library
-    @State private var page = CursorPage<Remark>()
+    @State private var standalone = CursorPage<Remark>()
+    private var page:CursorPage<Remark> { videoPage?.selected ?? standalone }
     @State private var localSort = 1
     private var videoPage:VideoCommentPage? {
         guard root == nil,highlighted == nil,let initial,initial.session == library.historyScope,
@@ -247,7 +249,14 @@ struct Discussion: View {
     @State private var replyPictures = PictureDraft()
     @State private var replyFailure:String?
     @FocusState private var replyEditing:Bool
-    @State private var draft = ""
+    @State private var standaloneDraft = ""
+    private var draft:String {
+        get { videoPage?.commentDraft ?? standaloneDraft }
+        nonmutating set {
+            if let videoPage { videoPage.commentDraft = newValue }
+            else { standaloneDraft = newValue }
+        }
+    }
     @State private var pictures = PictureDraft()
     @State private var syncDynamic = false
     @State private var publishing:Task<Void,Never>?
@@ -272,7 +281,7 @@ struct Discussion: View {
                 Divider()
             }
             HStack {
-                Text(root == nil ? "评论" : "回复").font(.headline)
+                if !panel { Text(root == nil ? "评论" : "回复").font(.headline) }
                 Spacer()
                 Button { showRules = true } label: {
                     Image(systemName:"line.3.horizontal.decrease.circle").frame(width:34,height:34)
@@ -319,11 +328,10 @@ struct Discussion: View {
             previews.removeAll()
             if let videoPage {
                 let selected = videoPage.selected
-                page = selected
                 if selected === videoPage.page { await videoPage.load() }
                 else if !selected.started,!selected.busy,selected.error == nil { await load(false) }
             } else {
-                page = CursorPage()
+                standalone = CursorPage()
                 await load(true)
             }
         }
@@ -447,7 +455,7 @@ struct Discussion: View {
                 }
             }
             HStack(alignment: .bottom) {
-                TextField("写下评论", text: $draft, axis: .vertical).lineLimit(1...6)
+                TextField("写下评论", text: Binding(get:{ draft },set:{ draft = $0 }), axis: .vertical).lineLimit(1...6)
                     .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")
                 Button("发布") { publishing = Task { await post() } }.buttonStyle(.borderedProminent)
                     .disabled(working || pictures.loading || (draft.trimmed.isEmpty && pictures.photos.isEmpty))

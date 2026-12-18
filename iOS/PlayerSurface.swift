@@ -214,6 +214,7 @@ struct PlayerSurface: View {
     let parts: () -> Void
     let sponsor: () -> Void
     let info: () -> Void
+    let comments:(() -> Void)?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -260,6 +261,10 @@ struct PlayerSurface: View {
                 Label("离线",systemImage:"arrow.down.circle.fill").font(.caption.weight(.semibold))
             }
             Spacer(minLength:4)
+            if let comments {
+                button("text.bubble","全屏评论",comments)
+                    .accessibilityIdentifier("pai-comments")
+            }
             if hasPanel {
                 button("list.bullet.rectangle","章节和待播队列") { drawerOpen = true }
                     .accessibilityIdentifier("pai-drawer")
@@ -587,6 +592,7 @@ struct PlayerChapters: View {
                             Button { engine.jumpChapter(chapter) } label: {
                                 card(chapter,playing:active == chapter.id)
                             }.buttonStyle(.plain).id(chapter.id)
+                                .accessibilityIdentifier("pai-chapter-card-\(Int(chapter.seek))")
                                 .accessibilityAddTraits(active == chapter.id ? .isSelected : [])
                         }
                     }
@@ -604,6 +610,7 @@ struct PlayerChapters: View {
             Image(systemName:forward ? "forward.end.fill" : "backward.end.fill")
                 .font(.footnote).frame(width:32,height:32)
         }.disabled(next == nil).accessibilityLabel(forward ? "下一章" : "上一章")
+            .accessibilityIdentifier(forward ? "pai-chapter-next" : "pai-chapter-previous")
     }
     private func card(_ chapter:Chapter, playing:Bool) -> some View {
         HStack(spacing:8) {

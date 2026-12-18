@@ -101,9 +101,16 @@ struct InlineScrollingContent<Content:View>:View {
     var body:some View {
         GeometryReader { proxy in
             ScrollView {
-                content()
-                    .frame(minHeight:pane.layout.range > 0 ? proxy.size.height : nil,alignment:.top)
-                    .padding(.top,CGFloat(pane.layout.range))
+                // Reserve the minimum travel independently. Proposing that
+                // height to a short VStack stretches horizontal chapter lists.
+                ZStack(alignment:.topLeading) {
+                    if pane.layout.range > 0 {
+                        Color.clear.frame(height:proxy.size.height)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                    content()
+                }
+                .padding(.top,CGFloat(pane.layout.range))
             }
             .modifier(tracker)
         }

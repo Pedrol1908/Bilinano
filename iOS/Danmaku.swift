@@ -295,11 +295,16 @@ struct BulletPresentation:Sendable {
     let revision:UUID
     let options:BulletOptions
     let standard:[Bullet]
-    let advanced:[Bullet]
+    let advanced:TimedDanmakuWindow<Bullet>
     static func make(_ snapshot:BulletSnapshot,_ options:BulletOptions) async -> Self {
         let rows = options.visible(snapshot.rows)
+        // The upstream overlay holds each candidate for an extra 100 ms.
+        // Canvas still applies the original sub-millisecond visibility check.
+        let special = TimedDanmakuWindow(rows.filter { $0.advanced != nil }) { row in
+            (row.start,row.start + Double(row.advanced?.durationMs ?? 0)/1000 + 0.1)
+        }
         return Self(revision:snapshot.revision,options:options,
-            standard:rows.filter { $0.advanced == nil },advanced:rows.filter { $0.advanced != nil })
+                    standard:rows.filter { $0.advanced == nil },advanced:special)
     }
     func active(at time:Double,duration:Double) -> ArraySlice<Bullet> {
         var low = 0,high = standard.count

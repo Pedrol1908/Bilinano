@@ -278,13 +278,26 @@ for page in "${pages[@]}"; do
         echo "Missing player-folded.png from testInlinePlayerCollapse"
         local_status=1
       fi
+      if ! run_player_test testLandscapeComments; then local_status=1; fi
+      runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
+      if [[ -n "$runner" && -s "$runner/tmp/panel-diagnostic.png" ]]; then
+        cp "$runner/tmp/panel-diagnostic.png" "build/panel-diagnostic.png"
+      fi
+      for image in comments-right comments-left; do
+        if [[ -n "$runner" && -s "$runner/tmp/$image.png" ]]; then
+          cp "$runner/tmp/$image.png" "build/$image.png"
+        else
+          echo "Missing $image.png screenshot from testLandscapeComments"
+          local_status=1
+        fi
+      done
       if [[ "$captured" != 1 ]]; then
         local_status=1
         capture_screen build/subtitles-diagnostic.png
       fi
       grep -F 'Subtitles passed:' build/subtitles-check.txt || local_status=1
       if [[ "$stage" == "verify-player" ]]; then
-        for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse; do
+        for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments; do
           grep -F "$test]' passed" build/player-tests.log || local_status=1
         done
         exit "$local_status"
@@ -319,7 +332,7 @@ for page in "${pages[@]}"; do
       echo "Missing queue-resume.png from testVideoQueueRestart"
       local_status=1
     fi
-    for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections testVideoQueueRestart; do
+    for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections testVideoQueueRestart; do
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done
     tail -40 build/player-tests.log

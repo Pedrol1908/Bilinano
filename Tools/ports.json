@@ -299,6 +299,17 @@
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt"
   ],
+  "LandscapeComments.swift LandscapeCommentsPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlatformPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailStateHolderSections.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentSheetHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/LandscapeEndDrawerLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/LandscapeSidePanel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/LandscapeEndDrawerLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailFullscreenOrientationPolicyTest.kt"
+  ],
   "InlinePlayerPolicy.swift InlinePlayer.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailTransitionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlatformPolicy.kt",
@@ -863,6 +874,11 @@
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoChoicePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoVariablePolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/InteractVideoResponse.kt"
+  ],
+  "TimedDanmakuPolicy.swift": [
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/TimedDanmakuWindow.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/AdvancedDanmakuOverlay.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/TimedDanmakuWindowTest.kt"
   ],
   "Danmaku.swift": [
     "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuProto.kt",

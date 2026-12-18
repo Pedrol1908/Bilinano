@@ -3,6 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 sdk=$(xcrun --sdk iphoneos --show-sdk-version)
 test "${sdk%%.*}" -ge 27 || { echo "Requires iOS 27+ SDK"; exit 1; }
+mkdir -p build
+xcrun swiftc -swift-version 5 -O -whole-module-optimization iOS/TimedDanmakuPolicy.swift Tests/TimedDanmakuBench.swift -o build/test-danmaku
+build/test-danmaku
 xcodebuild -project BiliPai.xcodeproj -scheme BiliPai -configuration Release \
   -destination 'generic/platform=iOS' -sdk iphoneos -derivedDataPath build/device \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build

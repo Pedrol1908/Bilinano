@@ -2191,6 +2191,92 @@ var frameMemory = FrameSession()
 frameMemory.set(.ratio4x3,for:"BV1")
 check(frameMemory.mode(for:"BV1",default:0) == .ratio4x3 && frameMemory.mode(for:"BV2",default:5) == .ratio16x9,"frame memory keeps the new modes")
 
+// TimedDanmakuWindowTest. Compare out-of-order entries, inclusive endpoints,
+// gaps, repeated frames and backwards seeks with a full interval scan.
+do {
+    struct Scene:Sendable,Equatable {
+        let id:Int
+        let start,end:Double
+    }
+    let long = Scene(id:0,start:0,end:50)
+    let short = Scene(id:1,start:10,end:11)
+    let future = Scene(id:2,start:30,end:31)
+    let sameTime = Scene(id:3,start:30,end:31)
+    let bad = Scene(id:4,start:2,end:1)
+    let invalid = Scene(id:5,start:.nan,end:1)
+    let window = TimedDanmakuWindow([future,short,bad,long,sameTime,invalid]) { ($0.start,$0.end) }
+    check(window.nextStart == 0 && window.active(at:-0.1).isEmpty,"earliest start after ordering and validation")
+    check(window.active(at:10) == [long,short] && window.active(at:11) == [long,short],"both endpoints inclusive")
+    check(window.active(at:11.01) == [long],"retire an expired scene independently")
+    check(window.active(at:20) == [long] && window.nextStart == 30,"seek preserves an earlier long scene")
+    check(window.active(at:30) == [long,future,sameTime],"same-start order survives index construction")
+    check(window.active(at:30) == [long,future,sameTime],"paused frame cannot activate twice")
+    check(window.active(at:51).isEmpty && window.nextStart == nil,"after last scene")
+    check(window.active(at:10.5) == [long,short],"backward seek rebuilds cursor")
+    check(window.active(at:.nan).isEmpty && window.active(at:.infinity).isEmpty &&
+          window.active(at:10.5) == [long,short],"invalid clock leaves snapshot intact")
+    let empty = TimedDanmakuWindow([Scene]()) { ($0.start,$0.end) }
+    check(empty.nextStart == nil && empty.active(at:1).isEmpty,"empty track")
+    var scenes:[Scene] = []
+    for i in 0..<1024 {
+        let start = Double(i/3)*0.125
+        scenes.append(Scene(id:i,start:start,end:start+Double((i*7)%43)*0.25))
+    }
+    let replay = TimedDanmakuWindow(scenes) { ($0.start,$0.end) }
+    var identical = true
+    for tick in 0..<1024 {
+        let time = Double(tick % 37 == 0 ? (tick*13)%1500 : tick)/30
+        if replay.active(at:time) != scenes.filter({ $0.start <= time && $0.end >= time }) { identical = false; break }
+    }
+    check(identical,"indexed playback equals a full scan over 1024 mixed frames")
+}
+
+// VideoDetailFullscreenOrientationPolicyTest, LandscapeEndDrawerLayoutPolicyTest
+// and VideoCommentSheetHost.fullscreenCommentScrollMemory.
+do {
+    func eligible(_ full:Bool = true,portrait:Bool = false,pip:Bool = false,blocked:Bool = false) -> Bool {
+        LandscapeCommentPolicy.available(expanded:full,portrait:portrait,picture:pip,blocked:blocked)
+    }
+    check(eligible(),"expanded near-square windows do not need a landscape ratio")
+    check(!eligible(false) && !eligible(portrait:true),"inline and explicit portrait do not own the landscape panel")
+    check(!eligible(pip:true) && !eligible(blocked:true),"PiP, unavailable video, lock and controls exclude comments")
+    for (width,expected) in [(0,0),(222,222),(393,320),(599,320),(600,348),(1199,348),(1200,380),(1599,380),(1600,420)] {
+        check(LandscapeCommentPolicy.width(Double(width)) == Double(expected),"drawer width \(width)")
+    }
+    check(LandscapeCommentPolicy.width(.nan) == 0 && LandscapeCommentPolicy.width(.infinity) == 0,
+          "invalid bounds must not leak into the drawer frame")
+    func swipe(_ x:Double,_ y:Double = 0,_ v:Double = 0,left:Bool = false) -> Bool {
+        LandscapeCommentPolicy.dismiss(left:left,width:320,x:x,y:y,vx:v)
+    }
+    check(swipe(135) && !swipe(134),"right panel crosses 42 percent")
+    check(swipe(-135,left:true) && !swipe(-134,left:true),"left panel mirrors drag")
+    check(swipe(18,0,900) && swipe(-18,0,-900,left:true),"short outward fling")
+    check(!swipe(18,0,-1000) && !swipe(18,0,899),"reversal and low speed settle back")
+    check(!swipe(145,231,2000) && !swipe(-145,0,1000),"scroll and inward drag never dismiss")
+    check(!swipe(.nan) && !swipe(20,.infinity,999),"reject invalid coordinates")
+    check(LandscapeCommentPolicy.displacement(left:true,width:320,x:-412,y:10) == 320,"drag cannot pass its edge")
+    var sessions = PlaybackCommentPositions(aid:617)
+    let inline = sessions.current,wide = sessions.session(wide:true)
+    sessions.save(inline,wide:false,offset:97)
+    sessions.save(wide,wide:true,offset:51)
+    check(inline !== wide && inline.offset == 97 && wide.offset == 51,"same page different scroll offsets")
+    sessions.save(inline,wide:true,offset:196)
+    sessions.save(wide,wide:false,offset:30)
+    check(inline.offset == 97 && wide.offset == 51,"no cross-presentation write")
+    sessions.select(1)
+    sessions.select(-1)
+    check(sessions.current === inline && sessions.session(wide:true) === wide,"invalid and duplicate sort preserve position")
+    sessions.select(0)
+    check(sessions.current.sort == 0 && sessions.session(wide:true).sort == 0,"sort shared across both presentations")
+    sessions.save(inline,wide:false,offset:900)
+    sessions.save(wide,wide:true,offset:900)
+    check(inline.offset == 97 && wide.offset == 51 && sessions.current.offset == 0 && sessions.session(wide:true).offset == 0,
+          "old callbacks cannot update either list after resorting")
+    let other = PlaybackCommentPositions(aid:618)
+    other.save(sessions.current,wide:false,offset:100)
+    check(other.current.offset == 0 && sessions.current.offset == 0,"new page rejects prior subject")
+}
+
 // VideoDetailInlineCollapseStateTest / InlineCollapseMotionTest and
 // PlayerCollapseAutoPausePolicyTest. Y is positive towards later rows.
 do {

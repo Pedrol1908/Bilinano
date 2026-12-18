@@ -334,6 +334,8 @@ def verify_preview(preview, build, report=None):
         controls.append("player-zoom")
     if build >= 146:
         controls.append("player-folded")
+    if build >= 147:
+        controls.extend(("comments-right", "comments-left"))
     for name in controls:
         _player_png(report, preview, name, hashes)
     if build >= 131:
@@ -388,6 +390,19 @@ def verify_preview(preview, build, report=None):
             report.expect(all(k in log for k in ("pai-unfold", "pai-fold-play", "pai-tab-2", "pai-tab-0",
                           "Inline player collapsed, retained tabs, resumed own pause and preserved manual pause")),
                           "Missing collapsed player or pause ownership evidence")
+        if build >= 147:
+            required_cases.append("testLandscapeComments")
+            gap = re.search(r"^Inline chapter gap points (-?\d{1,5})$", log, re.M)
+            report.expect(gap is not None and -1 <= int(gap[1]) <= 24 and
+                          "pai-chapter-card-8" in log and "pai-chapter-next" in log,
+                          "Invalid collapsed chapter gap")
+            panels = re.findall(r"^Landscape comments right (\d{1,5}) left (\d{1,5}) width (\d{1,5}) reopened latest paused$", log, re.M)
+            positions = False
+            if len(panels) == 1:
+                right, left, width = map(int, panels[0])
+                positions = 0 < left < width / 2 < right < width and right - left > 100
+            report.expect(positions and all(k in log for k in ("pai-comments-side", "pai-comments-close",
+                          "精选评论", "最新一条", "comment-sort")), "Missing fullscreen comment positions, sort or paused restore")
         for case in required_cases:
             report.expect(case + "]' passed" in log and case + "]' failed" not in log,
                           "UI test missing or failed: " + case)

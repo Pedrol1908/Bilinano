@@ -140,8 +140,7 @@ struct BulletOverlay: View {
         }
         hits?.publish(drawn,at:time,revision:timeline.revision)
         let bounds = videoBounds.isEmpty || videoBounds.isInfinite ? CGRect(origin:.zero,size:size) : videoBounds
-        for row in timeline.advanced {
-            if row.start > time { break }
+        for row in timeline.advanced.active(at:time) {
             guard let spec = row.advanced,let ms = Int(exactly:((time-row.start)*1000).rounded(.down)),
                   ms >= 0,ms < spec.durationMs else { continue }
             var layer = context
@@ -448,6 +447,9 @@ struct DetailPlayer: View {
     @State private var area = 0
     private var related:[Media] { engine.recommendations }
     @State private var drawerOpen = false
+    @State private var commentsOpen = false
+    @State private var commentsLeft = false
+    @AppStorage("phoneExpansion") private var phoneMode = 0
     private var segments:[Chapter] { engine.chapters }
     @State private var storyRetry = 0
     @AppStorage("videoDetailBGM") private var showDetailBGM = false
@@ -558,7 +560,7 @@ struct DetailPlayer: View {
         return actionInFlight.contains(id)
     }
     private var editing:Bool {
-        area == 1 || drawerOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
+        area == 1 || drawerOpen || commentsOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
             coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
     }
     private var playbackLayout:some View {
@@ -612,13 +614,22 @@ struct DetailPlayer: View {
             }
         }
         .background(Color.canvas)
-        .accessibilityHidden(drawerOpen)
+        .accessibilityHidden(drawerOpen || commentsOpen)
         .overlay {
             if drawerOpen {
                 PlayerDrawer(engine:engine,open:$drawerOpen)
                     .transition(.move(edge:.trailing).combined(with:.opacity))
+            } else if commentsOpen,let page = landscapePage {
+                LandscapeComments(engine:engine,page:page,mediaKey:entry.key,count:entry.commentCount,
+                                  left:$commentsLeft,close:{ commentsOpen = false })
+                    .id(entry.key)
+                    .transition(reduceReturnMotion || steadyPlayer ? .identity :
+                        .move(edge:commentsLeft ? .leading : .trailing).combined(with:.opacity))
             }
         }
+        .animation(reduceReturnMotion || steadyPlayer ? nil : .easeOut(duration:0.18),value:commentsOpen)
+        .onChange(of:landscapePage != nil) { if landscapePage == nil { commentsOpen = false } }
+        .onChange(of:drawerOpen) { if drawerOpen { commentsOpen = false } }
         .overlay {
             if let confirmation,confirmation.target == target?.id {
                 ActionFeedback(confirmation:confirmation,expanded:expanded)
@@ -645,7 +656,11 @@ struct DetailPlayer: View {
         }
         .onAppear { leavingDetail = false }
         .onChange(of:returnTouchActive) { if !returnTouchActive { cancelReturn() } }
-        .onChange(of:entry.key) { cancelReturn(reset:true) }
+        .onChange(of:entry.key) {
+            cancelReturn(reset:true)
+            commentsOpen = false
+            commentsLeft = false
+        }
         .onChange(of:reduceReturnMotion) { if reduceReturnMotion { cancelReturn(reset:true) } }
         .onChange(of:returnEnabled) { if !returnEnabled { cancelReturn(reset:true) } }
     }
@@ -780,6 +795,7 @@ struct DetailPlayer: View {
         .onChange(of:library.historyScope) {
             updatingFolders = nil; unfollow = nil; coinTarget = nil; tripleTarget = nil; confirmation = nil
             relatedSource = []; relatedKey = ""; restoreScroll = nil; awaitingAnchor = nil
+            commentsOpen = false
             departure.cancel()
             if heldParent != nil || !engine.reloadAfterLogin() { close() }
         }
@@ -832,7 +848,7 @@ struct DetailPlayer: View {
                 loadedTagRequest = request
             }
         }
-        .task(id:detailKey) { await prepareDiscussionAndRelated() }
+        .task(id:discussionKey) { await prepareDiscussionAndRelated() }
         .task(id:"\(target?.id ?? "")-\(reloadActions)") {
             actions = nil; reactionError = nil
             guard let request = target else { return }
@@ -940,7 +956,8 @@ struct DetailPlayer: View {
                     PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,close:{ close() },
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
-                        sponsor:{ sponsorCompose = true },info:{ showInformation = true })
+                        sponsor:{ sponsorCompose = true },info:{ showInformation = true },
+                        comments:landscapePage == nil ? nil : openLandscapeComments)
                         .id(entry.key)
                 }
             }
@@ -1019,6 +1036,31 @@ struct DetailPlayer: View {
                 .animation(.easeInOut(duration:0.25),value:engine.busy).allowsHitTesting(false)
         }
     }
+    private var landscapePage:VideoCommentPage? {
+        let portrait = portraitAction ||
+            PhoneExpansion.request(phoneMode,phone:UIDevice.current.userInterfaceIdiom == .phone,
+                                   portraitAction:portraitAction) == .vertical
+        guard LandscapeCommentPolicy.available(expanded:expanded,portrait:portrait,
+                  picture:engine.inPictureInPicture,blocked:!custom || drawerUnavailable || !engine.ready),
+              let page = warmDiscussion,page.session == library.historyScope else { return nil }
+        #if DEBUG && targetEnvironment(simulator)
+        if previewComments && page.subject == Subject(id:"777",type:1) { return page }
+        #endif
+        guard !engine.offline,engine.detailConfirmed,entry.aid > 0,
+              page.subject == Subject(id:String(entry.aid),type:1) else { return nil }
+        return page
+    }
+    private func openLandscapeComments() {
+        guard landscapePage != nil,!drawerOpen else { return }
+        commentsOpen = true
+    }
+    #if DEBUG && targetEnvironment(simulator)
+    private var previewComments:Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("--surface-check") && arguments.contains("--comments-check") &&
+               item.key == SampleTransfer.sample.key
+    }
+    #endif
     private var currentDiscussion:VideoCommentPage? {
         guard area == 1,!engine.offline,let warmDiscussion,warmDiscussion.session == library.historyScope,
               warmDiscussion.subject == Subject(id:String(entry.aid),type:1) else { return nil }
@@ -1099,7 +1141,21 @@ struct DetailPlayer: View {
     }
     // VideoDetailEntryWorkHandoff staggers the two secondary reads after
     // confirmed metadata, independently of AVKit's first frame.
+    private var discussionKey:String {
+        #if DEBUG && targetEnvironment(simulator)
+        if previewComments { return library.historyScope.session.uuidString }
+        #endif
+        return detailKey
+    }
     private func prepareDiscussionAndRelated() async {
+        #if DEBUG && targetEnvironment(simulator)
+        if previewComments {
+            let preview = VideoCommentPage(aid:777,session:library.historyScope)
+            warmDiscussion = preview
+            await preview.load()
+            return
+        }
+        #endif
         let key = detailKey
         let current = entry
         let scope = library.historyScope

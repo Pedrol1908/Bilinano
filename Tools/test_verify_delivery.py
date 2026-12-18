@@ -133,6 +133,13 @@ def write_preview(folder, build=133):
                       "Viewport input seek 8.0 -> 14.1 dx 145.0"])
         lines.extend(["pai-unfold pai-fold-play pai-tab-2 pai-tab-0",
                       "Inline player collapsed, retained tabs, resumed own pause and preserved manual pause"])
+    if build >= 147:
+        for n, side in enumerate(("right", "left")):
+            (folder / f"comments-{side}.png").write_bytes(png_bytes(1500, 800, color=(76, 152, 224+n)))
+        cases.append("testLandscapeComments")
+        lines.extend(["pai-chapter-card-8 pai-chapter-next", "Inline chapter gap points 8"])
+        lines.extend(["pai-comments-side pai-comments-close 精选评论 最新一条 comment-sort",
+                      "Landscape comments right 780 left 337 width 874 reopened latest paused"])
     for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -327,6 +334,27 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("Duplicate screenshot" in s for s in problems))
             self.assertTrue(any("Missing direct reply" in s for s in problems))
             self.assertEqual(V.verify_preview(preview, 142).problems, [])
+
+    def test_landscape_panel_geometry_and_retention_since_build_147(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=147)
+            self.assertEqual(V.verify_preview(preview, 147).problems, [])
+            log = preview / "player-tests.log"
+            text = log.read_text(encoding="utf-8")
+            log.write_text(text.replace("left 337", "left 780").replace("testLandscapeComments", "other"), encoding="utf-8")
+            left = preview / "comments-left.png"
+            left.write_bytes((preview / "comments-right.png").read_bytes())
+            problems = V.verify_preview(preview, 147).problems
+            for part in ("fullscreen comment positions", "testLandscapeComments", "Duplicate screenshot"):
+                self.assertTrue(any(part in p for p in problems))
+            self.assertEqual(V.verify_preview(preview, 146).problems, [])
+            left.write_bytes(png_bytes(800, 1500, color=(88, 113, 46)))
+            log.write_text(text.replace("reopened latest paused", "reopened hot playing"), encoding="utf-8")
+            problems = V.verify_preview(preview, 147).problems
+            log.write_text(text.replace("gap points 8", "gap points 144"), encoding="utf-8")
+            self.assertTrue(any("chapter gap" in p for p in V.verify_preview(preview, 147).problems))
+            self.assertTrue(any("direction mismatch: comments-left" in p for p in problems))
+            self.assertTrue(any("fullscreen comment positions" in p for p in problems))
 
     def test_swipe_trace_matches_paused_clock_since_build_146(self):
         with tempfile.TemporaryDirectory() as tmp:
