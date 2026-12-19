@@ -311,6 +311,7 @@ struct PlayerSurface: View {
             } label: {
                 Image(systemName:engine.playing ? "pause.fill" : "play.fill").font(.title2)
                     .frame(width:50,height:50).background(.black.opacity(0.5),in:.circle)
+                    .contentShape(Rectangle())
             }.accessibilityLabel(engine.playing ? "暂停" : "播放").accessibilityIdentifier("pai-play")
                 .accessibilityFocused($focus)
             button("goforward","快进 \(amount) 秒") { engine.seek(engine.clock + Double(amount)) }

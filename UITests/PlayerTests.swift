@@ -85,10 +85,18 @@ final class PlayerTests:XCTestCase {
         }
         XCTAssertTrue(found)
         if play.label == "暂停" { play.tap() }
-        func expectPlayLabel(_ label:String) {
+        func diagnosePlay(_ reason:String) {
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(
+                to:FileManager.default.temporaryDirectory.appendingPathComponent("surface-diagnostic.png"))
+            print("Surface control",reason,"app",app.frame,"buttons",app.buttons.matching(identifier:"pai-play").count)
+            if play.exists { print("Surface state",play.label,play.frame,play.isHittable) }
+        }
+        func expectPlayLabel(_ label:String,file:StaticString = #filePath,line:UInt = #line) {
             let predicate = NSPredicate(format:"label == %@",label)
             let change = XCTNSPredicateExpectation(predicate:predicate,object:play)
-            XCTAssertEqual(XCTWaiter.wait(for:[change],timeout:6),.completed)
+            let result = XCTWaiter.wait(for:[change],timeout:6)
+            if result != .completed { diagnosePlay("expected " + label) }
+            XCTAssertEqual(result,.completed,file:file,line:line)
         }
         expectPlayLabel("播放")
         let expand = app.buttons["pai-expand"]
@@ -106,6 +114,27 @@ final class PlayerTests:XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for:[geometry],timeout:12),.completed)
         }
         expectGeometry(wide:true)
+        // The window can rotate before the SwiftUI button reaches its final
+        // hit target. Require two stable observations, then send one tap.
+        var previousFrame:CGRect?
+        let centered = XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in
+            guard app.buttons.matching(identifier:"pai-play").count == 1,
+                  play.isHittable,play.label == "播放" else { previousFrame = nil; return false }
+            let frame = play.frame
+            let window = app.frame
+            guard window.width > window.height,frame.width >= 44,frame.height >= 44,
+                  abs(frame.midX - window.midX) < 32,abs(frame.midY - window.midY) < 48 else {
+                previousFrame = nil
+                return false
+            }
+            defer { previousFrame = frame }
+            guard let before = previousFrame else { return false }
+            return abs(before.midX - frame.midX) <= 1 && abs(before.midY - frame.midY) <= 1
+        },object:app)
+        let settled = XCTWaiter.wait(for:[centered],timeout:12)
+        if settled != .completed { diagnosePlay("fullscreen button not stable") }
+        XCTAssertEqual(settled,.completed)
+        print("Surface ready for one tap",play.frame,app.frame)
         play.tap()
         expectPlayLabel("暂停")
         play.tap()
