@@ -97,6 +97,10 @@ def write_preview(folder, build=133):
         startup += "Remote pid=1002 simulated=1 bindings=9 pip=1 paused=3000/18000/3000 cid=1>2 next=875 plays=2 stale=0 released=1. "
     if build >= 152:
         startup += "Tiers pid=1002 async=80 wait=80 variants=3 sound_id=30232 timeout_ms=1510 preserved=1 cancel=1. "
+    if build >= 155:
+        startup += ("Faults pid=1002 injected=1 route=3>2>2 retry=1>stop paused=7000/7000 "
+                    "denied=401/412/-1013/-1012 paired=2 stale=0 manual=1@7984 cache=9000 offlineRetry=1 audioTimeout=1 removed=stop. "
+                    "Flac pid=1002 injected=1 mirrors=2 selected=30251 actual=30232 video=kept advanced=850. ")
     (folder / "recovery-check.txt").write_text(
         "Recovery passed: manual override with three synchronized advances. manual pause and denied resumption. " + startup + "api=0 video=0 audio=0 clock=42\n",
         encoding="utf-8")
@@ -450,6 +454,29 @@ class VerifyDeliveryTests(unittest.TestCase):
             issues = V.verify_preview(preview, 154).problems
             self.assertTrue(any("portrait-large.png" in x for x in issues))
             self.assertTrue(any("portrait resize evidence" in x for x in issues))
+
+    def test_timeout_recovery_uses_one_route_and_stops_on_denial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=155)
+            self.assertEqual(V.verify_preview(preview, 155).problems, [])
+            report = preview / "recovery-check.txt"
+            trace = report.read_text(encoding="utf-8")
+            samples = [None, None, re.match(r"(\d+)", "1002")]
+            self.assertTrue(V.check_media_faults(trace, samples))
+            for old, new in [("Faults pid=1002","Faults pid=1004"), ("injected=1","injected=0"),
+                             ("3>2>2","3>2>1"), ("retry=1>stop","retry=2>stop"), ("paused=7000","paused=6800"),
+                             ("/7000 denied","/7299 denied"), ("401/412","401/503"), ("-1013","0"),
+                             ("paired=2","paired=1"), ("-1012","0"), ("paired=2 stale=0","paired=2 stale=1"), ("manual=1","manual=2"), ("@7984","@7200"),
+                             ("cache=9000","cache=9300"), ("offlineRetry=1","offlineRetry=0"),
+                             ("audioTimeout=1","audioTimeout=0"), ("removed=stop","removed=online"),
+                             ("Flac pid=1002","Flac pid=1300"), ("mirrors=2","mirrors=1"), ("actual=30232","actual=30251"),
+                             ("video=kept","video=reset"), ("advanced=850","advanced=350")]:
+                with self.subTest(old=old):
+                    self.assertFalse(V.check_media_faults(trace.replace(old, new), samples))
+            self.assertFalse(V.check_media_faults(trace + trace, samples))
+            self.assertFalse(V.check_media_faults(trace, []))
+            report.write_text(trace.replace("3>2>2","3>2>1"), encoding="utf-8")
+            self.assertTrue(any("media timeout evidence" in x for x in V.verify_preview(preview, 155).problems))
 
     def test_remote_media_buttons_reject_stale_commands_and_keep_two_tracks(self):
         with tempfile.TemporaryDirectory() as tmp:

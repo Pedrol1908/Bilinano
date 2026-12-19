@@ -459,6 +459,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuMergerPolicyTest.kt": "663cc71fa565e7ef818fdec1dd7c653a3345fe63a86d9aaae8e00b8753eae563",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPlaybackSyncPolicyTest.kt": "ffff54332b3e27724030ee32ef59c8019f7a41fb3985e5b972e889441e6f45fa",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSegmentWindowPolicyTest.kt": "da7e941d2307d9a63fa9239c5361a99c3345e62d9c3efbfc2e9f288219dd18ef",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicyTest.kt": "5a9eaa97130cd36d874ca879899021a8c895cecffeac2e16bdab9e0550bbe7e2",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/resolver/NextPlaybackResolverTest.kt": "b239cd58d567ce7741061ec27db2e6c8155a997b243ae094b8b5238255a2c71e",
     "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt": "c940604464abd5541778c366c98499bc0c2be666c1210b79274836d1be1edfa6",
     "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerManagerLeakCleanupTest.kt": "daeb5524eccc9cb615cb57d3fef14695eb0e6d90138956682a373b49fd406346",

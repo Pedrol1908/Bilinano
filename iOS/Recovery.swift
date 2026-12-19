@@ -32,23 +32,32 @@ struct SourceRecovery {
 
     // Only media I/O failures may initiate a new playurl request. Authentication
     // and interactive verification are user actions.
+    static let causeLimit = 8
     static func classify(status:Int,error:NSError?) -> Fault {
-        if [401,412,429,451].contains(status) { return .denied }
-        if (400...599).contains(status) { return .network }
+        resolve(status:status,error:error).fault
+    }
+
+    // An AVFoundation wrapper, a 5xx entry or a timeout on the other track
+    // must not obscure an authentication challenge. Keep the real error code.
+    static func resolve(status:Int,error:NSError?) -> (fault:Fault,code:Int) {
+        if [401,412,429,451].contains(status) { return (.denied,status) }
+        var network = (400...599).contains(status)
         var cause = error
-        for _ in 0..<5 {
+        for _ in 0..<causeLimit {
             guard let current = cause else { break }
             if current.domain == NSURLErrorDomain {
-                if current.code == NSURLErrorUserAuthenticationRequired { return .denied }
+                if [NSURLErrorUserAuthenticationRequired,NSURLErrorUserCancelledAuthentication].contains(current.code) {
+                    return (.denied,current.code)
+                }
                 if [NSURLErrorTimedOut,NSURLErrorCannotFindHost,NSURLErrorCannotConnectToHost,
                     NSURLErrorNetworkConnectionLost,NSURLErrorDNSLookupFailed,NSURLErrorBadServerResponse,
                     NSURLErrorNotConnectedToInternet,NSURLErrorResourceUnavailable,NSURLErrorFileDoesNotExist].contains(current.code) {
-                    return .network
+                    network = true
                 }
             }
             cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
         }
-        return .other
+        return (network ? .network : .other,status)
     }
     mutating func next(_ fault:Fault,quality:Int,choices:[Int],audioOnly:Bool) -> Action {
         guard fault == .network else { return .stop }
@@ -94,6 +103,14 @@ struct PlaybackDeadline {
 // Work through the ordinary audio candidates exposed by AudioStreamSelectionPolicy.
 // Leave the saved preference intact and never promote a track to Dolby or Hi-Res.
 struct AudioRecovery {
+    // PremiumAudioPlaybackFailurePolicy: changing mirrors cannot repair an
+    // unsupported decoder. A video renderer failure must not demote the audio.
+    static func skipMirrors(selected:Streams.Sound?,video:Bool,sound:Bool,listen:Bool,
+                            decoder:Bool,fault:SourceRecovery.Fault) -> Bool {
+        guard selected?.kind == .lossless,decoder,fault == .other else { return false }
+        return listen ? video : sound && !video
+    }
+
     private(set) var failed = Set<Int>()
     private var tried = Set<URL>()
     mutating func next(after current:Streams.Sound,options:[Streams.Sound]) -> Streams.Sound? {
@@ -145,7 +162,7 @@ enum CompatiblePlayback {
     static func allowed(_ item:Media,code:Int,offline:Bool) -> Bool {
         !offline && item.kind == .video && item.episode == 0 && item.interactive != true &&
             item.bv.hasPrefix("BV") && item.cid > 0 &&
-            ![401,403,412,429,451,-101,-102,-104,-352,-403,-412,-404,-10403].contains(code)
+            ![NSURLErrorUserAuthenticationRequired,NSURLErrorUserCancelledAuthentication,401,403,412,429,451,-101,-102,-104,-352,-403,-412,-404,-10403].contains(code)
     }
     static func fields(_ item:Media,quality:Int) throws -> [String:String] {
         guard allowed(item,code:0,offline:false) else { throw Failure("此内容不支持兼容播放") }

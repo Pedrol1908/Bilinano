@@ -928,6 +928,8 @@ import MediaPlayer
     @ObservationIgnored private var audioRecovery = AudioRecovery()
     @ObservationIgnored private var finishToken: NSObjectProtocol?
     @ObservationIgnored private var failureTokens:[NSObjectProtocol] = []
+    @ObservationIgnored private var failurePair = UUID()
+    @ObservationIgnored private var reportedDenial:NSError?
     @ObservationIgnored private var videoWatch = StallWatch()
     @ObservationIgnored private var audioWatch = StallWatch()
     @ObservationIgnored private var mainDeadline = PlaybackDeadline()
@@ -1107,6 +1109,9 @@ import MediaPlayer
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
     @ObservationIgnored private var recovery = SourceRecovery()
     @ObservationIgnored private var timeoutRecovery = PlayerTimeoutRecovery()
+    @ObservationIgnored private var seekDeadline = LocalSeekDeadline()
+    @ObservationIgnored private var audioSeekDeadline = LocalSeekDeadline()
+    @ObservationIgnored private var seekRevision:UInt = 0
     @ObservationIgnored private var qualitySwitch = TrackSwitchGate<Streams.Track>()
     @ObservationIgnored private var audioSwitch = TrackSwitchGate<AudioChoiceState>()
     private(set) var recoveryHint:String?
@@ -1156,9 +1161,17 @@ import MediaPlayer
     }
     func retry() {
         guard !busy,let library,let selected = source,owner == library.account?.id else { return }
+        if offline {
+            guard !library.privacy.locked else { notice = "请解锁后再打开缓存"; return }
+            guard library.stored.contains(where:{ $0.id == selected.key }) else {
+                offlineRetry = false
+                error = "缓存已移除，请重新选择播放方式"
+                return
+            }
+        }
         let samePart = PlayerRestart.part(selected,confirmed:stage != "view" && stage != "start")
         let at = selected.interactive == true || live ? nil : PlayerRestart.position(max(clock,requestedTime),duration:duration)
-        start(selected,library:library,audioOnly:audioOnly,jump:at,part:onlineRequested ? selected.cid : samePart,continuing:true,online:onlineRequested)
+        start(selected,library:library,audioOnly:audioOnly,jump:at,part:onlineRequested ? selected.cid : samePart,continuing:true,online:onlineRequested,cacheOnly:offline)
     }
     func reloadAfterLogin() -> Bool {
         guard let library,let selected = source else { return true }
@@ -1180,7 +1193,7 @@ import MediaPlayer
         return true
     }
 
-    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false) {
+    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false,cacheOnly:Bool = false) {
         if let old = library.mini,old.engine !== self { library.closeMini(old) }
         if let active = library.pictureOwner?.delegate.engine,active !== self { active.stop() }
         if let other = library.activeVideo,other !== self { other.giveWay() }
@@ -1234,7 +1247,7 @@ import MediaPlayer
         runner = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.resolve(chosen,jump:jump,explicitPart:part != nil)
+                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly)
                 try Task.checkCancellation()
             } catch {
                 if token == self.iteration && !Task.isCancelled {
@@ -1254,8 +1267,17 @@ import MediaPlayer
         }
     }
 
-    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool) async throws {
+    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool) async throws {
         guard let library else { return }
+        if cacheOnly {
+            offline = true
+            stage = "offline"
+            guard input.kind != .live,!onlineRequested,historyScope == library.historyScope,
+                  !library.privacy.locked,owner == library.account?.id,
+                  library.stored.contains(where:{ $0.id == input.key }) else {
+                throw Failure("缓存不可用或已锁定，请重新选择播放方式")
+            }
+        }
         if input.kind == .live {
             let defaults = UserDefaults.standard
             let savedQuality = defaults.integer(forKey:"liveQuality")
@@ -1315,6 +1337,7 @@ import MediaPlayer
             install(video: copy.video, audio: copy.audio, jump: Double(position), autoplay: requestedPlay)
             return
         }
+        guard !cacheOnly else { throw Failure("缓存不可用，请重新选择播放方式") }
         // VideoPlaybackUseCase starts both calls when the feed already supplied a CID.
         // Do not install a speculative stream before the server confirms the selected part.
         let early = input.episode == 0 && input.cid > 0 && input.bv.hasPrefix("BV")
@@ -1509,13 +1532,20 @@ import MediaPlayer
 
     private func monitorFailure(_ item:AVPlayerItem,audio:Bool) {
         let token = iteration
+        let pair = failurePair
         let observer = NotificationCenter.default.addObserver(forName:AVPlayerItem.failedToPlayToEndTimeNotification,
                                                               object:item,queue:.main) { [weak self,weak item] event in
             let error = event.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
-            Task { @MainActor in
-                guard let self,let item,self.iteration == token,self.ready,
+            // Preserve a refusal from either item while the other item's
+            // async error log is loading. Only mutate playback outside the notification.
+            MainActor.assumeIsolated {
+                guard let self,let item,self.iteration == token,self.failurePair == pair,
                       (audio ? self.sound : self.player).currentItem === item else { return }
-                self.monitor?.cancel()
+                if SourceRecovery.classify(status:0,error:error) == .denied { self.reportedDenial = error }
+            }
+            Task { @MainActor in
+                guard let self,let item,self.iteration == token,self.ready,self.failurePair == pair,
+                      (audio ? self.sound : self.player).currentItem === item else { return }
                 self.recover(video:!audio,sound:audio,error:error)
             }
         }
@@ -1525,25 +1555,56 @@ import MediaPlayer
     private func clearFailureObservers() {
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
+        failurePair = UUID()
+        reportedDenial = nil
+    }
+
+    private static func mediaStatus(_ item:AVPlayerItem?) async -> Int {
+        guard let item else { return 0 }
+        return await withCheckedContinuation { result in
+            item.fetchErrorLog { log in
+                result.resume(returning:log?.events.last?.errorStatusCode ?? 0)
+            }
+        }
+    }
+
+    private func stopForRefusal(videoStatus:Int,audioStatus:Int) -> Bool {
+        if let reportedDenial {
+            handleFailure(video:true,sound:true,error:reportedDenial,status:0)
+            return true
+        }
+        for (track,status) in [(player,videoStatus),(sound,audioStatus)] {
+            let itemError = track.currentItem?.error as NSError?
+            let engineError = track.error as NSError?
+            let problem = SourceRecovery.classify(status:0,error:engineError) == .denied ? engineError : itemError
+            if SourceRecovery.classify(status:status,error:problem) == .denied {
+                handleFailure(video:track === player,sound:track === sound,error:problem,status:status)
+                return true
+            }
+        }
+        return false
     }
 
     private func recover(video:Bool,sound:Bool,error:NSError?) {
-        guard ready,let item = video ? player.currentItem : self.sound.currentItem else { return }
+        guard ready,let main = player.currentItem,video || self.sound.currentItem != nil else { return }
         let token = iteration
-        clearFailureObservers()
+        let pair = failurePair
+        let other = self.sound.currentItem
+        monitor?.cancel()
         languageWork?.cancel()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         finishToken = nil
         ready = false; busy = true; playing = false; buffering = false
         player.pause(); self.sound.pause()
-        item.fetchErrorLog { [weak self,weak item] log in
-            let status = log?.events.last?.errorStatusCode ?? 0
-            Task { @MainActor in
-                guard let self,let item,self.iteration == token,
-                      (video ? self.player : self.sound).currentItem === item else { return }
-                self.busy = false
-                self.handleFailure(video:video,sound:sound,error:error,status:status)
-            }
+        Task { @MainActor [weak self] in
+            let videoStatus = await Self.mediaStatus(main)
+            let audioStatus = await Self.mediaStatus(other)
+            guard let self,self.iteration == token,self.failurePair == pair,self.busy,!self.ready,
+                  self.player.currentItem === main,self.sound.currentItem === other else { return }
+            self.busy = false
+            guard !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
+            self.clearFailureObservers()
+            self.handleFailure(video:video,sound:sound,error:error,status:video ? videoStatus : audioStatus)
         }
     }
     private static func decoderFailed(_ error:NSError?) -> Bool {
@@ -1577,24 +1638,40 @@ import MediaPlayer
     private func handleFailure(video:Bool,sound:Bool,error:NSError?,status:Int) {
         // Refusals and identity changes must win over all automatic actions,
         // including a pending track rollback and a local timeout retry.
-        let fault = SourceRecovery.classify(status:status,error:error)
+        let diagnosis = SourceRecovery.resolve(status:status,error:error)
+        let fault = diagnosis.fault
         guard owner == library?.account?.id else {
             finishRecovery("账号已更换，请重新打开视频",code:0)
             return
         }
         guard fault != .denied else {
-            finishRecovery("平台限制了媒体请求，请稍后重试或在官方页面验证",code:status)
+            let signIn = [NSURLErrorUserAuthenticationRequired,NSURLErrorUserCancelledAuthentication,401].contains(diagnosis.code)
+            finishRecovery(signIn ? "该媒体需要身份验证，请检查登录状态后重试" : "平台限制了媒体请求，请稍后重试或在官方页面验证",
+                           code:diagnosis.code)
             return
         }
         if usingProjection { restoreLocalTracks(failed:true); return }
         if PlayerTimeoutRecovery.isLocalTimeout(error,status:status) {
-            if !offline,!live,!compatible,let url = videoHosts.first,timeoutRecovery.consume(error,status:status) {
-                // Keep the currently working CDN, codec and audio selection.
+            // Re-open only the selected pair, including after an earlier CDN switch.
+            // Never let an unavailable or protected cache fall through to an online source.
+            if offline {
+                guard let library,!library.privacy.locked,historyScope == library.historyScope,let localCopy,
+                      library.stored.contains(where:{ $0.id == localCopy.id && $0.separateAudio == localCopy.separateAudio }) else {
+                    finishRecovery("缓存不可用或已锁定，请重新选择播放方式",code:0)
+                    return
+                }
+            }
+            let main = offline ? localCopy?.video : videoHosts.first
+            let other = offline ? localCopy?.audio : audioHosts.first
+            if !live,!storySwitching,let main,timeoutRecovery.consume(error,status:status) {
+                let position = requestedTime
+                let resume = requestedPlay && !interruption.active
                 discardFailedPlayers()
                 recoveryHint = "播放器响应超时，正在本地重试"
-                install(video:url,audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
+                install(video:main,audio:other,jump:position,autoplay:resume)
             } else {
                 finishRecovery("播放器操作超时，请手动重试",code:error?.code ?? status)
+                offlineRetry = offline && localCopy != nil
             }
             return
         }
@@ -1611,7 +1688,6 @@ import MediaPlayer
                     ready = true
                     replaceAudio(url,main:main)
                     if requestedPlay && !interruption.active { player.playImmediately(atRate:rate) }
-                    watchPlayback(main)
                 } else {
                     discardFailedPlayers()
                     install(track:track,streams:streams,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
@@ -1657,7 +1733,9 @@ import MediaPlayer
         }
         if !storySwitching,storyPrompt == nil,owner == library?.account?.id {
             if video,!sound,fault == .other,status != 403,recoverDecoder(error) { return }
-            if retryMedia(video:video,sound:sound) { return }
+            let skipAudioMirrors = AudioRecovery.skipMirrors(selected:currentAudio,video:video,sound:sound,listen:audioOnly,
+                                                              decoder:Self.decoderFailed(error),fault:fault)
+            if retryMedia(video:video,sound:sound,skipAudioMirrors:skipAudioMirrors) { return }
             #if DEBUG && targetEnvironment(simulator)
             if testingMedia {
                 finishRecovery("模拟器备用轨道不可用",code:status)
@@ -1693,6 +1771,10 @@ import MediaPlayer
     }
 
     private func finishRecovery(_ reason:String,code:Int) {
+        monitor?.cancel(); monitor = nil
+        tierWork?.cancel(); tierWork = nil
+        if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
+        finishToken = nil
         clearFailureObservers()
         languageWork?.cancel()
         recoveryHint = nil; offlineRetry = false
@@ -1784,7 +1866,7 @@ import MediaPlayer
                     finishRecovery("本机视频没有显示画面，请重试或检查缓存文件",code:0)
                     return true
                 }
-                return scheduleSwitch(main,video:true)
+                return scheduleSwitch(main,video:true,outputMissing:true)
             }
         } else { surfaceWatch = SurfaceWatch() }
         if let audio = audioOnly ? main : sound.currentItem {
@@ -1795,11 +1877,24 @@ import MediaPlayer
                     finishRecovery("缓存音轨中没有可播放的声音，请检查缓存文件",code:0)
                     return true
                 }
-                return scheduleSwitch(main,video:audioOnly)
+                return scheduleSwitch(main,video:audioOnly,outputMissing:true)
             }
         } else { trackWatch = AudioTrackWatch() }
         return false
     }
+    private func inspectLocalSeek(_ main:AVPlayerItem,now:TimeInterval) -> Bool {
+        let foreground = offline && !usingProjection && !interruption.active && !player.isExternalPlaybackActive &&
+            UIApplication.shared.applicationState == .active
+        func local(_ item:AVPlayerItem?) -> Bool {
+            foreground && item?.status == .readyToPlay && (item?.asset as? AVURLAsset)?.url.isFileURL == true
+        }
+        let videoExpired = seekDeadline.expired(ticket:pendingSeek,now:now,eligible:local(main))
+        let soundExpired = audioSeekDeadline.expired(ticket:audioSeek,now:now,eligible:local(sound.currentItem))
+        guard videoExpired || soundExpired else { return false }
+        recover(video:videoExpired,sound:soundExpired,error:PlayerTimeoutRecovery.localSeek)
+        return true
+    }
+
     private func switchStalledTrack(_ main:AVPlayerItem) -> Bool {
         guard !usingProjection,!offline,!live,streams != nil,!storySwitching,storyPrompt == nil,!changingLanguage,
               owner == library?.account?.id else { return false }
@@ -1833,17 +1928,32 @@ import MediaPlayer
 
     // Finish the polling turn before replacing a player with a pending seek.
     // The new item must not inherit the stalled asset's loading queue or clock.
-    private func scheduleSwitch(_ main:AVPlayerItem,video:Bool) -> Bool {
+    private func scheduleSwitch(_ main:AVPlayerItem,video:Bool,outputMissing:Bool = false) -> Bool {
         let token = iteration
         let previousAudio = sound.currentItem
+        let intended = requestedPlay
+        let seek = seekRevision
+        let pair = failurePair
         Task { @MainActor [weak self] in
-            guard let self,self.iteration == token,self.ready,self.player.currentItem === main,
-                  self.sound.currentItem === previousAudio else { return }
-            if self.owner != self.library?.account?.id {
-                self.finishRecovery("账号已更换，请重新打开视频",code:0)
+            guard let item = video ? main : previousAudio else { return }
+            let videoStatus = await Self.mediaStatus(main)
+            let audioStatus = await Self.mediaStatus(previousAudio)
+            guard let self,self.iteration == token,self.ready,self.failurePair == pair,
+                  self.player.currentItem === main,self.sound.currentItem === previousAudio,
+                  !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
+            let status = video ? videoStatus : audioStatus
+            let playerError = (item.error ?? (video ? self.player : self.sound).error) as NSError?
+            if self.owner != self.library?.account?.id || SourceRecovery.classify(status:status,error:playerError) == .denied {
+                self.handleFailure(video:video,sound:!video,error:playerError,status:status)
+            } else if (intended && !self.requestedPlay) || self.seekRevision != seek || self.interruption.active {
+                // A pause or a new seek during the log read supersedes this sample.
+                self.watchPlayback(main)
             } else if !self.retryMedia(video:video,sound:!video) {
-                // No alternate URL left. Use the network-recovery budget, then surface a retry.
-                self.handleFailure(video:video,sound:!video,error:URLError(.timedOut) as NSError,status:0)
+                // Losing output on a running timeline is not a URL timeout.
+                let fallback:NSError = outputMissing
+                    ? Failure(video ? "视频没有显示画面，请重试" : "未能输出声音，请重试") as NSError
+                    : URLError(.timedOut) as NSError
+                self.handleFailure(video:video,sound:!video,error:playerError ?? fallback,status:status)
             }
         }
         return true
@@ -1852,6 +1962,7 @@ import MediaPlayer
         clearFailureObservers()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         finishToken = nil
+        pendingSeek = nil; audioSeek = nil
         for previous in [player,sound] {
             previous.pause()
             previous.currentItem?.cancelPendingSeeks()
@@ -1865,25 +1976,27 @@ import MediaPlayer
     }
 
     // Use the remaining URLs for the affected track before trying a different codec.
-    private func retryMedia(video:Bool,sound:Bool) -> Bool {
+    private func retryMedia(video:Bool,sound:Bool,skipAudioMirrors:Bool = false) -> Bool {
         guard !offline,!live,!videoHosts.isEmpty else { return false }
         let mainIsAudio = audioOnly && !audioHosts.isEmpty
         let nextAudio = sound || (mainIsAudio && video)
         let nextVideo = video && !mainIsAudio
+        // Never consume a video URL when the second failed track cannot be recovered.
+        if nextVideo,videoHosts.count <= 1,backupVariants.isEmpty { return false }
+        if nextAudio {
+            if !skipAudioMirrors,audioHosts.count > 1 { audioHosts.removeFirst() }
+            else if let currentAudio,let ordinary = audioRecovery.next(after:currentAudio,options:audioOptions) {
+                self.currentAudio = ordinary
+                audioHosts = ordinary.track.urls
+                audioHint = "音轨加载失败，已切换到 " + ordinary.label
+            } else { return false }
+        }
         if nextVideo {
             if videoHosts.count > 1 { videoHosts.removeFirst() }
             else if !backupVariants.isEmpty {
                 let candidate = backupVariants.removeFirst()
                 currentVideo = candidate
                 videoHosts = candidate.urls
-            } else { return false }
-        }
-        if nextAudio {
-            if audioHosts.count > 1 { audioHosts.removeFirst() }
-            else if let currentAudio,let ordinary = audioRecovery.next(after:currentAudio,options:audioOptions) {
-                self.currentAudio = ordinary
-                audioHosts = ordinary.track.urls
-                audioHint = "音轨加载失败，已切换到 " + ordinary.label
             } else { return false }
         }
         if nextAudio,!nextVideo,!audioOnly,let url = audioHosts.first,
@@ -1893,7 +2006,6 @@ import MediaPlayer
             recoveryHint = "正在更换音频线路"
             replaceAudio(url,main:main)
             if suspended,requestedPlay,!interruption.active { player.playImmediately(atRate:rate) }
-            watchPlayback(main)
             return true
         }
         discardFailedPlayers()
@@ -1960,6 +2072,9 @@ import MediaPlayer
         monitorFailure(main,audio:false)
         monitorFailure(item,audio:true)
         syncToPicture()
+        // If the prior monitor stopped to inspect a stall, it belongs to
+        // the old audio item and cannot resume after the identity check.
+        watchPlayback(main)
     }
 
     func changeLanguage(_ value:String) {
@@ -2069,7 +2184,7 @@ import MediaPlayer
         playing = false
         buffering = false
         requestedPlay = autoplay && !interruption.active
-        error = nil
+        error = nil; errorCode = 0; offlineRetry = false
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: audioOnly ? .default : .moviePlayback)
         if !interruption.active { try? session.setActive(true) }
@@ -2118,7 +2233,7 @@ import MediaPlayer
         let token = iteration
         finishToken = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: main, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.iteration == token, self.player.currentItem === main else { return }
+                guard let self,self.iteration == token,self.ready,self.error == nil,self.player.currentItem === main else { return }
                 self.ended()
             }
         }
@@ -2144,6 +2259,8 @@ import MediaPlayer
             recover(video:failedVideo,sound:failedAudio,error:failure)
             return false
         }
+        if offline,pendingSeek != nil || audioSeek != nil,
+           inspectLocalSeek(main,now:ProcessInfo.processInfo.systemUptime) { return false }
         if inFullScreen || zoomScale > 1.01 { applyFrame() }
         if inspectOutput(main) || switchStalledTrack(main) { return false }
         if live {
@@ -2861,6 +2978,7 @@ import MediaPlayer
         requestedTime = clock
         let position = CMTime(seconds: clock, preferredTimescale: 600)
         let ticket = UUID()
+        seekRevision &+= 1
         pendingSeek = ticket
         player.seek(to:position,toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] _ in
             Task { @MainActor in
@@ -3000,6 +3118,9 @@ import MediaPlayer
         compatible = false; checkingMP4 = false; priorStreams = nil; priorQuality = 0
         recovery = SourceRecovery(); recoveryHint = nil
         timeoutRecovery.reset(); qualitySwitch.reset(); audioSwitch.reset()
+        offlineRetry = false
+        seekDeadline = LocalSeekDeadline()
+        audioSeekDeadline = LocalSeekDeadline()
         abLoop = AbLoop()
         audioRecovery = AudioRecovery(); audioSeek = nil
         languageWork?.cancel(); languageWork = nil
@@ -3749,7 +3870,7 @@ extension Transport {
         guard !playing,!requestedPlay,player.rate == 0,sound.rate == 0 else {
             throw Failure("系统不建议恢复时不应由迟到通知重新播放")
         }
-        try await exerciseAudioFormats()
+        let flac = try await exerciseAudioFormats()
         let starts = try await exerciseCachedParts(library,video:good,audio:audio)
         // Leave the preview on a valid advancing pair after the temporary cache was removed.
         source = SampleTransfer.sample; original = source; duration = 30
@@ -3761,7 +3882,7 @@ extension Transport {
         }
         guard firstFrame,hasAdvancingTracks,clock > 6.5,quality == 16 else { throw Failure("缓存测试后无法恢复双轨播放") }
         let discovery = try await exerciseQualityDiscovery()
-        return starts + " " + output + " " + discovery
+        return starts.sessions + " " + output + " " + discovery + " " + starts.faults + " " + flac
     }
     private func exerciseQualityDiscovery() async throws -> String {
         let initial = try Streams(Wire(["support_formats":[["quality":120],["quality":80],["quality":64]],
@@ -3875,7 +3996,7 @@ extension Transport {
         let correction = "PauseSync lag=\(Int((lag*1000).rounded())) residual=\(Int((residual*1000).rounded())) plays=0."
         return "Output ms=\(Int(elapsed*1000)) play=\(playCommands-commands) v=\(Int(before*1000))/\(Int(after*1000)) a=\(Int(beforeAudio*1000))/\(Int(afterAudio*1000)). \(correction)"
     }
-    private func exerciseAudioFormats() async throws {
+    private func exerciseAudioFormats() async throws -> String {
         let video = SampleTransfer.file(SampleTransfer.video)
         let aac = SampleTransfer.file(SampleTransfer.audio)
         let flac = SampleTransfer.file(SampleTransfer.lossless)
@@ -3889,7 +4010,8 @@ extension Transport {
         let pair = try Streams(Wire(["dash":["duration":30,
             "video":[["id":16,"baseUrl":SampleTransfer.origin+video.lastPathComponent,"codecs":"avc1"]],
             "audio":[["id":30232,"baseUrl":SampleTransfer.origin+aac.lastPathComponent,"bandwidth":192000]],
-            "flac":["audio":["id":30251,"baseUrl":SampleTransfer.origin+flac.lastPathComponent,"codecs":"flac"]]]]))
+            "flac":["audio":["id":30251,"baseUrl":SampleTransfer.origin+flac.lastPathComponent,
+                               "backupUrl":[SampleTransfer.origin+"backup/"+flac.lastPathComponent],"codecs":"flac"]]]]))
         streams = pair
         audioRequest = 30251
         speed(1)
@@ -3913,6 +4035,24 @@ extension Transport {
                 throw Failure("无损与 AAC 切换失败 预期=\(id) 实际=\(currentAudio?.id ?? 0) 倍速=\(newRate)")
             }
         }
+        guard audioHosts.count == 2,let failed = sound.currentItem,let picture else {
+            throw Failure("无损解码测试缺少备用地址")
+        }
+        let start = picture.currentTime().seconds
+        let decode = NSError(domain:AVFoundationErrorDomain,code:AVError.Code.decodeFailed.rawValue)
+        NotificationCenter.default.post(name:AVPlayerItem.failedToPlayToEndTimeNotification,object:failed,
+            userInfo:[AVPlayerItemFailedToPlayToEndTimeErrorKey:decode])
+        for _ in 0..<100 {
+            try await Task.sleep(for:.milliseconds(100))
+            if error != nil || (hasAdvancingTracks && currentAudio?.id == 30232 && clock > start+0.65) { break }
+        }
+        let elapsed = picture.currentTime().seconds-start
+        guard hasAdvancingTracks,firstFrame,player.currentItem === picture,sound.currentItem !== failed,
+              currentAudio?.id == 30232,audioRequest == 30251,audioRecovery.failed.contains(30251),
+              (sound.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent == aac.lastPathComponent,
+              abs(sound.rate-1.5) < 0.01,elapsed > 0.6,elapsed < 20 else {
+            throw Failure("无损解码失败没有保留画面和原音质偏好 \(playbackDiagnostics)")
+        }
         pause()
         // The upstream parity sample is a real single-file H.264/AAC asset.
         streams = nil
@@ -3928,6 +4068,7 @@ extension Transport {
         }
         pause()
         speed(1.5)
+        return "Flac pid=\(ProcessInfo.processInfo.processIdentifier) injected=1 mirrors=2 selected=30251 actual=30232 video=kept advanced=\(Int(elapsed*1000))."
     }
     // Same production start and resolver as ordinary playback. Inject each
     // event before yielding to the resolver. Detect even a transient play()
@@ -4187,7 +4328,156 @@ extension Transport {
         return "Picture passed: callbacks simulated pid=\(pid) replies=10100 clocks=\(times) plays=0 cid=1>2 next=\(Int(replacement.clock*1000)) plays=1 released=1"
     }
 
-    private func exerciseCachedParts(_ library:Library,video:URL,audio:URL) async throws -> String {
+    // Inject only the fault. AVPlayerItem, notification routing, the two clocks,
+    // CDN selection, manual retry and the saved copy all use the normal transport.
+    private func exerciseMediaFaults(_ entry:SavedVideo,library:Library) async throws -> String {
+        let videos = ["primary","second","third"].map { SampleTransfer.origin + $0 + "/" + SampleTransfer.video }
+        let audio = SampleTransfer.origin + SampleTransfer.audio
+        let fixture = try Streams(Wire(["dash":["duration":30,
+            "video":[["id":16,"baseUrl":videos[0],"backupUrl":Array(videos.dropFirst()),"codecs":"avc1"]],
+            "audio":[["id":30232,"baseUrl":audio,"bandwidth":96000]]]]))
+        let track = fixture.select(16)
+        guard track.urls.map(\.absoluteString) == videos,library.account == nil,
+              library.stored.contains(where:{ $0.id == entry.item.key }) else { throw Failure("超时样本不完整") }
+        let routes = Array(track.urls.dropFirst())
+        let before = playCommands
+        let timeout = PlayerTimeoutRecovery.localSeek
+        let urlError = URLError(.timedOut) as NSError
+        func notify(_ item:AVPlayerItem,_ issue:NSError) {
+            NotificationCenter.default.post(name:AVPlayerItem.failedToPlayToEndTimeNotification,object:item,
+                userInfo:[AVPlayerItemFailedToPlayToEndTimeErrorKey:issue])
+        }
+        func paused(_ at:Double,after old:AVPlayerItem? = nil) async throws {
+            for _ in 0..<100 {
+                try await Task.sleep(for:.milliseconds(90))
+                if error != nil { break }
+                if ready,!busy,player.currentItem !== old,firstFrame,!requestedPlay,
+                   player.currentItem?.status == .readyToPlay,sound.currentItem?.status == .readyToPlay,
+                   settledPreviewSeek(at:at) { return }
+            }
+            throw Failure("恢复后没有保持双轨暂停 \(at) \(playbackDiagnostics)")
+        }
+        func load() async throws {
+            stop()
+            self.library = library
+            source = entry.item; original = source; duration = 30
+            historyScope = library.historyScope
+            streams = fixture
+            install(track:track,streams:fixture,jump:7,autoplay:false)
+            try await paused(7)
+        }
+        func stopped(_ main:AVPlayerItem,other:AVPlayerItem) -> Bool {
+            !ready && !busy && !requestedPlay && error != nil && failureTokens.isEmpty &&
+            finishToken == nil && monitor == nil && refreshWork == nil &&
+            player.currentItem === main && sound.currentItem === other && player.rate == 0 && sound.rate == 0
+        }
+        func exhaust() async throws {
+            guard let main = player.currentItem,let other = sound.currentItem else { throw Failure("缺失超时验证轨道") }
+            notify(other,timeout)
+            for _ in 0..<50 {
+                try await Task.sleep(for:.milliseconds(80))
+                if error != nil { break }
+            }
+            guard stopped(main,other:other),timeoutRecovery.retries == 1,error?.contains("手动重试") == true else {
+                throw Failure("第二次本地超时没有停止自动重试 \(playbackDiagnostics)")
+            }
+        }
+
+        for code in [401,412,NSURLErrorUserAuthenticationRequired,NSURLErrorUserCancelledAuthentication] {
+            try await load()
+            guard let main = player.currentItem,let other = sound.currentItem,canTryMP4 else {
+                throw Failure("拒绝验证缺少原始线路")
+            }
+            if code < 0 {
+                let wrapped = NSError(domain:NSURLErrorDomain,code:NSURLErrorTimedOut,
+                    userInfo:[NSUnderlyingErrorKey:NSError(domain:NSURLErrorDomain,code:code)])
+                // One item times out immediately before the other reports
+                // the nested challenge. Exercise both arrival orders.
+                let audioFirst = code == NSURLErrorUserAuthenticationRequired
+                notify(audioFirst ? other : main,urlError)
+                notify(audioFirst ? main : other,wrapped)
+                for _ in 0..<50 {
+                    try await Task.sleep(for:.milliseconds(80))
+                    if error != nil { break }
+                }
+            } else {
+                handleFailure(video:true,sound:false,error:code == 401 ? timeout : urlError,status:code)
+            }
+            notify(other,urlError)
+            try await Task.sleep(for:.milliseconds(180))
+            guard stopped(main,other:other),errorCode == code,!canTryMP4,videoHosts == track.urls,
+                  timeoutRecovery.retries == 0,playCommands == before else {
+                throw Failure("拒绝后仍允许被动切线或丢失错误码 \(code) \(playbackDiagnostics)")
+            }
+        }
+
+        try await load()
+        guard let first = player.currentItem else { throw Failure("没有初始视频轨") }
+        notify(first,urlError)
+        try await paused(7,after:first)
+        guard videoHosts == routes,timeoutRecovery.retries == 0,let next = player.currentItem,
+              let nextSound = sound.currentItem,currentAudio?.id == 30232 else { throw Failure("URL 超时未仅切换一次线路") }
+        let fixedAudio = audioHosts
+        notify(next,timeout)
+        try await paused(7,after:next)
+        notify(nextSound,urlError)
+        try await Task.sleep(for:.milliseconds(160))
+        guard nextSound !== sound.currentItem,videoHosts == routes,audioHosts == fixedAudio,
+              currentVideo == track,currentAudio?.id == 30232,timeoutRecovery.retries == 1,
+              settledPreviewSeek(at:7),let prior = player.currentItem else { throw Failure("本地超时替换了线路或改变了暂停意图") }
+        let v = Int((player.currentTime().seconds*1000).rounded())
+        let a = Int((sound.currentTime().seconds*1000).rounded())
+        try await exhaust()
+        guard videoHosts == routes,audioHosts == fixedAudio,playCommands == before else { throw Failure("超时耗尽后继续请求") }
+        let originalSession = iteration
+        retry()
+        let newSession = iteration
+        retry()
+        guard newSession != originalSession,newSession == iteration,let runner else { throw Failure("手动重试会话错误") }
+        await runner.value
+        notify(prior,timeout)
+        for _ in 0..<100 {
+            try await Task.sleep(for:.milliseconds(100))
+            if error != nil || (hasAdvancingTracks && firstFrame && clock > 7.55) { break }
+        }
+        guard error == nil,offline,source?.key == entry.item.key,timeoutRecovery.retries == 0,
+              playCommands == before + 1,hasAdvancingTracks,firstFrame,clock > 7.55,clock < 20,
+              installedPosition == 7 else { throw Failure("手动重试未恢复原分 P 的进度 \(playbackDiagnostics)") }
+        let resumed = Int(clock*1000)
+        pause()
+        seek(9)
+        try await paused(9)
+        guard let saved = player.currentItem else { throw Failure("手动重试后缺少缓存") }
+        // Simulate only a missing audio seek completion and elapsed uptime.
+        // The foreground, actual file URLs, two items and recovery are real.
+        guard audioSeek == nil,pendingSeek == nil else { throw Failure("音频定位的初始状态错误") }
+        audioSeek = UUID()
+        let seconds = Double(Pai.stallTimeoutMS)/1000
+        for index in 0..<Int(seconds*2) {
+            guard !inspectLocalSeek(saved,now:Double(index)/2) else { throw Failure("音频定位过早超时") }
+        }
+        guard inspectLocalSeek(saved,now:seconds) else { throw Failure("音轨定位未触发恢复") }
+        try await paused(9,after:saved)
+        try await exhaust()
+        guard offlineRetry,offline,videoHosts.isEmpty,audioHosts.isEmpty,localCopy?.id == entry.id,
+              playCommands == before + 1 else { throw Failure("本地恢复切到了网络或自动播放") }
+        let local = Int((player.currentTime().seconds*1000).rounded())
+        // Remove the entry after retry() schedules resolution but before its task runs.
+        let originalStore = library.stored
+        defer { library.stored = originalStore }
+        retry()
+        library.stored.removeAll { $0.id == entry.id }
+        guard let pending = self.runner else { throw Failure("没有安排离线重试") }
+        await pending.value
+        guard offline,stage == "offline",error != nil,!busy,!ready,player.currentItem == nil,
+              sound.currentItem == nil,playCommands == before + 1 else { throw Failure("缓存移除后离线重试进入了网络分支") }
+        stop()
+        return "Faults pid=\(ProcessInfo.processInfo.processIdentifier) injected=1 route=3>2>2 retry=1>stop " +
+            "paused=\(v)/\(a) denied=401/412/-1013/-1012 paired=2 stale=0 " +
+            "manual=\(playCommands-before)@\(resumed) cache=\(local) offlineRetry=1 audioTimeout=1 removed=stop."
+    }
+
+    private func exerciseCachedParts(_ library:Library,video:URL,audio:URL) async throws -> (sessions:String,faults:String) {
         let manager = FileManager.default
         let bv = "BV" + String(UUID().uuidString.prefix(8)) + "00"
         var created:[SavedVideo] = []
@@ -4210,6 +4500,7 @@ extension Transport {
             try manager.copyItem(at:audio,to:target)
         }
         library.stored.append(contentsOf:created)
+        let faults = try await exerciseMediaFaults(created[0],library:library)
         let starts = try await exercisePendingStart(created[0].item,library:library)
         start(created[0].item,library:library,jump:2,continuing:true)
         for cid in [1,2,1] {
@@ -4229,7 +4520,7 @@ extension Transport {
             }
         }
         let remote = try await exerciseMediaButtons(library)
-        return starts + " " + remote
+        return (starts + " " + remote,faults)
     }
     // The simulator cannot press a Bluetooth headset. Drive the same input
     // function used by MPRemoteCommandCenter while both media tracks are real.

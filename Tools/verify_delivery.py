@@ -340,6 +340,24 @@ def check_portrait_output(trace, process, used):
             abs(sizes[3][0] - sizes[5][0]) <= 1 and sizes[3][0] < sizes[0][0])
 
 
+def check_media_faults(recovery, samples):
+    if not recovery or recovery.count("Faults pid=") != 1 or len(samples) < 3 or not samples[2]:
+        return False
+    rows = re.findall(r"\bFaults pid=([1-9]\d*) injected=1 route=3>2>2 retry=1>stop "
+                      r"paused=(\d{4})/(\d{4}) denied=401/412/-1013/-1012 paired=2 stale=0 "
+                      r"manual=1@(\d{4,5}) cache=(\d{4}) offlineRetry=1 audioTimeout=1 removed=stop\.(?=\s|$)", recovery)
+    if len(rows) != 1 or rows[0][0] != samples[2][1]:
+        return False
+    hi_res = re.findall(r"\bFlac pid=([1-9]\d*) injected=1 mirrors=2 selected=30251 actual=30232 "
+                        r"video=kept advanced=(\d{3,5})\.(?=\s|$)", recovery)
+    if (recovery.count("Flac pid=") != 1 or len(hi_res) != 1 or hi_res[0][0] != rows[0][0] or
+            not 600 <= int(hi_res[0][1]) < 20000):
+        return False
+    video, audio, resumed, cached = map(int, rows[0][1:])
+    return (abs(video - 7000) <= 150 and abs(audio - 7000) <= 200 and
+            7550 <= resumed < 20000 and abs(cached - 9000) <= 150)
+
+
 def check_media_keys(recovery, samples):
     found = re.findall(r"\bRemote pid=([1-9]\d*) simulated=1 bindings=9 pip=1 paused=(\d{4})/(\d{5})/(\d{4}) "
                        r"cid=1>2 next=(\d{3,5}) plays=2 stale=0 released=1\.", recovery)
@@ -526,6 +544,8 @@ def verify_preview(preview, build, report=None):
                           "Missing or inconsistent paused output evidence")
             report.expect(check_pending_start(recovery, samples),
                           "Missing or inconsistent startup commands, timing or recovery process")
+        if build >= 155:
+            report.expect(check_media_faults(recovery, samples), "Missing or inconsistent media timeout evidence")
         if build >= 153:
             report.expect(check_media_keys(recovery, samples), "Missing or inconsistent remote command evidence")
         if build >= 152:

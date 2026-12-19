@@ -3,8 +3,35 @@ import Foundation
 import CoreGraphics
 import AVFoundation
 
+// Only time our own local seek. An expired network preroll, a background
+// suspension and AVError.unknown alone cannot establish a local timeout.
+struct LocalSeekDeadline {
+    private var ticket:UUID?
+    private var since:TimeInterval?
+    private var last:TimeInterval?
+    mutating func expired(ticket:UUID?,now:TimeInterval,eligible:Bool) -> Bool {
+        guard eligible,let ticket,now.isFinite else {
+            self = LocalSeekDeadline()
+            return false
+        }
+        // Do not charge an app suspension or a long gap in polling to AVPlayer.
+        defer { self.last = now }
+        guard ticket == self.ticket,let since,let last,now >= last,now-last <= 1 else {
+            self.ticket = ticket
+            self.since = now
+            return false
+        }
+        guard now - since >= Double(Pai.stallTimeoutMS) / 1000 else { return false }
+        self = LocalSeekDeadline()
+        return true
+    }
+}
+
 // PlayerErrorRecoveryPolicy: local player-operation timeouts are not network I/O.
 struct PlayerTimeoutRecovery: Sendable {
+    static var localSeek:NSError {
+        NSError(domain:"BiliPaiPlayerTimeout",code:1,userInfo:[NSLocalizedDescriptionKey:"本机视频定位超时"])
+    }
     private(set) var retries = 0
     static func isLocalTimeout(_ error: NSError?, status: Int = 0) -> Bool {
         // Transport status and concrete network causes take precedence over
@@ -13,7 +40,7 @@ struct PlayerTimeoutRecovery: Sendable {
               SourceRecovery.classify(status:status,error:error) == .other else { return false }
         var cause: NSError? = error
         var local = false
-        for _ in 0..<6 {
+        for _ in 0..<SourceRecovery.causeLimit {
             guard let current = cause else { break }
             if current.domain == NSURLErrorDomain { return false }
             let text = [current.localizedDescription,current.localizedFailureReason ?? "",current.domain]

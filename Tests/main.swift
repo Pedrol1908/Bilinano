@@ -2063,6 +2063,20 @@ var ordinaryFallbackCheck = AudioRecovery()
 let lowerSound = ordinaryFallbackCheck.next(after:allStreams.ordinary!,options:allStreams.sounds)
 check(lowerSound?.id == 30216 && lowerSound?.kind == .standard,"fall through to an alternate standard before renewing")
 check(ordinaryFallbackCheck.next(after:lowerSound!,options:allStreams.sounds) == nil && ordinaryFallbackCheck.failed == [30280,30216],"never cycle between two failed tracks or enable a premium format")
+for (video,sound,listen,decoder,fault,expected) in [
+    (false,true,false,true,SourceRecovery.Fault.other,true),
+    (true,false,true,true,.other,true),
+    (true,false,false,true,.other,false),
+    (true,true,false,true,.other,false),
+    (false,true,false,false,.other,false),
+    (false,true,false,true,.network,false),
+    (false,true,false,true,.denied,false)
+] {
+    for option in allStreams.sounds {
+        let fast = AudioRecovery.skipMirrors(selected:option,video:video,sound:sound,listen:listen,decoder:decoder,fault:fault)
+        check(fast == (expected && option.kind == .lossless),"only skip mirrors on a confirmed Hi-Res decoder fault")
+    }
+}
 var losslessRecoveryCheck = AudioRecovery()
 check(losslessRecoveryCheck.next(after:allStreams.sounds[0],options:allStreams.sounds)?.id == 30280,"prefer ordinary recovery for a failed Hi-Res track")
 var aliasAudioCheck = AudioRecovery()
@@ -3746,6 +3760,44 @@ private func checkDrawer() {
 }
 checkDrawer()
 
+
+// PlayerErrorRecoveryPolicy / PlaybackStallRecoveryPolicy. Keep the last
+// selected URL through one local recovery. Only the URL branch consumes URLs.
+do {
+    let op = PlayerTimeoutRecovery.localSeek
+    let other = NSError(domain:NSURLErrorDomain,code:NSURLErrorTimedOut)
+    let challenge = NSError(domain:NSURLErrorDomain,code:NSURLErrorUserAuthenticationRequired)
+    let wrapped = NSError(domain:NSURLErrorDomain,code:NSURLErrorNetworkConnectionLost,userInfo:[NSUnderlyingErrorKey:challenge])
+    let nested = NSError(domain:op.domain,code:op.code,userInfo:[NSUnderlyingErrorKey:wrapped])
+    let cancelled = NSError(domain:NSURLErrorDomain,code:NSURLErrorUserCancelledAuthentication)
+    let sample = Media(Wire(["bvid":"BV0000000001","cid":1,"title":"sample"]))!
+    check(CompatiblePlayback.allowed(sample,code:0,offline:false),"valid control for denied playback")
+    for (status,issue,expected) in [(503,nested,challenge.code),(0,wrapped,challenge.code),(0,cancelled,cancelled.code),
+                                    (401,other,401),(412,op,412),(429,challenge,429),(451,wrapped,451)] {
+        let resolved = SourceRecovery.resolve(status:status,error:issue)
+        check(resolved.fault == .denied && resolved.code == expected,"denial precedes fallback with original code")
+        check(!CompatiblePlayback.allowed(sample,code:resolved.code,offline:false),"no MP4 fallback on denial")
+        var actions = SourceRecovery()
+        check(actions.next(resolved.fault,quality:80,choices:[16],audioOnly:false) == .stop,"refusal ends automatic requests")
+        var media = PlayerTimeoutRecovery()
+        check(!media.consume(issue,status:status) && media.retries == 0,"denial does not consume a local retry")
+    }
+    var media = PlayerTimeoutRecovery()
+    check(!media.consume(other) && media.consume(op) && !media.consume(other) && !media.consume(op),
+          "a network retry cannot reset the same media's local timeout allowance")
+    let first = UUID(),second = UUID()
+    var local = LocalSeekDeadline()
+    let limit = Double(Pai.stallTimeoutMS)/1000
+    func observe(_ ticket:UUID?,_ now:Double,_ eligible:Bool = true) -> Bool {
+        local.expired(ticket:ticket,now:now,eligible:eligible)
+    }
+    check(!observe(first,0) && !observe(first,limit+1),"a suspended app must not accrue timeout")
+    check(!observe(first,1) && !observe(first,1.5,false) && !observe(nil,2),"clock rollback, network and completion reset seek deadline")
+    let count = Int(limit*2)
+    check((0..<count).allSatisfy { !observe(first,Double($0)/2) },"wait the entire local deadline")
+    check((0..<count).allSatisfy { !observe(second,limit+Double($0)/2) },"the new seek owns its own deadline")
+    check(observe(second,limit*2) && !observe(second,limit*2+0.1),"single uninterrupted seek timeout")
+}
 
 // 677 continuation · A/B policy regressions. Constructed values only.
 do {
