@@ -24,7 +24,7 @@ enum PrivacyFields {
 enum ConfigProfile {
     static let sections = [
         "appearance":["glass","coverRatio","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
-        "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","playerGlass","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"],
+        "playback":["quality","firstCodec","secondCodec","defaultAudio","autoplay","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","playerGlass","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"],
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea",
             "dmMerge","dmWindow","dmCount","dmSuppress","dmAdvanced","dmOffset","dmTap"],
@@ -56,7 +56,11 @@ enum ConfigProfile {
             let group = root["sections"][section]
             for key in keys where group[key].exists {
                 let raw = group[key]
-                if key == "channels" {
+                if key == PlayerKeyMap.preference {
+                    if let stored = group.valueMap?[key] as? String,let binding = PlayerKeyMap(stored) {
+                        values[key] = binding.encoded
+                    }
+                } else if key == "channels" {
                     values[key] = HomeSection.resolve(raw.text).map(\.rawValue).joined(separator:",")
                 } else if key == "firstCodec" || key == "secondCodec" {
                     if let codec = VideoCodec(rawValue:raw.text) { values[key] = codec.rawValue }

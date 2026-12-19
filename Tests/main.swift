@@ -3761,6 +3761,63 @@ private func checkDrawer() {
 checkDrawer()
 
 
+// PlayerKeyboardPolicyTest, CustomShortcutPolicyTest and FullscreenKeyboardPolicy.
+do {
+    var keys = PlayerKeyMap()
+    func mapping(_ expanded:Bool = false,_ locked:Bool = false,_ active:Bool = true) -> [PlayerKey:PlayerKeyAction] {
+        keys.bindings(enabled:active,locked:locked,expanded:expanded,custom:true,exit:active)
+    }
+    let table = mapping()
+    let full = mapping(true)
+    check(mapping(true,true) == [PlayerKey("l"):.slot(.lock)],"only L unlocks a locked player")
+    check(mapping(false,false,false).isEmpty && mapping(true,true,false).isEmpty,"inactive inputs have no shortcuts")
+    check(table[PlayerKey("esc")] == nil && full[PlayerKey("esc")] == .exit,"escape belongs to an expanded player")
+    check(table[PlayerKey("k")] == .slot(.play) && table[PlayerKey("enter")] == .slot(.fullscreen),"default aliases")
+    check(table[PlayerKey("j")] == .step(-10) && table[PlayerKey("right")] == .step(5),"short and long defaults")
+    check(full[PlayerKey("left",shift:true)] == .step(-10) && full[PlayerKey("right",shift:true)] == .step(10),"long steps")
+    check(full[PlayerKey("1",shift:true)] == .rate(1) && full[PlayerKey("2",shift:true)] == .rate(2),"speed keys")
+    check(PlayerKeyAction.step(-10).destination(clock:2,duration:10) == 0 &&
+          PlayerKeyAction.step(10).destination(clock:4,duration:10) == 10,"seek limits")
+    check(PlayerKeyAction.digit(2).destination(clock:0,duration:.nan) == nil &&
+          PlayerKeyAction.step(10).destination(clock:5,duration:0) == nil,"wait for duration")
+    for digit in 0...9 {
+        let time = table[PlayerKey(String(digit))]?.destination(clock:10,duration:300) ?? -1
+        check(abs(time-Double(digit*30)) < 0.001,"number seeks to a fraction of the entire video")
+    }
+    for slot in PlayerShortcut.allCases {
+        check(mapping(slot == .lock)[PlayerKey(slot.defaultKey)] == .slot(slot),"default player binding \(slot)")
+    }
+    keys.bind(PlayerKey("f"),to:.play)
+    check(keys[.fullscreen] == PlayerKey("space") && keys[.play] == PlayerKey("f"),"conflict swaps both reachable controls")
+    check(mapping()[PlayerKey("k")] == nil && mapping()[PlayerKey("enter")] == nil,"customized shortcuts disable aliases")
+    var alternate = PlayerKeyMap()
+    alternate.bind(PlayerKey("p"),to:.mute)
+    alternate.bind(PlayerKey("p"),to:.play)
+    check(alternate[.mute] == PlayerKey("m") && alternate[.play] == PlayerKey("p"),"release an occupied custom shortcut to its default")
+    alternate.bind(PlayerKey("m"),to:.fullscreen)
+    alternate.bind(PlayerKey("f"),to:.next)
+    check(alternate[.mute] == PlayerKey("]") && PlayerKeyMap(alternate.encoded) == alternate,
+          "keep all actions accessible when the original key is already used elsewhere")
+    for invalid in ["[]","{}","null","false"] {
+        let record = #"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"keyboardControls":true,"playerKeyboardOverrides":\#(invalid)}}}"#
+        let imported = try ConfigProfile.inspect(Data(record.utf8))
+        check(imported[PlayerKeyMap.preference] == nil,"ignore a malformed preference without resetting shortcuts")
+    }
+    let reset = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"playerKeyboardOverrides":""}}}"#.utf8))
+    check(reset[PlayerKeyMap.preference] as? String == "","explicitly reset shortcuts")
+    keys.bind(PlayerKey("p",shift:true),to:.lock)
+    check(mapping(true,true) == [PlayerKey("p",shift:true):.slot(.lock)],"custom unlock binding")
+    check(PlayerKeyMap(keys.encoded) == keys,"keyboard preferences survive relaunch")
+    keys.bind(PlayerKey("esc"),to:.mute)
+    check(keys[.mute] == PlayerKey("m"),"never assign escape")
+    keys.bind(PlayerKey("1"),to:.mute)
+    check(mapping()[PlayerKey("1")] == .slot(.mute),"custom slot overrides a numeric shortcut")
+    for raw in [#"{"play":{"name":"m","shift":false}}"#,#"{"play":{"name":"esc","shift":false}}"#,
+                #"{"bad":{"name":"a","shift":true}}"#,"false","[]",String(repeating:"0",count:4200)] {
+        check(PlayerKeyMap(raw) == nil,"reject conflicting, reserved or malformed shortcut mappings")
+    }
+}
+
 // PlayerErrorRecoveryPolicy / PlaybackStallRecoveryPolicy. Keep the last
 // selected URL through one local recovery. Only the URL branch consumes URLs.
 do {

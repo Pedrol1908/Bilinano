@@ -2,6 +2,30 @@
 import SwiftUI
 import AVKit
 
+private struct PlayerFramePreview:Identifiable {
+    let id = UUID()
+    let image:UIImage
+    let title:String
+}
+private struct PlayerFrameSheet:View {
+    let capture:PlayerFramePreview
+    @Environment(\.dismiss) private var dismiss
+    var body:some View {
+        let frame = Image(uiImage:capture.image)
+        NavigationStack {
+            VStack(spacing:18) {
+                frame.resizable().scaledToFit().accessibilityLabel("视频画面")
+                Text(capture.title).font(.subheadline).lineLimit(2)
+                ShareLink(item:frame,preview:SharePreview(capture.title,image:frame)) {
+                    Label("分享画面",systemImage:"square.and.arrow.up")
+                }.buttonStyle(.borderedProminent)
+            }.padding()
+            .navigationTitle("视频截图").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
+
 struct BulletSelection:Identifiable {
     let id = UUID()
     let row:Bullet
@@ -568,6 +592,10 @@ struct DetailPlayer: View {
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @State private var expanded = false
     @State private var portraitAction = false
+    @State private var theater = false
+    @State private var shot:PlayerFramePreview?
+    @State private var capturing:Task<Void,Never>?
+    @State private var captureTicket:UUID?
     @State private var inlinePlayer = InlinePlayerMotion()
     @AppStorage("pauseOnPlayerCollapse") private var pauseOnFold = false
     @AppStorage("reduceMotion") private var steadyPlayer = false
@@ -605,7 +633,7 @@ struct DetailPlayer: View {
         return actionInFlight.contains(id)
     }
     private var editing:Bool {
-        area == 1 || drawerOpen || commentsOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
+        (area == 1 && !expanded) || drawerOpen || commentsOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
             coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
     }
     private var playbackLayout:some View {
@@ -613,11 +641,14 @@ struct DetailPlayer: View {
             let landscape = geo.size.width > geo.size.height * 1.15
             let tabletPolicy = TabletVideoLayoutPolicy.resolve(widthDp: Int(geo.size.width), heightDp: Int(geo.size.height))
             let infoWidth = geo.size.width * CGFloat(1 - tabletPolicy.primaryRatio)
-            let split = !expanded && landscape && geo.size.height >= 320 && infoWidth >= 280 && widePanel
+            let split = !expanded && !theater && landscape && geo.size.height >= 320 && infoWidth >= 280 && widePanel
             HStack(spacing:0) {
                 VStack(spacing:0) {
                     let tall = custom && entry.portrait
-                    let preferred = min(geo.size.height * (tall ? 0.56 : 0.48),geo.size.width * (tall ? 1.28 : 9/16))
+                    let standard = min(geo.size.height * (tall ? 0.56 : 0.48),geo.size.width * (tall ? 1.28 : 9/16))
+                    let wide = TabletVideoLayoutPolicy.theaterPlayerSize(availableWidthDp:Double(geo.size.width),
+                        screenHeightDp:Int(geo.size.height),theater:true,tabletop:false,maxWidthDp:tabletPolicy.playerMaxWidthDp)
+                    let preferred = theater ? max(standard,min(CGFloat(wide.height),geo.size.height*0.68)) : standard
                     let pane = inlinePane(geo.size,expandedHeight:preferred,portrait:!landscape)
                     let height = expanded || split ? geo.size.height : preferred - CGFloat(pane.travel)
                     let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty)
@@ -702,6 +733,7 @@ struct DetailPlayer: View {
         .onAppear { leavingDetail = false }
         .onChange(of:returnTouchActive) { if !returnTouchActive { cancelReturn() } }
         .onChange(of:entry.key) {
+            cancelCapture()
             cancelReturn(reset:true)
             commentsOpen = false
             commentsLeft = false
@@ -807,19 +839,69 @@ struct DetailPlayer: View {
             }
         }
     }
+    private func cancelCapture() {
+        captureTicket = nil
+        capturing?.cancel()
+        capturing = nil
+        shot = nil
+    }
+    private func keyboardAction(_ slot:PlayerShortcut) {
+        guard acceptsInput,!engine.controlsLocked,phase == .active else { return }
+        switch slot {
+        case .fullscreen:
+            guard custom else { return }
+            if !expanded { portraitAction = false }
+            expanded.toggle()
+        case .theater:
+            guard !expanded else { return }
+            theater.toggle()
+            inlinePlayer.expand(engine:engine,reduced:reduceReturnMotion || steadyPlayer)
+            engine.showFeedback(.message(theater ? "影院模式" : "普通模式","rectangle.expand.vertical"))
+        case .screenshot:
+            guard capturing == nil else { return }
+            let token = UUID()
+            captureTicket = token
+            capturing = Task { @MainActor in
+                defer { if captureTicket == token { capturing = nil; captureTicket = nil } }
+                do {
+                    let image = try await engine.currentFrame()
+                    guard !Task.isCancelled,captureTicket == token,phase == .active,acceptsInput else { return }
+                    shot = PlayerFramePreview(image:image,title:entry.title)
+                } catch is CancellationError {
+                } catch {
+                    if !Task.isCancelled,captureTicket == token,phase == .active,acceptsInput {
+                        engine.notice = "当前画面无法截取"
+                    }
+                }
+            }
+        case .like,.coin,.favorite,.triple:
+            guard !actionBusy,!engine.offline,entry.aid > 0 else { return }
+            guard let request = target else { library.showLogin = true; return }
+            switch slot {
+            case .like:
+                guard reactions?.liked != nil else { return }
+                Task { await change(request,follow:nil) }
+            case .coin: coinTarget = request
+            case .favorite: updatingFolders = request
+            case .triple:
+                if reactions?.liked != nil { tripleTarget = request }
+            default: break
+            }
+        default: break
+        }
+    }
     private var acceptsInput:Bool {
-        !engine.controlsLocked && !editing && !showInformation && !showingCaptions &&
-        !library.showLogin && showSummary == nil && !leavingDetail && !engine.inPictureInPicture &&
+        !editing && !showInformation && !showingCaptions &&
+        !sponsorCompose && !videoNotes && shot == nil && engine.selectedBullet == nil && !library.privacy.locked &&
+        relatedRoute == nil && descriptionRoute == nil && !library.showLogin && showSummary == nil && !leavingDetail && !engine.inPictureInPicture &&
         engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary
     }
     private var drawerUnavailable:Bool {
         engine.storyPrompt != nil || engine.controlsLocked || engine.inPictureInPicture || engine.error != nil
     }
     private var playbackSession:some View {
-        playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput,expanded:expanded,
-            escapeEnabled:expanded && !editing && !showInformation && !showingCaptions && !tools &&
-                !soundtrack && !showingSummary && showSummary == nil && !library.showLogin && engine.storyPrompt == nil,
-            exitExpanded:{ expanded = false }))
+        playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput,expanded:expanded,custom:custom,
+            escapeEnabled:expanded && acceptsInput,exitExpanded:{ expanded = false },pageAction:keyboardAction))
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
         .onAppear { enterPlayback() }
@@ -827,6 +909,7 @@ struct DetailPlayer: View {
         .onChange(of:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords]) { projectRelated() }
         .onChange(of:engine.inPictureInPicture) {
             if engine.inPictureInPicture {
+                cancelCapture()
                 commentsOpen = false
                 drawerOpen = false
                 engine.selectedBullet = nil
@@ -855,6 +938,7 @@ struct DetailPlayer: View {
             drawerOpen = false
         }
         .onChange(of:library.historyScope) {
+            cancelCapture()
             updatingFolders = nil; unfollow = nil; coinTarget = nil; tripleTarget = nil; confirmation = nil
             relatedSource = []; relatedKey = ""; restoreScroll = nil; awaitingAnchor = nil
             commentsOpen = false
@@ -862,6 +946,7 @@ struct DetailPlayer: View {
             if heldParent != nil || !engine.reloadAfterLogin() { close() }
         }
         .onDisappear {
+            cancelCapture()
             guard engine.seat.detail == token else { return }
             let handoff = PlaybackHandoff.onDetailDisappear(fullScreen: !expanded && engine.inFullScreen, pictureInPicture: engine.inPictureInPicture, handedOff: library.pictureOwner?.delegate.engine === engine)
             if handoff == .stop {
@@ -949,6 +1034,8 @@ struct DetailPlayer: View {
         .sheet(isPresented:$showingCaptions) {
             CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
         }
+        .sheet(item:$shot) { capture in PlayerFrameSheet(capture:capture) }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { cancelCapture() } }
         .sheet(isPresented:$sponsorCompose) { SponsorBlockCompose(engine:engine) }
         .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine,collection:showCollection) }
         .sheet(isPresented:$showInformation) { PlaybackInformationPanel(engine:engine) }

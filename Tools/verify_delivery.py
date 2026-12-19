@@ -340,6 +340,15 @@ def check_portrait_output(trace, process, used):
             abs(sizes[3][0] - sizes[5][0]) <= 1 and sizes[3][0] < sizes[0][0])
 
 
+def check_hardware_keys(recovery, samples):
+    rows = re.findall(r"\bKeyboard pid=([1-9]\d*) injected=1 paused=(\d{5})/(\d{4,5})/(\d{5}) "
+                      r"twoTrackMute=1 volume=1 rate=2>1 frame=160x90 cid=1>2>1 edge=stop plays=3\.(?=\s|$)", recovery or "")
+    if (len(rows) != 1 or recovery.count("Keyboard pid=") != 1 or len(samples) < 3 or
+            not samples[2] or samples[2][1] != rows[0][0]):
+        return False
+    return all(abs(int(value)-target) <= 150 for value,target in zip(rows[0][1:], (15000,10000,20000)))
+
+
 def check_media_faults(recovery, samples):
     if not recovery or recovery.count("Faults pid=") != 1 or len(samples) < 3 or not samples[2]:
         return False
@@ -544,6 +553,8 @@ def verify_preview(preview, build, report=None):
                           "Missing or inconsistent paused output evidence")
             report.expect(check_pending_start(recovery, samples),
                           "Missing or inconsistent startup commands, timing or recovery process")
+        if build >= 156:
+            report.expect(check_hardware_keys(recovery, samples), "Missing or inconsistent keyboard playback evidence")
         if build >= 155:
             report.expect(check_media_faults(recovery, samples), "Missing or inconsistent media timeout evidence")
         if build >= 153:

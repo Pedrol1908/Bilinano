@@ -3226,6 +3226,90 @@ import MediaPlayer
         case video(Media,back:Bool)
     }
 
+    // PlayerKeyboardPolicy and VideoPlayerSectionHosts. Bracket keys
+    // navigate only the current BV's own parts, independently of headset mode.
+    private var ownsKeyInput:Bool {
+        guard let library,library.activeVideo === self,owner == library.account?.id,
+              historyScope == library.historyScope,!library.privacy.locked,displacedIntent == nil,
+              ready,!busy,!audioOnly,!live,!storySwitching,storyPrompt == nil,!usingProjection,
+              !inPictureInPicture,!interruption.active,error == nil else { return false }
+        return true
+    }
+
+    @discardableResult func applyPlayerKey(_ action:PlayerKeyAction) -> PlayerShortcut? {
+        guard ownsKeyInput else { return nil }
+        guard !controlsLocked || action == .slot(.lock) else { return nil }
+        switch action {
+        case .step,.digit:
+            if let time = action.destination(clock:clock,duration:duration) {
+                seek(time)
+                controlsPulse &+= 1
+            }
+        case .volume(let sign):
+            if sign > 0 && userMuted { setUserMute(false) }
+            adjustVolume(Float(sign)*0.05)
+            showFeedback(.volume(PlayerFeedback.percentage(Double(volume)),muted:userMuted))
+        case .rate(let multiple):
+            speed(Float(multiple))
+            showFeedback(.speed(rate,temporary:false,lockable:false))
+        case .exit: break
+        case .slot(let slot):
+            switch slot {
+            case .play:
+                if requestedPlay || playing || buffering { pause() } else { play() }
+                controlsPulse &+= 1
+            case .mute:
+                setUserMute(!userMuted)
+                showFeedback(.volume(PlayerFeedback.percentage(Double(volume)),muted:userMuted))
+            case .lock: lockControls(!controlsLocked)
+            case .previous,.next:
+                let forward = slot == .next
+                guard let source,source.interactive != true,
+                      let index = PlayerRemoteSession.adjacent(current:parts.firstIndex(where:{ $0.id == source.cid }),
+                                                               count:parts.count,next:forward,wrap:false),
+                      let row = episodeGuide.groups.flatMap(\.rows).first(where:{
+                          $0.part && $0.item.bv == source.bv && $0.item.cid == parts[index].id
+                      }) else {
+                    showFeedback(.message(forward ? "已经是最后一分 P" : "已经是第一分 P",forward ? "forward.end" : "backward.end"))
+                    return nil
+                }
+                selectEpisode(row)
+            default: return slot
+            }
+        }
+        return nil
+    }
+
+    func currentFrame() async throws -> UIImage {
+        guard ownsKeyInput,!controlsLocked,firstFrame,let item = player.currentItem else {
+            throw Failure("画面尚未就绪")
+        }
+        let token = iteration
+        let instant = item.currentTime()
+        let asset = item.asset
+        do {
+            guard instant.isNumeric,try await asset.load(.hasProtectedContent) == false else {
+                throw Failure("当前视频无法截取画面")
+            }
+            try Task.checkCancellation()
+            guard iteration == token,player.currentItem === item,ownsKeyInput else { throw CancellationError() }
+            let generator = AVAssetImageGenerator(asset:asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width:3840,height:3840)
+            let tolerance = CMTime(value:1,timescale:15)
+            generator.requestedTimeToleranceBefore = tolerance
+            generator.requestedTimeToleranceAfter = tolerance
+            let frame = try await generator.image(at:instant)
+            try Task.checkCancellation()
+            guard iteration == token,player.currentItem === item,ownsKeyInput,!controlsLocked else { throw CancellationError() }
+            return UIImage(cgImage:frame.image)
+        } catch {
+            guard !Task.isCancelled,iteration == token,player.currentItem === item,ownsKeyInput,
+                  !controlsLocked else { throw CancellationError() }
+            throw error
+        }
+    }
+
     private var controlsThisSession:Bool {
         guard let library,library.remoteOwner === self,remoteSession?.id == iteration,
               owner == library.account?.id,historyScope == library.historyScope,
@@ -4477,6 +4561,86 @@ extension Transport {
             "manual=\(playCommands-before)@\(resumed) cache=\(local) offlineRetry=1 audioTimeout=1 removed=stop."
     }
 
+    // Key identities are simulated. The seek, frame, speed and episode
+    // transitions below run against the actual pair of cached sample tracks.
+    private func exerciseKeyInput() async throws -> String {
+        let map = PlayerKeyMap()
+        let bindings = map.bindings(enabled:true,locked:false,expanded:false,custom:true,exit:false)
+        func press(_ key:String,_ shift:Bool = false) throws {
+            guard let action = bindings[PlayerKey(key,shift:shift)],applyPlayerKey(action) == nil else {
+                throw Failure("无法分发播放快捷键 \(key)")
+            }
+        }
+        func position(_ time:Double) async throws -> Int {
+            for _ in 0..<100 {
+                try await Task.sleep(for:.milliseconds(90))
+                if error != nil { break }
+                if firstFrame,settledPreviewSeek(at:time),!requestedPlay {
+                    return Int((player.currentTime().seconds*1000).rounded())
+                }
+            }
+            throw Failure("键盘定位未保留双轨暂停 \(time) \(playbackDiagnostics)")
+        }
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey:"recentRate")
+        let muted = userMuted
+        let before = playCommands
+        let initialRate = rate
+        let initialLevel = volume
+        defer {
+            setUserMute(muted)
+            adjustVolume(initialLevel-volume)
+            speed(initialRate)
+            if let previous { defaults.set(previous,forKey:"recentRate") }
+            else { defaults.removeObject(forKey:"recentRate") }
+        }
+        guard ownsKeyInput,offline,source?.cid == 1 else { throw Failure("缓存快捷键会话未就绪") }
+        try press("space")
+        try press("5")
+        let a = try await position(15)
+        try press("left")
+        let b = try await position(10)
+        try press("right",true)
+        let c = try await position(20)
+        try press("j")
+        _ = try await position(10)
+        try press("m")
+        guard player.isMuted == !muted,sound.isMuted == !muted else { throw Failure("静音未覆盖两轨") }
+        try press("m")
+        try press("down")
+        guard volume < initialLevel else { throw Failure("键盘音量没有减小") }
+        try press("up")
+        try press("2",true)
+        guard rate == 2,abs(volume-initialLevel) < 0.001,userMuted == muted,playCommands == before else {
+            throw Failure("音量与调速改变了暂停状态")
+        }
+        let captured = try await currentFrame()
+        guard let image = captured.cgImage,image.width == 160,image.height == 90,
+              settledPreviewSeek(at:10),playCommands == before else { throw Failure("缓存截图尺寸错误或位置改变") }
+        try press("1",true)
+        try press("k")
+        for _ in 0..<90 {
+            try await Task.sleep(for:.milliseconds(100))
+            if hasAdvancingTracks,clock > 10.6 { break }
+        }
+        guard hasAdvancingTracks,clock > 10.6,rate == 1,playCommands == before+1 else { throw Failure("键盘恢复未能同步播放") }
+        for (key,cid) in [("]",2),("[",1)] {
+            try press(key)
+            for _ in 0..<100 {
+                try await Task.sleep(for:.milliseconds(100))
+                if error != nil || (hasAdvancingTracks && firstFrame && source?.cid == cid && clock > 0.5) { break }
+            }
+            guard ownsKeyInput,offline,source?.cid == cid,firstFrame,hasAdvancingTracks,clock > 0.5 else {
+                throw Failure("快捷键切分 P 失败 \(cid) \(playbackDiagnostics)")
+            }
+        }
+        let token = iteration
+        try press("[")
+        guard iteration == token,playCommands == before+3 else { throw Failure("首个分 P 不应回绕或跳转队列") }
+        return "Keyboard pid=\(ProcessInfo.processInfo.processIdentifier) injected=1 paused=\(a)/\(b)/\(c) " +
+            "twoTrackMute=1 volume=1 rate=2>1 frame=\(image.width)x\(image.height) cid=1>2>1 edge=stop plays=\(playCommands-before)."
+    }
+
     private func exerciseCachedParts(_ library:Library,video:URL,audio:URL) async throws -> (sessions:String,faults:String) {
         let manager = FileManager.default
         let bv = "BV" + String(UUID().uuidString.prefix(8)) + "00"
@@ -4502,6 +4666,7 @@ extension Transport {
         library.stored.append(contentsOf:created)
         let faults = try await exerciseMediaFaults(created[0],library:library)
         let starts = try await exercisePendingStart(created[0].item,library:library)
+        let keyboard = try await exerciseKeyInput()
         start(created[0].item,library:library,jump:2,continuing:true)
         for cid in [1,2,1] {
             if cid != source?.cid {
@@ -4520,7 +4685,7 @@ extension Transport {
             }
         }
         let remote = try await exerciseMediaButtons(library)
-        return (starts + " " + remote,faults)
+        return (starts + " " + remote,faults + " " + keyboard)
     }
     // The simulator cannot press a Bluetooth headset. Drive the same input
     // function used by MPRemoteCommandCenter while both media tracks are real.

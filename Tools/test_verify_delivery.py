@@ -101,6 +101,9 @@ def write_preview(folder, build=133):
         startup += ("Faults pid=1002 injected=1 route=3>2>2 retry=1>stop paused=7000/7000 "
                     "denied=401/412/-1013/-1012 paired=2 stale=0 manual=1@7984 cache=9000 offlineRetry=1 audioTimeout=1 removed=stop. "
                     "Flac pid=1002 injected=1 mirrors=2 selected=30251 actual=30232 video=kept advanced=850. ")
+    if build >= 156:
+        startup += ("Keyboard pid=1002 injected=1 paused=15000/10000/20000 twoTrackMute=1 "
+                    "volume=1 rate=2>1 frame=160x90 cid=1>2>1 edge=stop plays=3. ")
     (folder / "recovery-check.txt").write_text(
         "Recovery passed: manual override with three synchronized advances. manual pause and denied resumption. " + startup + "api=0 video=0 audio=0 clock=42\n",
         encoding="utf-8")
@@ -454,6 +457,24 @@ class VerifyDeliveryTests(unittest.TestCase):
             issues = V.verify_preview(preview, 154).problems
             self.assertTrue(any("portrait-large.png" in x for x in issues))
             self.assertTrue(any("portrait resize evidence" in x for x in issues))
+
+    def test_keyboard_playback_requires_matching_process_and_clock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=156)
+            self.assertEqual(V.verify_preview(preview, 156).problems, [])
+            report = preview / "recovery-check.txt"
+            trace = report.read_text(encoding="utf-8")
+            samples = [None, None, re.match(r"(\d+)", "1002")]
+            self.assertTrue(V.check_hardware_keys(trace, samples))
+            for old,new in [("Keyboard pid=1002","Keyboard pid=1055"), ("15000/10000","15000/7000"),
+                            ("frame=160x90","frame=90x160"), ("twoTrackMute=1","twoTrackMute=0"),
+                            ("rate=2>1","rate=2>2"), ("edge=stop","edge=wrap"), ("plays=3.","plays=4."),
+                            ("volume=1","volume=0"), ("cid=1>2>1","cid=1>1>1")]:
+                self.assertFalse(V.check_hardware_keys(trace.replace(old, new), samples))
+            self.assertFalse(V.check_hardware_keys(trace + trace, samples))
+            self.assertFalse(V.check_hardware_keys(None, samples))
+            report.write_text(trace.replace("frame=160x90","frame=90x160"), encoding="utf-8")
+            self.assertTrue(any("keyboard playback evidence" in x for x in V.verify_preview(preview, 156).problems))
 
     def test_timeout_recovery_uses_one_route_and_stops_on_denial(self):
         with tempfile.TemporaryDirectory() as tmp:
