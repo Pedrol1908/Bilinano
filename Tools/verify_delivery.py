@@ -195,7 +195,7 @@ def _player_png(report, preview, name, hashes):
     else:
         hashes[digest] = name + ".png"
     report.note("  [显示尺寸] %s %d × %d" % (name + ".png", info.display_width, info.display_height))
-    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume", "player-folded", "player-mini", "player-restored"):
+    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume", "player-folded", "player-mini", "player-restored", "picture-restored"):
         report.expect(info.orientation in (None, 1), "Unexpected inline screenshot orientation: %s" % name)
         report.expect(info.display_width < info.display_height, "Player screenshot direction mismatch: " + name)
     else:
@@ -307,6 +307,19 @@ def check_pending_start(recovery, samples):
         elif plays != 0 or not 1650 <= position <= 2350:
             return False
     return True
+
+
+def check_picture_return(trace, process, used):
+    if not trace or not process:
+        return False
+    info = re.fullmatch(r"\s*(\d+)\s+.+/BiliPai\.app/BiliPai\s*", process)
+    sample = re.fullmatch(r"Picture passed: callbacks simulated pid=(\d+) replies=10100 "
+                          r"clocks=(\d{4})/(\d{4})/(\d{4})/(\d{4}) plays=0 cid=1>2 next=(\d{4,5}) plays=1 released=1", trace.strip())
+    if not info or not sample or sample[1] != info[1] or info[1] in used or int(info[1]) < 1:
+        return False
+    v, a, vv, aa, next_ms = map(int, sample.groups()[1:])
+    return (max(abs(v-vv), abs(a-aa)) <= 50 and max(abs(v-6000), abs(vv-6000)) <= 160 and
+            max(abs(a-6000), abs(aa-6000)) <= 210 and 2800 <= next_ms < 30000)
 
 
 def check_mini_handoff(trace, log):
@@ -469,6 +482,15 @@ def verify_preview(preview, build, report=None):
         verify_cold(preview, report, jobs, hashes)
     if build >= 136:
         verify_listen(preview, report, jobs, hashes)
+    if build >= 151:
+        _player_png(report, preview, "picture-restored", hashes)
+        previous = [*jobs]
+        for filename in ("listen-jobs.txt", "fixture-cold-job.txt"):
+            previous.extend((report.read(preview / filename) or "").splitlines())
+        used = {line.split()[0] for line in previous if line.strip()}
+        report.expect(check_picture_return(report.read(preview / "picture-check.txt"),
+                                           report.read(preview / "picture-job.txt"), used),
+                      "Missing or inconsistent simulated picture restore evidence")
     launch = report.read(preview / "launch.txt")
     if launch is not None:
         report.expect("io.github.pedrol1908.bilipai" in launch, "Launch record mismatch")

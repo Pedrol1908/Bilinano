@@ -604,7 +604,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     func updateUIViewController(_ container:UIViewController,context:Context) {
         guard let controller = Self.native(container) else { return }
         guard engine.ownsDisplay(controller) else { return }
-        controller.canStartPictureInPictureAutomaticallyFromInline = automaticPicture
+        controller.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && automaticPicture
         if controller.player !== activePlayer { controller.player = activePlayer }
         context.coordinator.updateLayers(landscape:landscape,host:bulletHost)
         context.coordinator.axis = axis
@@ -897,6 +897,10 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController) {
             engine.beginPicture(playerViewController,delegate:self)
+        }
+        func playerViewController(_ playerViewController:AVPlayerViewController,
+             restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:@escaping (Bool) -> Void) {
+            engine.restorePicture(playerViewController,completion:completionHandler)
         }
         func playerViewControllerDidStopPictureInPicture(_ playerViewController:AVPlayerViewController) {
             engine.finishPicture(playerViewController)

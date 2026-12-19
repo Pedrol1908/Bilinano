@@ -41,6 +41,7 @@ private struct Shelf: Codable {
     @ObservationIgnored var pictureOwner:Transport.PictureSession?
     @ObservationIgnored weak var activeVideo:Transport?
     var mini:MiniSession?
+    var resumedVideo:MiniResume?
     func closeMini(_ session:MiniSession) {
         guard mini?.id == session.id,session.engine.seat.take(session.id,detail:nil) else { return }
         mini = nil
@@ -99,6 +100,7 @@ private struct Shelf: Codable {
     }
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
         if scope != historyScope {
+            if let active = activeVideo,active.inPictureInPicture || active.requestingPicture { active.stop() }
             if let mini { closeMini(mini) }
             resetTemporaryQueue()
         }

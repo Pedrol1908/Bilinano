@@ -168,6 +168,12 @@ def write_preview(folder, build=133):
     (folder / "player-tests.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
     trace = ["missing 404"] + ["/%s 206 range" % asset for asset in V.ASSETS]
     (folder / "http-trace.txt").write_text("\n".join(trace) + "\n", encoding="utf-8")
+    if build >= 151:
+        (folder / "picture-restored.png").write_bytes(png_bytes(800, 1500, color=(87, 101, 113)))
+        (folder / "picture-job.txt").write_text("3120 /Applications/BiliPai.app/BiliPai\n", encoding="utf-8")
+        (folder / "picture-check.txt").write_text(
+            "Picture passed: callbacks simulated pid=3120 replies=10100 clocks=6000/6001/6000/6001 "
+            "plays=0 cid=1>2 next=3250 plays=1 released=1\n", encoding="utf-8")
     if build >= 135:
         (folder / "fixture-cold.png").write_bytes(png_bytes(800, 1500, color=(66, 193, 127)))
         (folder / "fixture-cold-job.txt").write_text("2000 /private/var/mobile/BiliPai.app/BiliPai\n", encoding="utf-8")
@@ -407,6 +413,24 @@ class VerifyDeliveryTests(unittest.TestCase):
                     self.assertFalse(V.check_mini_handoff(trace.replace(old, new, 1), log.replace(old, new, 1)))
             self.assertFalse(V.check_mini_handoff(trace + trace, log + trace))
             self.assertFalse(V.check_mini_handoff(trace, log.replace("again v=5250", "again v=5251")))
+
+    def test_simulated_picture_restore_requires_new_process_and_exact_replies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=151)
+            self.assertEqual(V.verify_preview(preview, 151).problems, [])
+            path = preview / "picture-check.txt"
+            trace = path.read_text(encoding="utf-8")
+            job = (preview / "picture-job.txt").read_text(encoding="utf-8")
+            for old, new in [("3120", "3121"), ("10100", "11100"), ("6000", "6200"),
+                             ("6001", "6100"), ("plays=0", "plays=1"), ("cid=1>2", "cid=1>1"),
+                             ("3250", "2150"), ("released=1", "released=0")]:
+                self.assertFalse(V.check_picture_return(trace.replace(old, new, 1), job, set()))
+            self.assertFalse(V.check_picture_return(trace, job, {"3120"}))
+            (preview / "picture-restored.png").unlink()
+            path.write_text(trace * 2, encoding="utf-8")
+            errors = V.verify_preview(preview, 151).problems
+            for message in ("picture-restored.png", "simulated picture restore"):
+                self.assertTrue(any(message in problem for problem in errors))
 
     def test_mini_handoff_artifacts_since_build_150(self):
         with tempfile.TemporaryDirectory() as tmp:

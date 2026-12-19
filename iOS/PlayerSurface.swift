@@ -211,6 +211,7 @@ struct PlayerSurface: View {
     }
     let close: () -> Void
     let mini:(() -> Void)?
+    let preferPicture:Bool
     let captions: () -> Void
     let parts: () -> Void
     let sponsor: () -> Void
@@ -264,7 +265,7 @@ struct PlayerSurface: View {
             }
             Spacer(minLength:4)
             if let mini,!expanded {
-                button("pip.enter","应用内小窗",mini).accessibilityIdentifier("pai-mini")
+                button("pip.enter",preferPicture ? "桌面画中画" : "应用内小窗",mini).accessibilityIdentifier("pai-mini")
                     #if DEBUG && targetEnvironment(simulator)
                     .accessibilityValue(engine.miniProof)
                     #endif
@@ -286,7 +287,7 @@ struct PlayerSurface: View {
             }
             Menu {
                 if let mini,expanded {
-                    Button(action:mini) { Label("应用内小窗",systemImage:"pip.enter") }
+                    Button(action:mini) { Label(preferPicture ? "桌面画中画" : "应用内小窗",systemImage:"pip.enter") }
                 }
                 Button(action:sponsor) { Label("标记社区片段",systemImage:"plus.rectangle.on.rectangle") }
                 Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }

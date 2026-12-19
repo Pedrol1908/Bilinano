@@ -43,21 +43,21 @@ struct MiniPlayerHost:ViewModifier {
     @Environment(\.scenePhase) private var phase
     @AppStorage("backgroundPlaybackEnabled") private var background = true
     @AppStorage("stopPlaybackOnExit") private var stop = false
-    @State private var resumed:MiniResume?
     func body(content:Content) -> some View {
-        content.overlay {
+        @Bindable var model = library
+        return content.overlay {
             if let mini = library.mini,mini.current(library),!library.privacy.enabled || phase == .active {
                 MiniOverlay(session:mini) { full in returnToVideo(mini,full:full) }
                     .id(mini.id)
             }
         }
-        .fullScreenCover(item:$resumed) { destination in
+        .fullScreenCover(item:$model.resumedVideo) { destination in
             let session = destination.session
             NavigationStack {
                 if session.scope == library.historyScope,!library.privacy.locked {
                     DetailPlayer(item:destination.media,playlist:session.engine.playlist,
                                  watchLater:session.engine.watchLater,resume:destination) {
-                        if resumed?.id == destination.id { resumed = nil }
+                        if library.resumedVideo?.id == destination.id { library.resumedVideo = nil }
                     }
                 }
             }
@@ -68,23 +68,25 @@ struct MiniPlayerHost:ViewModifier {
             guard phase == .background else { return }
             if library.privacy.enabled { invalidate() }
             if !background || stop {
-                if let video = library.activeVideo,!video.inPictureInPicture { video.pause() }
+                if let video = library.activeVideo,!video.inPictureInPicture,!video.requestingPicture { video.pause() }
             }
         }
     }
     private func returnToVideo(_ mini:MiniSession,full:Bool) {
-        guard resumed == nil,mini.current(library),!mini.engine.inPictureInPicture,
+        guard library.resumedVideo == nil,mini.current(library),!mini.engine.inPictureInPicture,
               let item = mini.engine.source else { return }
         let destination = MiniResume(session:mini,media:item,expanded:full)
         guard mini.engine.seat.take(mini.id,detail:destination.id) else { return }
         library.mini = nil
-        resumed = destination
+        library.resumedVideo = destination
     }
     private func invalidate() {
+        if library.privacy.locked,let active = library.activeVideo,
+           active.inPictureInPicture || active.requestingPicture { active.stop() }
         if let current = library.mini { library.closeMini(current) }
-        if let destination = resumed {
+        if let destination = library.resumedVideo {
             if destination.session.engine.seat.detail == destination.id { destination.session.engine.stop() }
-            resumed = nil
+            library.resumedVideo = nil
         }
     }
 }
@@ -109,7 +111,7 @@ private struct MiniOutput:UIViewControllerRepresentable {
     }
     func updateUIViewController(_ view:AVPlayerViewController,context:Context) {
         guard engine.ownsDisplay(view) else { return }
-        view.canStartPictureInPictureAutomaticallyFromInline = (MiniPlayerMode(rawValue:mode) ?? .off)
+        view.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && (MiniPlayerMode(rawValue:mode) ?? .off)
             .allowsSystem(active:true,stop:stop,background:background)
         if view.player !== player { view.player = player }
     }
@@ -185,6 +187,9 @@ private struct MiniOverlay:View {
                 Button("快退 10 秒") { action { skip(-10) } }
                 Button("快进 10 秒") { action { skip(10) } }
             }
+            if engine.canRequestPicture {
+                Button { action { engine.requestPicture() } } label: { Label("桌面画中画",systemImage:"pip.enter") }
+            }
             Button("收起到屏幕边缘") { action { stash = .right } }
             Button("关闭小窗",role:.destructive) { action { library.closeMini(session) } }
         } label: {
@@ -255,7 +260,7 @@ private struct MiniOverlay:View {
             if engine.error != nil {
                 Button("返回详情重试") { action { restore(false) } }.font(.caption)
                     .foregroundStyle(.white).buttonStyle(.bordered)
-            } else if engine.buffering || engine.busy { ProgressView().tint(.white).allowsHitTesting(false) }
+            } else if engine.requestingPicture || engine.buffering || engine.busy { ProgressView().tint(.white).allowsHitTesting(false) }
             if chrome || moving { controls(box) }
         }
         .background(.black)
@@ -308,6 +313,9 @@ private struct MiniOverlay:View {
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .animation(reduceMotion ? nil : .easeOut(duration:0.18),value:stash)
         }
+        .alert("画中画",isPresented:Binding(get:{ engine.pictureFailure != nil },set:{ if !$0 { engine.pictureFailure = nil } })) {
+            Button("好") { engine.pictureFailure = nil }
+        } message: { Text(engine.pictureFailure ?? "") }
         .onChange(of:engine.playing) { reveal() }
         .onChange(of:engine.inPictureInPicture) { reveal() }
         .onChange(of:moving) { if !moving { armed = nil } }
@@ -320,6 +328,43 @@ private struct MiniOverlay:View {
 }
 
 #if DEBUG && targetEnvironment(simulator)
+// A simulator calls the production AVKit delegates on a real push and pop.
+// This validates the app's replies, not the availability of system PiP.
+struct PictureRestoreCheck:View {
+    @Environment(Library.self) private var library
+    @State private var open = false
+    @State private var started = false
+    var body:some View {
+        NavigationStack {
+            Text("画中画还原回调检查")
+                .navigationDestination(isPresented:$open) {
+                    DetailPlayer(item:SampleTransfer.sample,jump:6,firstPlay:false)
+                }
+        }
+        .onChange(of:library.ready,initial:true) {
+            guard library.ready,!started else { return }
+            started = true
+            Task { @MainActor in
+                do {
+                    guard library.account == nil,library.stored.contains(where:{ $0.id == SampleTransfer.sample.key }) else {
+                        throw Failure("需要访客离线双轨样本")
+                    }
+                    open = true
+                    for _ in 0..<120 {
+                        if library.activeVideo?.firstFrame == true { break }
+                        try await Task.sleep(for:.milliseconds(120))
+                    }
+                    guard let engine = library.activeVideo else { throw Failure("没有详情播放器") }
+                    let result = try await engine.exercisePictureCallbacks(library) { open = false }
+                    PlaybackCheck.report(result,name:"picture")
+                } catch {
+                    PlaybackCheck.report("Picture failed \(error.localizedDescription)",name:"picture")
+                }
+            }
+        }
+    }
+}
+
 struct MiniPlayerPreview:View {
     @Environment(Library.self) private var library
     @State private var open = false

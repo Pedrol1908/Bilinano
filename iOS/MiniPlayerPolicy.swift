@@ -7,8 +7,24 @@ enum MiniPlayerMode: Int, CaseIterable {
     func allowsMini(active:Bool,navigating:Bool,stop:Bool,background:Bool,explicit:Bool) -> Bool {
         active && !navigating && (explicit || (!stop && background && (self == .inApp || self == .both)))
     }
+    func preferSystem(supported:Bool) -> Bool {
+        supported && (self == .system || self == .both)
+    }
     func allowsSystem(active:Bool,stop:Bool,background:Bool) -> Bool {
-        active && !stop && background && (self == .system || self == .both)
+        active && !stop && background && preferSystem(supported:true)
+    }
+}
+
+// Only the session that handed off its output can re-open a detached detail.
+enum PictureReturn {
+    case refuse, keep, rebuild
+    static func pauseAfterFailure(backgrounded:Bool,background:Bool,stop:Bool) -> Bool {
+        backgrounded && (!background || stop)
+    }
+    static func target(current:Bool,authorized:Bool,attached:Bool,restoring:Bool,otherPresentation:Bool) -> Self {
+        guard current,authorized,!restoring else { return .refuse }
+        if attached { return .keep }
+        return otherPresentation ? .refuse : .rebuild
     }
 }
 

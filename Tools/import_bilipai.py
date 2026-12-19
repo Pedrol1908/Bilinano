@@ -204,6 +204,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "SystemPicture.swift": "MainActivity VideoDetailScreen MiniPlayerManager PlayerPipEntryAction LivePlayerPipPolicy",
     "MiniPlayerPolicy.swift MiniPlayer.swift": "MiniPlayerManager MiniPlayerOverlay MiniPlayerOverlayLayoutPolicy MiniPlayerOverlayPositionPolicy MiniPlayerOverlayChromePolicy MiniPlayerOverlayShellPolicy MiniPlayerOverlayPollingPolicy PlayerPipEntryAction SettingsManager",
     "VideoTriplePolicy.swift VideoTripleSheet.swift": "ApiClient AppSignUtils VideoActionSection ActionRepository VideoEngagementViewModel VideoInteractionUseCase VideoActionFeedbackPolicy VideoActionFeedbackMessagePolicy TripleActionVisualStatePolicy TripleActionMotionSpec VideoTriplePressState FavoriteFolderIdPolicy",
     "PlayerActions.swift VideoFolderSheet.swift": "ActionRepository UserActionRepository VideoEngagementViewModel VideoActionCountText VideoPlaybackViewModel VideoPlaybackPolicies VideoDetailFavoriteFolderOverlayAdapter FavoriteFolderIdPolicy FavoriteModels ListModels",
@@ -293,6 +294,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SystemPicture.swift": ["PlayerPipEntryActionTest","MainActivityPipRenderPolicyTest","VideoDetailPipPlayerLayerPolicyTest","VideoDetailPipOverlayPolicyTest","LivePlayerPipPolicyTest"],
     "MiniPlayerPolicy.swift MiniPlayer.swift": ["MiniPlayerManagerLeakCleanupTest","MiniPlayerOverlayLayoutPolicyTest","MiniPlayerOverlayPositionPolicyTest","MiniPlayerOverlayChromePolicyTest","MiniPlayerOverlayShellPolicyTest","PlayerPipEntryActionTest"],
     "Network.swift Account.swift": ["ProfileLayoutPolicyTest"],
     "Catalog.swift Explore.swift": ["BangumiSectionMergePolicyTest","BangumiExternalPlaylistPolicyTest","BangumiResumePolicyTest","BangumiSeasonActionPolicyTest"],

@@ -1,13 +1,25 @@
 {
+  "SystemPicture.swift": [
+    "app/src/main/java/com/android/purebilibili/MainActivity.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryAction.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlayerPipPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryActionTest.kt",
+    "app/src/test/java/com/android/purebilibili/MainActivityPipRenderPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailPipPlayerLayerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailPipOverlayPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/live/LivePlayerPipPolicyTest.kt"
+  ],
   "MiniPlayerPolicy.swift MiniPlayer.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryAction.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayLayoutPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPositionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayChromePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayShellPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPollingPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryAction.kt",
     "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerManagerLeakCleanupTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayLayoutPolicyTest.kt",
@@ -821,6 +833,7 @@
   ],
   "Transport.swift PlaybackUI.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/feedback/VideoActionFeedbackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCodecSessionPolicy.kt",
@@ -867,7 +880,6 @@
     "core-player/src/main/java/com/android/purebilibili/core/player/PlaybackProgressManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SharedContentRepository.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/QualitySelectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnFallbackRace.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlaybackSessionEffects.kt",

@@ -31,6 +31,8 @@ struct BiliPaiApp: App {
                     NavigationStack { PushSettings() }
                 } else if ProcessInfo.processInfo.arguments.contains("--plugins") {
                     NavigationStack { PluginSettings() }.task { await ScriptRuntime.verifyCookbook() }
+                } else if ProcessInfo.processInfo.arguments.contains("--picture-check") {
+                    PictureRestoreCheck()
                 } else if ProcessInfo.processInfo.arguments.contains("--mini-check") {
                     MiniPlayerPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("--surface-check") {

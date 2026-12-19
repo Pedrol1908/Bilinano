@@ -42,13 +42,105 @@ import MediaPlayer
     }
     @ObservationIgnored var seat = VideoSeat()
     @ObservationIgnored private var detachedPicture = false
+    @ObservationIgnored private var pictureDriver:SystemPicture?
+    @ObservationIgnored private var pictureRestore:Task<Void,Never>?
+    @ObservationIgnored private var restoringID:UUID?
+    private(set) var requestingPicture = false
+    var pictureFailure:String?
+    private var validPictureOwner:Bool {
+        guard let library,library.activeVideo === self,let source,source.interactive != true,
+              historyScope == library.historyScope,owner == library.account?.id,
+              !library.privacy.locked,!audioOnly,!usingProjection,!player.isExternalPlaybackActive else { return false }
+        return true
+    }
+    var canRequestPicture:Bool {
+        guard !requestingPicture,!inPictureInPicture,ready,error == nil,!audioOnly,
+              !storySwitching,storyPrompt == nil,!controlsLocked,validPictureOwner else { return false }
+        return AVPictureInPictureController.isPictureInPictureSupported()
+    }
+    func requestPicture() {
+        guard canRequestPicture,pictureDriver == nil else { return }
+        guard let display,display.player === player,let driver = SystemPicture(engine:self,host:display) else {
+            pictureFailure = "当前窗口暂时不能启动画中画，请返回播放页重试"
+            return
+        }
+        pictureFailure = nil
+        requestingPicture = true
+        pictureDriver = driver
+        driver.start()
+    }
+    func pictureRequestStarted(_ driver:SystemPicture) {
+        if driver === pictureDriver { requestingPicture = false }
+    }
+    func pictureRequestEnded(_ driver:SystemPicture,from controller:AVPlayerViewController?,failed:Bool) {
+        guard driver === pictureDriver else { return }
+        driver.discard()
+        requestingPicture = false
+        pictureDriver = nil
+        if let controller { finishPicture(controller) }
+        if failed,validPictureOwner {
+            let prefs = UserDefaults.standard
+            if PictureReturn.pauseAfterFailure(backgrounded:UIApplication.shared.applicationState == .background,
+                background:prefs.object(forKey:"backgroundPlaybackEnabled") as? Bool ?? true,
+                stop:prefs.bool(forKey:"stopPlaybackOnExit")) { pause() }
+            pictureFailure = "系统未能启动画中画，请检查系统设置，或改用应用内小窗"
+        }
+    }
+    func restorePicture(_ controller:AVPlayerViewController,completion:@escaping (Bool) -> Void) {
+        guard let library,let scope = historyScope,let source else { completion(false); return }
+        let current = library.pictureOwner?.controller === controller && library.activeVideo === self &&
+            controller.player === player && inPictureInPicture
+        let authorized = scope == library.historyScope && owner == library.account?.id && !library.privacy.locked
+        let visible = !detachedPicture && display === controller && controller.viewIfLoaded?.window != nil
+        let result = PictureReturn.target(current:current,authorized:authorized,attached:visible,
+            restoring:restoringID != nil,otherPresentation:library.resumedVideo != nil || library.mini != nil)
+        switch result {
+        case .refuse: completion(false)
+        case .keep: completion(true)
+        case .rebuild:
+            let session = MiniSession(engine:self,scope:scope)
+            let destination = MiniResume(session:session,media:source,expanded:false)
+            let token = destination.id
+            let start = iteration
+            seat.enter(token)
+            restoringID = token
+            library.resumedVideo = destination
+            // AVKit expects exactly one reply. A successful reply requires a
+            // new visible host with the same active media and history scope.
+            pictureRestore = Task { @MainActor [weak self,weak library] in
+                var success = false
+                defer {
+                    if let self,self.restoringID == token {
+                        self.restoringID = nil
+                        self.pictureRestore = nil
+                        if !success,library?.resumedVideo?.id == token {
+                            library?.resumedVideo = nil
+                            if self.iteration == start,self.seat.detail == token { self.stop() }
+                        }
+                    }
+                    completion(success)
+                }
+                for _ in 0..<60 {
+                    guard let self,let library,!Task.isCancelled,self.restoringID == token,
+                          self.iteration == start,self.seat.detail == token,library.resumedVideo?.id == token,
+                          self.validPictureOwner,library.historyScope == scope else { return }
+                    if let next = self.display,next !== controller,next.player === self.player,
+                       next.viewIfLoaded?.window != nil {
+                        success = true
+                        return
+                    }
+                    do { try await Task.sleep(for:.milliseconds(50)) } catch { return }
+                }
+            }
+        }
+    }
     func ownsDisplay(_ controller:AVPlayerViewController?) -> Bool {
         controller != nil && controller === display
     }
     var supportsMini:Bool {
         guard let library,let source else { return false }
         return ready && !busy && !audioOnly && !live && !usingProjection && !player.isExternalPlaybackActive &&
-            error == nil && !inPictureInPicture && !controlsLocked && !storySwitching && story == nil &&
+            error == nil && !inPictureInPicture && !requestingPicture && !controlsLocked && !storySwitching && story == nil &&
             storyPrompt == nil && source.interactive != true && library.activeVideo === self &&
             historyScope == library.historyScope && owner == library.account?.id && !library.privacy.locked
     }
@@ -74,7 +166,7 @@ import MediaPlayer
         miniDisplay = mini
         #endif
         guard display !== controller else { detachedPicture = false; return }
-        endPictureOwnership()
+        if restoringID == nil { endPictureOwnership() }
         display = controller
         surfaceWatch = SurfaceWatch()
         // A new AVKit host must not inherit the previous host's transform cache.
@@ -83,7 +175,7 @@ import MediaPlayer
     }
     func beginPicture(_ controller:AVPlayerViewController,delegate:NativePlayer.Coordinator) {
         guard controller === display,controller.player === player,player.currentItem != nil,
-              let library,library.activeVideo === self,historyScope == library.historyScope else { return }
+              validPictureOwner,let library else { return }
         if let previous = library.pictureOwner,previous.delegate.engine !== self {
             previous.delegate.engine.stop()
         }
@@ -95,17 +187,26 @@ import MediaPlayer
         surfaceWatch = SurfaceWatch()
     }
     private func endPictureOwnership() {
+        pictureRestore?.cancel()
+        pictureRestore = nil
+        if let id = restoringID,library?.resumedVideo?.id == id { library?.resumedVideo = nil }
+        restoringID = nil
+        pictureDriver?.discard()
+        pictureDriver = nil
+        requestingPicture = false
         if let session = library?.pictureOwner,session.delegate.engine === self {
-            if detachedPicture { session.controller.delegate = nil }
+            if detachedPicture {
+                session.controller.delegate = nil
+                if session.controller !== display { session.controller.player = nil }
+            }
             library?.pictureOwner = nil
         }
         detachedPicture = false
         inPictureInPicture = false
     }
     func finishPicture(_ controller:AVPlayerViewController) {
-        guard controller === display,inPictureInPicture,
-              library?.pictureOwner?.controller === controller else { return }
-        let ownerGone = detachedPicture
+        guard inPictureInPicture,library?.pictureOwner?.controller === controller else { return }
+        let ownerGone = detachedPicture && (display == nil || controller === display)
         endPictureOwnership()
         surfaceWatch = SurfaceWatch()
         if ownerGone {
@@ -119,6 +220,7 @@ import MediaPlayer
             detachedPicture = true
             return
         }
+        if requestingPicture { endPictureOwnership() }
         display = nil
         surfaceWatch = SurfaceWatch()
     }
@@ -560,7 +662,15 @@ import MediaPlayer
         return library.videoQueue
     }
     var recommendations:[Media] = []
-    var relatedPlaybackIntent:Bool { requestedPlay && !interruption.active && error == nil }
+    @ObservationIgnored private var displacedIntent:Bool?
+    var relatedPlaybackIntent:Bool { (displacedIntent ?? requestedPlay) && !interruption.active && error == nil }
+    private func giveWay() {
+        // A child can appear one transition before its parent's onDisappear.
+        // Preserve what the parent was doing, silence both tracks immediately.
+        let resume = relatedPlaybackIntent
+        pause()
+        displacedIntent = resume
+    }
     var canShowDrawer:Bool {
         guard let source,let library else { return false }
         return !audioOnly && !offline && !live && !usingProjection && !watchLater && playlist.isEmpty &&
@@ -1031,10 +1141,9 @@ import MediaPlayer
     func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false) {
         if let old = library.mini,old.engine !== self { library.closeMini(old) }
         if let active = library.pictureOwner?.delegate.engine,active !== self { active.stop() }
-        if !audioOnly {
-            library.listener.pause()
-            library.activeVideo = self
-        }
+        if let other = library.activeVideo,other !== self { other.giveWay() }
+        if !audioOnly { library.listener.pause() }
+        library.activeVideo = audioOnly ? nil : self
         let deadline = countdown
         let stopAtEnd = afterCurrent
         let partOrigin = continuing && part != nil && canShowDrawer && source?.bv == input.bv
@@ -1042,6 +1151,7 @@ import MediaPlayer
         let replace = error != nil || player.status == .failed || sound.status == .failed ||
             player.currentItem?.status == .failed || sound.currentItem?.status == .failed
         resetPlayback()
+        displacedIntent = nil
         if replace { discardFailedPlayers() }
         self.library = library
         heartbeat = PlaybackHeartbeat()
@@ -1946,6 +2056,10 @@ import MediaPlayer
 
     private func tick() -> Bool {
         guard let main = player.currentItem else { return false }
+        if displacedIntent != nil {
+            if player.rate != 0 || sound.rate != 0 { pause() }
+            return true
+        }
         let failedVideo = main.status == .failed || player.status == .failed
         let failedAudio = sound.currentItem != nil && (sound.currentItem?.status == .failed || sound.status == .failed)
         if failedVideo || failedAudio {
@@ -2400,7 +2514,11 @@ import MediaPlayer
         adjustVolume(0)
     }
     func play() {
-        if audioOnly,let library,let current = library.mini { library.closeMini(current) }
+        guard displacedIntent == nil else { return }
+        if audioOnly,let library {
+            if let current = library.mini { library.closeMini(current) }
+            else if let active = library.activeVideo,active !== self { return }
+        }
         guard ready else {
             if busy,!interruption.active,error == nil { requestedPlay = true }
             return
@@ -2775,6 +2893,7 @@ import MediaPlayer
     private func resetPlayback() {
         invalidateFoldPause()
         endPictureOwnership()
+        pictureFailure = nil
         controlsLocked = false
         iteration = UUID()
         clearJumpSuggestion()
@@ -2930,7 +3049,8 @@ import MediaPlayer
         for (command,handler) in bindings {
             let target = command.addTarget { [weak self] _ in
                 Task { @MainActor in
-                    guard let self,self.iteration == token,self.owner == self.library?.account?.id else { return }
+                    guard let self,self.iteration == token,self.owner == self.library?.account?.id,
+                          self.library?.activeVideo == nil else { return }
                     handler(self)
                 }
                 return .success
@@ -3552,6 +3672,109 @@ extension Transport {
         }
         return "Startup pid=\(ProcessInfo.processInfo.processIdentifier) " + results.joined(separator:" ") + "."
     }
+    func exercisePictureCallbacks(_ library:Library,pop:() -> Void) async throws -> String {
+        guard ProcessInfo.processInfo.arguments.contains("--picture-check"),library.account == nil else { throw Failure("访客模拟器检查未启用") }
+        for _ in 0..<60 {
+            if settledPreviewSeek(at:6),display?.isReadyForDisplay == true { break }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        guard offline,let prior = display,let delegate = prior.delegate as? NativePlayer.Coordinator,
+              let video = player.currentItem,let audio = sound.currentItem,let first = seat.detail,
+              prior.isReadyForDisplay,settledPreviewSeek(at:6),playCommands == 0 else {
+            throw Failure("暂停的双轨详情未就绪")
+        }
+        let before = [video.currentTime().seconds,audio.currentTime().seconds]
+        let start = iteration
+        var replies:[Bool] = []
+        func restore(_ delegate:NativePlayer.Coordinator,_ controller:AVPlayerViewController) {
+            delegate.playerViewController(controller,restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:{ replies.append($0) })
+        }
+        delegate.playerViewControllerWillStartPictureInPicture(prior)
+        restore(delegate,prior)
+        guard inPictureInPicture,replies == [true] else { throw Failure("没有复用可见详情") }
+        pop()
+        for _ in 0..<100 {
+            if detachedPicture { break }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        guard detachedPicture,library.pictureOwner?.controller === prior else { throw Failure("页面退出时未保留画中画") }
+        restore(delegate,prior)
+        restore(delegate,prior)
+        for _ in 0..<80 {
+            if replies.count == 3 { break }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        guard replies == [true,false,true],let next = display,next !== prior,let second = seat.detail,second != first,
+              let current = next.delegate as? NativePlayer.Coordinator,library.resumedVideo?.id == second else {
+            throw Failure("重建详情回调异常 \(replies)")
+        }
+        delegate.playerViewControllerDidStopPictureInPicture(prior)
+        guard !inPictureInPicture,library.pictureOwner == nil else { throw Failure("旧画中画仍有持有者") }
+        for _ in 0..<80 {
+            if next.isReadyForDisplay,next.viewIfLoaded?.window != nil,settledPreviewSeek(at:6) { break }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        current.playerViewControllerWillStartPictureInPicture(next)
+        delegate.playerViewControllerDidStopPictureInPicture(prior)
+        restore(delegate,prior)
+        guard iteration == start,inPictureInPicture,library.pictureOwner?.controller === next,
+              player.currentItem === video,sound.currentItem === audio,playCommands == 0,
+              next.isReadyForDisplay,settledPreviewSeek(at:6),replies == [true,false,true,false] else {
+            throw Failure("旧输出干扰了还原后的播放")
+        }
+        current.playerViewControllerDidStopPictureInPicture(next)
+        try await Task.sleep(for:.milliseconds(650))
+        let after = [video.currentTime().seconds,audio.currentTime().seconds]
+        guard !inPictureInPicture,next.isReadyForDisplay,settledPreviewSeek(at:6),playCommands == 0,
+              zip(before,after).allSatisfy({ abs($0.0-$0.1) < 0.05 }) else { throw Failure("还原后没有保留暂停") }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("picture-captured.txt")
+        PlaybackCheck.report("Visible \(pid)",name:"picture-ready")
+        for _ in 0..<250 {
+            if (try? String(contentsOf:path,encoding:.utf8)) == String(pid) { break }
+            try await Task.sleep(for:.milliseconds(120))
+        }
+        guard (try? String(contentsOf:path,encoding:.utf8)) == String(pid),
+              let copy = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }),let soundFile = copy.audio else {
+            throw Failure("没有同进程还原画面或双轨样本")
+        }
+        // A different CID starts while the previous system window is active.
+        // Delayed callbacks from its old controller must not pause that part.
+        var part = copy.item
+        part.cid = 2
+        let item = SavedVideo(item:part,separateAudio:true,bytes:0)
+        let manager = FileManager.default
+        guard item.id != copy.id,!manager.fileExists(atPath:item.folder.path),let track = item.audio else { throw Failure("测试缓存冲突") }
+        try manager.createDirectory(at:item.folder,withIntermediateDirectories:true)
+        let replacement = Transport()
+        defer {
+            replacement.stop()
+            library.stored.removeAll { $0.id == item.id }
+            library.removeHistory(item.item)
+            try? manager.removeItem(at:item.folder)
+        }
+        try manager.copyItem(at:copy.video,to:item.video)
+        try manager.copyItem(at:soundFile,to:track)
+        library.stored.append(item)
+        current.playerViewControllerWillStartPictureInPicture(next)
+        guard library.pictureOwner?.controller === next else { throw Failure("旧分 P 未交出播放权") }
+        replacement.start(part,library:library,jump:2,forcedPlay:true)
+        current.playerViewControllerDidStopPictureInPicture(next)
+        restore(current,next)
+        for _ in 0..<100 {
+            if replacement.hasAdvancingTracks,replacement.clock > 2.8 { break }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        guard replies == [true,false,true,false,false],player.currentItem == nil,sound.currentItem == nil,
+              player.rate == 0,sound.rate == 0,monitor == nil,finishToken == nil,
+              library.pictureOwner == nil,library.activeVideo === replacement,replacement.source?.cid == part.cid,
+              replacement.hasAdvancingTracks,replacement.clock > 2.8,replacement.playCommands == 1 else {
+            throw Failure("迟到的旧分 P 回调影响了新音源 \(replacement.playbackDiagnostics)")
+        }
+        let times = (before + after).map { String(Int(($0 * 1000).rounded())) }.joined(separator:"/")
+        return "Picture passed: callbacks simulated pid=\(pid) replies=10100 clocks=\(times) plays=0 cid=1>2 next=\(Int(replacement.clock*1000)) plays=1 released=1"
+    }
+
     private func exerciseCachedParts(_ library:Library,video:URL,audio:URL) async throws -> String {
         let manager = FileManager.default
         let bv = "BV" + String(UUID().uuidString.prefix(8)) + "00"

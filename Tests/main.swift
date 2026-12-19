@@ -4271,5 +4271,26 @@ do {
     let landscape = MiniLayout(screen:CGSize(width:844,height:390),aspect:0.2,requested:2000)
     check(landscape.height <= 196.001 && abs(landscape.width / landscape.height - 0.45) < 0.0001,"rotation fits portrait output")
 }
+do {
+    for option in MiniPlayerMode.allCases {
+        check(option.preferSystem(supported:true) == (option == .system || option == .both) &&
+              !option.preferSystem(supported:false),"PiP preference degrades to mini on unsupported devices")
+    }
+    func restorePicture(_ current:Bool = true,_ authorized:Bool = true,_ visible:Bool = true,
+                        _ busy:Bool = false,_ other:Bool = false) -> PictureReturn {
+        PictureReturn.target(current:current,authorized:authorized,attached:visible,restoring:busy,otherPresentation:other)
+    }
+    check(restorePicture() == .keep && restorePicture(true,true,false) == .rebuild,"only detached players need a new detail")
+    check(restorePicture(false) == .refuse && restorePicture(true,false) == .refuse,"stale PiP must not cross accounts")
+    for away in [false,true] {
+        for enabled in [false,true] {
+            for stop in [false,true] {
+                check(PictureReturn.pauseAfterFailure(backgrounded:away,background:enabled,stop:stop) ==
+                      (away && (stop || !enabled)),"system window refusal respects background preference")
+            }
+        }
+    }
+    check(restorePicture(true,true,false,true) == .refuse && restorePicture(true,true,false,false,true) == .refuse,"an existing presentation blocks duplicate returns")
+}
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

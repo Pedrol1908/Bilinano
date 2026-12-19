@@ -453,6 +453,14 @@ struct DetailPlayer: View {
     @State private var token:UUID
     @State private var restoring:Bool
     @State private var miniRequest:Bool?
+    @AppStorage("miniPlayerMode") private var miniMode = 0
+    private var preferPicture:Bool {
+        (MiniPlayerMode(rawValue:miniMode) ?? .off).preferSystem(supported:engine.canRequestPicture)
+    }
+    private func requestWindow() {
+        if preferPicture { engine.requestPicture() }
+        else { leaveVideo(mini:true) }
+    }
     private let finishRestore:(() -> Void)?
     init(item:Media,jump:Int? = nil,playlist:[Media] = [],watchLater:Bool = false,
          firstPlay:Bool? = nil,resume:MiniResume? = nil,finishRestore:(() -> Void)? = nil) {
@@ -817,6 +825,19 @@ struct DetailPlayer: View {
         .onAppear { enterPlayback() }
         .onChange(of:library.ready) { enterPlayback() }
         .onChange(of:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords]) { projectRelated() }
+        .onChange(of:engine.inPictureInPicture) {
+            if engine.inPictureInPicture {
+                commentsOpen = false
+                drawerOpen = false
+                engine.selectedBullet = nil
+            }
+        }
+        .onChange(of:engine.pictureFailure) {
+            if let problem = engine.pictureFailure {
+                engine.pictureFailure = nil
+                engine.notice = problem
+            }
+        }
         .onChange(of:area) { if area != 0 { restoreScroll = nil; awaitingAnchor = nil } }
         .onChange(of:relatedRoute) { if relatedRoute == nil { departure.cancel() } }
         .task(id:custom && playerHeat ? engine.heatKey : "") {
@@ -1004,10 +1025,10 @@ struct DetailPlayer: View {
                          bulletHost:BulletHostState(covered:covered,background:phase == .background,
                                                    dragging:returningVideo,removing:leavingDetail))
                 .id(custom)
-            if custom && !engine.controlsLocked && engine.storyPrompt == nil {
+            if custom && !engine.inPictureInPicture && !engine.controlsLocked && engine.storyPrompt == nil {
                 if engine.error == nil {
                     PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,close:{ leaveVideo() },
-                        mini:engine.supportsMini ? { leaveVideo(mini:true) } : nil,
+                        mini:engine.supportsMini ? { requestWindow() } : nil,preferPicture:preferPicture,
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
                         sponsor:{ sponsorCompose = true },info:{ showInformation = true },
@@ -1020,7 +1041,7 @@ struct DetailPlayer: View {
                     ProgressView().tint(.white)
                     Text(hint).font(.caption).foregroundStyle(.white)
                 }.padding().background(.black.opacity(0.75),in:.rect(cornerRadius:12)).allowsHitTesting(false)
-            } else if engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
+            } else if engine.requestingPicture || engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
             if let prompt = engine.storyPrompt, engine.ready, !engine.inFullScreen {
                 BranchOverlay(engine:engine,question:prompt).id(prompt.id)
             }
@@ -1063,7 +1084,7 @@ struct DetailPlayer: View {
             }
         }
         .overlay(alignment:.topLeading) {
-            if custom && (engine.error != nil || engine.storyPrompt != nil) {
+            if custom && (engine.error != nil || engine.storyPrompt != nil || engine.inPictureInPicture) {
                 Button {
                     if expanded { expanded = false } else { leaveVideo() }
                 } label: {
@@ -1136,7 +1157,7 @@ struct DetailPlayer: View {
                 Group {
                 if area == 1 && entry.aid > 0 && !engine.offline {
                     Discussion(subject:Subject(id:String(entry.aid),type:1),seek:engine.seek,
-                        initial:currentDiscussion,duration:Int(engine.duration))
+                        initial:currentDiscussion,duration:Int(engine.duration),picture:engine.inPictureInPicture)
                         .id(entry.key + library.historyScope.session.uuidString)
                 }
                 else if area == 2 { noteList }
@@ -1331,6 +1352,9 @@ struct DetailPlayer: View {
                 if !custom { RateAction(engine:engine) }
             }
             Menu {
+                if engine.canRequestPicture {
+                    Button { engine.requestPicture() } label: { Label("桌面画中画",systemImage:"pip.enter") }
+                }
                 if !engine.live {
                     if engine.supportsMini {
                         Button { leaveVideo(mini:true) } label: { Label("应用内小窗",systemImage:"pip.enter") }

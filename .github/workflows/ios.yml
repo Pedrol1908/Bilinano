@@ -122,6 +122,8 @@ jobs:
             build/mini-check.txt
             build/mini-crash.ips
             build/mini-failure.log
+            build/picture-check.txt
+            build/picture-job.txt
             build/player-failure.log
             build/player-crash.ips
           if-no-files-found: warn

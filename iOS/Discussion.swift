@@ -173,6 +173,7 @@ struct Discussion: View {
     var initial:VideoCommentPage? = nil
     var duration = 0
     var panel = false
+    var picture = false
     @State private var openedThread: Remark?
     @AppStorage("commentRep") private var rep = false
     @AppStorage("commentPreviewVisible") private var previewVisible = true
@@ -348,6 +349,7 @@ struct Discussion: View {
         .sheet(item:$target,onDismiss:clearReply) { item in
             replyEditor(item)
         }
+        .onChange(of:picture) { if picture { openedThread = nil } }
         .sheet(item:$openedThread) { item in
             NavigationStack {
                 ScrollView {

@@ -185,6 +185,35 @@ check_listen_resume() {
     previous="$pid"
   done
 }
+# Exercise real push/pop and two cached parts. Only AVKit delegate events are simulated.
+check_picture_return() {
+  local root pid n
+  root="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp" || return 1
+  for file in picture-ready-check picture-captured picture-check; do
+    [[ ! -e "$root/$file.txt" ]] || return 1
+  done
+  sim_launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN \
+    --ci-preview --picture-check | tee build/picture-pid.txt || return 1
+  pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' build/picture-pid.txt | tail -1)
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  for n in {1..85}; do
+    [[ -s "$root/picture-ready-check.txt" || -s "$root/picture-check.txt" ]] && break
+    sleep 1
+  done
+  if grep -Fx "Visible $pid" "$root/picture-ready-check.txt"; then
+    capture_screen build/picture-restored.png || return 1
+    printf "%s" "$pid" > "$root/picture-captured.txt"
+  else
+    capture_screen build/picture-diagnostic.png || true
+  fi
+  for n in {1..25}; do
+    [[ -s "$root/picture-check.txt" ]] && break
+    sleep 1
+  done
+  cat "$root/picture-check.txt" | tee build/picture-check.txt || return 1
+  ps -p "$pid" -o pid=,comm= | tee build/picture-job.txt | grep -F BiliPai || return 1
+  grep -F "Picture passed: callbacks simulated pid=$pid replies=10100 " build/picture-check.txt
+}
 for page in "${pages[@]}"; do
   echo "Checking $stage / $page"
   if [[ "$page" == "playback" ]] && ! check_listen_resume; then
@@ -433,6 +462,12 @@ for page in "${pages[@]}"; do
   next_pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' "build/$page-pid.txt" | tail -1)
   [[ "$next_pid" =~ ^[0-9]+$ ]]
   ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
+  if [[ "$page" == "branch" ]]; then
+    if ! check_picture_return; then
+      echo "::error::Picture restore delegate check failed"
+      local_status=1
+    fi
+  fi
   if [[ "$page" == "fixture" ]]; then
     : > build/fixture-cold-job.txt
     if ! cold_replay --fixture-cold fixture-cold fixture-cold-job.txt "$next_pid"; then
