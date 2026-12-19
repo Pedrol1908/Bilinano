@@ -281,7 +281,7 @@ ports = {
     "Transport.swift PlaybackUI.swift": "PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlayerCollapsePlaybackEffect PlayerCollapseAutoPausePolicy VideoDetailInlineCollapseMotion VideoPlayerZoomGestureModifier BangumiCurrentPlaybackTracker BangumiResumePolicy SharedContainerFreeDragPhysics VideoDetailFreeDragReturn VideoDetailTransitionPolicy VideoPlayerDanmakuLoadPolicy VideoDetailResponse VideoInfoDisplayPolicy VideoInfoSection VideoActionFeedbackPolicy VideoCatalogRepository VideoPlaybackViewModel RelatedVideoFilter RelatedVideoPublicationGate VideoDetailParentUiSnapshot DownloadListNavigationPolicy OfflineVideoRoutingPolicy VideoCodecSessionPolicy VideoSettingsPanel VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerSectionPolicy OfflineVideoPlayerScreen VideoDetailEntryWorkHandoff PlaybackLoadResult ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace VideoDetailPlaybackSessionEffects",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
-    "SurfaceOutputPolicy.swift": "VideoPlayerSectionPolicy PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects",
+    "SurfaceOutputPolicy.swift": "VideoPlayerSectionPolicy PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects VideoAspectRatio",
     "TimedDanmakuPolicy.swift": "TimedDanmakuWindow AdvancedDanmakuOverlay",
     "Danmaku.swift": "DanmakuProto DanmakuParser DataManager DanmakuManager DanmakuContentRepository DanmakuPlaybackSyncPolicy VideoDanmakuRenderSurface DanmakuSettingsStore DanmakuSettingsPolicy AdvancedDanmakuData DanmakuMerger DanmakuSegmentWindowPolicy",
     "VideoQueuePolicy.swift PlayerDrawer.swift": "PlaylistManager NextPlaybackResolver EndScreenNextPromptPolicy PlayerUpNextAndDrawerOverlays VideoPlayerSection SettingsManager",
@@ -302,7 +302,7 @@ for target, cases in {
     "Catalog.swift Explore.swift": ["BangumiSectionMergePolicyTest","BangumiExternalPlaylistPolicyTest","BangumiResumePolicyTest","BangumiSeasonActionPolicyTest"],
     "RemotePlaybackPolicy.swift": ["BluetoothAudioExperiencePolicyTest","PlaybackServicePolicyTest","BackgroundPlaybackPolicyTest"],
     "PlaybackSessionPolicy.swift": ["PlaybackPreferencesSettingsTest","PlaybackHeartbeatPolicyTest"],
-    "SurfaceOutputPolicy.swift": ["VideoPlayerSectionPolicyTest","VideoPlayerSurfacePolicyTest"],
+    "SurfaceOutputPolicy.swift": ["VideoPlayerSectionPolicyTest","VideoPlayerSurfacePolicyTest","PlayerViewportResizeUiRegressionTest"],
     "Recovery.swift": ["PlayerLifecyclePlaybackPolicyTest","PlayerErrorRecoveryPolicyTest","PlaybackStallRecoveryPolicyTest"],
     "Social.swift Discussion.swift Activity.swift": ["ReplyComponentsPolicyTest","CommentReplyPreviewTest","CommentReplyTargetPolicyTest"],
     "SubtitlePolicy.swift SubtitleUI.swift": ["BiliSubtitlePolicyTest", "SubtitleOverridePolicyTest", "SubtitleSeekEmulatorTest"],
@@ -339,6 +339,9 @@ for asset in ["player_speed_video.mp4", "player_speed_standard.m4a", "player_spe
     original(path)
     mapping["CachePolicy.swift CacheTransfer.swift CacheViews.swift"].append(path)
     mapping["Transport.swift PlaybackUI.swift"].append(path)
+vertical_sample = "app/src/debug/assets/player_portrait.mp4"
+original(vertical_sample)
+mapping["PlayerViewport.swift"].append(vertical_sample)
 mapping["PluginRules.swift PluginSettings.swift"].extend(samples)
 reader.stdin.close()
 if reader.wait():

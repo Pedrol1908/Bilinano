@@ -594,6 +594,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         native.videoGravity = .resizeAspect
         native.delegate = context.coordinator
         let viewport = custom ? PlayerViewport(native) : nil
+        viewport?.owner = engine
         context.coordinator.install(native,viewport:viewport)
         if let viewport { return viewport }
         return native
@@ -606,7 +607,10 @@ struct NativePlayer: UIViewControllerRepresentable {
         guard let controller = Self.native(container) else { return }
         guard engine.ownsDisplay(controller) else { return }
         controller.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && automaticPicture
-        if controller.player !== activePlayer { controller.player = activePlayer }
+        if controller.player !== activePlayer {
+            controller.player = activePlayer
+            (container as? PlayerViewport)?.refreshPlacement()
+        }
         context.coordinator.updateLayers(landscape:landscape,host:bulletHost)
         context.coordinator.axis = axis
         context.coordinator.pointer = pointer
@@ -780,6 +784,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         func setExpanded(_ enabled:Bool,direction:Int,portrait:Bool) {
             guard enabled != requested else { return }
             requested = enabled
+            viewport?.transition(to:enabled)
             Task { @MainActor [weak self] in
                 guard let self, let controller = self.controller, self.requested == enabled,
                       self.expanded != enabled,self.engine.ownsDisplay(controller) else { return }

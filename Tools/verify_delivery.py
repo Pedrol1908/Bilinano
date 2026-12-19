@@ -195,7 +195,7 @@ def _player_png(report, preview, name, hashes):
     else:
         hashes[digest] = name + ".png"
     report.note("  [显示尺寸] %s %d × %d" % (name + ".png", info.display_width, info.display_height))
-    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume", "player-folded", "player-mini", "player-restored", "picture-restored"):
+    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume", "player-folded", "player-mini", "player-restored", "picture-restored", "portrait-large", "portrait-inline"):
         report.expect(info.orientation in (None, 1), "Unexpected inline screenshot orientation: %s" % name)
         report.expect(info.display_width < info.display_height, "Player screenshot direction mismatch: " + name)
     else:
@@ -314,6 +314,30 @@ def check_pending_start(recovery, samples):
         elif plays != 0 or not 1650 <= position <= 2350:
             return False
     return True
+
+
+def check_portrait_output(trace, process, used):
+    if not trace or not process:
+        return False
+    job = re.fullmatch(r"\s*([1-9]\d*)\s+.+/BiliPai\.app/BiliPai\s*", process)
+    header = re.fullmatch(r"Portrait passed: pid=([1-9]\d*) size=90x160 paused=2 playing=5 plays=1 (.+)", trace.strip())
+    if not job or not header or header[1] != job[1] or header[1] in used:
+        return False
+    entries = header[2].split()
+    if len(entries) != 7:
+        return False
+    sizes = []
+    for index, entry in enumerate(entries):
+        record = re.fullmatch(str(index) + r"=(\d{2,4})/(\d{2,4})@(-?\d{1,5})", entry)
+        if not record:
+            return False
+        wide, small, delta = map(int, record.groups())
+        if small < 100 or wide <= small or (abs(delta) >= 50 if index < 2 else not 100 < delta < 30000):
+            return False
+        sizes.append((wide, small))
+    return (all(abs(small - sizes[0][1]) <= 1 for _, small in sizes) and
+            all(abs(sizes[index][0] - sizes[0][0]) <= 1 for index in (1, 2, 4, 6)) and
+            abs(sizes[3][0] - sizes[5][0]) <= 1 and sizes[3][0] < sizes[0][0])
 
 
 def check_media_keys(recovery, samples):
@@ -521,6 +545,13 @@ def verify_preview(preview, build, report=None):
         report.expect(check_picture_return(report.read(preview / "picture-check.txt"),
                                            report.read(preview / "picture-job.txt"), used),
                       "Missing or inconsistent simulated picture restore evidence")
+        if build >= 154:
+            for tag in ("large", "inline"):
+                _player_png(report, preview, "portrait-" + tag, hashes)
+            used.update(line.split()[0] for line in (report.read(preview / "picture-job.txt") or "").splitlines() if line.strip())
+            report.expect(check_portrait_output(report.read(preview / "portrait-output-check.txt"),
+                                               report.read(preview / "portrait-job.txt"), used),
+                          "Missing or inconsistent portrait resize evidence")
     launch = report.read(preview / "launch.txt")
     if launch is not None:
         report.expect("io.github.pedrol1908.bilipai" in launch, "Launch record mismatch")

@@ -186,6 +186,38 @@ check_listen_resume() {
   done
 }
 # Exercise real push/pop and two cached parts. Only AVKit delegate events are simulated.
+check_portrait_output() {
+  local root pid tag n
+  root="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp" || return 1
+  [[ -s "$root/player_portrait.mp4" && ! -e "$root/portrait-output-check.txt" ]] || return 1
+  for tag in large inline; do
+    [[ ! -e "$root/portrait-$tag-ready-check.txt" && ! -e "$root/portrait-$tag-captured.txt" ]] || return 1
+  done
+  sim_launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN \
+    --ci-preview --portrait-output | tee build/portrait-pid.txt || return 1
+  pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' build/portrait-pid.txt | tail -1)
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  for tag in large inline; do
+    for n in {1..60}; do
+      [[ -s "$root/portrait-$tag-ready-check.txt" || -s "$root/portrait-output-check.txt" ]] && break
+      sleep 1
+    done
+    if ! grep -Fx "Visible $pid" "$root/portrait-$tag-ready-check.txt"; then
+      capture_screen build/portrait-diagnostic.png || true
+      break
+    fi
+    capture_screen "build/portrait-$tag.png" || return 1
+    ps -ww -p "$pid" -o comm= | grep -F "/$udid/" | grep -F 'BiliPai.app/BiliPai' || return 1
+    printf "%s" "$pid" > "$root/portrait-$tag-captured.txt"
+  done
+  for n in {1..55}; do
+    [[ -s "$root/portrait-output-check.txt" ]] && break
+    sleep 1
+  done
+  cat "$root/portrait-output-check.txt" | tee build/portrait-output-check.txt || return 1
+  ps -ww -p "$pid" -o pid=,comm= | tee build/portrait-job.txt | grep -F 'BiliPai.app/BiliPai' || return 1
+  grep -F "Portrait passed: pid=$pid size=90x160 paused=2 playing=5 plays=1 " build/portrait-output-check.txt
+}
 check_picture_return() {
   local root pid n
   root="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp" || return 1
@@ -422,6 +454,7 @@ for page in "${pages[@]}"; do
     mkdir -p "$temp"
     cp Android/app/src/debug/assets/player_speed_{video.mp4,standard.m4a,hires.flac} "$temp/"
     cp Android/app/src/debug/assets/player_parity_en.mp4 "$temp/"
+    cp Android/app/src/debug/assets/player_portrait.mp4 "$temp/"
   fi
   sim_launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN --ci-preview "--$page" | tee "build/$page-pid.txt"
   sleep 9
@@ -463,6 +496,10 @@ for page in "${pages[@]}"; do
   [[ "$next_pid" =~ ^[0-9]+$ ]]
   ps -p "$next_pid" -o pid=,comm= | tee -a build/jobs.txt | grep -F BiliPai
   if [[ "$page" == "branch" ]]; then
+    if ! check_portrait_output; then
+      echo "::error::Portrait output resize or return failed"
+      local_status=1
+    fi
     if ! check_picture_return; then
       echo "::error::Picture restore delegate check failed"
       local_status=1

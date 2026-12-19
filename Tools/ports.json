@@ -365,7 +365,8 @@
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/PlayerZoomGestureUiRegressionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/TwoFingerSpeedGesturePolicyTest.kt",
-    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerZoomAndKeyPolicyTest.kt"
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerZoomAndKeyPolicyTest.kt",
+    "app/src/debug/assets/player_portrait.mp4"
   ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
@@ -923,10 +924,12 @@
   ],
   "SurfaceOutputPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTracker.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfaceRecoveryEffects.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
-    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfacePolicyTest.kt"
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfacePolicyTest.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/PlayerViewportResizeUiRegressionTest.kt"
   ],
   "TimedDanmakuPolicy.swift": [
     "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/TimedDanmakuWindow.kt",

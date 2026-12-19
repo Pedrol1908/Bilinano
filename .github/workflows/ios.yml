@@ -122,6 +122,8 @@ jobs:
             build/mini-check.txt
             build/mini-crash.ips
             build/mini-failure.log
+            build/portrait-output-check.txt
+            build/portrait-job.txt
             build/picture-check.txt
             build/picture-job.txt
             build/player-failure.log

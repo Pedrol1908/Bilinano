@@ -820,6 +820,10 @@ import MediaPlayer
         }
         applyFrame(force:true)
     }
+    func refreshPlacedFrame(_ controller:AVPlayerViewController) {
+        guard ownsDisplay(controller),!inPictureInPicture,controller.player === player else { return }
+        applyFrame(force:true)
+    }
     private func applyFrame(force:Bool = false) {
         guard let display else { return }
         let bounds = screenHost?.bounds.size ?? display.view.bounds.size
@@ -1774,6 +1778,7 @@ import MediaPlayer
                 // reattach our own inline surface, never AVKit's PiP window.
                 if attached { display.player = nil }
                 display.player = player
+                (display.parent as? PlayerViewport)?.refreshPlacement()
             case .replace:
                 if offline {
                     finishRecovery("本机视频没有显示画面，请重试或检查缓存文件",code:0)
@@ -2089,6 +2094,7 @@ import MediaPlayer
         let main = prepared ?? asset(audioOnly ? audio ?? video : video)
         if !separate && !live { main.audioTimePitchAlgorithm = .spectral }
         player.replaceCurrentItem(with: main)
+        (display?.parent as? PlayerViewport)?.refreshPlacement()
         // DASH has a video-only main item. AVKit's mute button controls the
         // primary player, so relay its state to the audio player as well.
         player.isMuted = mutedByUser
@@ -3995,6 +4001,89 @@ extension Transport {
         }
         return "Startup pid=\(ProcessInfo.processInfo.processIdentifier) " + results.joined(separator:" ") + "."
     }
+    func exercisePortrait(inline:CGSize,expanded:CGSize,split:CGSize,
+                          resize:(Bool,Bool) -> Void) async throws -> String {
+        guard ProcessInfo.processInfo.arguments.contains("--portrait-output") else { throw Failure("需要竖屏模拟器样本") }
+        let url = SampleTransfer.file("player_portrait.mp4")
+        let audio = SampleTransfer.file(SampleTransfer.audio)
+        let asset = AVURLAsset(url:url)
+        let sequence = AVMutableComposition()
+        guard let input = try await asset.loadTracks(withMediaType:.video).first,
+              let output = sequence.addMutableTrack(withMediaType:.video,preferredTrackID:kCMPersistentTrackID_Invalid) else {
+            throw Failure("缺少上游竖屏视频")
+        }
+        let span = try await input.load(.timeRange)
+        let rotation = try await input.load(.preferredTransform)
+        guard abs(span.duration.seconds - 3) < 0.1,abs(rotation.b) > 0.9 else { throw Failure("竖屏样本方向或时长不符") }
+        output.preferredTransform = rotation
+        for _ in 0..<10 { try output.insertTimeRange(span,of:input,at:sequence.duration) }
+        let main = AVPlayerItem(asset:sequence)
+        source = SampleTransfer.sample
+        original = source
+        offline = true
+        duration = 30
+        install(video:url,audio:audio,jump:1,autoplay:false,prepared:main)
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let work = FileManager.default.temporaryDirectory
+        guard let host = display,let viewport = host.parent as? PlayerViewport,let track = sound.currentItem else {
+            throw Failure("缺少原始画面输出")
+        }
+        func capture(_ tag:String) async throws {
+            let file = work.appendingPathComponent("portrait-\(tag)-captured.txt")
+            PlaybackCheck.report("Visible \(pid)",name:"portrait-\(tag)-ready")
+            for _ in 0..<300 {
+                if (try? String(contentsOf:file,encoding:.utf8)) == String(pid) { return }
+                try await Task.sleep(for:.milliseconds(120))
+            }
+            throw Failure("竖屏截图未在当前进程完成")
+        }
+        func measured(_ size:CGSize,full:Bool,running:Bool) async throws -> Int {
+            let fit = min(size.width,size.height * 9 / 16)
+            for _ in 0..<95 {
+                try await Task.sleep(for:.milliseconds(80))
+                guard display === host,host.player === player,player.currentItem === main,sound.currentItem === track,
+                      playCommands == (running ? 1 : 0) else { throw Failure("视口切换更换了播放器或播放次数异常") }
+                let bounds = host.view.bounds.size
+                let outer = viewport.view.bounds.size
+                let frame = host.videoBounds
+                if inFullScreen == full,verticalVideo,host.isReadyForDisplay,host.view.window != nil,
+                   abs(outer.width-size.width) < 1,abs(outer.height-size.height) < 1,
+                   abs(bounds.width-size.width) < 1,abs(bounds.height-size.height) < 1,
+                   abs(frame.width-fit) < 3,abs(frame.height-fit * 16 / 9) < 4,
+                   abs(frame.midX-bounds.width/2) < 2,abs(frame.midY-bounds.height/2) < 2,
+                   running ? hasAdvancingTracks : settledPreviewSeek(at:1) {
+                    return Int(frame.width.rounded())
+                }
+            }
+            throw Failure("竖屏尺寸异常 full=\(full) host=\(viewport.view.bounds) native=\(host.view.bounds) video=\(host.videoBounds) \(playbackDiagnostics)")
+        }
+        let small = try await measured(inline,full:false,running:false)
+        var rows:[String] = []
+        for index in 0..<7 {
+            let compact = index == 3 || index == 5
+            let running = index >= 2
+            if index == 2 { play() }
+            let before = player.currentTime().seconds
+            resize(true,compact)
+            let w = try await measured(compact ? split : expanded,full:true,running:running)
+            if index == 0 { try await capture("large") }
+            if running { try await Task.sleep(for:.milliseconds(220)) }
+            resize(false,false)
+            let back = try await measured(inline,full:false,running:running)
+            if index == 0 { try await capture("inline") }
+            let end = player.currentTime().seconds
+            let difference = end-before
+            guard abs(back-small) <= 1,w > back,abs(clock-end) < 0.8,difference.isFinite,
+                  running ? difference > 0.10 : abs(difference) < 0.05 else {
+                throw Failure("竖屏进出丢失画面或播放意图 \(index) \(before) \(end)")
+            }
+            rows.append("\(index)=\(w)/\(back)@\(Int((difference*1000).rounded()))")
+        }
+        guard playCommands == 1,hasAdvancingTracks else { throw Failure("重复进出后双轨未保持播放") }
+        pause()
+        return "Portrait passed: pid=\(pid) size=90x160 paused=2 playing=5 plays=1 " + rows.joined(separator:" ")
+    }
+
     func exercisePictureCallbacks(_ library:Library,pop:() -> Void) async throws -> String {
         guard ProcessInfo.processInfo.arguments.contains("--picture-check"),library.account == nil else { throw Failure("访客模拟器检查未启用") }
         for _ in 0..<60 {

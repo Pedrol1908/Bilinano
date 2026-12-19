@@ -1,12 +1,49 @@
 // GPL-3.0 · VideoPlayerZoomGestureModifier, VideoPlayerSectionPolicy,
 // PlayerZoomGestureUiRegressionTest and TwoFingerSpeedGesturePolicy.
 import AVKit
+import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 
 // The outer view is never transformed. Keep hit testing, captions, danmaku,
 // chapter targets and lock controls fixed while the AVKit child moves.
 @MainActor final class PlayerViewport:UIViewController {
     let native:AVPlayerViewController
+    weak var owner:Transport?
+    private var placement = PlayerPlacement()
+    private var pending:Task<Void,Never>?
+
+    func transition(to expanded:Bool) {
+        guard expanded != placement.expanded else { return }
+        pending?.cancel()
+        placement.transition(expanded)
+        view.setNeedsLayout()
+    }
+    func refreshPlacement() {
+        guard isViewLoaded else { return }
+        view.setNeedsLayout()
+        scheduleRefresh()
+    }
+    private func scheduleRefresh() {
+        pending?.cancel()
+        guard placement.size != nil,let item = native.player?.currentItem else { return }
+        let ticket = placement.revision
+        pending = Task { @MainActor [weak self,weak item] in
+            await Task.yield()
+            guard let self,let item,!Task.isCancelled,self.viewIfLoaded?.window != nil,
+                  self.native.player?.currentItem === item,self.owner?.ownsDisplay(self.native) == true,
+                  self.placement.current(ticket,host:self.view.bounds.size) else { return }
+            self.alignOutput(self.view.bounds)
+            self.native.view.setNeedsLayout()
+            self.owner?.refreshPlacedFrame(self.native)
+        }
+    }
+    private func alignOutput(_ bounds:CGRect) {
+        // A transformed UIView's frame is undefined. Only adjust bounds and center.
+        let size = CGRect(origin:.zero,size:bounds.size)
+        let center = CGPoint(x:bounds.midX,y:bounds.midY)
+        if native.view.bounds != size { native.view.bounds = size }
+        if native.view.center != center { native.view.center = center }
+    }
 
     init(_ player:AVPlayerViewController) {
         native = player
@@ -31,9 +68,11 @@ import UIKit.UIGestureRecognizerSubclass
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // A transformed UIView's frame is undefined. Always set bounds and center.
-        native.view.bounds = CGRect(origin:.zero,size:view.bounds.size)
-        native.view.center = CGPoint(x:view.bounds.midX,y:view.bounds.midY)
+        let bounds = view.bounds
+        let changed = placement.place(bounds.size)
+        guard placement.size == bounds.size else { return }
+        alignOutput(bounds)
+        if changed { scheduleRefresh() }
     }
 }
 
@@ -173,3 +212,41 @@ import UIKit.UIGestureRecognizerSubclass
         super.reset()
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// Render the actual BiliPai portrait MP4 through the same UIKit host as the
+// player page. Geometry changes, rather than player restarts, drive each pass.
+struct PortraitOutputCheck:View {
+    @State private var engine = Transport()
+    @State private var full = false
+    @State private var narrow = false
+    @State private var started = false
+    var body:some View {
+        GeometryReader { proxy in
+            let available = proxy.size
+            let inline = CGSize(width:available.width,height:(available.height * 0.52).rounded(.down))
+            let large = CGSize(width:(available.width * 0.78).rounded(.down),height:available.height)
+            let target = full ? (narrow ? large : available) : inline
+            ZStack(alignment:.top) {
+                Color.black
+                NativePlayer(engine:engine,landscape:false,custom:true,expanded:full,portraitAction:true)
+                    .frame(width:target.width,height:target.height)
+            }.frame(width:available.width,height:available.height)
+                .task {
+                    guard !started else { return }
+                    started = true
+                    do {
+                        let result = try await engine.exercisePortrait(inline:inline,expanded:available,split:large) { wide,compact in
+                            narrow = compact
+                            full = wide
+                        }
+                        PlaybackCheck.report(result,name:"portrait-output")
+                    } catch {
+                        PlaybackCheck.report("Portrait failed: \(error.localizedDescription)",name:"portrait-output")
+                    }
+                }
+        }
+        .onDisappear { engine.stop() }
+    }
+}
+#endif

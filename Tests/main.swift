@@ -4409,5 +4409,27 @@ do {
     check(PlayerRemoteCommand.skip(15).target(clock:8,duration:20,live:true) == nil,"never seek a live stream")
     check(PlayerRemoteCommand.pause.target(clock:8,duration:20,live:false) == nil,"pause cannot seek")
 }
+do {
+    var placement = PlayerPlacement()
+    let small = CGSize(width:922,height:1331)
+    let large = CGSize(width:922,height:1840)
+    check(placement.place(small),"initial host measurement")
+    let old = placement.revision
+    check(!placement.place(.zero) && placement.current(old,host:small),"ignore zero rebind bounds")
+    check(!placement.place(CGSize(width:CGFloat.nan,height:1)) && placement.size == small,"ignore invalid host")
+    for n in 0..<7 {
+        let previous = placement.revision
+        placement.transition(true)
+        check(placement.size == nil && !placement.current(previous,host:small),"forget inline dimensions on entry")
+        check(placement.place(large) && !placement.place(large),"coalesce duplicate measured sizes")
+        let full = placement.revision
+        if n == 3 || n == 5 {
+            check(placement.place(CGSize(width:922,height:2048)) && !placement.current(full,host:large),"ignore replaced fullscreen refresh")
+        }
+        placement.transition(false)
+        check(placement.size == nil && !placement.current(full,host:large),"old fullscreen cannot repair inline output")
+        check(placement.place(small) && !placement.current(old,host:small),"same size after return uses a new revision")
+    }
+}
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

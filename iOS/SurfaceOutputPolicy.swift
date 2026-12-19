@@ -1,6 +1,31 @@
 // GPL-3.0 · VideoPlayerSectionPolicy / VideoPlayerSurfaceRecoveryEffects.
 import Foundation
 
+// VideoPlayerSectionPolicy and VideoAspectRatio (686). The hosting view's
+// final placement owns both dimensions. An AVKit rebind may refresh that size,
+// never replace it with the previous child bounds during a transition.
+struct PlayerPlacement {
+    private(set) var expanded = false
+    private(set) var revision:UInt = 0
+    private(set) var size:CGSize?
+    mutating func transition(_ full:Bool) {
+        guard expanded != full else { return }
+        expanded = full
+        revision &+= 1
+        size = nil
+    }
+    @discardableResult mutating func place(_ bounds:CGSize) -> Bool {
+        guard bounds.width.isFinite,bounds.height.isFinite,bounds.width > 0,bounds.height > 0,
+              size != bounds else { return false }
+        size = bounds
+        revision &+= 1
+        return true
+    }
+    func current(_ ticket:UInt,host:CGSize) -> Bool {
+        revision == ticket && size == host
+    }
+}
+
 // PlaybackFirstFrameTracker and VideoPlayerSurfaceRecoveryEffects. Each watch
 // belongs to just one AVPlayerItem, even if an automatic switch keeps the CID.
 struct SurfaceWatch {

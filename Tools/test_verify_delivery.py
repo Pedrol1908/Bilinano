@@ -174,6 +174,13 @@ def write_preview(folder, build=133):
     (folder / "player-tests.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
     trace = ["missing 404"] + ["/%s 206 range" % asset for asset in V.ASSETS]
     (folder / "http-trace.txt").write_text("\n".join(trace) + "\n", encoding="utf-8")
+    if build >= 154:
+        (folder / "portrait-large.png").write_bytes(png_bytes(800, 1500, color=(203, 118, 75)))
+        (folder / "portrait-inline.png").write_bytes(png_bytes(800, 1500, color=(206, 119, 75)))
+        (folder / "portrait-job.txt").write_text("3141 /Applications/BiliPai.app/BiliPai\n", encoding="utf-8")
+        (folder / "portrait-output-check.txt").write_text(
+            "Portrait passed: pid=3141 size=90x160 paused=2 playing=5 plays=1 0=402/220@0 1=402/220@0 "
+            "2=402/220@474 3=313/220@462 4=402/220@476 5=313/220@411 6=402/220@465\n", encoding="utf-8")
     if build >= 151:
         (folder / "picture-restored.png").write_bytes(png_bytes(800, 1500, color=(87, 101, 113)))
         (folder / "picture-job.txt").write_text("3120 /Applications/BiliPai.app/BiliPai\n", encoding="utf-8")
@@ -424,6 +431,25 @@ class VerifyDeliveryTests(unittest.TestCase):
                     self.assertFalse(V.check_mini_handoff(trace.replace(old, new, 1), log.replace(old, new, 1)))
             self.assertFalse(V.check_mini_handoff(trace + trace, log + trace))
             self.assertFalse(V.check_mini_handoff(trace, log.replace("again v=5250", "again v=5251")))
+
+    def test_portrait_layout_requires_seven_round_trips_and_matching_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=154)
+            self.assertEqual(V.verify_preview(preview, 154).problems, [])
+            report = preview / "portrait-output-check.txt"
+            trace = report.read_text(encoding="utf-8")
+            job = (preview / "portrait-job.txt").read_text(encoding="utf-8")
+            self.assertFalse(V.check_portrait_output(trace, job, {"3141"}))
+            for old, new in [("3141", "3142"), ("paused=2", "paused=3"), ("plays=1","plays=2"),
+                             ("0=402/220@0","0=402/220@150"), ("1=402/220","1=402/402"),
+                             ("2=402/220@474","2=402/220@0"), ("3=313","3=402"),
+                             ("4=402/220","4=402/223"), ("5=313","5=309"), ("6=402/220@465","")]:
+                self.assertFalse(V.check_portrait_output(trace.replace(old,new,1), job, set()))
+            (preview / "portrait-large.png").unlink()
+            report.write_text(trace.replace("plays=1","plays=2"), encoding="utf-8")
+            issues = V.verify_preview(preview, 154).problems
+            self.assertTrue(any("portrait-large.png" in x for x in issues))
+            self.assertTrue(any("portrait resize evidence" in x for x in issues))
 
     def test_remote_media_buttons_reject_stale_commands_and_keep_two_tracks(self):
         with tempfile.TemporaryDirectory() as tmp:
