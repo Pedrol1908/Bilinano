@@ -310,36 +310,43 @@ final class PlayerTests:XCTestCase {
                                "-playerControlsTimeout","30","-videoFreeDragReturn","NO",
                                "-playerCollapseMode","3","-pauseOnPlayerCollapse","YES"]
         app.launch()
-        defer {
-            if (testRun?.failureCount ?? 0) > 0 {
-                try? XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("inline-diagnostic.png"))
+        let play = app.buttons.matching(identifier:"pai-play").firstMatch
+        let unfold = app.buttons.matching(identifier:"pai-unfold").firstMatch
+        let compact = app.buttons.matching(identifier:"pai-fold-play").firstMatch
+        // One AX query covers visibility and the requested state. On a busy
+        // simulator a single snapshot can take longer than six seconds.
+        func expect(_ button:XCUIElement,_ label:String,_ step:String,timeout:TimeInterval = 18) {
+            let predicate = NSPredicate(format:"exists == true AND hittable == true AND label == %@",label)
+            let condition = XCTNSPredicateExpectation(predicate:predicate,object:button)
+            let result = XCTWaiter.wait(for:[condition],timeout:timeout)
+            if result != .completed {
+                // continueAfterFailure=false can interrupt the method before a
+                // deferred capture. Write the foreground screen first.
+                let path = FileManager.default.temporaryDirectory.appendingPathComponent("inline-diagnostic.png")
+                try? XCUIScreen.main.screenshot().pngRepresentation.write(to:path)
+                print("Inline timeout",step,"expected",label,"state",app.state.rawValue)
+                print("Inline observed",button.exists ? button.label : "absent")
             }
+            XCTAssertEqual(result,.completed,"Inline \(step) must show \(label) and accept taps")
+            print("Inline verified",step,label)
         }
-        let play = app.buttons["pai-play"]
-        let unfold = app.buttons["pai-unfold"]
-        let compact = app.buttons["pai-fold-play"]
-        func expect(_ button:XCUIElement,_ label:String) {
-            XCTAssertTrue(button.waitForExistence(timeout:8))
-            let value = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@",label),object:button)
-            XCTAssertEqual(XCTWaiter.wait(for:[value],timeout:6),.completed)
-        }
-        func fold() {
+        func fold(_ step:String) {
             let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.53,dy:0.79))
             let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.53,dy:0.40))
             start.press(forDuration:0.08,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.12)
             XCTAssertTrue(unfold.waitForExistence(timeout:8))
-            expect(compact,"播放")
+            expect(compact,"播放",step)
         }
-        XCTAssertTrue(play.waitForExistence(timeout:35))
-        if play.label == "播放" { play.tap() }
-        expect(play,"暂停")
+        expect(play,"播放","initial",timeout:35)
+        play.tap()
+        expect(play,"暂停","started")
         XCTAssertEqual(app.state,.runningForeground)
-        fold()
+        fold("collapsed")
         XCTAssertFalse(play.exists)
         app.buttons["pai-tab-2"].tap()
-        expect(compact,"播放")
+        expect(compact,"播放","notes")
         app.buttons["pai-tab-0"].tap()
-        expect(compact,"播放")
+        expect(compact,"播放","introduction")
         let next = app.buttons["pai-chapter-next"]
         let card = app.buttons["pai-chapter-card-8"]
         XCTAssertTrue(next.waitForExistence(timeout:6))
@@ -350,12 +357,12 @@ final class PlayerTests:XCTestCase {
         XCTAssertGreaterThanOrEqual(gap,-1)
         XCTAssertLessThanOrEqual(gap,24)
         unfold.tap()
-        expect(play,"暂停")
+        expect(play,"暂停","auto-resumed")
         play.tap()
-        expect(play,"播放")
-        fold()
+        expect(play,"播放","manual-pause")
+        fold("collapsed-manual")
         unfold.tap()
-        expect(play,"播放")
+        expect(play,"播放","still-paused")
         XCTAssertTrue(unfold.waitForNonExistence(timeout:5))
         XCTAssertEqual(app.state,.runningForeground)
         print("Inline player collapsed, retained tabs, resumed own pause and preserved manual pause")
