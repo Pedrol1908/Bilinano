@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "56b1d2d0f3b085c3ffd626bf5ca08c6306cafd62"
+SHA = "e99326dd15bbffca47899d513a8682747a76859e"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -271,7 +271,7 @@ ports = {
     "Policies.swift": "HomeNotInterestedPolicy HomeFeedPinchZoomPolicy FeedGridColumnPreference WatchLaterProgressPolicy PlaybackProgressPolicy",
     "Models.swift": "FeedBatchDownload FormatUtils BangumiModels DynamicModels SearchModels HistoryModels LiveModels FavoriteModels",
     "Network.swift Account.swift": "ProfileScreen ProfileLayoutPolicy LiveRepository VideoCastPolicy FeedBatchDownload ApiClient LoginRiskPolicy LoginActivityRequestPolicy SessionRepository LoginViewModel LoginModels HistoryRepository WatchLaterRepository",
-    "DashPolicy.swift TrackControls.swift": "BangumiRepository VideoCodecSessionPolicy VideoQuality VideoResponse PlayerSettingsStore AudioStreamModels AudioStreamSelectionPolicy AdaptiveDashTrackPolicy VideoLoadPolicy BottomControlBar VideoSettingsPanel DownloadPreferenceControls",
+    "DashPolicy.swift TrackControls.swift": "PlaybackQualityDiscovery BangumiRepository VideoCodecSessionPolicy VideoQuality VideoResponse PlayerSettingsStore AudioStreamModels AudioStreamSelectionPolicy AdaptiveDashTrackPolicy VideoLoadPolicy BottomControlBar VideoSettingsPanel DownloadPreferenceControls",
     "Catalog.swift Explore.swift": "DownloadManager CdnUrlClassifier VideoResponse VideoCatalogRepository VideoRepository LiveRepository SearchRepository SuggestionRequests SearchScreen BangumiRepository BangumiSeasonActionPolicy BangumiResumePolicy BangumiDetailScreen BangumiDetailEpisodePanels BangumiDetailComponents SubtitleContentRepository",
     "PlaybackSessionPolicy.swift": "PlaybackHeartbeatPolicy HistoryRepository AppSignUtils BackgroundAudioService PlayHistoryStore AudioPlaybackProgressStore ListenVideoScreen PlaybackPreferencesSettings VideoPlaybackViewModel",
     "Library.swift": "BangumiCurrentPlaybackTracker BangumiResumePolicy ListenVideoScreen PlayHistoryStore PlaybackPreferencesSettings PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
@@ -294,6 +294,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "DashPolicy.swift TrackControls.swift": ["PlaybackQualityDiscoveryTest"],
     "SystemPicture.swift": ["PlayerPipEntryActionTest","MainActivityPipRenderPolicyTest","VideoDetailPipPlayerLayerPolicyTest","VideoDetailPipOverlayPolicyTest","LivePlayerPipPolicyTest"],
     "MiniPlayerPolicy.swift MiniPlayer.swift": ["MiniPlayerManagerLeakCleanupTest","MiniPlayerOverlayLayoutPolicyTest","MiniPlayerOverlayPositionPolicyTest","MiniPlayerOverlayChromePolicyTest","MiniPlayerOverlayShellPolicyTest","PlayerPipEntryActionTest"],
     "Network.swift Account.swift": ["ProfileLayoutPolicyTest"],

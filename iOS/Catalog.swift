@@ -447,7 +447,21 @@ enum MediaRoute {
 }
 
 extension Service {
-    func streams(for media:Media,quality:Int,language:String = "",preference:TrackPreference = .saved()) async throws -> Streams {
+    // The supplement is one signed request. Never try a legacy source or
+    // reuse another account's response when the server refuses a tier.
+    func supplement(for media:Media,quality:Int,revision:Int,preference:TrackPreference) async throws -> Streams {
+        try Task.checkCancellation()
+        guard media.episode == 0,media.cid > 0,media.bv.hasPrefix("BV"),quality > 0,
+              revision == playbackRevision else { throw CancellationError() }
+        let fields = ["bvid":media.bv,"cid":String(media.cid),"qn":String(quality),
+                      "fnver":"0","fnval":"4048","fourk":"1","voice_balance":"1"]
+        let response = try await request(.getPlayUrl,fields,signed:true)
+        try Task.checkCancellation()
+        guard revision == playbackRevision else { throw CancellationError() }
+        return try Streams(response,preference:preference)
+    }
+    func streams(for media:Media,quality:Int,language:String = "",preference:TrackPreference = .saved(),
+                 discovering:Bool = false) async throws -> Streams {
         var params = ["cid":String(media.cid),"qn":String(quality),"fnver":"0","fnval":"4048","fourk":"1"]
         if let reason = media.episodeRestriction { throw Failure(reason) }
         if media.episode > 0 {
@@ -473,6 +487,17 @@ extension Service {
             return translated
         }
         if let playable = try? Streams(primary,preference:preference) { return playable }
+        // A response containing only unsupported formats still carries
+        // the lower-tier directory and the original audio.
+        if discovering,quality > 32,
+           let unfiltered = try? Streams(primary,preference:preference,available:Set(VideoCodec.allCases)) {
+            let revision = playbackRevision
+            let playable = try await unfiltered.resolvingCodec(VideoCodec.available) { missing in
+                try await self.supplement(for:media,quality:missing,revision:revision,preference:preference)
+            }
+            guard revision == playbackRevision,!Task.isCancelled else { throw CancellationError() }
+            if let playable { return playable }
+        }
         params["platform"] = "html5"
         params["fnval"] = "16"
         params["high_quality"] = "1"

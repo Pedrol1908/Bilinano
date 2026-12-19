@@ -144,7 +144,7 @@ import AVKit
         if !engine.compatible && !engine.usingProjection && !engine.checkingMP4 {
             if !engine.qualities.isEmpty {
                 result.append(UIMenu(title:"清晰度",children:engine.qualities.map { id in
-                    action(Pai.quality[id] ?? String(id),checked:engine.quality == id) { $0.changeQuality(id) }
+                    action(engine.qualityTitle(id),checked:engine.quality == id) { $0.changeQuality(id) }
                 }))
             }
             if engine.codecOptions.count > 1 {

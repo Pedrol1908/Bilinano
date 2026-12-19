@@ -316,6 +316,13 @@ def check_pending_start(recovery, samples):
     return True
 
 
+def check_quality_discovery(recovery, samples):
+    rows = re.findall(r"\bTiers pid=(\d+) async=80 wait=80 variants=3 sound_id=30232 "
+                      r"timeout_ms=(\d{4}) preserved=1 cancel=1\.", recovery)
+    return (len(rows) == 1 and recovery.count("Tiers pid=") == 1 and len(samples) > 2 and
+            samples[2] is not None and rows[0][0] == samples[2][1] and 1490 <= int(rows[0][1]) < 4000)
+
+
 def check_picture_return(trace, process, used):
     if not trace or not process:
         return False
@@ -485,6 +492,8 @@ def verify_preview(preview, build, report=None):
                           "Missing or inconsistent paused output evidence")
             report.expect(check_pending_start(recovery, samples),
                           "Missing or inconsistent startup commands, timing or recovery process")
+        if build >= 152:
+            report.expect(check_quality_discovery(recovery, samples), "Missing or inconsistent quality discovery evidence")
         report.expect(len(pids) >= len(PAGES) and all(samples),
                       "Process evidence: %d distinct processes, expected at least %d BiliPai samples" % (len(pids), len(PAGES)))
     if build >= 135:

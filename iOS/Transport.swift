@@ -226,6 +226,30 @@ import MediaPlayer
     }
     private weak var library: Library?
     private var streams: Streams?
+    @ObservationIgnored private var tierWork:Task<Void,Never>?
+    func qualityTitle(_ code:Int) -> String {
+        let label = Pai.quality[code] ?? String(code)
+        return streams?.vipQualities.contains(code) == true ? label + " · 大会员" : label
+    }
+    private func updateTiers(_ original:Streams,quality:Int,item:Media,scope:HistoryScope,
+                             revision:Int,preference:TrackPreference) {
+        let token = iteration
+        tierWork?.cancel()
+        tierWork = Task { [weak self] in
+            guard let richer = try? await original.enriched(at:quality,fetch:{ tier in
+                try await Service.shared.supplement(for:item,quality:tier,revision:revision,preference:preference)
+            }) else { return }
+            guard !Task.isCancelled,await Service.shared.playbackRevision == revision,let self,
+                  self.iteration == token,self.source?.key == item.key,self.library?.historyScope == scope,
+                  self.historyScope == scope,self.owner == self.library?.account?.id,
+                  self.streams?.response == original.response,self.error == nil,
+                  !self.compatible,!self.offline,!self.usingProjection,
+                  richer.variants != original.variants else { return }
+            // This only updates the menu. An explicit selection is required
+            // to change the installed track, bitrate or playback position.
+            self.streams = richer
+        }
+    }
     private(set) var projectionQuality:Int?
     private(set) var compatible = false
     private(set) var checkingMP4 = false
@@ -1274,7 +1298,12 @@ import MediaPlayer
         // VideoPlaybackUseCase starts both calls when the feed already supplied a CID.
         // Do not install a speculative stream before the server confirms the selected part.
         let early = input.episode == 0 && input.cid > 0 && input.bv.hasPrefix("BV")
-        async let initial: Streams? = early ? Service.shared.streams(for:input,quality:target) : nil
+        let discover = !audioOnly && input.episode == 0 && input.bv.hasPrefix("BV")
+        let firstQuality = discover ? Streams.initialQuality(target) : target
+        let preference = TrackPreference.saved(defaults)
+        let revision = await Service.shared.playbackRevision
+        try Task.checkCancellation()
+        async let initial:Streams? = early ? Service.shared.streams(for:input,quality:firstQuality,preference:preference,discovering:discover) : nil
         var item = input
         if item.episode == 0 {
             stage = "view"
@@ -1322,15 +1351,29 @@ import MediaPlayer
         let fields = ["bvid":item.bv,"cid":String(item.cid)]
         async let history:Wire? = loadRemote ? (try? Service.shared.historyCall(.progress,fields,scope:scope)) : nil
         stage = "playurl"
-        let result:Streams
-        if early, item.cid == input.cid, let fetched = try await initial {
+        var result:Streams
+        if early,Streams.matchesInitial(input,item),let fetched = try await initial {
             result = fetched
         } else {
-            result = try await Service.shared.streams(for: item, quality: target)
+            let ordinary = discover && item.episode == 0
+            result = try await Service.shared.streams(for:item,quality:ordinary ? firstQuality : target,
+                                                       preference:preference,discovering:ordinary)
         }
         try Task.checkCancellation()
         guard scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
+        let confirmed = item
+        let plan:Streams.Supplement = discover && item.episode == 0 ? result.supplement(target:target) : .none
+        if case .beforeStart(let tier) = plan {
+            result = try await result.enriched(at:tier) { qn in
+                try await Service.shared.supplement(for:confirmed,quality:qn,revision:revision,preference:preference)
+            }
+        }
+        guard await Service.shared.playbackRevision == revision,!Task.isCancelled,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
         streams = result
+        if case .background(let tier) = plan {
+            updateTiers(result,quality:tier,item:item,scope:scope,revision:revision,preference:preference)
+        }
         languages = item.episode == 0 ? result.languages : []
         let track = codecs.select(result,target)
         let choice = result.selection(audioRequest,rate:rate)
@@ -2925,6 +2968,7 @@ import MediaPlayer
         runner?.cancel()
         runner = nil
         clearFailureObservers()
+        tierWork?.cancel(); tierWork = nil
         refreshWork?.cancel(); refreshWork = nil
         mp4Work?.cancel(); mp4Work = nil
         compatible = false; checkingMP4 = false; priorStreams = nil; priorQuality = 0
@@ -3526,7 +3570,63 @@ extension Transport {
             if error != nil || (firstFrame && hasAdvancingTracks && clock > 6.5) { break }
         }
         guard firstFrame,hasAdvancingTracks,clock > 6.5,quality == 16 else { throw Failure("缓存测试后无法恢复双轨播放") }
-        return starts + " " + output
+        let discovery = try await exerciseQualityDiscovery()
+        return starts + " " + output + " " + discovery
+    }
+    private func exerciseQualityDiscovery() async throws -> String {
+        let initial = try Streams(Wire(["support_formats":[["quality":120],["quality":80],["quality":64]],
+            "dash":["duration":30,"video":[["id":120,"codecs":"avc1","baseUrl":"https://fixture.invalid/120"]],
+                    "audio":[["id":30232,"baseUrl":"https://fixture.invalid/audio"]]]]))
+        let lower = try Streams(Wire(["dash":["video":[
+            ["id":80,"codecs":"avc1","baseUrl":"https://fixture.invalid/80"],
+            ["id":80,"codecs":"hev1","baseUrl":"https://fixture.invalid/80h"]
+        ]]]),available:[.hevc,.avc])
+        guard initial.supplement(target:120) == .background(80),
+              initial.supplement(target:80) == .beforeStart(80) else { throw Failure("起播目录选择错误") }
+        let enriched = try await initial.enriched(at:80) { tier in
+            guard tier == 80 else { throw Failure("补查档位错误") }
+            return lower
+        }
+        let failed = try await initial.enriched(at:80) { _ in throw Failure("模拟可选目录被拒绝",412) }
+        let av1 = try Streams(Wire(["support_formats":[["quality":120],["quality":80],["quality":64]],
+            "dash":["duration":30,"video":[["id":120,"codecs":"av01","baseUrl":"https://fixture.invalid/av1"]],
+                    "audio":[["id":30232,"baseUrl":"https://fixture.invalid/audio"]]]]),available:[.av1])
+        let compatible = try await av1.resolvingCodec([.avc]) { tier in
+            guard tier == 80 else { throw Failure("未按需查询低一档") }
+            return lower
+        }
+        guard compatible?.variants.map(\.id) == [80],compatible?.sounds == av1.sounds,
+              compatible?.response == av1.response else { throw Failure("首轨不可解码时未保留原音轨") }
+        do {
+            _ = try await av1.resolvingCodec([.avc]) { _ in throw Failure("模拟必需档位被拒绝",412) }
+            throw Failure("拒绝响应被当成普通缺轨")
+        } catch let denied as Failure where denied.code == 412 {}
+        let existing = try await av1.resolvingCodec([.av1]) { _ in throw Failure("已有可用编码不应再请求") }
+        guard existing?.variants == av1.variants else { throw Failure("已有编码被替换") }
+        guard enriched.choices.map(\.id) == [120,80],enriched.variants.count == 3,
+              enriched.sounds == initial.sounds,enriched.sounds.first?.id == 30232,
+              enriched.duration == 30,enriched.response == initial.response,
+              failed.variants == initial.variants else { throw Failure("补查改变原始音频或丢失可用轨道") }
+        let start = ProcessInfo.processInfo.systemUptime
+        let timeout = try await initial.enriched(at:80) { _ in
+            try await Task.sleep(for:.seconds(10))
+            return lower
+        }
+        let elapsed = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
+        guard elapsed >= 1490,elapsed < 4000,timeout.variants == initial.variants else { throw Failure("补查超时未保留首次响应") }
+        let discovery = Task {
+            try await initial.enriched(at:80) { _ in
+                try await Task.sleep(for:.seconds(5))
+                return lower
+            }
+        }
+        try await Task.sleep(for:.milliseconds(80))
+        discovery.cancel()
+        do {
+            _ = try await discovery.value
+            throw Failure("取消后不应提交旧目录")
+        } catch is CancellationError {}
+        return "Tiers pid=\(ProcessInfo.processInfo.processIdentifier) async=80 wait=80 variants=\(enriched.variants.count) sound_id=30232 timeout_ms=\(elapsed) preserved=1 cancel=1."
     }
     private func exercisePausedOutput() async throws -> String {
         guard let host = display,host.player === player,host.isReadyForDisplay,

@@ -4298,5 +4298,64 @@ do {
     }
     check(restorePicture(true,true,false,true) == .refuse && restorePicture(true,true,false,false,true) == .refuse,"an existing presentation blocks duplicate returns")
 }
+do {
+    func response(_ ids:[Int],_ offered:[Int]) throws -> Streams {
+        let formats = offered.map { ["quality":$0,"need_vip":$0 == 112] as [String:Any] }
+        let tracks = ids.map { ["id":$0,"codecid":7,"baseUrl":"https://example.com/\($0).m4s","codecs":"avc1"] as [String:Any] }
+        return try Streams(Wire(["support_formats":formats,"cur_language":"zh","dash":[
+            "duration":90,"video":tracks,"audio":[["id":30280,"baseUrl":"https://example.com/first-audio.m4s"]]
+        ]]))
+    }
+    if var request = Media(Wire(["bvid":"BV1xx411c7mD","aid":1,"cid":42,"title":"预取检查"])) {
+        request.cid = 42
+        var other = request
+        check(Streams.matchesInitial(request,other),"same BV and part can reuse the speculative response")
+        other.bv = "BV1xx411c7mE"
+        check(!Streams.matchesInitial(request,other),"same CID on another BV is not a match")
+        other = request
+        other.cid += 1
+        check(!Streams.matchesInitial(request,other),"different part cannot use the speculative response")
+        other = request
+        other.episode = 9
+        check(!Streams.matchesInitial(request,other),"a redirected episode must use the series endpoint")
+    } else { check(false,"invalid speculative response fixture") }
+    let base = try response([120,80],[129,120,112,80,64])
+    check(Streams.initialQuality(16) == 16 && Streams.initialQuality(32) == 32 &&
+          Streams.initialQuality(80) == 129 && Streams.initialQuality(0) == 129,"request the directory except for low-quality preferences")
+    check(base.vipQualities == [112] && base.choices.map(\.id) == [120,80],"server flags mark premium tiers but cannot create a route")
+    check(base.supplement(target:80) == .background(112) && base.supplement(target:127) == .background(112) &&
+          base.supplement(target:0) == .background(112),"playable SDR does not wait for the missing lower tier")
+    check(base.supplement(target:112) == .beforeStart(112) && base.supplement(target:64) == .beforeStart(112) &&
+          base.supplement(target:32) == .none,"wait only for requested unavailable lower qualities")
+    let complete = try response([80,64],[129,120,80,64])
+    check(complete.supplement(target:129) == .none,"never query inaccessible higher tiers")
+    let hdr = try response([129],[129,120,80])
+    check(hdr.supplement(target:127) == .beforeStart(120) && hdr.supplement(target:80) == .beforeStart(120),"HDR-only needs SDR before selecting a track")
+    let supplement = try Streams(Wire(["cur_language":"en","dash":["duration":42,"video":[
+        ["id":120,"codecid":7,"codecs":"avc1","baseUrl":"https://example.com/repeated"],
+        ["id":112,"codecid":7,"codecs":"avc1","baseUrl":"https://example.com/avc"],
+        ["id":112,"codecid":12,"codecs":"hev1","backupUrl":["https://example.com/hevc"]],
+        ["id":64,"codecid":7,"codecs":"avc1","baseUrl":""]
+    ]]]),available:[.avc,.hevc])
+    let richer = base.addingVideos(supplement)
+    check(richer.choices.map(\.id) == [120,112,80] && richer.variants.filter({ $0.id == 112 }).count == 2 &&
+          richer.select(120).url == base.select(120).url,"merge by quality and codec, prefer initial URL and reject empty URLs")
+    check(richer.sounds == base.sounds && richer.duration == 90 && richer.language == "zh" &&
+          richer.response == base.response && richer.supplement(target:80) == .none,"preserve response, audio and language, no second supplement")
+    let invalidTracks = try Streams(Wire(["support_formats":[["quality":80]],"dash":["video":[
+        ["id":0,"codecs":"avc1","baseUrl":"https://example.com/invalid"],
+        ["id":-1,"codecs":"avc1","baseUrl":"https://example.com/invalid2"],
+        ["id":120,"codecs":"av01","baseUrl":"https://example.com/av1"]
+    ]]]),available:[.av1,.avc])
+    check(invalidTracks.choices.map(\.id) == [120] && invalidTracks.compatible(with:[.avc]) == nil,
+          "nonpositive DASH tiers never qualify as a compatible video")
+    check(invalidTracks.addingVideos(complete).compatible(with:[.avc])?.select(129).id == 80,
+          "select only real lower tiers after filtering unsupported AV1")
+    let onlyDolby = try Streams(Wire(["support_formats":[["quality":80]],"dash":["video":[
+        ["id":126,"codecs":"dvh1","baseUrl":"https://example.com/dv"]
+    ]]]),available:[.dolby])
+    check(onlyDolby.compatible(with:[.avc]) == nil &&
+          onlyDolby.addingVideos(complete).compatible(with:[.avc])?.choices.map(\.id) == [80,64],"supplement unsupported Dolby with playable SDR")
+}
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

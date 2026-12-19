@@ -136,6 +136,7 @@ actor Service {
     static let site = "https://www.bilibili.com/"
     private var cookies = (try? SessionVault.read().current) ?? [:]
     private var generation = 0
+    var playbackRevision:Int { generation }
     private var wbi = ""
     private var details = VideoDetailCache()
     private var fetching: [String: (id:UUID, task:Task<VideoMetadata,Error>)] = [:]

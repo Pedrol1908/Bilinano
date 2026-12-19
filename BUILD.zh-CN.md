@@ -2,7 +2,7 @@
 
 ## 复制给其他编程智能体
 
-> 请直接在 https://github.com/Pedrol1908/Bilinano 的 main 上工作，不要新建开发分支或 PR。只以 https://github.com/jay3-yy/BiliPai 为上游。先读仓库根目录的 BUILD.zh-CN.md、PORT.md、README.md、NOTICE.md 以及 .github/workflows/ios.yml。比较 Android 子模块固定的提交与上游最新 main，快进同步我的 Pedrol1908/BiliPai fork，把差异逐项移植到现有 SwiftUI 工程。保留 iOS 27+，同步代码、来源映射、功能表和测试，推送 main，等待设备构建和模拟器验证结束。给出完整提交号、功能差异、未验证项和验证链接。把通过校验的未签名真机 IPA、SHA256SUMS 和截图交付到 D:\2022\bilibili源码 下的新版本目录，保留原包。需要发布时请使用新版本号并校验公开下载的文件。
+> 请直接在 https://github.com/Pedrol1908/Bilinano 的 main 上工作，不要新建开发分支或 PR。只以 https://github.com/jay3-yy/BiliPai 为上游。先读仓库根目录的 BUILD.zh-CN.md、PORT.md、README.md、NOTICE.md 以及 .github/workflows/ios.yml。比较 Android 子模块固定的提交与上游最新 main，快进同步我的 Pedrol1908/BiliPai fork，把差异逐项移植到现有 SwiftUI 工程。保留 iOS 27+，同步代码、来源映射、功能表和测试，推送 main，等待设备构建和模拟器验证结束。给出完整提交号、功能差异、未验证项和验证链接。把通过校验的未签名真机 IPA、SHA256SUMS 和截图交付到 D:\2022\软件\bilibili源码 下的新版本目录，保留原包。需要发布时请使用新版本号并校验公开下载的文件。
 
 只要重新打包时可以改用这一句。
 
@@ -21,6 +21,10 @@
 | 工件复核 | `Tools/verify_delivery.py` 与 `Tools/test_verify_delivery.py`。核对原始记录与负例，任一必要项缺失仍记未通过 |
 | 人工复核 | 比较同场景画面、可点击范围、设备音频中断和真实账号行为。程序只能检查记录和部分状态，模拟器缺少真实硬件、账号授权和主观感受 |
 | 优化实测 | 固定输入和计量单位，保留前后数据和回归结果。追求 100 倍提速、减少 50% 冗余代码，未实测不报达成，不能将事件次数或总行数换算成速度或冗余度 |
+
+## 0.8.23 的起播画质验证
+
+固定上游 686，605 个来源对象、225 个端点，32 项 Python 测试。保留双轨小窗、系统画中画回调、全部 10 项界面测试和联网检查。核对 `recovery-check.txt` 的 `Tiers pid=` 与 `jobs.txt` 的第三个进程相同。两种起播路径均应选中缺少的 80 档，合并后 3 条视频轨，原音轨编号为 30232。检查超时、失败保留原目录，以及取消后不再更新。使用模拟响应的记录无法证明公网授权或 HDR 播放正常。
 
 ## 0.8.22 的画中画回调验证
 
@@ -109,7 +113,7 @@ GitHub 的模拟器作业使用 Xcode 27.2 和 iOS 27.2，设备包仍使用 xco
 
 本版接入 VideoInfoSection 和相关推荐的父页返回。用同 BV 的两个 CID 测试重排与删除，分别核对暂停、播放、切换账号和导航取消。不要代用户点赞、投币或发布评论。构建 139 起核对 `player-comments.png`，140 起再核对 `player-introduction.png`。两张图都必须来自对应提交同一轮的模拟器测试，缺失或重复按未通过处理。
 
-`Android` 子模块与 `Tools/import_bilipai.py` 固定到上游 `56b1d2d0f3b085c3ffd626bf5ca08c6306cafd62`（0.14.3，682）。更新前先核对两处提交号和个人镜像。0.8.7（136）是上游 676 的基线。0.8.8（137）首次模拟器复测发现换线后播放命令被旧缓冲状态拦截。检查 0.8.9 及之后的 recovery-check.txt 和 subtitles-check.txt，确认换线播放、暂停换轨及静默段跳转结果。播放器界面测试使用上游离线影片和本地构造的弹幕，不能作为真实发送或公网验收的依据。0.8.10 起另查 player-comments.png 和 testPlayerActions 的评论步骤，确认补齐预览、打开楼中楼、切换排序。
+`Android` 子模块与 `Tools/import_bilipai.py` 固定到上游 `e99326dd15bbffca47899d513a8682747a76859e`（0.14.5，686）。更新前先核对两处提交号和个人镜像。0.8.7（136）是上游 676 的基线。0.8.8（137）首次模拟器复测发现换线后播放命令被旧缓冲状态拦截。检查 0.8.9 及之后的 recovery-check.txt 和 subtitles-check.txt，确认换线播放、暂停换轨及静默段跳转结果。播放器界面测试使用上游离线影片和本地构造的弹幕，不能作为真实发送或公网验收的依据。0.8.10 起另查 player-comments.png 和 testPlayerActions 的评论步骤，确认补齐预览、打开楼中楼、切换排序。
 
 ## 核对来源与更新
 

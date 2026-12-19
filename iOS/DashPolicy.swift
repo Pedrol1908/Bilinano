@@ -86,6 +86,7 @@ struct Streams: Sendable {
         let urls: [URL]
         var url: URL { urls[0] }
         let bandwidth: Int
+        let codecID: Int
         let codec: String
         init?(_ raw: Wire) {
             let primary = [raw["baseUrl"],raw["base_url"],raw["url"]]
@@ -96,6 +97,7 @@ struct Streams: Sendable {
             urls = Array(MediaRoute.ordered(valid).prefix(3))
             id = raw["id"].int
             bandwidth = raw["bandwidth"].int
+            codecID = raw["codecid"].int
             codec = raw["codecs"].text.trimmed.lowercased()
         }
     }
@@ -144,8 +146,12 @@ struct Streams: Sendable {
         let reason:Reason?
     }
 
-    let choices:[Track]
-    let variants:[Track]
+    let response = UUID()
+    private(set) var choices:[Track]
+    private(set) var variants:[Track]
+    private let supported:Set<Int>
+    private var discoveryFinished = false
+    let vipQualities:Set<Int>
     let isDash:Bool
     let sounds:[Sound]
     let duration:Int
@@ -172,9 +178,12 @@ struct Streams: Sendable {
         try Self.requireAccess(root)
         let info = root["video_info"].exists ? root["video_info"] : root
         let dash = info["dash"]
+        let formats = info["support_formats"].list
+        supported = Set(formats.map { $0["quality"].int }.filter { $0 > 0 })
+        vipQualities = Set(formats.filter { $0["need_vip"].yes }.map { $0["quality"].int }.filter { $0 > 0 })
         languages = Translation.read(info["ai_audio"])
         language = info["cur_language"].exists ? info["cur_language"].text.trimmed : requestedLanguage
-        let candidates = dash["video"].list.compactMap(Track.init)
+        let candidates = dash["video"].list.compactMap(Track.init).filter { $0.id > 0 }
         let video = candidates.filter { track in
             guard let family = VideoCodec.family(track.codec) else { return track.codec.isEmpty }
             return available.contains(family)
@@ -198,6 +207,94 @@ struct Streams: Sendable {
             choices = [single]; variants = [single]; sounds = []
             duration = raw["length"].int / 1000
         } else { throw Failure(candidates.isEmpty ? "未取得可用视频流，请检查账号权限或使用官方页面" : "设备不支持提供的视频编码") }
+    }
+    // PlaybackQualityDiscovery.kt (685). Use the highest missing tier BELOW
+    // the actual maximum. Marketing labels and cached VIP status grant nothing.
+    enum Supplement:Equatable,Sendable {
+        case none, beforeStart(Int), background(Int)
+    }
+    static func initialQuality(_ target:Int) -> Int { (1...32).contains(target) ? target : 129 }
+    static func matchesInitial(_ request:Media,_ resolved:Media) -> Bool {
+        request.episode == 0 && resolved.episode == 0 && request.bv.hasPrefix("BV") &&
+            request.bv == resolved.bv && request.cid > 0 && request.cid == resolved.cid
+    }
+    private var missingTier:Int? {
+        guard isDash,!discoveryFinished else { return nil }
+        let delivered = Set(variants.map(\.id))
+        guard let highest = delivered.max() else { return nil }
+        return supported.filter { $0 < highest && !delivered.contains($0) }.max()
+    }
+    func supplement(target:Int) -> Supplement {
+        guard Self.initialQuality(target) > 32,let missing = missingTier else { return .none }
+        let playable = Set(variants.map(\.id))
+        if playable.isSubset(of:[125,126,129]) || (target > 0 && target <= missing && !playable.contains(target)) {
+            return .beforeStart(missing)
+        }
+        return .background(missing)
+    }
+    private struct VariantKey:Hashable {
+        let tier,code:Int
+        let codec:String
+        init(_ track:Track) {
+            tier = track.id
+            code = track.codecID
+            codec = track.codec
+        }
+    }
+    func addingVideos(_ extra:Self) -> Self {
+        guard isDash,extra.isDash else { return self }
+        var seen = Set<VariantKey>()
+        let merged = (variants + extra.variants).filter { $0.id > 0 && seen.insert(VariantKey($0)).inserted }
+        guard !merged.isEmpty else { return self }
+        var result = self
+        result.discoveryFinished = true
+        result.variants = merged.sorted { $0.id > $1.id }
+        var tiers = Set<Int>()
+        result.choices = result.variants.filter { tiers.insert($0.id).inserted }
+        return result
+    }
+    func compatible(with allowed:Set<VideoCodec>) -> Self? {
+        var playable = self
+        playable.variants = variants.filter { track in
+            if let family = VideoCodec.family(track.codec) { return allowed.contains(family) }
+            return track.codec.isEmpty
+        }
+        guard !playable.variants.isEmpty else { return nil }
+        var tiers = Set<Int>()
+        playable.choices = playable.variants.filter { tiers.insert($0.id).inserted }
+        return playable
+    }
+    // A valid URL may carry a codec unavailable on this device. If no
+    // compatible video remains we need the lower tier even for non-HDR AV1.
+    func resolvingCodec(_ allowed:Set<VideoCodec>,
+                        fetch:@escaping @Sendable (Int) async throws -> Self) async throws -> Self? {
+        if let current = compatible(with:allowed) { return current }
+        guard let quality = missingTier else { return nil }
+        let merged = try await enriched(at:quality,initialPlayable:false,fetch:fetch)
+        return merged.compatible(with:allowed)
+    }
+    func enriched(at quality:Int,initialPlayable:Bool = true,
+                  fetch:@escaping @Sendable (Int) async throws -> Self) async throws -> Self {
+        try Task.checkCancellation()
+        return try await withThrowingTaskGroup(of:Self?.self) { group in
+            group.addTask {
+                do { return try await fetch(quality) }
+                catch is CancellationError { throw CancellationError() }
+                // Optional menu lookup may fail without disturbing playback.
+                // A refused required lookup must never cause a legacy retry.
+                catch let failure as Failure where !initialPlayable { throw failure }
+                catch { return nil }
+            }
+            group.addTask {
+                try await Task.sleep(for:.milliseconds(1500))
+                return nil
+            }
+            defer { group.cancelAll() }
+            let value = try await group.next()
+            try Task.checkCancellation()
+            guard let result = value ?? nil else { return self }
+            return addingVideos(result)
+        }
     }
     // BackgroundAudioService never hands video-only DASH to an audio player.
     func needsSound(_ choice:AudioChoice,listen:Bool) -> Bool {

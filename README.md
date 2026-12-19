@@ -2,7 +2,11 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.14.3（682）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.14.5（686）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+
+## 0.8.23 的起播画质
+
+普通视频播放时，如果平台先返回了可播放的画质，会在后台尝试补齐缺少的档位。只返回 HDR 或缺少指定的较低档时，播放器会先短暂等待补查。清晰度菜单以实际返回的媒体轨道为准，保留原有音轨和播放进度。
 
 ## 0.8.22 的画中画交接
 
@@ -1216,7 +1220,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/56b1d2d0f3b085c3ffd626bf5ca08c6306cafd62) 固定到 [jay3-yy/BiliPai 的 56b1d2d](https://github.com/jay3-yy/BiliPai/commit/56b1d2d0f3b085c3ffd626bf5ca08c6306cafd62)（0.14.3，682）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/e99326dd15bbffca47899d513a8682747a76859e) 固定到 [jay3-yy/BiliPai 的 e99326d](https://github.com/jay3-yy/BiliPai/commit/e99326dd15bbffca47899d513a8682747a76859e)（0.14.5，686）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

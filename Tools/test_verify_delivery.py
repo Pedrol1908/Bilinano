@@ -93,6 +93,8 @@ def write_preview(folder, build=133):
                "Output ms=262 play=0 v=17330/17330 a=17328/17328. " if build >= 149 else "")
     if build >= 151:
         startup += "PauseSync lag=151 residual=1 plays=0. "
+    if build >= 152:
+        startup += "Tiers pid=1002 async=80 wait=80 variants=3 sound_id=30232 timeout_ms=1510 preserved=1 cancel=1. "
     (folder / "recovery-check.txt").write_text(
         "Recovery passed: manual override with three synchronized advances. manual pause and denied resumption. " + startup + "api=0 video=0 audio=0 clock=42\n",
         encoding="utf-8")
@@ -420,6 +422,20 @@ class VerifyDeliveryTests(unittest.TestCase):
                     self.assertFalse(V.check_mini_handoff(trace.replace(old, new, 1), log.replace(old, new, 1)))
             self.assertFalse(V.check_mini_handoff(trace + trace, log + trace))
             self.assertFalse(V.check_mini_handoff(trace, log.replace("again v=5250", "again v=5251")))
+
+    def test_quality_discovery_has_a_bounded_deadline_and_preserves_initial_audio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=152)
+            self.assertEqual(V.verify_preview(preview, 152).problems, [])
+            report = preview / "recovery-check.txt"
+            trace = report.read_text(encoding="utf-8")
+            samples = [None, None, re.match(r"(\d+)", "1002")]
+            for old, new in [("Tiers pid=1002", "Tiers pid=1003"), ("async=80", "async=129"),
+                             ("wait=80", "wait=64"), ("variants=3", "variants=2"), ("sound_id=30232", "sound_id=0"),
+                             ("1510", "1200"), ("1510", "4000"), ("preserved=1", "preserved=0"), ("cancel=1", "cancel=0")]:
+                self.assertFalse(V.check_quality_discovery(trace.replace(old, new, 1), samples))
+            report.write_text(trace.replace("cancel=1", "cancel=0"), encoding="utf-8")
+            self.assertTrue(any("quality discovery" in p for p in V.verify_preview(preview, 152).problems))
 
     def test_simulated_picture_restore_requires_new_process_and_exact_replies(self):
         with tempfile.TemporaryDirectory() as tmp:

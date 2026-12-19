@@ -753,10 +753,12 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadPreferenceControls.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/PlaybackQualityDiscovery.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/BangumiRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt"
+    "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/PlaybackQualityDiscoveryTest.kt"
   ],
   "Catalog.swift Explore.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",

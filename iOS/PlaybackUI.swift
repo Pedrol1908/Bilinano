@@ -1379,7 +1379,7 @@ struct DetailPlayer: View {
                     Section("清晰度") {
                         ForEach(engine.qualities, id: \.self) { code in
                             Button { engine.changeQuality(code) } label: {
-                                let label = Pai.quality[code] ?? "\(code)"
+                                let label = engine.qualityTitle(code)
                                 if engine.quality == code { Label(label, systemImage: "checkmark") } else { Text(label) }
                             }
                         }

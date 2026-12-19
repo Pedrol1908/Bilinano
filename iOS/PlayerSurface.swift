@@ -325,7 +325,7 @@ struct PlayerSurface: View {
                         engine.changeQuality(code)
                         reveal()
                     } label: {
-                        let text = Pai.quality[code] ?? String(code)
+                        let text = engine.qualityTitle(code)
                         if engine.quality == code { Label(text,systemImage:"checkmark") } else { Text(text) }
                     }
                 }
