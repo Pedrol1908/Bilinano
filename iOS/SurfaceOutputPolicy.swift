@@ -1,5 +1,6 @@
 // GPL-3.0 · VideoPlayerSectionPolicy / VideoPlayerSurfaceRecoveryEffects.
 import Foundation
+import CoreGraphics
 
 // VideoPlayerSectionPolicy and VideoAspectRatio (686). The hosting view's
 // final placement owns both dimensions. An AVKit rebind may refresh that size,
