@@ -91,6 +91,8 @@ def write_preview(folder, build=133):
     startup = ("Startup pid=1002 pause=0@2000 unplug=0@2000 interruptedUnplug=0@2000 "
                "denied=0@2000 expired=0@2000 early=1@2900 late=1@2730. "
                "Output ms=262 play=0 v=17330/17330 a=17328/17328. " if build >= 149 else "")
+    if build >= 151:
+        startup += "PauseSync lag=151 residual=1 plays=0. "
     (folder / "recovery-check.txt").write_text(
         "Recovery passed: manual override with three synchronized advances. manual pause and denied resumption. " + startup + "api=0 video=0 audio=0 clock=42\n",
         encoding="utf-8")
@@ -364,6 +366,11 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertEqual(V.verify_preview(preview, 142).problems, [])
 
     def test_paused_output_must_keep_both_clocks_and_intent(self):
+        trace = "PauseSync lag=151 residual=1 plays=0. "
+        self.assertTrue(V.check_pause_sync(trace))
+        for old, new in [("lag=151","lag=90"), ("lag=151","lag=260"), ("plays=0","plays=1"),
+                         ("residual=1","residual=36"), ("PauseSync ", ""), ("PauseSync ", "PauseSync PauseSync ")]:
+            self.assertFalse(V.check_pause_sync(trace.replace(old, new)))
         with tempfile.TemporaryDirectory() as tmp:
             preview = write_preview(Path(tmp) / "preview", build=149)
             path = preview / "recovery-check.txt"

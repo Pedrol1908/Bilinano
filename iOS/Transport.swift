@@ -937,6 +937,17 @@ import MediaPlayer
         soundDeadline.interrupt()
         alignAudio(to:audioTarget(clock))
     }
+    private func alignPausedSound() {
+        guard hasSeparateAudio,!live,!usingProjection,!player.isExternalPlaybackActive,
+              player.rate == 0,sound.rate == 0,player.currentItem?.status == .readyToPlay,
+              sound.currentItem?.status == .readyToPlay,clock.isFinite else { return }
+        let target = audioTarget(clock)
+        guard SoundSync.alignOnPause(target:target,audio:sound.currentTime().seconds,
+                                     seeking:pendingSeek != nil || audioSeek != nil) else { return }
+        // Issue this once on the pause transition. The seek ticket keeps a
+        // pending correction from being treated as a settled media clock.
+        alignAudio(to:target)
+    }
     private func alignRunningSound() -> Bool {
         guard hasSeparateAudio,!live,!usingProjection,!player.isExternalPlaybackActive,
               player.timeControlStatus == .playing,player.rate == rate,requestedPlay,!interruption.active,
@@ -1962,6 +1973,7 @@ import MediaPlayer
         case "float" where miniDisplay && settledPreviewSeek(at:13): recordMini("forward")
         case "forward" where miniDisplay && settledPreviewSeek(at:3): recordMini("back")
         case "playing" where miniDisplay && settledPreviewSeek(at:clock):
+            guard abs(audio.currentTime().seconds-audioTarget(main.currentTime().seconds)) <= 0.035 else { return }
             proofPosition = clock
             recordMini("paused")
         case "paused" where !miniDisplay && settledPreviewSeek(at:proofPosition): recordMini("restored")
@@ -2075,9 +2087,6 @@ import MediaPlayer
         } else {
             samplePosition()
         }
-        #if DEBUG && targetEnvironment(simulator)
-        inspectMini()
-        #endif
         if abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
             seek(Double(start) / 1000)
         }
@@ -2091,6 +2100,7 @@ import MediaPlayer
         }
         let total = main.duration.seconds
         if !live && total.isFinite && total > 0 { duration = total }
+        let nativePause = playing && player.rate == 0 && player.timeControlStatus == .paused
         playing = player.rate > 0
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if main.status == .readyToPlay,player.timeControlStatus == .paused {
@@ -2144,6 +2154,7 @@ import MediaPlayer
             if sound.volume != player.volume { sound.volume = player.volume }
             let running = player.timeControlStatus == .playing
             if !running && sound.rate != 0 { sound.pause() }
+            if nativePause { alignPausedSound() }
             if main.status == .readyToPlay,audio.status == .readyToPlay {
                 // A native AVKit scrub only seeks the main AVPlayer, including while paused.
                 let audioTime = sound.currentTime().seconds
@@ -2159,6 +2170,9 @@ import MediaPlayer
                 if running && target == 0 && syncOffset > 0 && sound.rate != 0 { sound.pause() }
             }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        inspectMini()
+        #endif
         if countdown != nil,!expireSleepTimer() { adjustVolume(0) }
         updateHeartbeat(flush:false)
         if hasPlayed && abs(Int(clock) - lastSaved) >= 10 {
@@ -2550,6 +2564,7 @@ import MediaPlayer
         player.pause()
         sound.pause()
         samplePosition()
+        alignPausedSound()
         playing = false
         buffering = false
         if audioOnly && ready { updateNowPlaying() }
@@ -3544,7 +3559,31 @@ extension Transport {
               playCommands == commands,!requestedPlay,player.rate == 0,sound.rate == 0 else {
             throw Failure("重接画面后输出、时钟或暂停意图改变")
         }
-        return "Output ms=\(Int(elapsed*1000)) play=\(playCommands-commands) v=\(Int(before*1000))/\(Int(after*1000)) a=\(Int(beforeAudio*1000))/\(Int(afterAudio*1000))."
+        // With the periodic monitor still stopped, inject the lag observed in
+        // the mini player. Only pause() can realign it. No play or video seek.
+        let target = audioTarget(after)
+        guard target > 0.2,pendingSeek == nil,audioSeek == nil else { throw Failure("双轨暂停检查的初始时钟无效") }
+        alignAudio(to:target-0.151)
+        for _ in 0..<80 {
+            if audioSeek == nil { break }
+            try await Task.sleep(for:.milliseconds(75))
+        }
+        let lag = target-audio.currentTime().seconds
+        guard audioSeek == nil,(0.13...0.17).contains(lag) else { throw Failure("没有重现暂停时独立音轨落后") }
+        pause()
+        guard audioSeek != nil else { throw Failure("暂停时没有立即校准音轨") }
+        for _ in 0..<80 {
+            if audioSeek == nil { break }
+            try await Task.sleep(for:.milliseconds(75))
+        }
+        let residual = abs(audioTarget(main.currentTime().seconds)-audio.currentTime().seconds)
+        guard player.currentItem === main,sound.currentItem === audio,
+              pendingSeek == nil,audioSeek == nil,abs(after-main.currentTime().seconds) < 0.05,
+              residual <= 0.035,playCommands == commands,!requestedPlay,player.rate == 0,sound.rate == 0 else {
+            throw Failure("暂停时音轨没有对齐或视频位置改变")
+        }
+        let correction = "PauseSync lag=\(Int((lag*1000).rounded())) residual=\(Int((residual*1000).rounded())) plays=0."
+        return "Output ms=\(Int(elapsed*1000)) play=\(playCommands-commands) v=\(Int(before*1000))/\(Int(after*1000)) a=\(Int(beforeAudio*1000))/\(Int(afterAudio*1000)). \(correction)"
     }
     private func exerciseAudioFormats() async throws {
         let video = SampleTransfer.file(SampleTransfer.video)

@@ -116,12 +116,19 @@ enum SoundSync {
         guard projected < duration,target > 0,target < duration else { return nil }
         return target
     }
+    private static let resumeTolerance = 0.035
+    // Use the same calibrated position for pause and resume. A short drift
+    // acceptable during playback must not be carried into the next host.
+    static func alignOnPause(target:Double,audio:Double,seeking:Bool) -> Bool {
+        !seeking && target.isFinite && audio.isFinite && target >= 0 && audio >= 0 &&
+            abs(target-audio) > resumeTolerance
+    }
     // Restart in the same turn when both paused clocks are already aligned.
     // A pending seek, route delay or unready track belongs to the normal sync loop.
     static func canResume(video:Double,audio:Double,offset:Int,rate:Float,seeking:Bool) -> Bool {
         guard !seeking,rate.isFinite,rate > 0,video.isFinite,audio.isFinite,video >= 0,audio >= 0,
               video > 0 || offset <= 0 else { return false }
-        return abs(video-audio) <= 0.035
+        return abs(video-audio) <= resumeTolerance
     }
     static func correct(video:Double,sound:Double,playing:Bool,rate:Float,elapsed:TimeInterval) -> Bool {
         guard video.isFinite,sound.isFinite,video >= 0,sound >= 0 else { return false }

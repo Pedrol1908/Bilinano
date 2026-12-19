@@ -272,6 +272,13 @@ def verify_listen(preview, report, jobs, hashes):
             report.note(result)
 
 
+def check_pause_sync(recovery):
+    if not recovery or recovery.count("PauseSync ") != 1:
+        return False
+    match = re.search(r"\bPauseSync lag=(\d{3}) residual=(\d{1,2}) plays=0\. ", recovery)
+    return bool(match and 130 <= int(match[1]) <= 170 and int(match[2]) <= 35)
+
+
 def check_paused_output(recovery):
     if not recovery or recovery.count("Output ") != 1:
         return False
@@ -472,6 +479,8 @@ def verify_preview(preview, build, report=None):
         samples = [re.fullmatch(r"\s*(\d+)\s+.+/BiliPai\.app/BiliPai\s*", line) for line in jobs]
         pids = {s[1] for s in samples if s}
         if build >= 149:
+            if build >= 151:
+                report.expect(check_pause_sync(recovery), "Missing or inconsistent paused sound correction")
             report.expect(check_paused_output(recovery),
                           "Missing or inconsistent paused output evidence")
             report.expect(check_pending_start(recovery, samples),
