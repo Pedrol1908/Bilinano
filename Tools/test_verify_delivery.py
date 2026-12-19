@@ -93,6 +93,8 @@ def write_preview(folder, build=133):
                "Output ms=262 play=0 v=17330/17330 a=17328/17328. " if build >= 149 else "")
     if build >= 151:
         startup += "PauseSync lag=151 residual=1 plays=0. "
+    if build >= 153:
+        startup += "Remote pid=1002 simulated=1 bindings=9 pip=1 paused=3000/18000/3000 cid=1>2 next=875 plays=2 stale=0 released=1. "
     if build >= 152:
         startup += "Tiers pid=1002 async=80 wait=80 variants=3 sound_id=30232 timeout_ms=1510 preserved=1 cancel=1. "
     (folder / "recovery-check.txt").write_text(
@@ -422,6 +424,23 @@ class VerifyDeliveryTests(unittest.TestCase):
                     self.assertFalse(V.check_mini_handoff(trace.replace(old, new, 1), log.replace(old, new, 1)))
             self.assertFalse(V.check_mini_handoff(trace + trace, log + trace))
             self.assertFalse(V.check_mini_handoff(trace, log.replace("again v=5250", "again v=5251")))
+
+    def test_remote_media_buttons_reject_stale_commands_and_keep_two_tracks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=153)
+            self.assertEqual(V.verify_preview(preview, 153).problems, [])
+            report = preview / "recovery-check.txt"
+            trace = report.read_text(encoding="utf-8")
+            samples = [None, None, re.match(r"(\d+)", "1002")]
+            self.assertTrue(V.check_media_keys(trace, samples))
+            for old, new in [("Remote pid=1002","Remote pid=1102"), ("bindings=9","bindings=4"),
+                             ("simulated=1","simulated=0"), ("pip=1","pip=0"), ("3000/18000/3000","3000/3000/3000"),
+                             ("cid=1>2","cid=1>1"), ("next=875","next=400"), ("plays=2","plays=3"),
+                             ("stale=0","stale=1"), ("released=1","released=0")]:
+                self.assertFalse(V.check_media_keys(trace.replace(old, new, 1), samples))
+            self.assertFalse(V.check_media_keys(trace + trace, samples))
+            report.write_text(trace.replace("stale=0","stale=1"), encoding="utf-8")
+            self.assertTrue(any("remote command evidence" in x for x in V.verify_preview(preview, 153).problems))
 
     def test_quality_discovery_has_a_bounded_deadline_and_preserves_initial_audio(self):
         with tempfile.TemporaryDirectory() as tmp:

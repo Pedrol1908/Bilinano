@@ -1107,6 +1107,9 @@ import MediaPlayer
     @ObservationIgnored private var audioSwitch = TrackSwitchGate<AudioChoiceState>()
     private(set) var recoveryHint:String?
     @ObservationIgnored private var commands: [(MPRemoteCommand,Any)] = []
+    @ObservationIgnored private var remoteSession:PlayerRemoteSession?
+    @ObservationIgnored private var remoteUpdateTime = 0.0
+    @ObservationIgnored private var remotePlaying = false
     @ObservationIgnored private var iteration = UUID()
     var qualities: [Int] { streams?.choices.map(\.id).filter { $0 > 0 } ?? [] }
     var live: Bool { source?.kind == .live }
@@ -1185,7 +1188,12 @@ import MediaPlayer
             && source?.key == library.videoQueue.selected ? source?.key : nil
         let replace = error != nil || player.status == .failed || sound.status == .failed ||
             player.currentItem?.status == .failed || sound.currentItem?.status == .failed
-        resetPlayback()
+        // Replacing the episode must not dismantle a detached PiP host.
+        // Only the same AVPlayer and account may keep the AVKit session.
+        let keepPicture = continuing && !audioOnly && !replace && inPictureInPicture &&
+            !requestingPicture && restoringID == nil && validPictureOwner &&
+            input.interactive != true && library.pictureOwner?.controller === display && display?.player === player
+        resetPlayback(keepingPicture:keepPicture)
         displacedIntent = nil
         if replace { discardFailedPlayers() }
         self.library = library
@@ -1217,7 +1225,7 @@ import MediaPlayer
         // Pauses, another player taking over, and audio route notifications
         // can precede the first suspension in resolve, even for local files.
         observeOutput(AVAudioSession.sharedInstance())
-        if audioOnly { configureRemote() }
+        configureRemote()
         let token = iteration
         runner = Task { [weak self] in
             guard let self else { return }
@@ -1228,9 +1236,17 @@ import MediaPlayer
                 if token == self.iteration && !Task.isCancelled {
                     self.error = error.localizedDescription
                     self.errorCode = (error as? Failure)?.code ?? (error as NSError).code
+                    if keepPicture {
+                        self.player.replaceCurrentItem(with:nil)
+                        if self.detachedPicture { self.stop(); return }
+                        self.endPictureOwnership()
+                    }
                 }
             }
-            if self.iteration == token { self.busy = false }
+            if self.iteration == token {
+                self.busy = false
+                self.updateNowPlaying()
+            }
         }
     }
 
@@ -2087,7 +2103,7 @@ import MediaPlayer
         if jump > 0 { seek(jump) }
         else if separate && syncOffset < 0 { syncToPicture() }
         if !expireSleepTimer(),requestedPlay { play() }
-        if audioOnly { updateNowPlaying() }
+        updateNowPlaying()
         watchPlayback(main)
     }
     private func watchPlayback(_ main:AVPlayerItem) {
@@ -2218,10 +2234,9 @@ import MediaPlayer
         #endif
         if countdown != nil,!expireSleepTimer() { adjustVolume(0) }
         updateHeartbeat(flush:false)
-        if hasPlayed && abs(Int(clock) - lastSaved) >= 10 {
-            save()
-            if audioOnly { updateNowPlaying() }
-        }
+        if hasPlayed && abs(Int(clock) - lastSaved) >= 10 { save() }
+        let now = ProcessInfo.processInfo.systemUptime
+        if remoteSession != nil,(now - remoteUpdateTime >= 1 || remotePlaying != playing) { updateNowPlaying() }
         if story != nil { updateStory() }
         if !audioOnly && !live && UserDefaults.standard.object(forKey:"danmaku") as? Bool != false {
             fetchBullets()
@@ -2529,6 +2544,7 @@ import MediaPlayer
         player.playImmediately(atRate:rate)
         if sound.rate > 0 && sound.currentItem?.status == .readyToPlay { sound.playImmediately(atRate:rate) }
         else { resumeAlignedSound() }
+        updateNowPlaying()
     }
     private func resumeAlignedSound() {
         guard hasSeparateAudio,player.timeControlStatus == .playing,
@@ -2586,6 +2602,7 @@ import MediaPlayer
             catch { notice = "音频正在被其他应用使用，请稍后重试"; return }
             interruption = PlaybackInterruption()
         }
+        if remoteSession == nil { configureRemote() }
         requestedPlay = true
         if !live && duration > 0 && clock >= duration - 0.2 { seek(0) }
         player.defaultRate = rate
@@ -2596,7 +2613,7 @@ import MediaPlayer
         player.playImmediately(atRate: rate)
         resumeAlignedSound()
         playing = true
-        if audioOnly { updateNowPlaying() }
+        updateNowPlaying()
     }
     func pause() {
         invalidateFoldPause()
@@ -2610,7 +2627,7 @@ import MediaPlayer
         alignPausedSound()
         playing = false
         buffering = false
-        if audioOnly && ready { updateNowPlaying() }
+        if ready { updateNowPlaying() }
         updateHeartbeat(flush:true)
         save()
     }
@@ -2847,6 +2864,7 @@ import MediaPlayer
             }
         }
         if sound.currentItem != nil { syncToPicture() }
+        updateNowPlaying()
     }
     private func updateHeartbeat(flush:Bool) {
         guard hasPlayed,!offline,!live,let owner,let source,source.cid > 0,
@@ -2911,7 +2929,7 @@ import MediaPlayer
         let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
         let entries = playlist.isEmpty && !offline && !watchLater && source.interactive != true
             ? episodeGuide.continuation(source) : playlist
-        let current = entries.firstIndex { $0.id == source.id }
+        let current = PlayerRemoteSession.playlistIndex(of:source,in:entries)
         let advance = source.episode > 0 ? "continueParts" : "continueList"
         let next = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:current,count:entries.count,
                              autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:advance),
@@ -2927,7 +2945,8 @@ import MediaPlayer
         case .part(let cid): start(original ?? source,library:library,jump:0,part:cid,continuing:true)
         case .entry(let index):
             guard entries.indices.contains(index),playlist.isEmpty || !library.privacy.locked else { return }
-            start(entries[index],library:library,jump:0,continuing:true)
+            let nextItem = entries[index]
+            start(nextItem,library:library,jump:0,part:nextItem.cid > 0 ? nextItem.cid : nil,continuing:true)
         }
     }
     func stop() {
@@ -2948,9 +2967,10 @@ import MediaPlayer
         proofAudio = nil
         #endif
     }
-    private func resetPlayback() {
+    private func resetPlayback(keepingPicture:Bool = false) {
+        releaseRemote()
         invalidateFoldPause()
-        endPictureOwnership()
+        if !keepingPicture { endPictureOwnership() }
         pictureFailure = nil
         controlsLocked = false
         iteration = UUID()
@@ -2995,12 +3015,8 @@ import MediaPlayer
         for old in [player,sound] {
             old.currentItem?.cancelPendingSeeks()
             old.cancelPendingPrerolls()
-            old.replaceCurrentItem(with:nil)
-        }
-        if audioOnly {
-            for (command,target) in commands { command.removeTarget(target) }
-            commands = []
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            // Retain the paused image until install replaces it directly.
+            if !keepingPicture || old !== player { old.replaceCurrentItem(with:nil) }
         }
         consumedCuts = []
         localCopy = nil
@@ -3077,40 +3093,208 @@ import MediaPlayer
         return data
     }
 
-    private func updateNowPlaying() {
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-            MPMediaItemPropertyTitle: label,
-            MPMediaItemPropertyArtist: source?.name ?? "",
-            MPMediaItemPropertyPlaybackDuration: duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: clock,
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? rate : 0
-        ]
+    private enum TrackDestination {
+        case listen
+        case part(Int)
+        case video(Media,back:Bool)
     }
-    private func configureRemote() {
-        guard commands.isEmpty else { return }
+
+    private var controlsThisSession:Bool {
+        guard let library,library.remoteOwner === self,remoteSession?.id == iteration,
+              owner == library.account?.id,historyScope == library.historyScope,
+              source != nil,displacedIntent == nil else { return false }
+        if audioOnly { return library.listener === self && library.activeVideo == nil }
+        return library.activeVideo === self
+    }
+
+    private var mediaButtonMode:MediaButtonMode {
+        MediaButtonMode(rawValue:UserDefaults.standard.string(forKey:MediaButtonMode.key) ?? "") ?? .queue
+    }
+
+    private var acceptsRemoteSeek:Bool {
+        ready && !busy && !live && duration.isFinite && duration > 0 && !storySwitching &&
+            storyPrompt == nil && !usingProjection && !interruption.active && error == nil
+    }
+
+    private func adjacentTrack(next:Bool) -> TrackDestination? {
+        guard let library,let source,controlsThisSession,!library.privacy.locked,
+              ready,!busy,!storySwitching,storyPrompt == nil,source.interactive != true,
+              !usingProjection,!interruption.active,error == nil else { return nil }
+        if audioOnly {
+            let index = library.queue.firstIndex { $0.key == original?.key }
+            return library.queue.count > 1 && WatchPlayback.index(current:index,count:library.queue.count,
+                direction:next ? 1 : -1,wrap:!library.listeningLater) != nil ? .listen : nil
+        }
+        // A part precedes the playlist. Explicit remote actions can step even
+        // with auto-advance disabled, but never play an unsolicited suggestion.
+        if !watchLater,let i = PlayerRemoteSession.adjacent(current:parts.firstIndex { $0.id == source.cid },
+                                                          count:parts.count,next:next,wrap:false) {
+            let cid = parts[i].id
+            if cid > 0,cid != source.cid,
+               !offline || library.stored.contains(where:{ $0.item.bv == source.bv && $0.item.cid == cid }) {
+                return .part(cid)
+            }
+        }
+        let entries = playlist.isEmpty && !watchLater && !offline ? episodeGuide.continuation(source) : playlist
+        let looping = CompletionChoice(rawValue:UserDefaults.standard.integer(forKey:"completionChoice")) == .loop
+        if let i = PlayerRemoteSession.adjacent(current:PlayerRemoteSession.playlistIndex(of:source,in:entries),
+                                                count:entries.count,next:next,wrap:looping),
+           entries[i].key != source.key,
+           !offline || library.stored.contains(where:{ $0.id == entries[i].key }) {
+            return .video(entries[i],back:false)
+        }
+        guard canShowDrawer else { return nil }
+        let item = next ? upcoming.queued(after:source,mode:looping ? .loop : .ordered) : upcoming.previous
+        guard let item,VideoUpNext.valid(item,current:source) else { return nil }
+        return .video(item,back:!next)
+    }
+
+    private func navigateRemote(next:Bool) -> Bool {
+        let target = adjacentTrack(next:next)
+        switch mediaButtonMode.step(next:next,hasTrack:target != nil,live:live) {
+        case .skip(let seconds):
+            return applyRemoteSeek(.skip(Double(seconds)))
+        case .unavailable: return false
+        case .track:
+            guard let target,let library,let source else { return false }
+            switch target {
+            case .listen: library.next(next ? 1 : -1)
+            case .part(let cid):
+                start(original ?? source,library:library,jump:0,part:cid,continuing:true,forcedPlay:true)
+            case .video(let media,let back):
+                start(media,library:library,jump:0,part:media.cid > 0 ? media.cid : nil,continuing:true,forcedPlay:true)
+                if back { previousQueueKey = media.key }
+            }
+            return true
+        }
+    }
+
+    private func applyRemoteSeek(_ event:PlayerRemoteCommand) -> Bool {
+        guard acceptsRemoteSeek,let target = event.target(clock:clock,duration:duration,live:live) else { return false }
+        seek(target)
+        return true
+    }
+
+    @discardableResult private func handleRemote(_ event:PlayerRemoteCommand,token:UUID,time:Double) -> Bool {
+        guard controlsThisSession,let library,!library.privacy.locked,!usingProjection,
+              remoteSession?.receive(session:token,time:time,active:true) == true else { return false }
+        let status = player.timeControlStatus
+        let moving = playing || player.rate > 0 || sound.rate > 0 || status == .playing
+        let waiting = buffering || status == .waitingToPlayAtSpecifiedRate
+        switch event {
+        case .play,.pause,.toggle:
+            let shouldPause = event == .pause || (event == .toggle && (requestedPlay || moving || waiting))
+            if shouldPause {
+                guard interruption.active || !PlaybackRemoteIntent.pauseIsNoop(requested:requestedPlay,
+                    playing:moving,buffering:waiting) else { return false }
+                pause()
+            } else {
+                guard !interruption.active,!storySwitching,storyPrompt == nil,error == nil,ready || busy,
+                      !requestedPlay || (!busy && !PlaybackRemoteIntent.playIsNoop(requested:requestedPlay,
+                        playing:moving,buffering:waiting,interruption:false)) else { return false }
+                play()
+            }
+            return true
+        case .next,.previous: return navigateRemote(next:event == .next)
+        case .seek,.skip: return applyRemoteSeek(event)
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard controlsThisSession,let library else { return }
+        remoteUpdateTime = ProcessInfo.processInfo.systemUptime
+        remotePlaying = playing
+        let center = MPNowPlayingInfoCenter.default()
         let remote = MPRemoteCommandCenter.shared()
-        let bindings: [(MPRemoteCommand, @MainActor (Transport) -> Void)] = [
-            (remote.playCommand, { session in
-                let status = session.player.timeControlStatus
-                guard !PlaybackRemoteIntent.playIsNoop(requested:session.requestedPlay,playing:status == .playing,
-                    buffering:status == .waitingToPlayAtSpecifiedRate,interruption:session.interruption.active) else { return }
-                session.play()
-            }),
-            (remote.pauseCommand, { session in
-                guard session.interruption.active ||
-                        !PlaybackRemoteIntent.pauseIsNoop(requested:session.requestedPlay,
-                            playing:session.player.rate > 0 || session.sound.rate > 0,buffering:session.buffering) else { return }
-                session.pause()
-            }),
-            (remote.nextTrackCommand, { $0.library?.next(1) }), (remote.previousTrackCommand, { $0.library?.next(-1) })
+        let unlocked = !library.privacy.locked && !usingProjection
+        let seeking = unlocked && acceptsRemoteSeek
+        let mode = mediaButtonMode
+        func enabled(_ next:Bool) -> Bool {
+            guard unlocked else { return false }
+            switch mode.step(next:next,hasTrack:adjacentTrack(next:next) != nil,live:live) {
+            case .track: return true
+            case .skip: return seeking
+            case .unavailable: return false
+            }
+        }
+        remote.playCommand.isEnabled = unlocked && !interruption.active && (ready || busy)
+        remote.pauseCommand.isEnabled = unlocked
+        remote.togglePlayPauseCommand.isEnabled = unlocked
+        remote.stopCommand.isEnabled = unlocked
+        remote.nextTrackCommand.isEnabled = enabled(true)
+        remote.previousTrackCommand.isEnabled = enabled(false)
+        remote.changePlaybackPositionCommand.isEnabled = seeking
+        remote.skipForwardCommand.isEnabled = seeking
+        remote.skipBackwardCommand.isEnabled = seeking
+        guard unlocked,ready,error == nil else {
+            center.nowPlayingInfo = nil
+            return
+        }
+        let hidden = library.privacy.enabled || UserDefaults.standard.bool(forKey:"privateMode")
+        var info:[String:Any] = [
+            MPMediaItemPropertyTitle:hidden ? "BiliPai" : label,
+            MPNowPlayingInfoPropertyIsLiveStream:live,
+            MPNowPlayingInfoPropertyMediaType:(audioOnly ? MPNowPlayingInfoMediaType.audio : .video).rawValue,
+            MPNowPlayingInfoPropertyPlaybackRate:playing && !buffering ? rate : Float(0),
+            MPNowPlayingInfoPropertyDefaultPlaybackRate:rate
         ]
+        if !hidden { info[MPMediaItemPropertyArtist] = source?.name ?? "" }
+        if !live,duration.isFinite,duration > 0,clock.isFinite {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = min(duration,max(0,clock))
+        }
+        center.nowPlayingInfo = info
+    }
+
+    private func releaseRemote() {
+        let owns = library?.remoteOwner === self
+        for (command,target) in commands {
+            command.removeTarget(target)
+            if owns { command.isEnabled = false }
+        }
+        commands.removeAll()
+        remoteSession = nil
+        if owns {
+            library?.remoteOwner = nil
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        }
+    }
+
+    private func configureRemote() {
+        guard let library,commands.isEmpty,source != nil,displacedIntent == nil,
+              audioOnly ? (library.activeVideo == nil && library.listener === self) : library.activeVideo === self else { return }
+        library.remoteOwner?.releaseRemote()
+        library.remoteOwner = self
         let token = iteration
-        for (command,handler) in bindings {
-            let target = command.addTarget { [weak self] _ in
+        remoteSession = PlayerRemoteSession(token)
+        let remote = MPRemoteCommandCenter.shared()
+        let bindings:[(MPRemoteCommand,PlayerRemoteCommand)] = [
+            (remote.playCommand,.play),(remote.pauseCommand,.pause),(remote.stopCommand,.pause),
+            (remote.togglePlayPauseCommand,.toggle),(remote.nextTrackCommand,.next),(remote.previousTrackCommand,.previous),
+            (remote.changePlaybackPositionCommand,.seek(0)),(remote.skipForwardCommand,.skip(15)),
+            (remote.skipBackwardCommand,.skip(-15))
+        ]
+        remote.skipForwardCommand.preferredIntervals = [15]
+        remote.skipBackwardCommand.preferredIntervals = [15]
+        for (command,kind) in bindings {
+            let target = command.addTarget { [weak self] signal in
+                let time = signal.timestamp
+                let event:PlayerRemoteCommand
+                switch kind {
+                case .seek:
+                    guard let seek = signal as? MPChangePlaybackPositionCommandEvent,seek.positionTime.isFinite else {
+                        return .commandFailed
+                    }
+                    event = .seek(seek.positionTime)
+                case .skip(let direction):
+                    guard let skip = signal as? MPSkipIntervalCommandEvent,skip.interval.isFinite,skip.interval > 0 else {
+                        return .commandFailed
+                    }
+                    event = .skip(direction < 0 ? -skip.interval : skip.interval)
+                default: event = kind
+                }
                 Task { @MainActor in
-                    guard let self,self.iteration == token,self.owner == self.library?.account?.id,
-                          self.library?.activeVideo == nil else { return }
-                    handler(self)
+                    self?.handleRemote(event,token:token,time:time)
                 }
                 return .success
             }
@@ -3955,7 +4139,76 @@ extension Transport {
                 throw Failure("切换缓存 P\(cid) 时画面、进度或声音错误 frame=\(firstFrame) clock=\(clock)")
             }
         }
-        return starts
+        let remote = try await exerciseMediaButtons(library)
+        return starts + " " + remote
+    }
+    // The simulator cannot press a Bluetooth headset. Drive the same input
+    // function used by MPRemoteCommandCenter while both media tracks are real.
+    private func exerciseMediaButtons(_ library:Library) async throws -> String {
+        let defaults = UserDefaults.standard
+        let old = defaults.object(forKey:MediaButtonMode.key)
+        defer {
+            if let old { defaults.set(old,forKey:MediaButtonMode.key) }
+            else { defaults.removeObject(forKey:MediaButtonMode.key) }
+        }
+        let token = iteration
+        let before = playCommands
+        let pid = ProcessInfo.processInfo.processIdentifier
+        func issue(_ event:PlayerRemoteCommand,_ time:Double) -> Bool {
+            handleRemote(event,token:token,time:time)
+        }
+        func paused(at position:Double) async throws -> Int {
+            for _ in 0..<80 {
+                if settledPreviewSeek(at:position) { break }
+                try await Task.sleep(for:.milliseconds(80))
+            }
+            guard settledPreviewSeek(at:position),!requestedPlay else { throw Failure("媒体键跳转后双轨位置错误") }
+            return Int((player.currentTime().seconds * 1000).rounded())
+        }
+        guard library.remoteOwner === self,source?.cid == 1,commands.count == 9,
+              issue(.pause,1),!issue(.toggle,1),!issue(.pause,2),issue(.seek(3),3) else {
+            throw Failure("暂停、去重或媒体播放权错误")
+        }
+        let a = try await paused(at:3)
+        defaults.set(MediaButtonMode.seek.rawValue,forKey:MediaButtonMode.key)
+        guard issue(.next,4) else { throw Failure("耳机向前 15 秒未响应") }
+        let b = try await paused(at:18)
+        guard issue(.previous,5) else { throw Failure("耳机向后 15 秒未响应") }
+        let c = try await paused(at:3)
+        guard issue(.toggle,6),!issue(.play,7) else { throw Failure("重复播放指令未拦截") }
+        for _ in 0..<100 {
+            if hasAdvancingTracks,clock > 3.65 { break }
+            try await Task.sleep(for:.milliseconds(90))
+        }
+        guard hasAdvancingTracks,clock > 3.65,playCommands == before + 1 else { throw Failure("媒体键未能恢复双轨播放") }
+        defaults.set(MediaButtonMode.smart.rawValue,forKey:MediaButtonMode.key)
+        guard let host = display,let delegate = host.delegate as? NativePlayer.Coordinator else {
+            throw Failure("缺少原始画面输出")
+        }
+        let oldVideo = player.currentItem
+        let originalPlayer = player
+        delegate.playerViewControllerWillStartPictureInPicture(host)
+        guard inPictureInPicture,issue(.next,8),token != iteration,!issue(.pause,9) else {
+            throw Failure("分 P 切换接受了旧会话暂停")
+        }
+        for _ in 0..<100 {
+            if source?.cid == 2,hasAdvancingTracks,clock > 0.45 { break }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        guard inPictureInPicture,library.pictureOwner?.controller === host,player === originalPlayer,
+              player.currentItem !== oldVideo,hasAdvancingTracks else { throw Failure("画中画切集丢失双轨播放器") }
+        delegate.playerViewControllerDidStopPictureInPicture(host)
+        for _ in 0..<100 {
+            if source?.cid == 2,firstFrame,hasAdvancingTracks,clock > 0.75 { break }
+            try await Task.sleep(for:.milliseconds(110))
+        }
+        guard controlsThisSession,commands.count == 9,offline,source?.cid == 2,firstFrame,hasAdvancingTracks,
+              clock > 0.75,playCommands == before + 2 else { throw Failure("耳机切集后没有唯一的播放会话") }
+        let pos = Int(clock*1000)
+        stop()
+        guard library.remoteOwner == nil,commands.isEmpty,remoteSession == nil,!issue(.play,10),
+              player.currentItem == nil,sound.currentItem == nil else { throw Failure("已停止的媒体会话仍接收指令") }
+        return "Remote pid=\(pid) simulated=1 bindings=9 pip=1 paused=\(a)/\(b)/\(c) cid=1>2 next=\(pos) plays=2 stale=0 released=1."
     }
     func beginBranchTest(_ library:Library) throws {
         guard BranchPreview.enabled else { throw Failure("未启用测试") }

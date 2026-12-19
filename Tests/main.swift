@@ -4357,5 +4357,57 @@ do {
     check(onlyDolby.compatible(with:[.avc]) == nil &&
           onlyDolby.addingVideos(complete).compatible(with:[.avc])?.choices.map(\.id) == [80,64],"supplement unsupported Dolby with playable SDR")
 }
+do {
+    for mode in MediaButtonMode.allCases {
+        for next in [false,true] {
+            let step = MediaButtonMode.Step.skip(next ? 15 : -15)
+            check(mode.step(next:next,hasTrack:true,live:true) == .track,"live uses queue, not timed seeks")
+            check(mode.step(next:next,hasTrack:false,live:true) == .unavailable,"live without adjacent track")
+            check(mode.step(next:next,hasTrack:true,live:false) == (mode == .seek ? step : .track),"queue has adjacent item")
+            check(mode.step(next:next,hasTrack:false,live:false) == (mode == .queue ? .unavailable : step),"single video behavior")
+        }
+    }
+    let id = UUID()
+    var session = PlayerRemoteSession(id)
+    check(!session.receive(session:id,time:99,active:false),"detached output refuses commands")
+    check(!session.receive(session:UUID(),time:98,active:true),"different iteration refuses commands")
+    check(!session.receive(session:id,time:.infinity,active:true),"invalid timestamps do not poison session")
+    check(session.receive(session:id,time:2,active:true),"first headset event")
+    check(!session.receive(session:id,time:2,active:true),"one callback per headset event")
+    check(!session.receive(session:id,time:1,active:true),"older media event ignored")
+    check(session.receive(session:id,time:2.1,active:true),"distinct rapid taps accepted")
+    if var first = Media(Wire(["bvid":"BV1xx411c7mD","aid":1,"title":"播放列表定位"])) {
+        first.cid = 1
+        var second = first
+        second.cid = 2
+        var unbound = first
+        unbound.cid = 0
+        var other = second
+        other.bv = "BV1xx411c7mE"
+        let entries = [unbound,first,second,other]
+        let selected = PlayerRemoteSession.playlistIndex(of:second,in:entries)
+        check(selected == 2,"exact part takes precedence over a generic row and the first part")
+        check(PlayerRemoteSession.adjacent(current:selected,count:entries.count,next:true,wrap:false) == 3,
+              "next starts from the matching part")
+        check(PlayerRemoteSession.adjacent(current:selected,count:entries.count,next:false,wrap:false) == 1,
+              "previous starts from the matching part")
+        check(PlayerRemoteSession.playlistIndex(of:second,in:[first,other]) == nil,
+              "neither a different part nor the same CID in another video can own playback")
+        check(PlayerRemoteSession.playlistIndex(of:second,in:[first,unbound]) == 1,
+              "a generic video row is an allowed fallback")
+    } else { check(false,"invalid playlist media fixture") }
+    check(PlayerRemoteSession.adjacent(current:nil,count:3,next:true,wrap:true) == nil,"no invented queue selection")
+    check(PlayerRemoteSession.adjacent(current:0,count:1,next:false,wrap:true) == nil,"never repeat only item by mistake")
+    check(PlayerRemoteSession.adjacent(current:2,count:3,next:true,wrap:false) == nil,"stop at end")
+    check(PlayerRemoteSession.adjacent(current:2,count:3,next:true,wrap:true) == 0,"wrap playlist forward")
+    check(PlayerRemoteSession.adjacent(current:0,count:3,next:false,wrap:true) == 2,"wrap playlist backward")
+    check(PlayerRemoteSession.adjacent(current:1,count:3,next:false,wrap:false) == 0,"previous episode")
+    check(PlayerRemoteCommand.skip(-15).target(clock:4,duration:20,live:false) == 0,"clamp backward")
+    check(PlayerRemoteCommand.skip(15).target(clock:8,duration:20,live:false) == 20,"clamp forward")
+    check(PlayerRemoteCommand.seek(3.5).target(clock:8,duration:20,live:false) == 3.5,"fractional scrub")
+    check(PlayerRemoteCommand.seek(.nan).target(clock:8,duration:20,live:false) == nil,"invalid scrub")
+    check(PlayerRemoteCommand.skip(15).target(clock:8,duration:20,live:true) == nil,"never seek a live stream")
+    check(PlayerRemoteCommand.pause.target(clock:8,duration:20,live:false) == nil,"pause cannot seek")
+}
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -21,6 +21,7 @@ struct PlaybackInformationPanel:View {
     @Environment(\.dismiss) private var close
     @State private var copied = false
     @State private var snapshot = PlaybackInformation()
+    @AppStorage(MediaButtonMode.key) private var mediaKeys = MediaButtonMode.queue.rawValue
     var body:some View {
         NavigationStack {
             Form {
@@ -35,6 +36,15 @@ struct PlaybackInformationPanel:View {
                     } header: { Text("画面异常") } footer: {
                         Text("出现黑屏、花屏或偏色时，可尝试其他可用编码或公开 MP4。切换编码会更新首选，兼容播放只在本次生效。")
                     }
+                }
+                Section {
+                    Picker("上一首与下一首",selection:$mediaKeys) {
+                        ForEach(MediaButtonMode.allCases,id:\.rawValue) { mode in
+                            Text(mode.label).tag(mode.rawValue)
+                        }
+                    }
+                } header: { Text("耳机与锁屏控制") } footer: {
+                    Text("智能切换优先切集或切曲。对应方向没有下一项时，改为跳转 15 秒。直播不跳转。iOS 会将耳机和控制中心的上下曲操作交给同一设置。")
                 }
                 Section {
                     if engine.hasSeparateAudio {

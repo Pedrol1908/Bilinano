@@ -588,6 +588,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         let native = AVPlayerViewController()
         native.showsPlaybackControls = !custom
         native.player = activePlayer
+        native.updatesNowPlayingInfoCenter = false
         native.allowsPictureInPicturePlayback = true
         native.canStartPictureInPictureAutomaticallyFromInline = automaticPicture
         native.videoGravity = .resizeAspect

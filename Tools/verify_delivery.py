@@ -316,6 +316,16 @@ def check_pending_start(recovery, samples):
     return True
 
 
+def check_media_keys(recovery, samples):
+    found = re.findall(r"\bRemote pid=([1-9]\d*) simulated=1 bindings=9 pip=1 paused=(\d{4})/(\d{5})/(\d{4}) "
+                       r"cid=1>2 next=(\d{3,5}) plays=2 stale=0 released=1\.", recovery)
+    if len(found) != 1 or recovery.count("Remote pid=") != 1 or len(samples) < 3 or samples[2] is None:
+        return False
+    pid, a, b, c, advance = found[0]
+    return (samples[2][1] == pid and 750 <= int(advance) < 30000 and
+            all(abs(int(value) - target) <= 150 for value, target in zip((a, b, c), (3000, 18000, 3000))))
+
+
 def check_quality_discovery(recovery, samples):
     rows = re.findall(r"\bTiers pid=(\d+) async=80 wait=80 variants=3 sound_id=30232 "
                       r"timeout_ms=(\d{4}) preserved=1 cancel=1\.", recovery)
@@ -492,6 +502,8 @@ def verify_preview(preview, build, report=None):
                           "Missing or inconsistent paused output evidence")
             report.expect(check_pending_start(recovery, samples),
                           "Missing or inconsistent startup commands, timing or recovery process")
+        if build >= 153:
+            report.expect(check_media_keys(recovery, samples), "Missing or inconsistent remote command evidence")
         if build >= 152:
             report.expect(check_quality_discovery(recovery, samples), "Missing or inconsistent quality discovery evidence")
         report.expect(len(pids) >= len(PAGES) and all(samples),

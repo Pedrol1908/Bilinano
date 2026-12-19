@@ -102,6 +102,7 @@ private struct MiniOutput:UIViewControllerRepresentable {
     func makeUIViewController(context:Context) -> AVPlayerViewController {
         let view = AVPlayerViewController()
         view.showsPlaybackControls = false
+        view.updatesNowPlayingInfoCenter = false
         view.allowsPictureInPicturePlayback = true
         view.videoGravity = .resizeAspect
         view.delegate = context.coordinator

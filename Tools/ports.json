@@ -782,12 +782,21 @@
     "app/src/test/java/com/android/purebilibili/feature/bangumi/BangumiResumePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/bangumi/BangumiSeasonActionPolicyTest.kt"
   ],
+  "RemotePlaybackPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaybackService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaybackServicePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt"
+  ],
   "PlaybackSessionPolicy.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/AppSignUtils.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/repository/PlaybackHeartbeatPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/PlaybackHeartbeatPolicy.kt",
     "app/src/main/java/com/android/purebilibili/core/store/PlayHistoryStore.kt",
     "app/src/main/java/com/android/purebilibili/core/store/AudioPlaybackProgressStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/audio/screen/ListenVideoScreen.kt",

@@ -40,6 +40,7 @@ private struct Shelf: Codable {
     let privacy = PrivacySession()
     @ObservationIgnored var pictureOwner:Transport.PictureSession?
     @ObservationIgnored weak var activeVideo:Transport?
+    @ObservationIgnored weak var remoteOwner:Transport?
     var mini:MiniSession?
     var resumedVideo:MiniResume?
     func closeMini(_ session:MiniSession) {
