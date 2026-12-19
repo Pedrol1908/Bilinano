@@ -2,9 +2,28 @@
 // macOS AVFoundation scales the pinned sample. Nothing is bundled with the app.
 import Foundation
 import AVFoundation
+import CoreGraphics
+import Darwin
 
 @main struct Rendition {
-    static func main() async throws {
+    static func main() async {
+        do {
+            do {
+                try await render()
+            } catch let error as NSError where error.domain == AVFoundationErrorDomain &&
+                error.code == AVError.Code.decodeFailed.rawValue {
+                // The macOS runner can lose its decoder while exporting. Keep
+                // this error visible and retry only the export, never the app.
+                print("::warning::Host decoder failed during fixture generation \(error). Reopening pinned video once.")
+                try await Task.sleep(for:.seconds(2))
+                try await render()
+            }
+        } catch {
+            print("::error::Video rendition generation failed \(error as NSError)")
+            exit(1)
+        }
+    }
+    private static func render() async throws {
         let source = URL(fileURLWithPath:"Android/app/src/debug/assets/player_speed_video.mp4")
         let target = URL(fileURLWithPath:"build/player_speed_scaled.mp4")
         let input = AVURLAsset(url:source)
@@ -12,6 +31,7 @@ import AVFoundation
         let size = try await track.load(.naturalSize)
         guard size == CGSize(width:160,height:90) else { throw Check.input }
         let time = try await input.load(.duration)
+        guard abs(time.seconds - 30) < 0.2 else { throw Check.input }
         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack:track)
         layer.setTransform(CGAffineTransform(scaleX:2,y:2),at:.zero)
         let step = AVMutableVideoCompositionInstruction()

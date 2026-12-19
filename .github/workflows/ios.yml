@@ -67,6 +67,8 @@ jobs:
             ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing
       - name: Get pinned BiliPai simulator samples
         run: git submodule update --init --depth 1 Android
+      - name: Prepare both pinned video resolutions before boot
+        run: bash Tools/simulator.sh rendition
       - name: Select an iOS 27 iPhone
         run: bash Tools/simulator.sh select
       - name: Boot simulator and install BiliPai
@@ -114,6 +116,7 @@ jobs:
             build/recovery-check.txt
             build/loopback-check.txt
             build/http-trace.txt
+            build/rendition.sha256
             build/branch-check.txt
             build/subtitles-check.txt
             build/player-tests.log

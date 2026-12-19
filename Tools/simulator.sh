@@ -3,6 +3,19 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
 stage="${1:-all}"
+# Export the second resolution before booting the simulator, without a
+# competing video decoder. Record both inputs to the local HTTP test.
+if [[ "$stage" == "rendition" || "$stage" == "all" ]]; then
+  source_path=app/src/debug/assets/player_speed_video.mp4
+  pin=$(python3 -c 'import json; print(json.load(open("Tools/upstream.json"))["commit"])')
+  [[ "$(git -C Android rev-parse HEAD)" == "$pin" ]]
+  [[ "$(git hash-object --no-filters "Android/$source_path")" == "$(git -C Android rev-parse "$pin:$source_path")" ]]
+  xcrun swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0" \
+    Tools/rendition.swift -o build/rendition
+  build/rendition
+  shasum -a 256 "Android/$source_path" build/player_speed_scaled.mp4 | tee build/rendition.sha256
+  if [[ "$stage" == "rendition" ]]; then exit 0; fi
+fi
 if [[ "$stage" == "all" || "$stage" == "select" ]]; then
 xcrun simctl list devices available -j > build/devices.json
 udid=$(python3 - <<'PY'
@@ -101,9 +114,8 @@ prepare_samples() {
   temp="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp" || return 1
   mkdir -p "$temp" || return 1
   rm -f build/http-port.txt "$temp/loopback-check.txt" || return 1
-  xcrun swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx15.0" \
-    Tools/rendition.swift -o build/rendition || return 1
-  build/rendition || return 1
+  # Both the original and the larger rendition must belong to this run.
+  shasum -a 256 -c build/rendition.sha256 || return 1
   python3 -u Tools/sample_http.py > build/http-trace.txt 2>&1 &
   sample_pid=$!
   for n in {1..15}; do
