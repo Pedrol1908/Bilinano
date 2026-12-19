@@ -245,13 +245,32 @@ for page in "${pages[@]}"; do
         result="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)/tmp/subtitles-check.txt"
         if [[ -s "$result" ]]; then
           cat "$result" | tee build/subtitles-check.txt
+          # Scope the sample to the app that reported this subtitle run. A
+          # system-wide ps scan may omit the full path on a loaded runner.
+          subtitle_pid="$(sed -nE 's/^Subtitles passed: .* full screen\. pid=([1-9][0-9]*) .*/\1/p' "$result")"
+          if [[ ! "$subtitle_pid" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Missing subtitle process identifier"
+            local_status=1
+            break
+          fi
+          subtitle_process() {
+            ps -ww -p "$subtitle_pid" -o pid=,comm= | grep -F "/$udid/" | grep -E '/BiliPai\.app/BiliPai[[:space:]]*$'
+          }
+          if ! before="$(subtitle_process)"; then
+            echo "Subtitle app $subtitle_pid missing before screenshot"
+            local_status=1
+            break
+          fi
           capture_screen build/subtitles.png
-          if ps -axo pid=,comm= | grep -F "/$udid/" | grep 'BiliPai.app/BiliPai$' | tee -a build/jobs.txt; then
-            captured=1
+          if after="$(subtitle_process)" && [[ "$before" == "$after" && -s build/subtitles.png ]]; then
             runner="$(xcrun simctl get_app_container "$udid" "$id.tests.xctrunner" data 2>/dev/null || true)"
             if [[ -n "$runner" && -d "$runner/tmp" ]]; then
+              printf '%s\n' "$after" | tee -a build/jobs.txt
               touch "$runner/tmp/bilipai-subtitles-captured"
+              captured=1
             fi
+          else
+            echo "Subtitle app $subtitle_pid changed during screenshot"
           fi
           break
         fi

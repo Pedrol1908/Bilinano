@@ -544,7 +544,7 @@ struct SubtitlePreview:View {
                    CaptionDocument.row(session.rows(en),at:engine.clock,delay:session.offset) != nil {
                     try await Task.sleep(for:.seconds(1))
                     guard engine.inFullScreen,engine.hasAdvancingTracks else { continue }
-                    PlaybackCheck.report("Subtitles passed: reopened 3 chapters, cached zh/en, word spans, cancellation, swap, offset, silent gaps and backward seeks, full screen. " + engine.playbackDiagnostics,name:"subtitles")
+                    PlaybackCheck.report("Subtitles passed: reopened 3 chapters, cached zh/en, word spans, cancellation, swap, offset, silent gaps and backward seeks, full screen. pid=\(ProcessInfo.processInfo.processIdentifier) " + engine.playbackDiagnostics,name:"subtitles")
                     return
                 }
             }
