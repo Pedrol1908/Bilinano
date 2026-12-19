@@ -439,6 +439,38 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("bullet overlay" in s for s in V.verify_preview(preview, 148).problems))
             self.assertEqual(V.verify_preview(preview, 147).problems, [])
 
+    def test_wait_for_player_exit_observes_both_app_and_runner(self):
+        script = (ROOT / "Tools" / "simulator.sh").read_text(encoding="utf-8")
+        i = script.index("    wait_for_player_exit() {")
+        shell = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
+        test = script[i:script.index("    run_player_test() {", i)] + r"""
+set -euo pipefail
+udid=one id=app
+xcrun() { return 0; }
+sleep() { :; }
+ps() {
+  echo "7 /Devices/two/BiliPai.app/BiliPai"
+  nread=$(cat count)
+  echo "$((nread+1))" > count
+  case "$nread" in
+    0) echo "8 /Devices/one/BiliPai.app/BiliPai" ;;
+    2) echo "9 /Devices/one/BiliPaiUITests-Runner.app/BiliPaiUITests-Runner" ;;
+  esac
+}
+echo 0 > count
+wait_for_player_exit first
+test "$(cat count)" -eq 5
+grep -q "exited before first" build/player-tests.log
+ps() { echo "10 /Devices/one/BiliPai.app/BiliPai"; }
+if wait_for_player_exit stuck; then exit 2; fi
+grep -q "still exiting before stuck: 10" build/player-tests.log
+ps() { return 1; }
+if wait_for_player_exit failed; then exit 3; fi
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "build").mkdir()
+            subprocess.run([shell, "-c", test], cwd=tmp, capture_output=True, check=True)
+
     def test_screenshot_collector_checks_each_output(self):
         import shlex
         script = (ROOT / "Tools" / "simulator.sh").read_text(encoding="utf-8")

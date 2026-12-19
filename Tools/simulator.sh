@@ -205,10 +205,35 @@ for page in "${pages[@]}"; do
     # and the bilingual files are retained across launches.
     # A previous AVKit fullscreen process can outlive XCTest teardown.
     # Separate launches keep SMS assertions independent of AVKit shutdown.
+    # The previous AVKit scene and its test runner can still be exiting after
+    # xcodebuild returns. Never overlap two launches or reuse a failed run.
+    wait_for_player_exit() {
+      local name="$1" pending pass=0 n
+      xcrun simctl terminate "$udid" "$id" >/dev/null 2>&1 || true
+      xcrun simctl terminate "$udid" "$id.tests.xctrunner" >/dev/null 2>&1 || true
+      xcrun simctl bootstatus "$udid" -b || return 1
+      for n in {1..20}; do
+        pending="$(ps -axww -o pid=,comm= | awk -v device="/$udid/" '
+          index($0,device) && /\/(BiliPai\.app\/BiliPai|BiliPaiUITests-Runner\.app\/BiliPaiUITests-Runner)[[:space:]]*$/ { print $1 }')" || return 1
+        if [[ -z "$pending" ]]; then
+          pass=$((pass+1))
+          if [[ "$pass" -eq 2 ]]; then
+            echo "Previous app and runner exited before $name" >> build/player-tests.log
+            return 0
+          fi
+        else
+          pass=0
+        fi
+        sleep 1
+      done
+      echo "Simulator player still exiting before $name: $pending" | tee -a build/player-tests.log
+      return 1
+    }
     run_player_test() {
       local name="$1"
-      xcrun simctl terminate "$udid" "$id" >/dev/null 2>&1 || true
+      wait_for_player_exit "$name" || return 1
       echo "Starting $name"
+      touch "build/launch-$name.start" || return 1
       local status=0
       xcodebuild test-without-building -project BiliPai.xcodeproj -scheme PlayerChecks \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/sim \
@@ -216,6 +241,16 @@ for page in "${pages[@]}"; do
         >> build/player-tests.log 2>&1 || status=$?
       echo "Finished $name with status $status"
       tail -16 build/player-tests.log
+      if [[ "$status" != 0 ]]; then
+        # Preserve the evidence immediately, before any other launch.
+        capture_screen "build/launch-$name.png" || true
+        xcrun simctl spawn "$udid" log show --last 4m --style compact \
+          --predicate '(process == "BiliPai" OR process == "BiliPaiUITests-Runner" OR eventMessage CONTAINS "io.github.pedrol1908.bilipai") AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "launch")' \
+          > "build/launch-$name.log" 2>&1 || true
+        for report in "$HOME"/Library/Logs/DiagnosticReports/BiliPai-*.ips; do
+          if [[ -f "$report" && "$report" -nt "build/launch-$name.start" ]]; then cp "$report" "build/launch-$name.ips"; fi
+        done
+      fi
       return "$status"
     }
     run_screen_test() {

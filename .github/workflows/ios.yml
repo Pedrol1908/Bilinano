@@ -117,6 +117,8 @@ jobs:
             build/branch-check.txt
             build/subtitles-check.txt
             build/player-tests.log
+            build/launch-test*.log
+            build/launch-test*.ips
             build/mini-check.txt
             build/mini-crash.ips
             build/mini-failure.log

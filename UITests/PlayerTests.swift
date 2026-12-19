@@ -2,6 +2,14 @@
 import XCTest
 
 final class PlayerTests:XCTestCase {
+    // Finish rotation and stop the AVKit scene while its XCTest runner still
+    // owns it. This keeps the next cold launch independent of teardown.
+    @MainActor private func closeLandscapeSession(_ app:XCUIApplication) {
+        XCTAssertEqual(app.state,.runningForeground)
+        app.terminate()
+        XCTAssertTrue(app.wait(for:.notRunning,timeout:15))
+    }
+
     // No live service, real phone, login credentials, SMS or account is used.
     @MainActor func testSMSInput() throws {
         continueAfterFailure = false
@@ -163,6 +171,7 @@ final class PlayerTests:XCTestCase {
         XCTAssertEqual(play.frame.width,before.width,accuracy:2)
         expectPlayLabel("播放")
         XCTAssertEqual(app.state,.runningForeground)
+        closeLandscapeSession(app)
     }
 
     @MainActor func testMiniPlayback() throws {
@@ -291,6 +300,7 @@ final class PlayerTests:XCTestCase {
         XCTAssertFalse(open.exists)
         XCTAssertEqual(play.label,"播放")
         print("Landscape comments right \(Int(right)) left \(Int(left)) width \(Int(wideWidth)) reopened latest paused")
+        closeLandscapeSession(app)
     }
 
     @MainActor func testInlinePlayerCollapse() throws {
