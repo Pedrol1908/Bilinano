@@ -902,7 +902,40 @@ struct DetailPlayer: View {
     private var drawerUnavailable:Bool {
         engine.storyPrompt != nil || engine.controlsLocked || engine.inPictureInPicture || engine.error != nil
     }
-    private var playbackSession:some View {
+    private func handOffToMini() -> Bool {
+        guard let explicit = miniRequest,phase == .active else { return false }
+        let navigating = relatedRoute != nil || descriptionRoute != nil
+        guard engine.transferToMini(from:token,explicit:explicit,navigating:navigating) else { return false }
+        miniRequest = nil
+        return true
+    }
+
+    private func rememberDeparture() {
+        guard let video = engine.source else { return }
+        if let child = relatedRoute {
+            guard engine.detailConfirmed else { return }
+            heldParent = departure.commit(child,parent:video,session:library.historyScope,
+                                          seconds:engine.clock,playing:engine.relatedPlaybackIntent)
+            return
+        }
+        guard descriptionRoute == nil,engine.ready,let portraitReturn else { return }
+        portraitReturn(video,engine.clock,engine.relatedPlaybackIntent)
+    }
+
+    private func leavePlaybackSession() {
+        cancelCapture()
+        guard engine.seat.detail == token else { return }
+        let handoff = PlaybackHandoff.onDetailDisappear(
+            fullScreen:!expanded && engine.inFullScreen,
+            pictureInPicture:engine.inPictureInPicture,
+            handedOff:library.pictureOwner?.delegate.engine === engine)
+        guard handoff == .stop,!handOffToMini(),engine.seat.leave(token,to:nil) else { return }
+        rememberDeparture()
+        departure.cancel()
+        engine.stop()
+    }
+
+    private var playbackBindings:some View {
         playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput,expanded:expanded,custom:custom,
             escapeEnabled:expanded && acceptsInput,exitExpanded:{ expanded = false },pageAction:keyboardAction))
         // Initial restoration binds a new HistoryScope even for a guest. Starting
@@ -924,6 +957,9 @@ struct DetailPlayer: View {
                 engine.notice = problem
             }
         }
+    }
+    private var playbackSession:some View {
+        playbackBindings
         .onChange(of:area) { if area != 0 { restoreScroll = nil; awaitingAnchor = nil } }
         .onChange(of:relatedRoute) { if relatedRoute == nil { departure.cancel() } }
         .task(id:custom && playerHeat ? engine.heatKey : "") {
@@ -948,28 +984,7 @@ struct DetailPlayer: View {
             departure.cancel()
             if heldParent != nil || !engine.reloadAfterLogin() { close() }
         }
-        .onDisappear {
-            cancelCapture()
-            guard engine.seat.detail == token else { return }
-            let handoff = PlaybackHandoff.onDetailDisappear(fullScreen: !expanded && engine.inFullScreen, pictureInPicture: engine.inPictureInPicture, handedOff: library.pictureOwner?.delegate.engine === engine)
-            if handoff == .stop {
-                if let explicit = miniRequest,phase == .active,
-                   engine.transferToMini(from:token,explicit:explicit,navigating:relatedRoute != nil || descriptionRoute != nil) {
-                    miniRequest = nil
-                    return
-                }
-                guard engine.seat.leave(token,to:nil) else { return }
-                if let child = relatedRoute,let parent = engine.source,engine.detailConfirmed {
-                    heldParent = departure.commit(child,parent:parent,session:library.historyScope,
-                                                  seconds:engine.clock,playing:engine.relatedPlaybackIntent)
-                }
-                if relatedRoute == nil,descriptionRoute == nil,engine.ready,let video = engine.source {
-                    portraitReturn?(video,engine.clock,engine.relatedPlaybackIntent)
-                }
-                departure.cancel()
-                engine.stop()
-            }
-        }
+        .onDisappear(perform:leavePlaybackSession)
         #if DEBUG && targetEnvironment(simulator)
         .task { await exercisePlayback() }
         #endif
