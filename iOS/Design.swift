@@ -122,6 +122,7 @@ struct VideoCard: View {
     var onOpen:(() -> Void)? = nil
     var later = false
     var playlist:[Media] = []
+    var offline = false
     @Environment(Library.self) private var library
     private var thumb: some View {
         // VideoProgressDisplayPolicy: cloud history wins, -1 means finished.
@@ -167,6 +168,11 @@ struct VideoCard: View {
                 if item.portrait {
                     Text("竖屏").font(.caption2.bold()).foregroundStyle(.white).padding(4)
                         .background(.black.opacity(0.5), in: .rect(cornerRadius: 4)).padding(6)
+                }
+            }
+            .overlay {
+                if isVideo {
+                    SponsorFeedBadge(bvid:item.bv,offline:offline,alignment:.topTrailing)
                 }
             }
     }

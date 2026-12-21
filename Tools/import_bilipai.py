@@ -206,6 +206,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 ports = {
     "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift": "DanmakuParser AdvancedDanmakuData AdvancedDanmakuOverlay SpecialDanmakuThermalPolicy DanmakuPlaybackSyncPolicy",
     "DanmakuActionPolicy.swift DanmakuActions.swift": "ApiClient DanmakuRepository DanmakuThumbupResponse SendDanmakuResponse DanmakuManager VideoPlaybackViewModel VideoDetailOverlayHost DanmakuContextMenu DanmakuReportForm PiliDanmakuReportActions",
+    "SponsorFeedPolicy.swift SponsorFeedBadge.swift": "SponsorBlockSegmentLoader SponsorBlockServerCooldown SponsorBlockRepository SponsorFeedBadge SponsorBlockConfigStore SponsorBlockModels VideoCard RelatedVideoItem PlayerUpNextAndDrawerOverlays",
     "DanmakuInteractionPolicy.swift": "DanmakuClickPolicy DanmakuController ByteDanceDanmakuEngine DanmakuManager DanmakuContextMenu DanmakuSettingsStore",
     "DanmakuRenderPolicy.swift DanmakuRenderView.swift": "DanmakuDensity DanmakuController RenderClock DanmakuDisplayRefresh DanmakuOverlayViewPolicy ContentDisplayPreferences ContentDisplayPreferencesUi DeviceThermalBudgetPolicy",
     "DetailReading.swift DetailReadingPolicy.swift": "IntroReadingPosition RelatedReadingPosition VideoDetailParentUiSnapshot VideoDetailScreenStateHolder TabletVideoLayout VideoContentSection VideoInfoSection",
@@ -324,6 +325,7 @@ for target, cases in {
     "SubtitlePolicy.swift SubtitleUI.swift": ["BiliSubtitlePolicyTest", "SubtitleOverridePolicyTest", "SubtitleSeekEmulatorTest"],
     "TimedDanmakuPolicy.swift": ["TimedDanmakuWindowTest"],
     "DanmakuActionPolicy.swift DanmakuActions.swift": ["DanmakuRepositoryPolicyTest", "DanmakuClickPolicyTest", "DanmakuReportParityPolicyTest", "DanmakuContextMenuPolicyTest"],
+    "SponsorFeedPolicy.swift SponsorFeedBadge.swift": ["SponsorBlockClientPolicyTest", "SponsorFeedBadgePolicyTest", "VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "DanmakuInteractionPolicy.swift": ["DanmakuClickPolicyTest","DanmakuReportParityPolicyTest","DanmakuClickCaptureTest"],
     "Danmaku.swift": ["DanmakuProtoPolicyTest","DanmakuSegmentWindowPolicyTest","VideoPlayerDanmakuLoadPolicyTest", "DataManagerTimelineTest", "DanmakuPlaybackSyncPolicyTest", "DanmakuClickPolicyTest", "DanmakuClickCaptureTest"],
     "AuthorUpdates.swift AuthorPanel.swift": ["DynamicSettingsStoreTest","DynamicScreenStatePolicyTest","DynamicInteractionPolicyTest","DynamicMajorCardPolicyTest","DynamicRichTextPolicyTest"],

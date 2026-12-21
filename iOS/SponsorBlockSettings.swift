@@ -11,6 +11,10 @@ struct SponsorBlockSettings: View {
         Form {
             Section {
                 Toggle("启用空降助手", isOn:$config.enabled)
+                Toggle("在视频列表标记「恰饭」",isOn:Binding(get:{config.feedBadgeEnabled != false},
+                                                       set:{config.feedBadgeEnabled = $0}))
+                    .accessibilityIdentifier("sponsor-feed-badges")
+                    .disabled(!config.enabled)
                 Picker("片段来源",selection:Binding(get:{config.mode},set:{config.dataSourceMode = $0})) {
                     ForEach(SponsorMode.allCases,id:\.self) { Text($0.title).tag($0) }
                 }
@@ -28,7 +32,7 @@ struct SponsorBlockSettings: View {
                 Stepper("最短跳过时长 \(config.minimumSeconds ?? 0) 秒",
                         value:Binding(get:{Int(config.minimum)},set:{config.minimumSeconds = $0}),in:0...300)
             } footer: {
-                Text("仅本地时不连接社区服务器。远程优先会用本地标注和 UP 主规则补充未覆盖区间。离线播放只读本机。")
+                Text("仅本地时不连接社区服务器。远程优先会用本地标注和 UP 主规则补充未覆盖区间。离线播放只读本机。打开列表标记后，会按片段来源查询可见视频是否含赞助片段。旧版自定义服务器需要发送 BV 号。")
             }
             if config.mode != .localOnly {
                 Section("服务器") {
@@ -99,8 +103,14 @@ struct SponsorBlockSettings: View {
         } else {
             message = "已保存"
         }
+        let previous = SponsorBlock.config()
         SponsorBlock.save(config)
-        NotificationCenter.default.post(name:.sponsorChanged,object:nil)
+        Task {
+            if previous.activeServer != config.activeServer {
+                await SponsorSegmentLoader.shared.clear()
+            }
+            NotificationCenter.default.post(name:.sponsorChanged,object:nil)
+        }
     }
 }
 

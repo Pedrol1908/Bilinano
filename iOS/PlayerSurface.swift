@@ -391,7 +391,10 @@ struct PlayerSurface: View {
             HStack(spacing:5) {
                 Button { engine.playFromDrawer(next) } label: {
                     HStack(spacing:9) {
-                        if expanded { Cover(next.cover).frame(width:76,height:46).clipShape(.rect(cornerRadius:7)) }
+                        if expanded {
+                            Cover(next.cover).frame(width:76,height:46).clipShape(.rect(cornerRadius:7))
+                                .overlay { SponsorFeedBadge(bvid:next.bv,offline:engine.offline,inScroll:false) }
+                        }
                         VStack(alignment:.leading,spacing:4) {
                             Text(prompt == 2 ? "下一条 · \(left) 秒" : "接下来播放")
                                 .font(.caption2.bold()).foregroundStyle(.white.opacity(0.8))

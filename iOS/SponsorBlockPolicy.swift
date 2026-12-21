@@ -1,6 +1,7 @@
 // GPL-3.0 · SponsorBlockCommunityPolicy: categories, behaviors, server and segment rules.
 import CryptoKit
 import Foundation
+import CoreFoundation
 
 enum SponsorBehavior: String, CaseIterable, Sendable {
     case automatic, skipOnce, manual, marker, disabled
@@ -144,6 +145,7 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     var minimumSeconds: Int?
     var markerMode: String?
     var skipToast: Bool?
+    var feedBadgeEnabled: Bool?
     var mode: SponsorMode { dataSourceMode ?? .remoteOnly }
     var minimum: Double { Double(min(300,max(0,minimumSeconds ?? 0))) }
     var localEnabled: Bool { enabled && mode != .remoteOnly }
@@ -205,16 +207,29 @@ enum SponsorBlockClient {
     }
 
     static func segmentsURL(base: String, bvid: String, cid: Int, categories: [String]) -> URL? {
-        guard !bvid.isEmpty, cid > 0, !categories.isEmpty else { return nil }
-        guard let value = SponsorBlock.normalizeServerURL(base) else { return nil }
-        var components = URLComponents(string: value + "/skipSegments")
-        let list = categories.map { "\"" + $0 + "\"" }.joined(separator: ",")
-        components?.queryItems = [
-            URLQueryItem(name: "videoID", value: bvid),
-            URLQueryItem(name: "cid", value: String(cid)),
-            URLQueryItem(name: "categories", value: "[" + list + "]"),
-        ]
+        guard cid > 0 else { return nil }
+        return directURL(base:base,bvid:bvid,cid:cid,categories:categories)
+    }
+
+    // A legacy badge lookup covers every part. It must omit cid, not send cid=0.
+    static func directURL(base:String,bvid:String,cid:Int,categories:[String]) -> URL? {
+        let supported = Set(categories.filter { !$0.hasPrefix("aigc_") && SponsorBlock.category($0) != nil }).sorted()
+        guard !bvid.trimmed.isEmpty, cid >= 0, !supported.isEmpty,
+              let value = SponsorBlock.normalizeServerURL(base) else { return nil }
+        var components = URLComponents(string:value + "/skipSegments")
+        var items = [URLQueryItem(name:"videoID",value:bvid)]
+        if cid > 0 { items.append(URLQueryItem(name:"cid",value:String(cid))) }
+        items += supported.map { URLQueryItem(name:"category",value:$0) }
+        components?.queryItems = items
         return components?.url
+    }
+
+    static func headers(_ request: inout URLRequest) {
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "iOS"
+        request.setValue("https://github.com/jay3-yy/BiliPai",forHTTPHeaderField:"Origin")
+        request.setValue(version,forHTTPHeaderField:"x-ext-version")
+        request.setValue("BiliPai/" + version,forHTTPHeaderField:"User-Agent")
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
     }
 
     static func voteURL(base: String) -> URL? {
@@ -244,9 +259,8 @@ enum SponsorBlockClient {
         request.httpBody = body
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+        headers(&request)
+        guard let data = try? await SponsorSegmentLoader.shared.write(request) else { return nil }
         return SponsorBlockSegments.parse(data, cid:cid, server:value)
     }
 
@@ -257,37 +271,13 @@ enum SponsorBlockClient {
         request.httpBody = body
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (_, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse else { return false }
-        return (200..<300).contains(http.statusCode)
+        headers(&request)
+        return (try? await SponsorSegmentLoader.shared.write(request)) != nil
     }
 
-    private static func load(_ url: URL) async -> Data? {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 8
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-        return data
-    }
-
-    // The hash endpoint is tried on every base first, then the plain by-id endpoint.
-    static func fetch(bases: [String], bvid: String, cid: Int, categories: [String]) async -> [SponsorSegment] {
-        guard !bvid.isEmpty,cid > 0,!categories.isEmpty,!Task.isCancelled else { return [] }
-        let prefix = hashPrefix(bvid)
-        for base in bases where !base.isEmpty && !Task.isCancelled {
-            guard let url = hashURL(base: base, prefix: prefix), let data = await load(url) else { continue }
-            let rows = SponsorBlockSegments.parseGrouped(data,bvid:bvid,cid:cid,server:base)
-            if !rows.isEmpty { return rows }
-        }
-        for base in bases where !base.isEmpty && !Task.isCancelled {
-            guard let url = segmentsURL(base: base, bvid: bvid, cid: cid, categories: categories),
-                  let data = await load(url) else { continue }
-            let rows = SponsorBlockSegments.parse(data,cid:cid,server:base)
-            if !rows.isEmpty { return rows }
-        }
-        return []
+    static func fetch(bases:[String],bvid:String,cid:Int,categories:[String]) async -> [SponsorSegment] {
+        guard cid > 0 else { return [] }
+        return (try? await SponsorSegmentLoader.shared.load(bases:bases,bvid:bvid,cid:cid,categories:categories)) ?? []
     }
 }
 
@@ -313,10 +303,10 @@ enum SponsorBlockSegments {
 
     private static func matchesPart(_ object:[String:Any],cid:Int) -> Bool {
         guard cid > 0,let value = object["cid"] else { return true }
-        guard let part = Int(String(describing:value)) else { return false }
+        guard let part = Wire(value).actionCount.intValue else { return false }
         return part == 0 || cid == part
     }
-    private static func segment(_ value: Any,cid:Int,server:String?) -> SponsorSegment? {
+    static func segment(_ value: Any,cid:Int,server:String?) -> SponsorSegment? {
         guard let object = value as? [String: Any], matchesPart(object,cid:cid),
               let pair = object["segment"] as? [Any], pair.count >= 2,
               let start = number(pair[0]), let end = number(pair[1]),
@@ -399,7 +389,10 @@ enum SponsorBlockSegments {
     }
 
     private static func number(_ value: Any) -> Double? {
-        if let number = value as? NSNumber { return number.doubleValue }
+        if let number = value as? NSNumber {
+            guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            return number.doubleValue
+        }
         if let text = value as? String { return Double(text) }
         return nil
     }

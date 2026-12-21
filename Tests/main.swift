@@ -5618,6 +5618,212 @@ do {
           "a full playback reset is not a display toggle")
 }
 
+// Exercise the actual request actor with scripted HTTP responses. No URLSession is used.
+private actor SponsorScript {
+    struct Reply: Sendable {
+        let code:Int
+        let body:String
+        let headers:[String:String]
+        init(_ code:Int,_ body:String = "",_ headers:[String:String] = [:]) {
+            self.code = code
+            self.body = body
+            self.headers = headers
+        }
+    }
+    private var replies:[Reply]
+    private(set) var requests:[URLRequest] = []
+    init(_ replies:[Reply]) { self.replies = replies }
+    nonisolated func loader() -> SponsorSegmentLoader {
+        SponsorSegmentLoader(sender:{ request in try await self.send(request) })
+    }
+    private func send(_ request:URLRequest) throws -> (Data,URLResponse) {
+        requests.append(request)
+        guard let url = request.url,!replies.isEmpty else { throw SponsorLoadError.invalid }
+        let reply = replies.removeFirst()
+        guard let response = HTTPURLResponse(url:url,statusCode:reply.code,httpVersion:nil,headerFields:reply.headers)
+        else { throw SponsorLoadError.invalid }
+        return (Data(reply.body.utf8),response)
+    }
+}
+
+private func exerciseSponsorRequests() async -> [(Bool,String)] {
+    var results:[(Bool,String)] = []
+    let bv = "BV1bY4y1v7Mb"
+    let primary = SponsorBlock.defaultBase
+    let legacy = "https://legacy.invalid/api"
+    let path = "/api/skipSegments/" + SponsorBlockClient.hashPrefix(bv)
+    let grouped = #"[{"videoID":"BV1bY4y1v7Mb","segments":[{"cid":41,"category":"sponsor","segment":[2,5],"UUID":"first"},{"cid":42,"category":"intro","segment":[3,6],"UUID":"second"}]}]"#
+    let direct = #"[{"category":"sponsor","segment":[2,5],"UUID":"one"}]"#
+    let script = SponsorScript([.init(200,grouped),.init(404)])
+    let loader = script.loader()
+    async let badge = try? loader.badge(bv,server:primary)
+    async let first = try? loader.load(bases:[primary],bvid:bv,cid:41,categories:["sponsor","intro"])
+    let (flag,part) = await (badge,first)
+    let next = try? await loader.load(bases:[primary],bvid:bv,cid:42,categories:["sponsor","intro"])
+    let calls = await script.requests
+    results.append((flag?.present == true && part?.map(\.uuid) == ["first"] && next?.map(\.uuid) == ["second"],
+                    "shared request retains separate badge and per-part decisions"))
+    results.append((calls.count == 1 && calls.first?.url?.path == path && calls.first?.url?.query == nil &&
+                    calls.first?.value(forHTTPHeaderField:"Cookie") == nil &&
+                    calls.first?.value(forHTTPHeaderField:"Origin") == "https://github.com/jay3-yy/BiliPai",
+                    "overlapping badge and playback use one hash request without the BV or cookies"))
+    await loader.clear()
+    let lost = await loader.peek(bv,server:primary)
+    let fresh = try? await loader.badge(bv,server:primary)
+    let empty = try? await loader.load(bases:[primary],bvid:bv,cid:41,categories:["sponsor"])
+    let count = await script.requests.count
+    results.append((lost == nil && fresh?.present == false && empty?.isEmpty == true && count == 2,
+                    "clearing both caches rechecks the next 404 once"))
+
+    let old = SponsorScript([.init(405),.init(200,direct),.init(200,"[]")])
+    let fallback = old.loader()
+    let scoped = try? await fallback.load(bases:[legacy],bvid:bv,cid:41,categories:["aigc_video","sponsor"])
+    let before = await fallback.peek(bv,server:legacy)
+    let whole = try? await fallback.badge(bv,server:legacy)
+    let urls = await old.requests.compactMap { $0.url?.absoluteString }
+    results.append((scoped?.first?.uuid == "one" && before == nil && whole?.present == false &&
+                    urls == [legacy + "/skipSegments/0000",legacy + "/skipSegments?videoID=" + bv + "&cid=41&category=sponsor",
+                             legacy + "/skipSegments?videoID=" + bv + "&category=sponsor"],
+                    "legacy capability is probed once and scoped queries never seed all-part badges"))
+
+    let refusal = SponsorScript([.init(429,"",["Retry-After":"300"])])
+    let blocked = refusal.loader()
+    let denied = try? await blocked.badge(bv,server:primary)
+    let blockedAgain = try? await blocked.load(bases:[primary],bvid:"BVother",cid:42,categories:["intro"])
+    let refusedCount = await refusal.requests.count
+    results.append((denied == nil && blockedAgain == nil && refusedCount == 1,"429 stops mirror, retry and legacy requests for this origin"))
+
+    let mirror = SponsorScript([.init(503),.init(200,grouped,["Cache-Control":"no-store"]),.init(200,grouped)])
+    let multiple = mirror.loader()
+    let once = try? await multiple.load(bases:[primary],bvid:bv,cid:41,categories:["sponsor"])
+    let notSaved = await multiple.peek(bv,server:primary)
+    let recheck = try? await multiple.badge(bv,server:primary)
+    let hosts = await mirror.requests.compactMap { $0.url?.host }
+    results.append((once?.first?.server == SponsorBlock.backupBase && notSaved == nil && recheck?.present == true &&
+                    hosts == [primary,SponsorBlock.backupBase,SponsorBlock.backupBase].compactMap { URL(string:$0)?.host },
+                    "a 503 selects the backup, no-store is not cached and a healthy mirror remains preferred"))
+    return results
+}
+
+// main.swift is synchronous. Bound the wait and keep the worker independent of the main queue.
+private final class SponsorRequestChecks: @unchecked Sendable {
+    private let finished = DispatchSemaphore(value:0)
+    private var results:[(Bool,String)] = []
+    func run() {
+        Task.detached {
+            self.results = await exerciseSponsorRequests()
+            self.finished.signal()
+        }
+        guard finished.wait(timeout:.now() + 10) == .success else {
+            check(false,"sponsor request tests timed out")
+            return
+        }
+        for (passed,message) in results { check(passed,message) }
+    }
+}
+SponsorRequestChecks().run()
+
+// SponsorBlockClientPolicyTest and SponsorFeedBadgePolicyTest (0.14.8). No real network.
+do {
+    let bv = "BV1bY4y1v7Mb"
+    let other = "BV0000107750"
+    let server = SponsorBlock.backupBase
+    let body = Data("""
+        [{"videoID":"BV0000107750","segments":[{"cid":"41","category":"selfpromo","segment":[3,5],"UUID":"collision"}]},
+         {"videoID":"BV1bY4y1v7Mb","segments":[
+            {"cid":"42","category":"sponsor","segment":[10,15],"UUID":"other-part"},
+            {"cid":41,"category":"sponsor","segment":[18.913,32.876],"UUID":"selected"},
+            {"cid":41,"category":"intro","segment":[1,3],"UUID":"disabled-intro"},
+            {"category":"sponsor","segment":[34,35],"UUID":"unscoped"},
+            {"cid":"41","category":"aigc_voiceover","actionType":"full","segment":[0,0],"UUID":"voiceover"}]}]
+        """.utf8)
+    check(SponsorBlockClient.hashPrefix(bv) == SponsorBlockClient.hashPrefix(other),"fixture shares one four-digit prefix")
+    let decoded = try? SponsorBucket.decode(body,status:200,server:server,etag:"v1",now:10)
+    check(decoded?.expires == 310 && decoded?.badge(bv) == true && decoded?.badge(other) == false,"five-minute hash result separates sponsor from self promotion")
+    let selected = decoded?.rows(bv,cid:41,categories:["sponsor","aigc_voiceover"]) ?? []
+    check(selected.map(\.uuid) == ["voiceover","selected"] && selected.last?.server == server,"matching part and category only, retain original mirror")
+    check(decoded?.rows(other,cid:41,categories:["selfpromo"]).first?.uuid == "collision","hash collisions remain independently addressable")
+    check(decoded?.rows(bv,cid:0,categories:["sponsor"]).count == 3,"badge lookup covers the whole video")
+    check(decoded?.rows(bv,cid:43,categories:["sponsor"]).isEmpty == true,"unscoped hash rows never skip a different part")
+    let invalidIDs = Data("""
+        [{"videoID":"BV1bY4y1v7Mb","segments":[
+          {"cid":true,"category":"sponsor","segment":[10,15]},
+          {"cid":1,"category":"sponsor","segment":[false,15]},
+          {"cid":1,"category":"sponsor","segment":[0,true]},
+          {"cid":-1,"category":"sponsor","segment":[10,15]},
+          {"cid":"9223372036854775808","category":"sponsor","segment":[10,15]}]},
+         {"videoID":"BV1bY4y1v7Mb","cid":true,"segments":[{"category":"sponsor","segment":[2,4]}]},
+         {"videoID":"BV1bY4y1v7Mb","cid":1,"segments":[{"category":"sponsor","cid":"2","segment":[2,4]}]}]
+        """.utf8)
+    let rejected = try? SponsorBucket.decode(invalidIDs,status:200,server:server,now:0)
+    check(rejected?.badge(bv) == false && rejected?.rows(bv,cid:1,categories:["sponsor"]).isEmpty == true,
+          "malformed time, boolean cid and conflicting parent never become valid skips on part one")
+    let refreshed = try? SponsorBucket.decode(Data(),status:304,server:server,stale:decoded,now:310)
+    check(refreshed?.expires == 610 && refreshed?.etag == "v1" && refreshed?.badge(bv) == true,"304 keeps body and original validator")
+    let replaced = try? SponsorBucket.decode(Data(),status:304,server:server,etag:"v2",stale:refreshed,now:610)
+    check(replaced?.etag == "v2" && replaced?.badge(other) == false,"304 can replace the validator")
+    check((try? SponsorBucket.decode(Data(),status:304,server:server,now:0)) == nil,"reject orphan 304")
+    let empty = try? SponsorBucket.decode(Data(),status:404,server:server,now:25)
+    check(empty?.expires == 145 && empty?.badge(bv) == false,"404 is a two-minute negative response")
+    check((try? SponsorBucket.decode(Data("[]".utf8),status:200,server:server,now:25))?.expires == 145,"empty 200 shares the 404 lifetime")
+    let noStore = try? SponsorBucket.decode(Data(),status:304,server:server,control:"private, No-Store",stale:decoded,now:310)
+    check(noStore?.expires == 0 && noStore?.badge(bv) == true,"no-store response is usable only for current consumers")
+    check((try? SponsorBucket.probe(Data("[]".utf8),status:200,server:server)) == true,"custom grouped node can return an empty array")
+    check((try? SponsorBucket.probe(Data("[{}]".utf8),status:200,server:server)) == nil,"malformed probes never enable legacy lookup")
+    for status in [404,405,501] {
+        check((try? SponsorBucket.probe(Data(),status:status,server:server)) == false,"legacy capability signal \(status)")
+    }
+    for status in [401,403,412,429] {
+        check((try? SponsorBucket.probe(Data(),status:status,server:server)) == nil &&
+              !SponsorLoadError.status(status).canFailOver,"explicit refusal \(status) blocks retry on a mirror or by ID")
+    }
+    check(SponsorLoadError.status(503).canFailOver,"server faults allow another hash mirror")
+    check(SponsorBucket.cooldown("5") == 5 && SponsorBucket.cooldown(nil) == 30,"honor Retry-After seconds or default cooldown")
+    check(SponsorBucket.cooldown("Thu, 01 Jan 1970 00:01:00 GMT",now:Date(timeIntervalSince1970:40)) == 20,"honor HTTP date without consulting the network")
+    let direct = SponsorBlockClient.directURL(base:server,bvid:bv,cid:0,categories:["sponsor","sponsor","aigc_script"])
+    check(direct?.absoluteString == server + "/skipSegments?videoID=" + bv + "&category=sponsor","all-part lookup omits cid and removes legacy-unsupported markers")
+    let part = SponsorBlockClient.segmentsURL(base:server,bvid:bv,cid:41,categories:["sponsor","intro"])
+    check(part?.absoluteString == server + "/skipSegments?videoID=" + bv + "&cid=41&category=intro&category=sponsor","legacy part queries encode repeated categories in sorted order")
+    let directBody = Data(#"[{"category":"sponsor","segment":[3,5],"UUID":"legacy"}]"#.utf8)
+    let legacy = try? SponsorBucket.decode(directBody,status:200,server:server,directID:bv,now:0)
+    check(legacy?.rows(bv,cid:41,categories:["sponsor"]).first?.uuid == "legacy","part-specific direct result may omit cid")
+    check(SponsorBlockClient.segmentsURL(base:server,bvid:bv,cid:41,categories:["aigc_video"]) == nil,"do not issue unsupported legacy requests")
+    var config = SponsorBlockConfig()
+    config.userID = String(repeating:"A",count:32)
+    check(SponsorFeedGate(bv,config:config,offline:false) == nil,"no queries while disabled")
+    config.enabled = true
+    check(SponsorFeedGate(bv,config:config,offline:false)?.server == SponsorBlock.defaultBase,"old preferences inherit default enabled feed badges")
+    check(SponsorFeedGate("av123",config:config,offline:false) == nil && SponsorFeedGate(bv,config:config,offline:true) == nil,"no queries on non-BV cards or offline remote-only cards")
+    config.dataSourceMode = .hybrid
+    let offline = SponsorFeedGate(bv,config:config,offline:true)
+    check(offline?.server == "" && offline?.local == true,"offline hybrid cards only read the local library")
+    config.dataSourceMode = .localOnly
+    check(SponsorFeedGate(bv,config:config,offline:false)?.server == "","local-only mode has no remote route")
+    config.feedBadgeEnabled = false
+    check(SponsorFeedGate(bv,config:config,offline:false) == nil,"independent feed opt-out")
+    check([1,2,3,4,5,100].map { SponsorFeedGate.retrySeconds($0) } == [5,10,20,40,60,60],"bounded exponential retry")
+    let first = LocalSponsorSegmentRecord(id:"s",bvid:bv,cid:2,startMs:500,endMs:2700)
+    let second = LocalSponsorSegmentRecord(id:"p",bvid:other,cid:1,startMs:500,endMs:2700,category:"selfpromo")
+    var library = LocalSponsorLibrary(segments:[first,second])
+    check(library.hasSponsor(bv) && !library.hasSponsor(other),"local badges look across parts but count only sponsorship")
+    library.suppressed = [SuppressedSponsorSegment(bvid:bv,cid:1,segmentId:"s",fingerprint:"")]
+    check(library.hasSponsor(bv),"suppressing a different part does not hide this badge")
+    library.suppressed[0].cid = 2
+    check(!library.hasSponsor(bv),"local suppression removes the last sponsor badge")
+    var cache = SponsorCache<String,Int>(limit:2)
+    cache.put("a",1)
+    cache.put("b",2)
+    _ = cache.get("a")
+    cache.put("c",3)
+    let oldest = cache.get("b")
+    let touched = cache.get("a")
+    check(oldest == nil && touched == 1,"bounded LRU promotes reused entries")
+    cache.put("a",nil)
+    check(cache.get("a") == nil,"no-store replaces even an expired entry")
+    cache.clear()
+    check(cache.get("c") == nil,"clear removes remaining values")
+}
+
 do {
     typealias Placement = DanmakuRenderPolicy.Placement
     let inline = CGSize(width:402,height:227)

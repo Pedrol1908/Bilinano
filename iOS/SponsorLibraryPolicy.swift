@@ -125,9 +125,20 @@ struct SponsorFile: Sendable {
 actor SponsorStore {
     static let shared = SponsorStore()
     private let file = SponsorFile(url:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("BiliPai/sponsor_block_local_library.json"))
+    private var badgeLibrary: LocalSponsorLibrary?
     func read() throws -> LocalSponsorLibrary { try file.read() }
+    func hasSponsor(_ bvid:String) throws -> Bool {
+        if badgeLibrary == nil { badgeLibrary = try file.read() }
+        return badgeLibrary?.hasSponsor(bvid) == true
+    }
+    private func updateBadges(_ library:LocalSponsorLibrary) {
+        badgeLibrary = library
+        NotificationCenter.default.post(name:.sponsorLocalBadgesChanged,object:nil)
+    }
     @discardableResult func edit(_ change:@Sendable (inout LocalSponsorLibrary,Int) throws -> Void) throws -> LocalSponsorLibrary {
-        try file.edit(change)
+        let result = try file.edit(change)
+        updateBadges(result)
+        return result
     }
     func merge(_ url:URL) throws -> (LocalSponsorLibrary,Int) {
         let accessed = url.startAccessingSecurityScopedResource()
@@ -139,6 +150,7 @@ actor SponsorStore {
         let result = try file.edit { current,_ in
             (current,count) = LocalSponsorPolicy.merge(existing:current,imported:imported)
         }
+        updateBadges(result)
         return (result,count)
     }
 }

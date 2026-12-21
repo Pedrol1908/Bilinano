@@ -249,7 +249,7 @@ struct CacheRow:View {
     var body:some View {
         if let video = library.stored.first(where:{ $0.id == row.id }) {
             VStack(alignment:.leading,spacing:5) {
-                VideoCard(item:video.item,compact:true)
+                VideoCard(item:video.item,compact:true,offline:true)
                 Text(ByteCountFormatter.string(fromByteCount:video.bytes,countStyle:.file) + (video.resources?.summary ?? ""))
                     .font(.caption).foregroundStyle(.secondary)
             }.swipeActions { Button("删除",role:.destructive) { library.removeDownload(video) } }

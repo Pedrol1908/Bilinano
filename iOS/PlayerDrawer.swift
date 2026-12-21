@@ -197,6 +197,7 @@ struct PlayerDrawer:View {
                         } label: {
                             HStack(spacing:10) {
                                 Cover(video.cover).frame(width:102,height:62).clipShape(.rect(cornerRadius:8))
+                                    .overlay { SponsorFeedBadge(bvid:video.bv,offline:engine.offline) }
                                     .overlay(alignment:.bottomTrailing) {
                                         if video.duration > 0 {
                                             Text(Format.clock(video.duration)).font(.caption2.monospacedDigit())
