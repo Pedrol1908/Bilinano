@@ -69,7 +69,7 @@ PY
 }
 case "$stage" in
   verify-samples) pages=(fixture recovery loopback branch) ;;
-  verify-player|verify-actions) pages=(subtitles) ;;
+  verify-player|verify-surface|verify-handoff|verify-actions) pages=(subtitles) ;;
   verify-playback) pages=(sms password discovery settings aicu authors notices push welcome plugins playback) ;;
   verify|all) pages=(fixture recovery loopback branch subtitles sms password discovery settings aicu authors notices push welcome plugins playback) ;;
   *) echo "Unknown simulator stage: $stage" >&2; exit 2 ;;
@@ -366,7 +366,21 @@ for page in "${pages[@]}"; do
         fi
       done
     }
-    if [[ "$stage" != "verify-actions" ]]; then
+    collect_bullet_trace() {
+      local target
+      target="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)"
+      if [[ -n "$target" && -s "$target/tmp/bullet-host.txt" ]]; then
+        {
+          echo "Bullet trace $1"
+          cat "$target/tmp/bullet-host.txt"
+          echo "Bullet trace end"
+        } | tee -a build/player-tests.log
+      else
+        echo "Missing bullet overlay state for $1"
+        local_status=1
+      fi
+    }
+    if [[ "$stage" != "verify-actions" && "$stage" != "verify-handoff" ]]; then
       : > build/player-tests.log
       run_player_test testBilingualFullScreen &
       test_pid=$!
@@ -417,26 +431,25 @@ for page in "${pages[@]}"; do
           --predicate 'process == "BiliPai" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "exception")' \
           > build/player-failure.log 2>&1 || true
       fi
-      collect_bullet_trace() {
-        local target
-        target="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)"
-        if [[ -n "$target" && -s "$target/tmp/bullet-host.txt" ]]; then
-          {
-            echo "Bullet trace $1"
-            cat "$target/tmp/bullet-host.txt"
-            echo "Bullet trace end"
-          } | tee -a build/player-tests.log
-        else
-          echo "Missing bullet overlay state for $1"
-          local_status=1
-        fi
-      }
       run_screen_test testPlayerSurface surface player-inline player-expanded player-drawer player-zoom
       collect_bullet_trace testPlayerSurface
       viewport_data="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)"
       if [[ -n "$viewport_data" && -s "$viewport_data/tmp/viewport-input.txt" ]]; then
         cat "$viewport_data/tmp/viewport-input.txt" | tee -a build/player-tests.log
       fi
+      if [[ "$captured" != 1 ]]; then
+        local_status=1
+        capture_screen build/subtitles-diagnostic.png
+      fi
+      grep -F 'Subtitles passed:' build/subtitles-check.txt || local_status=1
+      if [[ "$stage" == "verify-surface" ]]; then
+        for test in testBilingualFullScreen testPlayerSurface; do
+          grep -F "$test]' passed" build/player-tests.log || local_status=1
+        done
+        exit "$local_status"
+      fi
+    fi
+    if [[ "$stage" != "verify-actions" ]]; then
       run_screen_test testInlinePlayerCollapse inline player-folded
       collect_bullet_trace testInlinePlayerCollapse
       run_screen_test testLandscapeComments panel comments-right comments-left
@@ -459,12 +472,7 @@ for page in "${pages[@]}"; do
         echo "Missing mini playback trace"
         local_status=1
       fi
-      if [[ "$captured" != 1 ]]; then
-        local_status=1
-        capture_screen build/subtitles-diagnostic.png
-      fi
-      grep -F 'Subtitles passed:' build/subtitles-check.txt || local_status=1
-      if [[ "$stage" == "verify-player" ]]; then
+      if [[ "$stage" == "verify-player" || "$stage" == "verify-handoff" ]]; then
         for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments testMiniPlayback; do
           grep -F "$test]' passed" build/player-tests.log || local_status=1
         done

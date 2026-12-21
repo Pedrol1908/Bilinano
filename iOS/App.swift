@@ -37,6 +37,9 @@ struct BiliPaiApp: App {
                     PictureRestoreCheck()
                 } else if ProcessInfo.processInfo.arguments.contains("--mini-check") {
                     MiniPlayerPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("--surface-check") &&
+                            ProcessInfo.processInfo.arguments.contains("--comments-check") {
+                    CommentPlaybackCheck()
                 } else if ProcessInfo.processInfo.arguments.contains("--surface-check") {
                     NavigationStack {
                         if let entry = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }) {
@@ -95,6 +98,26 @@ struct BiliPaiApp: App {
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// Complete launch before starting AVKit and the comments fixture.
+private struct CommentPlaybackCheck:View {
+    @Environment(Library.self) private var library
+    @State private var opened = false
+    var body:some View {
+        NavigationStack {
+            if let entry = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }) {
+                if opened {
+                    DetailPlayer(item:entry.item,jump:3,firstPlay:false)
+                } else {
+                    Button("打开离线样本") { opened = true }
+                        .accessibilityIdentifier("comments-open-sample")
+                }
+            } else { Text("上游样本尚未缓存") }
+        }
+    }
+}
+#endif
 
 private struct Root: View {
     @State private var showWelcome = false

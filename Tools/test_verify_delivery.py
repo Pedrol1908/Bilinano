@@ -718,6 +718,22 @@ if wait_for_player_exit failed; then exit 3; fi
             (Path(tmp) / "build").mkdir()
             subprocess.run([shell, "-c", test], cwd=tmp, capture_output=True, check=True)
 
+    def test_player_steps_preserve_one_log_and_all_checks(self):
+        script = (ROOT / "Tools" / "simulator.sh").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github" / "workflows" / "ios.yml").read_text(encoding="utf-8")
+        stages = re.findall(r"run: bash Tools/simulator\.sh (verify-\S+)", workflow)
+        self.assertEqual(stages, ["verify-samples", "verify-surface", "verify-handoff", "verify-actions", "verify-playback"])
+        start = script.index('    if [[ "$stage" != "verify-actions" && "$stage" != "verify-handoff" ]]; then')
+        split = script.index('      if [[ "$stage" == "verify-surface" ]]; then', start)
+        end = script.index('      if [[ "$stage" == "verify-player" || "$stage" == "verify-handoff" ]]; then', split)
+        self.assertEqual(script.count(": > build/player-tests.log"), 1)
+        self.assertIn(": > build/player-tests.log", script[start:split])
+        self.assertIn("run_player_test testBilingualFullScreen", script[start:split])
+        self.assertIn("run_screen_test testPlayerSurface", script[start:split])
+        for test in ("testInlinePlayerCollapse", "testLandscapeComments", "testMiniPlayback"):
+            self.assertIn("run_screen_test " + test, script[split:end])
+        self.assertIn("testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments testMiniPlayback", script[end:])
+
     def test_screenshot_collector_checks_each_output(self):
         import shlex
         script = (ROOT / "Tools" / "simulator.sh").read_text(encoding="utf-8")

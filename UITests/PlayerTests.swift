@@ -277,6 +277,12 @@ final class PlayerTests:XCTestCase {
         }
         let play = app.buttons["pai-play"]
         let expand = app.buttons["pai-expand"]
+        XCTAssertTrue(app.wait(for:.runningForeground,timeout:15))
+        let load = app.buttons["comments-open-sample"]
+        XCTAssertTrue(load.waitForExistence(timeout:30))
+        XCTAssertTrue(load.isHittable)
+        load.tap()
+        print("Landscape comments opened cached playback after launch")
         let open = app.buttons["pai-comments"]
         let side = app.buttons["pai-comments-side"]
         let close = app.buttons["pai-comments-close"]

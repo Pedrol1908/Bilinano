@@ -84,7 +84,11 @@ jobs:
       - name: Verify bilingual subtitles and player gestures
         if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
         timeout-minutes: 17
-        run: bash Tools/simulator.sh verify-player
+        run: bash Tools/simulator.sh verify-surface
+      - name: Verify inline collapse, landscape comments and mini playback
+        if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
+        timeout-minutes: 17
+        run: bash Tools/simulator.sh verify-handoff
       - name: Verify SMS, comments and selection controls
         if: ${{ !cancelled() && steps.launch.outcome == 'success' }}
         timeout-minutes: 26
