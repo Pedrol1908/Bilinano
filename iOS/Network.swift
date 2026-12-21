@@ -410,6 +410,37 @@ actor Service {
         throw Failure(step.title + "未完成（\(code)）",code)
     }
 
+    // All ordinary video danmaku operations use the primary login, including
+    // when watch history has been assigned to a different account.
+    private var pendingDanmakuWrites = Set<String>()
+    func danmakuAction(_ action:DanmakuAction,for target:DanmakuActionTarget) async throws -> DanmakuAction.Result {
+        let revision = generation
+        let (endpoint,fields) = try action.request(target)
+        func validate() throws {
+            try Task.checkCancellation()
+            let vault = try SessionVault.read()
+            guard generation == revision,vault.scope == target.scope,
+                  vault.active == target.scope.primary,cookies["DedeUserID"] == String(target.scope.primary),
+                  let token = cookies["SESSDATA"],!token.isEmpty,vault.current["SESSDATA"] == token else {
+                throw CancellationError()
+            }
+            if endpoint.post {
+                guard let csrf = cookies["bili_jct"],!csrf.isEmpty,vault.current["bili_jct"] == csrf else {
+                    throw Failure("请重新登录",-101)
+                }
+            }
+        }
+        try validate()
+        if endpoint.post,!pendingDanmakuWrites.insert(target.lockKey).inserted {
+            throw Failure("这条弹幕的操作正在处理，请稍后再试")
+        }
+        defer { if endpoint.post { pendingDanmakuWrites.remove(target.lockKey) } }
+        // exchange injects CSRF into the form and rejects redirects on writes.
+        let (data,_) = try await exchange(endpoint,fields,videoAction:endpoint.post)
+        try validate()
+        return try action.result(Wire(data:data),for:target)
+    }
+
     func owned(_ api: Endpoint, _ fields: [String:String], user: Int) async throws -> Wire {
         guard user > 0, cookies["DedeUserID"] == String(user) else { throw Failure("账号已切换，请重试") }
         return try await request(api, fields)

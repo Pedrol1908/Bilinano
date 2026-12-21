@@ -33,6 +33,19 @@ final class TimedDanmakuWindow<Item:Sendable>:@unchecked Sendable {
         prefixEnd = staged.map { bound = max(bound,$0.end); return bound }
         rows = staged
     }
+    var count:Int { rows.count }
+
+    // ByteDanceDanmakuEngine.replaceWindow clears active draw items and trims
+    // its pool. Our equivalent scratch arrays share the sampling lock. A late
+    // read of this window must still be able to restart at the requested time.
+    func trimCache() {
+        lock.withLock {
+            live = []
+            visible = []
+            last = nil
+            cursor = 0
+        }
+    }
     var nextStart:Double? { lock.withLock { cursor < rows.count ? rows[cursor].start : nil } }
 
     typealias Frame = (items:[Item],next:Double?)

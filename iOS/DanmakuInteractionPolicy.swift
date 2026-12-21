@@ -1,4 +1,4 @@
-// GPL-3.0 · DanmakuManager.captureTap, DanmakuClickCapture and DanmakuContextMenu.
+// GPL-3.0 · DanmakuManager.captureTap, DanmakuClickPolicy, DanmakuClickCapture and DanmakuContextMenu.
 import Foundation
 
 // Keep hit testing in canvas coordinates. A tap recognizer may spend several
@@ -20,11 +20,36 @@ final class BulletHitMap:@unchecked Sendable {
     private var time = 0.0
     private var selection:Capture?
 
-    func clear() {
-        lock.withLock { hits = []; revision = nil; selection = nil }
+    // One canvas owns the map. A late frame or onDisappear from the prior
+    // window must neither repopulate nor clear its successor's rectangles.
+    private var owner:UUID?
+    private var visibleItemCount = 0
+    private func resetLocked() {
+        hits = []
+        revision = nil
+        selection = nil
+        owner = nil
+        visibleItemCount = 0
     }
-    func publish(_ drawn:[Hit],at time:Double,revision:UUID,size:CGSize) {
+    func replaceWindow(visibleItemCount:Int) -> UUID? {
         lock.withLock {
+            resetLocked()
+            self.visibleItemCount = visibleItemCount
+            guard DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return nil }
+            let token = UUID()
+            owner = token
+            return token
+        }
+    }
+    func clear(owner:UUID? = nil) {
+        lock.withLock {
+            guard owner == nil || owner == self.owner else { return }
+            resetLocked()
+        }
+    }
+    func publish(_ drawn:[Hit],at time:Double,revision:UUID,size:CGSize,owner:UUID? = nil) {
+        lock.withLock {
+            guard self.owner == owner,DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return }
             if self.revision != revision || self.size != size { selection = nil }
             self.hits = drawn
             self.time = time
@@ -34,7 +59,8 @@ final class BulletHitMap:@unchecked Sendable {
     }
     func capture(_ point:CGPoint,at time:Double,revision:UUID,size:CGSize) -> UUID? {
         lock.withLock {
-            guard selection?.confirmed != true else { return nil }
+            guard DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount),
+                  selection?.confirmed != true else { return nil }
             selection = nil
             guard self.revision == revision,self.size == size,abs(self.time-time) < 0.4,
                   CGRect(origin:.zero,size:size).contains(point),
@@ -52,8 +78,10 @@ final class BulletHitMap:@unchecked Sendable {
             return target.hit.row
         }
     }
-    func frozen(revision:UUID,size:CGSize) -> Hit? {
-        lock.withLock { self.revision == revision && self.size == size ? selection?.hit : nil }
+    func frozen(revision:UUID,size:CGSize,owner:UUID? = nil) -> Hit? {
+        lock.withLock {
+            self.owner == owner && self.revision == revision && self.size == size ? selection?.hit : nil
+        }
     }
     func release(_ id:UUID) {
         lock.withLock { if selection?.id == id { selection = nil } }
@@ -61,6 +89,12 @@ final class BulletHitMap:@unchecked Sendable {
 }
 
 enum DanmakuInteractionPolicy {
+    // DanmakuManager counts the entire filtered, merged timeline, including
+    // special rows. The few rectangles painted in a frame are not this budget.
+    static func shouldPerformHitTest(_ visibleItemCount:Int) -> Bool {
+        (0...8_000).contains(visibleItemCount)
+    }
+
     private static let timestamp = try? NSRegularExpression(
         pattern:#"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?(?![\d:])"#)
 

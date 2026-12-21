@@ -1,4 +1,4 @@
-// Generated from jay3-yy/BiliPai e44cced2a4b72383e323601cb536ef4ac0b46927 by Tools/import_bilipai.py.
+// Generated from jay3-yy/BiliPai 02dd47ca506596917c981ea1e6c32e66607f4120 by Tools/import_bilipai.py.
 // GPL-3.0. Edit the importer or source pin to update.
 struct Endpoint: Sendable {
     let url: String
@@ -159,6 +159,11 @@ struct Endpoint: Sendable {
     static let coinVideoApp = Endpoint(url: "https://app.bilibili.com/x/v2/view/coin/add", post: true)
     static let getAiConclusion = Endpoint(url: "https://api.bilibili.com/x/web-interface/view/conclusion/get", post: false)
     static let sendDanmaku = Endpoint(url: "https://api.bilibili.com/x/v2/dm/post", post: true)
+    static let recallDanmaku = Endpoint(url: "https://api.bilibili.com/x/dm/recall", post: true)
+    static let likeDanmaku = Endpoint(url: "https://api.bilibili.com/x/v2/dm/thumbup/add", post: true)
+    static let getDanmakuThumbupStats = Endpoint(url: "https://api.bilibili.com/x/v2/dm/thumbup/stats", post: false)
+    static let reportDanmaku = Endpoint(url: "https://api.bilibili.com/x/dm/report/add", post: true)
+    static let addDanmakuFilterRule = Endpoint(url: "https://api.bilibili.com/x/dm/filter/user/add", post: true)
     static let getLiveDanmakuHistory = Endpoint(url: "https://api.live.bilibili.com/xlive/web-room/v1/dM/gethistory", post: false)
     static let getDanmuInfoWbi = Endpoint(url: "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo", post: false)
     static let sendLiveDanmaku = Endpoint(url: "https://api.live.bilibili.com/msg/send", post: true)
@@ -242,7 +247,7 @@ enum Pai {
     static let mobileSalt = "560c52ccd288fed045859ed18bffd973"
     static let hdApp = "dfca71928277209b"
     static let hdSalt = "b5475a8825547a4fc26c7d518eaaa02e"
-    static let revision = "e44cced2a4b72383e323601cb536ef4ac0b46927"
+    static let revision = "02dd47ca506596917c981ea1e6c32e66607f4120"
     static let mixin = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
     static let homeTabs = ["RECOMMEND", "FOLLOW", "POPULAR", "LIVE", "GAME"]
     static let desktop = ["plat": "1", "feed_version": "V1", "x_num": "3", "y_num": "4", "pc_wx_install": "0", "pc_wx_gm_install": "0", "ps": "30"]

@@ -2559,10 +2559,10 @@ import MediaPlayer
         }
     }
 
-    private func resetBullets() {
+    private func resetBullets(keeping hidden:BulletWindow.Source? = nil) {
         comments?.cancel()
         comments = nil
-        bulletWindow = BulletWindow()
+        bulletWindow.reset(keeping:hidden)
         bulletDurationGate = BulletDurationGate()
         bullets = BulletSnapshot()
         selectedBullet = nil
@@ -2575,10 +2575,21 @@ import MediaPlayer
         return .init(session:iteration,key:item.key,cid:item.cid,offline:offline || localCopy != nil,
                      aid:item.aid,scope:historyScope)
     }
-    private var activeBulletSource:BulletWindow.Source? {
-        guard let identity = bulletSource,bulletRestriction?.source != identity,
-              UserDefaults.standard.object(forKey:"danmaku") as? Bool != false else { return nil }
+    private var permittedBulletSource:BulletWindow.Source? {
+        guard let identity = bulletSource,bulletRestriction?.source != identity else { return nil }
         return identity
+    }
+    private var bulletsDisabled:Bool { UserDefaults.standard.object(forKey:"danmaku") as? Bool == false }
+    private var activeBulletSource:BulletWindow.Source? {
+        bulletsDisabled ? nil : permittedBulletSource
+    }
+    // The toggle can race a metadata or segment completion between monitor ticks.
+    private func resetInactiveBullets() {
+        let hidden = bulletsDisabled ? permittedBulletSource : nil
+        let stale = bulletWindow.retainedSource != nil && bulletWindow.retainedSource != hidden
+        if bulletWindow.source != nil || bulletDurationGate.waiting || stale {
+            resetBullets(keeping:hidden)
+        }
     }
     var bulletSendingRestriction:String? {
         if let target = postDisabledFor,target == bulletSource { return Danmaku.Restriction.postingDisabled.message }
@@ -2591,6 +2602,30 @@ import MediaPlayer
               bulletRestriction?.source != identity,postDisabledFor != identity,
               source?.bv == item.bv,item.cid == identity.cid,!storySwitching else { return nil }
         return identity
+    }
+
+    func danmakuTarget(_ selection:BulletSelection) -> DanmakuActionTarget? {
+        guard selectedBullet === selection,let library,library.activeVideo === self,!library.privacy.locked,
+              let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              let identity = activeBulletSource,identity == bulletWindow.source,!bulletWindow.stopped,
+              !bulletWindow.recalled.contains(selection.row.id),ready,error == nil,!storySwitching,
+              !inPictureInPicture,!requestingPicture,!usingProjection,!controlsLocked else { return nil }
+        return DanmakuActionTarget(row:selection.row,source:identity,scope:historyScope)
+    }
+    func danmakuStatus(_ target:DanmakuActionTarget) -> (vote:DanmakuVote?,reported:Bool) {
+        guard target.source == bulletWindow.source,target.scope == historyScope else { return (nil,false) }
+        return (bulletWindow.votes[target.dmid],bulletWindow.reported.contains(target.dmid))
+    }
+    func applyDanmaku(_ result:DanmakuAction.Result,to selection:BulletSelection,target:DanmakuActionTarget) -> Bool {
+        guard danmakuTarget(selection) == target,
+              bulletWindow.remember(result,for:target,fallbackCount:selection.row.targetLikes) else { return false }
+        if case .recalled(let feedback) = result {
+            selectedBullet = nil
+            bulletHits.clear()
+            publishBullets(echo:true)
+            showFeedback(.message(feedback,"checkmark.circle"),seconds:2.5)
+        }
+        return true
     }
 
     func echoBullet(_ row:Bullet,target:BulletWindow.Source) {
@@ -2612,7 +2647,8 @@ import MediaPlayer
     }
     private func publishBullets(echo:Bool = false) {
         guard let next = bulletWindow.snapshot(replacing:bullets,echo:echo) else { return }
-        if next.isEmpty { selectedBullet = nil; bulletHits.clear() }
+        bulletHits.clear()
+        if next.isEmpty { selectedBullet = nil }
         bullets = next
     }
 
@@ -2633,7 +2669,7 @@ import MediaPlayer
             }
             guard let self,!Task.isCancelled,self.bulletWindow.metadata == request else { return }
             self.comments = nil
-            guard self.activeBulletSource == identity else { self.resetBullets(); return }
+            guard self.activeBulletSource == identity else { self.resetInactiveBullets(); return }
             if let reason { self.bulletRestriction = (identity,reason) }
             self.bulletWindow.finishMetadata(request,count:total,stop:stop)
             if stop { self.publishBullets(); return }
@@ -2688,10 +2724,7 @@ import MediaPlayer
     var bulletTime:Double { bulletClock.standard }
 
     private func fetchBullets() {
-        guard let identity = activeBulletSource else {
-            if bulletWindow.source != nil || bulletDurationGate.waiting { resetBullets() }
-            return
-        }
+        guard let identity = activeBulletSource else { resetInactiveBullets(); return }
         #if DEBUG && targetEnvironment(simulator)
         if BranchPreview.enabled || testingMedia { return }
         #endif
@@ -2740,7 +2773,7 @@ import MediaPlayer
             }
             guard let self,!Task.isCancelled,self.bulletWindow.pending == request else { return }
             self.comments = nil
-            guard self.activeBulletSource == identity else { self.resetBullets(); return }
+            guard self.activeBulletSource == identity else { self.resetInactiveBullets(); return }
             // Native scrubs and offset changes can occur between clock polls.
             // Validate against the live playhead before publishing any rows.
             if let reason { self.bulletRestriction = (identity,reason) }

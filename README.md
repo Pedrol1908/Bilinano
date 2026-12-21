@@ -2,7 +2,13 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.14.6（687）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.14.8（689）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+
+## 0.8.31 的普通弹幕互动
+
+跟进上游 0.14.8。点按普通弹幕后，可在有账号和网络权限时查看点赞状态、点赞或取消、举报，也可撤回能确认属于本人的弹幕。发送前会再次确认。举报时可另选屏蔽发送者。离线视频不提交互动。
+
+一个分段窗口经过过滤、合并后超过 8,000 条时停用该窗口的弹幕点按，继续播放和显示弹幕。切换窗口时清理旧的触摸区域。
 
 ## 0.8.30 的弹幕
 
@@ -1250,7 +1256,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/e44cced2a4b72383e323601cb536ef4ac0b46927) 固定到 [jay3-yy/BiliPai 的 e44cced](https://github.com/jay3-yy/BiliPai/commit/e44cced2a4b72383e323601cb536ef4ac0b46927)（0.14.6，687）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/02dd47ca506596917c981ea1e6c32e66607f4120) 固定到 [jay3-yy/BiliPai 的 02dd47c](https://github.com/jay3-yy/BiliPai/commit/02dd47ca506596917c981ea1e6c32e66607f4120)（0.14.8，689）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "e44cced2a4b72383e323601cb536ef4ac0b46927"
+SHA = "02dd47ca506596917c981ea1e6c32e66607f4120"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -101,7 +101,7 @@ getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs
 getReplyReply addReply uploadCommentImage uploadPrivateMessageImage likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getUpowerRank getMemberGuard getSpaceMedalWall getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi updateBangumiFollowStatus updateBangumiFollowStatusBatch getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList
-reportHeartbeat reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo coinVideoApp getAiConclusion sendDanmaku getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
+reportHeartbeat reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo coinVideoApp getAiConclusion sendDanmaku recallDanmaku likeDanmaku getDanmakuThumbupStats reportDanmaku addDanmakuFilterRule getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
 searchArticle searchTopic getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
@@ -205,7 +205,8 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
     "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift": "DanmakuParser AdvancedDanmakuData AdvancedDanmakuOverlay SpecialDanmakuThermalPolicy DanmakuPlaybackSyncPolicy",
-    "DanmakuInteractionPolicy.swift": "DanmakuManager DanmakuContextMenu DanmakuSettingsStore",
+    "DanmakuActionPolicy.swift DanmakuActions.swift": "ApiClient DanmakuRepository DanmakuThumbupResponse SendDanmakuResponse DanmakuManager VideoPlaybackViewModel VideoDetailOverlayHost DanmakuContextMenu DanmakuReportForm PiliDanmakuReportActions",
+    "DanmakuInteractionPolicy.swift": "DanmakuClickPolicy DanmakuController ByteDanceDanmakuEngine DanmakuManager DanmakuContextMenu DanmakuSettingsStore",
     "DanmakuRenderPolicy.swift DanmakuRenderView.swift": "DanmakuDensity DanmakuController RenderClock DanmakuDisplayRefresh DanmakuOverlayViewPolicy ContentDisplayPreferences ContentDisplayPreferencesUi DeviceThermalBudgetPolicy",
     "DetailReading.swift DetailReadingPolicy.swift": "IntroReadingPosition RelatedReadingPosition VideoDetailParentUiSnapshot VideoDetailScreenStateHolder TabletVideoLayout VideoContentSection VideoInfoSection",
     "CommentLayoutPolicy.swift": "VideoCommentScrollPositionEffects VideoDetailScreenStateHolder CommentScrollMemory",
@@ -322,7 +323,8 @@ for target, cases in {
     "Social.swift Discussion.swift Activity.swift": ["ReplyComponentsPolicyTest","CommentReplyPreviewTest","CommentReplyTargetPolicyTest"],
     "SubtitlePolicy.swift SubtitleUI.swift": ["BiliSubtitlePolicyTest", "SubtitleOverridePolicyTest", "SubtitleSeekEmulatorTest"],
     "TimedDanmakuPolicy.swift": ["TimedDanmakuWindowTest"],
-    "DanmakuInteractionPolicy.swift": ["DanmakuReportParityPolicyTest","DanmakuClickCaptureTest"],
+    "DanmakuActionPolicy.swift DanmakuActions.swift": ["DanmakuRepositoryPolicyTest", "DanmakuClickPolicyTest", "DanmakuReportParityPolicyTest", "DanmakuContextMenuPolicyTest"],
+    "DanmakuInteractionPolicy.swift": ["DanmakuClickPolicyTest","DanmakuReportParityPolicyTest","DanmakuClickCaptureTest"],
     "Danmaku.swift": ["DanmakuProtoPolicyTest","DanmakuSegmentWindowPolicyTest","VideoPlayerDanmakuLoadPolicyTest", "DataManagerTimelineTest", "DanmakuPlaybackSyncPolicyTest", "DanmakuClickPolicyTest", "DanmakuClickCaptureTest"],
     "AuthorUpdates.swift AuthorPanel.swift": ["DynamicSettingsStoreTest","DynamicScreenStatePolicyTest","DynamicInteractionPolicyTest","DynamicMajorCardPolicyTest","DynamicRichTextPolicyTest"],
     "App.swift Design.swift CardPosters.swift": ["ScrollCompactNavigationPolicyTest","HomeCoverDecodeCacheTest","VideoCardScrollLiteVisualPolicyTest"],

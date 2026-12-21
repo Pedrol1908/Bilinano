@@ -12,6 +12,10 @@ struct Bullet: Sendable, Equatable {
     var userID = ""
     var id = ""
     var likes = 0
+    // Folded rows display a combined total but only the representative dmid
+    // is sent to the vote endpoint. Never use the group total for that write.
+    var originalLikes:Int?
+    var targetLikes:Int { max(0,originalLikes ?? likes) }
     var duplicateCount = 1
     var isSelf = false
     var originalText:String?
@@ -247,6 +251,10 @@ struct BulletWindow {
     private var loaded:[Int:[Bullet]] = [:]
     private var retryAt:[Int:Double] = [:]
     private var local:[Bullet] = []
+    private(set) var votes:[String:DanmakuVote] = [:]
+    private(set) var reported = Set<String>()
+    private(set) var recalled = Set<String>()
+    private(set) var retainedSource:Source?
     private var anchor = 1
     private var initial = true
 
@@ -286,9 +294,28 @@ struct BulletWindow {
         retryAt.removeAll()
     }
 
+    // Turning the layer off cancels readers and releases every segment.
+    // Keep only server confirmations for the exact login and playback source.
+    mutating func reset(keeping hidden:Source? = nil) {
+        var empty = BulletWindow()
+        if let hidden,hidden == (source ?? retainedSource),!hidden.offline,!stopped,
+           let scope = hidden.scope,scope.primary > 0,
+           !recalled.isEmpty || !reported.isEmpty || !votes.isEmpty {
+            empty.retainedSource = hidden
+            empty.recalled = recalled
+            empty.reported = reported
+            empty.votes = votes
+        }
+        self = empty
+    }
+
     @discardableResult mutating func move(to source:Source,time:Double,duration:Double) -> Bool {
         let changed = source != self.source
-        if changed { self = BulletWindow(); self.source = source }
+        if changed {
+            if retainedSource != source { self = BulletWindow() }
+            retainedSource = nil
+            self.source = source
+        }
         let current = DanmakuSegmentWindow.index(positionMs:time * 1000)
         let estimated = duration.isFinite && duration > 0 ? (Int(exactly:ceil(duration / 360)) ?? Int.max) : max(3,current)
         let total = metadataTotal ?? max(1,estimated)
@@ -357,13 +384,39 @@ struct BulletWindow {
     }
     @discardableResult mutating func add(_ entry:Bullet,for identity:Source) -> Bool {
         guard source == identity,!stopped,!identity.offline,entry.isSelf,!entry.id.isEmpty,
-              !local.contains(where:{ $0.id == entry.id }) else { return false }
+              !recalled.contains(entry.id),!local.contains(where:{ $0.id == entry.id }) else { return false }
         local.append(entry)
         return true
     }
+    // A late XML/segment response must not resurrect a confirmed recall.
+    // All three collections reset together when move(to:) replaces the source.
+    @discardableResult mutating func remember(_ result:DanmakuAction.Result,for target:DanmakuActionTarget,
+                                              fallbackCount:Int) -> Bool {
+        guard target.source == source,target.source.scope == target.scope,
+              !stopped,!recalled.contains(target.dmid) else { return false }
+        let id = target.dmid
+        switch result {
+        case .stats(let state): votes[id] = state
+        case .liked(let value):
+            let previous = votes[id] ?? DanmakuVote(count:fallbackCount,liked:false)
+            votes[id] = previous.confirming(value)
+        case .existingLike(let value):
+            // A duplicate response confirms state, not a new counter change.
+            votes[id] = DanmakuVote(count:votes[id]?.count ?? fallbackCount,liked:value)
+        case .reported:
+            guard !target.mine,reported.insert(id).inserted else { return false }
+        case .recalled:
+            guard target.mine else { return false }
+            recalled.insert(id)
+            votes[id] = nil
+            local.removeAll { $0.id == id }
+        case .blocked: break
+        }
+        return true
+    }
     var rows:[Bullet] {
-        var ids = Set<String>()
-        var output = local.filter { segments.contains(DanmakuSegmentWindow.index(positionMs:($0.start * 1000).rounded())) }
+        var ids = recalled
+        var output = local.filter { !recalled.contains($0.id) && segments.contains(DanmakuSegmentWindow.index(positionMs:($0.start * 1000).rounded())) }
         for row in output { ids.insert(row.id) }
         for segment in segments {
             for row in loaded[segment] ?? [] where row.id.isEmpty || ids.insert(row.id).inserted {
@@ -421,6 +474,7 @@ struct BulletOptions:Equatable,Sendable {
             if batch.count > 1 {
                 base.originalText = base.rawText
                 base.text = batch.text
+                base.originalLikes = base.targetLikes
                 base.likes = batch.likes
                 base.duplicateCount = batch.count
             }

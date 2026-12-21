@@ -5386,6 +5386,235 @@ do {
         check(page.next(now:16)?.segment == 1,"cancelled URL session may recover on this CID")
     } else { check(false,"cancelled metadata may still use the duration hint") }
 }
+// Android 02dd47ca5 · DanmakuClickPolicyTest, DanmakuManager and ByteDanceDanmakuEngine.
+do {
+    let policy = DanmakuInteractionPolicy.self
+    check(policy.shouldPerformHitTest(0) && policy.shouldPerformHitTest(8_000),"accept exact click budget")
+    check(!policy.shouldPerformHitTest(-1) && !policy.shouldPerformHitTest(8_001),"reject invalid and dense windows")
+    let special = TimedDanmakuWindow([1,9]) { (Double($0),Double($0)+1) }
+    let frame = special.sample(at:1.5)
+    check(special.count == 2 && frame.items == [1] && frame.next == 9,"count the entire advanced window")
+    check(!policy.shouldPerformHitTest(7_999 + special.count),"off-screen advanced items count toward the budget")
+    special.trimCache()
+    check(special.nextStart == 1 && special.count == 2 && frame.items == [1],"trim resets cursors and keeps in-flight values intact")
+    check(special.active(at:1.6) == [1] && special.active(at:9.1) == [9],"rebuild after trim, even at an adjacent timestamp")
+
+    let hits = BulletHitMap(),revision = UUID()
+    let size = CGSize(width:320,height:180),point = CGPoint(x:5,y:5)
+    let rect = CGRect(x:0,y:0,width:20,height:20)
+    let first = BulletHitMap.Hit(rect:rect,row:Bullet(text:"first",id:"1"))
+    let next = BulletHitMap.Hit(rect:rect,row:Bullet(text:"next",id:"2"))
+    let initial = hits.replaceWindow(visibleItemCount:8_000)!
+    hits.publish([first],at:1,revision:revision,size:size,owner:initial)
+    let pending = hits.capture(point,at:1,revision:revision,size:size)!
+    let dense = hits.replaceWindow(visibleItemCount:8_001)
+    check(dense == nil && hits.confirm(pending,revision:revision,size:size) == nil,"dense replacement drops a pending menu")
+    hits.publish([first],at:1,revision:revision,size:size,owner:initial)
+    check(hits.capture(point,at:1,revision:revision,size:size) == nil,"late draw cannot restore a dense window's hit map")
+    let current = hits.replaceWindow(visibleItemCount:1)!
+    hits.publish([next],at:1,revision:revision,size:size,owner:current)
+    hits.publish([first],at:1,revision:revision,size:size,owner:initial)
+    hits.clear(owner:initial)
+    let tap = hits.capture(point,at:1,revision:revision,size:size)!
+    check(hits.confirm(tap,revision:revision,size:size) == next.row,"late draw and disappear cannot overwrite a reused revision")
+    check(hits.frozen(revision:revision,size:size,owner:initial) == nil,"old renderer cannot freeze a new selection")
+    hits.clear(owner:current)
+    hits.publish([next],at:1,revision:revision,size:size,owner:current)
+    check(hits.frozen(revision:revision,size:size,owner:current) == nil &&
+          hits.capture(point,at:1,revision:revision,size:size) == nil,"hide drops selection and rejects queued frames")
+}
+
+// DanmakuRepositoryPolicyTest, DanmakuClickPolicyTest, DanmakuReportParityPolicyTest,
+// DanmakuContextMenuPolicyTest. In-memory data only, no service actor or HTTP.
+do {
+    let scope = HistoryScope(primary:71,history:89)
+    let source = BulletWindow.Source(session:UUID(),key:"BVfixture",cid:414,offline:false,scope:scope)
+    let other = Bullet(text:"别人",userID:"aabbccdd",id:"123456789",likes:3)
+    let local = Bullet(text:"我的",userID:" 71 ",id:"123456790")
+    let marked = Bullet(text:"服务端标记",userID:"e812f",id:"123456791",isSelf:true)
+    guard let target = DanmakuActionTarget(row:other,source:source,scope:scope),
+          let mine = DanmakuActionTarget(row:local,source:source,scope:scope),
+          let claimed = DanmakuActionTarget(row:marked,source:source,scope:scope) else { throw Failure("弹幕身份构造失败") }
+    check(!target.mine && target.sender == "aabbccdd" && target.senderRule != nil,"anonymous sender preserved without attempting to identify owner")
+    check(mine.mine && claimed.mine && mine.sender == nil && claimed.senderRule == nil,"numeric MID and protocol self flag authorize own menu")
+    check(!other.mine(89) && !Bullet(userID:"89").mine(scope.primary),"separate watch history owner cannot recall a danmaku")
+    check(DanmakuActionTarget(row:other,source:source,scope:HistoryScope()) == nil,"guest cannot acquire a write target")
+    let offline = BulletWindow.Source(session:source.session,key:source.key,cid:source.cid,offline:true,scope:scope)
+    check(DanmakuActionTarget(row:other,source:offline,scope:scope) == nil,"offline playback has no write target")
+    let badSource = BulletWindow.Source(session:source.session,key:source.key,cid:0,offline:false,scope:scope)
+    check(DanmakuActionTarget(row:other,source:badSource,scope:scope) == nil,"invalid CID cannot target an action")
+    for id in ["","0","-1","+12","01","local-123","9223372036854775808"] {
+        check(DanmakuActionTarget(row:Bullet(id:id),source:source,scope:scope) == nil,"reject non-server or noncanonical dmid")
+    }
+    let login = HistoryScope(primary:71,history:89)
+    check(DanmakuActionTarget(row:other,source:source,scope:login) == nil,"same account relogin invalidates old menu scope")
+    let next = BulletWindow.Source(session:UUID(),key:source.key,cid:source.cid,offline:false,scope:scope)
+    check(DanmakuActionTarget(row:other,source:next,scope:scope) != target,"reopening the same video starts a different session")
+    check(DanmakuAction.preview("  这是一条很长很长很长很长的弹幕内容  ") == "这是一条很长很长很长很长的弹幕...","recall preview matches upstream")
+    check(DanmakuAction.preview("  一 \n  二  ") == "一 二","recall preview flattens whitespace")
+    check(DanmakuReport.reasons.map { $0.id } == [1,2,3,4,5,6,7,8,9,10,12,13,11],"danmaku reason order and server codes")
+    check(DanmakuReport(reason:0,explanation:"") == nil && DanmakuReport(reason:99,explanation:"test") == nil &&
+          DanmakuReport(reason:11,explanation:" \n ") == nil,"missing or invalid reason and empty Other cannot submit")
+    check(DanmakuReport(reason:8,explanation:"old draft")?.explanation == "","hidden explanation does not follow a changed reason")
+    guard let report = DanmakuReport(reason:11,explanation:"  说明  ") else { throw Failure("弹幕举报表单构造失败") }
+    let stats = try DanmakuAction.stats.request(target)
+    check(!stats.0.post && stats.1 == ["oid":"414","ids":"123456789"],"stats uses oid and ids")
+    let like = try DanmakuAction.like(true).request(target)
+    let unlike = try DanmakuAction.like(false).request(target)
+    check(like.0.post && like.1["oid"] == "414" && like.1["op"] == "1" && unlike.1["op"] == "2" &&
+          like.1["dmid"] == target.dmid && like.1["platform"] == "web_player","like and unlike form data")
+    check(like.1["spmid"] == "333.788.0.0" && like.1["from_spmid"] == "333.788.0.0" &&
+          like.1["polaris_app_id"] == "100" && like.1["polaris_platform"] == "5" &&
+          like.1["statistics"] == #"{"appId":100,"platform":5,"abtest":"","version":""}"#,"player source fields match upstream")
+    let reportForm = try DanmakuAction.report(report).request(target)
+    check(reportForm.0.post && reportForm.1 == ["cid":"414","dmid":target.dmid,"reason":"11","content":"说明"],"trimmed report uses cid and dmid")
+    let recall = try DanmakuAction.recall.request(mine)
+    check(recall.0.post && recall.1 == ["cid":"414","dmid":mine.dmid],"recall uses cid and dmid only")
+    for status in [-101,-111,-352,-412,401,403,412,429,36704] {
+        check(!DanmakuAction.permitsFollowUp(after:Failure("denied",status)),
+              "refused report must not submit another network write")
+    }
+    check(!DanmakuAction.permitsFollowUp(after:CancellationError()) &&
+          !DanmakuAction.permitsFollowUp(after:URLError(.cancelled)),"cancellation stops both network writes")
+    check(DanmakuAction.permitsFollowUp(after:Failure("invalid report",-400)),
+          "independently chosen block can still follow an invalid report form")
+    let sender = try DanmakuAction.blockSender.request(target)
+    check(sender.0.post && sender.1 == ["type":"2","filter":"aabbccdd"],"sender block only submits the selected sender")
+    check((try? DanmakuAction.recall.request(target)) == nil && (try? DanmakuAction.report(report).request(mine)) == nil &&
+          (try? DanmakuAction.blockSender.request(mine)) == nil,"action layer checks ownership independently from UI")
+    check([stats,like,unlike,reportForm,recall,sender].allSatisfy { $0.1["csrf"] == nil && $0.1["access_key"] == nil },"forms leave credentials to the bound session")
+    for invalid in [true,0,-1,1.5,"+14","014","1e2",NSNull()] as [Any] {
+        let bad: [String:Any] = ["type":2,"id":invalid,"filter":"aabbccdd"]
+        let response = Wire(["code":0,"data":bad] as [String:Any])
+        check((try? DanmakuAction.blockSender.result(response,for:target)) == nil,
+              "cloud block requires a positive integer identifier")
+    }
+    let validBlock = Wire(["code":0,"data":["type":2,"id":14,"filter":"aabbccdd"]] as [String:Any])
+    let wrongBlock = Wire(["code":0,"data":["type":2,"id":14,"filter":"different"]] as [String:Any])
+    check((try? DanmakuAction.blockSender.result(validBlock,for:target)) == .blocked &&
+          (try? DanmakuAction.blockSender.result(wrongBlock,for:target)) == nil,"cloud block must confirm the selected sender")
+    let good = Wire(["code":0,"data":[target.dmid:["likes":98,"user_like":1,"id_str":target.dmid]]] as [String:Any])
+    check((try? DanmakuAction.stats.result(good,for:target)) == .stats(DanmakuVote(count:98,liked:true)),"stats matches exact dmid")
+    check((try? DanmakuAction.stats.result(good,for:mine)) == nil,"wrong dmid cannot replace current vote")
+    let mixed = Wire([target.dmid:["likes":98,"user_like":0,"id_str":"555"] as [String:Any]])
+    check(DanmakuVote(data:mixed,dmid:target.dmid) == nil,"mismatched id_str does not change menu")
+    check(DanmakuVote(data:Wire([target.dmid:["likes":-4,"user_like":0]]),dmid:target.dmid)?.count == 0,"clamp negative vote count")
+    check((try? DanmakuAction.like(false).result(Wire(["code":65006]),for:target)) == .existingLike(true) &&
+          (try? DanmakuAction.like(true).result(Wire(["code":65004]),for:target)) == .existingLike(false),"server repeat replies repair local state")
+    check((try? DanmakuAction.report(report).result(Wire(["code":65006]),for:target)) == nil,"repeat-like code is not report success")
+    check((try? DanmakuAction.recall.result(Wire(["code":false]),for:mine)) == nil &&
+          (try? DanmakuAction.like(true).result(Wire(["code":"invalid"]),for:target)) == nil,"reject boolean or malformed success")
+    for code in [36301,36302,36303,-101,-111] {
+        check((try? DanmakuAction.recall.result(Wire(["code":code]),for:mine)) == nil,"recall limit, permission and expiry are failures")
+    }
+    check(DanmakuVote(count:Int.max,liked:false).confirming(true).count == Int.max &&
+          DanmakuVote(count:0,liked:true).confirming(false).count == 0,"vote updates saturate")
+    var window = BulletWindow()
+    window.move(to:source,time:0,duration:600)
+    guard let pending = window.next(now:0) else { throw Failure("弹幕测试分段未启动") }
+    let duplicateRows = [Bullet(start:1,text:"相同",userID:"A",id:target.dmid,likes:2),
+                         Bullet(start:2,text:"相同",userID:"B",id:"77",likes:40)]
+    let mergedVote = BulletOptions().visible(duplicateRows).first
+    check(mergedVote?.likes == 42 && mergedVote?.id == target.dmid && mergedVote?.targetLikes == 2,
+          "a merged vote uses the individual dmid count, not all 42 votes")
+    check(BulletOptions(merge:false).visible(duplicateRows).last?.targetLikes == 40,
+          "unmerged vote uses the individual count")
+    _ = window.remember(.existingLike(true),for:target,fallbackCount:mergedVote?.targetLikes ?? 0)
+    check(window.votes[target.dmid] == DanmakuVote(count:2,liked:true),"65006 repairs state without counting another vote")
+    _ = window.remember(.existingLike(false),for:target,fallbackCount:0)
+    check(window.votes[target.dmid] == DanmakuVote(count:2,liked:false),"65004 repairs state without deducting another vote")
+    check(window.remember(.stats(.init(count:3,liked:false)),for:target,fallbackCount:0),"save confirmed stats in this window")
+    _ = window.remember(.liked(true),for:target,fallbackCount:0)
+    _ = window.remember(.liked(true),for:target,fallbackCount:0)
+    check(window.votes[target.dmid] == DanmakuVote(count:4,liked:true),"duplicate likes do not inflate count")
+    check(window.remember(.reported,for:target,fallbackCount:0) && window.reported.contains(target.dmid),"remember report across menu reopen")
+    check(!window.remember(.recalled(""),for:target,fallbackCount:0) && !window.remember(.reported,for:mine,fallbackCount:0),"reject mismatched owner responses")
+    check(window.add(marked,for:source) && window.remember(.recalled(""),for:claimed,fallbackCount:0),"remove confirmed local echo")
+    check(!window.add(marked,for:source) && !window.remember(.reported,for:target,fallbackCount:0),"reject repeat report and late local echo after recall")
+    _ = window.accept(pending,rows:[marked,other],now:1)
+    check(window.rows.map { $0.id } == [other.id],"late segment cannot revive a recalled row")
+    window.move(to:next,time:0,duration:600)
+    check(window.recalled.isEmpty && window.reported.isEmpty && window.votes.isEmpty &&
+          !window.remember(.liked(true),for:target,fallbackCount:0),"new same-CID session rejects stale results and starts clean")
+}
+
+// Toggle during a pending segment and during the subsequent metadata read.
+// Keep the current login's server confirmations without keeping render data.
+do {
+    let scope = HistoryScope(primary:41,history:42)
+    let owner = BulletWindow.Source(session:UUID(),key:"BVtoggle",cid:400,offline:false,aid:20,scope:scope)
+    let first = Bullet(start:1,text:"同文",userID:"sender",id:"101")
+    let mine = Bullet(start:2,text:"同文",userID:"41",id:"102",isSelf:true)
+    guard let target = DanmakuActionTarget(row:first,source:owner,scope:scope),
+          let own = DanmakuActionTarget(row:mine,source:owner,scope:scope) else { throw Failure("开关弹幕测试身份错误") }
+    var window = BulletWindow()
+    window.move(to:owner,time:0,duration:720)
+    let meta = window.beginMetadata()!
+    window.finishMetadata(meta,count:2,stop:false)
+    let initial = window.next(now:0)!
+    window.accept(initial,rows:[first,mine],now:0)
+    let neighbor = window.next(now:1)!
+    let vote = DanmakuVote(count:12,liked:true)
+    check(window.remember(.stats(vote),for:target,fallbackCount:0) &&
+          window.remember(.reported,for:target,fallbackCount:0) &&
+          window.remember(.recalled("ok"),for:own,fallbackCount:0),"confirm three actions on two server ids")
+    window.reset(keeping:owner)
+    check(window.source == nil && window.retainedSource == owner && window.pending == nil &&
+          window.metadata == nil && window.segments.isEmpty && window.rows.isEmpty && window.next(now:30) == nil,
+          "hidden layer releases readers, retries and rows")
+    check(!window.remember(.liked(false),for:target,fallbackCount:0) && !window.add(mine,for:owner),
+          "hidden layer rejects stale action responses and echoes")
+    window.move(to:owner,time:0,duration:720)
+    let interrupted = window.beginMetadata()!
+    window.reset(keeping:owner)
+    window.reset(keeping:owner)
+    let hidden = window
+    window.move(to:owner,time:0,duration:720)
+    let latest = window.beginMetadata()!
+    check(!window.finishMetadata(interrupted,count:nil,stop:true) && window.metadata == latest && !window.stopped,
+          "an old metadata refusal cannot stop the resumed layer")
+    window.finishMetadata(latest,count:2,stop:false)
+    let reload = window.next(now:40)!
+    check(!window.accept(neighbor,rows:[mine],now:41) && window.pending == reload,
+          "pre-toggle neighbor cannot replace the new anchor")
+    window.accept(reload,rows:[first,mine],now:41,wholeVideo:true)
+    check(window.rows == [first] && !window.add(mine,for:owner) && window.recalled.contains(mine.id),
+          "XML and late echo cannot restore a confirmed recall after re-enabling")
+    check(window.votes[first.id] == vote && window.reported.contains(first.id) &&
+          !window.remember(.reported,for:target,fallbackCount:0),"confirmed votes and reports survive two toggles")
+    let again = HistoryScope(primary:41,history:42)
+    let other = HistoryScope(primary:90,history:42)
+    let history = HistoryScope(primary:41,history:71,session:scope.session)
+    let variants:[BulletWindow.Source] = [
+        .init(session:owner.session,key:owner.key,cid:400,offline:false,aid:20,scope:again),
+        .init(session:owner.session,key:owner.key,cid:400,offline:false,aid:20,scope:other),
+        .init(session:owner.session,key:owner.key,cid:400,offline:false,aid:20,scope:history),
+        .init(session:owner.session,key:owner.key,cid:400,offline:false,aid:20),
+        .init(session:UUID(),key:owner.key,cid:400,offline:false,aid:20,scope:scope),
+        .init(session:owner.session,key:owner.key,cid:401,offline:false,aid:20,scope:scope),
+        .init(session:owner.session,key:"BVother",cid:400,offline:false,aid:20,scope:scope),
+        .init(session:owner.session,key:owner.key,cid:400,offline:false,aid:21,scope:scope),
+        .init(session:owner.session,key:owner.key,cid:400,offline:true,aid:20,scope:scope)
+    ]
+    for variant in variants {
+        var switched = hidden
+        switched.move(to:variant,time:0,duration:720)
+        check(switched.votes.isEmpty && switched.reported.isEmpty && switched.recalled.isEmpty &&
+              switched.retainedSource == nil && !switched.remember(.liked(false),for:target,fallbackCount:0),
+              "login, history, session, key, CID, aid and offline changes reject retained actions")
+        var switchedWhileHidden = hidden
+        switchedWhileHidden.reset(keeping:variant)
+        switchedWhileHidden.move(to:owner,time:0,duration:720)
+        check(switchedWhileHidden.votes.isEmpty && switchedWhileHidden.reported.isEmpty &&
+              switchedWhileHidden.recalled.isEmpty,"hidden A-B-A switch discards the first owner's actions")
+    }
+    var stopped = hidden
+    stopped.reset()
+    stopped.move(to:owner,time:0,duration:720)
+    check(stopped.votes.isEmpty && stopped.reported.isEmpty && stopped.recalled.isEmpty,
+          "a full playback reset is not a display toggle")
+}
+
 do {
     typealias Placement = DanmakuRenderPolicy.Placement
     let inline = CGSize(width:402,height:227)
