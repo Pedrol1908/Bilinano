@@ -476,6 +476,89 @@ final class PlayerTests:XCTestCase {
 
     // Constructed responses only: verifies the production action bar, count
     // labels, selected feedback, failure rollback, coin limit and large text.
+    @MainActor func testStoryPager() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview",
+                               "--discovery","--story-check","-autoplay","YES","-miniPlayerMode","0"]
+        app.launch()
+        func capture(_ name:String) throws {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".png")
+            try XCUIScreen.main.screenshot().pngRepresentation.write(to:file)
+        }
+        defer {
+            if (testRun?.failureCount ?? 0) > 0 { try? capture("story-diagnostic") }
+        }
+        let open = app.buttons["discovery-story"]
+        XCTAssertTrue(open.waitForExistence(timeout:30))
+        open.tap()
+        let controls = app.buttons.matching(identifier:"story-play")
+        let play = controls.firstMatch
+        typealias Sample = (row:Int, load:Int, position:Int, drags:Int)
+        // Read one accessibility snapshot per poll. A stale page cannot satisfy
+        // the target row, completed drag count and playback generation together.
+        func sample(_ row:Int,_ load:Int,_ drags:Int,_ state:String,minimum:Int = 0) throws -> Sample {
+            let deadline = Date.now.addingTimeInterval(24)
+            var last = "missing"
+            while Date.now < deadline {
+                if play.exists,let button = try? play.snapshot(),let value = button.value as? String {
+                    last = button.label + " " + value
+                    let fields = value.split(separator:" ")
+                    if fields.count == 6,fields[2] == "phase=idle",fields[3] == "state=\(state)",
+                       fields[0].hasPrefix("row="),let page = Int(fields[0].dropFirst(4)),page == row,
+                       fields[1].hasPrefix("load="),let starts = Int(fields[1].dropFirst(5)),starts == load,
+                       fields[4].hasPrefix("pos="),let position = Int(fields[4].dropFirst(4)),
+                       position >= minimum,position < 30_000,fields[5].hasPrefix("drags="),
+                       let interactions = Int(fields[5].dropFirst(6)),interactions == drags {
+                        XCTAssertEqual(button.label,state == "playing" ? "暂停" : "播放")
+                        XCTAssertEqual(controls.count,1)
+                        XCTAssertTrue(play.isHittable)
+                        return (page,starts,position,interactions)
+                    }
+                }
+                RunLoop.current.run(until:Date.now.addingTimeInterval(0.18))
+            }
+            throw NSError(domain:"StoryPager",code:1,userInfo:[NSLocalizedDescriptionKey:
+                "Expected row \(row), load \(load), drags \(drags), \(state) >= \(minimum) ms, got \(last)"])
+        }
+        func drag(_ from:CGFloat,_ to:CGFloat) {
+            let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.50,dy:from))
+            let end = app.coordinate(withNormalizedOffset:CGVector(dx:0.50,dy:to))
+            start.press(forDuration:0.08,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.30)
+        }
+        _ = try sample(1,1,0,"playing",minimum:500)
+        play.tap()
+        let paused = try sample(1,1,0,"paused",minimum:500)
+        drag(0.44,0.36)
+        let cancelled = try sample(1,1,1,"paused")
+        XCTAssertLessThanOrEqual(abs(paused.position-cancelled.position),100)
+        try capture("story-paused")
+        XCUIDevice.shared.press(.home)
+        let background = NSPredicate { _,_ in
+            app.state == .runningBackground || app.state == .runningBackgroundSuspended
+        }
+        let left = XCTNSPredicateExpectation(predicate:background,object:app)
+        XCTAssertEqual(XCTWaiter.wait(for:[left],timeout:12),.completed)
+        app.activate()
+        XCTAssertTrue(app.wait(for:.runningForeground,timeout:15))
+        let foreground = try sample(1,1,1,"paused")
+        XCTAssertLessThanOrEqual(abs(paused.position-foreground.position),100)
+        play.tap()
+        let resumed = try sample(1,1,1,"playing",minimum:foreground.position+400)
+        drag(0.73,0.19)
+        let next = try sample(2,2,2,"playing",minimum:400)
+        try capture("story-next")
+        drag(0.19,0.73)
+        let back = try sample(1,3,3,"playing",minimum:400)
+        let values = [paused,cancelled,foreground,resumed,next,back]
+        let loads = values.map { String($0.load) }.joined(separator:",")
+        let drags = values.map { String($0.drags) }.joined(separator:",")
+        let rows = values.map { String($0.row) }.joined(separator:",")
+        print("Story pager paused=\(paused.position) cancel=\(cancelled.position) foreground=\(foreground.position) " +
+              "resumed=\(resumed.position) next=\(next.position) back=\(back.position) loads=\(loads) drags=\(drags) rows=\(rows)")
+        closeLandscapeSession(app)
+    }
+
     @MainActor func testVideoQueueRestart() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

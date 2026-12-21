@@ -275,7 +275,8 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
         date = Int(row.first("pubdate", "ctime","created")) ?? 0
         progress = row["progress"].int
         viewedAt = row["view_at"].int
-        portrait = row["dimension"]["width"].int > 0 && row["dimension"]["height"].int > row["dimension"]["width"].int
+        portrait = StoryFeedPolicy.vertical(row["dimension"],minimum:1) ??
+            StoryFeedPolicy.verticalURI(row["uri"].text) ?? false
         if kind == .video {
             if ["bangumi","picture"].contains(row.first("contentType","content_type").lowercased()) ||
                 row["episodeId"].int > 0 || row["episode_id"].int > 0 || row["ep_id"].int > 0 {

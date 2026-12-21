@@ -114,6 +114,8 @@ struct VideoMenu: View {
 
 struct VideoCard: View {
     let item: Media
+    @AppStorage("storyDirectPortrait") private var directPortrait = false
+    @AppStorage("storyVerticalRatio") private var portraitRatio = 1.0
     var aspect: CGFloat? = nil
     @AppStorage("coverRatio") private var ratioID = CardRatio.standard.rawValue
     var compact = false
@@ -185,7 +187,14 @@ struct VideoCard: View {
     var body: some View {
         Group {
             if let onOpen { Button(action:onOpen) { cardLabel } }
-            else if playlist.isEmpty { NavigationLink(value:item) { cardLabel } }
+            else if StoryFeedPolicy.direct(item,enabled:directPortrait,minimum:portraitRatio,
+                                           scheduled:later || !playlist.isEmpty) {
+                NavigationLink {
+                    PrivacyGate(required:library.stored.contains(where:{ $0.id == item.key })) {
+                        StoryFeed(seed:item)
+                    }
+                } label: { cardLabel }
+            } else if playlist.isEmpty { NavigationLink(value:item) { cardLabel } }
             else { NavigationLink { Detail(item:item,playlist:playlist,watchLater:later) } label: { cardLabel } }
         }
         .buttonStyle(.plain)

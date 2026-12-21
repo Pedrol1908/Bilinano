@@ -454,7 +454,26 @@ for page in "${pages[@]}"; do
     run_screen_test testPlayerActions "" player-actions player-actions-large player-comments player-introduction comment-reply
     run_screen_test testSeasonSections "" season-preview
     run_screen_test testVideoQueueRestart "" queue-resume
-    for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments testMiniPlayback testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections testVideoQueueRestart; do
+    # A later XCTest launch can follow several terminations. Never assume the
+    # temporary media files survived or accept changed bytes from an older run.
+    prepare_story_samples() {
+      local root file original
+      root="$(xcrun simctl get_app_container "$udid" "$id" data)" || return 1
+      [[ -n "$root" && -d "$root/tmp" ]] || return 1
+      for file in player_portrait.mp4 player_speed_standard.m4a; do
+        original="Android/app/src/debug/assets/$file"
+        [[ -s "$original" ]] || return 1
+        if [[ ! -e "$root/tmp/$file" ]]; then cp "$original" "$root/tmp/$file" || return 1; fi
+        cmp -s "$original" "$root/tmp/$file" || return 1
+      done
+    }
+    if prepare_story_samples; then
+      run_screen_test testStoryPager story story-paused story-next
+    else
+      echo "Missing or inconsistent local story samples"
+      local_status=1
+    fi
+    for test in testBilingualFullScreen testPlayerSurface testInlinePlayerCollapse testLandscapeComments testMiniPlayback testSMSInput testWebSMSSubmit testPlayerActions testSeasonSections testVideoQueueRestart testStoryPager; do
       grep -F "$test]' passed" build/player-tests.log || local_status=1
     done
     tail -40 build/player-tests.log

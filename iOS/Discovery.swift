@@ -35,6 +35,7 @@ struct Discovery: View {
         List {
             Section("视频与音频") {
                 NavigationLink { StoryFeed() } label: { Label("竖屏短视频",systemImage:"rectangle.portrait.on.rectangle.portrait") }
+                    .accessibilityIdentifier("discovery-story")
                 NavigationLink { LocalPlayer() } label: { Label("打开本机媒体",systemImage:"folder") }
                 NavigationLink { MusicLookup() } label: { Label("音频与歌词",systemImage:"waveform") }
                 NavigationLink { PrivacyGate { ReadingSearch() } } label: { Label("专栏与话题",systemImage:"newspaper") }

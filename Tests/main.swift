@@ -4540,5 +4540,215 @@ do {
         check(placement.place(small) && !placement.current(old,host:small),"same size after return uses a new revision")
     }
 }
+// StoryFeedPolicyTest, StoryFeedSessionTest and VideoDimensionPolicyTest.
+do {
+    typealias Story = StoryFeedPolicy
+    let bv = "BV1xx411c7mD"
+    let row = Wire(["goto":"vertical_av","id":93,"bvid":" ","param":"123",
+                    "player_args":["bvid":bv,"aid":9,"cid":7],
+                    "dimension":["width":1920,"height":1080,"rotate":1]] as [String:Any])
+    check(Story.verticalURI("bilibili://video/12?player_width=1920&player_height=1080&player_rotate=1") == true,"portrait from rotated URI")
+    check(Story.verticalURI("bilibili://video/12?player_width=0&player_height=1080") == nil,"invalid dimensions ignored")
+    if var card = Media(Wire(["bvid":bv,"pic":"https://i0.hdslb.com/portrait.jpg@480w_600h"])) {
+        check(Story.direct(card,enabled:true,minimum:1,scheduled:false),"direct portrait entry uses cover dimensions")
+        check(!Story.direct(card,enabled:true,minimum:1.25,scheduled:false),"cover equals threshold")
+        card.portrait = true
+        check(!Story.direct(card,enabled:false,minimum:1,scheduled:false),"direct portrait entry off by default")
+        check(!Story.direct(card,enabled:true,minimum:1,scheduled:true),"keep scheduled playback")
+        card.interactive = true
+        check(!Story.direct(card,enabled:true,minimum:1,scheduled:false),"interactive navigation stays with detail")
+    } else { check(false,"portrait card fixture") }
+    let clip = Story.Candidate(row,source:.story)
+    check(clip?.lookup(minimum:1.5) == nil,"known rotated dimensions need no lookup")
+    let entry = clip?.resolve(minimum:1.5)
+    check(entry?.keys == ["aid:9","bvid:\(bv)","id:93"] && entry?.media.cid == 7,
+          "vertical_av takes player_args, preserving a separate Story id")
+    check(entry?.media.portrait == true,"rotate=1 swaps width and height")
+    let plain = Story.Candidate(Wire(["bvid":bv,"id":93] as [String:Any]),source:.story)
+    check(plain?.resolve(minimum:nil)?.media.aid == 0 && plain?.resolve(minimum:nil)?.media.cid == 0,
+          "a card id never becomes an aid, missing CID remains resolvable")
+    check(plain?.lookup(minimum:1) == ["bvid":bv] && plain?.resolve(minimum:1) == nil,
+          "unknown dimensions must be verified in vertical-only mode")
+    check(Story.Candidate(Wire(["id":93]),source:.story) == nil,"unplayable card id alone")
+    check(Story.Candidate(Wire(["goto":"live","bvid":bv]),source:.story) == nil,"ignore live cards")
+    check(Story.Candidate(Wire(["bvid":bv,"is_ad":true] as [String:Any]),source:.story) == nil,"ignore sponsored cards")
+    let byAid = Story.Candidate(Wire(["param":"42","goto":"av"]),source:.story)
+    check(byAid?.lookup(minimum:nil) == ["aid":"42"] && byAid?.resolve(minimum:nil) == nil,
+          "resolve an aid through metadata before creating playable Media")
+    let detail = Wire(["bvid":bv,"aid":42,"dimension":["width":12,"height":15]] as [String:Any])
+    check(byAid?.resolve(detail:detail,minimum:1)?.media.bv == bv,"aid-only metadata identity")
+    check(byAid?.resolve(detail:detail,minimum:1.25) == nil,"strict threshold excludes equality")
+    let foreign = Wire(["bvid":bv,"aid":43] as [String:Any])
+    check(byAid?.resolve(detail:foreign,minimum:nil) == nil,"reject mismatched aid")
+    let home = Story.Candidate(Wire(["bvid":bv,"id":93] as [String:Any]),source:.home)
+    check(home?.aid == 93 && home?.storyID == 93,"HOME fallback maps id to aid")
+    check(Story.ratio(-1) == 0.8 && Story.ratio(2) == 1.5 && Story.ratio(.nan) == 1,"safe ratio range")
+    for angle in [-90,90,270,450] {
+        check(Story.vertical(Wire(["width":16,"height":9,"rotate":angle]),minimum:1) == true,
+              "normalize quarter-turn metadata")
+    }
+    for status in [401,403,412,429,451,-101,-352,-403,-412] {
+        check(Story.denied(Failure("refused",status)),"do not switch recommendations after refusal")
+    }
+    check(Story.unavailable(Failure("server",503)) && Story.unavailable(URLError(.timedOut)),"unavailable Story endpoint")
+    check(!Story.unavailable(Failure("locked")) && !Story.unavailable(URLError(.cancelled)),"no fallback for local failures")
+    check(!Story.unavailable(Failure("limited",412)) && !Story.unavailable(Failure("identity",-101)),"keep refused Story page")
+    check(Story.denied(CancellationError()) && !Story.denied(Failure("unavailable",503)),"cancel versus unavailable")
+}
+do {
+    typealias Story = StoryFeedPolicy
+    var cursor = Story.Cursor()
+    let fields = cursor.fields(seed:"BV1xx411c7mD")
+    check(fields["display_id"] == "1" && fields["ps"] == "20" && fields["bvid"] == "BV1xx411c7mD",
+          "start Story at display 1 with the selected video")
+    for _ in 0..<2 { _ = cursor.received(rawEmpty:false,appended:false,onlyVertical:false) }
+    check(cursor.source == .story && cursor.displayID == 3,"skip duplicate pages without resetting playback")
+    _ = cursor.received(rawEmpty:false,appended:false,onlyVertical:false)
+    check(cursor.source == .home && cursor.fields(seed:"")["fresh_idx"] == "0","third duplicate switches to HOME once")
+    _ = cursor.received(rawEmpty:true,appended:false,onlyVertical:false)
+    _ = cursor.received(rawEmpty:true,appended:false,onlyVertical:false)
+    check(cursor.received(rawEmpty:true,appended:false,onlyVertical:false) == .exhausted && cursor.homePage == 3,
+          "HOME duplicates stop after three requests")
+    cursor.begin()
+    check(cursor.fields(seed:"")["fresh_type"] == "4" && cursor.homePage == 3,"retry at next unread HOME cursor")
+    check(cursor.received(rawEmpty:false,appended:true,onlyVertical:false) == .ready && cursor.homePage == 4,
+          "successful retry advances once")
+    var vertical = Story.Cursor()
+    _ = vertical.received(rawEmpty:true,appended:false,onlyVertical:true)
+    check(vertical.source == .home && vertical.displayID == 2,"empty Story page immediately falls back")
+    for _ in 0..<5 { _ = vertical.received(rawEmpty:false,appended:false,onlyVertical:true) }
+    check(vertical.received(rawEmpty:false,appended:false,onlyVertical:true) == .exhausted && vertical.homePage == 6,
+          "vertical filter has a six-page bound")
+    let entries = (1...402).compactMap { id -> Story.Entry? in
+        let bv = String(format:"BV%010d",id)
+        guard let item = Media(Wire(["bvid":bv,"aid":id] as [String:Any])) else { return nil }
+        return Story.Entry(media:item,storyID:id + 500)
+    }
+    var queue = Story.Queue()
+    queue.cursor = cursor
+    queue.append(entries)
+    check(queue.items.count == 402,"append preserves feed order")
+    if let first = entries.first {
+        var alias = first.media
+        alias.bv = "BV1xx411c7mD"
+        check(!queue.append([Story.Entry(media:alias)]),"deduplicate by aid")
+        alias.aid = 0
+        check(!queue.append([Story.Entry(media:alias,storyID:first.storyID)]),"deduplicate by Story id")
+        alias.bv = first.media.bv
+        check(!queue.append([Story.Entry(media:alias)]),"deduplicate by BV")
+        for item in entries.prefix(320) { queue.visit(item.media.id) }
+        queue.visit(first.media.id)
+        let tail = queue.unread(minimum:nil)
+        check(tail.watched.count == 900 && tail.items.count == 60 && tail.items.first?.media.aid == 321,
+              "forward unread tail stays bounded after revisiting an older clip")
+        var tighter = queue.unread(minimum:1)
+        check(tighter.items.isEmpty && !tighter.append([first]) && tighter.cursor.homePage == 4,
+              "vertical-only mode drops unfiltered rows, preserves watched aliases and HOME cursor")
+    }
+    var store = Story.Store()
+    let account = HistoryScope(primary:12)
+    let old = store.claim(scope:account,minimum:nil,now:0)
+    let owner = store.claim(scope:account,minimum:nil,now:0)
+    store.save(queue,lease:old.0,now:1)
+    check(store.claim(scope:account,minimum:nil,now:2).1.items.isEmpty,"superseded owner cannot save")
+    store.save(queue,lease:owner.0,now:2)
+    let current = store.claim(scope:account,minimum:nil,now:3)
+    check(current.1.items.isEmpty,"older lease cannot overwrite a later claim")
+    store.save(queue,lease:current.0,now:4)
+    let restored = store.claim(scope:account,minimum:nil,now:1804)
+    check(restored.1.items.count == 60 && restored.1.cursor.homePage == 4,"resume within thirty minutes")
+    store.save(queue,lease:restored.0,now:1804)
+    let expired = store.claim(scope:account,minimum:nil,now:3605)
+    check(expired.1.items.isEmpty && expired.1.watched.isEmpty,"expire consumed and unread state together")
+    store.save(queue,lease:expired.0,now:3605)
+    let fresh = store.claim(scope:HistoryScope(primary:12),minimum:nil,now:3606)
+    check(fresh.1.items.isEmpty && fresh.1.cursor.source == .story,"same account with a new login has a clean feed")
+}
+
+do {
+    let pages = ["BV1A#10","BV1A#11","BV1B#20","BV1C#0"]
+    var pager = PortraitSwitchPolicy()
+    check(pager.seed(keys:[]) == nil,"empty portrait feed has no player")
+    check(pager.seed(keys:pages) == pages[0],"first portrait page owns player")
+    check(pager.seed(keys:Array(pages.dropFirst())) == nil,"append cannot reseed portrait player")
+    check(pager.settle(candidate:pages[1],keys:pages,scrolling:true,offset:800,height:800) == nil,"tracking never starts an intermediate portrait page")
+    check(pager.settle(candidate:pages[2],keys:pages,scrolling:true,offset:1600,height:800) == nil,"fast flick skips intermediate portrait requests")
+    check(pager.settle(candidate:pages[0],keys:pages,scrolling:false,offset:0,height:800) == nil,"cancelled portrait swipe keeps original player")
+    check(pager.settle(candidate:pages[1],keys:pages,scrolling:false,offset:400,height:800) == nil,"exact portrait midpoint is ambiguous")
+    check(pager.settle(candidate:pages[1],keys:pages,scrolling:false,offset:190,height:800) == nil,"off-center candidate does not own the screen")
+    check(pager.settle(candidate:nil,keys:pages,scrolling:false,offset:500,height:800) == nil,"missing candidate requires aligned geometry")
+    check(pager.settle(candidate:nil,keys:pages,scrolling:false,offset:0,height:0) == nil,"ignore unmeasured portrait page")
+    check(pager.settle(candidate:nil,keys:pages,scrolling:false,offset:.infinity,height:800) == nil,"invalid portrait offset is safe")
+    check(pager.settle(candidate:pages[3],keys:pages,scrolling:false,offset:3200,height:800) == nil,"ignore removed portrait page")
+    check(pager.committed == pages[0],"no speculative portrait replacement")
+    check(pager.settle(candidate:nil,keys:pages,scrolling:false,offset:1599.5,height:800) == pages[2],"aligned geometry survives a missing candidate")
+    pager.remember(key:pages[0],position:27.75,play:false)
+    check(pager.restore(key:pages[2]) == nil,"unvisited portrait page uses normal preference")
+    check(pager.settle(candidate:pages[2],keys:pages,scrolling:false,offset:800,height:800) == pages[1],"aligned geometry wins over late candidate")
+    pager.remember(key:pages[2],position:6,play:true)
+    check(pager.restore(key:pages[1]) == nil,"portrait snapshots distinguish parts of same BV")
+    check(pager.settle(candidate:pages[0],keys:pages,scrolling:false,offset:5,height:800) == pages[0],"portrait settled center returns to first part")
+    check(pager.restore(key:pages[0]) == PortraitSwitchPolicy.Snapshot(position:27,play:false),"manual portrait return keeps time and user pause")
+    pager.remember(key:pages[0],position:.nan,play:true)
+    check(pager.restore(key:pages[0]) == PortraitSwitchPolicy.Snapshot(position:27,play:false),"invalid portrait time cannot replace a good snapshot")
+    pager.suspend(key:pages[0],play:true)
+    pager.suspend(key:pages[0],play:false)
+    check(pager.finish(key:pages[0],keys:pages,scrolling:false,active:true,mode:.ordered,automatic:true) == .stop,"suspended portrait player cannot advance")
+    check(pager.resume(key:pages[1]) == nil,"another CID cannot consume portrait intent")
+    check(pager.resume(key:pages[0]) == true,"second suspension preserves original playback intent")
+    check(pager.resume(key:pages[0]) == nil,"portrait resume is consumed once")
+    pager.suspend(key:pages[0],play:false)
+    check(pager.resume(key:pages[0]) == false,"foregrounding cannot unpause a user-paused video")
+    pager.suspend(key:pages[0],play:true)
+    _ = pager.settle(candidate:pages[1],keys:pages,scrolling:false,offset:800,height:800)
+    check(pager.resume(key:pages[1]) == nil,"replacement clears stale foreground intent")
+    pager = PortraitSwitchPolicy()
+    _ = pager.seed(keys:pages)
+    check(pager.restore(key:pages[0]) == nil,"a fresh account has no previous user's snapshot")
+}
+do {
+    let pages = ["BV1A#10","BV1A#11","BV1B#20"]
+    var pager = PortraitSwitchPolicy()
+    _ = pager.seed(keys:pages)
+    check(pager.finish(key:pages[0],keys:pages,scrolling:true,active:true,mode:.loop,automatic:true) == .stop,"portrait drag wins over automatic advancement")
+    check(pager.finish(key:pages[0],keys:pages,scrolling:false,active:false,mode:.repeatOne,automatic:true) == .stop,"hidden portrait feed cannot restart")
+    check(pager.finish(key:pages[1],keys:pages,scrolling:false,active:true,mode:.ordered,automatic:true) == .stop,"late portrait completion belongs to another CID")
+    check(pager.finish(key:pages[0],keys:pages,scrolling:false,active:true,mode:.stop,automatic:true) == .stop,"explicit portrait stop")
+    check(pager.finish(key:pages[0],keys:pages,scrolling:false,active:true,mode:.repeatOne,automatic:false) == .repeatCurrent,"portrait repeat stays on the same page")
+    check(pager.finish(key:pages[0],keys:pages,scrolling:false,active:true,mode:.automatic,automatic:false) == .stop,"respect disabled portrait part continuation")
+    check(pager.finish(key:pages[0],keys:[pages[0],"BV1A#0"],scrolling:false,active:true,mode:.automatic,automatic:true) == .stop,"unknown CID is not the next part")
+    pager.remember(key:pages[0],position:55,play:true)
+    pager.remember(key:pages[1],position:26,play:false)
+    check(pager.finish(key:pages[0],keys:pages,scrolling:false,active:true,mode:.automatic,automatic:true) == .entry(1),"portrait auto advances to a known next part")
+    check(pager.committed == pages[0],"portrait auto request waits for actual page movement")
+    check(pager.finish(key:pages[0],keys:pages,scrolling:false,active:true,mode:.ordered,automatic:true) == .stop,"duplicate end cannot schedule a second page")
+    _ = pager.settle(candidate:pages[1],keys:pages,scrolling:false,offset:800,height:800)
+    pager.remember(key:pages[0],position:60,play:false)
+    check(pager.restore(key:pages[1]) == PortraitSwitchPolicy.Snapshot(position:0,play:true),"auto-advance ignores paused target snapshot")
+    check(pager.finish(key:pages[1],keys:pages,scrolling:false,active:true,mode:.automatic,automatic:true) == .stop,"normal feed recommendation is not an automatic next part")
+    check(pager.finish(key:pages[1],keys:pages,scrolling:false,active:true,mode:.ordered,automatic:false) == .entry(2),"explicit ordered playback allows next recommendation")
+    _ = pager.settle(candidate:pages[2],keys:pages,scrolling:false,offset:1600,height:800)
+    _ = pager.restore(key:pages[2])
+    check(pager.finish(key:pages[2],keys:pages,scrolling:false,active:true,mode:.ordered,automatic:true) == .stop,"portrait ordered playback stops at tail")
+    check(pager.finish(key:pages[2],keys:pages,scrolling:false,active:true,mode:.loop,automatic:false) == .entry(0),"portrait loop wraps at tail")
+    _ = pager.settle(candidate:pages[2],keys:pages,scrolling:false,offset:1600,height:800)
+    check(pager.finish(key:pages[2],keys:pages,scrolling:false,active:true,mode:.loop,automatic:false) == .entry(0),"cancelled automatic motion releases pending request")
+    _ = pager.settle(candidate:pages[0],keys:pages,scrolling:false,offset:0,height:800)
+    check(pager.restore(key:pages[0]) == PortraitSwitchPolicy.Snapshot(position:0,play:true),"loop returns to the beginning")
+    _ = pager.settle(candidate:pages[1],keys:pages,scrolling:false,offset:800,height:800)
+    _ = pager.settle(candidate:pages[0],keys:pages,scrolling:false,offset:0,height:800)
+    check(pager.restore(key:pages[0]) == nil,"manual return cannot restore a saved end position")
+    check(pager.finish(key:pages[0],keys:[pages[0]],scrolling:false,active:true,mode:.loop,automatic:false) == .repeatCurrent,"one-item portrait loop needs no scroll")
+}
+do {
+    var pager = PortraitSwitchPolicy()
+    let pages = (0...128).map { "BV1#\($0)" }
+    _ = pager.seed(keys:pages)
+    for key in pages { pager.remember(key:key,position:9,play:false) }
+    check(pager.restore(key:pages[0]) == nil,"portrait snapshot retention is bounded at 128")
+    _ = pager.settle(candidate:pages[1],keys:pages,scrolling:false,offset:600,height:600)
+    check(pager.restore(key:pages[1]) == PortraitSwitchPolicy.Snapshot(position:9,play:false),"snapshot retention only evicts oldest item")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

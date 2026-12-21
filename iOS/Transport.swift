@@ -697,7 +697,7 @@ import MediaPlayer
     }
     var canShowDrawer:Bool {
         guard let source,let library else { return false }
-        return !audioOnly && !offline && !live && !usingProjection && !watchLater && playlist.isEmpty &&
+        return !portraitPager && !audioOnly && !offline && !live && !usingProjection && !watchLater && playlist.isEmpty &&
             !library.privacy.locked && historyScope == library.historyScope && owner == library.account?.id &&
             source.episode == 0 && source.interactive != true && story == nil && storyPrompt == nil && !storySwitching
     }
@@ -757,6 +757,16 @@ import MediaPlayer
     }
     @ObservationIgnored var watchLater = false
     @ObservationIgnored var interacting = false
+    // The standalone vertical pager owns its queue. Never dispatch a page
+    // completion to the detail player's playlist or related-video drawer.
+    @ObservationIgnored var portraitPager = false
+    private(set) var portraitEnd:UUID?
+    func replayPortrait() {
+        guard portraitPager,ready,!interruption.active,error == nil else { return }
+        consumedCuts = []
+        seek(0)
+        play()
+    }
     @ObservationIgnored private var continuing = false
     var error: String? {
         didSet { if error != nil { controlsLocked = false } }
@@ -1269,6 +1279,19 @@ import MediaPlayer
 
     private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool) async throws {
         guard let library else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if portraitPager,ProcessInfo.processInfo.arguments.contains("--story-check") {
+            let main = try await portraitSample()
+            try Task.checkCancellation()
+            guard historyScope == library.historyScope,original?.key == input.key else { throw CancellationError() }
+            offline = true
+            stage = "offline"
+            duration = 30
+            install(video:SampleTransfer.file("player_portrait.mp4"),audio:SampleTransfer.file(SampleTransfer.audio),
+                    jump:Double(jump ?? 0),autoplay:requestedPlay,prepared:main)
+            return
+        }
+        #endif
         if cacheOnly {
             offline = true
             stage = "offline"
@@ -3050,6 +3073,12 @@ import MediaPlayer
         }
         let prefs = UserDefaults.standard
         let configured = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
+        if portraitPager {
+            if !interacting,historyScope == library.historyScope,library.activeVideo === self {
+                portraitEnd = UUID()
+            }
+            return
+        }
         let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
         let entries = playlist.isEmpty && !offline && !watchLater && source.interactive != true
             ? episodeGuide.continuation(source) : playlist
@@ -3092,6 +3121,7 @@ import MediaPlayer
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false) {
+        portraitEnd = nil
         releaseRemote()
         invalidateFoldPause()
         if !keepingPicture { endPictureOwnership() }
@@ -3328,7 +3358,7 @@ import MediaPlayer
     }
 
     private func adjacentTrack(next:Bool) -> TrackDestination? {
-        guard let library,let source,controlsThisSession,!library.privacy.locked,
+        guard !portraitPager,let library,let source,controlsThisSession,!library.privacy.locked,
               ready,!busy,!storySwitching,storyPrompt == nil,source.interactive != true,
               !usingProjection,!interruption.active,error == nil else { return nil }
         if audioOnly {
@@ -4226,11 +4256,15 @@ extension Transport {
         }
         return "Startup pid=\(ProcessInfo.processInfo.processIdentifier) " + results.joined(separator:" ") + "."
     }
-    func exercisePortrait(inline:CGSize,expanded:CGSize,split:CGSize,
-                          resize:(Bool,Bool) -> Void) async throws -> String {
-        guard ProcessInfo.processInfo.arguments.contains("--portrait-output") else { throw Failure("需要竖屏模拟器样本") }
+    var portraitSampleState:String {
+        let position = player.currentTime().seconds
+        guard firstFrame,hasSeparateAudio,position.isFinite else { return "loading" }
+        if hasAdvancingTracks { return "playing" }
+        if !requestedPlay,settledPreviewSeek(at:position) { return "paused" }
+        return "loading"
+    }
+    private func portraitSample() async throws -> AVPlayerItem {
         let url = SampleTransfer.file("player_portrait.mp4")
-        let audio = SampleTransfer.file(SampleTransfer.audio)
         let asset = AVURLAsset(url:url)
         let sequence = AVMutableComposition()
         guard let input = try await asset.loadTracks(withMediaType:.video).first,
@@ -4242,7 +4276,14 @@ extension Transport {
         guard abs(span.duration.seconds - 3) < 0.1,abs(rotation.b) > 0.9 else { throw Failure("竖屏样本方向或时长不符") }
         output.preferredTransform = rotation
         for _ in 0..<10 { try output.insertTimeRange(span,of:input,at:sequence.duration) }
-        let main = AVPlayerItem(asset:sequence)
+        return AVPlayerItem(asset:sequence)
+    }
+    func exercisePortrait(inline:CGSize,expanded:CGSize,split:CGSize,
+                          resize:(Bool,Bool) -> Void) async throws -> String {
+        guard ProcessInfo.processInfo.arguments.contains("--portrait-output") else { throw Failure("需要竖屏模拟器样本") }
+        let url = SampleTransfer.file("player_portrait.mp4")
+        let audio = SampleTransfer.file(SampleTransfer.audio)
+        let main = try await portraitSample()
         source = SampleTransfer.sample
         original = source
         offline = true

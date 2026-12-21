@@ -195,7 +195,7 @@ def _player_png(report, preview, name, hashes):
     else:
         hashes[digest] = name + ".png"
     report.note("  [显示尺寸] %s %d × %d" % (name + ".png", info.display_width, info.display_height))
-    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume", "player-folded", "player-mini", "player-restored", "picture-restored", "portrait-large", "portrait-inline"):
+    if name in ("player-inline", "player-actions", "player-actions-large", "player-comments", "player-introduction", "season-preview", "comment-reply", "queue-resume", "player-folded", "player-mini", "player-restored", "picture-restored", "portrait-large", "portrait-inline", "story-paused", "story-next"):
         report.expect(info.orientation in (None, 1), "Unexpected inline screenshot orientation: %s" % name)
         report.expect(info.display_width < info.display_height, "Player screenshot direction mismatch: " + name)
     else:
@@ -485,6 +485,23 @@ def valid_viewport_swipe(log):
     return 8 <= start < 9 and reached <= end < reached + 1 and 0 < dx <= 200
 
 
+def check_story_pager(log):
+    """Real Discovery navigation, a cancelled drag, background pause and two commits."""
+    lines = [line for line in (log or "").splitlines() if line.startswith("Story pager ")]
+    if len(lines) != 1:
+        return False
+    match = re.fullmatch(
+        r"Story pager paused=([0-9]{1,5}) cancel=([0-9]{1,5}) foreground=([0-9]{1,5}) "
+        r"resumed=([0-9]{1,5}) next=([0-9]{1,5}) back=([0-9]{1,5}) "
+        r"loads=1,1,1,1,2,3 drags=0,1,1,1,2,3 rows=1,1,1,1,2,1", lines[0])
+    if not match:
+        return False
+    paused, cancelled, foreground, resumed, next_page, returned = map(int, match.groups())
+    return (500 <= paused < 30000 and 0 <= cancelled < 30000 and 0 <= foreground < 30000
+            and abs(paused - cancelled) <= 100 and abs(paused - foreground) <= 100
+            and foreground + 400 <= resumed < 30000 and 400 <= next_page < 30000 and 400 <= returned < 30000)
+
+
 def verify_preview(preview, build, report=None):
     """Verify the simulator preview directory for a given project build number."""
     report = report or Report()
@@ -526,6 +543,8 @@ def verify_preview(preview, build, report=None):
         controls.extend(("comments-right", "comments-left"))
     if build >= 150:
         controls.extend(("player-mini", "player-restored"))
+    if build >= 157:
+        controls.extend(("story-paused", "story-next"))
     for name in controls:
         _player_png(report, preview, name, hashes)
     if build >= 131:
@@ -630,6 +649,9 @@ def verify_preview(preview, build, report=None):
             required_cases.append("testMiniPlayback")
             trace = report.read(preview / "mini-check.txt")
             report.expect(check_mini_handoff(trace, log), "Missing or inconsistent mini playback handoff evidence")
+        if build >= 157:
+            required_cases.append("testStoryPager")
+            report.expect(check_story_pager(log), "Missing or inconsistent story pager evidence")
         for case in required_cases:
             report.expect(case + "]' passed" in log and case + "]' failed" not in log,
                           "UI test missing or failed: " + case)

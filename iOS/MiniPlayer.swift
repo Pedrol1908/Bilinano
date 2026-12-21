@@ -56,9 +56,9 @@ struct MiniPlayerHost:ViewModifier {
             NavigationStack {
                 if session.scope == library.historyScope,!library.privacy.locked {
                     DetailPlayer(item:destination.media,playlist:session.engine.playlist,
-                                 watchLater:session.engine.watchLater,resume:destination) {
+                                 watchLater:session.engine.watchLater,resume:destination,finishRestore:{
                         if library.resumedVideo?.id == destination.id { library.resumedVideo = nil }
-                    }
+                    })
                 }
             }
         }

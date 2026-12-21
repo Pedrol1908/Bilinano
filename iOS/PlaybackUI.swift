@@ -486,8 +486,11 @@ struct DetailPlayer: View {
         else { leaveVideo(mini:true) }
     }
     private let finishRestore:(() -> Void)?
+    var portraitReturn:((Media,Double,Bool) -> Void)?
     init(item:Media,jump:Int? = nil,playlist:[Media] = [],watchLater:Bool = false,
-         firstPlay:Bool? = nil,resume:MiniResume? = nil,finishRestore:(() -> Void)? = nil) {
+         firstPlay:Bool? = nil,resume:MiniResume? = nil,portraitReturn:((Media,Double,Bool) -> Void)? = nil,
+         finishRestore:(() -> Void)? = nil) {
+        self.portraitReturn = portraitReturn
         self.item = item
         self.jump = jump
         self.playlist = playlist
@@ -959,6 +962,9 @@ struct DetailPlayer: View {
                 if let child = relatedRoute,let parent = engine.source,engine.detailConfirmed {
                     heldParent = departure.commit(child,parent:parent,session:library.historyScope,
                                                   seconds:engine.clock,playing:engine.relatedPlaybackIntent)
+                }
+                if relatedRoute == nil,descriptionRoute == nil,engine.ready,let video = engine.source {
+                    portraitReturn?(video,engine.clock,engine.relatedPlaybackIntent)
                 }
                 departure.cancel()
                 engine.stop()

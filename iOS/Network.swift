@@ -416,19 +416,28 @@ actor Service {
     // Season metadata includes account-specific progress. A subsequent page
     // or follow action must never use a different login or history binding.
     func seasonRequest(_ api:Endpoint,_ fields:[String:String],scope:HistoryScope) async throws -> Wire {
+        try await scopedRequest(api,fields,scope:scope)
+    }
+    // Story recommendations and their signed HOME fallback are bound to this same login.
+    func scopedRequest(_ api:Endpoint,_ fields:[String:String],scope:HistoryScope,signed:Bool = false) async throws -> Wire {
+        let requestGeneration = generation
         func validate() throws {
             try Task.checkCancellation()
+            guard generation == requestGeneration else { throw CancellationError() }
             if scope.primary > 0 {
-                guard try SessionVault.read().scope == scope,
-                      cookies["DedeUserID"] == String(scope.primary) else { throw CancellationError() }
-            } else if api.post || cookies["DedeUserID"]?.isEmpty == false {
+                let profile = try SessionVault.read()
+                guard profile.scope == scope,cookies["DedeUserID"] == String(scope.primary),
+                      let session = cookies["SESSDATA"],!session.isEmpty,profile.current["SESSDATA"] == session else {
+                    throw CancellationError()
+                }
+            } else if api.post || cookies["DedeUserID"]?.isEmpty == false || cookies["SESSDATA"]?.isEmpty == false {
                 throw CancellationError()
             }
         }
         try validate()
         let response:Wire
         if api.post { response = try await owned(api,fields,user:scope.primary) }
-        else { response = try await request(api,fields) }
+        else { response = try await request(api,fields,signed:signed) }
         try validate()
         return response
     }

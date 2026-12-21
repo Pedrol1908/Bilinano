@@ -116,6 +116,7 @@ struct PlaybackGestures: View {
     @AppStorage("wideSidePanel") private var side = true
     @AppStorage("videoFreeDragReturn") private var freeDragReturn = false
     @AppStorage("completionChoice") private var completion = 0
+    @AppStorage("storyDirectPortrait") private var directPortrait = false
     @AppStorage("continueParts") private var parts = false
     @AppStorage("continueList") private var list = false
     @AppStorage("continueRelated") private var related = false
@@ -135,6 +136,8 @@ struct PlaybackGestures: View {
         Form {
             Section {
                 Toggle("BiliPai 播放控件",isOn:$custom)
+                Toggle("竖屏视频卡片直接进入短视频",isOn:$directPortrait)
+                    .accessibilityHint("保留普通详情、合集和稍后再看的播放顺序")
                 Toggle("手势与预览的玻璃效果",isOn:$glassFeedback)
                     .accessibilityHint("需要开启外观中的液态玻璃，降低透明度时自动使用高对比背景")
                 if custom {

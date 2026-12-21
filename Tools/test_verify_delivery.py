@@ -175,6 +175,12 @@ def write_preview(folder, build=133):
             trace.append(f"Mini 01234567-89AB-CDEF-0123-456789ABCDEF {label} v={v} a={v} plays={int(i >= 4)}")
         (folder / "mini-check.txt").write_text("\n".join(trace) + "\n", encoding="utf-8")
         lines.extend(trace)
+    if build >= 157:
+        cases.append("testStoryPager")
+        (folder / "story-paused.png").write_bytes(png_bytes(800, 1500, color=(89, 158, 119)))
+        (folder / "story-next.png").write_bytes(png_bytes(800, 1500, color=(109, 153, 121)))
+        lines.append("Story pager paused=2311 cancel=2311 foreground=2311 resumed=3800 next=820 back=910 "
+                     "loads=1,1,1,1,2,3 drags=0,1,1,1,2,3 rows=1,1,1,1,2,1")
     for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -458,6 +464,62 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("portrait-large.png" in x for x in issues))
             self.assertTrue(any("portrait resize evidence" in x for x in issues))
 
+    def test_story_pager_retains_paused_tracks_and_loads_once_per_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(tmp, 157)
+            log = preview / "player-tests.log"
+            text = log.read_text(encoding="utf-8")
+            self.assertEqual(V.verify_preview(preview, 157).problems, [])
+            for before, after in [
+                ("paused=2311", "paused=0"),
+                ("cancel=2311", "cancel=2200"),
+                ("foreground=2311", "foreground=2480"),
+                ("resumed=3800", "resumed=2360"),
+                ("next=820", "next=0"),
+                ("back=910", "back=30000"),
+                ("loads=1,1,1", "loads=1,2,3"),
+                ("drags=0,1,1", "drags=0,0,0"),
+                ("rows=1,1,1,1,2,1", "rows=1,1,1,1,2,2"),
+            ]:
+                with self.subTest(before=before):
+                    self.assertFalse(V.check_story_pager(text.replace(before, after)))
+            self.assertFalse(V.check_story_pager(text + text))
+            log.write_text(text.replace("Story pager ", ""), encoding="utf-8")
+            self.assertTrue(any("story pager" in issue for issue in V.verify_preview(preview, 157).problems))
+            log.write_text(text.replace("testStoryPager]", "other]"), encoding="utf-8")
+            self.assertTrue(any("testStoryPager" in issue for issue in V.verify_preview(preview, 157).problems))
+            log.write_text(text, encoding="utf-8")
+            first, second = preview / "story-paused.png", preview / "story-next.png"
+            second.write_bytes(first.read_bytes())
+            self.assertTrue(any("Duplicate screenshot" in issue for issue in V.verify_preview(preview, 157).problems))
+            second.unlink()
+            self.assertTrue(any("story-next.png" in issue for issue in V.verify_preview(preview, 157).problems))
+            self.assertEqual(V.verify_preview(preview, 156).problems, [])
+
+    def test_story_samples_require_exact_local_files(self):
+        script = (ROOT / "Tools" / "simulator.sh").read_text(encoding="utf-8")
+        start = script.index("    prepare_story_samples() {")
+        shell = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
+        test = script[start:script.index("    if prepare_story_samples;", start)] + r"""
+set -euo pipefail
+udid=one id=app
+xcrun() { echo data; }
+mkdir -p data/tmp Android/app/src/debug/assets
+echo video > Android/app/src/debug/assets/player_portrait.mp4
+if prepare_story_samples; then exit 1; fi
+echo audio > Android/app/src/debug/assets/player_speed_standard.m4a
+prepare_story_samples
+cmp Android/app/src/debug/assets/player_portrait.mp4 data/tmp/player_portrait.mp4
+cmp Android/app/src/debug/assets/player_speed_standard.m4a data/tmp/player_speed_standard.m4a
+echo changed > data/tmp/player_portrait.mp4
+if prepare_story_samples; then exit 2; fi
+grep -Fxq "changed" data/tmp/player_portrait.mp4
+xcrun() { return 1; }
+if prepare_story_samples; then exit 3; fi
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([shell, "-c", test], cwd=tmp, capture_output=True, check=True)
+
     def test_keyboard_playback_requires_matching_process_and_clock(self):
         with tempfile.TemporaryDirectory() as tmp:
             preview = write_preview(Path(tmp) / "preview", build=156)
@@ -626,6 +688,7 @@ if wait_for_player_exit failed; then exit 3; fi
             "testPlayerActions": ["", "player-actions", "player-actions-large", "player-comments", "player-introduction", "comment-reply"],
             "testSeasonSections": ["", "season-preview"],
             "testVideoQueueRestart": ["", "queue-resume"],
+            "testStoryPager": ["story", "story-paused", "story-next"],
         }
         self.assertEqual(len(cases), len(expected))
         self.assertEqual({row[1]: row[2:] for row in cases}, expected)
