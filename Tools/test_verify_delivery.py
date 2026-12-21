@@ -85,6 +85,8 @@ def write_preview(folder, build=133):
     current = ("Fixture passed: local sponsor two-track mute, volume restore and undo skip, "
                "BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump "
                "and 1.25x seek, projection and local restore. api=0 video=0 audio=0 clock=1")
+    if build >= 162:
+        current += " Ambient pid=1001 frames=14500/14700 blur=96x54 visible=2 released=1 dual=1 advance=127."
     if build < 133:
         current = current.replace(V.CURRENT_FIXTURE_MARKER, V.LEGACY_FIXTURE_MARKER)
     (folder / "fixture-check.txt").write_text(current + "\n", encoding="utf-8")
@@ -349,6 +351,20 @@ class VerifyDeliveryTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("imported", result.stdout)
+
+    def test_ambient_requires_visible_frames_release_and_playback(self):
+        samples = [None, re.match(r"(\d+)", "1001")]
+        line = "Ambient pid=1001 frames=14500/14700 blur=96x54 visible=2 released=1 dual=1 advance=127."
+        self.assertTrue(V.check_ambient(line, samples))
+        for old, new in [("pid=1001", "pid=1002"), ("14500", "14700"), ("14500", "250"),
+                         ("14700", "30000"), ("96x54", "54x96"), ("visible=2", "visible=1"),
+                         ("released=1", "released=0"), ("dual=1", "dual=0"), ("127.", "99."),
+                         ("127.", "127.5"), ("127.", "29999.")]:
+            self.assertFalse(V.check_ambient(line.replace(old, new), samples), old)
+        self.assertFalse(V.check_ambient(None, samples))
+        self.assertFalse(V.check_ambient(line + " " + line, samples))
+        self.assertFalse(V.check_ambient(line, [None]))
+        self.assertFalse(V.check_ambient(line, [None, None]))
 
     def test_fixture_marker_is_build_aware_and_complete(self):
         self.assertIsNone(V.fixture_audio_problem(

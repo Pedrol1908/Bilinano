@@ -139,6 +139,7 @@ struct PlaybackGestures: View {
                 Toggle("BiliPai 播放控件",isOn:$custom)
                 Toggle("竖屏视频卡片直接进入短视频",isOn:$directPortrait)
                     .accessibilityHint("保留普通详情、合集和稍后再看的播放顺序")
+                PlayerAmbientSettings()
                 Toggle("手势与预览的玻璃效果",isOn:$glassFeedback)
                     .accessibilityHint("需要开启外观中的液态玻璃，降低透明度时自动使用高对比背景")
                 if custom {
@@ -431,6 +432,8 @@ private struct PlaybackLayers:View {
     @AppStorage("danmaku") private var danmaku = true
     var body:some View {
         ZStack {
+            PlayerAmbientGlow(engine:engine,host:host)
+                .allowsHitTesting(false).accessibilityHidden(true)
             if engine.waitingForFrame {
                 ZStack {
                     Color.black

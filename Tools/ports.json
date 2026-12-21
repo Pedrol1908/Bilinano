@@ -36,6 +36,19 @@
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorFeedBadgePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModelSponsorBlockPolicyTest.kt"
   ],
+  "AmbientFramePolicy.swift PlayerAmbientGlow.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ambient/AmbientEnvironment.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ambient/AmbientFramePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ambient/AmbientFrameController.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ambient/AmbientPlayerBinding.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ambient/AmbientGpuBlurPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ambient/PlayerAmbientGlow.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ambient/PlayerAmbientLayout.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ambient/AmbientFrameControllerTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ambient/AmbientFramePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ambient/AmbientPresentationBindingTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ambient/PlayerAmbientGlowPolicyTest.kt"
+  ],
   "DanmakuInteractionPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenu.kt",

@@ -24,7 +24,7 @@ enum PrivacyFields {
 enum ConfigProfile {
     static let sections = [
         "appearance":["glass","coverRatio","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
-        "playback":["storyDirectPortrait","storyOnlyVertical","storyVerticalRatio","quality","firstCodec","secondCodec","defaultAudio","autoplay","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","playerGlass","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"],
+        "playback":["storyDirectPortrait","storyOnlyVertical","storyVerticalRatio","quality","firstCodec","secondCodec","defaultAudio","autoplay","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","playerGlass","videoAmbient","videoAmbientStrength","videoAmbientSaving","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"],
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea",
             "dmMerge","dmWindow","dmCount","dmSuppress","dmAdvanced","dmOffset","dmTap"],
@@ -73,7 +73,7 @@ enum ConfigProfile {
                 } else if key == "defaultAudio" {
                     if Pai.audioQuality[raw.int] != nil || [Pai.autoAudio,Pai.followLastAudio].contains(raw.int) { values[key] = raw.int }
                 } else if let accepted = ["miniPlayerMode":[0,1,2,3],"phoneExpansion":[0,1,2,3],"nextVideoPrompt":[0,1,2],
-                            "playerControlsTimeout":[-1,0,8,15,30],"playerCollapseMode":Array(0...8)][key] {
+                            "videoAmbientStrength":[0,1,2],"playerControlsTimeout":[-1,0,8,15,30],"playerCollapseMode":Array(0...8)][key] {
                     if let n = Int(raw.text),accepted.contains(n) { values[key] = n }
                 } else if key == "quality" {
                     if Pai.quality[raw.int] != nil { values[key] = raw.int }

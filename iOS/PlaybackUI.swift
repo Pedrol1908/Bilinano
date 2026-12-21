@@ -2150,7 +2150,13 @@ extension DetailPlayer {
                                         PlaybackCheck.report("Sponsor mute test failed " + error.localizedDescription + " " + engine.playbackDiagnostics,name:"fixture")
                                         return
                                     }
-                                    PlaybackCheck.report("Fixture passed: local sponsor two-track mute, volume restore and undo skip, BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump and 1.25x seek, projection and local restore. " + engine.playbackDiagnostics,name:"fixture")
+                                    let ambient:String
+                                    do { ambient = try await AmbientPlaybackCheck.run(engine) }
+                                    catch {
+                                        PlaybackCheck.report("Ambient failed " + ((error as? Failure)?.message ?? "media") + " " + engine.playbackDiagnostics,name:"fixture")
+                                        return
+                                    }
+                                    PlaybackCheck.report("Fixture passed: local sponsor two-track mute, volume restore and undo skip, BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump and 1.25x seek, projection and local restore. " + ambient + " " + engine.playbackDiagnostics,name:"fixture")
                                     return
                                 }
                                 PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)

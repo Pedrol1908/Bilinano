@@ -2677,6 +2677,13 @@ import MediaPlayer
         }
     }
 
+    // A detached or floating host must never borrow the new display's output.
+    var ambientDisplay:AVPlayerViewController? {
+        guard !miniDisplay,let display,display.player === player,
+              let library,library.activeVideo === self,!library.privacy.locked,
+              historyScope == library.historyScope,owner == library.account?.id else { return nil }
+        return display
+    }
     private var bulletPlacement:DanmakuRenderPolicy.Placement?
     private func updateBulletPlacement(_ host:AVPlayerViewController) {
         guard !bullets.isEmpty,host === display,host.player === player,let overlay = host.contentOverlayView,

@@ -5824,6 +5824,72 @@ do {
     check(cache.get("c") == nil,"clear removes remaining values")
 }
 
+// AmbientFramePolicyTest, PlayerAmbientGlowPolicyTest
+do {
+    typealias Ambient = AmbientFramePolicy
+    check(Ambient.sampleSize(1920,1080) == (96,54) && Ambient.sampleSize(1080,1920) == (54,96),"ambient preserves both aspect ratios")
+    check(Ambient.sampleSize(1,10000) == (1,96) && Ambient.sampleSize(1,1) == (96,96),"ambient narrow and square frames")
+    check(Ambient.intervalMS(saving:false,still:false) == 125 && Ambient.intervalMS(saving:true,still:true) == 500,"ambient moving and reduced rates")
+    check(Ambient.intervalMS(saving:true,still:false) == 250 && Ambient.intervalMS(saving:false,still:true) == 250,"ambient low power or static halves cadence")
+    check(abs(Ambient.opacity(strength:2,full:true,light:true)-0.672) < 0.00001,"ambient fullscreen strength")
+    check(abs(Ambient.opacity(strength:0,full:false,light:true)-0.081) < 0.00001,"ambient light theme softens inline glow")
+    check(Ambient.opacity(strength:9,full:false,light:false) == 0.30,"ambient invalid level falls back to standard")
+    let screen = CGRect(x:0,y:0,width:2000,height:900)
+    let pillar = CGRect(x:200,y:0,width:1600,height:900)
+    let sides = Ambient.edges(video:pillar,viewport:screen,full:true)
+    check(sides.count == 2 && sides.first?.bounds == CGRect(x:-50,y:0,width:250,height:900) &&
+          sides.last?.bounds == CGRect(x:1800,y:0,width:250,height:900),"ambient full height side strips extend past viewport")
+    check(sides.allSatisfy { $0.mirrorX && !$0.mirrorY && $0.source.height == 1 && $0.source.minY == 0 },"ambient pillarbox mirrors outward only")
+    let box = CGRect(x:100,y:80,width:1100,height:680)
+    let all = Ambient.edges(video:box,viewport:screen,full:true)
+    let corner = all.first { $0.x == -1 && $0.y == -1 }
+    check(all.count == 8 && corner?.bounds == CGRect(x:-25,y:-20,width:125,height:100),"ambient edge and corner geometry")
+    check(corner?.mirrorX == true && corner?.mirrorY == true && corner?.source.width == 0.16 && corner?.source.height == 0.16,"ambient corner shares mirrored edge depth")
+    check(all.allSatisfy { $0.bounds.intersection(box).isEmpty },"ambient never covers real picture")
+    let inline = Ambient.edges(video:box,viewport:screen,full:false)
+    let left = inline.first { $0.x == -1 && $0.y == 0 }
+    check(inline.count == 5 && inline.allSatisfy { $0.y <= 0 && !$0.mirrorX && !$0.mirrorY },"inline glow excludes bottom and lower corners")
+    check(left?.source.minX == 0.10 && left?.source.minY == 0.22 && left?.bounds.width == 30,"inline uses the inset source and 30 point radius")
+    check(Ambient.edges(video:screen,viewport:screen,full:false).isEmpty &&
+          Ambient.edges(video:screen.insetBy(dx:-40,dy:-40),viewport:screen,full:true).isEmpty,"no sampling consumer on filled or zoomed picture")
+    check(Ambient.edges(video:.null,viewport:screen,full:true).isEmpty &&
+          Ambient.edges(video:screen.offsetBy(dx:2500,dy:0),viewport:screen,full:true).isEmpty,"reject missing and off-screen video geometry")
+
+    var analyzer = AmbientFrameAnalyzer()
+    func rows(_ bar:UInt8,_ fill:UInt8) -> [UInt8] {
+        var result = [UInt8]()
+        for y in 0..<54 {
+            let value = y < 8 || y >= 46 ? bar : fill
+            for _ in 0..<96 { result.append(contentsOf:[value,value,value,255]) }
+        }
+        return result
+    }
+    let bars = rows(0,255),full = CGRect(x:0,y:0,width:96,height:54),crop = CGRect(x:0,y:8,width:96,height:38)
+    check(analyzer.analyze(bars,width:96,height:54,nowMS:0) == full && analyzer.transitionMS == 120,"ambient first frame is uncropped")
+    check(analyzer.analyze(bars,width:96,height:54,nowMS:400) == full &&
+          analyzer.analyze(bars,width:96,height:54,nowMS:1000) == full,"ambient detects bars at most once a second")
+    check(analyzer.analyze(bars,width:96,height:54,nowMS:2000) == crop,"ambient confirms embedded bars over three samples")
+    for tick in [3000,4000,5000] {
+        check(analyzer.analyze(rows(16,255),width:96,height:54,nowMS:tick) == crop,"ambient established edge hysteresis")
+    }
+    check(analyzer.analyze(rows(0,0),width:96,height:54,nowMS:6000) == crop && analyzer.transitionMS == 96,"ambient dark cut retains bars and catches up quickly")
+    check(analyzer.analyze(rows(30,30),width:96,height:54,nowMS:6125) == crop && analyzer.transitionMS == 140,"ambient medium cut uses intermediate blend")
+    let flat = rows(30,30)
+    _ = analyzer.analyze(flat,width:96,height:54,nowMS:6250)
+    _ = analyzer.analyze(flat,width:96,height:54,nowMS:9250)
+    check(analyzer.still && analyzer.transitionMS == 180,"ambient detects three seconds of stillness")
+    _ = analyzer.analyze(bars,width:96,height:54,nowMS:9375)
+    check(!analyzer.still && analyzer.transitionMS == 96,"ambient motion immediately restores cadence")
+    check(analyzer.analyze(bars,width:54,height:96,nowMS:9500) == CGRect(x:0,y:0,width:54,height:96) &&
+          analyzer.transitionMS == 120,"ambient rotation invalidates old crop even with equal pixel count")
+    check(analyzer.analyze([],width:96,height:54,nowMS:9600) == nil,"ambient rejects truncated RGBA")
+    let profile = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"videoAmbient":true,"videoAmbientStrength":2,"videoAmbientSaving":false}}}"#.utf8))
+    check(profile["videoAmbient"] as? Bool == true && profile["videoAmbientStrength"] as? Int == 2 &&
+          profile["videoAmbientSaving"] as? Bool == false,"ambient preferences round trip")
+    let bad = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"videoAmbient":false,"videoAmbientStrength":8}}}"#.utf8))
+    check(bad["videoAmbientStrength"] == nil,"ambient profile rejects unknown strength")
+}
+
 do {
     typealias Placement = DanmakuRenderPolicy.Placement
     let inline = CGSize(width:402,height:227)

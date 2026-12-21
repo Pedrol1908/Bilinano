@@ -340,6 +340,18 @@ def check_portrait_output(trace, process, used):
             abs(sizes[3][0] - sizes[5][0]) <= 1 and sizes[3][0] < sizes[0][0])
 
 
+def check_ambient(fixture, samples):
+    """Two frames from the pinned item, then continued playback with the tap removed."""
+    if not fixture or fixture.count("Ambient pid=") != 1 or len(samples) < 2 or not samples[1]:
+        return False
+    row = re.search(r"\bAmbient pid=([1-9]\d*) frames=(\d{1,5})/(\d{1,5}) "
+                    r"blur=96x54 visible=2 released=1 dual=1 advance=(\d{1,5})\.(?=\s|$)", fixture)
+    if not row or row[1] != samples[1][1]:
+        return False
+    first, second, advance = map(int, row.groups()[1:])
+    return 14_000 <= first < second < 30_000 and 100 <= advance < 30_000 - second + 100
+
+
 def check_hardware_keys(recovery, samples):
     rows = re.findall(r"\bKeyboard pid=([1-9]\d*) injected=1 paused=(\d{5})/(\d{4,5})/(\d{5}) "
                       r"twoTrackMute=1 volume=1 rate=2>1 frame=160x90 cid=1>2>1 edge=stop plays=3\.(?=\s|$)", recovery or "")
@@ -593,6 +605,8 @@ def verify_preview(preview, build, report=None):
     if jobs_text is not None:
         samples = [re.fullmatch(r"\s*(\d+)\s+.+/BiliPai\.app/BiliPai\s*", line) for line in jobs]
         pids = {s[1] for s in samples if s}
+        if build >= 162:
+            report.expect(check_ambient(fixture, samples), "Missing or inconsistent video frame and ambient output check")
         if build >= 149:
             if build >= 151:
                 report.expect(check_pause_sync(recovery), "Missing or inconsistent paused sound correction")
