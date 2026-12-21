@@ -231,6 +231,26 @@ def write_preview(folder, build=133):
 
 
 class VerifyDeliveryTests(unittest.TestCase):
+    def test_loopback_port_publication_is_numeric_and_atomic(self):
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("sample_http", ROOT / "Tools" / "sample_http.py")
+        sample = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sample)
+        # No socket is opened by this test. Simulate the bound endpoint.
+        class Bound:
+            server_address = ("127.0.0.1", 54321)
+        server = Bound()
+        with patch.object(sample.TCPServer, "server_bind") as bind, patch("socket.getfqdn", side_effect=AssertionError):
+            sample.LoopbackServer.server_bind(server)
+            bind.assert_called_once_with(server)
+        self.assertEqual((server.server_name,server.server_port),server.server_address)
+        with tempfile.TemporaryDirectory() as directory:
+            port = Path(directory) / "http-port.txt"
+            port.write_text("2",encoding="ascii")
+            sample.publish_port(port,server.server_port)
+            self.assertEqual(port.read_bytes(),b"54321")
+            self.assertFalse(port.with_suffix(".tmp").exists())
+
     def setUp(self):
         # Synthetic reports are assertions, never real simulator logs.
         quiet = contextlib.redirect_stdout(io.StringIO())

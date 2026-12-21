@@ -5075,5 +5075,20 @@ do {
     check(layout.save(110,owner:next) && layout.anchor?.id == "new","old geometry cannot evict current measurements")
 }
 
+do {
+    typealias Placement = DanmakuRenderPolicy.Placement
+    let inline = CGSize(width:402,height:227)
+    let wide = CGSize(width:750,height:402)
+    let rect = CGRect(x:17.66,y:0,width:714.67,height:402)
+    let before = Placement(CGRect(origin:.zero,size:inline),overlay:inline)
+    let after = Placement(rect,overlay:wide)
+    check(before != nil && after != nil && after != before,"D03 rotation changes paused video placement")
+    check(after != Placement(rect,overlay:inline),"D03 canvas resize updates even before the AVKit fit")
+    check(after == Placement(rect,overlay:wide),"D03 stable paused geometry does not request more frames")
+    check(Placement(.zero,overlay:wide) == nil && Placement(.infinite,overlay:wide) == nil &&
+          Placement(rect,overlay:.zero) == nil,"D03 drop transient unplaced bounds")
+    check(Placement(rect.offsetBy(dx:-150,dy:-20),overlay:wide) != nil,"D03 keep the full cropped frame origin")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

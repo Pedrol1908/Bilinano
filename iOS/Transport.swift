@@ -835,6 +835,7 @@ import MediaPlayer
     func refreshPlacedFrame(_ controller:AVPlayerViewController) {
         guard ownsDisplay(controller),!inPictureInPicture,controller.player === player else { return }
         applyFrame(force:true)
+        if controller.isReadyForDisplay { updateBulletPlacement(controller) }
     }
     private func applyFrame(force:Bool = false) {
         guard let display else { return }
@@ -1867,6 +1868,12 @@ import MediaPlayer
                 (view?.bounds.width ?? 0) > 1 && (view?.bounds.height ?? 0) > 1 && view?.isHidden != true
             let attached = display.player === player
             let rendered = attached && main.status == .readyToPlay && size.width > 0 && size.height > 0 && display.isReadyForDisplay
+            if visible && rendered { updateBulletPlacement(display) }
+            #if DEBUG && targetEnvironment(simulator)
+            if surfaceProbeEnabled {
+                updateSurfaceProbe(rendered:visible && rendered)
+            }
+            #endif
             if rendered,pendingSeek == nil,!firstFrame {
                 firstFrame = true
                 confirmDrawerSelection()
@@ -2561,10 +2568,42 @@ import MediaPlayer
         }
     }
 
+    private var bulletPlacement:DanmakuRenderPolicy.Placement?
+    private func updateBulletPlacement(_ host:AVPlayerViewController) {
+        guard !bullets.isEmpty,host === display,host.player === player,let overlay = host.contentOverlayView,
+              let view = host.viewIfLoaded,view.window != nil,overlay.window === view.window else { return }
+        let rect = overlay.convert(host.videoBounds,from:view)
+        guard let next = DanmakuRenderPolicy.Placement(rect,overlay:overlay.bounds.size),
+              bulletPlacement != next else { return }
+        // This is observed by the Canvas even when the link is paused. The
+        // existing playback monitor also catches AVKit's delayed layout pass.
+        bulletPlacement = next
+    }
     var bulletBounds:CGRect {
         guard let display,let overlay = display.contentOverlayView else { return .zero }
+        // Read the observed placement while paused. Use live bounds on the
+        // first frame of a resize and while animating or actively playing.
+        if let placement = bulletPlacement,placement.overlay == overlay.bounds.size,
+           player.timeControlStatus == .paused { return placement.rect }
         return overlay.convert(display.videoBounds,from:display.view)
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private let surfaceProbeEnabled = ProcessInfo.processInfo.arguments.contains("--surface-check")
+    private(set) var surfaceSeekState = ""
+    private func updateSurfaceProbe(rendered:Bool) {
+        var next = ""
+        if rendered,inFullScreen,let frame = bulletPlacement,frame.overlay.width > frame.overlay.height,
+           frame.rect.width > frame.overlay.width * 0.7,frame.rect.height > frame.overlay.height * 0.7,
+           let display,let overlay = display.contentOverlayView,frame.overlay == overlay.bounds.size,
+           frame.rect == overlay.convert(display.videoBounds,from:display.view),
+           firstFrame,sound.currentItem?.status == .readyToPlay {
+            if settledPreviewSeek(at:3) { next = "settled-3" }
+            else if settledPreviewSeek(at:8) { next = "settled-8" }
+        }
+        if surfaceSeekState != next { surfaceSeekState = next }
+    }
+    #endif
 
     var bulletTime:Double {
         let offset = max(-60,min(60,UserDefaults.standard.double(forKey:"dmOffset")))
@@ -3183,6 +3222,10 @@ import MediaPlayer
         projectionExport?.discard(); projectionExport = nil
         videoHosts = []; audioHosts = []; requestedTime = 0; pendingSeek = nil
         firstFrame = false
+        bulletPlacement = nil
+        #if DEBUG && targetEnvironment(simulator)
+        surfaceSeekState = ""
+        #endif
         resetZoom()
         historyScope = nil
         preparedInfo = nil

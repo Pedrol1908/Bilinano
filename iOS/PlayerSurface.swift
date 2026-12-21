@@ -341,6 +341,9 @@ struct PlayerSurface: View {
             Text(Format.clock(Int(preview ?? engine.clock)) + " / " + Format.clock(Int(engine.duration)))
                 .font(.caption.weight(.medium).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.78)
                 .layoutPriority(1).accessibilityIdentifier("pai-clock")
+                #if DEBUG && targetEnvironment(simulator)
+                .accessibilityValue(Text(engine.surfaceSeekState))
+                #endif
             Spacer(minLength:0)
             if engine.episodeGuide.available {
                 Button("选集",action:parts).font(.caption.bold()).frame(minHeight:34)

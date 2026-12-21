@@ -190,6 +190,13 @@ final class PlayerTests:XCTestCase {
         if settled != .completed { diagnosePlay("fullscreen button not stable") }
         XCTAssertEqual(settled,.completed)
         let clock = app.staticTexts["pai-clock"]
+        func waitForPausedFrame(_ seconds:Int) {
+            let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@", "settled-\(seconds)"),object:clock)
+            let result = XCTWaiter.wait(for:[ready],timeout:10)
+            if result != .completed { diagnosePlay("paused audio, video or viewport not ready at \(seconds)") }
+            XCTAssertEqual(result,.completed)
+        }
+        waitForPausedFrame(3)
         let startClock = clock.label
         XCTAssertTrue(startClock.hasPrefix("00:03") || startClock.hasPrefix("00:02"),"Expected the initial 3 s seek")
         let opening = try bulletFrame("opening",clock:startClock,size:app.frame.size)
@@ -213,6 +220,7 @@ final class PlayerTests:XCTestCase {
         let arrived = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label BEGINSWITH %@", "00:08"),object:clock)
         XCTAssertEqual(XCTWaiter.wait(for:[arrived],timeout:8),.completed)
         expectPlayLabel("播放")
+        waitForPausedFrame(8)
         let chapter = try bulletFrame("chapter",clock:clock.label,size:app.frame.size)
         let holdUntil = Date.now.addingTimeInterval(0.65)
         let restore = app.buttons["pai-reset-zoom"]
@@ -221,6 +229,7 @@ final class PlayerTests:XCTestCase {
         // Keep the viewport fixed until both samples are taken. A pinch may
         // legitimately move an authored row outside the visible video.
         if holdUntil > Date.now { RunLoop.current.run(until:holdUntil) }
+        waitForPausedFrame(8)
         let heldClock = clock.label
         XCTAssertTrue(heldClock.hasPrefix("00:08"))
         let held = try bulletFrame("held",clock:heldClock,size:app.frame.size)

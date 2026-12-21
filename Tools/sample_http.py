@@ -1,6 +1,7 @@
 """Local simulator transport for the pinned BiliPai playback test assets only."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 import re
 import sys
 from threading import Lock
@@ -34,6 +35,20 @@ def bounds(header, total):
         return (max(0, total - int(end)), total - 1) if int(end) else None
     start, end = int(start), min(int(end), total-1) if end else total-1
     return (start, end) if start <= end else None
+
+class LoopbackServer(ThreadingHTTPServer):
+    # Only a numeric loopback address is ever used. HTTPServer.server_bind
+    # would additionally wait for getfqdn() before publishing the port.
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+def publish_port(path, port):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(str(port), encoding="ascii")
+    temporary.replace(path)
+
 
 class Samples(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -85,6 +100,6 @@ if __name__ == "__main__":
     for file, _ in ROUTES.values():
         if not file.is_file() or not 0 < file.stat().st_size < 10*1024*1024:
             sys.exit("Missing or unexpected playback fixture")
-    with ThreadingHTTPServer(("127.0.0.1",0),Samples) as server:
-        (ROOT / "build/http-port.txt").write_text(str(server.server_port),encoding="ascii")
+    with LoopbackServer(("127.0.0.1",0),Samples) as server:
+        publish_port(ROOT / "build/http-port.txt",server.server_port)
         server.serve_forever()

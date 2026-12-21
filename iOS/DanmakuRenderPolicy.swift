@@ -2,6 +2,20 @@
 import Foundation
 
 struct DanmakuRenderPolicy {
+    // Authored coordinates are relative to the video in the content overlay.
+    // AVKit can finish fitting the video after the last paused SwiftUI update.
+    struct Placement:Equatable {
+        let rect:CGRect
+        let overlay:CGSize
+        init?(_ rect:CGRect,overlay:CGSize) {
+            guard rect.origin.x.isFinite,rect.origin.y.isFinite,rect.width.isFinite,rect.height.isFinite,
+                  overlay.width.isFinite,overlay.height.isFinite,rect.width > 1,rect.height > 1,
+                  overlay.width > 1,overlay.height > 1,!rect.isNull,!rect.isInfinite else { return nil }
+            self.rect = rect
+            self.overlay = overlay
+        }
+    }
+
     // Compare submission order, never media time. A new playhead can move
     // backwards and the same segment revision can be drawn with new filters.
     struct FrameOrder {

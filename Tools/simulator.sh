@@ -113,19 +113,29 @@ prepare_samples() {
   local temp
   temp="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp" || return 1
   mkdir -p "$temp" || return 1
-  rm -f build/http-port.txt "$temp/loopback-check.txt" || return 1
+  rm -f build/http-port.txt "$temp/http-port.txt" "$temp/loopback-check.txt" || return 1
   # Both the original and the larger rendition must belong to this run.
   shasum -a 256 -c build/rendition.sha256 || return 1
   python3 -u Tools/sample_http.py > build/http-trace.txt 2>&1 &
   sample_pid=$!
-  for n in {1..15}; do
-    kill -0 "$sample_pid" 2>/dev/null || return 1
+  for n in {1..90}; do
+    if ! kill -0 "$sample_pid" 2>/dev/null; then
+      echo "Loopback server exited before port publication"
+      tail -n 12 build/http-trace.txt
+      return 1
+    fi
     if [[ -s build/http-port.txt ]]; then
+      if ! grep -Eq '^[1-9][0-9]{0,4}$' build/http-port.txt || (( $(<build/http-port.txt) > 65535 )); then
+        echo "Loopback server published an invalid port"
+        return 1
+      fi
       cp build/http-port.txt "$temp/http-port.txt" || return 1
+      echo "Loopback server ready on poll $n"
       return 0
     fi
     sleep 1
   done
+  echo "Loopback port missing after 90 polls"
   return 1
 }
 check_samples() {
