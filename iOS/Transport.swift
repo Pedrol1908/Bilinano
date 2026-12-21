@@ -4408,13 +4408,20 @@ extension Transport {
         let pid = ProcessInfo.processInfo.processIdentifier
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("picture-captured.txt")
         PlaybackCheck.report("Visible \(pid)",name:"picture-ready")
-        for _ in 0..<250 {
+        for _ in 0..<500 {
             if (try? String(contentsOf:path,encoding:.utf8)) == String(pid) { break }
             try await Task.sleep(for:.milliseconds(120))
         }
-        guard (try? String(contentsOf:path,encoding:.utf8)) == String(pid),
-              let copy = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }),let soundFile = copy.audio else {
-            throw Failure("没有同进程还原画面或双轨样本")
+        guard (try? String(contentsOf:path,encoding:.utf8)) == String(pid) else {
+            throw Failure("等待同进程的画中画还原截图超时")
+        }
+        guard iteration == start,display === next,next.isReadyForDisplay,next.viewIfLoaded?.window != nil,
+              !inPictureInPicture,player.currentItem === video,sound.currentItem === audio,
+              settledPreviewSeek(at:6),playCommands == 0 else {
+            throw Failure("截图时未保留暂停的双轨详情")
+        }
+        guard let copy = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }),let soundFile = copy.audio else {
+            throw Failure("还原后缺少双轨样本")
         }
         // A different CID starts while the previous system window is active.
         // Delayed callbacks from its old controller must not pause that part.

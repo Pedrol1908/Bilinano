@@ -230,6 +230,31 @@ check_portrait_output() {
   ps -ww -p "$pid" -o pid=,comm= | tee build/portrait-job.txt | grep -F 'BiliPai.app/BiliPai' || return 1
   grep -F "Portrait passed: pid=$pid size=90x160 paused=2 playing=5 plays=1 " build/portrait-output-check.txt
 }
+picture_process_matches() {
+  ps -ww -p "$1" -o comm= | grep -F "/$udid/" | grep -Fq 'BiliPai.app/BiliPai'
+}
+capture_returned_picture() {
+  local root="$1" pid="$2" n
+  # Simulator launches can be slow. Wait for the app's atomic ready record,
+  # never substitute the diagnostic image or acknowledge an expired process.
+  for n in {1..180}; do
+    [[ ! -s "$root/picture-check.txt" ]] || return 1
+    if [[ -s "$root/picture-ready-check.txt" ]]; then
+      [[ "$(<"$root/picture-ready-check.txt")" == "Visible $pid" ]] || return 1
+      picture_process_matches "$pid" || return 1
+      capture_screen build/picture-restored.png || return 1
+      [[ -s build/picture-restored.png && ! -s "$root/picture-check.txt" ]] || return 1
+      picture_process_matches "$pid" || return 1
+      printf "%s" "$pid" > "$root/picture-captured.txt" || return 1
+      echo "Picture captured: pid=$pid poll=$n"
+      return 0
+    fi
+    kill -0 "$pid" 2>/dev/null || return 1
+    sleep 1
+  done
+  echo "::error::No picture-ready record for pid=$pid"
+  return 1
+}
 check_picture_return() {
   local root pid n
   root="$(xcrun simctl get_app_container "$udid" "$id" data)/tmp" || return 1
@@ -239,23 +264,21 @@ check_picture_return() {
   sim_launch --terminate-running-process "$udid" "$id" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN \
     --ci-preview --picture-check | tee build/picture-pid.txt || return 1
   pid=$(awk -F': ' '/io.github.pedrol1908.bilipai/ {print $2}' build/picture-pid.txt | tail -1)
-  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-  for n in {1..85}; do
-    [[ -s "$root/picture-ready-check.txt" || -s "$root/picture-check.txt" ]] && break
-    sleep 1
-  done
-  if grep -Fx "Visible $pid" "$root/picture-ready-check.txt"; then
-    capture_screen build/picture-restored.png || return 1
-    printf "%s" "$pid" > "$root/picture-captured.txt"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  local captured=0
+  if capture_returned_picture "$root" "$pid"; then
+    captured=1
   else
     capture_screen build/picture-diagnostic.png || true
   fi
-  for n in {1..25}; do
+  for n in {1..65}; do
     [[ -s "$root/picture-check.txt" ]] && break
+    kill -0 "$pid" 2>/dev/null || break
     sleep 1
   done
   cat "$root/picture-check.txt" | tee build/picture-check.txt || return 1
   ps -p "$pid" -o pid=,comm= | tee build/picture-job.txt | grep -F BiliPai || return 1
+  [[ "$captured" == 1 ]] || return 1
   grep -F "Picture passed: callbacks simulated pid=$pid replies=10100 " build/picture-check.txt
 }
 for page in "${pages[@]}"; do

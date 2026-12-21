@@ -592,6 +592,51 @@ if prepare_story_samples; then exit 3; fi
             report.write_text(trace.replace("cancel=1", "cancel=0"), encoding="utf-8")
             self.assertTrue(any("quality discovery" in p for p in V.verify_preview(preview, 152).problems))
 
+    def test_picture_capture_waits_for_matching_process_and_checks_after_screenshot(self):
+        script = (ROOT / "Tools" / "simulator.sh").read_text(encoding="utf-8")
+        start = script.index("capture_returned_picture() {")
+        function = script[start:script.index("\n}", start) + 2]
+        shell = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
+        # Run the actual collector. Stub only simulated process state and I/O.
+        command = r"""
+set -eu
+mkdir build
+for mode in late wrong stopped failed empty expired; do
+  mkdir "$mode"
+  tick=0
+  pid=$$
+  sleep() {
+    tick=$((tick+1))
+    if [[ "$mode" == late && "$tick" == 92 ]]; then echo "Visible $pid" > "$mode/picture-ready-check.txt"; fi
+  }
+  picture_process_matches() {
+    [[ "$1" == "$pid" && ! -e "$mode/ended" ]]
+  }
+  capture_screen() {
+    : > "$1"
+    if [[ "$mode" != empty ]]; then echo frame > "$1"; fi
+    if [[ "$mode" == stopped ]]; then touch "$mode/ended"; fi
+    if [[ "$mode" == expired ]]; then echo failed > "$mode/picture-check.txt"; fi
+    return 0
+  }
+  case "$mode" in
+    late) ;;
+    wrong) echo "Visible 0" > "$mode/picture-ready-check.txt" ;;
+    failed) echo failed > "$mode/picture-check.txt" ;;
+    *) echo "Visible $pid" > "$mode/picture-ready-check.txt" ;;
+  esac
+  if capture_returned_picture "$mode" "$pid"; then
+    [[ "$mode" == late && "$tick" == 92 && "$(<"$mode/picture-captured.txt")" == "$pid" ]]
+  else
+    [[ "$mode" != late && ! -e "$mode/picture-captured.txt" ]]
+  fi
+done
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run([shell, "-c", function + "\n" + command], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("poll=93", result.stdout)
+
     def test_simulated_picture_restore_requires_new_process_and_exact_replies(self):
         with tempfile.TemporaryDirectory() as tmp:
             preview = write_preview(Path(tmp) / "preview", build=151)
