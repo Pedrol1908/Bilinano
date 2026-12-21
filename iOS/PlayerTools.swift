@@ -18,10 +18,16 @@ struct BulletPreferences: View {
     @AppStorage("dmAdvanced") private var advanced = true
     @AppStorage("dmOffset") private var offset = 0.0
     @AppStorage("dmTap") private var tap = false
+    @AppStorage("dmRefreshMode") private var refreshMode = 0
     @State private var importing = false
     var body: some View {
         Form {
             Section("播放") {
+                Picker("弹幕刷新率",selection:$refreshMode) {
+                    Text("自动").tag(0)
+                    Text("省电 · 最高 60 FPS").tag(1)
+                    Text("流畅 · 最高刷新率").tag(2)
+                }
                 Toggle("显示高级弹幕",isOn:$advanced)
                 Toggle("点按弹幕查看和屏蔽",isOn:$tap)
                 Stepper("时间偏移 \(offset, specifier: "%+.1f") 秒",value:$offset,in:-60...60,step:0.1)

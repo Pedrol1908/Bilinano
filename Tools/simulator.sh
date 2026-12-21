@@ -431,7 +431,8 @@ for page in "${pages[@]}"; do
           --predicate 'process == "BiliPai" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "exception")' \
           > build/player-failure.log 2>&1 || true
       fi
-      run_screen_test testPlayerSurface surface player-inline player-expanded player-drawer player-zoom
+      run_screen_test testPlayerSurface surface player-inline player-expanded player-drawer player-zoom player-dm-opening player-dm-chapter player-dm-held
+      grep -Fx 'Danmaku screen verified ordinary expiry, mode 7 seek and pause' build/player-tests.log || local_status=1
       collect_bullet_trace testPlayerSurface
       viewport_data="$(xcrun simctl get_app_container "$udid" "$id" data 2>/dev/null || true)"
       if [[ -n "$viewport_data" && -s "$viewport_data/tmp/viewport-input.txt" ]]; then

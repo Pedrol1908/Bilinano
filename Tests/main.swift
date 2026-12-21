@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import CoreGraphics
 
 var checks = 0
 var failedChecks = 0
@@ -4748,6 +4749,330 @@ do {
     check(pager.restore(key:pages[0]) == nil,"portrait snapshot retention is bounded at 128")
     _ = pager.settle(candidate:pages[1],keys:pages,scrolling:false,offset:600,height:600)
     check(pager.restore(key:pages[1]) == PortraitSwitchPolicy.Snapshot(position:9,play:false),"snapshot retention only evicts oldest item")
+}
+
+// DanmakuDensityTest.kt and DanmakuSurfacePolicyTest.kt, BiliPai 687.
+do {
+    var meter = DanmakuRenderPolicy()
+    meter.draw(visible:1,now:0)
+    meter.draw(visible:4,now:2900)
+    meter.draw(visible:3,now:3000)
+    check(meter.load == .active,"four visible rows restart the sparse window")
+    meter.draw(visible:3,now:5999)
+    check(meter.load == .active,"short sparse period keeps full motion")
+    meter.draw(visible:3,now:6000)
+    check(meter.load == .sparse,"three seconds of low density")
+    meter.draw(visible:5,now:6010)
+    check(meter.load == .sparse,"five rows retain sparse mode")
+    meter.draw(visible:6,now:6020)
+    check(meter.load == .active,"six rows restore active mode")
+    meter.draw(visible:1,now:7000)
+    meter.reset()
+    meter.draw(visible:1,now:12000)
+    check(meter.load == .active,"a seek clears earlier sparse time")
+    meter.running(false,now:13000)
+    meter.running(true,now:60000)
+    meter.draw(visible:1,now:61999)
+    check(meter.load == .active,"long pause does not count as low density")
+    meter.draw(visible:1,now:62000)
+    check(meter.load == .sparse,"resume retains only actual playing time")
+}
+do {
+    typealias Motion = DanmakuRenderPolicy
+    var meter = Motion()
+    check(meter.load == .idle,"new overlay has no frame demand")
+    meter.draw(visible:0,now:0,delay:5000)
+    check(meter.load == .idle,"long gap has no frame demand")
+    meter.draw(visible:0,now:0,delay:3000)
+    check(meter.load == .idle,"exactly three seconds returns to idle")
+    meter.draw(visible:0,now:0,delay:500)
+    check(meter.load == .active,"short gap wakes idle density before the next row")
+    meter.draw(visible:8,now:500)
+    meter.draw(visible:0,now:600,delay:400)
+    check(meter.load == .active,"briefly empty active overlay")
+    meter.draw(visible:0,now:1000,delay:5000)
+    check(meter.load == .idle,"release after the last active draw")
+    meter.draw(visible:0,now:6000)
+    check(meter.load == .active,"scheduled wake before actual text")
+    meter.draw(visible:1,now:6100)
+    meter.draw(visible:1,now:9200)
+    check(meter.load == .sparse,"sparse on the resumed clock")
+    meter.draw(visible:0,now:9300,delay:400)
+    check(meter.load == .sparse,"short gap preserves sparse mode")
+    meter.draw(visible:0,now:9500,delay:-1)
+    check(meter.load == .idle,"no rows remain")
+    meter.draw(visible:1,now:15000)
+    check(meter.load == .active,"new segment restarts idle animation")
+    meter.reset()
+    check(meter.load == .idle,"release on stop")
+    check(Motion.delay(visible:0,time:1,next:nil,speed:1) == -1,"no remaining row, no polling")
+    check(Motion.delay(visible:1,time:1,next:nil,speed:1) == 0,"visible row animates even at the tail")
+    check(Motion.delay(visible:0,time:0,next:0.16,speed:1) == 0,"160 ms is immediate")
+    check(Motion.delay(visible:0,time:1,next:2,speed:2) == 420,"2x wake is 80 ms before the next row")
+    check(Motion.delay(visible:0,time:1,next:2,speed:0.5) == 1920,"slow playback stretches the gap")
+    check(Motion.delay(visible:0,time:1,next:2,speed:.nan) == 920,"invalid playback rate uses 1x")
+    check(Motion.delay(visible:0,time:1,next:.infinity,speed:1) == -1,"ignore invalid time")
+}
+do {
+    typealias Motion = DanmakuRenderPolicy
+    func target(_ fps:Double,_ preference:Motion.Preference = .automatic,thermal:Motion.Thermal = .normal,
+                speed:Double = 1,peak:Double = 120,load:Motion.Load = .sparse,
+                playing:Bool = true,mode90:Bool = true,jank:Bool = false) -> Double {
+        Motion.target(load:load,playing:playing,peak:peak,fps:fps,speed:speed,preference:preference,
+                      thermal:thermal,supports90:mode90,jank:jank)
+    }
+    check(target(30,playing:false) == 0,"pause drops real-time demand")
+    check(target(30,load:.idle) == 0,"auto releases idle frames")
+    check(target(30,.saving,load:.idle) == 60,"explicit saving preference survives idle")
+    check(target(30,.smooth,load:.idle) == 120,"explicit smooth preference survives idle")
+    check(target(30,peak:.nan) == 0 && target(30,peak:0) == 0,"invalid display peak")
+    check(target(30,load:.active) == 120,"active overlay requests the peak")
+    check(target(30,mode90:false) == 120,"do not request unadvertised 90 Hz")
+    check(target(29.97) == 90 && target(30) == 90,"sparse 30 fps has even 90 Hz cadence")
+    check(target(24) == 120 && target(30,speed:2) == 120 && target(0) == 120,"preserve source cadence")
+    check(target(30,jank:true) == 60 && target(30,.smooth,jank:true) == 120,"explicit smooth choice overrides jank cap")
+    check(target(30,thermal:.elevated) == 30 && target(30,thermal:.elevated,speed:2) == 60,"thermal cap follows effective video speed")
+    check(target(60,.smooth,thermal:.critical) == 30,"critical heat supersedes smooth preference")
+    check(target(60,thermal:.elevated,peak:48) == 48,"never exceed the physical display")
+    var hold = Motion.Hold()
+    hold.update(request:0,immediate:false,now:0)
+    check(hold.rate == 0 && hold.deadline == nil,"inactive link needs no release timer")
+    hold.update(request:120,immediate:false,now:1)
+    hold.update(request:0,immediate:false,now:1000)
+    hold.update(request:0,immediate:false,now:5999)
+    check(hold.rate == 120 && hold.deadline == 6000,"repeated pauses cannot extend the five-second hold")
+    hold.update(request:120,immediate:false,now:5999)
+    check(hold.rate == 120 && hold.deadline == nil,"resume cancels the pending release")
+    hold.update(request:60,immediate:false,now:6000)
+    check(hold.rate == 60,"power cap takes effect immediately")
+    hold.update(request:0,immediate:false,now:6100)
+    hold.update(request:0,immediate:false,now:11100)
+    check(hold.rate == 0 && hold.deadline == nil,"release at the deadline")
+    hold.update(request:120,immediate:false,now:11200)
+    hold.update(request:120,immediate:true,now:11300)
+    check(hold.rate == 0 && hold.deadline == nil,"background and ended release override a positive request")
+}
+
+
+// 687 IntroReadingPositionUiTest and RelatedReadingPositionUiTest.
+// Synthetic measurements exercise the policy separately from UIKit rendering.
+do {
+    let current = DetailReadingScope(video:"BV0000000001",session:UUID())
+    let other = DetailReadingScope(video:"BV0000000002",session:current.session)
+    let login = DetailReadingScope(video:current.video,session:UUID())
+    var choice = IntroExpansion()
+    choice.set(true,for:current)
+    check(choice.value(current) == true && choice.value(other) == nil,"687 manual expansion belongs to this video")
+    choice.set(false,for:current)
+    check(choice.value(current) == false && choice.value(login) == nil,"687 collapse overrides the default only in this session")
+    choice.select(other)
+    choice.select(current)
+    check(choice.value(current) == nil,"687 a video change clears the previous manual override")
+    var anchor = DetailReadingPosition()
+    anchor.select(current)
+    let article = "第1段 阅读👍。第2段 测试排版。第3段 文字继续换行。"
+    var inline = DetailReadingFrames(title:CGRect(x:0,y:60,width:260,height:48),
+        body:CGRect(x:0,y:180,width:260,height:80),
+        layout:IntroTextLayout(text:article,width:260,lines:[
+            .init(character:0,y:0),.init(character:8,y:20),.init(character:16,y:40),.init(character:24,y:60)
+        ]))
+    var pane = DetailReadingFrames(title:CGRect(x:0,y:28,width:150,height:60),
+        body:CGRect(x:0,y:112,width:150,height:150),
+        layout:IntroTextLayout(text:article,width:150,lines:[
+            .init(character:0,y:0),.init(character:4,y:18),.init(character:8,y:36),
+            .init(character:12,y:54),.init(character:16,y:72),.init(character:20,y:90)
+        ]))
+    func target(_ frames:DetailReadingFrames,_ keys:[String] = [],expanded:Bool = true,
+                ready:Bool = true,failed:Bool = false) -> DetailReadingPosition.Move {
+        anchor.target(current,frames:frames,keys:keys,expanded:expanded,ready:ready,failed:failed)
+    }
+    anchor.record(202.5,current:current,frames:inline,keys:[])
+    check(target(pane) == .place(150.5),"687 reflow restores the same UTF-16 passage and clipped pixels")
+    check(target(pane,expanded:false) == .discard,"687 closing the description cancels a pending correction")
+    check(target(pane,ready:false) == .wait && target(pane,failed:true) == .wait,"687 loading and error screens do not take an anchor")
+    var stale = pane
+    stale.body?.size.width = 254
+    check(target(stale) == .wait,"687 wait for a measurement at the actual pane width")
+    stale = pane
+    stale.layout = IntroTextLayout(text:"不同的简介",width:150,lines:[.init(character:0,y:0)])
+    check(target(stale) == .wait,"687 a different passage never inherits a character from the old one")
+    anchor.record(169,current:current,frames:pane,keys:[])
+    check(target(inline) == .place(203),"687 continued reading in the narrow pane supersedes the initial passage")
+    anchor.collapse(current)
+    check(target(inline) == .discard,"687 opening the passage again cannot revive a cancelled line")
+    anchor.record(77,current:current,frames:inline,keys:[])
+    check(target(pane) == .place(45),"687 title restores relative to its new origin")
+    anchor.record(15,current:current,frames:inline,keys:[])
+    check(target(pane) == .place(15),"687 an untouched recommendations list cannot skip the introduction")
+    let a = Media(Wire(["bvid":"BV0000000002","aid":2,"cid":21]))!
+    var b = a
+    b.cid = 22
+    let row = RelatedRowAnchor(bvid:b.bv,cid:b.cid,row:1,listIndex:2,offset:12)
+    check(row.indexAfterReorder([b,a],firstRowIndex:0) == 0 && row.indexAfterReorder([a,b],firstRowIndex:1) == 2,
+          "687 list and pane use their own header counts")
+    check(row.indexAfterReorder([a],firstRowIndex:0) == nil && row.indexAfterReorder([b],firstRowIndex:-1) == nil,
+          "687 a missing part or invalid header is not a destination")
+    inline.rows = [b.key:CGRect(x:0,y:500,width:260,height:60)]
+    anchor.record(512,current:current,frames:inline,keys:[b.key,a.key])
+    check(target(pane) == .wait && target(pane,[a.key]) == .wait,"687 empty or filtered recommendations retain the exact part")
+    check(target(pane,[a.key,b.key]) == .mount(b.key),"687 first mount an offscreen lazy target by identity")
+    pane.rows[b.key] = CGRect(x:0,y:300,width:150,height:88)
+    check(target(pane,[a.key,b.key]) == .place(312),"687 keep row clipping after a delayed reorder")
+    anchor.record(307,current:current,frames:pane,keys:[a.key,b.key])
+    check(target(inline,[b.key,a.key]) == .place(507),"687 second layout can advance the row position")
+    anchor.selectRow(b.key,y:416,frame:inline.rows[b.key]!,current:current)
+    check(target(pane,[b.key]) == .place(216),"687 a tapped related video keeps its offset below the viewport top")
+    anchor.record(.nan,current:current,frames:pane,keys:[b.key])
+    anchor.record(10,current:login,frames:pane,keys:[b.key])
+    check(target(pane,[b.key]) == .place(216),"687 ignore late callbacks and invalid offsets")
+    anchor.record(23,current:current,frames:pane,keys:[b.key])
+    check(target(inline,[b.key]) == .place(23),"687 a user scroll overrides the pending recommendation")
+    anchor.select(login)
+    check(anchor.anchor == nil && target(inline) == .discard,"687 account change retires the reading anchor")
+}
+
+// A render callback may arrive after a same-revision filter or paused seek.
+do {
+    var order = DanmakuRenderPolicy.FrameOrder()
+    check(order.accept(110) && order.accept(113),"count reports follow frame submission, not media position")
+    check(!order.accept(112) && !order.accept(108),"late empty frame cannot put newer visible bullets to sleep")
+    check(order.accept(113),"layout can repaint the current frame")
+    check(order.accept(125) && !order.accept(124),"reset rejects work submitted before the jump")
+}
+
+// VideoCommentLayoutSwitchUiTest.kt and CommentScrollMemoryTest.kt
+do {
+    var page = PlaybackCommentPositions(aid:777)
+    let inline = page.current.layout
+    let landscape = page.session(wide:true).layout
+    typealias Row = CommentLayoutPolicy.Row
+    func row(_ host:UUID,_ index:Int,_ top:Double,_ height:Double = 80) -> Row {
+        Row(owner:host,id:"reply-\(index)",index:index,top:top,height:height)
+    }
+    let phone = inline.attach()
+    check(inline.measure([row(phone,12,1200)],owner:phone,exists:{ _ in true }) == .none,"new comment host starts at the top")
+    check(inline.save(1235,owner:phone) && inline.anchor?.index == 12 && inline.anchor?.inset == 35,"remember first visible reply and offset")
+    let tablet = inline.attach()
+    check(tablet != phone && !inline.save(0,owner:phone),"layout handoff rejects late offsets from the old view")
+    inline.detach(phone)
+    check(inline.measure([row(phone,12,1200)],owner:tablet,exists:{ _ in true }) == .none,"old comment measurements cannot move the new layout")
+    check(inline.measure([row(tablet,5,480)],owner:tablet,exists:{ _ in true }) == .reveal("reply-12"),"materialize saved reply in the new column")
+    check(inline.measure([row(tablet,6,570)],owner:tablet,exists:{ _ in true }) == .none,"lazy list reveal is only requested once")
+    check(inline.measure([row(tablet,12,830)],owner:tablet,exists:{ _ in true }) == .align(865),"narrow to wide uses reflowed row top plus inset")
+    check(inline.measure([row(tablet,12,839)],owner:tablet,exists:{ _ in true }) == .none,"late preview sizing cannot keep pulling the reader back")
+    inline.touch(tablet)
+    check(inline.save(1657,owner:tablet),"tablet remains scrollable")
+    _ = inline.measure([row(tablet,24,1640)],owner:tablet,exists:{ _ in true })
+    check(inline.anchor?.index == 24 && inline.anchor?.inset == 17,"fast fling offset can precede row measurement")
+    let compact = inline.attach()
+    check(inline.measure([row(compact,24,2100)],owner:compact,exists:{ _ in true }) == .align(2117),"tablet back to phone preserves reply 24")
+    _ = inline.measure([row(compact,29,2640)],owner:compact,exists:{ _ in true })
+    check(inline.save(2644,owner:compact) && inline.anchor?.index == 29,"scroll continues beyond the transferred comment")
+    let drawer = landscape.attach()
+    _ = landscape.measure([row(drawer,4,420)],owner:drawer,exists:{ _ in true })
+    check(landscape.save(430,owner:drawer) && inline.anchor?.index == 29,"fullscreen comments keep their own reading position")
+    page.select(1)
+    check(page.current.layout === inline && page.session(wide:true).layout === landscape,"same sort retains both comment positions")
+    page.select(0)
+    check(page.current.layout.anchor == nil && page.session(wide:true).layout.anchor == nil,"sorting resets hidden and visible comment hosts")
+    check(!page.current.layout.save(999,owner:compact) && !page.session(wide:true).layout.save(123,owner:drawer),"old sort cannot write either new host")
+    let other = PlaybackCommentPositions(aid:778)
+    check(other.current.layout.anchor == nil && !other.current.layout.save(800,owner:compact),"changing video starts with a fresh layout")
+}
+do {
+    let layout = CommentLayoutPolicy()
+    let first = layout.attach()
+    _ = layout.measure([.init(owner:first,id:"r",index:6,top:100,height:260)],owner:first,exists:{ _ in true })
+    check(layout.save(330,owner:first),"capture inside long comment")
+    let second = layout.attach()
+    check(layout.measure([.init(owner:second,id:"r",index:7,top:525,height:64)],owner:second,exists:{ _ in true }) == .align(588),"reordered and shortened reply clamps its inset")
+    check(layout.anchor?.index == 7,"reply identity wins over an obsolete index")
+    let third = layout.attach()
+    layout.touch(third)
+    check(layout.measure([.init(owner:third,id:"r",index:7,top:120,height:80)],owner:third,exists:{ _ in true }) == .none,"a fresh gesture cancels outstanding restoration")
+    check(!layout.save(.nan,owner:third) && !layout.save(-3,owner:third),"invalid geometry does not corrupt comment memory")
+    let fourth = layout.attach()
+    check(layout.measure([.init(owner:fourth,id:"replacement",index:7,top:524,height:60)],owner:fourth,exists:{ _ in false }) == .none,"deleted reply never restores a replacement by index")
+    check(layout.anchor == nil,"discard stale comment identity")
+    layout.detach(fourth)
+    check(!layout.save(25,owner:fourth),"detached comment list cannot overwrite a later position")
+}
+
+do {
+    typealias Render = DanmakuRenderPolicy
+    check(Render.terminal(paused:true,position:30,duration:30),"paused at the actual end releases display demand")
+    check(Render.terminal(paused:true,position:29.92,duration:30),"allow final-frame timestamp rounding")
+    check(!Render.terminal(paused:false,position:30,duration:30),"late end cannot stop a replay already running")
+    check(!Render.terminal(paused:true,position:0,duration:30),"late end cannot latch after rewinding the same item")
+    check(!Render.terminal(paused:true,position:0,duration:0.1),"a short video's first frame is not its end")
+    check(!Render.terminal(paused:true,position:.nan,duration:30) &&
+          !Render.terminal(paused:true,position:10,duration:.infinity),"unknown media geometry cannot latch an end")
+}
+
+// 687 reading handoff: measurements, delayed recommendations and user input.
+do {
+    var gate = DetailScrollLease()
+    let phone = UUID(), side = UUID()
+    check(!gate.owns(nil) && !gate.canRestore(nil),"an unmounted list has no reading authority")
+    gate.attach(phone)
+    check(gate.owns(phone) && !gate.canRestore(phone),"wait for the layout before restoration")
+    gate.touch(phone)
+    gate.mounted(phone)
+    check(!gate.canRestore(phone),"a touch before the mounting task resumes cancels positioning")
+    gate.attach(side)
+    gate.mounted(phone)
+    check(!gate.canRestore(side),"an old mount cannot signal readiness for the new owner")
+    gate.mounted(side)
+    gate.touch(phone)
+    gate.detach(phone)
+    check(gate.canRestore(side) && !gate.owns(phone),"late touch and teardown from the old pane are harmless")
+    gate.touch(side)
+    gate.mounted(side)
+    check(gate.owns(side) && !gate.canRestore(side),"a late recommendation never takes over a manually scrolled list")
+    gate.detach(side)
+    check(!gate.owns(side) && !gate.canRestore(side),"retired list ignores late geometry")
+    var layout = DetailReadingFrames()
+    let a = CGRect(x:0,y:90,width:300,height:32)
+    let b = CGRect(x:0,y:140,width:300,height:280)
+    layout.merge(DetailReadingFrames(title:a).assigned(to:side))
+    layout.merge(DetailReadingFrames(body:b).assigned(to:phone))
+    check(layout.owner == side && layout.title == a && layout.body == nil,"refuse frames from another layout")
+    layout.merge(DetailReadingFrames(body:b).assigned(to:side))
+    check(layout.title == a && layout.body == b,"title and body merge under the same lease")
+}
+do {
+    let layout = CommentLayoutPolicy()
+    let before = layout.attach()
+    _ = layout.measure([.init(owner:before,id:"A",index:0,top:10,height:100),
+                        .init(owner:before,id:"B",index:1,top:125,height:60)],owner:before,exists:{ _ in true })
+    check(layout.save(125,owner:before) && layout.anchor?.id == "B","a visible reply beats the previous divider gap")
+    let after = layout.attach()
+    check(!layout.owns(nil) && !layout.owns(before) && layout.owns(after),"only the current comment host can resume")
+    check(layout.measure([],owner:before,exists:{ _ in false }) == .none && layout.anchor?.id == "B",
+          "a retired page cannot discard a pending comment")
+    check(layout.measure([],owner:after,exists:{ _ in false }) == .none && layout.anchor == nil,
+          "filtered replies do not receive a programmatic reveal")
+    check(layout.measure([.init(owner:after,id:"B",index:0,top:25,height:60)],owner:after,
+                         exists:{ _ in true }) == .none,"showing a filtered comment later does not move the reader")
+}
+
+// Filtering an already mounted list must also retire its measured frames.
+do {
+    let layout = CommentLayoutPolicy()
+    let id = layout.attach()
+    let a = CommentLayoutPolicy.Row(owner:id,id:"reply",index:0,top:100,height:120)
+    _ = layout.measure([a],owner:id,exists:{ _ in true })
+    check(layout.save(110,owner:id) && layout.anchor?.id == "reply","an attached list captures its visible reply")
+    _ = layout.measure([],owner:id,exists:{ _ in false })
+    check(layout.anchor == nil,"filtering all comments retires the current anchor even when no handoff is pending")
+    check(layout.save(110,owner:id) && layout.anchor == nil,"an empty comment list cannot re-capture old row geometry")
+    _ = layout.measure([a],owner:id,exists:{ _ in false })
+    check(layout.save(110,owner:id) && layout.anchor == nil,"late geometry cannot restore a removed comment")
+    let next = layout.attach()
+    let b = CommentLayoutPolicy.Row(owner:next,id:"new",index:0,top:100,height:120)
+    _ = layout.measure([b],owner:next,exists:{ _ in true })
+    _ = layout.measure([a],owner:next,exists:{ _ in false })
+    check(layout.save(110,owner:next) && layout.anchor?.id == "new","old geometry cannot evict current measurements")
 }
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")

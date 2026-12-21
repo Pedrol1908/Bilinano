@@ -33,12 +33,13 @@ import SwiftUI
         command = nil
     }
     func offset(_ section:Int) -> Double { offsets[section] ?? 0 }
+    func owns(_ id:UUID?) -> Bool { id != nil && id == owner }
     func remember(_ list:Double,section:Int,owner id:UUID?) {
         guard let id,owner == id else { return }
         offsets[section] = list
     }
-    func takeRelated(_ target:RelatedScrollTarget) -> Bool {
-        guard appliedRelated != target.id else { return false }
+    func takeRelated(_ target:RelatedScrollTarget,owner id:UUID?) -> Bool {
+        guard owns(id),appliedRelated != target.id else { return false }
         appliedRelated = target.id
         return true
     }

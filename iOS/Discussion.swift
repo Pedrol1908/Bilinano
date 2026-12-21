@@ -69,14 +69,43 @@ struct RelatedScrollTarget:Hashable {
     let id = UUID()
     let key:String?
     let offset:Double
-    init(anchor:RelatedRowAnchor,items:[Media]) {
+    init?(anchor:RelatedRowAnchor,items:[Media]) {
         // Use the actual scroll offset if the same row stayed in place. If the
         // source has changed, locate the part by identity, never by BV alone.
-        let index = anchor.indexAfterReorder(items)
-        key = index != nil && index != anchor.listIndex ? anchor.key : nil
+        guard !anchor.bvid.isEmpty,let index = anchor.indexAfterReorder(items) else { return nil }
+        key = index != anchor.listIndex ? anchor.key : nil
         offset = max(0,anchor.offset)
     }
 }
+
+// VideoCommentLayoutSwitchUiTest.kt. Measure rows relative to the comment
+// content, independent of both the moving player and the system safe area.
+private struct CommentOwnerKey:EnvironmentKey {
+    static let defaultValue:UUID? = nil
+}
+private extension EnvironmentValues {
+    var commentOwner:UUID? {
+        get { self[CommentOwnerKey.self] }
+        set { self[CommentOwnerKey.self] = newValue }
+    }
+}
+private struct CommentRowBounds:PreferenceKey {
+    struct Value:Equatable {
+        var rows:[CommentLayoutPolicy.Row] = []
+        var owner:UUID?
+        var shown:Set<String> = []
+    }
+    static let defaultValue = Value()
+    static func reduce(value:inout Value,nextValue:() -> Value) {
+        let next = nextValue()
+        value.rows.append(contentsOf:next.rows)
+        if let owner = next.owner {
+            value.owner = owner
+            value.shown = next.shown
+        }
+    }
+}
+private enum CommentSpace:Hashable { case content }
 
 struct DiscussionPosition:ViewModifier {
     let memory:VideoCommentPage?
@@ -85,58 +114,160 @@ struct DiscussionPosition:ViewModifier {
     var related:RelatedScrollTarget? = nil
     var pane:InlinePlayerPane? = nil
     var wide = false
+    var reading:DetailReadingHost? = nil
+    @State private var readingMount = DetailReadingMount()
     @State private var position = ScrollPosition(edge:.top)
     @State private var scrolling:Destination?
-    @State private var attached:UUID?
+    @State private var lease = DetailScrollLease()
+    private var attached:UUID? { lease.owner }
+    @State private var mounted:Destination?
+    @State private var queuedRelated:RelatedScrollTarget?
+    @State private var previousSession:CommentScrollMemory.Session?
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var token:Int?
-    private struct Destination:Hashable {
+    @State private var commentOwner:UUID?
+    @State private var panelWidth = 0
+    private struct ScrollSample:Equatable {
+        let y,width:Int
+    }
+    private struct Destination:Equatable {
         let session:ObjectIdentifier?
         let section:Int
         let key:String
-        let related:UUID?
+        let readingScope:DetailReadingScope?
+        let textSize:DynamicTypeSize
         let layout:InlineViewport?
         let restore:Int?
+        let panelWidth:Int
     }
     private func store(_ y:Double,session:CommentScrollMemory.Session?) {
+        readingMount.remember(y,host:reading,id:attached)
         pane?.motion.remember(y,section:section,owner:attached)
-        if let memory,let session { memory.positions.save(session,wide:wide,offset:y) }
+        if let memory,let session,memory.positions.session(wide:wide) === session,
+           session.layout.save(y,owner:commentOwner) {
+            memory.positions.save(session,wide:wide,offset:y)
+            session.index = session.layout.anchor?.index ?? 0
+        }
     }
-    private func restore(_ session:CommentScrollMemory.Session?) async {
+    private func owns(_ id:UUID?) -> Bool {
+        lease.owns(id) && (pane?.motion.owns(id) ?? true) &&
+            (previousSession?.layout.owns(commentOwner) ?? true)
+    }
+    private func restoreIntro(_ target:RelatedScrollTarget?,id:UUID?) -> Bool {
+        guard section == 0,let pane,owns(id) else { return false }
+        let fresh = target.map { pane.motion.takeRelated($0,owner:id) } ?? false
+        guard lease.canRestore(id),scrolling == nil else { return true }
+        if readingMount.restore(reading,id:id,pane:pane,position:$position) { return true }
+        guard let target,fresh else { return false }
+        if let key = target.key { position.scrollTo(id:key,anchor:.center) }
+        else { position.scrollTo(y:CGFloat(target.offset+pane.travel)) }
+        return true
+    }
+    private func restore(_ session:CommentScrollMemory.Session?,destination:Destination) async {
+        guard !Task.isCancelled else { return }
+        mounted = nil
+        queuedRelated = related
         scrolling = nil
         token = nil
-        if let pane { attached = pane.motion.attach(pane.layout) }
+        let id:UUID
+        if let pane { id = pane.motion.attach(pane.layout) }
+        else { id = UUID() }
+        lease.attach(id)
+        readingMount.attach(reading,id,pane:pane)
         let offset = session?.offset ?? (pane?.motion.offset(section) ?? 0)
+        previousSession?.layout.detach(commentOwner)
+        previousSession = session
+        // Claim synchronously: an old task resuming after the yield must not
+        // steal the cursor from the new pane. Expose it only after mounting.
+        commentOwner = session?.layout.attach()
         let travel = pane?.travel ?? 0
         // Rebind layout and the retained comment cursor before measuring the list.
         await Task.yield()
-        guard !Task.isCancelled,scrolling == nil,memory?.positions.session(wide:wide) === session else { return }
-        if section == 0,let related,pane?.motion.takeRelated(related) != false {
-            if let key = related.key { position.scrollTo(id:key,anchor:.center) }
-            else { position.scrollTo(y:CGFloat(related.offset+travel)) }
-        } else if offset+travel > 0 {
+        guard !Task.isCancelled,owns(id),memory?.positions.session(wide:wide) === session else { return }
+        mounted = destination
+        lease.mounted(id)
+        if restoreIntro(queuedRelated,id:id) { return }
+        guard lease.canRestore(id),scrolling == nil else { return }
+        // Preserve a numeric fallback for the composer and removed replies.
+        if offset+travel > 0 {
             position.scrollTo(y:CGFloat(offset+travel))
         } else { position.scrollTo(edge:.top) }
     }
     func body(content:Content) -> some View {
         let session = memory?.positions.session(wide:wide)
         let destination = Destination(session:session.map { ObjectIdentifier($0) },section:section,
-            key:mediaKey,related:related?.id,layout:pane?.layout,restore:pane?.motion.restoreRevision)
+            key:mediaKey,readingScope:reading?.content.scope,textSize:textSize,
+            layout:pane?.layout,restore:pane?.motion.restoreRevision,
+            panelWidth:panelWidth)
+        let activeCommentOwner = mounted == destination ? commentOwner : nil
+        let activeLease = attached
         content.scrollPosition($position)
-            .task(id:destination) { await restore(session) }
+            .environment(\.commentOwner,activeCommentOwner)
+            .environment(\.detailReadingOwner,reading == nil ? nil : activeLease)
+            .onPreferenceChange(CommentRowBounds.self) { value in
+                guard let session,let activeCommentOwner,value.owner == activeCommentOwner else { return }
+                Task { @MainActor in
+                    guard let memory,owns(activeLease),activeCommentOwner == commentOwner,
+                          memory.positions.session(wide:wide) === session else { return }
+                    // A reply can be removed before this queued geometry reaches the main actor.
+                    // Check the current page once, then evaluate the measured rows in constant time.
+                    let selected = Set(memory.selected.items.map(\.id))
+                    let target = session.layout.measure(value.rows,owner:activeCommentOwner) { key in
+                        value.shown.contains(key) && selected.contains(key)
+                    }
+                    guard lease.canRestore(activeLease),scrolling == nil,mounted == destination else { return }
+                    switch target {
+                    case .none: break
+                    case .reveal(let id): position.scrollTo(id:id,anchor:.top)
+                    case .align(let y): position.scrollTo(y:CGFloat(y + (pane?.travel ?? 0)))
+                    }
+                }
+            }
+            .task(id:destination) { await restore(session,destination:destination) }
             .onDisappear {
+                previousSession?.layout.detach(commentOwner)
+                previousSession = nil
+                commentOwner = nil
                 pane?.motion.detach(attached)
-                attached = nil
+                let old = attached
+                lease.detach(old)
+                readingMount.detach()
+                queuedRelated = nil
+                mounted = nil
                 scrolling = nil
                 token = nil
             }
+            .onPreferenceChange(DetailFramesKey.self) { value in
+                guard let activeLease,value.owner == activeLease else { return }
+                Task { @MainActor in
+                    guard owns(activeLease) else { return }
+                    readingMount.measure(value,host:reading,id:activeLease,pane:pane,position:$position)
+                }
+            }
+            .onChange(of:related?.id) {
+                queuedRelated = related
+                guard related != nil,mounted == destination else { return }
+                _ = restoreIntro(related,id:activeLease)
+            }
+            .onChange(of:reading?.content) { old,new in
+                guard old?.scope == new?.scope,mounted == destination,owns(activeLease),
+                      lease.canRestore(activeLease),scrolling == nil else { return }
+                readingMount.restore(reading,id:activeLease,pane:pane,position:$position)
+            }
             .onScrollPhaseChange { _,phase,context in
+                guard owns(activeLease) else { return }
                 let geo = context.geometry
                 let y = max(0,Double(geo.contentOffset.y+geo.contentInsets.top))
+                if phase == .tracking || phase == .interacting {
+                    lease.touch(activeLease)
+                    readingMount.touch(activeLease)
+                    session?.layout.touch(commentOwner)
+                }
                 if phase == .interacting {
                     scrolling = destination
                     if let pane { token = pane.motion.begin(attached,at:y,engine:pane.engine) }
                 }
-                guard scrolling == destination else { return }
+                guard owns(activeLease),scrolling == destination else { return }
                 if phase == .decelerating,let pane,let token {
                     pane.motion.release(token,speed:Double(context.velocity?.dy ?? 0))
                 }
@@ -153,10 +284,13 @@ struct DiscussionPosition:ViewModifier {
                     }
                 }
             }
-            .onScrollGeometryChange(for:Int.self) { geometry in
-                Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded())
-            } action: { _,y in
-                guard scrolling == destination else { return }
+            .onScrollGeometryChange(for:ScrollSample.self) { geometry in
+                ScrollSample(y:Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded()),
+                             width:Int(geometry.containerSize.width.rounded()))
+            } action: { _,sample in
+                if pane == nil,session != nil,panelWidth != sample.width { panelWidth = sample.width }
+                let y = sample.y
+                guard owns(activeLease),scrolling == destination else { return }
                 if let pane,let token {
                     if let list = pane.motion.follow(token,y:Double(y)) { store(list,session:session) }
                 } else if pane == nil { store(Double(y),session:session) }
@@ -175,6 +309,7 @@ struct Discussion: View {
     var panel = false
     var picture = false
     @State private var openedThread: Remark?
+    @Environment(\.commentOwner) private var commentOwner
     @AppStorage("commentRep") private var rep = false
     @AppStorage("commentPreviewVisible") private var previewVisible = true
     @AppStorage("commentPreviewLimit") private var previewLimit = 3
@@ -264,12 +399,29 @@ struct Discussion: View {
     @State private var working = false
     @State private var failure: String?
     @State private var removing: Remark?
+    private func measuredComment(_ item:Remark,index:Int,filter:LocalCommentFilter) -> some View {
+        VStack(alignment:.leading,spacing:16) {
+            row(item,filter:filter)
+            Divider()
+        }
+        .background {
+            if videoPage != nil,let commentOwner {
+                GeometryReader { proxy in
+                    let rect = proxy.frame(in:.named(CommentSpace.content))
+                    Color.clear.preference(key:CommentRowBounds.self,value:.init(rows:[
+                        .init(owner:commentOwner,id:item.id,index:index,top:Double(rect.minY),height:Double(rect.height))
+                    ]))
+                }.allowsHitTesting(false)
+            }
+        }
+    }
     @FocusState private var editing: Bool
     var body: some View {
         let filter = LocalCommentFilter(LocalCommentRules.read(commentRules))
         let visible = page.items.filter { !filter.blocks($0.content) }
         let ids = rep && root == nil ? visible.map(\.id) : []
         let hidden = page.items.count - visible.count
+        let shown = visible.filter { $0.id != highlighted?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }
         LazyVStack(alignment: .leading, spacing: 16) {
             if let root {
                 if filter.blocks(root.content,root:true) {
@@ -318,13 +470,21 @@ struct Discussion: View {
             if rep && enhancedIDs == ids && !hiddenIDs.isEmpty {
                 Button(expanded ? "收起抽奖评论" : "展开 \(hiddenIDs.count) 条折叠评论") { expanded.toggle() }.font(.caption)
             }
-            ForEach(visible.filter { $0.id != highlighted?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }) { item in
-                row(item,filter:filter)
-                Divider()
+            ForEach(Array(shown.enumerated()),id:\.element.id) { index,item in
+                measuredComment(item,index:index,filter:filter).id(item.id)
             }
             CursorFooter(page: page, empty: "暂无评论", load: load)
         }
+        .scrollTargetLayout(isEnabled:videoPage != nil)
+        .background {
+            if videoPage != nil,let commentOwner {
+                Color.clear.preference(key:CommentRowBounds.self,
+                    value:.init(owner:commentOwner,shown:Set(shown.map(\.id))))
+                    .allowsHitTesting(false)
+            }
+        }
         .padding(14)
+        .coordinateSpace(name:CommentSpace.content)
         .task(id:listKey) {
             previews.removeAll()
             if let videoPage {

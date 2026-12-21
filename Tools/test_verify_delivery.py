@@ -181,6 +181,15 @@ def write_preview(folder, build=133):
         (folder / "story-next.png").write_bytes(png_bytes(800, 1500, color=(109, 153, 121)))
         lines.append("Story pager paused=2311 cancel=2311 foreground=2311 resumed=3800 next=820 back=910 "
                      "loads=1,1,1,1,2,3 drags=0,1,1,1,2,3 rows=1,1,1,1,2,1")
+    if build >= 158:
+        for name, color in [("opening", (101, 92, 164)), ("chapter", (105, 94, 166)), ("held", (105, 94, 166))]:
+            (folder / ("player-dm-" + name + ".png")).write_bytes(png_bytes(1500, 800, color=color))
+        lines.extend([
+            "Danmaku screen opening 00:03 / 00:30 white 0.0105 cyan 0.012 x 0.35",
+            "Danmaku screen chapter 00:08 / 00:30 white 0.0 cyan 0.011 x 0.625",
+            "Danmaku screen held 00:08 / 00:30 white 3.2e-05 cyan 0.011 x 0.627",
+            "Danmaku screen verified ordinary expiry, mode 7 seek and pause",
+        ])
     for case in cases:
         lines.append("Test Case '-[BiliPaiUITests.PlayerTests %s]' passed (1.0 seconds)." % case)
         lines.append("** TEST EXECUTE SUCCEEDED **")
@@ -464,6 +473,39 @@ class VerifyDeliveryTests(unittest.TestCase):
             self.assertTrue(any("portrait-large.png" in x for x in issues))
             self.assertTrue(any("portrait resize evidence" in x for x in issues))
 
+    def test_danmaku_screen_clock_motion_and_hold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(tmp, 158)
+            path = preview / "player-tests.log"
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(V.verify_preview(preview, 158).problems, [])
+            for before, after in [
+                ("opening 00:03", "opening 00:04"), ("chapter 00:08", "chapter 00:07"),
+                ("white 0.0105", "white 0.0"), ("white 3.2e-05", "white 0.009"),
+                ("cyan 0.012", "cyan 0.0"), ("0.35", "nan"), ("0.625", "0.350"),
+                ("0.627", "0.65"), ("0.011 x 0.627", "0.008 x 0.627"),
+                ("screen verified", "screen incomplete"), ("screen held", "screen chapter"),
+            ]:
+                with self.subTest(before=before):
+                    self.assertFalse(V.check_danmaku_frames(text.replace(before, after)))
+            self.assertFalse(V.check_danmaku_frames(text + text))
+            path.write_text(text.replace("held 00:08", "held 00:09"), encoding="utf-8")
+            self.assertTrue(any("danmaku frame" in x for x in V.verify_preview(preview, 158).problems))
+
+    def test_danmaku_screen_requires_three_landscape_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(tmp, 158)
+            held = preview / "player-dm-held.png"
+            # Two captures of a paused frame can be pixel-identical.
+            self.assertEqual(held.read_bytes(), (preview / "player-dm-chapter.png").read_bytes())
+            self.assertEqual(V.verify_preview(preview, 158).problems, [])
+            held.write_bytes((preview / "player-dm-opening.png").read_bytes())
+            self.assertTrue(any("Duplicate screenshot" in x for x in V.verify_preview(preview, 158).problems))
+            held.write_bytes(png_bytes(800, 1500))
+            self.assertTrue(any("direction mismatch" in x for x in V.verify_preview(preview, 158).problems))
+            held.unlink()
+            self.assertTrue(any("player-dm-held.png" in x for x in V.verify_preview(preview, 158).problems))
+
     def test_story_pager_retains_paused_tracks_and_loads_once_per_page(self):
         with tempfile.TemporaryDirectory() as tmp:
             preview = write_preview(tmp, 157)
@@ -742,7 +784,8 @@ if wait_for_player_exit failed; then exit 3; fi
         function = script[start:end]
         cases = [shlex.split(line) for line in script.splitlines() if line.lstrip().startswith("run_screen_test test")]
         expected = {
-            "testPlayerSurface": ["surface", "player-inline", "player-expanded", "player-drawer", "player-zoom"],
+            "testPlayerSurface": ["surface", "player-inline", "player-expanded", "player-drawer", "player-zoom",
+                                  "player-dm-opening", "player-dm-chapter", "player-dm-held"],
             "testInlinePlayerCollapse": ["inline", "player-folded"],
             "testLandscapeComments": ["panel", "comments-right", "comments-left"],
             "testMiniPlayback": ["mini", "player-mini", "player-restored"],

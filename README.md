@@ -2,7 +2,11 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.14.5（686）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.14.6（687）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+
+## 0.8.29 的播放页
+
+跟进 BiliPai 0.14.6。播放页在宽窄布局之间切换时，会按同一条评论恢复位置。简介和相关推荐分别保留文字或视频卡片位置。弹幕层根据屏幕上实际绘制的条数和下一条弹幕出现时间调节刷新，系统决定最终刷新率。
 
 ## 0.8.28 的竖屏视频
 
@@ -1240,7 +1244,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/e99326dd15bbffca47899d513a8682747a76859e) 固定到 [jay3-yy/BiliPai 的 e99326d](https://github.com/jay3-yy/BiliPai/commit/e99326dd15bbffca47899d513a8682747a76859e)（0.14.5，686）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/e44cced2a4b72383e323601cb536ef4ac0b46927) 固定到 [jay3-yy/BiliPai 的 e44cced](https://github.com/jay3-yy/BiliPai/commit/e44cced2a4b72383e323601cb536ef4ac0b46927)（0.14.6，687）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

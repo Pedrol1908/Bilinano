@@ -90,6 +90,7 @@ struct BulletOverlay: View {
     var hits:BulletHitMap? = nil
     var chrome = BulletChrome()
     var paint = true
+    var renderProbe:DanmakuRenderProbe? = nil
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("dmWords") private var words = ""
     @AppStorage("dmTop") private var top = false
@@ -114,10 +115,12 @@ struct BulletOverlay: View {
         let options = BulletOptions(words:words,top:top,bottom:bottom,scroll:scroll,color:color,
             merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced)
         let key = Key(revision:snapshot.revision,options:options)
+        // Capture this frame's order here, before Canvas schedules drawing.
+        let issued = DispatchTime.now().uptimeNanoseconds
         Canvas { context,size in
             guard paint,let prepared,prepared.revision == key.revision,prepared.options == options,
                   time.isFinite,size.width > 0,size.height > 0 else { return }
-            draw(prepared,in:&context,size:size)
+            draw(prepared,issued:issued,in:&context,size:size)
         }
         .task(id:key) {
             hits?.clear()
@@ -130,7 +133,8 @@ struct BulletOverlay: View {
         .opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private func draw(_ timeline:BulletPresentation,in context:inout GraphicsContext,size:CGSize) {
+    private func draw(_ timeline:BulletPresentation,issued:UInt64,in context:inout GraphicsContext,size:CGSize) {
+        var visibleCount = 0
         let speed = max(3.0,min(duration,14.0))
         let fontScale = max(0.6,min(scale,2.0))
         let band = chrome.band(size.height)
@@ -166,6 +170,7 @@ struct BulletOverlay: View {
                 center = CGPoint(x:row.mode == 6 ? size.width-x : x,y:y)
             }
             standard.draw(resolved,at:center)
+            visibleCount += 1
             if tap {
                 let rect = CGRect(x:center.x-metrics.width/2,y:center.y-metrics.height/2,width:metrics.width,height:metrics.height)
                 drawn.append(.init(rect:rect.insetBy(dx:-2,dy:-3),row:row))
@@ -189,7 +194,9 @@ struct BulletOverlay: View {
             let text = Text(row.text).font(.system(size:font,weight:row.bold ? .bold : .regular))
                 .foregroundColor(Color(pai:row.color))
             layer.draw(text,at:CGPoint.zero,anchor:.topLeading)
+            visibleCount += 1
         }
+        renderProbe?.publish(issued:issued,visible:visibleCount,at:time,timeline:timeline)
     }
 }
 
@@ -358,6 +365,7 @@ struct VideoIntroduction:View {
     @Binding var choice:Bool?
     @Binding var tagBounds:CGRect
     @Binding var route:DescriptionDestination?
+    @State private var measuredIntro:IntroTextLayout?
     @AppStorage("videoInfoDefaultExpanded") private var expandByDefault = false
     private func chip(_ tag:DetailTag) -> some View {
         HStack(spacing:4) {
@@ -390,8 +398,9 @@ struct VideoIntroduction:View {
             if expanded.wrappedValue {
                 VStack(alignment:.leading,spacing:12) {
                     if !text.characters.isEmpty {
-                        Text(text).textSelection(.enabled).lineSpacing(4)
+                        IntroPassage(text:text,measurement:$measuredIntro)
                             .frame(maxWidth:.infinity,alignment:.leading)
+                            .readingFrame { DetailReadingFrames(body:$0,layout:measuredIntro) }
                             .environment(\.openURL,OpenURLAction { url in
                                 if let target = DescriptionDestination(url) {
                                     route = target
@@ -506,7 +515,10 @@ struct DetailPlayer: View {
     @AppStorage("realTimeLive") private var realtime = true
     @Environment(\.scenePhase) private var phase
     @State private var area = 0
-    private var related:[Media] { engine.recommendations }
+    private var related:[Media] {
+        guard engine.detailConfirmed,!engine.offline,!relatedKey.isEmpty,relatedKey == detailKey,relatedError == nil else { return [] }
+        return engine.recommendations
+    }
     @State private var drawerOpen = false
     @State private var commentsOpen = false
     @State private var commentsLeft = false
@@ -568,7 +580,28 @@ struct DetailPlayer: View {
     @State private var reloadActions = 0
     @State private var updatingFolders:ActionTarget?
     @State private var unfollow:ActionTarget?
-    @State private var showSummary:Bool?
+    @State private var introChoice = IntroExpansion()
+    @State private var readingSession = DetailReadingSession()
+    @AppStorage("videoInfoDefaultExpanded") private var defaultIntro = false
+    @Environment(\.dynamicTypeSize) private var readingSize
+    private var readingScope:DetailReadingScope {
+        DetailReadingScope(video:entry.id,session:library.historyScope.session)
+    }
+    private var expandIntro:Binding<Bool?> {
+        let scope = readingScope
+        return Binding(get:{ introChoice.value(scope) },set:{
+            guard scope == readingScope else { return }
+            if $0 == false { readingSession.position.collapse(scope) }
+            introChoice.set($0,for:scope)
+        })
+    }
+    private var readingHost:DetailReadingHost? {
+        guard area == 0,!engine.live,engine.source != nil,!entry.id.isEmpty else { return nil }
+        let content = DetailReadingHost.Content(scope:readingScope,keys:related.map(\.key),
+            expanded:expandIntro.wrappedValue ?? defaultIntro,ready:engine.ready || engine.detailConfirmed,
+            failed:engine.error != nil,size:readingSize)
+        return DetailReadingHost(session:readingSession,content:content)
+    }
     @State private var descriptionRoute:DescriptionDestination?
     @State private var confirmation:ActionConfirmation?
     @State private var statsForOwner:[String] = []
@@ -896,7 +929,7 @@ struct DetailPlayer: View {
     private var acceptsInput:Bool {
         !editing && !showInformation && !showingCaptions &&
         !sponsorCompose && !videoNotes && shot == nil && engine.selectedBullet == nil && !library.privacy.locked &&
-        relatedRoute == nil && descriptionRoute == nil && !library.showLogin && showSummary == nil && !leavingDetail && !engine.inPictureInPicture &&
+        relatedRoute == nil && descriptionRoute == nil && !library.showLogin && !leavingDetail && !engine.inPictureInPicture &&
         engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary
     }
     private var drawerUnavailable:Bool {
@@ -969,7 +1002,8 @@ struct DetailPlayer: View {
         .onChange(of:editing) { engine.interacting = editing }
         .onChange(of:entry.id) {
             drawerOpen = false; relatedError = nil; area = 0
-            showSummary = nil; confirmation = nil
+            if engine.source != nil { introChoice.select(readingScope); restoreScroll = nil }
+            confirmation = nil
         }
         .onChange(of:expanded) { if !expanded { drawerOpen = false } }
         .onChange(of:engine.canShowDrawer) { if !engine.canShowDrawer { drawerOpen = false } }
@@ -979,6 +1013,7 @@ struct DetailPlayer: View {
         .onChange(of:library.historyScope) {
             cancelCapture()
             updatingFolders = nil; unfollow = nil; coinTarget = nil; tripleTarget = nil; confirmation = nil
+            introChoice = IntroExpansion()
             relatedSource = []; relatedKey = ""; restoreScroll = nil; awaitingAnchor = nil
             commentsOpen = false
             departure.cancel()
@@ -1261,7 +1296,7 @@ struct DetailPlayer: View {
             controlBar
             Divider()
             InlineScrollingContent(pane:pane,tracker:DiscussionPosition(memory:currentDiscussion,section:area,
-                mediaKey:entry.key,related:area == 0 ? restoreScroll : nil,pane:pane)) {
+                mediaKey:entry.key,related:area == 0 ? restoreScroll : nil,pane:pane,reading:readingHost)) {
                 Group {
                 if area == 1 && entry.aid > 0 && !engine.offline {
                     Discussion(subject:Subject(id:String(entry.aid),type:1),seek:engine.seek,
@@ -1296,7 +1331,9 @@ struct DetailPlayer: View {
                                             if engine.canShowDrawer,VideoUpNext.valid(video,current:entry) {
                                                 DrawerActions(engine:engine,item:video)
                                             }
-                                        }.id(video.key)
+                                        }
+                                        .readingFrame { DetailReadingFrames(rows:[video.key:$0]) }
+                                        .id(video.key)
                                     }
                                 }.scrollTargetLayout()
                             } else if let relatedError {
@@ -1309,6 +1346,7 @@ struct DetailPlayer: View {
                             }
                         }
                     }.padding(.horizontal,16).padding(.vertical,12)
+                    .coordinateSpace(name:"detail-reading-content")
                 }
                 }
             }
@@ -1395,6 +1433,7 @@ struct DetailPlayer: View {
     private func chooseRelated(_ child:Media) {
         guard relatedRoute == nil,engine.detailConfirmed,let parent = engine.source,
               let row = related.firstIndex(where:{ $0.key == child.key }),!engine.inPictureInPicture else { return }
+        readingSession.selectRow(child.key,y:departure.scrollY,current:readingScope)
         departure.select(child,row:row,parent:parent,session:library.historyScope)
         restoreScroll = nil
         relatedRoute = child
@@ -1548,6 +1587,7 @@ struct DetailPlayer: View {
                 if engine.countdown != nil || engine.afterCurrent { TimerAction(engine: engine).font(.caption) }
             }
             Text(entry.title).font(.title3.weight(.semibold)).lineSpacing(3).textSelection(.enabled)
+                .readingFrame { DetailReadingFrames(title:$0) }
                 #if DEBUG && targetEnvironment(simulator)
                 .accessibilityIdentifier(observedDragCancel ? "video-detail-after-cancel" : "video-detail-title")
                 #endif
@@ -1580,7 +1620,7 @@ struct DetailPlayer: View {
             .onDisappear { chapterBounds = .zero }
             let rich = engine.episodeGuide.descriptionText
             VideoIntroduction(item:entry,text:rich.characters.isEmpty ? VideoInfoPolicy.linkedDescription(entry.details) : rich,
-                              tags:tags,choice:$showSummary,tagBounds:$tagBounds,route:$descriptionRoute)
+                              tags:tags,choice:expandIntro,tagBounds:$tagBounds,route:$descriptionRoute)
         }
     }
     private var actionBar: some View {

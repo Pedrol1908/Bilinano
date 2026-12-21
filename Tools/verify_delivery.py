@@ -485,6 +485,28 @@ def valid_viewport_swipe(log):
     return 8 <= start < 9 and reached <= end < reached + 1 and 0 < dx <= 200
 
 
+def check_danmaku_frames(log):
+    """Device-independent glyph coverage and motion measured by the UI test."""
+    records = [line for line in (log or "").splitlines() if line.startswith("Danmaku screen ")]
+    if len(records) != 4 or records[-1] != "Danmaku screen verified ordinary expiry, mode 7 seek and pause":
+        return False
+    number = r"([0-9]{1,6}(?:\.[0-9]{1,23})?(?:[eE][+-]?[0-9]{1,3})?)"
+    samples = []
+    for row, name, seconds in zip(records, ("opening", "chapter", "held"), ("0[23]", "08", "08")):
+        match = re.fullmatch("Danmaku screen " + name + " 00:" + seconds + " / 00:30 white " + number +
+                             " cyan " + number + " x " + number, row)
+        if not match:
+            return False
+        white, cyan, position = map(float, match.groups())
+        if not (0 <= white <= 0.15 and 0.001 <= cyan <= 0.15 and 0 <= position <= 1):
+            return False
+        samples.append((white, cyan, position))
+    a, b, c = samples
+    return (a[0] >= 0.001 and max(b[0], c[0]) < a[0] * 0.15 and 0.2 <= a[2] <= 0.5
+            and 0.55 <= b[2] <= 0.8 and b[2] > a[2] + 0.16 and abs(b[2] - c[2]) <= 0.01
+            and abs(c[1] - b[1]) <= b[1] * 0.20)
+
+
 def check_story_pager(log):
     """Real Discovery navigation, a cancelled drag, background pause and two commits."""
     lines = [line for line in (log or "").splitlines() if line.startswith("Story pager ")]
@@ -547,6 +569,12 @@ def verify_preview(preview, build, report=None):
         controls.extend(("story-paused", "story-next"))
     for name in controls:
         _player_png(report, preview, name, hashes)
+    if build >= 158:
+        _player_png(report, preview, "player-dm-opening", hashes)
+        # A paused repeat may match the chapter image but not any other screen.
+        prior = hashes.copy()
+        _player_png(report, preview, "player-dm-chapter", hashes)
+        _player_png(report, preview, "player-dm-held", prior)
     if build >= 131:
         fixture = report.read(preview / "fixture-check.txt")
         if fixture is not None:
@@ -652,6 +680,8 @@ def verify_preview(preview, build, report=None):
         if build >= 157:
             required_cases.append("testStoryPager")
             report.expect(check_story_pager(log), "Missing or inconsistent story pager evidence")
+        if build >= 158:
+            report.expect(check_danmaku_frames(log), "Missing or inconsistent danmaku frame evidence")
         for case in required_cases:
             report.expect(case + "]' passed" in log and case + "]' failed" not in log,
                           "UI test missing or failed: " + case)

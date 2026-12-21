@@ -764,7 +764,14 @@ enum VideoInfoPolicy {
     static func likeBurst(bottomInset: Double) -> VideoFeedbackPlacement { VideoFeedbackPlacement(anchor:.bottomTrailing,bottomInset:bottomInset + 64,sideInset:16) }
 }
 final class CommentScrollMemory {
-    final class Session { var index = 0; var offset = 0.0; let aid: Int; let sort: Int; init(aid: Int, sort: Int) { self.aid = aid; self.sort = sort } }
+    final class Session {
+        var index = 0
+        var offset = 0.0
+        let aid:Int
+        let sort:Int
+        let layout = CommentLayoutPolicy()
+        init(aid:Int,sort:Int) { self.aid = aid; self.sort = sort }
+    }
     private var current: Session?
     func open(aid:Int, sort:Int) -> Session {
         if let current,current.aid == aid,current.sort == sort { return current }
@@ -862,11 +869,14 @@ final class RelatedNavigationGate {
 }
 struct RelatedRowAnchor: Equatable, Sendable {
     let bvid: String; let cid: Int; let row: Int; let listIndex: Int; let offset: Double
-    func indexAfterReorder(_ items:[Media]) -> Int? {
+    func indexAfterReorder(_ items:[Media],firstRowIndex:Int? = nil) -> Int? {
+        guard row >= 0,listIndex >= 0,!bvid.isEmpty else { return nil }
         // RelatedVideoItem has a single column. Account for rows before the recommendations.
         let matching = items.indices.filter { items[$0].bv == bvid && items[$0].cid == cid }
         guard let closest = matching.min(by:{ abs($0 - row) < abs($1 - row) }) else { return nil }
-        return listIndex - row + closest
+        let first = firstRowIndex ?? (listIndex - row)
+        guard first >= 0,first <= Int.max - closest else { return nil }
+        return first + closest
     }
     var key:String { "\(bvid)#\(cid)" }
 }

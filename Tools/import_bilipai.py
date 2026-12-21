@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "e99326dd15bbffca47899d513a8682747a76859e"
+SHA = "e44cced2a4b72383e323601cb536ef4ac0b46927"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -204,6 +204,9 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # Resolve human-translated files alongside the inputs consumed by the generator.
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
+    "DanmakuRenderPolicy.swift DanmakuRenderView.swift": "DanmakuDensity DanmakuController RenderClock DanmakuDisplayRefresh DanmakuOverlayViewPolicy ContentDisplayPreferences ContentDisplayPreferencesUi DeviceThermalBudgetPolicy",
+    "DetailReading.swift DetailReadingPolicy.swift": "IntroReadingPosition RelatedReadingPosition VideoDetailParentUiSnapshot VideoDetailScreenStateHolder TabletVideoLayout VideoContentSection VideoInfoSection",
+    "CommentLayoutPolicy.swift": "VideoCommentScrollPositionEffects VideoDetailScreenStateHolder CommentScrollMemory",
     "PortraitSwitchPolicy.swift": "PortraitPagerSwitchPolicy PortraitVideoPager PortraitCollectionPolicy PortraitPlaybackAdvancePolicy PlaybackCompletionPolicy StoryScreen",
     "StoryFeedPolicy.swift StoryFeedSession.swift": "PortraitStoryNavigationPolicy VideoVerticalInferencePolicy StoryScreen StoryFeedPolicy StoryFeedSession StoryViewModel StoryRepository VideoRepository SettingsManager StoryModels VideoDetailResponse ApiClient PortraitPagerSwitchPolicy",
     "PlayerKeyboardPolicy.swift": "PlayerKeyboardPolicy FullscreenKeyboardPolicy CustomShortcutPolicy KeyboardShortcutStore",
@@ -258,12 +261,12 @@ ports = {
     "Reading.swift Audio.swift ShortVideo.swift": "PortraitPagerSwitchPolicy PortraitVideoPager StoryFeedSession StoryViewModel PortraitPlaybackAdvancePolicy ArticleModels ArticleRepository ArticleCollectionScreen ArticleDetailScreen TopicDetailScreen StoryModels StoryRepository StoryFeedPolicy StoryScreen PlayerInfoResponse AudioModels AudioRepository MusicDetailScreen BgmDetailScreen ExternalMediaPlayerScreen",
     "Transfer.swift Scanner.swift": "LoginScreen BiliPaiTransferKeyStore BiliPaiTransferCrypto BiliPaiTransferChunks BiliPaiTransferSession QrTransferModels BiliPaiSessionBundle BiliPaiTransferScanner OfficialQrAuthorizationContent",
     "History.swift": "PlaylistManager HistoryRepository PersonalRecapScreen",
-    "Watch.swift PlayerTools.swift ShelfBrowser.swift": "FeedBatchDownload PlaylistManager WatchLaterPlaybackPolicy WatchLaterRepository WatchLaterScreen FavoriteDetailPolicy FavoriteManagementPolicy FavoriteResourceOrderPolicy FavoriteRepository VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
+    "Watch.swift PlayerTools.swift ShelfBrowser.swift": "ContentDisplayPreferencesUi DanmakuDensity FeedBatchDownload PlaylistManager WatchLaterPlaybackPolicy WatchLaterRepository WatchLaterScreen FavoriteDetailPolicy FavoriteManagementPolicy FavoriteResourceOrderPolicy FavoriteRepository VideoHistoryReportFields HistoryDeletePolicy HistoryPaginationPolicy PersonalRecapPolicy LiveDanmakuSettingsPolicy LiveChatSection LiveDanmakuFilterPolicy",
     "Space.swift ProfileImages.swift": "SpaceBannerPullConnection ProfileAvatarExpansion SpaceScreen SpaceModels SpaceProfileRepository SeasonSeriesDetailViewModel BangumiDetailComponents BangumiSeasonActionPolicy BangumiReviewModels BangumiReviewRepository BangumiTimelineScreen BangumiFollowStatusPolicy",
     "Browse.swift Discovery.swift": "BangumiFollowStatusPolicy PartitionScreen PartitionRankingRepository WeeklySeriesScreen WeeklySeriesViewModel LiveAreaScreen LiveAreaDetailScreen LiveMatchScreen LiveMatchModels MatchInfoModels LiveFollowingScreen LikedVideosRepository FollowingListScreen FavoriteRepository",
     "AuthorUpdates.swift AuthorPanel.swift": "DynamicAuthorUpdatesApi DynamicModels DynamicViewModel DynamicScreenStatePolicy DynamicSidebar DynamicScreen DynamicSettingsStore DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy DynamicDetailFallbackPolicy",
     "CommentBlockPolicy.swift CommentBlockSettings.swift": "CommentBlockRules CommentBlockPreference ContentFilterRules GoodsReplyFilter CommentMediaPolicy ReplyComponents BiliImageQualityPolicy FormatUtils",
-    "Social.swift Discussion.swift Activity.swift": "VideoDetailInlineCollapseState PlayerCollapseFlingConnection VideoDetailScrollCoordinator ReplyComponents DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentScrollMemory CommentReplyPreview VideoPlaybackPolicies SettingsManager CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy ForwardedContent DynamicCard DynamicCommentSheet",
+    "Social.swift Discussion.swift Activity.swift": "VideoCommentScrollPositionEffects VideoDetailScreenStateHolder IntroReadingPosition RelatedReadingPosition VideoDetailInlineCollapseState PlayerCollapseFlingConnection VideoDetailScrollCoordinator ReplyComponents DynamicViewModel DynamicScreenStatePolicy DynamicScreen VideoDetailEntryWorkHandoff CommentRepository CommentScrollMemory CommentReplyPreview VideoPlaybackPolicies SettingsManager CommentDetailScreen DynamicRepository DynamicCreateRepository DynamicCreateModels DynamicDetailScreen TopicRepository DynamicInteractionPolicy DynamicMajorCardPolicy DynamicRichTextPolicy ForwardedContent DynamicCard DynamicCommentSheet",
     "PictureUpload.swift PicturePicker.swift": "ChatViewModel ChatMessageMutationPolicy MessageRepository MessageSendPayloadFactory MessageResponse ResponseModels DynamicCreateRepository DynamicCreateModels DynamicPublishComposer CommentRepository CommentInputDialog VideoCommentViewModel",
     "CommentAnchor.swift LocatedDiscussion.swift": "MessageFeedCommon AicuNavigationPolicy CommentThreadLocation CommentRepository CommentDetailViewModel ResponseModels ApiClient",
     "NoticePolicy.swift NoticeFeed.swift": "MessageResponse MessageManagementModels MessageManagementRepository MessageRepository MessageAuxiliaryPages MessageFeedCommon AtMeScreen ReplyMeScreen LikeMeScreen LikeDetailScreen SystemNoticeScreen SystemNoticeContentPolicy ApiClient",
@@ -281,7 +284,7 @@ ports = {
     "Library.swift": "BangumiCurrentPlaybackTracker BangumiResumePolicy ListenVideoScreen PlayHistoryStore PlaybackPreferencesSettings PlaylistManager WatchLaterScreen WatchLaterPlaybackPolicy HistoryPlaybackPolicy HomeWatchLaterPolicy VideoNoteModels DownloadManager DownloadAssetPolicy OfflineVideoRoutingPolicy",
     "Projection.swift ProjectionPanel.swift": "VideoCastPolicy VideoRepository AppSignUtils DownloadTrackMuxer",
     "Recovery.swift": "AudioStreamSelectionPolicy AudioStreamModels PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects VideoPlayerSectionPolicy VideoPlaybackPolicies VideoPlaybackViewModel PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy",
-    "Transport.swift PlaybackUI.swift": "PortraitVideoPager PortraitPlaybackAdvancePolicy PlayerKeyboardPolicy VideoScreenshotUtils VideoScreenshotSharePrompt VideoPlayerSectionHosts PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlayerCollapsePlaybackEffect PlayerCollapseAutoPausePolicy VideoDetailInlineCollapseMotion VideoPlayerZoomGestureModifier BangumiCurrentPlaybackTracker BangumiResumePolicy SharedContainerFreeDragPhysics VideoDetailFreeDragReturn VideoDetailTransitionPolicy VideoPlayerDanmakuLoadPolicy VideoDetailResponse VideoInfoDisplayPolicy VideoInfoSection VideoActionFeedbackPolicy VideoCatalogRepository VideoPlaybackViewModel RelatedVideoFilter RelatedVideoPublicationGate VideoDetailParentUiSnapshot DownloadListNavigationPolicy OfflineVideoRoutingPolicy VideoCodecSessionPolicy VideoSettingsPanel VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerSectionPolicy OfflineVideoPlayerScreen VideoDetailEntryWorkHandoff PlaybackLoadResult ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace VideoDetailPlaybackSessionEffects",
+    "Transport.swift PlaybackUI.swift": "IntroReadingPosition RelatedReadingPosition VideoDetailParentUiSnapshot DanmakuOverlayViewPolicy PortraitVideoPager PortraitPlaybackAdvancePolicy PlayerKeyboardPolicy VideoScreenshotUtils VideoScreenshotSharePrompt VideoPlayerSectionHosts PlayerErrorRecoveryPolicy PremiumAudioPlaybackFailurePolicy PlayerLifecyclePlaybackPolicy VideoDetailPlayerFactory PlayerCollapsePlaybackEffect PlayerCollapseAutoPausePolicy VideoDetailInlineCollapseMotion VideoPlayerZoomGestureModifier BangumiCurrentPlaybackTracker BangumiResumePolicy SharedContainerFreeDragPhysics VideoDetailFreeDragReturn VideoDetailTransitionPolicy VideoPlayerDanmakuLoadPolicy VideoDetailResponse VideoInfoDisplayPolicy VideoInfoSection VideoActionFeedbackPolicy VideoCatalogRepository VideoPlaybackViewModel RelatedVideoFilter RelatedVideoPublicationGate VideoDetailParentUiSnapshot DownloadListNavigationPolicy OfflineVideoRoutingPolicy VideoCodecSessionPolicy VideoSettingsPanel VideoAspectRatio PlayerAspectRatioSession VideoPlayerSectionEffects VideoPlayerSectionPolicy OfflineVideoPlayerScreen VideoDetailEntryWorkHandoff PlaybackLoadResult ConfirmedPlaybackData PlaybackProgressManager BackgroundAudioService BluetoothAudioExperiencePolicy PiliPlaybackInformationDialog VideoCastPolicy DownloadTrackMuxer PlaylistManager WatchLaterPlaybackPolicy VideoPlaybackUseCase VideoLoadPolicy SharedContentRepository VideoDetailResponse VideoRepository AudioStreamSelectionPolicy VideoDetailScreen ListenVideoScreen VideoPlayerDanmakuLoadPolicy QualitySelectionPolicy CdnFallbackRace VideoDetailPlaybackSessionEffects",
     "SubtitlePolicy.swift SubtitleUI.swift": "BiliSubtitlePolicy SubtitleDocumentCodec SubtitleContentRepository PiliSubtitleSession PiliSubtitleTools SubtitleToolsStore PlayerSubtitleSettingsPanel DownloadSubtitleAssetService",
     "Interactive.swift BranchOverlay.swift": "InteractiveVideoChoicePolicy InteractiveVideoVariablePolicy InteractVideoResponse InteractiveChoiceOverlay VideoPlaybackViewModel VideoRepository PlayerInfoResponse",
     "SurfaceOutputPolicy.swift": "VideoPlayerSectionPolicy PlaybackFirstFrameTracker VideoPlayerSurfaceRecoveryEffects VideoAspectRatio",
@@ -294,10 +297,13 @@ ports = {
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
-        kotlin(name, {"DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
+        kotlin(name, {"ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "DanmakuRenderPolicy.swift DanmakuRenderView.swift": ["DanmakuDensityTest","DanmakuSurfacePolicyTest"],
+    "DetailReading.swift DetailReadingPolicy.swift": ["IntroReadingPositionUiTest","RelatedReadingPositionUiTest"],
+    "CommentLayoutPolicy.swift": ["VideoCommentLayoutSwitchUiTest","CommentScrollMemoryTest"],
     "PortraitSwitchPolicy.swift": ["PortraitPagerSwitchPolicyTest","PortraitCollectionPolicyTest","PortraitPlaybackAdvancePolicyTest","PortraitVideoPagerUiRegressionTest"],
     "StoryFeedPolicy.swift StoryFeedSession.swift": ["PortraitStoryNavigationPolicyTest","VideoVerticalInferencePolicyTest","StoryFeedPolicyTest","StoryFeedSessionTest","VideoDimensionPolicyTest"],
     "PlayerKeyboardPolicy.swift": ["PlayerKeyboardPolicyTest","CustomShortcutPolicyTest","VideoScreenshotUtilsTest"],
@@ -338,6 +344,9 @@ for target, cases in {
             raise ValueError((case, matches))
         original(matches[0])
         mapping[target].append(matches[0])
+render_constants = "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/utils/Constants.kt"
+original(render_constants)
+mapping["DanmakuRenderPolicy.swift DanmakuRenderView.swift"].append(render_constants)
 push_sample = "tools/push-test/send_push.py"
 original(push_sample)
 mapping["Push.swift PushSettings.swift"].append(push_sample)

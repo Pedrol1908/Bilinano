@@ -454,7 +454,9 @@ import MediaPlayer
     var audioName:String? { currentAudio?.label ?? localCopy?.resources?.audioLabel }
     @ObservationIgnored private var videoHosts = [URL]()
     @ObservationIgnored private var audioHosts = [URL]()
-    @ObservationIgnored private var pendingSeek:UUID?
+    // Repaint a paused overlay on both seek request and completion. Some
+    // same-item seeks complete without a separate AVKit time-jump event.
+    private var pendingSeek:UUID?
     @ObservationIgnored private var requestedTime:Double = 0
     @ObservationIgnored private var requestedPlay = false {
         didSet { if requestedPlay != oldValue { invalidateFoldPause() } }
@@ -1121,7 +1123,7 @@ import MediaPlayer
     @ObservationIgnored private var timeoutRecovery = PlayerTimeoutRecovery()
     @ObservationIgnored private var seekDeadline = LocalSeekDeadline()
     @ObservationIgnored private var audioSeekDeadline = LocalSeekDeadline()
-    @ObservationIgnored private var seekRevision:UInt = 0
+    private(set) var seekRevision:UInt = 0
     @ObservationIgnored private var qualitySwitch = TrackSwitchGate<Streams.Track>()
     @ObservationIgnored private var audioSwitch = TrackSwitchGate<AudioChoiceState>()
     private(set) var recoveryHint:String?

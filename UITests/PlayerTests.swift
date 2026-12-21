@@ -1,5 +1,6 @@
 // GPL-3.0 · Exercise AVKit through public accessibility controls on the simulator.
 import XCTest
+import UIKit
 
 final class PlayerTests:XCTestCase {
     // Finish rotation and stop the AVKit scene while its XCTest runner still
@@ -66,10 +67,64 @@ final class PlayerTests:XCTestCase {
         XCTAssertFalse(app.buttons["sms-send"].isEnabled)
     }
 
+    // The offline XML has a white scrolling pair (501/502, merged, expires
+    // by 7.2 s) and a cyan mode 7 row (503, 1...19 s). Measure the finished
+    // screen, not the rows scheduled for a Canvas or the host's work mode.
+    private struct BulletFrame {
+        let ordinary,advanced,position:Double
+    }
+    @MainActor private func bulletFrame(_ name:String,clock:String,size:CGSize) throws -> BulletFrame {
+        let screen = XCUIScreen.main.screenshot()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("player-dm-" + name + ".png")
+        let png = screen.pngRepresentation
+        try png.write(to:file)
+        let image = try XCTUnwrap(UIImage(data:png))
+        XCTAssertGreaterThan(size.width,size.height)
+        // The PNG may be portrait with EXIF orientation 8. UIKit applies
+        // orientation before sampling at one pixel per point on any device.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let normalized = UIGraphicsImageRenderer(size:size,format:format).image { _ in
+            image.draw(in:CGRect(origin:.zero,size:size))
+        }
+        let frame = try XCTUnwrap(normalized.cgImage)
+        // Use fractions of the landscape screen. Both lanes are above the
+        // transport buttons and below the title bar in this local fixture.
+        func band(_ y:CGFloat,_ height:CGFloat,cyan:Bool) throws -> (coverage:Double,x:Double) {
+            let rect = CGRect(x:size.width*0.1,y:size.height*y,width:size.width*0.8,height:size.height*height)
+            let crop = try XCTUnwrap(frame.cropping(to:rect.integral))
+            let w = crop.width,h = crop.height
+            let colors = try XCTUnwrap(CGColorSpace(name:CGColorSpace.sRGB))
+            let flags = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            let raster = try XCTUnwrap(CGContext(data:nil,width:w,height:h,bitsPerComponent:8,
+                bytesPerRow:w*4,space:colors,bitmapInfo:flags))
+            raster.draw(crop,in:CGRect(x:0,y:0,width:CGFloat(w),height:CGFloat(h)))
+            defer { withExtendedLifetime(raster) {} }
+            let bytes = try XCTUnwrap(raster.data).assumingMemoryBound(to:UInt8.self)
+            var sum = 0,count = 0
+            for i in 0..<(w*h) {
+                let r = Int(bytes[i*4]),g = Int(bytes[i*4+1]),b = Int(bytes[i*4+2])
+                // Separate the two glyph colors from the saturated blue video.
+                let match = cyan ? g > r*2 && g*4 > b*3 && b*4 > g*3 && b+g > 340 :
+                    min(r,g,b)*4 > max(r,g,b)*3 && r+g+b > 510
+                if match { sum += i % w; count += 1 }
+            }
+            return (Double(count)/Double(w*h),Double(sum)/Double(max(1,count)*w))
+        }
+        let text = try band(0.11,0.10,cyan:false)
+        let path = try band(0.255,0.21,cyan:true)
+        print("Danmaku screen",name,clock,"white",text.coverage,"cyan",path.coverage,"x",path.x)
+        XCTAssertTrue((0.001...0.15).contains(path.coverage),"Missing or obscured mode 7 row at " + name)
+        return BulletFrame(ordinary:text.coverage,advanced:path.coverage,position:path.x)
+    }
+
     @MainActor func testPlayerSurface() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","30","-videoFreeDragReturn","YES","-speedGesture","2","-screenDrags","YES","-pinchZoomSnapAndBadgeEnabled","YES"]
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","30","-videoFreeDragReturn","YES","-speedGesture","2","-screenDrags","YES","-pinchZoomSnapAndBadgeEnabled","YES",
+                               "-danmaku","YES","-dmAdvanced","YES","-dmColor","NO","-dmScroll","NO",
+                               "-dmDuration","7","-dmOffset","0","-dmMerge","YES","-dmSuppress","0"]
         app.launch()
         defer {
             // Preserve the actual frame on failure, even before the first control is found.
@@ -134,6 +189,12 @@ final class PlayerTests:XCTestCase {
         let settled = XCTWaiter.wait(for:[centered],timeout:12)
         if settled != .completed { diagnosePlay("fullscreen button not stable") }
         XCTAssertEqual(settled,.completed)
+        let clock = app.staticTexts["pai-clock"]
+        let startClock = clock.label
+        XCTAssertTrue(startClock.hasPrefix("00:03") || startClock.hasPrefix("00:02"),"Expected the initial 3 s seek")
+        let opening = try bulletFrame("opening",clock:startClock,size:app.frame.size)
+        XCTAssertTrue((0.001...0.15).contains(opening.ordinary),"Missing white merged scrolling row at opening")
+        XCTAssertTrue((0.2...0.5).contains(opening.position),"Mode 7 must begin on the left")
         print("Surface ready for one tap",play.frame,app.frame)
         play.tap()
         expectPlayLabel("暂停")
@@ -149,13 +210,27 @@ final class PlayerTests:XCTestCase {
         try XCUIScreen.main.screenshot().pngRepresentation.write(to:FileManager.default.temporaryDirectory.appendingPathComponent("player-drawer.png"))
         middle.tap()
         XCTAssertTrue(middle.waitForNonExistence(timeout:8))
-        let clock = app.staticTexts["pai-clock"]
         let arrived = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label BEGINSWITH %@", "00:08"),object:clock)
         XCTAssertEqual(XCTWaiter.wait(for:[arrived],timeout:8),.completed)
         expectPlayLabel("播放")
+        let chapter = try bulletFrame("chapter",clock:clock.label,size:app.frame.size)
+        let holdUntil = Date.now.addingTimeInterval(0.65)
         let restore = app.buttons["pai-reset-zoom"]
         XCTAssertFalse(restore.exists)
         let beforeZoom = play.frame
+        // Keep the viewport fixed until both samples are taken. A pinch may
+        // legitimately move an authored row outside the visible video.
+        if holdUntil > Date.now { RunLoop.current.run(until:holdUntil) }
+        let heldClock = clock.label
+        XCTAssertTrue(heldClock.hasPrefix("00:08"))
+        let held = try bulletFrame("held",clock:heldClock,size:app.frame.size)
+        XCTAssertLessThan(max(chapter.ordinary,held.ordinary),opening.ordinary*0.15,
+                          "Expired scrolling row survived a paused chapter seek")
+        XCTAssertGreaterThan(chapter.position,opening.position+0.16,"Mode 7 failed to follow the chapter seek")
+        XCTAssertTrue((0.55...0.8).contains(chapter.position),"Mode 7 must move right of center by 8 s")
+        XCTAssertEqual(held.position,chapter.position,accuracy:0.01,"Mode 7 drifted during pause")
+        XCTAssertEqual(held.advanced,chapter.advanced,accuracy:chapter.advanced*0.20,"Mode 7 faded during pause")
+        print("Danmaku screen verified ordinary expiry, mode 7 seek and pause")
         app.pinch(withScale:2.0,velocity:1.4)
         XCTAssertTrue(restore.waitForExistence(timeout:8))
         let factor = Double(restore.value as? String ?? "") ?? 0

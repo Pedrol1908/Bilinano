@@ -456,12 +456,8 @@ private struct PlaybackLayers:View {
                 let work = host.work(visible:hasBounds,firstFrame:engine.firstFrame,
                                      playing:engine.playing,buffering:engine.buffering,
                                      picture:engine.inPictureInPicture,audio:engine.audioOnly)
-                TimelineView(.animation(minimumInterval:1.0/30.0,paused:work != .running)) { _ in
-                    BulletOverlay(snapshot:engine.bullets,time:engine.bulletTime,
-                        videoBounds:engine.bulletBounds,hits:engine.bulletHits,
-                        chrome:engine.bulletChrome,paint:work != .hidden)
-                }
-                .opacity(work == .hidden ? 0 : 1)
+                DanmakuRenderView(engine:engine,work:work)
+                    .opacity(work == .hidden ? 0 : 1)
                 #if DEBUG && targetEnvironment(simulator)
                 .onChange(of:traceLine(work),initial:true) { _,line in record(line) }
                 #endif
