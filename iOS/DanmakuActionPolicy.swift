@@ -158,7 +158,7 @@ enum DanmakuAction:Equatable,Sendable {
         case .blockSender:
             let data = root["data"]
             guard let sender = target.sender,data["type"].text == "2",data["filter"].text == sender,
-                  case .known(let id) = data["id"].actionCount,id > 0,
+                  let id = data["id"].actionCount.intValue,id > 0,
                   String(id) == data["id"].text else { throw Failure("无法确认云端屏蔽结果") }
             return .blocked
         }

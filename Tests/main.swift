@@ -5483,13 +5483,16 @@ do {
     check((try? DanmakuAction.recall.request(target)) == nil && (try? DanmakuAction.report(report).request(mine)) == nil &&
           (try? DanmakuAction.blockSender.request(mine)) == nil,"action layer checks ownership independently from UI")
     check([stats,like,unlike,reportForm,recall,sender].allSatisfy { $0.1["csrf"] == nil && $0.1["access_key"] == nil },"forms leave credentials to the bound session")
-    for invalid in [true,0,-1,1.5,"+14","014","1e2",NSNull()] as [Any] {
+    for invalid in [true,false,0,-1,1.5,"+14","014","1e2","14 ","9223372036854775808",NSNull()] as [Any] {
         let bad: [String:Any] = ["type":2,"id":invalid,"filter":"aabbccdd"]
         let response = Wire(["code":0,"data":bad] as [String:Any])
         check((try? DanmakuAction.blockSender.result(response,for:target)) == nil,
               "cloud block requires a positive integer identifier")
     }
     let validBlock = Wire(["code":0,"data":["type":2,"id":14,"filter":"aabbccdd"]] as [String:Any])
+    let textBlock = Wire(["code":0,"data":["type":2,"id":"14","filter":"aabbccdd"]] as [String:Any])
+    check((try? DanmakuAction.blockSender.result(textBlock,for:target)) == .blocked,
+          "cloud block accepts a canonical decimal ID string")
     let wrongBlock = Wire(["code":0,"data":["type":2,"id":14,"filter":"different"]] as [String:Any])
     check((try? DanmakuAction.blockSender.result(validBlock,for:target)) == .blocked &&
           (try? DanmakuAction.blockSender.result(wrongBlock,for:target)) == nil,"cloud block must confirm the selected sender")
