@@ -35,8 +35,13 @@ final class TimedDanmakuWindow<Item:Sendable>:@unchecked Sendable {
     }
     var nextStart:Double? { lock.withLock { cursor < rows.count ? rows[cursor].start : nil } }
 
-    func active(at time:Double) -> [Item] {
-        guard time.isFinite,!rows.isEmpty else { return [] }
+    typealias Frame = (items:[Item],next:Double?)
+    func active(at time:Double) -> [Item] { sample(at:time).items }
+
+    // Snapshot both values together. Another render may seek the shared
+    // window before Canvas asks the display link to schedule its next wake.
+    func sample(at time:Double) -> Frame {
+        guard time.isFinite,!rows.isEmpty else { return ([],nil) }
         return lock.withLock {
             let previous = last
             last = time
@@ -44,7 +49,7 @@ final class TimedDanmakuWindow<Item:Sendable>:@unchecked Sendable {
                 let before = live.count
                 live.removeAll { rows[$0].end < time }
                 if live.count == before && (cursor == rows.count || rows[cursor].start > time) {
-                    return visible
+                    return (visible,cursor < rows.count ? rows[cursor].start : nil)
                 }
             } else {
                 live.removeAll(keepingCapacity:true)
@@ -60,7 +65,7 @@ final class TimedDanmakuWindow<Item:Sendable>:@unchecked Sendable {
                 cursor += 1
             }
             visible = live.map { rows[$0].item }
-            return visible
+            return (visible,cursor < rows.count ? rows[cursor].start : nil)
         }
     }
 }

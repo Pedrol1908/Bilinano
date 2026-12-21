@@ -39,8 +39,8 @@ enum DanmakuRules {
                 let range = NSRange(content.startIndex..<content.endIndex, in: content)
                 return expression.firstMatch(in: content, options: [], range: range) != nil
             case .userHash(let rule):
-                guard !userHash.trimmed.isEmpty else { return false }
-                return userHash.compare(rule, options: .caseInsensitive) == .orderedSame
+                let hash = userHash.trimmed
+                return !hash.isEmpty && hash.compare(rule, options: .caseInsensitive) == .orderedSame
             }
         }
     }

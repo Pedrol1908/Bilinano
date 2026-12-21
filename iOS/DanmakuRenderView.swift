@@ -10,7 +10,7 @@ import QuartzCore
 final class DanmakuRenderProbe:@unchecked Sendable {
     fileprivate struct Sample:Equatable {
         let revision:UUID
-        let visible:Int
+        let visible,specialCount:Int
         let next:Double?
     }
     private let lock = NSLock()
@@ -27,19 +27,20 @@ final class DanmakuRenderProbe:@unchecked Sendable {
             last = nil
         }
     }
-    func publish(issued:UInt64,visible:Int,at time:Double,timeline:BulletPresentation) {
+    func publish(issued:UInt64,visible:Int,clock:DanmakuPlaybackTime,timeline:BulletPresentation,
+                 special:TimedDanmakuWindow<Bullet>.Frame) {
+        let count = min(13,special.items.count)
         var next:Double?
-        if visible == 0 {
+        if visible == 0 && count == 0 {
             let rows = timeline.standard
             var lo = 0,hi = rows.count
             while lo < hi {
                 let mid = lo + (hi - lo) / 2
-                if rows[mid].start <= time { lo = mid + 1 } else { hi = mid }
+                if rows[mid].start <= clock.standard { lo = mid + 1 } else { hi = mid }
             }
-            if lo < rows.count { next = rows[lo].start }
-            if let special = timeline.advanced.nextStart { next = min(next ?? special,special) }
+            next = clock.next(ordinary:lo < rows.count ? rows[lo].start : nil,advanced:special.next)
         }
-        let sample = Sample(revision:timeline.revision,visible:min(6,visible),next:next)
+        let sample = Sample(revision:timeline.revision,visible:min(6,visible+count),specialCount:count,next:next)
         let notify = lock.withLock {
             // Even an unchanged count must retire all earlier callbacks.
             guard order.accept(issued),last != sample else { return false }
@@ -75,10 +76,10 @@ private struct DanmakuDisplayState:Equatable {
     private var config:DanmakuDisplayState?
     private weak var engine:Transport?
     private var probe:DanmakuRenderProbe?
-    private var pulse:Binding<UInt>?
+    private var pulse:Binding<DanmakuFramePulse>?
     private var now:Double { ProcessInfo.processInfo.systemUptime * 1000 }
 
-    func configure(_ state:DanmakuDisplayState,engine:Transport,probe:DanmakuRenderProbe,pulse:Binding<UInt>) {
+    func configure(_ state:DanmakuDisplayState,engine:Transport,probe:DanmakuRenderProbe,pulse:Binding<DanmakuFramePulse>) {
         self.pulse = pulse
         guard config != state || self.engine !== engine || self.probe !== probe else { return }
         if config?.item != state.item || self.engine !== engine {
@@ -130,7 +131,7 @@ private struct DanmakuDisplayState:Equatable {
         meter.running(config.motion,now:instant)
         var delay = 0
         if config.motion,let sample = probe?.read(config.revision) {
-            delay = DanmakuRenderPolicy.delay(visible:sample.visible,time:engine.bulletTime,
+            delay = DanmakuRenderPolicy.delay(visible:sample.visible,time:engine.bulletMediaTime,
                                               next:sample.next,speed:config.rate)
             meter.draw(visible:sample.visible,now:instant,delay:delay)
         }
@@ -171,12 +172,18 @@ private struct DanmakuDisplayState:Equatable {
     }
     @objc private func step(_ driver:CADisplayLink) {
         guard driver === link,let config,config.motion,!driver.isPaused else { return }
-        if let sample = probe?.read(config.revision),sample.visible > 0 {
+        let sample = probe?.read(config.revision)
+        if let sample,sample.visible > 0 {
             let before = meter.load
             meter.draw(visible:sample.visible,now:now)
             if meter.load != before { refresh() }
         }
-        if let pulse { pulse.wrappedValue &+= 1 }
+        if let pulse,let engine {
+            let count = sample?.specialCount ?? 0
+            let media = count > 0 && config.thermal != .normal ? engine.bulletMediaTime : 0
+            pulse.wrappedValue.step(timestamp:driver.timestamp,media:media,jump:config.jump,
+                                    thermal:config.thermal,count:count)
+        }
     }
 }
 
@@ -184,7 +191,7 @@ private struct DanmakuFrameHost:UIViewRepresentable {
     let config:DanmakuDisplayState
     let engine:Transport
     let probe:DanmakuRenderProbe
-    @Binding var pulse:UInt
+    @Binding var pulse:DanmakuFramePulse
     func makeUIView(context:Context) -> DanmakuFrameView {
         let view = DanmakuFrameView(frame:.zero)
         view.isUserInteractionEnabled = false
@@ -203,12 +210,13 @@ private struct DanmakuCanvas:View {
     let state:DanmakuDisplayState
     let hidden:Bool
     let probe:DanmakuRenderProbe
-    @State private var pulse:UInt = 0
+    @State private var pulse = DanmakuFramePulse()
     var body:some View {
-        let _ = pulse
-        BulletOverlay(snapshot:engine.bullets,time:engine.bulletTime,
+        let clock = engine.bulletClock
+        let media = pulse.specialTime(moving:state.motion,jump:state.jump,media:clock.media)
+        BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.bulletChrome,
-            paint:!hidden,renderProbe:probe)
+            paint:!hidden,renderProbe:probe,playback:clock,specialTime:media)
             .background { DanmakuFrameHost(config:state,engine:engine,probe:probe,pulse:$pulse) }
     }
 }
@@ -246,6 +254,7 @@ struct DanmakuRenderView:View {
             .receive(on:RunLoop.main).eraseToAnyPublisher()
     }
     private func resetProbe() {
+        engine.invalidateBulletTouch()
         // A draw already in flight still owns its old probe. It must not put
         // the new playhead to sleep even when both use the same timeline.
         probe = DanmakuRenderProbe()

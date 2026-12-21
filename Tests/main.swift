@@ -5075,6 +5075,317 @@ do {
     check(layout.save(110,owner:next) && layout.anchor?.id == "new","old geometry cannot evict current measurements")
 }
 
+
+// DanmakuProtoPolicyTest, DanmakuSegmentWindowPolicyTest and the real
+// per-player window. No service calls or wall-clock sleeps in these cases.
+do {
+    let modern = Data([0x1a,3,65,66,67,0x22,6,8,0xc0,0xfc,0x15,16,16,0x40,100])
+    let old = Data([0x1a,6,8,0xc0,0xfc,0x15,16,8,0x22,4,8,1,16,1])
+    check((try? Danmaku.metadataCount(modern)) == 16 && (try? Danmaku.metadataCount(old)) == 8,
+          "687 web/view both dmSge schemas skip text, flags and total comment counts")
+    check((try? Danmaku.metadataCount(Data([0x22,5,8,0xe7,7,16,7]))) == nil &&
+          (try? Danmaku.metadataCount(Data([0x22,6,8,0xe8,7,16,0x91,0x4e]))) == nil,
+          "687 reject pageSize under 1000 or total over 10000")
+    check((try? Danmaku.metadataCount(Data([0x22,6,8,0xe8,7,16,0x90,0x4e]))) == 10000,
+          "687 metadata boundaries are inclusive")
+    for bad in [Data([0x0a,2,0x38]),Data([0x80]),Data([0x1d,0]),Data([0,0]),Data([0x0a,1,0x80])] {
+        check((try? Danmaku.parse(bad)) == nil,"687 truncated or field-zero wire data remains missing")
+    }
+    check((try? Danmaku.parse(Data())) == [] && (try? Danmaku.parse(Data([0x1a,0]))) == [],
+          "687 a legitimate empty segment is cacheable")
+    do {
+        _ = try Danmaku.metadataCount(Data(" \n{\"code\":-412}".utf8))
+        check(false,"687 refused body must not be a duration fallback")
+    } catch { check(Danmaku.stopRequests(error),"687 JSON verification refusal cancels the segment chain") }
+    let segments = [Data(),Data(),Data(),Data([10,10,16,232,7,24,1,58,3,97,98,99])]
+    let sizes = segments.map { (try? Danmaku.parseOnline($0))?.count ?? -1 }
+    check(sizes == [0,0,0,1],"D02 empty segments before a populated fourth segment are successful")
+    for data in [Data([0x10,1]),Data(#"{"code":-509}"#.utf8),Data(#"{"code":-111}"#.utf8),Data(#"{"code":-412}"#.utf8)] {
+        do {
+            _ = try Danmaku.parseOnline(data)
+            check(false,"D02 denied segments cannot be cached or counted for heat")
+        } catch {
+            check(Danmaku.stopRequests(error),"D02 closure or JSON refusal stops auxiliary reads")
+        }
+    }
+    for code in [401,403,412,429,451,-101,-111,-352,-403,-412,-509] {
+        check(Danmaku.stopRequests(Failure("blocked",code)),"687 no XML or adjacent requests after a refusal")
+    }
+    check(Danmaku.stopRequests(CancellationError()) && Danmaku.stopRequests(URLError(.userAuthenticationRequired)) &&
+          Danmaku.stopRequests(URLError(.userCancelledAuthentication)) && !Danmaku.stopRequests(URLError(.timedOut)) &&
+          !Danmaku.stopRequests(Failure("unavailable",503)),"687 separate cancellations and challenges from retryable failures")
+    do {
+        _ = try Danmaku.parse(Data([0x10,1]),rejectClosed:true)
+        check(false,"687 disabled server state must end online loading")
+    } catch {
+        check(Danmaku.restriction(error) == .closed && Danmaku.stopRequests(error),
+              "687 explicit server closure disables sending and skips XML")
+    }
+    do {
+        _ = try Danmaku.parse(Data([0x10,1,0x80]),rejectClosed:true)
+        check(false,"687 missing payload bytes must be detected")
+    } catch {
+        check(Danmaku.restriction(error) == nil,"687 a truncated reply cannot disable the composer")
+    }
+    check((try? Danmaku.parse(Data([0x1a,0]),rejectClosed:true)) == [] &&
+          (try? Danmaku.parse(Data([0x10,1]))) == [],"687 empty and closed data remain compatible with cache parsing")
+    check(Danmaku.restriction(Failure("auth",412)) == .denied &&
+          Danmaku.restriction(Failure("disabled",36704)) == .postingDisabled &&
+          Danmaku.restriction(Failure("forbidden",36711)) == .postingDisabled &&
+          Danmaku.restriction(Failure("missing",404)) == nil && Danmaku.restriction(URLError(.timedOut)) == nil &&
+          Danmaku.restriction(CancellationError()) == nil,"687 only an explicit server decision restricts posting")
+    let session = UUID()
+    let a = BulletWindow.Source(session:session,key:"A#1",cid:1,offline:false,aid:22)
+    let other = BulletWindow.Source(session:session,key:"B#2",cid:2,offline:false,aid:23)
+    var window = BulletWindow()
+    window.move(to:a,time:0,duration:30)
+    let pending = window.beginMetadata()!
+    window.move(to:a,time:1200,duration:30)
+    check(window.beginMetadata() == nil && window.next(now:0) == nil && window.metadata == pending,
+          "687 moving the clock while metadata loads cannot launch another request")
+    window.move(to:other,time:0,duration:7200)
+    window.move(to:a,time:1200,duration:30)
+    let current = window.beginMetadata()!
+    let stale = window.finishMetadata(pending,count:1,stop:true)
+    check(!stale && !window.stopped && window.metadata == current,"687 a stale A-B-A response cannot stop the new owner")
+    window.finishMetadata(current,count:16,stop:false)
+    window.move(to:a,time:1200,duration:30)
+    check(window.segments == [3,4,5] && window.beginMetadata() == nil,"687 CID total supersedes the previous short duration")
+    window.move(to:a,time:6900,duration:9000)
+    check(window.segments == [15,16],"687 authoritative metadata also clips an overlong duration")
+    let oldSegment = window.next(now:1)!
+    window.move(to:other,time:0,duration:7200)
+    let refused = window.beginMetadata()!
+    check(!window.accept(oldSegment,rows:[Bullet(text:"stale")],now:2) && window.metadata == refused,
+          "687 outgoing segment cannot replace metadata for the new CID")
+    window.finishMetadata(refused,count:2,stop:true)
+    check(window.stopped && window.next(now:200) == nil && window.beginMetadata() == nil,
+          "687 no automatic fallback or retry after a metadata refusal")
+    window.move(to:a,time:0,duration:720)
+    let unknown = window.beginMetadata()!
+    window.finishMetadata(unknown,count:nil,stop:false)
+    let early = window.next(now:3)!
+    window.move(to:a,time:360,duration:720)
+    let primary = window.next(now:4)!
+    check(primary.segment == 2 && !window.accept(early,rows:[Bullet(text:"late")],now:4) && window.pending == primary,
+          "687 on a two-segment seek the new anchor takes precedence even when both windows equal [1,2]")
+    window.accept(primary,rows:nil,now:4,stop:true)
+    check(window.stopped && window.next(now:999) == nil && window.rows.isEmpty,"687 denied segment cannot trigger neighbor retries")
+    let video = BulletWindow.Source(session:session,key:"C#3",cid:3,offline:false)
+    let first = Bullet(start:1,text:"one",id:"1")
+    let second = Bullet(start:360,text:"two",id:"2")
+    let third = Bullet(start:720,text:"three",id:"3")
+    window.move(to:video,time:0,duration:1440)
+    var shown = window.snapshot(replacing:BulletSnapshot())!
+    let firstRequest = window.next(now:5)!
+    window.accept(firstRequest,rows:[first],now:5)
+    shown = window.snapshot(replacing:shown)!
+    check(shown.rows == [first],"687 first anchor publishes before neighbors")
+    let secondRequest = window.next(now:5)!
+    window.accept(secondRequest,rows:[second],now:5)
+    shown = window.snapshot(replacing:shown)!
+    window.move(to:video,time:360,duration:1440)
+    check(window.snapshot(replacing:shown) == nil,"687 no interim renderer reset while prefetching segment 3")
+    let thirdRequest = window.next(now:6)!
+    window.accept(thirdRequest,rows:[third],now:6)
+    shown = window.snapshot(replacing:shown)!
+    window.move(to:video,time:720,duration:1440)
+    check(window.snapshot(replacing:shown) == nil && shown.rows == [first,second,third],
+          "687 a rolling window keeps the displayed anchor across eviction")
+    let failed = window.next(now:7)!
+    window.accept(failed,rows:nil,now:7)
+    shown = window.snapshot(replacing:shown)!
+    check(shown.rows == [second,third],"687 release the prior segment once a neighbor fails")
+    window.move(to:video,time:0,duration:1440)
+    window.move(to:video,time:720,duration:1440)
+    let back = window.next(now:8)!
+    window.accept(back,rows:[third],now:8)
+    check(failed.segment == 4 && back.segment == 3 && window.next(now:21.999) == nil,
+          "687 a quick excursion does not reset the missing segment retry deadline")
+    let retry = window.next(now:22)!
+    check(retry.segment == 4 && window.next(now:22) == nil,"687 one retry becomes eligible exactly after 15 seconds")
+    window.accept(retry,rows:[],now:22)
+    check(window.next(now:200) == nil && window.snapshot(replacing:shown) == nil,
+          "687 a valid empty retry does not flash the canvas or fetch again")
+    var slow = BulletWindow()
+    slow.move(to:video,time:360,duration:1440)
+    let slowCenter = slow.next(now:0)!
+    slow.accept(slowCenter,rows:nil,now:17)
+    let slowBefore = slow.next(now:17)!
+    slow.accept(slowBefore,rows:nil,now:34)
+    let untried = slow.next(now:34)!
+    check(untried.segment == 3,"687 two slow responses cannot starve an untried healthy neighbor")
+    slow.accept(untried,rows:[third],now:51)
+    check(slow.next(now:51)?.segment == 2,"687 once all neighbors have been tried retry the oldest eligible miss")
+    let offline = BulletWindow.Source(session:session,key:"C#3",cid:3,offline:true,aid:24)
+    window.move(to:offline,time:0,duration:50)
+    let local = window.next(now:30)!
+    window.accept(local,rows:nil,now:31)
+    check(window.beginMetadata() == nil && !local.allowXML && window.next(now:500) == nil &&
+          window.snapshot(replacing:shown)?.isEmpty == true,
+          "687 corrupt local media never contacts the network or spins a retry timer")
+}
+
+// D03 · AdvancedDanmakuParserTest, AdvancedDanmakuOverlay and SpecialDanmakuThermalPolicyTest.
+do {
+    func parseMode7(_ json:String) -> AdvancedDanmaku? {
+        AdvancedDanmakuParser.parse(json,startTimeMs:10_000)
+    }
+    func nearMode7(_ value:Double?,_ expected:Double) -> Bool { abs((value ?? .infinity)-expected) < 0.000001 }
+    let relative = parseMode7(#"[0.5,0.5,"",2,"相对路径",0,0,0,0,0,0,"","","1","M100,100l50,0l0,50"]"#)
+    check(relative?.path.count == 4 && nearMode7(relative?.path.last?.x,150.0/672) &&
+          nearMode7(relative?.path.last?.y,150.0/438),"mode 7 prepends the origin and applies relative commands")
+    let pixels = parseMode7(#"[0,0,"",2,"小数",0,0,0,0,2,0,"","","1","M 0,0 \n L 10.5, 21.25 \n l -3,2.5 1,1"]"#)
+    check(pixels?.path.count == 4 && nearMode7(pixels?.path.last?.x,8.5/672) &&
+          nearMode7(pixels?.path.last?.y,24.75/438),"mode 7 fractional path units are pixels, including repeated pairs and whitespace")
+    let clipped = parseMode7(#"[0,0,"",1,"边界",0,0,0,0,1,0,"","","1","M0,0 L700,-20 l-100,120"]"#)
+    check(nearMode7(clipped?.path.last?.x,600.0/672) && nearMode7(clipped?.path.last?.y,100.0/438),
+          "mode 7 relative cursor uses original coordinates outside the visible frame")
+    let malformed = parseMode7(#"[0,0,"",1,"非法",0,0,0,0,1,0,"","","1","M0,0 L10,10 100001,4 L80,90"]"#)
+    check(malformed?.path.count == 1,"mode 7 outlier rejects the incomplete command and stops at the previous command")
+    let flags = parseMode7(#"[" 336 ",219," 1 - 0 ",2,"字段",0,0,true,false,false,false,1,"",false]"#)
+    check(flags?.endX == 0.5 && flags?.endY == 0.5 && flags?.translationDurationMs == 2000 &&
+          flags?.noStroke == false && flags?.easing == .linear && flags?.alphaEnd == 0,
+          "mode 7 booleans are not coordinates or zero-valued easing and numeric one is not a stroke flag")
+    let linear = parseMode7(#"[0,0,"1-0",2,"旋转",90,90,336,219,2,0,true,"","0"]"#)
+    check(linear?.path.isEmpty == true && linear?.noStroke == true && linear?.position(at:1000).x == 0.375,
+          "mode 7 without a path interpolates the declared endpoints with easing")
+    let bounds = CGRect(x:12,y:30,width:800,height:400)
+    let glyphs = CGSize(width:40,height:20)
+    let pose = linear?.placement(media:11,bounds:bounds,text:glyphs)
+    check(pose?.center == CGPoint(x:332,y:190) && pose?.alpha == 0.5 && pose?.degrees == 90,
+          "mode 7 translates within the video and rotates about the text center, keeping a 90 degree yaw readable")
+    let before = linear?.placement(media:9.9,bounds:bounds,text:glyphs)
+    let after = linear?.placement(media:12.1,bounds:bounds,text:glyphs)
+    check(before?.center == CGPoint(x:32,y:40) && before?.alpha == 1 &&
+          after?.center == CGPoint(x:432,y:240) && after?.alpha == 0,
+          "mode 7 includes and clamps both 100 ms shoulders")
+    check(linear?.placement(media:9.899,bounds:bounds,text:glyphs) == nil &&
+          linear?.placement(media:12.101,bounds:bounds,text:glyphs) == nil,
+          "mode 7 hides immediately outside the padded animation window")
+    check(AdvancedDanmaku.fontSize(scale:0.1) == 7.5 && AdvancedDanmaku.fontSize(scale:1) == 25 &&
+          AdvancedDanmaku.fontSize(scale:8) == 50,"mode 7 uses the parser size and user scale independent of viewport width")
+
+    let delayed = DanmakuPlaybackTime(media:10,offset:4)
+    let early = DanmakuPlaybackTime(media:10,offset:-4)
+    check(delayed.standard == 6 && early.standard == 14 && delayed.media == early.media,
+          "mode 7 follows the media clock, only ordinary rows use dmOffset")
+    check(delayed.next(ordinary:9,advanced:11) == 11 && early.next(ordinary:15,advanced:12) == 11 &&
+          delayed.next(ordinary:8,advanced:nil) == 12,"next wake compares both types in media seconds")
+    check(DanmakuPlaybackTime(media:4,offset:99).standard == 0 && DanmakuPlaybackTime(media:4,offset:-99).standard == 64,
+          "ordinary offset is limited to a minute and cannot make playback negative")
+    let window = TimedDanmakuWindow([linear].compactMap { $0 }) { $0.displayWindow }
+    let pending = window.sample(at:9.899)
+    let onScreen = window.sample(at:9.9)
+    check(pending.items.isEmpty && pending.next == 9.9 && onScreen.items.count == 1 && onScreen.next == nil,
+          "advanced rows and next wake belong to a single window sample")
+    check(window.sample(at:12.1).items.count == 1 && window.sample(at:12.101).items.isEmpty &&
+          window.sample(at:8).next == 9.9,"mode 7 window rewinds without leaking a previous frame")
+
+    check(DanmakuFramePulse.interval(thermal:.normal,count:36) == 0 &&
+          DanmakuFramePulse.interval(thermal:.elevated,count:12) == 0.014583333 &&
+          DanmakuFramePulse.interval(thermal:.elevated,count:13) == 0.029166667 &&
+          DanmakuFramePulse.interval(thermal:.critical,count:1) == 0.029166667,
+          "special frame interval follows the 12-object threshold with VSync jitter tolerance")
+    var pulse = DanmakuFramePulse()
+    pulse.step(timestamp:1,media:10,jump:1,thermal:.elevated,count:13)
+    pulse.step(timestamp:1.016,media:10.016,jump:1,thermal:.elevated,count:13)
+    check(pulse.serial == 2 && pulse.specialTime(moving:true,jump:1,media:10.016) == 10,
+          "a dense elevated frame holds advanced animation only")
+    pulse.step(timestamp:1.033,media:10.033,jump:1,thermal:.elevated,count:13)
+    check(pulse.specialTime(moving:true,jump:1,media:10.033) == 10.033 &&
+          pulse.specialTime(moving:false,jump:1,media:10.05) == nil &&
+          pulse.specialTime(moving:true,jump:2,media:10.02) == nil,
+          "special animation advances on a permitted frame and releases on pause or seek")
+    pulse.step(timestamp:1.034,media:5,jump:2,thermal:.critical,count:1)
+    check(pulse.specialTime(moving:true,jump:2,media:5) == 5,"mode 7 seeks immediately across a held frame")
+    pulse.step(timestamp:1.035,media:5.001,jump:2,thermal:.critical,count:0)
+    check(pulse.specialTime(moving:true,jump:2,media:5.001) == nil,"empty window releases thermal hold for the next row")
+}
+
+// D04 · e44cced2a DanmakuClickCapture, DanmakuContextMenu, DanmakuReportParityPolicyTest
+do {
+    let revision = UUID(),size = CGSize(width:320,height:180)
+    let point = CGPoint(x:15,y:12),rect = CGRect(x:0,y:0,width:80,height:22)
+    let rows = [Bullet(start:1,text:"看 01:00",userID:" aBc ",id:"31",likes:7),
+                Bullet(start:2,text:"看 01:00",userID:"123",id:"32",likes:2)]
+    let first = BulletOptions().visible(rows)[0]
+    let next = Bullet(start:1.1,text:"下一条",id:"33")
+    let hits = BulletHitMap()
+    hits.publish([.init(rect:rect,row:next),.init(rect:rect,row:first)],at:1,revision:revision,size:size)
+    check(hits.capture(point,at:2,revision:revision,size:size) == nil,"tap rejects stale canvas time")
+    check(hits.capture(point,at:1,revision:UUID(),size:size) == nil,"tap rejects stale source")
+    check(hits.capture(point,at:1,revision:revision,size:.zero) == nil,"tap rejects stale viewport")
+    let token = hits.capture(point,at:1,revision:revision,size:size)!
+    hits.publish([.init(rect:rect,row:next)],at:1.3,revision:revision,size:size)
+    check(hits.frozen(revision:revision,size:size)?.row.id == "31","touch-down freezes the topmost row")
+    let chosen = hits.confirm(token,revision:revision,size:size)
+    check(chosen?.text == "看 01:00 x2" && chosen?.rawText == "看 01:00" && chosen?.likes == 9,"moving rows do not replace the merged tap while a double tap is pending")
+    check(hits.confirm(token,revision:revision,size:size) == nil,"tap confirmation is single-use")
+    check(hits.frozen(revision:revision,size:size)?.row == chosen,"confirmed row is held while the menu is open")
+    hits.release(token)
+    check(hits.frozen(revision:revision,size:size) == nil,"dismiss releases the confirmed row")
+    let cancelled = hits.capture(point,at:1.3,revision:revision,size:size)!
+    hits.release(cancelled)
+    check(hits.confirm(cancelled,revision:revision,size:size) == nil,"cancelled drags and double taps cannot open a menu")
+    let fresh = hits.capture(point,at:1.3,revision:revision,size:size)!
+    hits.release(cancelled)
+    check(hits.frozen(revision:revision,size:size)?.row == next,"late cancellation cannot release another touch")
+    check(hits.confirm(fresh,revision:revision,size:.zero) == nil,"orientation change invalidates pending capture")
+    let old = hits.capture(point,at:1.3,revision:revision,size:size)!
+    hits.clear()
+    hits.publish([.init(rect:rect,row:next)],at:1.3,revision:revision,size:size)
+    check(hits.confirm(old,revision:revision,size:size) == nil,"hiding and restoring a layer cannot revive its pending tap")
+
+    let previousMap = BulletHitMap()
+    previousMap.publish([.init(rect:rect,row:first)],at:3,revision:revision,size:size)
+    let pendingID = previousMap.capture(point,at:3,revision:revision,size:size)!
+    let replacementMap = BulletHitMap()
+    previousMap.publish([.init(rect:rect,row:first)],at:3,revision:revision,size:size)
+    check(replacementMap.confirm(pendingID,revision:revision,size:size) == nil &&
+          replacementMap.frozen(revision:revision,size:size) == nil,"D04 an old canvas cannot move its touch into a new playhead")
+    check(Danmaku.postProgress(359.9999) == 359999 && Danmaku.postProgress(360) == 360000 &&
+          Danmaku.postProgress(.infinity) == nil && Danmaku.postProgress(-1) == nil,
+          "D04 the server and the echo use the same millisecond before a segment boundary")
+    let action = DanmakuInteractionPolicy.self
+    check(action.jumpSeconds(first.rawText,duration:120) == 60,"jump comes from the merged original, not the displayed count")
+    check(action.jumpSeconds("🎬 1:02:03 好看",duration:4000) == 3723,"three-part danmaku timestamp")
+    check(action.jumpSeconds("99:59",duration:6000) == 5999,"two-part timestamp accepts up to 99 minutes")
+    check(["00:00","02:00","02:01","01:99","100:00","1:2",":1:00","1:00:","1:60:00","01:01:60","1:00:01:02"].allSatisfy {
+        action.jumpSeconds($0,duration:120) == nil
+    },"reject invalid and out-of-video timestamps")
+    check(action.jumpSeconds("100:00",duration:99999) == nil && action.jumpSeconds("1:60:00",duration:99999) == nil,"never take a suffix of malformed timestamps")
+    check(action.jumpSeconds("01:00",duration:.nan) == nil && action.jumpSeconds("01:00",duration:0) == nil,"unknown duration cannot seek")
+    let block = action.keyword(first.rawText)!
+    check(BulletOptions(words:block).visible(rows).isEmpty,"block merged original before remerging")
+    for raw in ["regex:.*","/foo/","@user","uid:123","一，二","A,B","abc\nregex:.*","[\"hello\"]"] {
+        let rule = action.keyword(raw)!
+        let stored = DanmakuRules.append("原有",rule:rule)
+        check(DanmakuRules.parse(stored) == ["原有",rule] && DanmakuRules.matches(content:raw,rule:rule),"literal keyword roundtrip \(raw)")
+        check(!DanmakuRules.matches(content:"foo",rule:rule,userHash:"123"),"comment cannot inject a block rule \(raw)")
+    }
+    let sender = action.sender(first,mid:123)!
+    check(sender == "uid:aBc" && BulletOptions(words:sender).visible(rows) == [rows[1]],"trim opaque hash and rebuild from the remaining sender")
+    check(action.sender(rows[1],mid:123) == nil && action.sender(rows[1],mid:456) == "hash:123","do not block self, keep numeric hashes explicit")
+    check(action.sender(Bullet(userID:"xx\nregex:.*"),mid:0) == nil && action.sender(Bullet(userID:"abc",isSelf:true),mid:0) == nil,"refuse line injection and local echoes")
+}
+
+do {
+    let cancelled = URLError(.cancelled)
+    let origin = BulletWindow.Source(session:UUID(),key:"retry#1",cid:1,offline:false,aid:42)
+    var page = BulletWindow()
+    page.move(to:origin,time:0,duration:60)
+    check(Danmaku.stopRequests(cancelled) && Danmaku.restriction(cancelled) == nil,
+          "cancel does not switch to XML or permanently stop the segment window")
+    if let info = page.beginMetadata() {
+        page.finishMetadata(info,count:nil,stop:Danmaku.restriction(cancelled) != nil)
+    } else { check(false,"expected the initial segment index request") }
+    if let request = page.next(now:0) {
+        page.accept(request,rows:nil,now:1,stop:Danmaku.restriction(cancelled) != nil)
+        check(!page.stopped && page.next(now:15.99) == nil,"a cancelled segment still respects the retry deadline")
+        check(page.next(now:16)?.segment == 1,"cancelled URL session may recover on this CID")
+    } else { check(false,"cancelled metadata may still use the duration hint") }
+}
 do {
     typealias Placement = DanmakuRenderPolicy.Placement
     let inline = CGSize(width:402,height:227)

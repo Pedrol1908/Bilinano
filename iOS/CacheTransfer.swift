@@ -101,19 +101,26 @@ enum CacheTransfer {
                 let url = dir.appendingPathComponent(CacheInventory.file(n))
                 do {
                     let data:Data
-                    if size(url) > 0 && size(url) <= ChunkRange.size,let previous = try? Data(contentsOf:url),
-                       (try? Danmaku.parse(previous)) != nil {
+                    // A zero-byte protobuf is a valid, successfully cached
+                    // empty segment. Missing files and directories are not.
+                    if (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile) == true,
+                       size(url) <= ChunkRange.size,let previous = try? Data(contentsOf:url),
+                       (try? Danmaku.parseOnline(previous)) != nil {
                         data = previous
                     } else {
                         data = try await Service.shared.segment(cid:job.item.cid,number:n,wifi:wifi)
-                        guard !data.isEmpty,data.count <= ChunkRange.size else { throw Failure("无可用弹幕分段") }
-                        _ = try Danmaku.parse(data)
+                        guard data.count <= ChunkRange.size else { throw Failure("弹幕分段过大") }
+                        _ = try Danmaku.parseOnline(data)
                         try data.write(to:url,options:.atomic)
                     }
                     output.size += Int64(data.count)
                     output.segments.insert(n)
                     failures = 0
-                } catch { try Task.checkCancellation(); failures += 1 }
+                } catch {
+                    try Task.checkCancellation()
+                    if Danmaku.stopRequests(error) { break }
+                    failures += 1
+                }
             }
         }
         try Task.checkCancellation()

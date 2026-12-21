@@ -17,7 +17,7 @@ struct BulletPreferences: View {
     @AppStorage("dmSuppress") private var suppress = 0
     @AppStorage("dmAdvanced") private var advanced = true
     @AppStorage("dmOffset") private var offset = 0.0
-    @AppStorage("dmTap") private var tap = false
+    @AppStorage("dmTap") private var tap = true
     @AppStorage("dmRefreshMode") private var refreshMode = 0
     @State private var importing = false
     var body: some View {
@@ -29,7 +29,7 @@ struct BulletPreferences: View {
                     Text("流畅 · 最高刷新率").tag(2)
                 }
                 Toggle("显示高级弹幕",isOn:$advanced)
-                Toggle("点按弹幕查看和屏蔽",isOn:$tap)
+                Toggle("点按弹幕查看、跳转和屏蔽",isOn:$tap)
                 Stepper("时间偏移 \(offset, specifier: "%+.1f") 秒",value:$offset,in:-60...60,step:0.1)
                 if offset != 0 { Button("恢复同步") { offset = 0 } }
             }
@@ -239,11 +239,15 @@ struct SendBullet: View {
                         Text("橙色").tag(0xFF9900); Text("粉色").tag(0xFF6699)
                     }
                 }
-                if let message { Text(message).foregroundStyle(.red) }
+                if let restriction = engine.bulletSendingRestriction { Text(restriction).foregroundStyle(.red) }
+                else if let message { Text(message).foregroundStyle(.red) }
             }.disabled(sending).navigationTitle("发送弹幕").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement:.cancellationAction) { Button("取消") { close() }.disabled(sending) }
-                    ToolbarItem(placement:.confirmationAction) { Button("发送") { Task { await send() } }.disabled(sending || text.trimmed.isEmpty) }
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("发送") { Task { await send() } }
+                            .disabled(sending || text.trimmed.isEmpty || engine.bulletSendingRestriction != nil)
+                    }
                 }
         }.interactiveDismissDisabled(sending).presentationDetents([.medium,.large])
         .onAppear {
@@ -256,23 +260,28 @@ struct SendBullet: View {
     private func send() async {
         guard !sending else { return }
         guard let me = library.account,me.id == owner,let target,target == engine.postingTarget(for:item,user:me.id),
-              time.isFinite,time >= 0,time <= Double(Int32.max)/1000 else {
+              let scope = target.scope,scope.accepts(library.historyScope,loggedIn:me.id),
+              let progress = Danmaku.postProgress(time) else {
             message = "登录或播放内容已变化，请重新打开发送窗口"
             return
         }
         sending = true; defer { sending = false }
-        let params = ["oid":String(item.cid),"aid":String(item.aid),"type":"1","msg":text.trimmed,"progress":String(Int(time*1000)),
+        let params = ["oid":String(item.cid),"aid":String(item.aid),"type":"1","msg":text.trimmed,"progress":String(progress),
                       "color":String(color),"fontsize":String(size),"mode":String(mode),"pool":"0","plat":"1"]
         do {
-            let data = try await Service.shared.owned(.sendDanmaku,params,user:me.id)
+            let data = try await Service.shared.scopedRequest(.sendDanmaku,params,scope:scope)
             guard !Task.isCancelled,library.account?.id == me.id,target == engine.postingTarget(for:item,user:me.id) else {
                 close()
                 return
             }
-            engine.echoBullet(.confirmed(data,text:text.trimmed,time:engine.bulletTime,mode:mode,
+            engine.echoBullet(.confirmed(data,text:text.trimmed,time:Double(progress)/1000,mode:mode,
                 size:size,color:color,uid:me.id),target:target)
             close()
-        } catch { message = error.localizedDescription }
+        } catch {
+            guard !Task.isCancelled,target == engine.postingTarget(for:item,user:me.id) else { return }
+            engine.noteBulletRefusal(error,target:target)
+            message = engine.bulletSendingRestriction == nil ? error.localizedDescription : nil
+        }
     }
 }
 struct VideoSummary: View {

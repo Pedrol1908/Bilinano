@@ -223,6 +223,7 @@ actor Service {
         var request = URLRequest(url: url)
         request.allowsCellularAccess = !wifi
         if api.url == Endpoint.getSearchSuggest.url { request.timeoutInterval = 1.8 }
+        if api.url == Endpoint.getDanmakuView.url { request.timeoutInterval = 3 }
         if api.url == Endpoint.getPlayerInfo.url,override != nil { request.timeoutInterval = 3 }
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         let page = WebContext(url,owner:session["DedeUserID"])
@@ -421,25 +422,25 @@ actor Service {
     // Story recommendations and their signed HOME fallback are bound to this same login.
     func scopedRequest(_ api:Endpoint,_ fields:[String:String],scope:HistoryScope,signed:Bool = false) async throws -> Wire {
         let requestGeneration = generation
-        func validate() throws {
-            try Task.checkCancellation()
-            guard generation == requestGeneration else { throw CancellationError() }
-            if scope.primary > 0 {
-                let profile = try SessionVault.read()
-                guard profile.scope == scope,cookies["DedeUserID"] == String(scope.primary),
-                      let session = cookies["SESSDATA"],!session.isEmpty,profile.current["SESSDATA"] == session else {
-                    throw CancellationError()
-                }
-            } else if api.post || cookies["DedeUserID"]?.isEmpty == false || cookies["SESSDATA"]?.isEmpty == false {
-                throw CancellationError()
-            }
-        }
-        try validate()
+        try validateSession(scope,version:requestGeneration,writing:api.post)
         let response:Wire
         if api.post { response = try await owned(api,fields,user:scope.primary) }
         else { response = try await request(api,fields,signed:signed) }
-        try validate()
+        try validateSession(scope,version:requestGeneration,writing:api.post)
         return response
+    }
+    private func validateSession(_ scope:HistoryScope,version:Int,writing:Bool = false) throws {
+        try Task.checkCancellation()
+        guard generation == version else { throw CancellationError() }
+        if scope.primary > 0 {
+            let profile = try SessionVault.read()
+            guard profile.scope == scope,cookies["DedeUserID"] == String(scope.primary),
+                  let session = cookies["SESSDATA"],!session.isEmpty,profile.current["SESSDATA"] == session else {
+                throw CancellationError()
+            }
+        } else if writing || cookies["DedeUserID"]?.isEmpty == false || cookies["SESSDATA"]?.isEmpty == false {
+            throw CancellationError()
+        }
     }
     // The account, CSRF and the fields covered by WBI must belong to one session.
     func likeRoom(_ target:LiveLikeTarget,count:Int) async throws {
@@ -510,8 +511,20 @@ actor Service {
               data.count <= 2_000_000 else { return nil }
         return try ProgressHeat(data:Wire(data:data),duration:duration)
     }
-    func segment(cid: Int, number: Int, wifi:Bool = false) async throws -> Data {
-        try await exchange(.getDanmakuSeg, ["type":"1","oid":"\(cid)","segment_index":"\(number)"],wifi:wifi).0
+    func danmakuSegmentCount(cid:Int,aid:Int,scope:HistoryScope) async throws -> Int? {
+        guard cid > 0,aid > 0 else { return nil }
+        let version = generation
+        try validateSession(scope,version:version)
+        let data = try await exchange(.getDanmakuView,["type":"1","oid":String(cid),"pid":String(aid)]).0
+        try validateSession(scope,version:version)
+        return try Danmaku.metadataCount(data)
+    }
+    func segment(cid: Int, number: Int, wifi:Bool = false,scope:HistoryScope? = nil) async throws -> Data {
+        let version = generation
+        if let scope { try validateSession(scope,version:version) }
+        let bytes = try await exchange(.getDanmakuSeg, ["type":"1","oid":"\(cid)","segment_index":"\(number)"],wifi:wifi).0
+        if let scope { try validateSession(scope,version:version) }
+        return bytes
     }
     func fallbackBullets(cid:Int) async throws -> Data {
         guard cid > 0 else { throw Failure("无效的弹幕分段") }

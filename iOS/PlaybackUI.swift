@@ -26,55 +26,57 @@ private struct PlayerFrameSheet:View {
     }
 }
 
-struct BulletSelection:Identifiable {
-    let id = UUID()
+final class BulletSelection:Identifiable {
+    let id:UUID
     let row:Bullet
-}
-
-// The single-tap recognizer reads the last drawn rectangles. The transparent
-// overlay never intercepts drags, double taps, the scrubber, or VoiceOver.
-final class BulletHitMap:@unchecked Sendable {
-    struct Hit {
-        let rect:CGRect
-        let row:Bullet
+    private let hits:BulletHitMap
+    init(id:UUID,row:Bullet,hits:BulletHitMap) {
+        self.id = id
+        self.row = row
+        self.hits = hits
     }
-    private let lock = NSLock()
-    private var hits:[Hit] = []
-    private var revision:UUID?
-    private var time = 0.0
-    func clear() {
-        lock.withLock { hits = []; revision = nil }
-    }
-    func publish(_ drawn:[Hit],at time:Double,revision:UUID) {
-        lock.withLock { self.hits = drawn; self.time = time; self.revision = revision }
-    }
-    func pick(_ point:CGPoint,at time:Double,revision:UUID) -> Bullet? {
-        lock.withLock {
-            guard self.revision == revision,abs(self.time-time) < 0.4 else { return nil }
-            return hits.last { $0.rect.contains(point) }?.row
-        }
-    }
+    deinit { hits.release(id) }
 }
 
 struct BulletMenu:View {
-    let row:Bullet
+    let selection:BulletSelection
+    let engine:Transport
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @AppStorage("dmWords") private var words = ""
+    private var row:Bullet { selection.row }
+    private func block(_ rule:String) {
+        guard engine.selectedBullet?.id == selection.id else { return }
+        words = DanmakuRules.append(words,rule:rule)
+        dismiss()
+    }
     var body:some View {
+        let rules = DanmakuRules.parse(words)
         NavigationStack {
             List {
                 Text(row.rawText).textSelection(.enabled)
                 if row.likes > 0 { Label("\(row.likes)",systemImage:"hand.thumbsup") }
                 if row.duplicateCount > 1 { Label("相同内容 \(row.duplicateCount) 条",systemImage:"square.stack") }
-                if !row.userID.isEmpty,!row.mine(library.account?.id ?? 0) {
-                    let filtered = DanmakuRules.appendUserHash(words,userHash:row.userID)
-                    if DanmakuRules.parse(filtered) != DanmakuRules.parse(words) {
-                        Button("屏蔽该用户的弹幕",role:.destructive) {
-                            words = filtered
-                            dismiss()
-                        }
+                Button("复制弹幕",systemImage:"doc.on.doc") {
+                    UIPasteboard.general.string = row.rawText
+                    dismiss()
+                }
+                if !engine.live,engine.ready,
+                   let seconds = DanmakuInteractionPolicy.jumpSeconds(row.rawText,duration:engine.duration) {
+                    Button("跳转到 \(Format.clock(seconds))",systemImage:"play.circle") {
+                        guard engine.selectedBullet?.id == selection.id,engine.ready,!engine.live,
+                              Double(seconds) < engine.duration else { return }
+                        engine.seek(Double(seconds))
+                        dismiss()
                     }
+                }
+                if let keyword = DanmakuInteractionPolicy.keyword(row.rawText) {
+                    Button("屏蔽包含这段文字的弹幕",role:.destructive) { block(keyword) }
+                        .disabled(rules.contains(keyword))
+                }
+                if let sender = DanmakuInteractionPolicy.sender(row,mid:library.account?.id ?? 0) {
+                    Button("屏蔽该用户的弹幕",role:.destructive) { block(sender) }
+                        .disabled(rules.contains(sender))
                 }
             }
             .navigationTitle("弹幕详情").navigationBarTitleDisplayMode(.inline)
@@ -91,6 +93,8 @@ struct BulletOverlay: View {
     var chrome = BulletChrome()
     var paint = true
     var renderProbe:DanmakuRenderProbe? = nil
+    var playback:DanmakuPlaybackTime? = nil
+    var specialTime:Double? = nil
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("dmWords") private var words = ""
     @AppStorage("dmTop") private var top = false
@@ -105,7 +109,7 @@ struct BulletOverlay: View {
     @AppStorage("dmCount") private var count = 2
     @AppStorage("dmSuppress") private var suppress = 0
     @AppStorage("dmAdvanced") private var advanced = true
-    @AppStorage("dmTap") private var tap = false
+    @AppStorage("dmTap") private var tap = true
     @State private var prepared:BulletPresentation?
     private struct Key:Equatable {
         let revision:UUID
@@ -115,12 +119,22 @@ struct BulletOverlay: View {
         let options = BulletOptions(words:words,top:top,bottom:bottom,scroll:scroll,color:color,
             merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced)
         let key = Key(revision:snapshot.revision,options:options)
+        let timeline = paint && time.isFinite && prepared?.revision == key.revision &&
+            prepared?.options == options ? prepared : nil
+        let clock = playback ?? DanmakuPlaybackTime(media:time)
+        let media = specialTime ?? clock.media
+        let special = timeline?.advanced.sample(at:media)
         // Capture this frame's order here, before Canvas schedules drawing.
         let issued = DispatchTime.now().uptimeNanoseconds
         Canvas { context,size in
-            guard paint,let prepared,prepared.revision == key.revision,prepared.options == options,
-                  time.isFinite,size.width > 0,size.height > 0 else { return }
-            draw(prepared,issued:issued,in:&context,size:size)
+            guard let timeline,let special,size.width > 0,size.height > 0 else { return }
+            draw(timeline,issued:issued,in:&context,size:size,clock:clock,special:special)
+        }
+        .overlay {
+            if let special,!special.items.isEmpty {
+                AdvancedBulletCanvas(rows:special.items,revision:key.revision,options:options,
+                    media:media,videoBounds:videoBounds,scale:scale).equatable()
+            }
         }
         .task(id:key) {
             hits?.clear()
@@ -130,10 +144,12 @@ struct BulletOverlay: View {
         }
         .onDisappear { hits?.clear() }
         .onChange(of:paint) { if !paint { hits?.clear() } }
+        .onChange(of:tap) { if !tap { hits?.clear() } }
         .opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private func draw(_ timeline:BulletPresentation,issued:UInt64,in context:inout GraphicsContext,size:CGSize) {
+    private func draw(_ timeline:BulletPresentation,issued:UInt64,in context:inout GraphicsContext,size:CGSize,
+                      clock:DanmakuPlaybackTime,special:TimedDanmakuWindow<Bullet>.Frame) {
         var visibleCount = 0
         let speed = max(3.0,min(duration,14.0))
         let fontScale = max(0.6,min(scale,2.0))
@@ -144,13 +160,16 @@ struct BulletOverlay: View {
         var drawn:[BulletHitMap.Hit] = []
         var standard = context
         standard.addFilter(.shadow(color:.black.opacity(0.9),radius:1,x:1,y:1))
+        let frozen = tap ? hits?.frozen(revision:timeline.revision,size:size) : nil
+        func styled(_ row:Bullet) -> Text {
+            Text(row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
+                weight:row.bold ? .heavy : .semibold)).foregroundColor(Color(pai:row.color))
+        }
         for row in timeline.active(at:time,duration:max(4,speed)) {
             let elapsed = time - row.start
             let pinned = row.mode == 4 || row.mode == 5
             guard elapsed < (pinned ? 4 : speed) else { continue }
-            let text = Text(row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
-                weight:row.bold ? .heavy : .semibold)).foregroundColor(Color(pai:row.color))
-            let resolved = standard.resolve(text)
+            let resolved = standard.resolve(styled(row))
             let metrics = resolved.measure(in:CGSize(width:6000,height:120))
             guard band.height >= metrics.height else { continue }
             let center:CGPoint
@@ -169,6 +188,7 @@ struct BulletOverlay: View {
                 guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
                 center = CGPoint(x:row.mode == 6 ? size.width-x : x,y:y)
             }
+            if let frozen,row == frozen.row { continue }
             standard.draw(resolved,at:center)
             visibleCount += 1
             if tap {
@@ -176,27 +196,15 @@ struct BulletOverlay: View {
                 drawn.append(.init(rect:rect.insetBy(dx:-2,dy:-3),row:row))
             }
         }
-        hits?.publish(drawn,at:time,revision:timeline.revision)
-        let bounds = videoBounds.isEmpty || videoBounds.isInfinite ? CGRect(origin:.zero,size:size) : videoBounds
-        for row in timeline.advanced.active(at:time) {
-            guard let spec = row.advanced,let ms = Int(exactly:((time-row.start)*1000).rounded(.down)),
-                  ms >= 0,ms < spec.durationMs else { continue }
-            var layer = context
-            layer.clip(to:Path(bounds))
-            let point = spec.position(at:ms)
-            layer.translateBy(x:bounds.minX + point.x*bounds.width,y:bounds.minY + point.y*bounds.height)
-            layer.opacity = spec.alpha(at:ms)
-            layer.rotate(by:.degrees(spec.rotateZ.truncatingRemainder(dividingBy:360)))
-            let yaw = spec.rotateY.truncatingRemainder(dividingBy:360) * .pi / 180
-            layer.scaleBy(x:cos(yaw),y:1)
-            if !spec.noStroke { layer.addFilter(.shadow(color:.black,radius:1,x:1,y:1)) }
-            let font = max(8,min(120,CGFloat(row.size)*bounds.width/672*fontScale))
-            let text = Text(row.text).font(.system(size:font,weight:row.bold ? .bold : .regular))
-                .foregroundColor(Color(pai:row.color))
-            layer.draw(text,at:CGPoint.zero,anchor:.topLeading)
+        if let frozen {
+            let center = CGPoint(x:frozen.rect.midX,y:frozen.rect.midY)
+            standard.draw(styled(frozen.row),at:center)
+            // The player may stay paused after dismissal without another frame.
+            drawn.append(frozen)
             visibleCount += 1
         }
-        renderProbe?.publish(issued:issued,visible:visibleCount,at:time,timeline:timeline)
+        hits?.publish(drawn,at:time,revision:timeline.revision,size:size)
+        renderProbe?.publish(issued:issued,visible:visibleCount,clock:clock,timeline:timeline,special:special)
     }
 }
 
@@ -1123,7 +1131,8 @@ struct DetailPlayer: View {
         .sheet(isPresented:$videoNotes) { VideoNoteSheet(item:entry,time:Int(engine.clock)) }
         .sheet(isPresented:$sendingDM) { SendBullet(item:entry,engine:engine) }
         .sheet(item:Binding(get:{ engine.selectedBullet },set:{ engine.selectedBullet = $0 })) { selection in
-            BulletMenu(row:selection.row)
+            BulletMenu(selection:selection,engine:engine)
+                .onDisappear { engine.bulletHits.release(selection.id) }
         }
         .sheet(item:$updatingFolders) { request in
             VideoFolderSheet(target:request,engine:engine) { present in

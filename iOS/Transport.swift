@@ -595,38 +595,54 @@ import MediaPlayer
         guard !offline || copy != nil else { return }
         // Give the player and its current segment priority.
         do { try await Task.sleep(for:.milliseconds(750)) } catch { return }
-        guard !Task.isCancelled,key == heatKey else { return }
+        guard !Task.isCancelled,key == heatKey,historyScope == library?.historyScope else { return }
         var result:ProgressHeat?
         if !offline {
-            result = try? await Service.shared.progressHeat(item,duration:total)
+            do { result = try await Service.shared.progressHeat(item,duration:total) }
+            catch { if Danmaku.stopRequests(error) { return } }
         }
         guard !Task.isCancelled,key == heatKey,historyScope == library?.historyScope else { return }
         if result == nil {
-            result = await Self.density(item.cid,duration:total,local:copy)
+            guard let identity = bulletSource,identity.cid == item.cid,
+                  bulletRestriction?.source != identity else { return }
+            do {
+                result = try await Self.density(identity,duration:total,local:copy) { [weak self] in
+                    guard let self,key == self.heatKey,identity == self.bulletSource else { return false }
+                    return self.bulletRestriction?.source != identity
+                }
+            } catch {
+                if !Task.isCancelled,!identity.offline,key == heatKey {
+                    noteBulletRefusal(error,target:identity)
+                }
+                return
+            }
         }
         guard !Task.isCancelled,key == heatKey,historyScope == library?.historyScope else { return }
         heat = result
         refreshHighlights()
     }
-    private nonisolated static func density(_ cid:Int,duration:Double,local:SavedVideo?) async -> ProgressHeat? {
+    private nonisolated static func density(_ target:BulletWindow.Source,duration:Double,local:SavedVideo?,
+                                           current:@MainActor @Sendable () -> Bool) async throws -> ProgressHeat? {
         guard var bins = DanmakuDensity(duration:duration) else { return nil }
         let count = CacheInventory.count(duration:Int(ceil(duration)))
         // Reduce each segment immediately so long videos don't retain every comment.
         for section in 1...count {
-            if Task.isCancelled { return nil }
+            guard !Task.isCancelled,await current() else { return nil }
             let rows:[Bullet]
             do {
                 if let local {
                     rows = try await CacheTransfer.bullets(local,segment:section)
                 } else {
-                    let data = try await Service.shared.segment(cid:cid,number:section)
-                    rows = try Danmaku.parse(data)
+                    guard !target.offline,let scope = target.scope else { return nil }
+                    let data = try await Service.shared.segment(cid:target.cid,number:section,scope:scope)
+                    rows = try Danmaku.parseOnline(data)
                 }
             } catch {
                 if Task.isCancelled { return nil }
-                if let failure = error as? Failure,[401,403,412,429].contains(failure.code) { return nil }
+                if Danmaku.stopRequests(error) { throw error }
                 continue
             }
+            guard !Task.isCancelled,await current() else { return nil }
             for row in rows { bins.add(row.start) }
         }
         return bins.heat
@@ -654,8 +670,18 @@ import MediaPlayer
     }
     private(set) var bullets = BulletSnapshot()
     var bulletChrome = BulletChrome()
-    @ObservationIgnored let bulletHits = BulletHitMap()
-    var selectedBullet:BulletSelection?
+    private(set) var bulletHits = BulletHitMap()
+    var selectedBullet:BulletSelection? {
+        didSet {
+            if oldValue != nil && selectedBullet == nil { bulletHits = BulletHitMap() }
+        }
+    }
+    func invalidateBulletTouch() {
+        // Pending recognizers compare map identity. Detached canvases can
+        // finish a draw but cannot write into the replacement map.
+        if selectedBullet != nil { selectedBullet = nil }
+        else { bulletHits = BulletHitMap() }
+    }
     private(set) var resumeSuggestion: ResumeSuggestion?
     var suggestion: (cid: Int, position: Int)? {
         resumeSuggestion.map { (cid: $0.cid, position: $0.positionMs / 1000) }
@@ -696,6 +722,7 @@ import MediaPlayer
         let resume = relatedPlaybackIntent
         pause()
         displacedIntent = resume
+        resetBullets()
     }
     var canShowDrawer:Bool {
         guard let source,let library else { return false }
@@ -932,6 +959,18 @@ import MediaPlayer
     @ObservationIgnored private var monitor: Task<Void,Never>?
     @ObservationIgnored private var comments: Task<Void,Never>?
     @ObservationIgnored private var bulletWindow = BulletWindow()
+    private var postDisabledFor:BulletWindow.Source?
+    private var bulletRestriction:(source:BulletWindow.Source,reason:Danmaku.Restriction)?
+    func noteBulletRefusal(_ error:Error,target:BulletWindow.Source) {
+        guard target == bulletSource,let reason = Danmaku.restriction(error) else { return }
+        if reason == .postingDisabled {
+            // The video does not allow posting. Existing rows remain readable.
+            postDisabledFor = target
+            return
+        }
+        bulletRestriction = (target,reason)
+        resetBullets()
+    }
     @ObservationIgnored private var bulletDurationGate = BulletDurationGate()
     @ObservationIgnored private var consumedCuts = Set<EpisodeCut.Kind>()
     @ObservationIgnored private var lastSaved = 0
@@ -2393,11 +2432,7 @@ import MediaPlayer
         let now = ProcessInfo.processInfo.systemUptime
         if remoteSession != nil,(now - remoteUpdateTime >= 1 || remotePlaying != playing) { updateNowPlaying() }
         if story != nil { updateStory() }
-        if !audioOnly && !live && UserDefaults.standard.object(forKey:"danmaku") as? Bool != false {
-            fetchBullets()
-        } else if bulletWindow.source != nil || bulletDurationGate.waiting {
-            resetBullets()
-        }
+        fetchBullets()
         return true
     }
 
@@ -2535,13 +2570,25 @@ import MediaPlayer
     }
 
     private var bulletSource:BulletWindow.Source? {
-        guard let item = source,item.cid > 0,item.episodeHidesBullets != true,!live,!audioOnly,let library,
+        guard displacedIntent == nil,let item = source,item.cid > 0,item.episodeHidesBullets != true,!live,!audioOnly,let library,
               historyScope == library.historyScope,owner == library.account?.id else { return nil }
-        return .init(session:iteration,key:item.key,cid:item.cid,offline:offline || localCopy != nil)
+        return .init(session:iteration,key:item.key,cid:item.cid,offline:offline || localCopy != nil,
+                     aid:item.aid,scope:historyScope)
+    }
+    private var activeBulletSource:BulletWindow.Source? {
+        guard let identity = bulletSource,bulletRestriction?.source != identity,
+              UserDefaults.standard.object(forKey:"danmaku") as? Bool != false else { return nil }
+        return identity
+    }
+    var bulletSendingRestriction:String? {
+        if let target = postDisabledFor,target == bulletSource { return Danmaku.Restriction.postingDisabled.message }
+        guard let identity = bulletSource,let bulletRestriction,bulletRestriction.source == identity else { return nil }
+        return bulletRestriction.reason.message
     }
 
     func postingTarget(for item:Media,user:Int) -> BulletWindow.Source? {
         guard let identity = bulletSource,!identity.offline,user == owner,identity.key == item.key,
+              bulletRestriction?.source != identity,postDisabledFor != identity,
               source?.bv == item.bv,item.cid == identity.cid,!storySwitching else { return nil }
         return identity
     }
@@ -2549,9 +2596,7 @@ import MediaPlayer
     func echoBullet(_ row:Bullet,target:BulletWindow.Source) {
         guard target == bulletSource,!target.offline else { return }
         updateBulletWindow(target)
-        if bulletWindow.add(row,for:target) {
-            bullets = BulletSnapshot(rows:bulletWindow.rows)
-        }
+        if bulletWindow.add(row,for:target) { publishBullets(echo:true) }
     }
 
     private var bulletDuration:Double {
@@ -2560,11 +2605,39 @@ import MediaPlayer
 
     private func updateBulletWindow(_ identity:BulletWindow.Source) {
         let previous = bulletWindow.pending
+        let metadata = bulletWindow.metadata
         let changed = bulletWindow.move(to:identity,time:bulletTime,duration:bulletDuration)
-        if previous != bulletWindow.pending { comments?.cancel(); comments = nil }
-        if changed {
-            selectedBullet = nil
-            bullets = BulletSnapshot(rows:bulletWindow.rows)
+        if previous != bulletWindow.pending || metadata != bulletWindow.metadata { comments?.cancel(); comments = nil }
+        if changed { selectedBullet = nil; publishBullets() }
+    }
+    private func publishBullets(echo:Bool = false) {
+        guard let next = bulletWindow.snapshot(replacing:bullets,echo:echo) else { return }
+        if next.isEmpty { selectedBullet = nil; bulletHits.clear() }
+        bullets = next
+    }
+
+    // Request the current CID's count once, without awaiting it in the
+    // AVPlayer monitor. A failed optional hint may fall back to the duration.
+    private func readBulletMetadata(_ request:BulletWindow.Metadata) {
+        comments = Task { [weak self] in
+            let identity = request.source
+            var total:Int?
+            var reason:Danmaku.Restriction?
+            var stop = false
+            do {
+                guard let scope = identity.scope else { throw CancellationError() }
+                total = try await Service.shared.danmakuSegmentCount(cid:identity.cid,aid:identity.aid,scope:scope)
+            } catch {
+                reason = Danmaku.restriction(error)
+                stop = reason != nil
+            }
+            guard let self,!Task.isCancelled,self.bulletWindow.metadata == request else { return }
+            self.comments = nil
+            guard self.activeBulletSource == identity else { self.resetBullets(); return }
+            if let reason { self.bulletRestriction = (identity,reason) }
+            self.bulletWindow.finishMetadata(request,count:total,stop:stop)
+            if stop { self.publishBullets(); return }
+            self.fetchBullets()
         }
     }
 
@@ -2605,28 +2678,36 @@ import MediaPlayer
     }
     #endif
 
-    var bulletTime:Double {
-        let offset = max(-60,min(60,UserDefaults.standard.double(forKey:"dmOffset")))
+    var bulletMediaTime:Double {
         let current = player.currentTime().seconds
-        let position = pendingSeek == nil && current.isFinite && current >= 0 ? current : clock
-        return max(0,position-offset)
+        return pendingSeek == nil && current.isFinite && current >= 0 ? current : clock
     }
+    var bulletClock:DanmakuPlaybackTime {
+        DanmakuPlaybackTime(media:bulletMediaTime,offset:UserDefaults.standard.double(forKey:"dmOffset"))
+    }
+    var bulletTime:Double { bulletClock.standard }
 
     private func fetchBullets() {
+        guard let identity = activeBulletSource else {
+            if bulletWindow.source != nil || bulletDurationGate.waiting { resetBullets() }
+            return
+        }
         #if DEBUG && targetEnvironment(simulator)
         if BranchPreview.enabled || testingMedia { return }
         #endif
-        guard let identity = bulletSource,UserDefaults.standard.object(forKey:"danmaku") as? Bool != false else { return }
         let now = ProcessInfo.processInfo.systemUptime
         // The monitor polls a little faster while AVPlayer is learning a duration.
         // Existing segments, local files and local echoes never need this delay.
         if bulletDurationGate.deferFirstWindow(cid:identity.cid,enabled:true,
               cached:identity.offline || bulletWindow.source == identity,hint:bulletDuration,now:now) { return }
         updateBulletWindow(identity)
+        if let metadata = bulletWindow.beginMetadata() { readBulletMetadata(metadata); return }
         guard let request = bulletWindow.next(now:now) else { return }
         let copy = localCopy
         comments = Task { [weak self] in
             let result:(rows:[Bullet],whole:Bool)?
+            var reason:Danmaku.Restriction?
+            var stop = false
             do {
                 try Task.checkCancellation()
                 if identity.offline {
@@ -2650,13 +2731,24 @@ import MediaPlayer
                 } else {
                     result = try await Danmaku.load(request)
                 }
-            } catch { result = nil }
+            } catch {
+                result = nil
+                if !identity.offline {
+                    reason = Danmaku.restriction(error)
+                    stop = reason != nil
+                }
+            }
             guard let self,!Task.isCancelled,self.bulletWindow.pending == request else { return }
-            guard self.bulletSource == identity else { self.resetBullets(); return }
             self.comments = nil
-            if self.bulletWindow.accept(request,rows:result?.rows,now:ProcessInfo.processInfo.systemUptime,
-                wholeVideo:result?.whole ?? false) {
-                self.bullets = BulletSnapshot(rows:self.bulletWindow.rows)
+            guard self.activeBulletSource == identity else { self.resetBullets(); return }
+            // Native scrubs and offset changes can occur between clock polls.
+            // Validate against the live playhead before publishing any rows.
+            if let reason { self.bulletRestriction = (identity,reason) }
+            if !stop { self.updateBulletWindow(identity) }
+            if self.bulletWindow.pending == request {
+                self.bulletWindow.accept(request,rows:result?.rows,now:ProcessInfo.processInfo.systemUptime,
+                                         wholeVideo:result?.whole ?? false,stop:stop)
+                self.publishBullets()
             }
             self.fetchBullets()
         }
@@ -3042,8 +3134,12 @@ import MediaPlayer
         requestedTime = clock
         let position = CMTime(seconds: clock, preferredTimescale: 600)
         let ticket = UUID()
+        invalidateBulletTouch()
         seekRevision &+= 1
         pendingSeek = ticket
+        if let identity = activeBulletSource,bulletWindow.source == identity {
+            updateBulletWindow(identity)
+        }
         player.seek(to:position,toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] _ in
             Task { @MainActor in
                 guard let self,self.pendingSeek == ticket else { return }
@@ -3169,6 +3265,8 @@ import MediaPlayer
         pictureFailure = nil
         controlsLocked = false
         iteration = UUID()
+        postDisabledFor = nil
+        bulletRestriction = nil
         clearJumpSuggestion()
         recommendations = []
         heat = nil; highlights = []

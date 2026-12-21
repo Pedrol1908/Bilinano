@@ -1,6 +1,7 @@
 // GPL-3.0 · BiliPai continuation policies for recovery, gestures, layout and collapse.
 import Foundation
 import CoreGraphics
+import CoreFoundation
 import AVFoundation
 
 // Only time our own local seek. An expired network preroll, a background
@@ -493,7 +494,8 @@ struct AdvancedDanmaku: Equatable, Sendable {
     func position(at elapsedMs:Int) -> (x:Double,y:Double) {
         let linear = translationProgress(elapsedMs:elapsedMs)
         let progress = easing == .quadraticEaseOut ? linear * (2 - linear) : linear
-        return pathPoint(at:progress)
+        if !path.isEmpty { return pathPoint(at:progress) }
+        return (startX + (endX - startX) * progress,startY + (endY - startY) * progress)
     }
     func translationProgress(elapsedMs: Int) -> Double {
         guard elapsedMs > translationDelayMs, translationDurationMs > 0 else { return elapsedMs <= translationDelayMs ? 0 : 1 }
@@ -542,7 +544,11 @@ enum AdvancedDanmakuParser {
               let content = row[4] as? String,!content.isEmpty else { return nil }
         func number(_ index:Int) -> Double? {
             guard row.indices.contains(index) else { return nil }
-            let value = (row[index] as? NSNumber)?.doubleValue ?? Double(row[index] as? String ?? "")
+            if let numeric = row[index] as? NSNumber {
+                guard CFGetTypeID(numeric) != CFBooleanGetTypeID(),numeric.doubleValue.isFinite else { return nil }
+                return numeric.doubleValue
+            }
+            let value = Double((row[index] as? String ?? "").trimmingCharacters(in:.whitespacesAndNewlines))
             guard let value,value.isFinite else { return nil }
             return value
         }
@@ -556,6 +562,7 @@ enum AdvancedDanmakuParser {
         let startX = coord(number(0) ?? 0,width:referenceWidth)
         let startY = coord(number(1) ?? 0,width:referenceHeight)
         let parts = (row[2] as? String ?? "").components(separatedBy:"-")
+            .map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }
         var alphaStart = 1.0,alphaEnd = 1.0
         if parts.count == 2,let a = Double(parts[0]),let b = Double(parts[1]),a.isFinite,b.isFinite {
             alphaStart = min(1,max(0,a)); alphaEnd = min(1,max(0,b))
@@ -563,42 +570,56 @@ enum AdvancedDanmakuParser {
         let rz = number(5) ?? 0,ry = number(6) ?? 0
         let endX = number(7).map { coord($0,width:referenceWidth) } ?? startX
         let endY = number(8).map { coord($0,width:referenceHeight) } ?? startY
-        let noStroke = row.count > 11 && ((row[11] as? Bool) == true || (row[11] as? String) == "true")
-        let easing:DanmakuEasing = number(13) == 0 ? .quadraticEaseOut : .linear
+        func flag(_ index:Int) -> String? {
+            guard row.indices.contains(index) else { return nil }
+            if let n = row[index] as? NSNumber {
+                if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
+                return n.stringValue
+            }
+            return row[index] as? String
+        }
+        let noStroke = flag(11) == "true"
+        let easing:DanmakuEasing = flag(13) == "0" ? .quadraticEaseOut : .linear
         var path: [(x: Double, y: Double)] = []
         if row.count > 14, let pathData = row[14] as? String, !pathData.isEmpty { path = parsePath(pathData) }
-        if path.isEmpty { path = [(startX, startY), (endX, endY)] }
-        else if let first = path.first, abs(first.x - startX) > 0.0001 || abs(first.y - startY) > 0.0001 { path.insert((startX, startY), at: 0) }
+        if let first = path.first,Float(first.x) != Float(startX) || Float(first.y) != Float(startY) {
+            path.insert((startX,startY),at:0)
+        }
         return AdvancedDanmaku(content: content, startTimeMs: startTimeMs, durationMs: durationMS,
             startX: startX, startY: startY, alphaStart: alphaStart, alphaEnd: alphaEnd, rotateZ: rz, rotateY: ry,
             endX: endX, endY: endY, translationDurationMs: tdMS,
             translationDelayMs: delayMS, noStroke: noStroke, easing: easing, path: path)
     }
-    private static func parsePath(_ source: String) -> [(x: Double, y: Double)] {
-        let chars = Array(source)
-        var i = 0; var command: Character = "M"; var cx = 0.0, cy = 0.0; var points: [(x: Double, y: Double)] = []
-        func number() -> Double? {
-            while i < chars.count, chars[i] == " " || chars[i] == "," { i += 1 }
-            guard i < chars.count else { return nil }
-            let start = i; if chars[i] == "-" || chars[i] == "+" { i += 1 }
-            var digits = false
-            while i < chars.count, chars[i].isNumber { digits = true; i += 1 }
-            if i < chars.count, chars[i] == "." { i += 1; while i < chars.count, chars[i].isNumber { digits = true; i += 1 } }
-            guard digits, let value = Double(String(chars[start..<i])), value.isFinite, abs(value) < 1e9 else { return nil }
-            return value
+    // DanmakuParser.parseBasPath: even fractional path coordinates are pixels.
+    // Keep the raw cursor outside the viewport until each relative move is applied.
+    private static let pathToken = try? NSRegularExpression(pattern:#"[MLml]|-?\d+(?:\.\d+)?"#)
+    private static func parsePath(_ source:String) -> [(x:Double,y:Double)] {
+        guard let pathToken else { return [] }
+        let text = source as NSString
+        var points:[(x:Double,y:Double)] = []
+        var relative = false
+        var x = 0.0,y = 0.0
+        var params:[Double] = []
+        func flush() {
+            for i in stride(from:0,to:params.count-1,by:2) {
+                x = (relative ? x : 0) + params[i]
+                y = (relative ? y : 0) + params[i+1]
+                points.append((min(1,max(0,x/referenceWidth)),min(1,max(0,y/referenceHeight))))
+            }
+            params.removeAll(keepingCapacity:true)
         }
-        while i < chars.count {
-            let ch = chars[i]
-            if ch.isLetter { command = ch; i += 1; if command == "Z" || command == "z" { break } ; continue }
-            guard command == "M" || command == "m" || command == "L" || command == "l" || command == "H" || command == "h" || command == "V" || command == "v" else { break }
-            guard let a = number() else { break }
-            if command == "H" || command == "h" { cx = command == "h" ? cx + a : a; points.append((coord(cx, width: referenceWidth), coord(cy, width: referenceHeight))); command = command == "H" ? "L" : "l"; continue }
-            if command == "V" || command == "v" { cy = command == "v" ? cy + a : a; points.append((coord(cx, width: referenceWidth), coord(cy, width: referenceHeight))); command = command == "V" ? "L" : "l"; continue }
-            guard let b = number() else { break }
-            if command == "m" || command == "l" { cx += a; cy += b } else { cx = a; cy = b }
-            points.append((coord(cx, width: referenceWidth), coord(cy, width: referenceHeight)))
-            if command == "M" { command = "L" } else if command == "m" { command = "l" }
+        for match in pathToken.matches(in:source,range:NSRange(location:0,length:text.length)) {
+            let token = text.substring(with:match.range)
+            switch token {
+            case "M","L","m","l":
+                flush()
+                relative = token == "m" || token == "l"
+            default:
+                guard let value = Double(token),value.isFinite,abs(value) <= 100_000 else { return points }
+                params.append(value)
+            }
         }
+        flush()
         return points
     }
 }

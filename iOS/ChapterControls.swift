@@ -1,6 +1,7 @@
 // GPL-3.0 · ViewPointSegmentBar, TwoFingerSpeedFeedbackOverlay and player gesture policy
 import SwiftUI
 import AVKit
+import UIKit.UIGestureRecognizerSubclass
 
 struct ChapterRibbon: View {
     let engine: Transport
@@ -553,6 +554,33 @@ private struct FullScreenChoices:View {
     }
 }
 
+// The ordinary tap still waits for the double-tap recognizer to fail. A drag,
+// second finger, double tap or system cancellation must release its candidate.
+@MainActor private final class PlayerBulletTap:UITapGestureRecognizer {
+    private weak var hits:BulletHitMap?
+    private var pending:UUID?
+    func capture(_ touch:UITouch,layer:UIView,engine:Transport) {
+        cancelCapture()
+        hits = engine.bulletHits
+        pending = hits?.capture(touch.location(in:layer),at:engine.bulletTime,
+                                revision:engine.bullets.revision,size:layer.bounds.size)
+    }
+    func confirm(layer:UIView,engine:Transport) -> BulletSelection? {
+        guard let id = pending,let hits,hits === engine.bulletHits,
+              let row = hits.confirm(id,revision:engine.bullets.revision,size:layer.bounds.size) else { return nil }
+        pending = nil
+        return BulletSelection(id:id,row:row,hits:hits)
+    }
+    func cancelCapture() {
+        if let pending { hits?.release(pending) }
+        pending = nil
+    }
+    override func reset() {
+        cancelCapture()
+        super.reset()
+    }
+}
+
 struct NativePlayer: UIViewControllerRepresentable {
     let engine: Transport
     let landscape: Bool
@@ -755,7 +783,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         init(_ engine:Transport) { self.engine = engine }
         private var expanded = false
         private var requested = false
-        private let tap = UITapGestureRecognizer()
+        private let tap = PlayerBulletTap()
         private weak var expandedScene:UIWindowScene?
         private var restoreMask:UIInterfaceOrientationMask?
         private func orient(_ controller:AVPlayerViewController,direction:Int,portrait:Bool) {
@@ -799,15 +827,19 @@ struct NativePlayer: UIViewControllerRepresentable {
                 }
             }
         }
+        private var canSelectBullet:Bool {
+            engine.ownsDisplay(controller) && engine.ready && !engine.controlsLocked && !engine.inPictureInPicture &&
+                !engine.audioOnly && !engine.live && engine.error == nil && engine.selectedBullet == nil &&
+                engine.storyPrompt == nil && engine.dragPreview == nil && !engine.storySwitching &&
+                !UIAccessibility.isVoiceOverRunning && UserDefaults.standard.object(forKey:"dmTap") as? Bool != false &&
+                UserDefaults.standard.object(forKey:"danmaku") as? Bool != false
+        }
         @objc private func tapped() {
+            defer { tap.cancelCapture() }
             guard !engine.controlsLocked,engine.storyPrompt == nil else { return }
-            if !UIAccessibility.isVoiceOverRunning,!engine.inPictureInPicture,engine.ready,
-               engine.dragPreview == nil,!engine.storySwitching,
-               UserDefaults.standard.bool(forKey:"dmTap"),
-               UserDefaults.standard.object(forKey:"danmaku") as? Bool != false,
-               let layer = layers,
-               let row = engine.bulletHits.pick(tap.location(in:layer),at:engine.bulletTime,revision:engine.bullets.revision) {
-                engine.selectedBullet = BulletSelection(row:row)
+            if canSelectBullet,let layer = layers,layer.window != nil,
+               let selection = tap.confirm(layer:layer,engine:engine) {
+                engine.selectedBullet = selection
                 return
             }
             engine.controlsPulse &+= 1
@@ -889,6 +921,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             if current { engine.inFullScreen = false }
         }
         func uninstall() {
+            tap.cancelCapture()
             if engine.ownsDisplay(controller) {
                 restoreOrientation()
                 engine.showFeedback(nil)
@@ -935,6 +968,12 @@ struct NativePlayer: UIViewControllerRepresentable {
             while let view = node {
                 if view is UIControl { return false }
                 node = view.superview
+            }
+            if gestureRecognizer === tap {
+                tap.cancelCapture()
+                if canSelectBullet,let layer = layers,layer.window != nil {
+                    tap.capture(touch,layer:layer,engine:engine)
+                }
             }
             return true
         }

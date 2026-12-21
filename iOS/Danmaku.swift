@@ -66,6 +66,7 @@ private struct Reader {
     mutating func field() throws -> (id: Int, value: Int, bytes: Data) {
         let tag = try integer()
         let number = Int(tag >> 3)
+        guard (1...0x1fffffff).contains(number) else { throw Failure("弹幕字段编号无效") }
         switch tag & 7 {
         case 0: return (number, Int(truncatingIfNeeded: try integer()), Data())
         case 1: _ = try block(8)
@@ -107,27 +108,99 @@ private struct Reader {
 }
 
 enum Danmaku {
-    static func parse(_ bytes: Data) throws -> [Bullet] {
+    // DanmakuProto.parseWebViewReply. Older replies use field 3, newer
+    // replies use field 4. Text and flag messages can occupy the other slot.
+    static func metadataCount(_ data:Data) throws -> Int? {
+        try checkServiceReply(data)
+        var reader = Reader(data:data)
+        var result:Int?
+        while reader.available > 0 {
+            try Task.checkCancellation()
+            let field = try reader.field()
+            guard field.id == 3 || field.id == 4,!field.bytes.isEmpty else { continue }
+            if let count = try? segmentConfig(field.bytes) { result = count }
+        }
+        return result
+    }
+    private static func segmentConfig(_ data:Data) throws -> Int? {
+        var inner = Reader(data:data)
+        var page = 0,total = 0
+        while inner.available > 0 {
+            let field = try inner.field()
+            if field.id == 1 { page = field.value }
+            if field.id == 2 { total = field.value }
+        }
+        return page >= 1000 && (1...10_000).contains(total) ? total : nil
+    }
+    // JSON account and risk-control errors can arrive with HTTP 200. A
+    // protobuf message can also start with LF (field 1), so require valid JSON.
+    private static func checkServiceReply(_ bytes:Data) throws {
+        let body = bytes.starts(with:[0xef,0xbb,0xbf]) ? bytes.dropFirst(3) : bytes[...]
+        guard body.first(where:{ ![9,10,13,32].contains($0) }) == 123,
+              let payload = try? Wire(data:Data(body)) else { return }
+        throw Failure("弹幕服务暂不可用",payload["code"].int)
+    }
+    // Server-closed, ordinary empty data and failed reads are different
+    // outcomes. Only an explicit restriction blocks a user-initiated post.
+    struct Closed:Error {}
+    enum Restriction:Equatable,Sendable {
+        case closed,denied,postingDisabled
+        var message:String {
+            switch self {
+            case .closed: return "UP 主已关闭弹幕"
+            case .postingDisabled: return "当前视频不允许发送弹幕"
+            case .denied: return "弹幕请求被拒绝，请稍后再试或在官方页面验证"
+            }
+        }
+    }
+    static func postProgress(_ time:Double) -> Int? {
+        guard time.isFinite,time >= 0,time <= Double(Int32.max)/1000 else { return nil }
+        return Int(time*1000)
+    }
+    static func restriction(_ error:Error) -> Restriction? {
+        if error is Closed { return .closed }
+        if error is CancellationError { return nil }
+        let code = (error as? Failure)?.code ?? (error as NSError).code
+        if code == 36704 || code == 36711 { return .postingDisabled }
+        if [NSURLErrorUserAuthenticationRequired,NSURLErrorUserCancelledAuthentication,
+            401,403,412,429,451,-101,-102,-104,-111,-352,-403,-412,-509,-10403].contains(code) ||
+            SourceRecovery.classify(status:code,error:error as NSError) == .denied { return .denied }
+        return nil
+    }
+    // Cancellation ends this request without an XML fallback. Only a denial
+    // or explicit closure is terminal for the entire playback session.
+    static func stopRequests(_ error:Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled || restriction(error) != nil
+    }
+    static func parse(_ bytes:Data,rejectClosed:Bool = false) throws -> [Bullet] {
         var reader = Reader(data: bytes)
         var rows: [Bullet] = []
+        var closed = false
         while reader.available > 0 {
+            try Task.checkCancellation()
             let f = try reader.field()
-            if f.id == 2 && f.value == 1 { return [] }
+            if f.id == 2 && f.value == 1 { closed = true }
             if f.id == 1 {
                 var nested = Reader(data: f.bytes)
                 if let item = try nested.entry() { rows.append(item) }
             }
         }
+        if closed {
+            if rejectClosed { throw Closed() }
+            return []
+        }
         return rows.sorted { $0.start < $1.start }
     }
-    static func load(cid: Int, segment: Int) async throws -> [Bullet] {
-        let bytes = try await Service.shared.segment(cid: cid, number: segment)
+    static func parseOnline(_ bytes:Data) throws -> [Bullet] {
+        try Task.checkCancellation()
+        try checkServiceReply(bytes)
+        return try parse(bytes,rejectClosed:true)
+    }
+    static func load(cid: Int, segment: Int,scope:HistoryScope) async throws -> [Bullet] {
+        let bytes = try await Service.shared.segment(cid:cid,number:segment,scope:scope)
+        let rows = try parseOnline(bytes)
         let rules = PaiRules.active(scope:"danmaku")
-        if bytes.first == 123 {
-            let payload = try Wire(data:bytes)
-            throw Failure("弹幕服务暂不可用",payload["code"].int)
-        }
-        return try parse(bytes).compactMap { rules.transform($0) }
+        return rows.compactMap { rules.transform($0) }
     }
 }
 
@@ -159,6 +232,8 @@ struct BulletWindow {
         let key:String
         let cid:Int
         let offline:Bool
+        var aid = 0
+        var scope:HistoryScope? = nil
     }
     struct Request:Equatable,Sendable {
         let source:Source
@@ -175,36 +250,100 @@ struct BulletWindow {
     private var anchor = 1
     private var initial = true
 
+    struct Metadata:Equatable,Sendable {
+        let source:Source
+        let token = UUID()
+    }
+    private(set) var metadata:Metadata?
+    private var checkedMetadata = false
+    private var metadataTotal:Int?
+    private(set) var stopped = false
+    private var displayed:[Int] = []
+
+    private var needsMetadata:Bool {
+        guard let source else { return false }
+        return !source.offline && source.aid > 0 && !checkedMetadata && !stopped
+    }
+    mutating func beginMetadata() -> Metadata? {
+        guard let source,needsMetadata,metadata == nil else { return nil }
+        let request = Metadata(source:source)
+        metadata = request
+        return request
+    }
+    @discardableResult mutating func finishMetadata(_ request:Metadata,count:Int?,stop:Bool) -> Bool {
+        guard request == metadata,request.source == source else { return false }
+        metadata = nil
+        checkedMetadata = true
+        if stop { stopLoading(); return true }
+        if let count,(1...10_000).contains(count) { metadataTotal = count }
+        return true
+    }
+    private mutating func stopLoading() {
+        stopped = true
+        pending = nil
+        loaded.removeAll()
+        local.removeAll()
+        retryAt.removeAll()
+    }
+
     @discardableResult mutating func move(to source:Source,time:Double,duration:Double) -> Bool {
         let changed = source != self.source
         if changed { self = BulletWindow(); self.source = source }
         let current = DanmakuSegmentWindow.index(positionMs:time * 1000)
-        let total = duration.isFinite && duration > 0 ? (Int(exactly:ceil(duration / 360)) ?? Int.max) : max(3,current)
+        let estimated = duration.isFinite && duration > 0 ? (Int(exactly:ceil(duration / 360)) ?? Int.max) : max(3,current)
+        let total = metadataTotal ?? max(1,estimated)
+        let previous = anchor
         anchor = min(current,total)
         let window = DanmakuSegmentWindow.window(positionMs:time * 1000,totalSegments:total)
-        guard segments != window else { return changed }
+        guard segments != window || previous != anchor else { return changed }
         segments = window
         loaded = loaded.filter { window.contains($0.key) }
-        retryAt = retryAt.filter { window.contains($0.key) }
-        if let pending,!window.contains(pending.segment) { self.pending = nil }
+        // Offline failures are terminal for this window. Network deadlines
+        // survive a quick seek away and back to the same failed segment.
+        if source.offline { retryAt = retryAt.filter { window.contains($0.key) } }
+        if let pending {
+            let needsAnchor = previous != anchor && loaded[anchor] == nil && retryAt[anchor] == nil
+            if !window.contains(pending.segment) || (needsAnchor && pending.segment != anchor) {
+                self.pending = nil
+            }
+        }
         return true
     }
+    // Hold the already rendered timeline while filling a new neighbor. A
+    // first visit or a seek outside it must never display a previous source.
+    mutating func snapshot(replacing old:BulletSnapshot,echo:Bool = false) -> BulletSnapshot? {
+        if !echo,!stopped,displayed != segments,displayed.contains(anchor),loaded[anchor] != nil,
+           segments.contains(where:{ loaded[$0] == nil && retryAt[$0] == nil }) { return nil }
+        let fresh = displayed.isEmpty
+        displayed = segments
+        let updated = rows
+        return fresh || updated != old.rows ? BulletSnapshot(rows:updated) : nil
+    }
     mutating func next(now:Double) -> Request? {
-        guard let source,pending == nil,loaded.count < segments.count else { return nil }
+        guard let source,!stopped,!needsMetadata,pending == nil,loaded.count < segments.count,now.isFinite else { return nil }
+        retryAt = retryAt.filter { segments.contains($0.key) || $0.value > now }
         let order = [anchor] + segments.filter { $0 != anchor }
-        for number in order where loaded[number] == nil && (retryAt[number] ?? 0) <= now {
-            let request = Request(source:source,segment:number,allowXML:initial && !source.offline && number == anchor)
-            pending = request
-            initial = false
-            return request
-        }
-        return nil
+        let missing = order.filter { loaded[$0] == nil }
+        // Two slow failures must not keep a healthy, untried neighbor waiting
+        // forever. Once every segment has been tried, retry the oldest due one.
+        let fresh = missing.first { retryAt[$0] == nil }
+        let due = missing.filter { (retryAt[$0] ?? .infinity) <= now }
+        let oldest = due.min { (retryAt[$0] ?? .infinity) < (retryAt[$1] ?? .infinity) }
+        guard let number = fresh ?? oldest else { return nil }
+        let request = Request(source:source,segment:number,allowXML:initial && !source.offline && number == anchor)
+        pending = request
+        initial = false
+        return request
     }
     // nil is a failure, [] is a successful response with zero comments.
-    @discardableResult mutating func accept(_ request:Request,rows:[Bullet]?,now:Double,wholeVideo:Bool = false) -> Bool {
+    @discardableResult mutating func accept(_ request:Request,rows:[Bullet]?,now:Double,wholeVideo:Bool = false,stop:Bool = false) -> Bool {
         guard pending == request,segments.contains(request.segment),request.source == source else { return false }
         pending = nil
-        guard let rows else { retryAt[request.segment] = now + 15; return false }
+        if stop { stopLoading(); return false }
+        guard let rows else {
+            retryAt[request.segment] = request.source.offline ? .infinity : now + 15
+            return false
+        }
         if wholeVideo {
             for index in segments where loaded[index] == nil {
                 loaded[index] = rows.filter { DanmakuSegmentWindow.index(positionMs:($0.start * 1000).rounded()) == index }
@@ -217,7 +356,7 @@ struct BulletWindow {
         return true
     }
     @discardableResult mutating func add(_ entry:Bullet,for identity:Source) -> Bool {
-        guard source == identity,!identity.offline,entry.isSelf,!entry.id.isEmpty,
+        guard source == identity,!stopped,!identity.offline,entry.isSelf,!entry.id.isEmpty,
               !local.contains(where:{ $0.id == entry.id }) else { return false }
         local.append(entry)
         return true
@@ -298,10 +437,8 @@ struct BulletPresentation:Sendable {
     let advanced:TimedDanmakuWindow<Bullet>
     static func make(_ snapshot:BulletSnapshot,_ options:BulletOptions) async -> Self {
         let rows = options.visible(snapshot.rows)
-        // The upstream overlay holds each candidate for an extra 100 ms.
-        // Canvas still applies the original sub-millisecond visibility check.
         let special = TimedDanmakuWindow(rows.filter { $0.advanced != nil }) { row in
-            (row.start,row.start + Double(row.advanced?.durationMs ?? 0)/1000 + 0.1)
+            row.advanced?.displayWindow ?? (.nan,.nan)
         }
         return Self(revision:snapshot.revision,options:options,
                     standard:rows.filter { $0.advanced == nil },advanced:special)
@@ -380,17 +517,18 @@ extension Danmaku {
     }
 
     static func load(_ request:BulletWindow.Request) async throws -> (rows:[Bullet],whole:Bool) {
-        guard !request.source.offline else { throw CancellationError() }
+        guard !request.source.offline,let scope = request.source.scope else { throw CancellationError() }
         let cid = request.source.cid
         do {
-            return (try await load(cid:cid,segment:request.segment),false)
+            return (try await load(cid:cid,segment:request.segment,scope:scope),false)
         } catch {
             try Task.checkCancellation()
-            guard request.allowXML else { throw error }
+            guard request.allowXML,!stopRequests(error) else { throw error }
             if let failure = error as? Failure,failure.code != 0,failure.code != 404 { throw error }
             if let url = error as? URLError,url.code == .cancelled || url.code == .notConnectedToInternet { throw error }
             let data = try await Service.shared.fallbackBullets(cid:cid)
             try Task.checkCancellation()
+            try checkServiceReply(data)
             let rules = PaiRules.active(scope:"danmaku")
             return (try parseXML(data).compactMap { rules.transform($0) },true)
         }
