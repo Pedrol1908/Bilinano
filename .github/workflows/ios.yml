@@ -10,9 +10,9 @@ concurrency:
   group: ios-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[device]') && 'device' || 'full' }}
   cancel-in-progress: true
 jobs:
-  ios:
+  ios-and-simulator:
     runs-on: xcode-27
-    timeout-minutes: 22
+    timeout-minutes: 107
     steps:
       - uses: actions/checkout@v6
         with:
@@ -40,25 +40,25 @@ jobs:
         run: |
           bash Tools/ipa.sh
           python3 Tools/check_ipa.py
-      - uses: actions/upload-artifact@v6
+      - name: Upload verified device IPA
+        uses: actions/upload-artifact@v6
         with:
           name: BiliPai-iOS
           path: |
             build/BiliPai-unsigned.ipa
             build/SHA256SUMS
           if-no-files-found: error
-  simulator:
-    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[device]')
-    runs-on: xcode-27
-    timeout-minutes: 85
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      BILIPAI_SIMULATOR_RUNTIME: "27.2"
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      # Keep the IPA and simulator evidence tied to one checkout and one
+      # runner allocation. Change the SDK only after the device upload.
+      - name: Select Xcode for simulator
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[device]')
+        id: simulator
+        run: |
+          test -x /Applications/Xcode_27.2.app/Contents/Developer/usr/bin/xcodebuild
+          echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >> "$GITHUB_ENV"
+          echo "BILIPAI_SIMULATOR_RUNTIME=27.2" >> "$GITHUB_ENV"
       - name: Compile SwiftUI for the simulator
+        if: steps.simulator.outcome == 'success'
         run: |
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-version
@@ -66,19 +66,25 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
             ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing
       - name: Get pinned BiliPai simulator samples
+        if: steps.simulator.outcome == 'success'
         run: git submodule update --init --depth 1 Android
       - name: Prepare both pinned video resolutions before boot
+        if: steps.simulator.outcome == 'success'
         run: bash Tools/simulator.sh rendition
       - name: Select an iOS 27 iPhone
+        if: steps.simulator.outcome == 'success'
         run: bash Tools/simulator.sh select
       - name: Boot simulator and install BiliPai
+        if: steps.simulator.outcome == 'success'
         timeout-minutes: 14
         run: bash Tools/simulator.sh install
       - name: Launch BiliPai
+        if: steps.simulator.outcome == 'success'
         id: launch
         timeout-minutes: 8
         run: bash Tools/simulator.sh launch
       - name: Check home, cold replay, recovery and loopback
+        if: steps.simulator.outcome == 'success'
         timeout-minutes: 16
         run: bash Tools/simulator.sh verify-samples
       - name: Verify bilingual subtitles and player gestures
@@ -98,7 +104,7 @@ jobs:
         timeout-minutes: 16
         run: bash Tools/simulator.sh verify-playback
       - name: Collect launch evidence
-        if: always()
+        if: always() && steps.simulator.outcome == 'success'
         uses: actions/upload-artifact@v6
         with:
           name: iPhone-preview

@@ -799,6 +799,15 @@ if wait_for_player_exit failed; then exit 3; fi
     def test_player_steps_preserve_one_log_and_all_checks(self):
         script = (ROOT / "Tools" / "simulator.sh").read_text(encoding="utf-8")
         workflow = (ROOT / ".github" / "workflows" / "ios.yml").read_text(encoding="utf-8")
+        self.assertEqual(workflow.count("runs-on: xcode-27"), 1)
+        order = ["python3 Tools/check_port.py", "python3 Tools/test_verify_delivery.py",
+                 "xcrun swiftc -swift-version 5", "bash Tools/ipa.sh", "python3 Tools/check_ipa.py",
+                 "name: BiliPai-iOS", "Select Xcode for simulator", "Compile SwiftUI for the simulator",
+                 "bash Tools/simulator.sh verify-playback", "name: iPhone-preview"]
+        positions = [workflow.index(step) for step in order]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("if: always() && steps.simulator.outcome == 'success'", workflow)
+        self.assertEqual(workflow.count("if: steps.simulator.outcome == 'success'"), 7)
         stages = re.findall(r"run: bash Tools/simulator\.sh (verify-\S+)", workflow)
         self.assertEqual(stages, ["verify-samples", "verify-surface", "verify-handoff", "verify-actions", "verify-playback"])
         start = script.index('    if [[ "$stage" != "verify-actions" && "$stage" != "verify-handoff" ]]; then')

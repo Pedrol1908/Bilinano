@@ -6,7 +6,7 @@
 
 只要重新打包时可以改用这一句。
 
-> 请重编 https://github.com/Pedrol1908/Bilinano 当前 main，保持源码和 Android 指针不变。手动运行 ios.yml 并等两个作业通过，下载 BiliPai-iOS 与 iPhone-preview，按 BUILD.zh-CN.md 校验 IPA 后交付。
+> 请重编 https://github.com/Pedrol1908/Bilinano 当前 main，保持源码和 Android 指针不变。手动运行 ios.yml 并核对设备和模拟器两阶段结果，下载 BiliPai-iOS 与 iPhone-preview，按 BUILD.zh-CN.md 校验 IPA 后交付。
 
 如果智能体无法读取本机文件，将本文件发给它。需要 GitHub 写入权限时，在可信工具中直接登录。请勿把令牌、Apple 密码、证书或 Cookie 粘进对话或提交到 Git。
 
@@ -156,7 +156,7 @@
 
 ## 0.8.14 的验证范围
 
-GitHub 的模拟器作业使用 Xcode 27.2 和 iOS 27.2，设备包仍使用 xcode-27 默认的正式版 SDK。最低部署版本保持 27.0。若 CI 没有指定的运行时，应检查 runner 镜像清单。本机不指定 `BILIPAI_SIMULATOR_RUNTIME` 时使用本机可用的 iOS 27 及以上 iPhone 模拟器。指定时严格匹配，不能用其他版本的截图顶替。
+GitHub 的模拟器阶段使用 Xcode 27.2 和 iOS 27.2，设备包仍使用 xcode-27 默认的正式版 SDK。最低部署版本保持 27.0。若 CI 没有指定的运行时，应检查 runner 镜像清单。本机不指定 `BILIPAI_SIMULATOR_RUNTIME` 时使用本机可用的 iOS 27 及以上 iPhone 模拟器。指定时严格匹配，不能用其他版本的截图顶替。
 
 模拟器使用同一台设备分四步执行。`verify-samples` 检查双轨、进程重启、播放恢复与回环，`verify-player` 检查字幕和手势，`verify-actions` 检查短信、评论和选集，`verify-playback` 检查其余页面、听视频及公网播放。后续步骤在前一步失败时仍收集证据，每一步的失败独立保留。模拟器切换样本的单次启动若超过 150 秒会报错。各步骤仍只交付同次运行的一份模拟器 ZIP，不能拼接多次运行的结果。本机可继续使用 `bash Tools/simulator.sh verify` 连续执行全部检查。
 
@@ -187,7 +187,7 @@ GitHub 的模拟器作业使用 Xcode 27.2 和 iOS 27.2，设备包仍使用 xco
 3. 运行 git submodule update --init Android。Android 默认为浅克隆，可按需用 git -C Android fetch --unshallow origin 补齐历史。确认新提交在 fork 中，比较两个版本的 Kotlin、接口、模型、资源、导航、测试和授权声明。使用 git -C Android checkout --detach 新SHA 后同步修改 Tools/import_bilipai.py 的 SHA、NOTICE.md 和 README.md 中的来源版本。
 4. 保持唯一主图标为上游 BiliPai 蓝色图标，不添加备选图标或切换菜单。更新接口和配置提取规则，运行 python3 Tools/import_bilipai.py。Kotlin 和 Compose 不会自动转换为 SwiftUI。新增业务逻辑、交互与 Apple 平台适配要手动完成。维护生成器中 ports 对应的上游文件名，更新 PORT.md 的每个受影响入口和 Tests/main.swift。新增可独立测试的 Swift 文件时同步更新工作流的 swiftc 文件列表。
 5. 更新 BiliPai.xcconfig 的版本和构建号。检查 git diff 和 git status，按文件暂存 Android 指针、来源清单、iOS、工程、文档与测试。运行 python3 Tools/check_port.py 检查映射和上游文件哈希，运行 python3 Tools/check_swift.py 检查括号与条件编译配对、重复声明与未知接口引用（跳过字符串与注释，不需要 Xcode），重复运行生成器并确认没有新的未暂存差异。运行 git diff --cached --check 后提交并普通推送到 origin main。
-6. 主分支正式构建的提交说明不要带 [device]，该标记用于中间版本单独跑设备作业。手动运行工作流会跑两个作业。只有文档改动时无需改变版本号。
+6. 主分支正式构建的提交说明不要带 [device]，该标记用于中间版本单独跑设备作业。手动运行工作流会运行完整的两阶段检查。设备与模拟器使用同一次托管机分配。先核对来源并运行全部策略测试，构建和检查设备 IPA，再切换 Xcode 运行模拟器。两份工件仍须来自同一提交、运行和尝试。只有文档改动时无需改变版本号。
 
 ## 从 Windows 构建
 
@@ -202,7 +202,7 @@ gh run download RUN_ID --repo Pedrol1908/Bilinano --name iPhone-preview --dir bu
 python3 Tools/verify_delivery.py build build/preview
 ~~~
 
-在 Windows 可把 python3 换成 python -X utf8。请在此次构建的源码检出目录运行校验脚本。脚本会检查原包哈希、版本、设备架构、图标、截图完整性、eXIf 方向、进程记录和各项结果；`Tools/test_verify_delivery.py` 用标准库反例验证这些检查本身。必须核对运行记录的 head_sha、目标仓库和分支。检查 ios 作业的 SDK、测试结果、真机包与 simulator 作业的安装、启动、进程检查，查看 18 张基础截图、3 张播放控件截图和下列八份测试记录。模拟器运行独立签名的 Debug 版本。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
+在 Windows 可把 python3 换成 python -X utf8。请在此次构建的源码检出目录运行校验脚本。脚本会检查原包哈希、版本、设备架构、图标、截图完整性、eXIf 方向、进程记录和各项结果；`Tools/test_verify_delivery.py` 用标准库反例验证这些检查本身。必须核对运行记录的 head_sha、目标仓库和分支。检查设备阶段的 SDK、测试结果、真机包与模拟器阶段的安装、启动、进程检查，查看 18 张基础截图、3 张播放控件截图和下列八份测试记录。模拟器运行独立签名的 Debug 版本。若构建失败，保留错误日志，修复后重新运行。不要将旧版的截图或 IPA 当成本次产物。
 
 ## 模拟器验证
 
