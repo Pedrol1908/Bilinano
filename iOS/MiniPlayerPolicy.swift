@@ -33,6 +33,7 @@ enum PictureReturn {
 struct VideoSeat: Equatable {
     private(set) var detail:UUID?
     private(set) var floating:UUID?
+    var ownsDetail:Bool { detail != nil && floating == nil }
     mutating func enter(_ token:UUID) {
         detail = token
         floating = nil

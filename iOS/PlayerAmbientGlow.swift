@@ -4,6 +4,7 @@ import SwiftUI
 import AVKit
 import Combine
 import CoreImage
+import CoreVideo
 import QuartzCore
 
 struct PlayerAmbientSettings:View {
@@ -80,9 +81,6 @@ private struct AmbientSurface:UIViewRepresentable {
 
 // Retain only a read-only snapshot while a single serial worker downsamples it.
 // No player, player item, UIKit view or rendering layer leaves the main actor.
-private struct AmbientInput:@unchecked Sendable {
-    let buffer:CVPixelBuffer
-}
 private struct AmbientImage:Sendable {
     let image:CGImage
     let transitionMS:Int
@@ -95,9 +93,13 @@ private actor AmbientWorker {
     private var software = false
     private let rgb = CGColorSpaceCreateDeviceRGB()
 
-    func sample(_ input:AmbientInput) -> AmbientImage? {
+    func sample(_ input:CVReadOnlyPixelBuffer) -> AmbientImage? {
         guard !Task.isCancelled else { return nil }
-        let source = CIImage(cvPixelBuffer:input.buffer)
+        return input.withUnsafeBuffer { render($0) }
+    }
+
+    private func render(_ buffer:CVPixelBuffer) -> AmbientImage? {
+        let source = CIImage(cvPixelBuffer:buffer)
         guard source.extent.width > 0,source.extent.height > 0 else { return nil }
         let (w,h) = AmbientFramePolicy.sampleSize(Int(source.extent.width),Int(source.extent.height))
         let extent = CGRect(x:0,y:0,width:w,height:h)
@@ -127,7 +129,7 @@ private actor AmbientWorker {
 
 @MainActor private enum AmbientTap {
     static func attach(to item:AVPlayerItem) -> AVPlayerItemVideoOutput {
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes:nil)
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes:CVPixelBufferAttributes())
         item.add(output)
         return output
     }
@@ -166,13 +168,13 @@ private actor AmbientWorker {
             try await Task.sleep(for:.milliseconds(120))
             guard item === engine.player.currentItem else { throw Failure("取色时发生切轨") }
             let time = item.currentTime()
-            var displayTime = CMTime.invalid
-            guard time.isNumeric,let buffer = tap.copyPixelBuffer(forItemTime:time,itemTimeForDisplay:&displayTime),
-                  displayTime.isNumeric,displayTime.seconds >= 0,displayTime.seconds < 30 else { continue }
+            guard time.isNumeric else { continue }
+            let (pixel,displayTime) = tap.pixelBufferAndDisplayTime(forItemTime:time)
+            guard let buffer = pixel,displayTime.isNumeric,displayTime.seconds >= 0,displayTime.seconds < 30 else { continue }
             let ms = Int((displayTime.seconds * 1000).rounded())
             guard ms < 30_000,
                   times.last.map({ ms > $0 }) ?? true,
-                  let result = await worker.sample(AmbientInput(buffer:buffer)),
+                  let result = await worker.sample(buffer),
                   result.image.width == 96,result.image.height == 54,visible(result.image) else { continue }
             times.append(ms)
             if times.count == 2 { break }
@@ -347,8 +349,8 @@ private actor AmbientWorker {
         let time = item.currentTime()
         let running = !options.reduce && player?.timeControlStatus == .playing
         var frame:AmbientImage?
-        if time.isNumeric,let buffer = output.copyPixelBuffer(forItemTime:time,itemTimeForDisplay:nil) {
-            frame = await worker.sample(AmbientInput(buffer:buffer))
+        if time.isNumeric,let buffer = output.pixelBufferAndDisplayTime(forItemTime:time).pixelBuffer {
+            frame = await worker.sample(buffer)
         }
         guard !Task.isCancelled,self.output === output else { return }
         guard player?.currentItem === item,regions() == edges else { refresh(); return }

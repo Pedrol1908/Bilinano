@@ -4364,9 +4364,13 @@ do {
     }
     let first = UUID(),next = UUID(),a = UUID(),b = UUID()
     var seat = VideoSeat()
+    check(!seat.ownsDetail,"no ambient output for a detached player")
     seat.enter(first)
+    check(seat.ownsDetail,"detail owns ambient video output")
     check(seat.leave(first,to:a) && !seat.leave(first,to:nil),"duplicate disappear cannot stop mini")
+    check(!seat.ownsDetail,"floating handoff cannot keep the ambient output")
     check(!seat.take(b,detail:nil) && seat.take(a,detail:next) && !seat.take(a,detail:nil),"restore consumes exactly one owner")
+    check(seat.ownsDetail,"restore re-enables ambient output on the detail seat")
     check(!seat.leave(first,to:a) && seat.leave(next,to:b) && !seat.take(a,detail:nil),"late close after re-entering mini has no effect")
     check(seat.take(b,detail:nil) && seat == VideoSeat(),"close releases the active seat")
     let screen = CGSize(width:390,height:844)
