@@ -177,6 +177,9 @@ def write_preview(folder, build=133):
             trace.append(f"Mini 01234567-89AB-CDEF-0123-456789ABCDEF {label} v={v} a={v} plays={int(i >= 4)}")
         (folder / "mini-check.txt").write_text("\n".join(trace) + "\n", encoding="utf-8")
         lines.extend(trace)
+    if build >= 162:
+        lines.extend(["Inline tracks inline-ms manual 2002 7350/7350/8520/8521/8519",
+                      "Inline tracks inline-ms reopened 2002 7350/7350/8520/8520/8520"])
     if build >= 157:
         cases.append("testStoryPager")
         (folder / "story-paused.png").write_bytes(png_bytes(800, 1500, color=(89, 158, 119)))
@@ -743,6 +746,27 @@ done
             problems = V.verify_preview(preview, 150).problems
             for part in ("mini playback", "testMiniPlayback", "player-restored.png"):
                 self.assertTrue(any(part in p for p in problems))
+
+    def test_inline_pause_proves_progress_and_held_clocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=162)
+            log = preview / "player-tests.log"
+            text = log.read_text(encoding="utf-8")
+            self.assertTrue(V.check_inline_pause(text))
+            for old, new in [
+                ("manual 2002", "manual 2001"), ("inline-ms reopened", "inline-ms manual"),
+                ("7350/7350", "7350/7650"), ("7350/7350", "7350/7400"),
+                ("8520/8520/8520", "8520/8520/8410"),
+                ("8520/8520/8520", "8520/8850/8520"), ("8520/8520/8520", "8520/8520/9000"),
+                ("8520/8520/8520", "30000/30000/30000"), ("7350/7350", "8500/8500"),
+                ("inline-ms manual", "inline-ms missing"),
+            ]:
+                with self.subTest(change=new):
+                    self.assertFalse(V.check_inline_pause(text.replace(old, new, 1)))
+            self.assertFalse(V.check_inline_pause(text + "\nInline tracks invalid"))
+            log.write_text(text.replace("manual 2002", "manual 2001"), encoding="utf-8")
+            self.assertTrue(any("inline dual-track" in p for p in V.verify_preview(preview, 162).problems))
+            self.assertFalse(any("inline dual-track" in p for p in V.verify_preview(preview, 161).problems))
 
     def test_bullet_overlay_return_fold_and_reopen(self):
         with tempfile.TemporaryDirectory() as tmp:

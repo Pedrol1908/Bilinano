@@ -472,6 +472,30 @@ def check_bullet_host(log):
     return False
 
 
+def check_inline_pause(log):
+    """Match the two genuine pauses to the fold test's process and both sample clocks."""
+    pid = re.findall(r"^Bullet trace testInlinePlayerCollapse\nBullet host pid ([1-9]\d*) ", log, re.M)
+    lines = [line for line in log.splitlines() if line.startswith("Inline tracks ")]
+    if len(pid) != 1 or len(lines) != 2:
+        return False
+    samples = []
+    for step, line in zip(("manual", "reopened"), lines):
+        match = re.fullmatch(r"Inline tracks inline-ms " + step + " " + pid[0] + r" (\d{1,5}(?:/\d{1,5}){4})", line)
+        if not match:
+            return False
+        sample = tuple(map(int, match[1].split("/")))
+        fold, resume, manual, video, audio = sample
+        if not 3000 < min(sample) <= max(sample) <= 29800:
+            return False
+        if abs(fold - resume) > 50 or manual - resume <= 100:
+            return False
+        if abs(manual - video) > 50 or abs(manual - audio) > 150:
+            return False
+        samples.append(sample)
+    first, second = samples
+    return first[:3] == second[:3] and all(abs(a - b) <= 50 for a, b in zip(first[3:], second[3:]))
+
+
 def valid_viewport_swipe(log):
     """Match XCTest's paused clock to the recognizer's new, single contact."""
     summary = re.findall(r"^Viewport pinch percent (\d{1,3}) seek 8 -> (\d{2}) paused reset$", log, re.M)
@@ -687,6 +711,8 @@ def verify_preview(preview, build, report=None):
                           "精选评论", "最新一条", "comment-sort")), "Missing fullscreen comment positions, sort or paused restore")
         if build >= 148:
             report.expect(check_bullet_host(log), "Missing or inconsistent bullet overlay transition evidence")
+        if build >= 162:
+            report.expect(check_inline_pause(log), "Missing or inconsistent inline dual-track pause clocks")
         if build >= 150:
             required_cases.append("testMiniPlayback")
             trace = report.read(preview / "mini-check.txt")

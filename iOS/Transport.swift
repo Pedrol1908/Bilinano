@@ -481,12 +481,25 @@ import MediaPlayer
         let action = InlinePauseOwner.action(active:active,collapsed:collapsed,
             playing:player.timeControlStatus == .playing,requested:requestedPlay,
             ended:duration > 0 && clock >= duration - 0.2,owner:foldOwner,current:current)
+        #if DEBUG && targetEnvironment(simulator)
+        if inlineProbe,manualPosition != nil {
+            if collapsed { inlineVisit = "covered" }
+            else if inlineVisit == "covered" { inlineVisit = "reopened" }
+        }
+        #endif
         if !collapsed { foldOwner = nil }
         switch action {
         case .pause:
             pause()
             foldOwner = currentInlineCommand
-        case .resume: play()
+            #if DEBUG && targetEnvironment(simulator)
+            if inlineProbe { foldPosition = player.currentTime().seconds }
+            #endif
+        case .resume:
+            #if DEBUG && targetEnvironment(simulator)
+            if inlineProbe { unfoldPosition = player.currentTime().seconds }
+            #endif
+            play()
         case .none: break
         }
     }
@@ -2706,6 +2719,26 @@ import MediaPlayer
 
     #if DEBUG && targetEnvironment(simulator)
     private let surfaceProbeEnabled = ProcessInfo.processInfo.arguments.contains("--surface-check")
+    private let inlineProbe = ProcessInfo.processInfo.arguments.contains("--inline-clock-check")
+    @ObservationIgnored private var foldPosition:Double?
+    @ObservationIgnored private var unfoldPosition:Double?
+    @ObservationIgnored private var manualPosition:Double?
+    @ObservationIgnored private var inlineEnded = false
+    @ObservationIgnored private var inlineVisit = "manual"
+
+    // Keep this independent of button labels. A tap after EOF would restart
+    // the fixture and a later natural stop must never count as a manual pause.
+    private func inlinePauseSample() -> String {
+        guard !inlineEnded,rate == 0.5,playCommands == 2,!playing,!requestedPlay,
+              player.timeControlStatus == .paused,sound.timeControlStatus == .paused,
+              player.currentItem?.status == .readyToPlay,sound.currentItem?.status == .readyToPlay,
+              let foldPosition,let unfoldPosition,let manualPosition,
+              settledPreviewSeek(at:manualPosition) else { return "" }
+        let samples = [foldPosition,unfoldPosition,manualPosition,player.currentTime().seconds,sound.currentTime().seconds]
+        guard samples.allSatisfy({ $0.isFinite && $0 >= 0 && $0 < 29.8 }) else { return "" }
+        let times = samples.map { String(Int(($0 * 1000).rounded())) }.joined(separator:"/")
+        return "inline-ms \(inlineVisit) \(ProcessInfo.processInfo.processIdentifier) \(times)"
+    }
     private(set) var surfaceSeekState = ""
     private func updateSurfaceProbe(rendered:Bool) {
         var next = ""
@@ -2717,6 +2750,7 @@ import MediaPlayer
             if settledPreviewSeek(at:3) { next = "settled-3" }
             else if settledPreviewSeek(at:8) { next = "settled-8" }
         }
+        if inlineProbe,rendered,!inFullScreen { next = inlinePauseSample() }
         if surfaceSeekState != next { surfaceSeekState = next }
     }
     #endif
@@ -2950,7 +2984,14 @@ import MediaPlayer
         updateHeartbeat(flush:true)
         save()
     }
-    func toggle() { if playing { pause() } else { play() } }
+    func toggle() {
+        if playing {
+            pause()
+            #if DEBUG && targetEnvironment(simulator)
+            if inlineProbe { manualPosition = player.currentTime().seconds }
+            #endif
+        } else { play() }
+    }
     // A new part owns its own cursor, draft and request. Library edits only refresh local rows.
     private func loadSponsorSegments(_ item: Media) {
         sponsorCursor = SponsorCursor()
@@ -3237,6 +3278,9 @@ import MediaPlayer
         lastSaved = Int(clock)
     }
     private func ended() {
+        #if DEBUG && targetEnvironment(simulator)
+        if inlineProbe { inlineEnded = true }
+        #endif
         clock = duration
         if story != nil { updateStory() }
         pause()

@@ -427,7 +427,10 @@ final class PlayerTests:XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check",
                                "-playerControlsTimeout","30","-videoFreeDragReturn","NO",
-                               "-playerCollapseMode","3","-pauseOnPlayerCollapse","YES"]
+                               "-playerCollapseMode","3","-pauseOnPlayerCollapse","YES",
+                               // A slow AX snapshot can consume the last 12 s after unfold.
+                               // Use the normal half-speed setting for this 30 s clip only.
+                               "--inline-clock-check","-rememberRate","NO","-initialRate","0.5"]
         app.launch()
         let play = app.buttons.matching(identifier:"pai-play").firstMatch
         let unfold = app.buttons.matching(identifier:"pai-unfold").firstMatch
@@ -448,6 +451,22 @@ final class PlayerTests:XCTestCase {
             }
             XCTAssertEqual(result,.completed,"Inline \(step) must show \(label) and accept taps")
             print("Inline verified",step,label)
+        }
+        func checkPause(_ step:String) throws {
+            let clock = app.staticTexts["pai-clock"]
+            let prefix = "inline-ms \(step) "
+            let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value BEGINSWITH %@",prefix),object:clock)
+            XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:10),.completed)
+            let sample = try XCTUnwrap(clock.value as? String)
+            let fields = sample.split(separator:" ")
+            XCTAssertEqual(fields.count,4)
+            let times = try XCTUnwrap(fields.last).split(separator:"/").compactMap { Int($0) }
+            guard times.count == 5 else { XCTFail("Invalid pause sample"); return }
+            XCTAssertLessThanOrEqual(abs(times[0] - times[1]),50)
+            XCTAssertGreaterThan(times[2] - times[1],100)
+            XCTAssertLessThanOrEqual(abs(times[2] - times[3]),50)
+            XCTAssertLessThanOrEqual(abs(times[2] - times[4]),150)
+            print("Inline tracks",sample)
         }
         func fold(_ step:String) {
             let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.53,dy:0.79))
@@ -479,9 +498,11 @@ final class PlayerTests:XCTestCase {
         expect(play,"暂停","auto-resumed")
         play.tap()
         expect(play,"播放","manual-pause")
+        try checkPause("manual")
         fold("collapsed-manual")
         unfold.tap()
         expect(play,"播放","still-paused")
+        try checkPause("reopened")
         XCTAssertTrue(unfold.waitForNonExistence(timeout:5))
         XCTAssertEqual(app.state,.runningForeground)
         print("Inline player collapsed, retained tabs, resumed own pause and preserved manual pause")
