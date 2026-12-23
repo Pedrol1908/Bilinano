@@ -201,8 +201,9 @@ extension Service {
         guard aid > 0 else { throw Failure("视频编号不可用") }
         _ = try await owned(add ? .addToWatchLater : .deleteFromWatchLater, ["aid":"\(aid)"],user:owner)
     }
-    func related(_ bv: String) async throws -> [Media] {
-        let data = try await request(.getRelatedVideos, ["bvid":bv])
+    func related(_ bv:String,scope:HistoryScope) async throws -> [Media] {
+        let data = try await scopedRequest(.getRelatedVideos,["bvid":bv],scope:scope)
+        guard data.isList else { throw Failure("相关推荐响应格式错误") }
         return RelatedVideoPolicy.dedupe(data.list.compactMap { Media($0) }.filter { $0.bv != bv })
     }
 }
@@ -394,6 +395,30 @@ struct VideoMetadata: Sendable {
         media = item
         parts = pages
         guide = EpisodeGuide(data,media:item,parts:pages)
+    }
+
+    // VideoDetailSessionPolicy. Only playback may repair an obsolete season
+    // CID. A download or a switch from a saved file must keep its exact part.
+    func playbackSelection(_ request:Media,requireExact:Bool) throws -> (item:Media,obsolete:Media?) {
+        guard !request.bv.trimmed.isEmpty,request.bv == media.bv,request.episode == 0,
+              request.kind == .video else { throw Failure("视频信息不匹配") }
+        let resolved = resolve(request)
+        guard request.cid > 0 else { return (resolved,nil) }
+        let offered = parts.contains { $0.id == request.cid }
+        let changed = media.cid > 0 && media.cid != request.cid && !offered
+        if changed && !requireExact && request.interactive != true && media.interactive != true {
+            var replacement = media
+            if let part = parts.first(where:{ $0.id == media.cid }),part.duration > 0 {
+                replacement.duration = part.duration
+            }
+            replacement.progress = 0
+            replacement.viewedAt = 0
+            return (replacement,request)
+        }
+        guard resolved.cid == request.cid,!requireExact || !changed else {
+            throw Failure("所选分 P 已不在当前列表，请重新选集")
+        }
+        return (resolved,nil)
     }
 
     func resolve(_ requested:Media) -> Media {

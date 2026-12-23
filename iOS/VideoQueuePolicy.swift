@@ -9,12 +9,22 @@ struct VideoTraversal:Codable,Equatable,Sendable {
     var back:[String] = []
     var forward:[String] = []
 
+    mutating func replace(_ old:String,with key:String) {
+        order = order.map { $0 == old ? key : $0 }
+        if played.remove(old) != nil { played.insert(key) }
+        back = back.map { $0 == old ? key : $0 }
+        forward = forward.map { $0 == old ? key : $0 }
+    }
     mutating func reconcile(_ keys:[String],active:String?,editing:Bool) {
         var available = Set(keys)
         played.formIntersection(available)
         if let active { played.insert(active) }
         back = Array(back.filter(available.contains).suffix(256))
         forward = editing ? [] : Array(forward.filter(available.contains).suffix(256))
+        if let active {
+            while back.last == active { back.removeLast() }
+            while forward.last == active { forward.removeLast() }
+        }
         order = order.filter { available.remove($0) != nil }
         order += available.shuffled()
     }
@@ -100,8 +110,26 @@ struct VideoUpNext:Sendable {
     }
     // Adopt only after a rendered frame. A stale request or failed resolution
     // must leave the previous selection and the one-shot override intact.
-    @discardableResult mutating func confirm(_ item:Media,goingBack:Bool = false,partOrigin:String? = nil) -> Bool {
+    @discardableResult mutating func confirm(_ item:Media,goingBack:Bool = false,partOrigin:String? = nil,
+                                            obsolete:Media? = nil) -> Bool {
         guard Self.eligible(item),item.cid > 0 else { return false }
+        if let obsolete {
+            guard Self.eligible(obsolete),obsolete.bv == item.bv,obsolete.cid > 0,
+                  obsolete.cid != item.cid else { return false }
+            if let old = lineup.firstIndex(where:{ $0.key == obsolete.key }) {
+                // Collapse into an already queued real part without consuming
+                // any other override or starting a fresh shuffle round.
+                if lineup.contains(where:{ $0.key == item.key }) { lineup.remove(at:old) }
+                else { lineup[old] = item }
+                traversal.replace(obsolete.key,with:item.key)
+                if designated == obsolete.key { designated = nil }
+                if selected == obsolete.key { selected = item.key }
+                if selected == item.key {
+                    reconcile(editing:false)
+                    return true
+                }
+            }
+        }
         // When a multipart video advances to a part outside the queue, retain
         // its position. An explicitly queued CID always owns its own row.
         let index:Int

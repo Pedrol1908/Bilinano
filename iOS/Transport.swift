@@ -722,6 +722,7 @@ import MediaPlayer
     @ObservationIgnored private var queueRevision:UUID?
     @ObservationIgnored private var previousQueueKey:String?
     @ObservationIgnored private var queuePartOrigin:String?
+    @ObservationIgnored private var obsoleteQueuePart:Media?
     var upcoming:VideoUpNext {
         guard canShowDrawer,let library else { return VideoUpNext() }
         return library.videoQueue
@@ -789,10 +790,11 @@ import MediaPlayer
     #endif
     private func confirmDrawerSelection() {
         guard canShowDrawer,let source,let revision = queueRevision else { return }
-        let previous = previousQueueKey == source.key
+        let previous = previousQueueKey == (obsoleteQueuePart?.key ?? source.key)
         editDrawer(revision) { queue in
-            queue.confirm(source,goingBack:previous,partOrigin:queuePartOrigin)
+            queue.confirm(source,goingBack:previous,partOrigin:queuePartOrigin,obsolete:obsoleteQueuePart)
         }
+        obsoleteQueuePart = nil
         queuePartOrigin = nil
         previousQueueKey = nil
         queueRevision = nil
@@ -1292,6 +1294,7 @@ import MediaPlayer
         original = input
         queueRevision = library.videoQueue.revision
         queuePartOrigin = partOrigin
+        obsoleteQueuePart = nil
         previousQueueKey = nil
         var chosen = input
         if let part { chosen.cid = part; chosen.progress = 0; chosen.viewedAt = 0 }
@@ -1383,7 +1386,7 @@ import MediaPlayer
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
         func startPosition(_ resolved:Media) -> Int {
             if let jump {
-                if continuing,input.cid > 0 { return RelatedReturn.seek(jump,from:input,to:resolved) }
+                if input.cid > 0 { return RelatedReturn.seek(jump,from:input,to:resolved) }
                 return jump
             }
             if watchLater && !explicitPart && historyScope?.separate != true {
@@ -1432,10 +1435,9 @@ import MediaPlayer
             try Task.checkCancellation()
             parts = detail.parts
             episodeGuide = detail.guide
-            let full = detail.resolve(input)
-            if explicitPart,full.cid != input.cid {
-                throw Failure("所选分 P 已不在当前列表，请重新选集")
-            }
+            let selection = try detail.playbackSelection(input,requireExact:onlineRequested)
+            let full = selection.item
+            obsoleteQueuePart = selection.obsolete
             if remember && !watchLater && !explicitPart && jump == nil {
                 var sources = parts.map { ResumeSource(bvid: full.bv, cid: $0.id, label: $0.title) }
                 var lookup: [String: Media] = [:]
@@ -3413,6 +3415,7 @@ import MediaPlayer
         preparedInfo = nil
         dragPreview = nil
         showFeedback(nil)
+        obsoleteQueuePart = nil
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
         liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
         liveProbes = [:]; probingLive = false

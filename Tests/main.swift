@@ -845,6 +845,41 @@ var missingPart = selectedPart
 missingPart.cid = 99
 check(metadata.resolve(missingPart).cid == 3 && metadata.resolve(missingPart).progress == 0,"do not resume a removed part in the default part")
 let noPages = try VideoMetadata(Wire(["bvid":selectedPart.bv,"cid":3]),expected:selectedPart.bv)
+// VideoDetailInternalBvidSyncPolicyTest. Test playback and cache identity separately.
+do {
+    let replaced = try metadata.playbackSelection(missingPart,requireExact:false)
+    check(replaced.item.cid == 3 && replaced.item.duration == 87 && replaced.obsolete == missingPart,
+          "C04 obsolete season part adopts the loaded CID")
+    check(replaced.item.progress == 0 && replaced.item.viewedAt == 0 &&
+          RelatedReturn.seek(17,from:missingPart,to:replaced.item) == 0 &&
+          !Streams.matchesInitial(missingPart,replaced.item),"C04 old seek and stream never cross the CID change")
+    let valid = try metadata.playbackSelection(selectedPart,requireExact:false)
+    check(valid.item.cid == 2 && valid.item.progress == 17 && valid.obsolete == nil,
+          "C04 a valid nondefault part survives the collection repair")
+    let exact = try metadata.playbackSelection(selectedPart,requireExact:true)
+    check(exact.item == valid.item && exact.obsolete == nil,"C04 exact online retry keeps the cached nondefault part")
+    let stable = try metadata.playbackSelection(replaced.item,requireExact:false)
+    check(stable.item.key == replaced.item.key && stable.obsolete == nil,"C04 authoritative CID does not reload")
+    let unlisted = try noPages.playbackSelection(selectedPart,requireExact:false)
+    check(unlisted.item.cid == 3 && unlisted.obsolete == selectedPart,"C04 playable detail without a page list")
+    check((try? noPages.playbackSelection(selectedPart,requireExact:true)) == nil &&
+          (try? metadata.playbackSelection(missingPart,requireExact:true)) == nil,
+          "C04 never change parts when switching from cache to online")
+    var alternate = selectedPart
+    alternate.cid = 0
+    let unspecified = try metadata.playbackSelection(alternate,requireExact:false)
+    check(unspecified.item.cid == 3 && unspecified.obsolete == nil,"C04 a missing feed CID is not obsolete")
+    alternate.bv = "BV0000000000"
+    check((try? metadata.playbackSelection(alternate,requireExact:false)) == nil,"C04 reject another BV")
+    alternate.bv = ""
+    check((try? metadata.playbackSelection(alternate,requireExact:false)) == nil,"C04 reject blank BV")
+    alternate = missingPart
+    alternate.interactive = true
+    check((try? metadata.playbackSelection(alternate,requireExact:false)) == nil,"C04 never adopt a different interactive branch")
+    let noDefault = try VideoMetadata(Wire(["bvid":selectedPart.bv,"pages":[["cid":2]]]),expected:selectedPart.bv)
+    check((try? noDefault.playbackSelection(missingPart,requireExact:false)) == nil,
+          "C04 never invent a replacement when the loaded CID is missing")
+}
 check(noPages.resolve(selectedPart).cid == 2,"requested CID survives omitted pages")
 check((try? VideoMetadata(Wire(["bvid":"BV0000000000","cid":2]),expected:selectedPart.bv)) == nil,"mismatched BV")
 check((try? VideoMetadata(Wire(["bvid":selectedPart.bv,"cid":2,"redirect_url":"https://www.bilibili.com/"]),expected:selectedPart.bv)) == nil,"never play a redirected detail as a regular video")
@@ -3690,6 +3725,36 @@ private func checkVideoQueueRecovery() throws {
     _ = multipart.put(a1,first:false,current:a2)
     check(multipart.confirm(a1,partOrigin:a2.key) && multipart.lineup == [a2,b,a1] && multipart.current == a1,
           "explicit part keeps its own slot")
+    do {
+        var season = VideoUpNext()
+        _ = season.put(a1,first:true,current:b)
+        _ = season.put(c,first:false,current:b)
+        season.setShuffle(true)
+        let before = season.revision
+        check(!season.confirm(a2,obsolete:c) && !season.confirm(a2,obsolete:a2) && season.revision == before &&
+              season.designated == a1.key,"C04 refuse unverified queue repair")
+        check(season.confirm(a2,obsolete:a1) && season.lineup == [b,a2,c] && season.current == a2 &&
+              season.designated == nil && season.previous == b,"C04 replace obsolete queue target after first frame")
+        check(season.queued(after:a2,mode:.ordered) == c && !season.confirm(a2),
+              "C04 shuffle resumes without replaying the repaired part")
+        _ = season.put(d,first:true,current:a2)
+        check(season.confirm(a1,obsolete:a2) && season.current == a1 && season.designated == d.key &&
+              season.previous == b,"C04 repairing the current part preserves another override")
+        let afterRepair = VideoUpNext(stored:season.snapshot)
+        check(afterRepair.snapshot == season.snapshot && afterRepair.previous == b,
+              "C04 queue repair persists without the obsolete key")
+        var duplicate = VideoUpNext()
+        _ = duplicate.put(a1,first:true,current:b)
+        _ = duplicate.put(a2,first:false,current:b)
+        check(duplicate.confirm(a2,obsolete:a1) && duplicate.lineup == [b,a2] && duplicate.current == a2 &&
+              duplicate.designated == nil,"C04 collapse duplicate real and obsolete parts")
+        var rewind = VideoUpNext()
+        _ = rewind.put(b,first:false,current:a1)
+        rewind.setShuffle(true)
+        _ = rewind.confirm(b)
+        check(rewind.confirm(a2,goingBack:true,obsolete:a1) && rewind.previous == nil &&
+              rewind.queued(after:a2,mode:.ordered) == b,"C04 back repairs old shuffle identity and retains forward history")
+    }
     var sequence = VideoUpNext()
     _ = sequence.put(b,first:false,current:a1)
     _ = sequence.confirm(b)
@@ -5892,6 +5957,109 @@ do {
           profile["videoAmbientSaving"] as? Bool == false,"ambient preferences round trip")
     let bad = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"videoAmbient":false,"videoAmbientStrength":8}}}"#.utf8))
     check(bad["videoAmbientStrength"] == nil,"ambient profile rejects unknown strength")
+}
+
+// C04 / 689 · RelatedVideoFilterTest, VideoTagFilterTest and RelatedVideoPublicationGateTest.
+do {
+    let scope = HistoryScope(primary:7)
+    let another = HistoryScope(primary:7)
+    let first = Media(Wire(["bvid":"BV0000000001","aid":1,"cid":11,"title":"普通日常","dimension":["width":100,"height":200]]))!
+    var second = first
+    second.cid = 12
+    let third = Media(Wire(["bvid":"BV0000000002","aid":2,"cid":21,"title":"Sponsored 广告标题但标签无关"]))!
+    let all = [first,third,second]
+    let a = RelatedLookupKey(scope:scope,bv:first.bv)
+    let b = RelatedLookupKey(scope:scope,bv:third.bv)
+    let words = RelatedTagPolicy.keywords(" sponsored \n Sponsored \n  \n宠物\n")
+    check(words == ["sponsored","宠物"],"C04 trim and deduplicate tag keywords")
+    let mapped = RelatedTagPolicy.originals(all) { rows in
+        var rewritten = rows[0]
+        rewritten.title = "temporary"
+        rewritten.portrait = false
+        return [rows[2],rewritten]
+    }
+    check(mapped == [second,first] && mapped.last?.portrait == true,"C04 transformed order restores original metadata and CID")
+    let alien = RelatedTagPolicy.originals(all) { rows in
+        var item = rows[0]
+        item.aid = 8
+        return [item]
+    }
+    check(alien.isEmpty,"C04 a plugin cannot introduce a different archive")
+    let names = try? RelatedTagPolicy.tags(Wire([["tag_name":" 摄影 "],["tag_name":" 宠物日常 "],["name":"ignored"]]))
+    check(names == ["摄影","宠物日常"],"C04 read actual archive tag names only")
+    check((try? RelatedTagPolicy.tags(Wire(["error":1]))) == nil,"C04 invalid tag data must not poison the empty cache")
+    var policy = RelatedTagPolicy()
+    let blank = policy.project(all,scope:scope,words:[],now:0,prefetch:true)
+    check(blank.visible == all && blank.missing.isEmpty,"C04 disabled rules never request tags")
+    var unknown = first
+    unknown.bv = ""
+    let invalid = policy.project([unknown],scope:scope,words:words,now:0,prefetch:true)
+    check(invalid.missing.isEmpty && invalid.visible == [unknown],"C04 missing identities never generate a request")
+    let provisional = policy.project(all,scope:scope,words:words,now:0,prefetch:true)
+    check(provisional.visible == all && provisional.missing == [a,b],"C04 publish immediately and query missing BVs once per batch")
+    policy.loaded(["生活","Sponsored Content"],for:a,now:10)
+    let cached = policy.project(all,scope:scope,words:words,now:12,prefetch:false)
+    check(cached.visible == [third] && cached.missing.isEmpty,"C04 cached-only re-filter covers all parts without reading video titles")
+    let changed = policy.project(all,scope:scope,words:["游戏"],now:13,prefetch:true)
+    check(changed.visible == all && changed.missing == [b],"C04 a changed rule reuses successful tags")
+    policy.loaded([],for:b,now:14)
+    let fresh = policy.project(all,scope:scope,words:words,now:1809.9,prefetch:true)
+    check(fresh.visible == [third] && fresh.missing.isEmpty,"C04 successful empty tags are cached")
+    let expired = policy.project(all,scope:scope,words:words,now:1810,prefetch:true)
+    check(expired.visible == all && expired.missing == [a],"C04 thirty-minute TTL is absolute")
+    let isolated = policy.project([third],scope:another,words:words,now:1810,prefetch:true)
+    check(isolated.missing.first?.scope == another,"C04 never reuse a previous session's cache")
+    let videos = (0..<41).map { i -> Media in
+        var copy = first
+        copy.bv = "BV0000000\(i+100)"
+        return copy
+    }
+    let large = policy.project(videos,scope:scope,words:words,now:2000,prefetch:true)
+    check(large.visible == videos && large.missing.count == 32 && large.missing.last?.bv == videos[31].bv,"C04 cap outstanding tag lookups without truncating the list")
+    check(RelatedTagPolicy.interval == 0.25 && RelatedTagPolicy.simultaneous == 2,"C04 throttle and concurrency defaults")
+    var slots = RelatedTagSlots<Int>()
+    let ids = (0..<34).map { _ in UUID() }
+    check(slots.enter(ids[0],0) == .started && slots.enter(ids[1],1) == .started,
+          "C04 two tag requests may start")
+    check((2..<32).allSatisfy { slots.enter(ids[$0],$0) == .queued },"C04 wait for a tag permit")
+    check(slots.enter(ids[32],32) == .rejected,"C04 keep the request cap during rapid navigation")
+    check(slots.cancelWaiting(ids[2]) == 2 && slots.cancelWaiting(ids[2]) == nil &&
+          slots.enter(ids[32],32) == .queued,"C04 cancelled tag query immediately frees its waiting slot")
+    check(slots.cancelWaiting(ids[0]) == nil && slots.leave(ids[0]) == 3 &&
+          slots.leave(ids[0]) == nil,"C04 only the owner hands off its active permit once")
+    check(slots.cancelWaiting(ids[3]) == nil && slots.leave(ids[3]) == 4,
+          "C04 cancellation during handoff cannot resume a waiter twice")
+    check((5...32).allSatisfy { slots.cancelWaiting(ids[$0]) == $0 },"C04 discard queued work when the detail closes")
+    check(slots.leave(ids[1]) == nil && slots.leave(ids[4]) == nil &&
+          slots.enter(ids[33],33) == .started,"C04 a new video can start after a cancelled batch")
+    policy.failed(a,code:0,now:2000)
+    check(!policy.mayRequest(a,now:2029),"C04 failed requests retain their row and wait 30 seconds")
+    check(policy.mayRequest(a,now:2030),"C04 per-BV retry cooldown expires")
+    policy.failed(a,code:0,now:2030)
+    check(!policy.mayRequest(a,now:2089),"C04 repeated failures back off")
+    policy.failed(a,code:429,now:2090)
+    check(!policy.mayRequest(b,now:2209),"C04 server rate limit stops unrelated pending work")
+    policy.loaded(["x"],for:a,now:2190)
+    check(!policy.mayRequest(b,now:2209),"C04 a late success cannot shorten a live cooldown")
+    check(policy.mayRequest(b,now:2210),"C04 global cooldown expires at two minutes")
+    for code in [401,403,412,429,-101,-352,-403,-412,-429] {
+        check(!RelatedTagPolicy.retry(Failure("",code)),"C04 refusal never triggers automatic retry \(code)")
+    }
+    check(RelatedTagPolicy.retry(URLError(.timedOut)) && !RelatedTagPolicy.retry(CancellationError()),"C04 timeout may retry, cancellation cannot")
+    var pages = RelatedMemory<[Media]>(limit:2,ttl:45)
+    let c = RelatedLookupKey(scope:scope,bv:"BV0000000003")
+    pages.set(all,for:a,now:1)
+    pages.set([third],for:b,now:2)
+    _ = pages.get(a,now:3)
+    pages.set([],for:c,now:4)
+    check(pages.get(b,now:4) == nil,"C04 evict the least recently read entry")
+    check(pages.get(a,now:45.99) == all,"C04 account-scoped metadata remains valid before 45 seconds")
+    check(pages.get(a,now:46) == nil,"C04 reads never extend successful metadata cache expiry")
+    func batch(_ current:String,_ ready:String,_ active:Bool,account:HistoryScope) -> RelatedTagBatch? {
+        RelatedTagBatch(detail:current,published:ready,scope:account,keywords:"标签",rules:[],source:all,active:active)
+    }
+    check(batch("A","B",true,account:scope) == nil && batch("A","A",false,account:scope) == nil,"C04 stale and hidden details cannot publish auxiliary work")
+    check(batch("A","A",true,account:scope) != batch("A","A",true,account:another),"C04 session replacement cancels a previous batch")
 }
 
 do {

@@ -606,7 +606,10 @@ struct DetailPlayer: View {
     @AppStorage("homeHiddenMids") private var hiddenMids = ""
     @AppStorage("homeHiddenKeywords") private var hiddenKeywords = ""
     @State private var relatedError:String?
+    @AppStorage("relatedTagKeywords") private var relatedTagKeywords = ""
     @State private var relatedSource:[Media] = []
+    @State private var relatedCandidates:[Media] = []
+    @State private var relatedLease = UUID()
     @State private var relatedKey = ""
     @State private var relatedRoute:Media?
     @State private var departure = RelatedDeparture()
@@ -618,7 +621,15 @@ struct DetailPlayer: View {
     @State private var preparingRelated = false
     private var detailKey:String {
         guard engine.detailConfirmed,entry.aid > 0,!entry.bv.isEmpty else { return "" }
-        return "\(entry.bv)-\(entry.aid)-\(library.historyScope.session)-\(relatedRetry)"
+        let part = entry.episode == 0 ? entry.cid : 0
+        return "\(entry.bv)-\(entry.aid)-\(part)-\(library.historyScope.session)-\(relatedRetry)"
+    }
+    private var relatedBatch:RelatedTagBatch? {
+        RelatedTagBatch(detail:detailKey,published:relatedKey,scope:library.historyScope,
+            keywords:relatedTagKeywords,rules:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords],
+            source:relatedSource,active:entry.episode == 0 && !engine.offline && !engine.live &&
+                phase == .active && relatedRoute == nil && descriptionRoute == nil &&
+                !leavingDetail && !library.privacy.locked)
     }
     @State private var memoText = ""
     @State private var noteMoment: Int?
@@ -1023,7 +1034,8 @@ struct DetailPlayer: View {
         // before that binding would look like an account change and stop the player.
         .onAppear { enterPlayback() }
         .onChange(of:library.ready) { enterPlayback() }
-        .onChange(of:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords]) { projectRelated() }
+        .onChange(of:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords,relatedTagKeywords]) { projectRelated() }
+        .task(id:relatedBatch) { await completeRelatedTags(relatedBatch) }
         .onChange(of:engine.inPictureInPicture) {
             if engine.inPictureInPicture {
                 cancelCapture()
@@ -1062,7 +1074,8 @@ struct DetailPlayer: View {
             cancelCapture()
             updatingFolders = nil; unfollow = nil; coinTarget = nil; tripleTarget = nil; confirmation = nil
             introChoice = IntroExpansion()
-            relatedSource = []; relatedKey = ""; restoreScroll = nil; awaitingAnchor = nil
+            relatedSource = []; relatedCandidates = []; relatedKey = ""; restoreScroll = nil; awaitingAnchor = nil
+            engine.recommendations = []
             commentsOpen = false
             departure.cancel()
             if heldParent != nil || !engine.reloadAfterLogin() { close() }
@@ -1371,8 +1384,16 @@ struct DetailPlayer: View {
                         if !engine.live && !engine.offline {
                             if entry.episode == 0 { actionBar }
                             partList
+                            if !related.isEmpty || relatedError != nil {
+                                HStack {
+                                    Text("相关推荐").font(.headline)
+                                    Spacer()
+                                    if entry.episode == 0 {
+                                        RelatedTagButton(words:$relatedTagKeywords)
+                                    }
+                                }
+                            }
                             if !related.isEmpty {
-                                Text("相关推荐").font(.headline)
                                 LazyVStack(spacing: 8) {
                                     ForEach(related,id:\.key) { video in
                                         HStack(spacing:4) {
@@ -1388,7 +1409,12 @@ struct DetailPlayer: View {
                             } else if let relatedError {
                                 HStack {
                                     Text(relatedError).font(.caption).foregroundStyle(.secondary)
-                                    Button("重试") { relatedRetry += 1 }.font(.footnote)
+                                    Button("重试") {
+                                        if entry.episode == 0 {
+                                            RelatedVideoLookup.shared.invalidate(entry.bv,scope:library.historyScope)
+                                        }
+                                        relatedRetry += 1
+                                    }.font(.footnote)
                                 }
                             } else if preparingRelated {
                                 ProgressView("加载相关推荐").font(.footnote).frame(maxWidth:.infinity)
@@ -1426,6 +1452,9 @@ struct DetailPlayer: View {
             return
         }
         #endif
+        guard !Task.isCancelled else { return }
+        let lease = UUID()
+        relatedLease = lease
         let key = detailKey
         let current = entry
         let scope = library.historyScope
@@ -1442,7 +1471,8 @@ struct DetailPlayer: View {
         }
         preparingRelated = true
         relatedError = nil
-        defer { if key == detailKey { preparingRelated = false } }
+        if key != relatedKey { engine.recommendations = []; relatedCandidates = [] }
+        defer { if lease == relatedLease,key == detailKey { preparingRelated = false } }
         do {
             try await Task.sleep(for:.milliseconds(34))
             guard key == detailKey else { return }
@@ -1452,11 +1482,17 @@ struct DetailPlayer: View {
                 try await Task.sleep(for:.milliseconds(80))
                 guard key == detailKey else { return }
             }
-            guard key == detailKey,!Task.isCancelled else { return }
+            guard key == detailKey,lease == relatedLease,!Task.isCancelled else { return }
             if relatedKey != key {
-                let rows = try await Service.shared.related(current.bv)
+                let rows:[Media]
+                if current.episode == 0 {
+                    rows = try await RelatedVideoLookup.shared.page(current.bv,scope:scope)
+                } else {
+                    rows = try await Service.shared.related(current.bv,scope:scope)
+                }
                 try Task.checkCancellation()
-                guard key == detailKey else { return }
+                guard key == detailKey,lease == relatedLease,scope == library.historyScope,
+                      !engine.offline,!leavingDetail else { return }
                 relatedSource = rows
                 relatedKey = key
             }
@@ -1464,19 +1500,47 @@ struct DetailPlayer: View {
             preparingRelated = false
             _ = await comments
         } catch {
-            if !Task.isCancelled,key == detailKey { relatedError = "相关推荐暂不可用" }
+            if !Task.isCancelled,lease == relatedLease,key == detailKey,scope == library.historyScope {
+                relatedError = "相关推荐暂不可用"
+            }
         }
     }
     private func projectRelated() {
         guard !relatedKey.isEmpty,relatedKey == detailKey,!engine.offline else { return }
         let filters:[PaiRules] = activeRules.isEmpty ? [] : PaiRules.active(scope:"feed")
-        let visible = RelatedVideoPolicy.visible(relatedSource,current:entry.bv,hiddenVideos:hiddenBvids,
-                          hiddenAuthors:hiddenMids,keywords:hiddenKeywords,project:{ filters.transform($0) })
-        engine.recommendations = visible
+        let candidates = RelatedVideoPolicy.visible(relatedSource,current:entry.bv,hiddenVideos:hiddenBvids,
+                          hiddenAuthors:hiddenMids,keywords:hiddenKeywords,project:{ $0 })
+        if entry.episode == 0 {
+            relatedCandidates = RelatedTagPolicy.originals(candidates) { rows in
+                rows.compactMap { filters.transform($0) }
+            }
+        } else {
+            relatedCandidates = candidates.compactMap { filters.transform($0) }
+        }
+        _ = projectRelatedTags(prefetch:false)
+    }
+    private func projectRelatedTags(prefetch:Bool) -> [RelatedLookupKey] {
+        guard !relatedKey.isEmpty,relatedKey == detailKey,!engine.offline else { return [] }
+        let words = entry.episode == 0 ? RelatedTagPolicy.keywords(relatedTagKeywords) : []
+        let result = RelatedVideoLookup.shared.project(relatedCandidates,scope:library.historyScope,
+                                                      words:words,prefetch:prefetch)
+        let visible = result.visible
+        if engine.recommendations != visible { engine.recommendations = visible }
         relatedError = visible.isEmpty ? (relatedSource.isEmpty ? "暂时没有相关推荐" : "推荐内容已被过滤") : nil
         if let anchor = awaitingAnchor {
             restoreScroll = RelatedScrollTarget(anchor:anchor,items:visible)
             awaitingAnchor = nil
+        }
+        return result.missing
+    }
+    private func completeRelatedTags(_ batch:RelatedTagBatch?) async {
+        guard let batch,batch == relatedBatch,!Task.isCancelled else { return }
+        // A rule change and a new source may arrive in the same SwiftUI update.
+        projectRelated()
+        let missing = projectRelatedTags(prefetch:true)
+        await RelatedVideoLookup.shared.prefetch(missing) {
+            guard !Task.isCancelled,batch == relatedBatch else { return }
+            _ = projectRelatedTags(prefetch:false)
         }
     }
     private func chooseRelated(_ child:Media) {

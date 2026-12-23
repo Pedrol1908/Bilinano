@@ -2,7 +2,11 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.14.8（689）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.15.0（692）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+
+## 0.8.34 的相关推荐
+
+普通视频的相关推荐可按标签关键词过滤，每行一个词。保存后向哔哩哔哩补查缺失的标签，查不到时保留视频。清空并保存即可关闭。未设置关键词时不额外请求标签。
 
 ## 0.8.33 的动态环境光
 
@@ -1266,7 +1270,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/02dd47ca506596917c981ea1e6c32e66607f4120) 固定到 [jay3-yy/BiliPai 的 02dd47c](https://github.com/jay3-yy/BiliPai/commit/02dd47ca506596917c981ea1e6c32e66607f4120)（0.14.8，689）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/26ab03627d490e3c4fb8bf0f141ebab10ed068b2) 固定到 [jay3-yy/BiliPai 的 26ab036](https://github.com/jay3-yy/BiliPai/commit/26ab03627d490e3c4fb8bf0f141ebab10ed068b2)（0.15.0，692）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android
