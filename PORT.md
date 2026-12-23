@@ -4,7 +4,7 @@
 
 ## 0.8.35（164）分 P 字幕
 
-对照 `PiliSubtitleSessions`、`PiliSubtitleTools`、`VideoDetailScreenStateHolder`，按当前账号会话、BV 和 CID 区分文档，最多保留 24 份。导入正文保留在内存，平台字幕重新获取。保留双语失败时重试原选择的能力。多窗口、真实视频权限与系统文件导入仍待核实。
+对照 `PiliSubtitleSessions`、`PiliSubtitleTools`、`VideoDetailScreenStateHolder`，按当前账号会话、BV 和 CID 区分文档，最多保留 24 份。导入正文保留在内存，平台字幕重新获取。双语字幕读取失败时可以重试原选择。重新打开离线视频时，如果缓存清单已移除主字幕，按新清单的默认偏好初始化，不把旧副轨自动改成主轨。单独选择的副轨和已导入的文档仍按原选择恢复。多窗口、真实视频权限与系统文件导入仍待核实。
 
 ## 0.8.34（163）普通视频相关推荐与合集分 P
 

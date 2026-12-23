@@ -6118,6 +6118,25 @@ do {
     check(local.resolve(options:[en.offline(0)],offline:true)?.2 == .primary,"D05 removed offline companion falls back to primary")
     check(local.resolve(options:[zh.offline(0)],offline:true) == nil && local.resolve(options:[en],offline:false) == nil,
           "D05 stale file and online source cannot inherit offline selection")
+    let otherFile = [zh.offline(4)]
+    check(local.resolve(options:otherFile,offline:true) == nil,
+          "D05 a leftover cached companion cannot become the primary after file removal")
+    check(local.resolve(options:[en,zh],offline:false) == nil,
+          "D05 a new online manifest cannot inherit cached track choices")
+    let solo = CaptionShelf.Document(tracks:[en.offline(1),zh.offline(0)],lines:[:],
+        first:en.offline(1),second:zh.offline(0),requested:.secondary,offset:0,local:true)
+    let kept = solo.resolve(options:otherFile,offline:true)
+    check(kept?.0 == zh.offline(4) && kept?.1 == nil && kept?.2 == .primary,
+          "D05 explicit secondary remains visible using the new file index")
+    let withText = CaptionShelf.Document(tracks:[en.offline(1),imported],lines:["local":[cue]],
+        first:en.offline(1),second:imported,requested:.bilingual,offset:0,local:true)
+    let standalone = withText.resolve(options:otherFile,offline:true)
+    check(standalone?.0 == imported && standalone?.1 == nil && standalone?.2 == .primary,
+          "D05 imported companion survives the removal of its cached primary")
+    let hidden = CaptionShelf.Document(tracks:[en.offline(1),zh.offline(0)],lines:[:],
+        first:en.offline(1),second:zh.offline(0),requested:.off,offset:0,local:true)
+    check(hidden.resolve(options:otherFile,offline:true)?.2 == .off,
+          "D05 an outdated primary does not turn a disabled secondary on")
     check(local.offset == 60 && CaptionShelf.offset(-61) == -60 && CaptionShelf.offset(.infinity) == 0 &&
           CaptionShelf.offset(-0.1003) == -0.1,"D05 offset clamps at 60 seconds and rounds to milliseconds")
     for cid in 1...24 { shelf.save(doc,for:identity(cid),generation:binding) }

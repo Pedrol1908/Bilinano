@@ -91,6 +91,10 @@ struct CaptionShelf {
                 return (first,partner,mode.available(primary:true,secondary:partner != nil))
             }
             if let second,mode.second || mode == .off {
+                // A file left over from a bilingual pair is not a new primary
+                // selection. Let prepare() apply the refreshed offline defaults.
+                // Imported text is independent of the missing cache file.
+                if mode == .bilingual,second.file != nil { return nil }
                 if let companion,companion.id != second.id { return (companion,second,.bilingual) }
                 return (second,nil,mode == .off ? .off : .primary)
             }
