@@ -98,6 +98,7 @@ enum SubtitleFontRegistry {
     @ObservationIgnored private var activeDocument:CaptionShelf.Key?
     @ObservationIgnored private var shelfGeneration:UUID?
     @ObservationIgnored private var restoring:CaptionShelf.Document?
+    @ObservationIgnored private var explicitSelection = false
     private(set) var busy = false
     private(set) var initialized = false
     private var lines:[String:[Subtitle]] = [:]
@@ -143,7 +144,7 @@ enum SubtitleFontRegistry {
            !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode") {
             let document = restoring?.pending(offset:offset) ?? CaptionShelf.Document(
                 tracks:tracks,lines:lines,first:primary,second:secondary,
-                requested:request.wanted,offset:offset,local:copy != nil)
+                requested:request.wanted,offset:offset,local:copy != nil,explicit:explicitSelection)
             library.captionShelf.save(document,for:key,generation:shelfGeneration)
         }
         forgetDocument()
@@ -151,6 +152,7 @@ enum SubtitleFontRegistry {
         selection = UUID()
         work?.cancel(); work = nil
         copy = nil; tracks = []; lines = [:]; primary = nil; secondary = nil
+        explicitSelection = false
         request = CaptionRequest(); busy = false; message = nil; offset = 0; initialized = false
     }
 
@@ -167,7 +169,7 @@ enum SubtitleFontRegistry {
         if let restored = savedDocument?.resolve(options:options,offline:saved != nil,preferred:preferred) {
             primary = restored.0
             secondary = restored.1 ?? options.first(where:{ $0.id != restored.0.id })
-            display(restored.2)
+            apply(restored.2,explicit:savedDocument?.hasNativeChoice == true)
             return
         }
         if primary != nil && !imports.isEmpty {
@@ -177,7 +179,11 @@ enum SubtitleFontRegistry {
         primary = first
         secondary = second
         let auto = CaptionAuto(rawValue:UserDefaults.standard.integer(forKey:"captionAuto")) ?? .off
-        display(auto.mode(first,second,muted:muted))
+        apply(auto.mode(first,second,muted:muted),explicit:false)
+        if saved == nil,options.isEmpty,savedDocument?.hasNativeChoice == true {
+            // An empty network response cannot disprove a previous choice.
+            restoring = savedDocument
+        }
     }
 
     func rows(_ track:CaptionTrack?) -> [Subtitle] {
@@ -208,8 +214,10 @@ enum SubtitleFontRegistry {
         (!value.first || primary != nil) && (!value.second || secondary != nil)
     }
     func retry() { display(request.wanted) }
-    func display(_ value:CaptionMode) {
+    func display(_ value:CaptionMode) { apply(value,explicit:true) }
+    private func apply(_ value:CaptionMode,explicit:Bool) {
         guard supports(value) else { return }
+        explicitSelection = explicit
         work?.cancel()
         selection = UUID()
         let key = selection
@@ -654,8 +662,59 @@ struct SubtitlePreview:View {
               mixed.rows(after).first?.text == "Bilingual subtitles",mixed.rows(second).count == cues.count
         else { throw Failure("更新清单后未恢复双语字幕的主副顺序") }
         mixed.reset(storingIn:nil)
+
+        // A manual native pair should use the new manifest even after an
+        // empty response. No network calls are made by this fixture.
+        var nativeReads = [CaptionTrack]()
+        let native = CaptionSession(readOnline:{ track in
+            nativeReads.append(track)
+            return try await CacheTransfer.captions(entry,track:track.id == before.id ? zh : en)
+        })
+        native.begin(a,library:library,scope:scope)
+        native.prepare([before,after],preferred:"zh-CN",saved:nil,muted:false)
+        native.swap(after,first:true)
+        native.display(.bilingual)
+        try await wait(native)
+        guard native.primary == after,native.secondary == before,native.mode == .bilingual else {
+            throw Failure("手选平台双语字幕失败")
+        }
+        native.reset(storingIn:library)
+        native.begin(b,library:library,scope:scope)
+        guard native.primary == nil,native.tracks.isEmpty else { throw Failure("平台选轨串到另一分 P") }
+        native.reset(storingIn:library)
+        native.begin(a,library:library,scope:scope)
+        native.prepare([],preferred:"",saved:nil,muted:false)
+        native.reset(storingIn:library)
+        nativeReads.removeAll()
+        native.begin(a,library:library,scope:scope)
+        var freshZH = before,freshEN = after
+        freshZH.url = URL(string:"https://fixture.invalid/subtitle/old?revision=2")
+        freshEN.url = URL(string:"https://fixture.invalid/subtitle/current?revision=2")
+        guard native.primary == nil,native.rows(before).isEmpty,native.rows(after).isEmpty else {
+            throw Failure("平台字幕清单更新前不应复用已过期的数据")
+        }
+        native.prepare([freshZH,freshEN],preferred:"zh-CN",saved:nil,muted:false)
+        try await wait(native)
+        guard nativeReads == [freshEN,freshZH],native.primary == freshEN,native.secondary == freshZH,
+              native.mode == .bilingual,native.rows(freshEN).first?.text == "Bilingual subtitles",
+              native.rows(freshZH).first?.words?.first?.text == "双语字幕" else {
+            throw Failure("平台选轨没有按手选顺序读取新的双语清单")
+        }
+        let selected = [native.primary,native.secondary].compactMap { $0 }.count
+        let refreshed = nativeReads.count
+        native.display(.off)
+        native.reset(storingIn:library)
+        nativeReads.removeAll()
+        native.begin(a,library:library,scope:scope)
+        native.prepare([freshZH,freshEN],preferred:"zh-CN",saved:nil,muted:false)
+        try await wait(native)
+        guard native.mode == .off,native.primary == freshEN,nativeReads.isEmpty else {
+            throw Failure("手动关闭平台字幕后重新打开时不应加载字幕")
+        }
+        native.reset(storingIn:nil)
         return "Caption retry=" + counts.map { String($0) }.joined(separator:"/") +
-            " cid=\(a.cid)>\(b.cid)>\(a.cid) offset=\(offset) isolated=1 mixed=2."
+            " cid=\(a.cid)>\(b.cid)>\(a.cid) offset=\(offset) isolated=1 mixed=2." +
+            " Native selection=\(selected) refreshed=\(refreshed) off=\(nativeReads.count)."
     }
 
     private func run() async {

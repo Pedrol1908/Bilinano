@@ -1,7 +1,6 @@
 // GPL-3.0 · PiliSubtitleSessions / PiliSubtitleTools / SubtitleOverridePolicyTest.
 import Foundation
 
-// Selections that refresh from the server are scoped to the current visit.
 // Keep the desired mode separate when a requested file fails to load.
 struct CaptionRequest {
     private(set) var wanted:CaptionMode = .off
@@ -43,8 +42,44 @@ struct CaptionShelf {
         let mode:CaptionMode?
         let local:Bool
 
+        // BiliSubtitlePolicy.buildSubtitleTrackKey already excludes the URL
+        // query. Keep only those keys for explicit native choices. Reopen
+        // with the current manifest and download the selected cues afresh.
+        private struct NativeChoice {
+            let first:String?
+            let second:String?
+            let mode:CaptionMode
+
+            init?(first:CaptionTrack?,second:CaptionTrack?,mode:CaptionMode) {
+                func key(_ track:CaptionTrack?) -> String? {
+                    guard let track,track.url != nil,track.file == nil else { return nil }
+                    return track.id
+                }
+                self.first = key(first)
+                self.second = key(second)
+                self.mode = mode
+                if self.first == nil && self.second == nil { return nil }
+            }
+
+            func match(_ options:[CaptionTrack]) -> (CaptionTrack,CaptionTrack?,CaptionMode)? {
+                let native = options.filter { $0.url != nil && $0.file == nil }
+                let a = native.first { $0.id == first }
+                let b = native.first { $0.id == second && $0.id != a?.id }
+                if let a {
+                    if mode == .secondary && b == nil { return nil }
+                    return (a,b,mode.available(primary:true,secondary:b != nil))
+                }
+                if mode == .secondary,let b { return (b,nil,.primary) }
+                if mode == .off,let track = b ?? native.first { return (track,nil,.off) }
+                return nil
+            }
+        }
+
+        private let native:NativeChoice?
+        var hasNativeChoice:Bool { native != nil }
+
         init(tracks:[CaptionTrack],lines:[String:[Subtitle]],first:CaptionTrack?,second:CaptionTrack?,
-             requested:CaptionMode,offset:Double,local:Bool) {
+             requested:CaptionMode,offset:Double,local:Bool,explicit:Bool = false) {
             // No native cue bodies, remote URLs, file indices or SavedVideo references.
             let imports = tracks.filter { $0.file == nil && $0.url == nil && lines[$0.id] != nil }
             self.tracks = imports
@@ -62,6 +97,8 @@ struct CaptionShelf {
             let keepFirst = selected != nil && (requested.first || requested == .off)
             let keepSecond = companion != nil && (requested.second || requested == .off)
             mode = keepFirst || keepSecond ? requested : nil
+            native = explicit && !local && !keepFirst && !keepSecond
+                ? NativeChoice(first:first,second:second,mode:requested) : nil
         }
 
         // A user can return and leave before the manifest arrives. A single
@@ -75,6 +112,7 @@ struct CaptionShelf {
         // Rebind offline IDs against the current file list. Imported documents
         // are shared for the same BV/CID even when the playback source changes.
         func resolve(options:[CaptionTrack],offline:Bool,preferred:String = "") -> (CaptionTrack,CaptionTrack?,CaptionMode)? {
+            if let native { return offline ? nil : native.match(options) }
             guard let mode else { return nil }
             let files = local && offline ? options.filter { $0.file != nil && $0.url == nil } : []
             let available = tracks + files

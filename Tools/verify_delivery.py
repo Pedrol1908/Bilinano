@@ -343,8 +343,9 @@ def check_portrait_output(trace, process, used):
 def check_caption_retry(text, samples):
     if not text or text.count("Caption retry=") != 1 or len(samples) < 6 or not samples[5]:
         return False
-    hits = re.findall(r" full screen\. pid=([1-9]\d*) Caption retry=1/1/2 cid=2>3>2 offset=625 isolated=1 mixed=2\.(?=\s|$)", text)
-    return hits == [samples[5][1]]
+    hits = re.findall(r" full screen\. pid=([1-9]\d*) Caption retry=1/1/2 cid=2>3>2 offset=625 isolated=1 mixed=2\. "
+                      r"Native selection=2 refreshed=2 off=0\.(?=\s|$)", text)
+    return hits == [samples[5][1]] and text.count("Native selection=") == 1
 
 
 def check_ambient(fixture, samples):

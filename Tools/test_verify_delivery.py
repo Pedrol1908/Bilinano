@@ -115,7 +115,7 @@ def write_preview(folder, build=133):
             encoding="utf-8")
     if build >= 164:
         (folder / "subtitles-check.txt").write_text(
-            "Subtitles passed: full screen. pid=1005 Caption retry=1/1/2 cid=2>3>2 offset=625 isolated=1 mixed=2. api=0 video=0 audio=0 clock=5\n",
+            "Subtitles passed: full screen. pid=1005 Caption retry=1/1/2 cid=2>3>2 offset=625 isolated=1 mixed=2. Native selection=2 refreshed=2 off=0. api=0 video=0 audio=0 clock=5\n",
             encoding="utf-8")
     (folder / "plugin-check.txt").write_text("BPX and BiliPaiPlugin checks passed\n", encoding="utf-8")
     (folder / "jobs.txt").write_text(
@@ -361,13 +361,14 @@ class VerifyDeliveryTests(unittest.TestCase):
 
     def test_caption_recovery_requires_real_subtitle_process_and_both_retries(self):
         samples = [None]*5 + [re.match(r"(\d+)", "1005")]
-        line = "Subtitles passed: full screen. pid=1005 Caption retry=1/1/2 cid=2>3>2 offset=625 isolated=1 mixed=2."
+        line = "Subtitles passed: full screen. pid=1005 Caption retry=1/1/2 cid=2>3>2 offset=625 isolated=1 mixed=2. Native selection=2 refreshed=2 off=0."
         self.assertTrue(V.check_caption_retry(line, samples))
         self.assertFalse(V.check_caption_retry(line, []))
         self.assertFalse(V.check_caption_retry(line + line, samples))
         self.assertFalse(V.check_caption_retry(None, samples))
         for old, new in [("1005", "1004"), ("1/1/2", "2/1/2"), ("1/1/2", "1/1/1"),
-                         ("2>3>2", "2>3>3"), ("625", "0"), ("isolated=1", "isolated=0"), ("mixed=2", "mixed=1")]:
+                         ("2>3>2", "2>3>3"), ("625", "0"), ("isolated=1", "isolated=0"), ("mixed=2", "mixed=1"),
+                         ("selection=2", "selection=1"), ("refreshed=2", "refreshed=3"), ("off=0", "off=1")]:
             self.assertFalse(V.check_caption_retry(line.replace(old, new), samples), old)
 
     def test_ambient_requires_visible_frames_release_and_playback(self):

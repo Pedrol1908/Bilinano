@@ -6110,6 +6110,40 @@ do {
         second:nil,requested:.off,offset:-0.638,local:false)
     check(online.mode == nil && online.firstID == nil && online.offset == -0.638 && online.tracks == [imported],
           "D05 online official mode uses new preferences even when an import is on the shelf")
+    // PiliSubtitleSessionTest: a manual native choice survives releasing the downloaded text.
+    var newEnglish = en
+    newEnglish.url = URL(string:"https://i0.hdslb.com/subtitle/en?refresh=2")
+    var newChinese = zh
+    newChinese.url = URL(string:"https://i0.hdslb.com/subtitle/zh?refresh=2")
+    func manualNative(_ mode:CaptionMode) -> CaptionShelf.Document {
+        CaptionShelf.Document(tracks:[en,zh],lines:[en.id:[cue],zh.id:[cue]],first:en,second:zh,
+                              requested:mode,offset:0.5,local:false,explicit:true)
+    }
+    let chosen = manualNative(.bilingual)
+    let refreshed = chosen.resolve(options:[newChinese,newEnglish],offline:false,preferred:"zh")
+    check(chosen.hasNativeChoice && chosen.tracks.isEmpty && chosen.cues.isEmpty && chosen.firstID == nil &&
+          chosen.secondID == nil,"D05 keep only native keys for explicit choices, never the old tracks or downloaded text")
+    check(refreshed?.0 == newEnglish && refreshed?.1 == newChinese && refreshed?.2 == .bilingual,
+          "D05 explicit native pair follows new URLs without reversing its order")
+    check(chosen.resolve(options:[en.offline(0),zh.offline(1)],offline:true) == nil &&
+          chosen.resolve(options:[en.offline(0)],offline:false) == nil,"D05 native choices never reopen a cached file")
+    check(chosen.resolve(options:[newChinese],offline:false) == nil &&
+          chosen.resolve(options:[newEnglish],offline:false)?.2 == .primary,
+          "D05 missing native primary falls back to defaults and missing secondary keeps the selected primary")
+    check(manualNative(.secondary).resolve(options:[newChinese],offline:false)?.0 == newChinese &&
+          manualNative(.secondary).resolve(options:[newEnglish],offline:false) == nil,
+          "D05 only a selected native secondary can move to the first slot")
+    let silent = manualNative(.off)
+    check(silent.resolve(options:[newChinese],offline:false)?.2 == .off &&
+          silent.resolve(options:[newEnglish],offline:false)?.2 == .off,
+          "D05 explicit native off survives an updated manifest")
+    let empty = chosen.pending(offset:0.25)
+    check(empty.resolve(options:[],offline:false) == nil && empty.resolve(options:[newEnglish,newChinese],offline:false)?.2 == .bilingual,
+          "D05 an empty manifest cannot substitute a native URL or erase the next restore")
+    let automatic = CaptionShelf.Document(tracks:[en,zh],lines:[:],first:en,second:zh,
+                                           requested:.bilingual,offset:0,local:false)
+    check(!automatic.hasNativeChoice && automatic.resolve(options:[newChinese,newEnglish],offline:false) == nil,
+          "D05 do not pin initial automatic language preferences as manual choices")
     let local = CaptionShelf.Document(tracks:[zh.offline(0),en.offline(1)],lines:["en":[cue]],first:en.offline(1),
         second:zh.offline(0),requested:.bilingual,offset:80,local:true)
     let rebound = local.resolve(options:[en.offline(0),zh.offline(1)],offline:true)
