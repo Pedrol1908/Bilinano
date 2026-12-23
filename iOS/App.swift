@@ -85,7 +85,16 @@ struct BiliPaiApp: App {
                 .tint(skin ? Color.sakura("bottomBarSelectedTint") : Color(pai:tint))
                 .preferredColorScheme(style == 1 ? .light : style == 2 ? .dark : nil)
                 .onChange(of:phase) { if phase == .background { library.privacy.lock() } }
-                .onChange(of:privateMode) { library.resetTemporaryQueue() }
+                .onChange(of:privateMode) {
+                    library.resetTemporaryQueue()
+                    library.discardCaptionShelf()
+                }
+                .onChange(of:library.privacy.locked) {
+                    if library.privacy.locked { library.discardCaptionShelf() }
+                }
+                .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    library.discardCaptionShelf()
+                }
                 .task {
                     #if DEBUG && targetEnvironment(simulator)
                     if ProcessInfo.processInfo.arguments.contains("--sms-input-check") ||

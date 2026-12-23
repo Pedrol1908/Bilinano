@@ -1206,11 +1206,21 @@ import MediaPlayer
     @ObservationIgnored private var historyScope:HistoryScope?
     @ObservationIgnored private var preparedInfo:(key:String,response:Wire)?
     func playerInfo(for media:Media) async throws -> Wire {
-        if let preparedInfo,preparedInfo.key == media.key,historyScope == library?.historyScope {
+        let token = iteration
+        guard let scope = historyScope,let library else { throw CancellationError() }
+        func validate() throws {
+            try Task.checkCancellation()
+            guard token == iteration,scope == historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                  source?.key == media.key,source?.bv == media.bv,source?.cid == media.cid else { throw CancellationError() }
+        }
+        try validate()
+        if let preparedInfo,preparedInfo.key == media.key {
             self.preparedInfo = nil
             return preparedInfo.response
         }
-        return try await Service.shared.request(.getPlayerInfo,["bvid":media.bv,"cid":String(media.cid)],signed:true)
+        let data = try await Service.shared.scopedRequest(.getPlayerInfo,["bvid":media.bv,"cid":String(media.cid)],scope:scope,signed:true)
+        try validate()
+        return data
     }
     private(set) var onlineRequested = false
     var canLeaveCache:Bool {
@@ -1407,6 +1417,7 @@ import MediaPlayer
             localCopy = copy
             if !audioOnly {
                 chapters = copy.resources?.chapters ?? []
+                subtitles.begin(copy.item,library:library,scope:historyScope)
                 subtitles.prepare(copy.resources?.availableCaptions ?? [],preferred:"",saved:copy,muted:mutedByUser || volume == 0)
             }
             parts = OfflineParts.group(copy.item,all:library.stored.map(\.item))
@@ -1469,6 +1480,7 @@ import MediaPlayer
         source = item
         guard item.cid > 0 else { throw Failure("分集编号不可用") }
         guard let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
+        if !audioOnly { subtitles.begin(item,library:library,scope:scope) }
         let loadRemote = scope.shouldRead(item:item,remember:remember,privateMode:defaults.bool(forKey:"privateMode"),
             enabled:defaults.object(forKey:"cloudResume") as? Bool != false,jump:jump,watchLater:watchLater)
         let fields = ["bvid":item.bv,"cid":String(item.cid)]
@@ -2548,7 +2560,8 @@ import MediaPlayer
                     self.save()
                     self.chapters = []
                     self.clearJumpSuggestion(); self.heat = nil; self.highlights = []
-                    self.subtitles.reset()
+                    self.subtitles.reset(storingIn:library)
+                    self.subtitles.begin(target,library:library,scope:self.historyScope)
                     self.hasPlayed = false; self.lastSaved = 0
                     self.heartbeat = PlaybackHeartbeat()
                     self.startedAt = Int(Date.now.timeIntervalSince1970)
@@ -3423,7 +3436,7 @@ import MediaPlayer
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorTracks = []; sponsorMarker = nil
         remoteSegments = []; sponsorMemory = SponsorDraftMemory(); sponsorCursor = SponsorCursor()
         applySponsorMute()
-        parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset()
+        parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(storingIn:library)
         clock = 0; duration = 0; quality = 0; lastSaved = 0
         ready = false; busy = false; buffering = false; hasPlayed = false; offline = false
         setTimer(0)

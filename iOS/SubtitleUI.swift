@@ -76,11 +76,28 @@ enum SubtitleFontRegistry {
 }
 
 @MainActor @Observable final class CaptionSession {
+    typealias OfflineReader = @MainActor (SavedVideo,CaptionTrack) async throws -> [Subtitle]
+    typealias OnlineReader = @MainActor (CaptionTrack) async throws -> [Subtitle]
+    private let readOffline:OfflineReader
+    private let readOnline:OnlineReader
+    init(readOffline:@escaping OfflineReader = { copy,track in
+        try await CacheTransfer.captions(copy,track:track)
+    }, readOnline:@escaping OnlineReader = { track in
+        try await Service.shared.captionLines(track)
+    }) {
+        self.readOffline = readOffline
+        self.readOnline = readOnline
+    }
+
     private(set) var identity = UUID()
     private(set) var tracks:[CaptionTrack] = []
     private(set) var primary:CaptionTrack?
     private(set) var secondary:CaptionTrack?
-    private(set) var mode:CaptionMode = .off
+    private var request = CaptionRequest()
+    var mode:CaptionMode { request.visible }
+    @ObservationIgnored private var activeDocument:CaptionShelf.Key?
+    @ObservationIgnored private var shelfGeneration:UUID?
+    @ObservationIgnored private var restoring:CaptionShelf.Document?
     private(set) var busy = false
     private(set) var initialized = false
     private var lines:[String:[Subtitle]] = [:]
@@ -88,14 +105,53 @@ enum SubtitleFontRegistry {
     @ObservationIgnored private var work:Task<Void,Never>?
     private var selection = UUID()
     var message:String?
-    var offset = 0.0
+    private var shift = 0.0
+    var offset:Double {
+        get { shift }
+        set { shift = CaptionShelf.offset(newValue) }
+    }
 
-    func reset() {
+    func begin(_ item:Media,library:Library,scope:HistoryScope?) {
+        guard let scope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode"),
+              let key = CaptionShelf.Key(scope:scope,bv:item.bv,cid:item.cid) else { return }
+        activeDocument = key
+        library.captionShelf.switchTo(scope)
+        shelfGeneration = library.captionShelf.generation
+        guard let saved = library.captionShelf.take(key) else { return }
+        tracks = saved.tracks
+        lines = saved.cues
+        offset = saved.offset
+        if let restored = saved.resolve(options:[],offline:false) {
+            primary = restored.0
+            secondary = restored.1
+            request.select(restored.2)
+        }
+        // Restore imports even if the network never returns a native track list.
+        restoring = saved
+    }
+
+    func forgetDocument() {
+        activeDocument = nil
+        shelfGeneration = nil
+        restoring = nil
+    }
+
+    func reset(storingIn library:Library?) {
+        if let library,let key = activeDocument,let shelfGeneration,
+           key.scope.accepts(library.historyScope,loggedIn:library.account?.id),
+           !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode") {
+            let document = restoring?.pending(offset:offset) ?? CaptionShelf.Document(
+                tracks:tracks,lines:lines,first:primary,second:secondary,
+                requested:request.wanted,offset:offset,local:copy != nil)
+            library.captionShelf.save(document,for:key,generation:shelfGeneration)
+        }
+        forgetDocument()
         identity = UUID()
         selection = UUID()
         work?.cancel(); work = nil
         copy = nil; tracks = []; lines = [:]; primary = nil; secondary = nil
-        mode = .off; busy = false; message = nil; offset = 0; initialized = false
+        request = CaptionRequest(); busy = false; message = nil; offset = 0; initialized = false
     }
 
     func prepare(_ options:[CaptionTrack], preferred:String, saved:SavedVideo?, muted:Bool) {
@@ -106,7 +162,15 @@ enum SubtitleFontRegistry {
         let imports = tracks.filter { $0.file == nil && $0.url == nil }
         tracks = imports + options
         let (first,second) = CaptionTrack.defaults(options,preferred:preferred)
-        if !imports.isEmpty {
+        let savedDocument = restoring
+        restoring = nil
+        if let restored = savedDocument?.resolve(options:options,offline:saved != nil,preferred:preferred) {
+            primary = restored.0
+            secondary = restored.1 ?? options.first(where:{ $0.id != restored.0.id })
+            display(restored.2)
+            return
+        }
+        if primary != nil && !imports.isEmpty {
             if secondary == nil { secondary = first }
             return
         }
@@ -143,24 +207,27 @@ enum SubtitleFontRegistry {
     func supports(_ value:CaptionMode) -> Bool {
         (!value.first || primary != nil) && (!value.second || secondary != nil)
     }
+    func retry() { display(request.wanted) }
     func display(_ value:CaptionMode) {
         guard supports(value) else { return }
         work?.cancel()
         selection = UUID()
         let key = selection
-        mode = value
+        request.select(value)
+        restoring = nil
         message = nil
-        let required = [value.first ? primary : nil,value.second ? secondary : nil].compactMap { $0 }
-        let pending = required.filter { lines[$0.id] == nil }
+        let pending = request.missing(primary,secondary,loaded:Set(lines.keys))
         busy = !pending.isEmpty
         guard busy else { return }
-        work = Task { [weak self,copy] in
+        work = Task { [weak self,copy,readOffline,readOnline] in
             for track in pending {
+                guard !Task.isCancelled,self?.selection == key else { return }
                 do {
                     let rows:[Subtitle]
-                    if let copy { rows = try await CacheTransfer.captions(copy,track:track) }
-                    else { rows = try await Service.shared.captionLines(track) }
+                    if let copy { rows = try await readOffline(copy,track) }
+                    else { rows = try await readOnline(track) }
                     guard self?.selection == key, !Task.isCancelled else { return }
+                    guard !rows.isEmpty else { throw Failure("字幕内容为空") }
                     self?.lines[track.id] = rows
                 } catch {
                     guard self?.selection == key, !Task.isCancelled else { return }
@@ -172,8 +239,8 @@ enum SubtitleFontRegistry {
             // A missing offline track must not hide a working companion track.
             // Keep the selectors intact, so the user can retry either language.
             if self.message != nil {
-                self.mode = value.available(primary:!self.rows(self.primary).isEmpty,
-                                            secondary:!self.rows(self.secondary).isEmpty)
+                self.request.failed(primary:!self.rows(self.primary).isEmpty,
+                                    secondary:!self.rows(self.secondary).isEmpty)
             }
         }
     }
@@ -366,14 +433,16 @@ struct CaptionPanel:View {
                     if session.busy { ProgressView("加载字幕") }
                     if let issue = session.message {
                         Text(issue).font(.footnote).foregroundStyle(.red)
-                        Button("重新加载所选字幕") { session.display(session.mode) }
+                        Button("重新加载所选字幕") { session.retry() }
                     }
                 }
                 Section {
-                    Stepper(String(format:"时间偏移 %+.1f 秒",session.offset),value:$state.offset,in:-120...120,step:0.1)
+                    Stepper(String(format:"时间偏移 %+.3f 秒",session.offset),value:$state.offset,in:-60...60,step:0.1)
+                    Slider(value:$state.offset,in:-60...60,step:0.001)
+                        .accessibilityLabel("字幕时间偏移")
                     Button("重置时间偏移") { state.offset = 0 }
                     NavigationLink("字幕偏好与样式") { CaptionAppearance() }
-                } footer: { Text("正数让字幕延后，负数让字幕提前。时间偏移只作用于本次播放。") }
+                } footer: { Text("正数让字幕延后，负数让字幕提前。每个分 P 单独调整，最近的设置仅在本次使用期间保留。") }
                 Section {
                     Button("从文件导入字幕") { sessionID = session.identity; importing = true }
                     if reading { ProgressView() }
@@ -487,12 +556,115 @@ struct SubtitlePreview:View {
             Task { await run() }
         }
     }
+    private func verifyRecovery(_ entry:SavedVideo,tracks:[CaptionTrack]) async throws -> String {
+        func wait(_ session:CaptionSession) async throws {
+            for _ in 0..<80 {
+                if !session.busy { return }
+                try await Task.sleep(for:.milliseconds(50))
+            }
+            throw Failure("字幕缺轨重试超时")
+        }
+        let (zh,en) = CaptionTrack.defaults(tracks)
+        guard let zh,let en,zh.chinese,en.language == "en-US" else { throw Failure("字幕清单不符") }
+        var counts:[Int] = []
+        for missing in [[en.id],[zh.id],[zh.id,en.id]] {
+            var unavailable = Set(missing)
+            var reads:[String] = []
+            let test = CaptionSession(readOffline:{ copy,track in
+                reads.append(track.id)
+                if unavailable.contains(track.id) { throw Failure("注入字幕读取失败") }
+                return try await CacheTransfer.captions(copy,track:track)
+            })
+            test.prepare(tracks,preferred:"",saved:entry,muted:false)
+            test.display(.bilingual)
+            try await wait(test)
+            let expected:CaptionMode = missing.count == 2 ? .off : missing[0] == en.id ? .primary : .secondary
+            guard test.message != nil,test.mode == expected,reads == [zh.id,en.id],
+                  test.primary == zh,test.secondary == en else { throw Failure("缺轨时选择或可用字幕丢失") }
+            unavailable.removeAll()
+            reads.removeAll()
+            test.retry()
+            try await wait(test)
+            guard test.message == nil,test.mode == .bilingual,reads == missing,
+                  test.rows(zh).first?.words?.first?.text == "双语字幕",
+                  test.rows(en).first?.text == "Bilingual subtitles" else { throw Failure("未只重读缺失的字幕") }
+            counts.append(reads.count)
+        }
+
+        // The two synthetic part keys live only in this simulator process.
+        var a = entry.item,b = entry.item
+        a.cid = 2
+        b.cid = 3
+        let scope = library.historyScope
+        let test = CaptionSession()
+        test.begin(a,library:library,scope:scope)
+        let cues = try await CacheTransfer.captions(entry,track:zh)
+        test.install(cues,name:"离线导入样本")
+        guard let imported = test.primary else { throw Failure("字幕导入失败") }
+        test.offset = 0.625
+        test.reset(storingIn:library)
+        test.begin(b,library:library,scope:scope)
+        guard test.primary == nil,test.tracks.isEmpty,test.offset == 0 else { throw Failure("字幕串到另一分 P") }
+        test.reset(storingIn:library)
+        test.begin(a,library:library,scope:scope)
+        test.prepare([],preferred:"",saved:nil,muted:false)
+        guard test.primary == imported,test.mode == .primary,test.rows(imported).count == cues.count,
+              test.offset == 0.625 else { throw Failure("返回原分 P 未恢复导入文档和时间偏移") }
+        let offset = Int(test.offset*1000)
+        test.reset(storingIn:nil)
+
+        // A refreshed manifest supplies a new native URL. Only the injected
+        // reader uses the local fixture in place of a server response.
+        let before = CaptionTrack(id:"prior",language:"zh-CN",label:"旧主字幕",ai:false,
+                                 url:URL(string:"https://fixture.invalid/subtitle/old"))
+        let after = CaptionTrack(id:"fresh",language:"en-US",label:"新主字幕",ai:false,
+                                url:URL(string:"https://fixture.invalid/subtitle/current"))
+        var reads:[String] = []
+        let mixed = CaptionSession(readOnline:{ track in
+            reads.append(track.id)
+            return try await CacheTransfer.captions(entry,track:track.id == before.id ? zh : en)
+        })
+        mixed.begin(a,library:library,scope:scope)
+        mixed.prepare([before],preferred:"",saved:nil,muted:false)
+        mixed.install(cues,name:"导入副字幕")
+        guard let second = mixed.primary else { throw Failure("缺少导入副字幕") }
+        mixed.swap(before,first:true)
+        mixed.display(.bilingual)
+        try await wait(mixed)
+        guard mixed.secondary == second,mixed.mode == .bilingual else { throw Failure("副字幕位置不符") }
+        mixed.reset(storingIn:library)
+        mixed.begin(b,library:library,scope:scope)
+        guard mixed.tracks.isEmpty else { throw Failure("混合字幕串到另一分 P") }
+        mixed.reset(storingIn:library)
+        mixed.begin(a,library:library,scope:scope)
+        guard mixed.primary == second,mixed.mode == .primary else { throw Failure("清单刷新前未显示导入字幕") }
+        // Switch away before the manifest returns. The temporary preview
+        // must not overwrite the bilingual choice with a single primary.
+        mixed.offset = -0.375
+        mixed.reset(storingIn:library)
+        mixed.begin(b,library:library,scope:scope)
+        guard mixed.tracks.isEmpty,mixed.offset == 0 else { throw Failure("快速切换后分 P 状态串用") }
+        mixed.reset(storingIn:library)
+        mixed.begin(a,library:library,scope:scope)
+        guard mixed.primary == second,mixed.offset == -0.375 else { throw Failure("清单返回前丢失字幕调整") }
+        mixed.prepare([after],preferred:"en-US",saved:nil,muted:false)
+        try await wait(mixed)
+        guard reads == [before.id,after.id],mixed.mode == .bilingual,mixed.primary == after,
+              mixed.secondary == second,!mixed.tracks.contains(before),
+              mixed.rows(after).first?.text == "Bilingual subtitles",mixed.rows(second).count == cues.count
+        else { throw Failure("更新清单后未恢复双语字幕的主副顺序") }
+        mixed.reset(storingIn:nil)
+        return "Caption retry=" + counts.map { String($0) }.joined(separator:"/") +
+            " cid=\(a.cid)>\(b.cid)>\(a.cid) offset=\(offset) isolated=1 mixed=2."
+    }
+
     private func run() async {
         do {
             try await Task.sleep(for:.seconds(1))
             guard let entry = library.stored.first(where:{ $0.id == SampleTransfer.sample.key }),
                   let saved = entry.resources?.availableCaptions, saved.count == 2,
                   saved.allSatisfy({ $0.url == nil && $0.file != nil }) else { throw Failure("字幕缓存清单异常") }
+            let captionTrace = try await verifyRecovery(entry,tracks:saved)
             engine.start(entry.item,library:library,jump:3)
             let session = engine.subtitles
             for _ in 0..<90 {
@@ -544,7 +716,7 @@ struct SubtitlePreview:View {
                    CaptionDocument.row(session.rows(en),at:engine.clock,delay:session.offset) != nil {
                     try await Task.sleep(for:.seconds(1))
                     guard engine.inFullScreen,engine.hasAdvancingTracks else { continue }
-                    PlaybackCheck.report("Subtitles passed: reopened 3 chapters, cached zh/en, word spans, cancellation, swap, offset, silent gaps and backward seeks, full screen. pid=\(ProcessInfo.processInfo.processIdentifier) " + engine.playbackDiagnostics,name:"subtitles")
+                    PlaybackCheck.report("Subtitles passed: reopened 3 chapters, cached zh/en, word spans, cancellation, swap, offset, silent gaps and backward seeks, full screen. pid=\(ProcessInfo.processInfo.processIdentifier) " + captionTrace + " " + engine.playbackDiagnostics,name:"subtitles")
                     return
                 }
             }

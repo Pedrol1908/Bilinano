@@ -6062,6 +6062,122 @@ do {
     check(batch("A","A",true,account:scope) != batch("A","A",true,account:another),"C04 session replacement cancels a previous batch")
 }
 
+// D05: PiliSubtitleSessionTest, SubtitleOverridePolicyTest and BiliSubtitlePolicyTest.
+do {
+    let zh = CaptionTrack(id:"zh",language:"zh-CN",label:"中文",ai:false,
+                          url:URL(string:"https://i0.hdslb.com/subtitle/zh?refresh=1"))
+    let en = CaptionTrack(id:"en",language:"en",label:"English",ai:false,
+                          url:URL(string:"https://i0.hdslb.com/subtitle/en?refresh=1"))
+    let imported = CaptionTrack(id:"local",language:"",label:"A.srt",ai:false)
+    let cue = Subtitle(start:1,end:2,text:"A")
+    var request = CaptionRequest()
+    request.select(.bilingual)
+    check(request.missing(zh,en,loaded:[]) == [zh,en],"D05 two empty tracks initially need two loads")
+    request.failed(primary:true,secondary:false)
+    check(request.visible == .primary && request.wanted == .bilingual,"D05 do not lose bilingual intent on partial failure")
+    check(request.missing(zh,en,loaded:["zh"]) == [en],"D05 retry only the failed secondary track")
+    request.failed(primary:false,secondary:true)
+    check(request.visible == .secondary && request.missing(zh,en,loaded:["en"]) == [zh],"D05 retry the missing primary")
+    request.failed(primary:false,secondary:false)
+    check(request.visible == .off && request.missing(zh,en,loaded:[]) == [zh,en],"D05 retry both after a total failure")
+    request.select(request.wanted)
+    check(request.visible == .bilingual && request.missing(zh,en,loaded:["zh","en"]).isEmpty,"D05 restore both after retry")
+    check(request.missing(zh,zh,loaded:[]) == [zh],"D05 never load the same ID twice")
+    request.select(.off)
+    check(request.missing(zh,en,loaded:[]).isEmpty && request.wanted == .off,"D05 explicit off cancels pending retry")
+    let account = HistoryScope(primary:12)
+    let next = HistoryScope(primary:12)
+    let bv = "BV0000000001"
+    func identity(_ cid:Int) -> CaptionShelf.Key {
+        CaptionShelf.Key(scope:account,bv:bv,cid:cid)!
+    }
+    var shelf = CaptionShelf()
+    shelf.switchTo(account)
+    let binding = shelf.generation
+    check(CaptionShelf.Key(scope:account,bv:"",cid:1) == nil && CaptionShelf.Key(scope:account,bv:bv,cid:0) == nil,
+          "D05 ignore incomplete identities")
+    let doc = CaptionShelf.Document(tracks:[imported,en],lines:["local":[cue],"en":[cue]],first:imported,
+        second:en,requested:.off,offset:0.125,local:false)
+    shelf.save(doc,for:identity(1),generation:binding)
+    check(shelf.take(identity(2)) == nil,"D05 new CID has no imported subtitle, offset or mode")
+    check(shelf.take(CaptionShelf.Key(scope:account,bv:"BV0000000002",cid:1)!) == nil,"D05 same CID on another BV is isolated")
+    if let back = shelf.take(identity(1)) {
+        check(back.offset == 0.125 && back.tracks == [imported] && back.cues == ["local":[cue]],"D05 recover only imported cues and offset")
+        check(back.resolve(options:[zh,en],offline:false)?.2 == .off && back.secondID == nil,
+              "D05 keep a disabled imported track without a server URL")
+    } else { check(false,"D05 imported document vanished on A B A") }
+    let online = CaptionShelf.Document(tracks:[imported,en],lines:["local":[cue],"en":[cue]],first:en,
+        second:nil,requested:.off,offset:-0.638,local:false)
+    check(online.mode == nil && online.firstID == nil && online.offset == -0.638 && online.tracks == [imported],
+          "D05 online official mode uses new preferences even when an import is on the shelf")
+    let local = CaptionShelf.Document(tracks:[zh.offline(0),en.offline(1)],lines:["en":[cue]],first:en.offline(1),
+        second:zh.offline(0),requested:.bilingual,offset:80,local:true)
+    let rebound = local.resolve(options:[en.offline(0),zh.offline(1)],offline:true)
+    check(rebound?.0 == en.offline(0) && rebound?.1 == zh.offline(1) && rebound?.2 == .bilingual && local.cues.isEmpty,
+          "D05 match local IDs against reordered files and reload their bodies")
+    check(local.resolve(options:[en.offline(0)],offline:true)?.2 == .primary,"D05 removed offline companion falls back to primary")
+    check(local.resolve(options:[zh.offline(0)],offline:true) == nil && local.resolve(options:[en],offline:false) == nil,
+          "D05 stale file and online source cannot inherit offline selection")
+    check(local.offset == 60 && CaptionShelf.offset(-61) == -60 && CaptionShelf.offset(.infinity) == 0 &&
+          CaptionShelf.offset(-0.1003) == -0.1,"D05 offset clamps at 60 seconds and rounds to milliseconds")
+    for cid in 1...24 { shelf.save(doc,for:identity(cid),generation:binding) }
+    let recent = shelf.take(identity(1))
+    check(recent != nil,"D05 retain all 24 documents")
+    shelf.save(doc,for:identity(1),generation:binding)
+    _ = shelf.take(identity(25))
+    shelf.save(doc,for:identity(25),generation:binding)
+    check(shelf.take(identity(2)) == nil && shelf.take(identity(1)) != nil,"D05 evict least recently used CID on the 25th visit")
+    shelf.switchTo(next)
+    shelf.save(doc,for:identity(1),generation:binding)
+    check(shelf.take(identity(1)) == nil && shelf.take(CaptionShelf.Key(scope:next,bv:bv,cid:1)!) == nil,
+          "D05 relogin rejects late previous session writes")
+    shelf.switchTo(account)
+    check(shelf.take(identity(24)) == nil,"D05 changing account clears the shelf")
+    let oldBinding = shelf.generation
+    shelf.save(doc,for:identity(1),generation:oldBinding)
+    shelf.switchTo(nil)
+    shelf.switchTo(account)
+    shelf.save(doc,for:identity(1),generation:oldBinding)
+    check(shelf.take(identity(1)) == nil,"D05 privacy lock clears documents and rejects old players")
+    func mixed(_ first:CaptionTrack,_ second:CaptionTrack,_ mode:CaptionMode) -> CaptionShelf.Document {
+        CaptionShelf.Document(tracks:[first,second],lines:["local":[cue]],first:first,second:second,
+                              requested:mode,offset:0,local:false)
+    }
+    check(mixed(imported,en,.secondary).resolve(options:[zh],offline:false) == nil,
+          "D05 a hidden imported primary cannot take over a selected online language")
+    check(mixed(en,imported,.primary).resolve(options:[zh],offline:false) == nil,
+          "D05 hidden imported companion remains unselected")
+    let importedOnly = mixed(en,imported,.secondary).resolve(options:[],offline:false)
+    check(importedOnly?.0 == imported && importedOnly?.2 == .primary,"D05 recover an active imported companion")
+    let bilingual = mixed(imported,en,.bilingual).resolve(options:[zh],offline:false)
+    check(bilingual?.0 == imported && bilingual?.1 == zh && bilingual?.2 == .bilingual,
+          "D05 mixed bilingual rebinds an import to a fresh native track")
+    let japanese = CaptionTrack(id:"ja",language:"ja",label:"日本語",ai:false,
+                               url:URL(string:"https://i0.hdslb.com/subtitle/ja?new=1"))
+    let reverse = mixed(en,imported,.bilingual)
+    let paired = reverse.resolve(options:[en,japanese],offline:false,preferred:"ja")
+    check(paired?.0 == japanese && paired?.1 == imported && paired?.2 == .bilingual,
+          "D05 fresh native primary preserves imported secondary order")
+    let pending = reverse.resolve(options:[],offline:false)
+    check(pending?.0 == imported && pending?.1 == nil && pending?.2 == .primary,
+          "D05 display the imported track alone until the manifest returns")
+    let reentry = reverse.pending(offset:-0.375)
+    let resumedPair = reentry.resolve(options:[en,japanese],offline:false,preferred:"ja")
+    check(reentry.offset == -0.375 && resumedPair?.0 == japanese && resumedPair?.1 == imported &&
+          resumedPair?.2 == .bilingual && reentry.cues == reverse.cues,
+          "D05 leaving a temporary preview keeps the chosen order and updated delay")
+    let primaryImport = mixed(imported,en,.bilingual).resolve(options:[en,japanese],offline:false,preferred:"ja")
+    check(primaryImport?.0 == imported && primaryImport?.1 == japanese && primaryImport?.2 == .bilingual,
+          "D05 imported primary follows the current manifest preference")
+    let noCrossing = reverse.resolve(options:[japanese.offline(0)],offline:false)
+    check(noCrossing?.0 == imported && noCrossing?.1 == nil,
+          "D05 mixed tracks never use a stale offline index as an online language")
+    let disabled = CaptionShelf.Document(tracks:[en.offline(0)],lines:[:],first:en.offline(0),
+        second:nil,requested:.off,offset:0,local:true)
+    check(disabled.resolve(options:[zh.offline(0)],offline:true)?.2 == .off,
+          "D05 offline manual off survives deletion of its selected track")
+}
+
 do {
     typealias Placement = DanmakuRenderPolicy.Placement
     let inline = CGSize(width:402,height:227)

@@ -99,10 +99,18 @@ private struct Shelf: Codable {
             else { shelf.history = newValue }
         }
     }
+    @ObservationIgnored var captionShelf = CaptionShelf()
+    func discardCaptionShelf() {
+        captionShelf.switchTo(nil)
+        activeVideo?.subtitles.forgetDocument()
+        mini?.engine.subtitles.forgetDocument()
+        pictureOwner?.delegate.engine.subtitles.forgetDocument()
+    }
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
         if scope != historyScope {
             if let active = activeVideo,active.inPictureInPicture || active.requestingPicture { active.stop() }
             if let mini { closeMini(mini) }
+            captionShelf.switchTo(nil)
             resetTemporaryQueue()
         }
         historyScope = scope

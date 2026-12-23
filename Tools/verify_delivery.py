@@ -340,6 +340,13 @@ def check_portrait_output(trace, process, used):
             abs(sizes[3][0] - sizes[5][0]) <= 1 and sizes[3][0] < sizes[0][0])
 
 
+def check_caption_retry(text, samples):
+    if not text or text.count("Caption retry=") != 1 or len(samples) < 6 or not samples[5]:
+        return False
+    hits = re.findall(r" full screen\. pid=([1-9]\d*) Caption retry=1/1/2 cid=2>3>2 offset=625 isolated=1 mixed=2\.(?=\s|$)", text)
+    return hits == [samples[5][1]]
+
+
 def check_ambient(fixture, samples):
     """Two frames from the pinned item, then continued playback with the tap removed."""
     if not fixture or fixture.count("Ambient pid=") != 1 or len(samples) < 2 or not samples[1]:
@@ -629,6 +636,9 @@ def verify_preview(preview, build, report=None):
     if jobs_text is not None:
         samples = [re.fullmatch(r"\s*(\d+)\s+.+/BiliPai\.app/BiliPai\s*", line) for line in jobs]
         pids = {s[1] for s in samples if s}
+        if build >= 164:
+            subtitle = report.read(preview / "subtitles-check.txt")
+            report.expect(check_caption_retry(subtitle, samples), "Missing or inconsistent subtitle retry and part change")
         if build >= 162:
             report.expect(check_ambient(fixture, samples), "Missing or inconsistent video frame and ambient output check")
         if build >= 149:
