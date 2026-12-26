@@ -1481,7 +1481,98 @@ import Network
         if let calibrationKey { UserDefaults.standard.set(syncOffset,forKey:calibrationKey) }
         syncToPicture()
     }
+    @ObservationIgnored private var lastAudioOutput = BluetoothPlaybackResume.Route.unknown
+    @ObservationIgnored private var bluetoothResume = BluetoothPlaybackResume()
+    @ObservationIgnored private var bluetoothFadeTask:Task<Void,Never>?
+    @ObservationIgnored private var bluetoothFactor:Float = 1
+    private var bluetoothEnabled:Bool {
+        UserDefaults.standard.object(forKey:BluetoothPlaybackResume.key) as? Bool != false
+    }
+    private static func bluetoothRoute(_ route:AVAudioSessionRouteDescription?) -> BluetoothPlaybackResume.Route {
+        guard let outputs = route?.outputs,outputs.count == 1,let port = outputs.first?.portType else { return .unknown }
+        switch port {
+        case .bluetoothA2DP,.bluetoothLE:return .media
+        case .bluetoothHFP:return .call
+        case .airPlay:return .unknown
+        default:return .other
+        }
+    }
+    private var bluetoothTarget:BluetoothPlaybackResume.Target? {
+        guard ready,!busy,!live,!usingProjection,!player.isExternalPlaybackActive,!interruption.active,error == nil,
+              !storySwitching,storyPrompt == nil,let library,!library.privacy.locked,ownsMute(library),
+              let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              let source,player.currentItem?.status == .readyToPlay else { return nil }
+        // failurePair changes whenever the main item or its DASH sound is replaced.
+        return .init(media:source.key,owner:historyScope,player:iteration,pair:failurePair)
+    }
+    func cancelBluetoothResume() {
+        bluetoothResume.clear()
+        bluetoothFadeTask?.cancel()
+        bluetoothFadeTask = nil
+        if bluetoothFactor != 1 { bluetoothFactor = 1; adjustVolume(0) }
+    }
+    private func lostAudioOutput(previous:BluetoothPlaybackResume.Route,current:BluetoothPlaybackResume.Route) {
+        let target = bluetoothTarget
+        let active = requestedPlay && (playing || buffering || player.rate > 0 || player.timeControlStatus == .playing)
+        // Preserve unplug safety even during initial loading or a system interruption.
+        pause()
+        bluetoothResume.disconnected(previous:previous,current:current,enabled:bluetoothEnabled,
+            active:active,live:live,target:target,now:ProcessInfo.processInfo.systemUptime,position:clock,revision:seekRevision)
+        if bluetoothResume.pending {
+            // An AVKit or PiP resume may precede tick(). Protect both players
+            // before that first frame without changing the user's stored volume.
+            bluetoothFactor = 0
+            adjustVolume(0)
+        }
+    }
+    private func bluetoothSeekable(at time:Double) -> Bool {
+        guard acceptsRemoteSeek,time >= 0,time < duration,!abLoop.isActive,pendingSeek == nil,
+              let main = player.currentItem else { return false }
+        func supports(_ item:AVPlayerItem,_ seconds:Double) -> Bool {
+            if (item.asset as? AVURLAsset)?.url.isFileURL == true { return true }
+            let target = CMTime(seconds:seconds,preferredTimescale:600)
+            return item.seekableTimeRanges.contains { CMTimeRangeContainsTime($0.timeRangeValue,time:target) }
+        }
+        guard supports(main,time) else { return false }
+        return sound.currentItem.map { supports($0,audioTarget(time)) } ?? true
+    }
+    private func resumeBluetoothIfNeeded() {
+        guard bluetoothResume.pending else { return }
+        samplePosition()
+        let route = Self.bluetoothRoute(AVAudioSession.sharedInstance().currentRoute)
+        let seekable = bluetoothResume.destination.map { bluetoothSeekable(at:$0) } ?? false
+        let nativeRate = player.timeControlStatus == .playing ? Double(player.rate) : 0
+        guard let target = bluetoothTarget,
+              let plan = bluetoothResume.consume(target:target,enabled:bluetoothEnabled,route:route,
+                  now:ProcessInfo.processInfo.systemUptime,position:clock,revision:seekRevision,
+                  seekable:seekable,nativeRate:nativeRate) else { cancelBluetoothResume(); return }
+        if let time = plan.rewind { seek(time) }
+        // No independent audio seek or play command here. seek() aligns DASH
+        // with the current route's calibration and the regular playback monitor.
+        bluetoothFadeTask = Task { @MainActor [weak self] in
+            var fade = BluetoothPlaybackResume.Fade()
+            while !Task.isCancelled {
+                guard self?.advanceBluetoothFade(&fade,target:target) == true else { return }
+                do { try await Task.sleep(for:.milliseconds(16)) } catch { return }
+            }
+        }
+    }
+    private func advanceBluetoothFade(_ fade:inout BluetoothPlaybackResume.Fade,
+                                      target:BluetoothPlaybackResume.Target) -> Bool {
+        if library?.privacy.locked != false { pause(); return false }
+        guard bluetoothTarget == target,requestedPlay,bluetoothEnabled else {
+            cancelBluetoothResume()
+            return false
+        }
+        let output = sound.currentItem == nil || (audioSeek == nil && sound.timeControlStatus == .playing)
+        let active = pendingSeek == nil && player.timeControlStatus == .playing && output
+        let next = fade.advance(now:ProcessInfo.processInfo.systemUptime,running:active)
+        if next != bluetoothFactor { bluetoothFactor = next; adjustVolume(0) }
+        if bluetoothFactor >= 1 { bluetoothFadeTask = nil; return false }
+        return true
+    }
     private func updateRoute(_ session:AVAudioSession) {
+        lastAudioOutput = Self.bluetoothRoute(session.currentRoute)
         // Use only a route class, never a personal device name or identifier.
         let port = session.currentRoute.outputs.first?.portType
         switch port {
@@ -1534,8 +1625,13 @@ import Network
             // a later, explicit Play can overtake the notification.
             MainActor.assumeIsolated {
                 guard let self,self.iteration == token else { return }
-                if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self.pause() }
-                self.updateRoute(AVAudioSession.sharedInstance())
+                let output = AVAudioSession.sharedInstance()
+                if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                    let prior = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+                    let previous = prior == nil ? self.lastAudioOutput : Self.bluetoothRoute(prior)
+                    self.lostAudioOutput(previous:previous,current:Self.bluetoothRoute(output.currentRoute))
+                }
+                self.updateRoute(output)
             }
         }
     }
@@ -2585,6 +2681,7 @@ import Network
             previous.cancelPendingPrerolls()
             previous.replaceCurrentItem(with:nil)
         }
+        cancelBluetoothResume()
         player = AVPlayer()
         sound = AVPlayer()
         applyExitBehavior(.read())
@@ -2685,6 +2782,7 @@ import Network
         sound.currentItem?.cancelPendingSeeks()
         sound.cancelPendingPrerolls()
         sound.replaceCurrentItem(with:nil)
+        cancelBluetoothResume()
         sound = AVPlayer()
         applyExitBehavior(.read())
         player.allowsExternalPlayback = false
@@ -2823,6 +2921,7 @@ import Network
             previous.currentItem?.cancelPendingSeeks()
             previous.cancelPendingPrerolls()
         }
+        cancelBluetoothResume()
         let separate = !audioOnly && audio != nil
         player.allowsExternalPlayback = !separate
         let exit = PlaybackExitBehavior.read()
@@ -2938,9 +3037,11 @@ import Network
             recoveryHint = nil
         }
         if player.timeControlStatus == .playing {
+            if bluetoothResume.pending,library?.privacy.locked != false { pause(); return true }
             hasPlayed = true
             requestedTime = clock
             requestedPlay = true
+            resumeBluetoothIfNeeded() // native AVKit and picture-in-picture controls
             if let current = source,current.episode > 0,let cuts = current.cuts,
                UserDefaults.standard.bool(forKey:"skipOpEd") {
                 for cut in cuts {
@@ -2951,9 +3052,27 @@ import Network
                     }
                 }
             }
-            if player.rate > 0 && player.rate != rate {
+            let observed = player.rate
+            if heldRate.locked {
+                // A spurious AVKit rate reset must not drop the user's lock
+                // or write a temporary speed to normal playback preferences.
+                var hold = heldRate
+                let correct = requestedPlay && !live && !usingProjection && !interruption.active &&
+                    displacedIntent == nil && pendingSeek == nil && audioSeek == nil &&
+                    player.currentItem === main && hold.shouldRestore(observed:observed,desired:rate)
+                if hold != heldRate { heldRate = hold }
+                if correct {
+                    player.defaultRate = rate
+                    sound.defaultRate = rate
+                    if player.rate > 0,player.timeControlStatus == .playing {
+                        player.rate = rate
+                        if sound.rate > 0,sound.timeControlStatus == .playing { sound.rate = rate }
+                        updateNowPlaying()
+                    }
+                }
+            } else if !heldRate.pressing,observed > 0,observed != rate {
                 heldRate = HeldRate()
-                rate = player.rate
+                rate = observed
                 sound.defaultRate = rate
                 rememberRate()
                 refreshAudio()
@@ -3545,7 +3664,10 @@ import Network
     }
     func lockSpeed() { heldRate.lock() }
     func releaseSpeed(force:Bool = false) {
-        if let saved = heldRate.release(force:force) { applyRate(saved) }
+        if let saved = heldRate.release(force:force) {
+            applyRate(saved)
+            if feedback?.compactSpeed == true { showFeedback(nil) }
+        }
     }
     private func applyRate(_ value:Float) {
         guard rate != value else { return }
@@ -3618,7 +3740,7 @@ import Network
         applyVolume(window > 0 ? SleepTimer.fadeFactor(elapsed:window-left,total:window) : 1)
     }
     private func applyVolume(_ factor:Float) {
-        let output = PlayerMuteSession.gain(volume,fade:factor,temporaryMute:sponsorMuted)
+        let output = PlayerMuteSession.gain(volume,fade:factor*bluetoothFactor,temporaryMute:sponsorMuted)
         player.volume = output
         sound.volume = output
     }
@@ -3647,7 +3769,9 @@ import Network
         inheritMute()
         clearSleepPrompt()
         if remoteSession == nil { configureRemote() }
+        if bluetoothResume.pending,library?.privacy.locked != false { pause(); return }
         requestedPlay = true
+        resumeBluetoothIfNeeded()
         if !live && duration > 0 && clock >= duration - 0.2 { seek(0) }
         player.defaultRate = rate
         sound.defaultRate = rate
@@ -3671,6 +3795,7 @@ import Network
         requestedPlay = false
         player.pause()
         sound.pause()
+        cancelBluetoothResume()
         samplePosition()
         alignPausedSound()
         playing = false
@@ -4159,6 +4284,7 @@ import Network
         heat = nil; highlights = []
         if let saved = heldRate.release(force:true) { rate = saved; player.defaultRate = saved }
         if let routeToken { NotificationCenter.default.removeObserver(routeToken) }
+        lastAudioOutput = .unknown
         routeToken = nil
         if let inactiveToken { NotificationCenter.default.removeObserver(inactiveToken) }
         if let resumptionToken { NotificationCenter.default.removeObserver(resumptionToken) }
@@ -5977,8 +6103,64 @@ extension Transport {
                 throw Failure("切换缓存 P\(cid) 时画面、进度或声音错误 frame=\(firstFrame) clock=\(clock)")
             }
         }
+        let bluetooth = try await exerciseBluetoothResume()
         let remote = try await exerciseMediaButtons(library)
-        return (starts + " " + remote,faults + " " + keyboard)
+        return (starts + " " + remote + " " + bluetooth,faults + " " + keyboard)
+    }
+    // The route event is simulated. Playback, seek, gain and both clocks are real.
+    private func exerciseBluetoothResume() async throws -> String {
+        let defaults = UserDefaults.standard
+        let key = BluetoothPlaybackResume.key
+        let saved = defaults.object(forKey:key)
+        let base = volume
+        defaults.set(true,forKey:key)
+        defer {
+            cancelBluetoothResume()
+            adjustVolume(base-volume)
+            if let saved { defaults.set(saved,forKey:key) } else { defaults.removeObject(forKey:key) }
+        }
+        guard offline,let picture = player.currentItem,let audio = sound.currentItem,
+              bluetoothTarget != nil,hasAdvancingTracks else { throw Failure("蓝牙回退缺少缓存双轨") }
+        pause()
+        seek(10)
+        for _ in 0..<80 {
+            if settledPreviewSeek(at:10) { break }
+            try await Task.sleep(for:.milliseconds(60))
+        }
+        guard settledPreviewSeek(at:10) else { throw Failure("蓝牙回退样本定位失败") }
+        adjustVolume(0.45-volume)
+        play()
+        for native in [false,true] {
+            for _ in 0..<80 {
+                if hasAdvancingTracks { break }
+                try await Task.sleep(for:.milliseconds(60))
+            }
+            guard hasAdvancingTracks else { throw Failure("断连前双轨未前进") }
+            let before = playCommands
+            let revision = seekRevision
+            lostAudioOutput(previous:.media,current:.other)
+            let paused = clock
+            guard bluetoothResume.pending,!requestedPlay,player.rate == 0,sound.rate == 0,
+                  player.volume == 0,sound.volume == 0,playCommands == before else {
+                throw Failure("断连未同步暂停并保护双轨音量")
+            }
+            if native { player.playImmediately(atRate:rate) }
+            else {
+                play()
+                guard abs(clock-(paused-2.5)) < 0.05 else { throw Failure("手动续播未回退 2.5 秒") }
+            }
+            for _ in 0..<100 {
+                try await Task.sleep(for:.milliseconds(60))
+                if hasAdvancingTracks,!bluetoothResume.pending,bluetoothFadeTask == nil { break }
+            }
+            guard !bluetoothResume.pending,bluetoothFadeTask == nil,seekRevision == revision &+ 1,
+                  hasAdvancingTracks,player.currentItem === picture,sound.currentItem === audio,
+                  abs(player.volume-0.45) < 0.001,abs(sound.volume-0.45) < 0.001,
+                  playCommands == before + (native ? 0 : 1) else {
+                throw Failure("蓝牙续播回退、双轨淡入或播放次数不符 native=\(native) " + playbackDiagnostics)
+            }
+        }
+        return "Bluetooth simulated=1 tracks=2 manual=1 native=1 rewind=2500 fade=320."
     }
     // The simulator cannot press a Bluetooth headset. Drive the same input
     // function used by MPRemoteCommandCenter while both media tracks are real.

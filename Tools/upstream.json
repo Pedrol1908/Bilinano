@@ -51,6 +51,7 @@
     "app/src/main/java/com/android/purebilibili/core/ui/SharedTransitionProvider.kt": "53472bc5c98092fef7f8f28b823460f8945ffb4daf1a74721f7ec2bb1ea0f83d",
     "app/src/main/java/com/android/purebilibili/core/ui/VideoCardCoverRatio.kt": "1b0d2f366d399bdeabd7685b492fd48d522fb6915e1c3ffd20d0ccb13596f019",
     "app/src/main/java/com/android/purebilibili/core/ui/adaptive/CustomShortcutPolicy.kt": "2936c4ed3f42581a355f42b81865e6698dc70f04b0bdb669ce3eac7c92fd252d",
+    "app/src/main/java/com/android/purebilibili/core/ui/components/PlaybackSpeedPreferenceControl.kt": "1f5090582d110b21edf6fad938dec24dd0e6649170cb244e9037789b49022f5d",
     "app/src/main/java/com/android/purebilibili/core/util/HomeCoverReturnPrefetch.kt": "0dbfacd44d5e2a05e93790008908516488ec7971c43a8dc01bf81156d5a4efa9",
     "app/src/main/java/com/android/purebilibili/core/util/LocalizedFormatUtils.kt": "dc0ce6c516d37e2ba4893a67e1b6c7a505d70e281489851118a712354f38c4d0",
     "app/src/main/java/com/android/purebilibili/core/util/PinyinUtils.kt": "660c988cf4272947c8b0dcd7818d01f51f0d74f106fa0ea642cc755035624510",
@@ -272,6 +273,7 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/ContentDisplayPreferencesUi.kt": "c94fbf0b99ee7f776d40740295012c376e6c587a9e19bdf5aeb90bc088a1feb9",
     "app/src/main/java/com/android/purebilibili/feature/settings/LoginActivityViewModel.kt": "28f772dd09f433dc3675551f4da41ddd430efd1c0cafe990b69bacf794259868",
     "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackConsolidatedPolicy.kt": "51b88d5420a3c68127e2e27f7ba0bbffe4553a6fbc0f2876f10742b05ad9920f",
+    "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackSpeedOptionsMenuPreference.kt": "333d8cd4c19b27621968996cfcd1ab545d7ea574297c003b305b585c555a2e18",
     "app/src/main/java/com/android/purebilibili/feature/settings/SpacePrivacyPolicy.kt": "f5ab718839f1013463a8c6afc186828b7a14e4302f695db6902eb8e37e9c71a6",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/AnimationSettingsScreen.kt": "ae9871739a6c4020d03046afe963f67c11fa240015c9f24427497361067f39ae",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/BottomBarSettingsScreen.kt": "30f632135739ee939c5af289c729abf74a78b2ed121312d933ebe0dba47e70dc",
@@ -785,6 +787,7 @@
     "plugins/samples/keyword_filter.json": "cbdc89b0c04b1d663db0bb1d33e7c12ffcbbcbce2b2d8b40b57666ff7ce26294",
     "plugins/samples/short_video_filter.json": "cd53ba974238bb93ac06f0595ad30882dfd0da047d8513e034b762a4f614a7eb",
     "settings-core/src/main/java/com/android/purebilibili/core/store/PlaybackSpeedPolicy.kt": "f9d4b38eb6f12a0b8cf9103e82ac53b2a91961e0ceb3c1bed24b9d4e8383fd21",
+    "settings-core/src/test/java/com/android/purebilibili/core/store/PlaybackSpeedPreferencePolicyTest.kt": "5688a0f58a512006a16d7eb1e5cbced7d87fb56d1532fe47d46a90240d2ddee5",
     "tools/push-test/send_push.py": "d5f7e9e5c6341d3d48df0134f0b76ecb79685ed7cff1af617876410aafced7c6"
   }
 }

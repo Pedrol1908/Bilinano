@@ -490,6 +490,20 @@ struct EpisodeSwipeMotion {
     }
 }
 
+// VideoPlayerSection.detectDragGesturesAfterLongPress and
+// shouldEnableLongPressSpeedGesture. A hold belongs to one touch on one item.
+enum InlineRate {
+    static func permits(input:Bool,fullscreen:Bool,picture:Bool,locked:Bool,multiple:Bool,
+                        ready:Bool,live:Bool,audioOnly:Bool,blocked:Bool) -> Bool {
+        input && !fullscreen && !picture && !locked && !multiple && ready && !live && !audioOnly && !blocked
+    }
+    static func begins(key:String?,current:String?,playing:Bool,buffering:Bool,held:Bool,
+                       x:Double,y:Double,width:Double,height:Double) -> Bool {
+        guard let key,!key.isEmpty,key == current,playing,!buffering,!held else { return false }
+        return ScreenDrag.accepts(x:x,y:y,width:width,height:height)
+    }
+}
+
 enum ScreenDrag:Equatable {
     case seek, volume, shade, episode
     static func center(x:Double,width:Double) -> Bool {
@@ -540,13 +554,13 @@ enum ScreenDrag:Equatable {
         let index = values.indices.min(by:{ abs(values[$0]-start) < abs(values[$1]-start) }) ?? 5
         return values[max(0,min(values.count-1,index + Int(max(-10,min(10,dx/44)))))]
     }
-    static func lock(startY:Double,y:Double,height:Double) -> Bool {
-        guard height.isFinite,height > 0,startY.isFinite,y.isFinite,abs(y-startY) >= 24 else { return false }
-        let zone = min(96,height/4)
+    static func lock(startY:Double,y:Double,height:Double,inline:Bool = false) -> Bool {
+        guard height.isFinite,height > 0,startY.isFinite,y.isFinite,abs(y-startY) >= (inline ? 72 : 24) else { return false }
+        let zone = min(inline ? 36 : 96,height/4)
         return y <= zone || y >= height-zone
     }
-    static func unlock(startX:Double,width:Double,dy:Double,elapsed:Double) -> Bool {
-        width > 0 && startX >= width/2 && dy >= 24 && elapsed >= 1
+    static func unlock(startX:Double,width:Double,dy:Double,elapsed:Double,inline:Bool = false) -> Bool {
+        width > 0 && startX >= width/2 && dy >= (inline ? 72 : 24) && elapsed >= 1
     }
 }
 
@@ -635,28 +649,82 @@ enum RateChoices {
     static func encode(_ values:[Float]) -> String {
         values.map { String(format:"%g",$0) }.joined(separator:",")
     }
+    // PlaybackSpeedPolicy.resolvePlaybackSpeedOptions. Only the first, unsaved
+    // menu includes legacy selections. An explicit menu never revives a deletion.
+    static func options(_ saved:String,_ defaults:UserDefaults = .standard) -> [Float] {
+        guard saved.isEmpty else { return list(saved) }
+        let legacy = ["initialRate","recentRate"].compactMap { key -> Float? in
+            let value = defaults.float(forKey:key)
+            guard value.isFinite,(0.1...8).contains(value) else { return nil }
+            return (value*100).rounded()/100
+        }
+        return Set(Pai.speeds + legacy).sorted()
+    }
     static func menu(_ defaults:UserDefaults = .standard) -> [Float] {
-        list(defaults.string(forKey:"rateOptions") ?? "")
+        options(defaults.string(forKey:"rateOptions") ?? "",defaults)
+    }
+    static func nearest(_ value:Float,in options:[Float]) -> Float {
+        let target:Float = value.isFinite ? value : 1
+        return options.min { abs($0-target) < abs($1-target) } ?? 1
+    }
+    private static func selected(_ key:String,_ defaults:UserDefaults,in choices:[Float]) -> Float {
+        guard defaults.object(forKey:key) != nil else { return 1 }
+        return nearest(defaults.float(forKey:key),in:choices)
+    }
+    // PlayerSettingsStore.reconcilePlaybackSpeedSelections. Keep a missing
+    // last selection absent and leave the independent hold speed untouched.
+    static func reconcile(_ defaults:UserDefaults = .standard) {
+        let choices = menu(defaults)
+        for key in ["initialRate","recentRate"] where defaults.object(forKey:key) != nil {
+            let value = selected(key,defaults,in:choices)
+            defaults.set(Double((value*100).rounded())/100,forKey:key)
+        }
+    }
+    static func saveMenu(_ choices:[Float],_ defaults:UserDefaults = .standard) {
+        defaults.set(encode(Set(choices + [1]).sorted()),forKey:"rateOptions")
+        reconcile(defaults)
+    }
+    // PlaybackSpeedPreferenceControl.LONG_PRESS_SPEED_PRESETS and parseLongPressSpeedInput.
+    static let holdPresets:[Float] = [1.5,2,3,4,6,8]
+    static func parseHold(_ input:String) -> Float? {
+        guard let value = parse(input),value >= 1 else { return nil }
+        return value
     }
     static func hold(_ value:Float) -> Float {
         guard value.isFinite else { return 2 }
         return (min(8,max(1,value))*100).rounded()/100
     }
     static func preferred(_ defaults:UserDefaults = .standard) -> Float {
-        let key = defaults.bool(forKey:"rememberRate") && defaults.object(forKey:"recentRate") != nil ? "recentRate" : "initialRate"
-        let speed = defaults.float(forKey:key)
-        return menu(defaults).contains(speed) ? speed : 1
+        let key = defaults.bool(forKey:"rememberRate") ? "recentRate" : "initialRate"
+        return selected(key,defaults,in:menu(defaults))
     }
 }
 
-struct HeldRate {
+struct HeldRate:Equatable {
     private(set) var previous:Float?
     private(set) var locked = false
+    private(set) var pressing = false
+    private var attempted:Float?
     mutating func begin(_ rate:Float) {
         if previous == nil { previous = rate }
+        pressing = true
+        attempted = nil
     }
     mutating func lock() { locked = previous != nil }
+    // VideoPlayerSectionEffects observes changes, not every display tick.
+    // Don't fight a decoder that cannot sustain the selected rate.
+    mutating func shouldRestore(observed:Float,desired:Float) -> Bool {
+        guard locked,!pressing,observed.isFinite,desired.isFinite,
+              observed > 0,(0.5...8).contains(desired),abs(observed-desired) > 0.001 else {
+            attempted = nil
+            return false
+        }
+        if let attempted,abs(attempted-observed) <= 0.001 { return false }
+        attempted = observed
+        return true
+    }
     mutating func release(force:Bool = false) -> Float? {
+        pressing = false
         guard !locked || force else { return nil }
         let saved = previous
         self = HeldRate()

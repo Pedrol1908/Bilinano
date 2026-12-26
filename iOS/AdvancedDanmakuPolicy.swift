@@ -328,7 +328,7 @@ struct BasScene:Sendable,Equatable {
         let ease:Ease
         func masks(_ earlier:Self) -> Bool {
             guard order > earlier.order else { return false }
-            let transform = ["x","y","rotateZ","scale"]
+            let transform = ["x","y","rotateX","rotateY","rotateZ","scale"]
             guard key == earlier.key || (transform.contains(key) && transform.contains(earlier.key)) else { return false }
             if first == end && earlier.first == earlier.end { return first == earlier.first }
             if first == end { return first >= earlier.first && first < earlier.end }
@@ -355,7 +355,7 @@ struct BasScene:Sendable,Equatable {
             return number("color",16777215) != 16777215
         }
         struct Frame {
-            var x,y,scale,alpha,degrees,font:Double
+            var x,y,scale,alpha,rotateX,rotateY,degrees,font:Double
             var color:Int
             var text:String
         }
@@ -364,7 +364,8 @@ struct BasScene:Sendable,Equatable {
         func frame(_ ms:Int,width:Double,height:Double,stage:Double) -> Frame? {
             guard ms >= 0,ms < duration else { return nil }
             var pose = Frame(x:attributes["x"]?.resolve(width) ?? 0,y:attributes["y"]?.resolve(height) ?? 0,
-                scale:number("scale",1),alpha:number("alpha",1),degrees:number("rotateZ"),
+                scale:number("scale",1),alpha:number("alpha",1),
+                rotateX:number("rotateX"),rotateY:number("rotateY"),degrees:number("rotateZ"),
                 font:attributes["fontSize"]?.resolve(stage) ?? 25,color:Int(number("color",16777215)),text:content)
             for event in events {
                 if event.first > ms { break }
@@ -380,6 +381,8 @@ struct BasScene:Sendable,Equatable {
                 case "y":pose.y = blend(pose.y,height)
                 case "alpha":pose.alpha = blend(pose.alpha)
                 case "scale":pose.scale = blend(pose.scale)
+                case "rotateX":pose.rotateX = blend(pose.rotateX)
+                case "rotateY":pose.rotateY = blend(pose.rotateY)
                 case "rotateZ":pose.degrees = blend(pose.degrees)
                 case "color":
                     var rgb = 0
@@ -394,6 +397,85 @@ struct BasScene:Sendable,Equatable {
                 }
             }
             return pose
+        }
+    }
+    // BasScenePainter.transform. Keep three spatial axes until the actual
+    // draw call. A child displaced along a tilted parent also moves in depth.
+    struct World {
+        typealias Axis = SIMD3<Double>
+        var x = Axis(1,0,0)
+        var y = Axis(0,1,0)
+        var z = Axis(0,0,1)
+        var origin = Axis(repeating:0)
+
+        private static func turn(_ a:Axis,_ b:Axis,_ degrees:Double) -> (Axis,Axis) {
+            let angle = degrees.truncatingRemainder(dividingBy:360)
+            if angle == 0 { return (a,b) }
+            let radians = angle * Double.pi / 180
+            let c = cos(radians),s = sin(radians)
+            return (a*c + b*s,b*c - a*s)
+        }
+        func placing(_ frame:Element.Frame,box:CGSize,anchorX:Double,anchorY:Double) -> World {
+            // Postmultiply T, Rx, Ry, Rz, uniform scale and the anchor offset.
+            var a = x,b = y,c = z
+            (b,c) = Self.turn(b,c,frame.rotateX)
+            (c,a) = Self.turn(c,a,frame.rotateY)
+            (a,b) = Self.turn(a,b,frame.degrees)
+            a *= frame.scale
+            b *= frame.scale
+            c *= frame.scale
+            var p = origin + x*frame.x + y*frame.y
+            p -= a * (Double(box.width)*anchorX)
+            p -= b * (Double(box.height)*anchorY)
+            return World(x:a,y:b,z:c,origin:p)
+        }
+        struct Screen {
+            let u,v,t:Axis
+            let cost:Int
+            func point(_ x:Double,_ y:Double) -> CGPoint? {
+                let p = t + u*x + v*y
+                guard p.z.isFinite,p.z >= 1.0/32 else { return nil }
+                let a = p.x/p.z,b = p.y/p.z
+                guard abs(a) <= 1e6,abs(b) <= 1e6 else { return nil }
+                return CGPoint(x:a,y:b)
+            }
+            var affine:CGAffineTransform? {
+                guard u.z == 0,v.z == 0,t.z >= 1.0/32 else { return nil }
+                return CGAffineTransform(a:u.x/t.z,b:u.y/t.z,c:v.x/t.z,d:v.y/t.z,tx:t.x/t.z,ty:t.y/t.z)
+            }
+        }
+        func screen(stage:CGRect,ink:CGRect,displayScale:Double = 1) -> Screen? {
+            guard stage.width > 0,stage.height > 0,stage.width.isFinite,stage.height.isFinite,
+                  stage.midX.isFinite,stage.midY.isFinite,!ink.isNull,!ink.isInfinite,
+                  ink.width <= 16400,ink.height <= 8208 else { return nil }
+            let distance = max(1,Double(stage.width)/(2*tan(27.5 * Double.pi / 180)))
+            func column(_ p:Axis,_ w:Double) -> Axis {
+                let depth = p.z/distance
+                return Axis(p.x + w*Double(stage.minX) - Double(stage.midX)*depth,
+                            p.y + w*Double(stage.minY) - Double(stage.midY)*depth,w-depth)
+            }
+            let u = column(x,0),v = column(y,0),t = column(origin,1)
+            // Reject singular planes and bound the raster cost of a grouped filter.
+            let det = u.x*(v.y*t.z-v.z*t.y) - u.y*(v.x*t.z-v.z*t.x) + u.z*(v.x*t.y-v.y*t.x)
+            guard det.isFinite,abs(det) > 1e-12 else { return nil }
+            let tilted = u.z != 0 || v.z != 0
+            // A projected layer is rasterized in physical pixels. Bound both
+            // its longest side and total storage before allocating the filter.
+            guard displayScale.isFinite,displayScale > 0 else { return nil }
+            let pixels = max(1,displayScale)
+            let side = Double(max(ink.width,ink.height))*pixels
+            let area = Double(ink.width*ink.height)*pixels*pixels
+            guard area.isFinite,!tilted || (side <= 8192 && area <= 4194304) else { return nil }
+            let cost = tilted ? 4 + Int(area/524288) : 1
+            let screen = Screen(u:u,v:v,t:t,cost:cost)
+            // The denominator is linear on the plane. Checking its extrema
+            // at the corners also covers stroke and shadow beyond the glyphs.
+            for a in [ink.minX,ink.maxX] {
+                for b in [ink.minY,ink.maxY] {
+                    guard screen.point(Double(a),Double(b)) != nil else { return nil }
+                }
+            }
+            return screen
         }
     }
     private let source:String
@@ -553,7 +635,7 @@ struct BasScene:Sendable,Equatable {
         var ends:[String:Int] = [:]
         var order = 0
         var animated:[String] = []
-        static let transforms:Set<String> = ["x","y","scale","alpha","rotateZ","content","fontSize","color"]
+        static let transforms:Set<String> = ["x","y","scale","alpha","rotateX","rotateY","rotateZ","content","fontSize","color"]
         static let base:Set<String> = ["x","y","scale","alpha","zIndex","duration","width","height"]
         static let labels:Set<String> = ["content","parent","d","viewBox","fontFamily"]
         init(_ source:String) { lexer = Lexer(source) }
@@ -621,14 +703,11 @@ struct BasScene:Sendable,Equatable {
             if ["color","fillColor","borderColor","strokeColor"].contains(key) {
                 guard !percent,n >= 0,n.rounded() == n else { throw Invalid.script }
             } else if abs(n) > 100000 { throw Invalid.script }
-            if key == "rotateX" || key == "rotateY" {
-                guard n == 0 else { throw Invalid.script }
-            }
             return Value(number:n,percent:percent)
         }
         static func keys(vector:Bool) -> Set<String> {
             if vector { return base.union(["fillColor","fillAlpha","borderColor","borderAlpha","borderWidth","viewBox","d"]) }
-            return base.union(transforms).union(["anchorX","anchorY","parent","fontFamily","bold","textShadow","strokeWidth","strokeColor","rotateX","rotateY"])
+            return base.union(transforms).union(["anchorX","anchorY","parent","fontFamily","bold","textShadow","strokeWidth","strokeColor"])
         }
         static let pathTransforms:Set<String> = ["x","y","alpha"]
         static func mutableKeys(vector:Bool) -> Set<String> {

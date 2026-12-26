@@ -21,6 +21,7 @@ struct PlaybackInformationPanel:View {
     @Environment(\.dismiss) private var close
     @State private var copied = false
     @State private var snapshot = PlaybackInformation()
+    @AppStorage(BluetoothPlaybackResume.key) private var rewind = true
     @AppStorage(MediaButtonMode.key) private var mediaKeys = MediaButtonMode.queue.rawValue
     var body:some View {
         NavigationStack {
@@ -45,12 +46,15 @@ struct PlaybackInformationPanel:View {
                     }
                 }
                 Section {
+                    Toggle("蓝牙断开后续播回退",isOn:$rewind)
+                        .onChange(of:rewind) { if !rewind { engine.cancelBluetoothResume() } }
                     Picker("上一首与下一首",selection:$mediaKeys) {
                         ForEach(MediaButtonMode.allCases,id:\.rawValue) { mode in
                             Text(mode.label).tag(mode.rawValue)
                         }
                     }
                 } header: { Text("耳机与锁屏控制") } footer: {
+                    Text("蓝牙音频断开时暂停。10 分钟内主动续播同一视频时淡入，已播放至少 3 秒且可跳转时回退 2.5 秒。直播不回退。")
                     Text("智能切换优先切集或切曲。对应方向没有下一项时，改为跳转 15 秒。直播不跳转。iOS 会将耳机和控制中心的上下曲操作交给同一设置。")
                 }
                 Section {

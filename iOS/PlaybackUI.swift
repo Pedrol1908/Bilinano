@@ -339,7 +339,7 @@ struct RateAction: View {
     @AppStorage("rateOptions") private var options = ""
     var body: some View {
         Menu {
-            ForEach(RateChoices.list(options), id: \.self) { value in
+            ForEach(RateChoices.options(options), id: \.self) { value in
                 Button {
                     engine.speed(value)
                 } label: {
@@ -1650,7 +1650,10 @@ struct DetailPlayer: View {
             NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded,portraitAction:portraitAction,
                          bulletHost:BulletHostState(covered:covered,background:phase == .background,
                                                    dragging:returningVideo,removing:leavingDetail),
-                         windowSwipe:windowGesture(landscape:landscape,covered:covered),windowMove:windowMove)
+                         windowSwipe:windowGesture(landscape:landscape,covered:covered),windowMove:windowMove,
+                         inlineSpeed:allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
+                            !covered && !expanded && !returningVideo && phase == .active &&
+                            library.activeVideo === engine && engine.seat.detail == token)
                 .id(custom)
                 .onGeometryChange(for:Bool.self) { $0.size.width > 1 && $0.size.height > 1 } action: {
                     if $0 { entryPlayerPlaced = true }

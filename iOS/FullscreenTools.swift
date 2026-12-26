@@ -398,6 +398,18 @@ import SwiftUI
         }
     }
     @objc private func press(_ gesture:UILongPressGestureRecognizer) {
+        movePress(gesture,inline:false)
+    }
+    func stopInlinePress(cancelled:Bool) {
+        guard pressing else { return }
+        pendingSpeed?.cancel()
+        pendingSpeed = nil
+        pressing = false
+        guard key == engine.source?.key,engine.heldRate.previous != nil else { return }
+        engine.releaseSpeed(force:cancelled && !startedLocked)
+        if engine.feedback?.compactSpeed == true { engine.showFeedback(nil) }
+    }
+    func movePress(_ gesture:UILongPressGestureRecognizer,inline:Bool) {
         guard let view = gesture.view else { finishPress(force:true); return }
         let now = ProcessInfo.processInfo.systemUptime
         let point = gesture.location(in:view)
@@ -421,14 +433,15 @@ import SwiftUI
         let dx = point.x-origin.x,dy = point.y-origin.y
         if startedLocked {
             guard engine.heldRate.locked else { finishPress(); return }
-            if ScreenDrag.unlock(startX:origin.x,width:view.bounds.width,dy:dy,elapsed:now-beganAt) {
+            if ScreenDrag.unlock(startX:origin.x,width:view.bounds.width,dy:dy,elapsed:now-beganAt,inline:inline) {
                 finishPress(force:true)
                 selection.selectionChanged()
             } else { hint("右侧长按 1 秒下滑解锁",symbol:"lock.fill") }
             return
         }
         if engine.heldRate.locked { return }
-        let locking = canLock && ScreenDrag.lock(startY:origin.y,y:point.y,height:view.bounds.height)
+        if gesture.state == .changed && !engine.heldRate.pressing { finishPress(); return }
+        let locking = canLock && ScreenDrag.lock(startY:origin.y,y:point.y,height:view.bounds.height,inline:inline)
         if gesture.state == .began || abs(dx) > abs(dy) {
             let target = gesture.state == .began ? initial : ScreenDrag.temporaryRate(dx,base:initial,mode:slideMode)
             pendingSpeed?.cancel()
@@ -438,6 +451,9 @@ import SwiftUI
                 pendingSpeed = Task { [weak self] in
                     do { try await Task.sleep(for:.seconds(delay)) } catch { return }
                     guard let self,self.pressing,self.key == self.engine.source?.key,self.engine.storyPrompt == nil else { return }
+                    // A manual rate choice can invalidate a queued continuous step.
+                    guard self.engine.heldRate.pressing,!self.engine.heldRate.locked,
+                          self.engine.ready,!self.engine.controlsLocked else { return }
                     self.apply(target,anchor:false)
                 }
             } else { apply(target,anchor:anchor) }

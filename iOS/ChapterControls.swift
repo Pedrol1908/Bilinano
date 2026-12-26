@@ -359,9 +359,10 @@ struct PlaybackGestures: View {
             }
             Section {
                 NavigationLink("播放倍速与默认速度") { RateSettings() }
-                Toggle("全屏长按临时倍速",isOn:$holdToSpeed)
+                Toggle("长按临时倍速",isOn:$holdToSpeed)
                 if holdToSpeed {
                     Stepper(String(format:"长按速度  %g×",holdRate),value:$holdRate,in:1...8,step:0.05)
+                    HoldRateEntry(value:$holdRate)
                     Picker("长按后左右滑动",selection:$slide) {
                         Text("关闭").tag(0); Text("分档调速").tag(1); Text("连续调速").tag(2)
                     }
@@ -369,7 +370,7 @@ struct PlaybackGestures: View {
                     if lock { Toggle("锁定与解锁提示",isOn:$feedback) }
                 }
             } footer: {
-                Text("长按后松手恢复原速。开启锁速后，滑到上边缘或下边缘可保持倍速。在右半屏长按 1 秒后下滑可解除，也可以在全屏菜单中恢复。退出全屏或切集会解除锁速。")
+                Text("半屏和全屏长按后松手恢复原速。开启锁速后，滑到上边缘或下边缘可保持倍速。在右半屏长按 1 秒后下滑可解除，也可以在全屏菜单中恢复。退出全屏或切集会解除锁速。")
             }
             Section {
                 Picker("双指滑动调速",selection:$axis) {
@@ -393,12 +394,46 @@ struct PlaybackGestures: View {
     }
 }
 
+private struct HoldRateEntry:View {
+    @Binding var value:Double
+    @State private var input = ""
+    @FocusState private var editing:Bool
+    private var candidate:Float? { RateChoices.parseHold(input) }
+    private func select(_ speed:Float) {
+        value = Double((speed*100).rounded())/100
+        input = ""
+        editing = false
+    }
+    var body:some View {
+        HStack {
+            Menu("预设") {
+                ForEach(RateChoices.holdPresets,id:\.self) { speed in
+                    Button { select(speed) } label: {
+                        let name = String(format:"%g×",speed)
+                        if Float(value) == speed { Label(name,systemImage:"checkmark") }
+                        else { Text(name) }
+                    }
+                }
+            }.accessibilityLabel("长按倍速预设")
+            TextField("自定义长按倍速",text:$input)
+                .keyboardType(.decimalPad).focused($editing)
+                .accessibilityHint("1 到 8 倍，最多两位小数")
+            Button("应用") {
+                if let candidate { select(candidate) }
+            }.buttonStyle(.borderless).disabled(candidate == nil)
+        }
+        if !input.trimmed.isEmpty && candidate == nil {
+            Text("请输入 1 到 8 之间的倍速，最多两位小数。").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct RateSettings:View {
     @AppStorage("rateOptions") private var saved = ""
     @AppStorage("initialRate") private var initial = 1.0
     @AppStorage("rememberRate") private var remember = false
     @State private var input = ""
-    private var options:[Float] { RateChoices.list(saved) }
+    private var options:[Float] { RateChoices.options(saved) }
     private var added:Float? {
         guard let value = RateChoices.parse(input),!options.contains(value) else { return nil }
         return value
@@ -420,8 +455,7 @@ private struct RateSettings:View {
                         Spacer()
                         if n != 1 {
                             Button(role:.destructive) {
-                                saved = RateChoices.encode(options.filter { $0 != n })
-                                if Float(initial) == n { initial = 1 }
+                                RateChoices.saveMenu(options.filter { $0 != n })
                             } label: { Image(systemName:"minus.circle").accessibilityLabel("移除此倍速") }
                             .buttonStyle(.borderless)
                         }
@@ -431,14 +465,13 @@ private struct RateSettings:View {
                     TextField("自定义倍速",text:$input).keyboardType(.decimalPad)
                     Button("添加") {
                         guard let added else { return }
-                        saved = RateChoices.encode((options + [added]).sorted())
+                        RateChoices.saveMenu(options + [added])
                         input = ""
                     }.disabled(added == nil)
                 }
                 Text("支持 0.1 到 8 倍，最多两位小数。保留正常速度 1×。").font(.footnote).foregroundStyle(.secondary)
                 Button("恢复上游默认倍速列表") {
-                    saved = ""
-                    if !Pai.speeds.contains(Float(initial)) { initial = 1 }
+                    RateChoices.saveMenu(Pai.speeds)
                 }
             }
         }.navigationTitle("播放倍速")
@@ -762,12 +795,14 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let expanded: Bool
     private let portraitAction:Bool
     private let bulletHost:BulletHostState
+    private let inlineSpeed:Bool?
     private let windowSwipe:PlayerWindowSwipe?
     private let windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)?
     @AppStorage("phoneExpansion") private var direction = 0
     init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false,
          bulletHost:BulletHostState = BulletHostState(),windowSwipe:PlayerWindowSwipe? = nil,
-         windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil) {
+         windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil,inlineSpeed:Bool? = nil) {
+        self.inlineSpeed = inlineSpeed
         self.windowSwipe = windowSwipe
         self.windowMove = windowMove
         self.bulletHost = bulletHost
@@ -790,7 +825,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         native.delegate = context.coordinator
         let viewport = custom ? PlayerViewport(native) : nil
         viewport?.owner = engine
-        context.coordinator.install(native,viewport:viewport)
+        context.coordinator.install(native,viewport:viewport,inline:inlineSpeed != nil)
         if let viewport { return viewport }
         return native
     }
@@ -800,6 +835,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ container:UIViewController,context:Context) {
         guard let controller = Self.native(container) else { return }
+        context.coordinator.updateInlineSpeed(inlineSpeed == true)
         guard engine.ownsDisplay(controller) else { return }
         controller.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && automaticPicture
         if controller.player !== activePlayer {
@@ -876,8 +912,54 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         var windowSwipe:PlayerWindowSwipe?
         var windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)?
+        private let inlineHold = UILongPressGestureRecognizer()
+        private var inlineInput = false
+        private var inlineKey:String?
+        private var inlinePress:FullscreenTools?
+        private var permitsInline:Bool {
+            guard engine.ownsDisplay(controller),controller?.player === engine.player,
+                  inlineHold.view?.window?.windowScene?.activationState == .foregroundActive,
+                  !UIAccessibility.isVoiceOverRunning,
+                  UserDefaults.standard.object(forKey:"holdToSpeed") as? Bool != false else { return false }
+            let blocked = engine.busy || engine.storySwitching || engine.storyPrompt != nil ||
+                engine.error != nil || engine.selectedBullet != nil || engine.dragPreview != nil ||
+                engine.usingProjection || engine.player.isExternalPlaybackActive
+            return InlineRate.permits(input:inlineInput,fullscreen:full || requested || expanded,
+                picture:engine.inPictureInPicture || engine.requestingPicture,locked:engine.controlsLocked,
+                multiple:contacts.multiple || pair != nil,ready:engine.ready,live:engine.live,
+                audioOnly:engine.audioOnly,blocked:blocked)
+        }
+        func updateInlineSpeed(_ enabled:Bool) {
+            inlineInput = enabled
+            if inlinePress != nil && (!permitsInline || inlineKey != engine.source?.key || engine.heldRate.previous == nil) {
+                stopInlineHold()
+            }
+        }
+        private func stopInlineHold(cancelled:Bool = true) {
+            let session = inlinePress
+            inlinePress = nil
+            inlineKey = nil
+            session?.stopInlinePress(cancelled:cancelled)
+        }
+        @objc private func handleInlineHold(_ gesture:UILongPressGestureRecognizer) {
+            if gesture.state == .ended { stopInlineHold(cancelled:false); return }
+            guard gesture.state == .began || gesture.state == .changed,
+                  gesture.numberOfTouches == 1,permitsInline,inlineKey == engine.source?.key else {
+                stopInlineHold()
+                return
+            }
+            if gesture.state == .began {
+                guard !engine.heldRate.pressing else { stopInlineHold(); return }
+                tap.cancelCapture()
+                inlinePress = FullscreenTools(engine:engine)
+            } else if engine.heldRate.previous == nil {
+                stopInlineHold()
+                return
+            }
+            inlinePress?.movePress(gesture,inline:true)
+        }
         private var currentWindow:PlayerWindowSwipe? {
-            guard let windowSwipe,windowSwipe.available,windowSwipe.key == engine.source?.key,
+            guard inlinePress == nil,let windowSwipe,windowSwipe.available,windowSwipe.key == engine.source?.key,
                   windowSwipe.full == full,requested == full,engine.ownsDisplay(controller),
                   engine.ready,!engine.busy,!engine.live,!engine.audioOnly,!engine.controlsLocked,
                   !engine.inPictureInPicture,!engine.requestingPicture,!engine.storySwitching,
@@ -903,6 +985,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
             contacts.suppressSingle = { [weak self] active in
                 guard let self else { return }
+                if active { self.stopInlineHold() }
+                self.inlineHold.isEnabled = !active
                 self.tools?.suppressSingleFinger(active)
                 self.tap.isEnabled = !active
                 self.twice.isEnabled = !active
@@ -999,6 +1083,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         func setExpanded(_ enabled:Bool,direction:Int,portrait:Bool) {
             guard enabled != requested else { return }
+            if enabled { stopInlineHold() }
             requested = enabled
             viewport?.transition(to:enabled)
             Task { @MainActor [weak self] in
@@ -1033,7 +1118,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
             engine.controlsPulse &+= 1
         }
-        func install(_ view:AVPlayerViewController,viewport:PlayerViewport?) {
+        func install(_ view:AVPlayerViewController,viewport:PlayerViewport?,inline:Bool = false) {
             self.viewport = viewport
             let host:UIView = viewport?.view ?? view.view
             if viewport != nil {
@@ -1063,6 +1148,19 @@ struct NativePlayer: UIViewControllerRepresentable {
                 gesture.delegate = self; gesture.cancelsTouchesInView = false
             }
             moveGestures(to:host)
+            if inline {
+                // Keep this recognizer on the inline host when AVKit re-parents
+                // its fullscreen controls. Short taps fail it immediately.
+                inlineHold.minimumPressDuration = 0.42
+                inlineHold.allowableMovement = 12
+                inlineHold.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+                inlineHold.cancelsTouchesInView = false
+                inlineHold.delegate = self
+                inlineHold.addTarget(self,action:#selector(handleInlineHold(_:)))
+                host.addGestureRecognizer(inlineHold)
+                twice.require(toFail:inlineHold)
+                if viewport != nil { tap.require(toFail:inlineHold) }
+            }
             if let overlay = viewport?.view ?? view.contentOverlayView {
                 let content = layerConfiguration().makeContentView()
                 content.isUserInteractionEnabled = false
@@ -1110,6 +1208,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             if current { engine.inFullScreen = false }
         }
         func uninstall() {
+            stopInlineHold()
+            inlineHold.view?.removeGestureRecognizer(inlineHold)
             windowMove = nil
             windowSwipe = nil
             tap.cancelCapture()
@@ -1125,6 +1225,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             layers = nil
         }
         func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController) {
+            stopInlineHold()
             engine.beginPicture(playerViewController,delegate:self)
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,
@@ -1139,6 +1240,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
             guard engine.ownsDisplay(playerViewController) else { return }
+            stopInlineHold()
             engine.inFullScreen = true
             let target = coordinator.viewController(forKey:.to) ?? playerViewController
             let scheduled = coordinator.animate(alongsideTransition:nil) { [weak self,weak target] context in
@@ -1155,10 +1257,22 @@ struct NativePlayer: UIViewControllerRepresentable {
             if !scheduled { leaveFullScreen() }
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+            if gestureRecognizer === inlineHold && gestureRecognizer.numberOfTouches > 0 {
+                // The native host has no PlayerContacts to cancel on a second finger.
+                stopInlineHold()
+                return false
+            }
             var node = touch.view
             while let view = node {
                 if view is UIControl { return false }
+                if gestureRecognizer === inlineHold,view is UITextView || view.accessibilityTraits.contains(.button) ||
+                    view.accessibilityTraits.contains(.adjustable) { return false }
                 node = view.superview
+            }
+            if gestureRecognizer === inlineHold {
+                guard permitsInline else { return false }
+                inlineKey = engine.source?.key
+                return inlineKey != nil
             }
             if gestureRecognizer === tap {
                 tap.cancelCapture()
@@ -1169,6 +1283,15 @@ struct NativePlayer: UIViewControllerRepresentable {
             return true
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === inlineHold {
+                guard permitsInline,inlineHold.numberOfTouches == 1,let view = inlineHold.view,
+                      contacts.state != .began,contacts.state != .changed else { return false }
+                let point = inlineHold.location(in:view)
+                return InlineRate.begins(key:inlineKey,current:engine.source?.key,playing:engine.playing,
+                    buffering:engine.buffering,held:engine.heldRate.pressing,
+                    x:point.x,y:point.y,width:view.bounds.width,height:view.bounds.height)
+            }
+            if inlinePress != nil && (gestureRecognizer === tap || gestureRecognizer === twice) { return false }
             if gestureRecognizer === tap { return !engine.controlsLocked }
             guard engine.ready,!engine.controlsLocked,!engine.inPictureInPicture,!engine.storySwitching,engine.storyPrompt == nil else { return false }
             if gestureRecognizer === contacts {

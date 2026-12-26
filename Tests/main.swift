@@ -2507,13 +2507,94 @@ check(["0.01","8.01","-1","1.234","1.","1e1","NaN","2×","2..3"].allSatisfy { Ra
 check(RateChoices.list("") == Pai.speeds && RateChoices.list("2.5,2,2,0.75") == [0.75,1,2,2.5],"retain normal speed and sort distinct options")
 check(RateChoices.list(RateChoices.encode([0.1,1,1.35,7.99])) == [0.1,1,1.35,7.99],"speed menu round trip")
 check(RateChoices.hold(0.5) == 1 && RateChoices.hold(2.443) == 2.44 && RateChoices.hold(.nan) == 2,"long press base rate bounds")
+check(RateChoices.holdPresets == [1.5,2,3,4,6,8],"upstream long press presets")
+check(RateChoices.parseHold(" 1.37x ") == 1.37 && RateChoices.parseHold("1") == 1 && RateChoices.parseHold("8") == 8,"long press supports off-menu hundredths")
+check(["","0.99","1.234","NaN","8.01","3e0"].allSatisfy { RateChoices.parseHold($0) == nil },"invalid direct long press entries")
+check(RateChoices.nearest(.nan,in:[1,1.5,2]) == 1 && RateChoices.nearest(3,in:[]) == 1,"nonfinite target and absent menu")
+check(RateChoices.nearest(1.75,in:[1,1.5,2]) == 1.5,"choose first sorted entry on equal distance")
+do {
+    let suite = "bilipai.rate."+UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:suite) else { throw Failure("无法新建倍速测试偏好") }
+    defer { prefs.removePersistentDomain(forName:suite) }
+    prefs.set(1.37,forKey:"initialRate")
+    prefs.set(3.15,forKey:"holdRate")
+    check(RateChoices.preferred(prefs) == 1.37,"first menu retains legacy default")
+    prefs.set(true,forKey:"rememberRate")
+    check(RateChoices.preferred(prefs) == 1,"no previous selection uses normal speed")
+    prefs.set(1.8,forKey:"recentRate")
+    check(RateChoices.menu(prefs).contains(1.8) && RateChoices.preferred(prefs) == 1.8,"remembered legacy rate is selectable")
+    RateChoices.saveMenu([2,1.5,1.5],prefs)
+    check(RateChoices.menu(prefs) == [1,1.5,2],"explicit menu drops deleted legacy values")
+    check(prefs.double(forKey:"initialRate") == 1.5 && prefs.double(forKey:"recentRate") == 2,"both removed rates remap immediately")
+    RateChoices.saveMenu([1.37,1.5,1.8,2],prefs)
+    check(RateChoices.preferred(prefs) == 2,"adding removed rate back does not restore stale recent speed")
+    prefs.set(false,forKey:"rememberRate")
+    check(RateChoices.preferred(prefs) == 1.5 && prefs.double(forKey:"holdRate") == 3.15,"independent default and off-menu hold")
+    prefs.set("1,1.25,3",forKey:"rateOptions")
+    check(RateChoices.preferred(prefs) == 1.25,"stale imported speed resolves before reconciliation")
+    RateChoices.reconcile(prefs)
+    check(prefs.double(forKey:"initialRate") == 1.25 && prefs.double(forKey:"recentRate") == 1.25,"import reconciles both local selections")
+    prefs.removeObject(forKey:"recentRate")
+    RateChoices.saveMenu(Pai.speeds,prefs)
+    check(RateChoices.menu(prefs) == Pai.speeds && prefs.object(forKey:"recentRate") == nil,"reset does not invent a recent speed")
+}
 check(ScreenDrag.temporaryRate(44,base:1.25,mode:0) == 1.25 && ScreenDrag.temporaryRate(44,base:1.25) == 1.5,"disable slide and set preset origin")
 check(ScreenDrag.temporaryRate(31.99,mode:2) == 2 && ScreenDrag.temporaryRate(32,mode:2) == 2.1 && ScreenDrag.temporaryRate(-46,mode:2) == 1.8,"continuous rate deadzone and tenths")
 check(ScreenDrag.temporaryRate(-800,mode:2) == 0.5 && ScreenDrag.temporaryRate(800,mode:2) == 5,"continuous range")
+do {
+    func accepts(input:Bool = true,full:Bool = false,picture:Bool = false,locked:Bool = false,
+                 multiple:Bool = false,ready:Bool = true,live:Bool = false,audio:Bool = false,blocked:Bool = false) -> Bool {
+        InlineRate.permits(input:input,fullscreen:full,picture:picture,locked:locked,multiple:multiple,
+                           ready:ready,live:live,audioOnly:audio,blocked:blocked)
+    }
+    func begins(key:String? = "one",playing:Bool = true,buffering:Bool = false,held:Bool = false,
+                x:Double = 175,y:Double = 100) -> Bool {
+        InlineRate.begins(key:key,current:"one",playing:playing,buffering:buffering,held:held,
+                          x:x,y:y,width:350,height:200)
+    }
+    check(accepts() && begins(),"ordinary inline playback can temporarily accelerate")
+    check(!accepts(input:false) && !accepts(blocked:true) && !accepts(locked:true),"text input, panels and locked controls block a hold")
+    check(!accepts(full:true) && !accepts(picture:true) && !accepts(multiple:true),"fullscreen, picture-in-picture and two fingers are exclusive")
+    check(!accepts(ready:false) && !accepts(live:true) && !accepts(audio:true),"inline hold only on ready video")
+    check(!begins(key:nil) && !begins(key:"other") && !begins(held:true),"stale touches and existing holds cannot take ownership")
+    check(!begins(playing:false) && !begins(buffering:true),"a hold cannot start paused or buffering playback")
+    check(!begins(x:10) && !begins(y:1) && !begins(y:185),"leave edges and scrubber available")
+    var temporary = HeldRate()
+    temporary.begin(1.37)
+    temporary.begin(2)
+    check(temporary.release() == 1.37 && temporary.release() == nil,"slide keeps the original manual rate and cancellation is idempotent")
+}
 check(ScreenDrag.lock(startY:120,y:96,height:400) && ScreenDrag.lock(startY:180,y:225,height:300),"upper and lower lock zones")
 check(!ScreenDrag.lock(startY:110,y:96,height:400) && !ScreenDrag.lock(startY:160,y:76,height:300),"lock minimum travel and height cap")
 check(ScreenDrag.unlock(startX:400,width:800,dy:24,elapsed:1) && !ScreenDrag.unlock(startX:399,width:800,dy:50,elapsed:2),"unlock only from right half")
 check(!ScreenDrag.unlock(startX:600,width:800,dy:70,elapsed:0.999) && !ScreenDrag.unlock(startX:600,width:800,dy:23,elapsed:2),"unlock travel and time thresholds")
+// VideoPlayerSectionPolicyTest: reapply only after the locking touch ends.
+do {
+    var hold = HeldRate()
+    check(!hold.shouldRestore(observed:1,desired:2),"untouched native speed changes are not overridden")
+    hold.begin(1.25)
+    hold.lock()
+    check(!hold.shouldRestore(observed:1,desired:2),"do not fight the finger during a speed change")
+    _ = hold.release()
+    check(!hold.shouldRestore(observed:0,desired:2) && !hold.shouldRestore(observed:2.0005,desired:2) &&
+          !hold.shouldRestore(observed:.nan,desired:2),"a paused or nearly aligned player must never be restarted")
+    check(hold.shouldRestore(observed:1,desired:2) && !hold.shouldRestore(observed:1,desired:2),
+          "one correction for a persistent decoder drift")
+    check(!hold.shouldRestore(observed:2,desired:2) && hold.shouldRestore(observed:1,desired:2),
+          "a second lock drift is distinct after recovery")
+    check(hold.release(force:true) == 1.25 && !hold.shouldRestore(observed:1,desired:2),
+          "unlock clears the drift correction without losing the original rate")
+}
+check(ScreenDrag.lock(startY:108,y:36,height:220,inline:true) &&
+      !ScreenDrag.lock(startY:107,y:36,height:220,inline:true) &&
+      !ScreenDrag.lock(startY:110,y:37,height:220,inline:true),
+      "inline locking requires both the 36 point zone and 72 points of travel")
+check(ScreenDrag.lock(startY:27,y:99,height:120,inline:true) &&
+      !ScreenDrag.lock(startY:14,y:89,height:120,inline:true),
+      "small inline hosts cap either lock zone at one quarter of their height")
+check(ScreenDrag.unlock(startX:175,width:350,dy:72,elapsed:1,inline:true) &&
+      !ScreenDrag.unlock(startX:175,width:350,dy:71,elapsed:1,inline:true),
+      "only the longer inline downward gesture unlocks on the right")
 var sessionRate = HeldRate()
 sessionRate.lock()
 check(!sessionRate.locked,"no lock outside hold")
@@ -5295,6 +5376,86 @@ do {
         let afterInvalid = try Danmaku.parse(Data(entry(852,cost,mode:9) + entry(853,"下一条")))
         check(afterInvalid.map(\.text) == ["下一条"],"a failed expansion never leaks a partial overlay or drops the next row")
     }
+    // BasScenePainter.transform and BasTimeline: BAS text only, never mode 7.
+    do {
+        let script = #"""
+        def text T(rx=10 ry=15){rotateX=rx rotateY=ry content="倾斜"}
+        let a=T(20,30)
+        set a {rotateX=60 rotateY=-30 rotateZ=90} 2s
+        """#
+        let rows = try Danmaku.parse(Data(entry(860,script,mode:9)))
+        guard let label = rows.first?.bas?.elements.first else { throw Failure("BAS 三维文字测试数据无效") }
+        let middle = label.frame(1000,width:200,height:100,stage:200)
+        check(middle?.rotateX == 40 && middle?.rotateY == 0 && middle?.degrees == 45,
+              "three axes from one set coexist and interpolate from bound values")
+        check(label.frame(2000,width:200,height:100,stage:200) == nil &&
+              label.frame(0,width:200,height:100,stage:200)?.rotateY == 30,
+              "a reverse seek restores the source angle and the end stays exclusive")
+        let overlap = BasScene.parse(#"def text t{} set t {x=80 scale=2 alpha=0} 2s set t {rotateY=120} 2s"#)
+        let next = overlap?.elements.first?.frame(1000,width:200,height:100,stage:200)
+        check(next?.x == 0 && next?.scale == 1 && next?.rotateY == 60 && next?.alpha == 0.5,
+              "later tilt replaces overlapping spatial channels while retaining alpha")
+        let order = BasScene.parse(#"""
+        def text first {zIndex=1}
+        def text outer {zIndex=-2}
+        def text last {zIndex=1}
+        def text child {parent=outer zIndex=2}
+        def text low {parent=outer zIndex=-8}
+        set first {zIndex=-5 rotateX=45} 1s
+        """#)
+        check(order?.roots == [1,0,2] && order?.elements.dropFirst().first?.children == [4,3] &&
+              order?.elements.first?.events.map(\.key) == ["rotateX"],
+              "zIndex is fixed, stable for equal siblings, and children stay in their own parent")
+        let invalid = [#"def text a {rotateX=1s}"#,#"def text a {rotateY="45"}"#,
+                       #"def text a {rotateX=-100001}"#,#"def text a{} set a {rotateY=1e100} 1s"#,
+                       #"def path p {d="M0 0L5 2" rotateY=30}"#]
+        check(invalid.allSatisfy { BasScene.parse($0) == nil },
+              "tilt keeps unit, numeric, finite, range and type checks")
+    }
+    do {
+        typealias World = BasScene.World
+        typealias Frame = BasScene.Element.Frame
+        let stage = CGRect(x:10,y:20,width:200,height:100)
+        let ink = CGRect(x:0,y:0,width:40,height:20)
+        func pose(_ x:Double,_ y:Double,rx:Double = 0,ry:Double = 0,rz:Double = 0,scale:Double = 1) -> Frame {
+            Frame(x:x,y:y,scale:scale,alpha:1,rotateX:rx,rotateY:ry,degrees:rz,font:24,color:0xffffff,text:"A")
+        }
+        func near(_ point:CGPoint?,_ x:Double,_ y:Double) -> Bool {
+            guard let point else { return false }
+            return abs(Double(point.x)-x) < 0.000001 && abs(Double(point.y)-y) < 0.000001
+        }
+        let flat = World().placing(pose(100,50,rz:90,scale:2),box:ink.size,anchorX:0.5,anchorY:0.5)
+        let plane = flat.screen(stage:stage,ink:ink)
+        check(plane?.cost == 1 && plane?.affine != nil && near(plane?.point(20,10),110,70) &&
+              near(plane?.point(21,10),110,72),"flat nodes retain anchor, rotation, scale and viewport offset")
+        let tilt = World().placing(pose(100,50,ry:60),box:ink.size,anchorX:0,anchorY:0)
+        let screen = tilt.screen(stage:stage,ink:ink)
+        let lowAngle = World().placing(pose(100,50,ry:1),box:ink.size,anchorX:0,anchorY:0)
+        check(lowAngle.screen(stage:stage,ink:ink,displayScale:3) != nil &&
+              lowAngle.screen(stage:stage,ink:CGRect(x:0,y:0,width:3000,height:32),displayScale:3) == nil &&
+              lowAngle.screen(stage:stage,ink:CGRect(x:0,y:0,width:850,height:600),displayScale:3) == nil,
+              "bound the physical side length and area of a 3x tilted text layer")
+        check(lowAngle.screen(stage:stage,ink:ink,displayScale:.nan) == nil,
+              "invalid rendering scale cannot allocate a projection filter")
+        let d = 100.0/tan(27.5*Double.pi/180)
+        let far = 1 + sqrt(300.0)/d
+        check(screen?.affine == nil && (screen?.cost ?? 0) >= 4 && near(screen?.point(20,10),110+10/far,70+10/far),
+              "positive Y rotation moves positive local x away from the camera")
+        let child = tilt.placing(pose(20,10,ry:-60),box:ink.size,anchorX:0,anchorY:0)
+        let nested = child.screen(stage:stage,ink:ink)
+        check(near(nested?.point(0,0),110+10/far,70+10/far) && near(nested?.point(10,0),110+20/far,70+10/far),
+              "counter-rotation restores the child orientation without losing the inherited depth")
+        let pitch = World().placing(pose(100,50,rx:60),box:ink.size,anchorX:0,anchorY:0)
+        let close = 1 - sqrt(300.0)/d
+        check(near(pitch.screen(stage:stage,ink:ink)?.point(10,20),110+10/close,70+10/close),
+              "positive X rotation brings positive local y toward the viewer")
+        let edge = World().placing(pose(100,50,rx:90),box:ink.size,anchorX:0,anchorY:0)
+        let crossed = CGRect(x:0,y:0,width:10,height:300)
+        check(edge.screen(stage:stage,ink:ink) == nil && pitch.screen(stage:stage,ink:crossed) == nil &&
+              pitch.screen(stage:.zero,ink:ink) == nil,"singular, camera-crossing and empty viewports skip drawing")
+        check(tilt.screen(stage:stage,ink:CGRect(x:0,y:0,width:4096,height:2048)) == nil &&
+              tilt.screen(stage:stage,ink:.infinite) == nil,"bound projected raster surfaces before adding a filter")
+    }
     // BasTimelineTest and BasDanmakuFilterPolicyTest, including BPX styling.
     do {
         let branches = BasScene.parse(#"""
@@ -5471,7 +5632,7 @@ do {
         let manyLines = #"def text t { content = ""# + String(repeating:#"a\r"#,count:16) + #"" }"#
         let bad = [manyLines,#"def text a { parent = a }"#,#"def button a { target = seek { time = 1s } }"#,
                    #"def text a { x = 1e100 }"#,#"def text a { duration = 1s2m }"#,
-                   #"def text a { rotateY = 45 }"#,#"def path p { d = "https://example.invalid" }"#,
+                   #"def text a { rotateY = 100001 }"#,#"def path p { d = "https://example.invalid" }"#,
                    #"def text a { content = "安全" } run()"#,String(repeating:"{",count:1000),
                    #"def text a { } set a { x = 50 } 1s, "steps(1,jump-none)""#]
         check(bad.allSatisfy { BasScene.parse($0) == nil },"reject unsafe and unsupported BAS rows without partial execution")
@@ -5874,6 +6035,76 @@ do {
     check(onlyDolby.compatible(with:[.avc]) == nil &&
           onlyDolby.addingVideos(complete).compatible(with:[.avc])?.choices.map(\.id) == [80,64],"supplement unsupported Dolby with playable SDR")
 }
+private func checkBluetoothPlaybackResume() throws {
+    typealias Resume = BluetoothPlaybackResume
+    let scope = HistoryScope(primary:42)
+    let target = Resume.Target(media:"sample:1",owner:scope,player:UUID(),pair:UUID())
+    func ready(_ from:Resume.Route = .media,_ to:Resume.Route = .other,
+               enabled:Bool = true,active:Bool = true,live:Bool = false,position:Double = 14) -> Resume {
+        var value = Resume()
+        value.disconnected(previous:from,current:to,enabled:enabled,active:active,live:live,
+                           target:target,now:5,position:position,revision:2)
+        return value
+    }
+    func consume(_ key:Resume.Target? = nil,now:Double = 6,position:Double = 14,
+                 revision:UInt = 2,seekable:Bool = true,enabled:Bool = true,
+                 route:Resume.Route = .other) -> Resume.Plan? {
+        var value = ready(position:position)
+        return value.consume(target:key ?? target,enabled:enabled,route:route,now:now,
+                             position:position,revision:revision,seekable:seekable)
+    }
+    check(ready().pending && !ready(.other).pending && !ready(.call).pending && !ready(.unknown).pending,
+          "only a lost Bluetooth media output arms a resume")
+    check(!ready(.media,.media).pending && !ready(.media,.call).pending && !ready(.media,.unknown).pending,
+          "call, handoff and indeterminate routes are not disconnects")
+    check(!ready(active:false).pending && !ready(live:true).pending && !ready(enabled:false).pending &&
+          !ready(position:.nan).pending,"no rewind for a paused session, live stream or invalid event")
+    check(consume(now:605)?.rewind == 11.5 && consume(now:605.001) == nil && consume(now:4) == nil &&
+          consume(now:.infinity) == nil,"ten minute monotonic window includes its boundary")
+    check(consume(position:3)?.rewind == 0.5 && consume(position:2.999) == Resume.Plan(rewind:nil) &&
+          consume(seekable:false) == Resume.Plan(rewind:nil),"early or unseekable playback fades without a jump")
+    check(consume(enabled:false) == nil && consume(route:.call) == nil && consume(route:.media)?.rewind == 11.5,
+          "recheck settings and route on the actual user resume")
+    for replacement in [
+        Resume.Target(media:"sample:2",owner:scope,player:target.player,pair:target.pair),
+        Resume.Target(media:target.media,owner:HistoryScope(primary:42),player:target.player,pair:target.pair),
+        Resume.Target(media:target.media,owner:scope,player:UUID(),pair:target.pair),
+        Resume.Target(media:target.media,owner:scope,player:target.player,pair:UUID())
+    ] {
+        check(consume(replacement) == nil,"do not apply an old route ticket after an item, login or track replacement")
+    }
+    var once = ready()
+    check(once.consume(target:target,enabled:true,route:.other,now:6,position:14,revision:2,seekable:true)?.rewind == 11.5 &&
+          once.consume(target:target,enabled:true,route:.other,now:7,position:14,revision:2,seekable:true) == nil,
+          "the explicit command and native observer cannot rewind twice")
+    var early = ready(position:2.95)
+    check(early.consume(target:target,enabled:true,route:.other,now:6,position:3.05,revision:2,seekable:true,nativeRate:1)
+          == Resume.Plan(rewind:nil),"one native observation cannot move an early disconnect past the three-second threshold")
+    var fast = ready(position:10)
+    check(fast.destination == 7.5 && fast.consume(target:target,enabled:true,route:.media,now:6,position:11.28,
+          revision:2,seekable:true,nativeRate:8)?.rewind == 7.5 && fast.destination == nil,
+          "the first 8x native tick still rewinds from the disconnect, not from a later sample")
+    var movedBack = ready(position:10)
+    check(movedBack.consume(target:target,enabled:true,route:.media,now:6,position:9.4,revision:2,seekable:true,nativeRate:8)
+          == Resume.Plan(rewind:nil),"high speed never masks a backward native scrub")
+    var scrub = ready()
+    check(scrub.consume(target:target,enabled:true,route:.other,now:7,position:26,revision:2,seekable:true) == Resume.Plan(rewind:nil)
+          && consume(revision:3) == Resume.Plan(rewind:nil),"manual seeks override the rewind")
+    var fade = Resume.Fade()
+    check(fade.advance(now:0,running:false) == 0 && fade.advance(now:9,running:true) == 0,"mute until audio advances")
+    var gain:Float = 0
+    for step in 1...10 { gain = fade.advance(now:9+Double(step)*0.016,running:true) }
+    check(abs(gain-0.75) < 0.001 && fade.advance(now:12,running:false) == gain &&
+          fade.advance(now:15,running:true) == gain,"quadratic half ramp and rebuffering pause")
+    check(PlayerMuteSession.gain(0.4,fade:0.5*gain,temporaryMute:true) == 0 &&
+          abs(PlayerMuteSession.gain(0.4,fade:0.5*gain,temporaryMute:false)-0.15) < 0.001,
+          "the fade cannot raise the user level or override a segment mute")
+    for step in 1...11 { gain = fade.advance(now:15+Double(step)*0.016,running:true) }
+    check(gain == 1,"fade ends at unity")
+    let settings = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"bluetoothDisconnectRewindEnabled":false}}}"#.utf8))
+    check(settings[Resume.key] as? Bool == false,"opt out survives profile import")
+}
+try checkBluetoothPlaybackResume()
 do {
     for mode in MediaButtonMode.allCases {
         for next in [false,true] {

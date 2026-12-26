@@ -2,6 +2,69 @@
 // iOS delivers a completed command, without the Android key-down/key-up pair.
 import Foundation
 
+// BluetoothDisconnectRewindTracker. No device identifier is persisted.
+// A route change can pause, but it never starts playback on a different output.
+struct BluetoothPlaybackResume {
+    static let key = "bluetoothDisconnectRewindEnabled"
+    enum Route { case media,call,other,unknown }
+    struct Target:Equatable {
+        let media:String
+        let owner:HistoryScope
+        let player:UUID
+        let pair:UUID
+    }
+    struct Plan:Equatable {
+        let rewind:Double?
+    }
+    private struct Ticket {
+        let target:Target
+        let time:TimeInterval
+        let position:Double
+        let revision:UInt
+    }
+    private var ticket:Ticket?
+    var pending:Bool { ticket != nil }
+    var destination:Double? {
+        guard let ticket,ticket.position >= 3 else { return nil }
+        return ticket.position - 2.5
+    }
+    mutating func clear() { ticket = nil }
+    mutating func disconnected(previous:Route,current:Route,enabled:Bool,active:Bool,live:Bool,
+                               target:Target?,now:TimeInterval,position:Double,revision:UInt) {
+        clear()
+        guard previous == .media,current == .other,enabled,active,!live,let target,
+              now.isFinite,now >= 0,position.isFinite,position >= 0 else { return }
+        ticket = Ticket(target:target,time:now,position:position,revision:revision)
+    }
+    mutating func consume(target:Target?,enabled:Bool,route:Route,now:TimeInterval,
+                          position:Double,revision:UInt,seekable:Bool,nativeRate:Double = 0) -> Plan? {
+        defer { clear() }
+        guard let ticket,ticket.target == target,enabled,route == .media || route == .other,
+              now.isFinite,(0...600).contains(now-ticket.time),position.isFinite,position >= 0 else { return nil }
+        // Native controls can scrub while paused without changing our revision.
+        // Allow a short interval for the ordinary AVKit playback observer.
+        // AVKit may have advanced one 160 ms observation interval at up to
+        // 8x. Use the actual disconnect point for both eligibility and target.
+        let speed = nativeRate.isFinite ? min(8,max(0,nativeRate)) : 0
+        let delta = position - ticket.position
+        let unchanged = revision == ticket.revision && delta >= -0.1 && delta <= 0.1 + 0.16*speed
+        guard unchanged,seekable else { return Plan(rewind:nil) }
+        return Plan(rewind:destination)
+    }
+    // PlayerVolumeFadeController.fadeIn: quadratic ease-out over 320 ms.
+    // Count audible running time only. A loading gap cannot consume the ramp.
+    struct Fade {
+        private var last:TimeInterval?
+        private var elapsed:TimeInterval = 0
+        mutating func advance(now:TimeInterval,running:Bool) -> Float {
+            if running,now.isFinite,let last,now >= last { elapsed += min(now-last,0.032) }
+            last = running && now.isFinite ? now : nil
+            let remaining = max(0,1-elapsed/0.32)
+            return Float(1-remaining*remaining)
+        }
+    }
+}
+
 enum MediaButtonMode:String,CaseIterable,Sendable {
     case queue, smart = "smart_seek", seek = "seek_15s"
     static let key = "bluetoothMediaButtonBehavior"
