@@ -1325,6 +1325,9 @@
     "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
     "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/CastLiveUpdateCoordinator.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastRoutePolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
   ],
   "Recovery.swift": [
@@ -1468,6 +1471,8 @@
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoRoutingPolicy.kt",
     "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/CastLiveUpdateCoordinator.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/VideoDetailPlayerFactory.kt",
     "core-player/src/main/java/com/android/purebilibili/core/player/PlayerErrorRecoveryPolicy.kt",
@@ -1804,5 +1809,27 @@
     "app/src/main/assets/anime4k/Anime4K_Upscale_CNN_x2_S.glsl",
     "app/src/main/assets/anime4k/Anime4K_Upscale_CNN_x2_VL.glsl",
     "app/src/main/assets/anime4k/LICENSE"
+  ],
+  "PlayerDLNAProtocolPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastRoutePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpDiscovery.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpLocalNetworkPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpDevicePresentationPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/SsdpCastClientTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/SsdpDiscoveryPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/SsdpLocalNetworkPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/SsdpDevicePresentationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastRoutePolicyTest.kt"
+  ],
+  "PlayerDLNAController.swift PlayerDLNADiscovery.swift PlayerDLNAPanel.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastRoutePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpDiscovery.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpLocalNetworkPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpDevicePresentationPolicy.kt"
   ]
 }

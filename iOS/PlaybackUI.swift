@@ -2787,7 +2787,10 @@ struct DetailPlayer: View {
         .onChange(of:canFold) { if !canFold { engine.discardInlinePause() } }
         .onChange(of:pauseOnFold) { engine.discardInlinePause() }
         .onChange(of:custom) { if !custom { expanded = false } }
-        .onChange(of:phase) { if phase != .active { engine.discardInlinePause() } }
+        .onChange(of:phase,initial:true) {
+            if phase != .active { engine.discardInlinePause() }
+            if engine.seat.detail == token { engine.dlna.setBackground(phase != .active) }
+        }
         .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { bounds in
             if playerHostSize != bounds.size { cancelReturn(reset:true) }
             playerHostBounds = bounds
@@ -3041,6 +3044,7 @@ struct DetailPlayer: View {
             fullScreen:!expanded && engine.inFullScreen,
             pictureInPicture:engine.inPictureInPicture,
             handedOff:library.pictureOwner?.delegate.engine === engine)
+        if handoff == .stop { engine.dlna.disconnect() }
         guard handoff == .stop,!handOffToMini(),engine.seat.leave(token,to:nil) else { return }
         rememberDeparture()
         departure.cancel()
@@ -3104,6 +3108,7 @@ struct DetailPlayer: View {
             drawerOpen = false
         }
         .onChange(of:library.historyScope) {
+            if engine.seat.detail == token { engine.dlna.disconnect(); projectionPanel = false }
             cancelCapture()
             updatingFolders = nil; unfollow = nil; coinTarget = nil; tripleTarget = nil; confirmation = nil
             introChoice = IntroExpansion()
@@ -3361,12 +3366,17 @@ struct DetailPlayer: View {
             CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
         }
         .sheet(item:$shot) { capture in PlayerFrameSheet(capture:capture) }
-        .onChange(of:library.privacy.locked) { if library.privacy.locked { cancelCapture() } }
+        .onChange(of:library.privacy.locked) {
+            if library.privacy.locked {
+                cancelCapture()
+                if engine.seat.detail == token { engine.dlna.disconnect(); projectionPanel = false }
+            }
+        }
         .sheet(isPresented:$sponsorCompose) { SponsorBlockCompose(engine:engine) }
         .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine,collection:showCollection) }
         .sheet(isPresented:$showEnhancement) { PrivacyGate { PlayerEnhancementPanel(engine:engine) } }
         .sheet(isPresented:$showInformation) { PlaybackInformationPanel(engine:engine) }
-        .sheet(isPresented:$projectionPanel) { ProjectionPanel(engine:engine) }
+        .sheet(isPresented:$projectionPanel) { PrivacyGate { ProjectionPanel(engine:engine) } }
         .sheet(isPresented:$pickingCache) { PrivacyGate { CachePicker(item:entry,parts:engine.parts) } }
         .sheet(item:$coinTarget) { request in
             CoinSheet(request:request,engine:engine,likeStatusKnown:reactions?.liked != nil) { personal,added,liked in
@@ -4113,7 +4123,11 @@ struct DetailPlayer: View {
                     Button("重试") { reloadActions += 1 }
                 }.font(.footnote)
             }
-            if engine.projectionControlID != nil {
+            if engine.dlna.active {
+                Button { projectionPanel = true } label: {
+                    Label("DLNA · " + (engine.dlna.device?.name ?? "电视遥控"),systemImage:"tv")
+                }.accessibilityIdentifier("pai-dlna-active")
+            } else if engine.projectionControlID != nil {
                 Button { projectionPanel = true } label: { Label("正在投屏 · 播放控制",systemImage:"airplayvideo") }
                     .accessibilityIdentifier("cast-active-controls")
             } else if engine.usingProjection {

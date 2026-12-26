@@ -1,0 +1,284 @@
+// GPL-3.0 · SsdpCastClient, DlnaCastPlugin and CastPluginApi.
+import Foundation
+import Observation
+import CryptoKit
+
+// Keep SOAP off the account's Service session. Discovery pins the address
+// of the description and the control endpoint to the same LAN IPv4 host.
+private enum PlayerDLNAExchange {
+    static func send(_ action:PlayerDLNAProtocol.Action,to device:PlayerDLNADevice) async throws
+        -> PlayerDLNAProtocol.Reply {
+        try Task.checkCancellation()
+        guard let host = device.location.host,
+              PlayerDLNALocalHTTP.isLocal(device.location),
+              PlayerDLNALocalHTTP.isLocal(device.controlURL,matching:host)
+        else { throw URLError(.badURL) }
+        if case .setURL(let url,_,_) = action,!PlayerDLNAProtocol.validMedia(url) {
+            throw URLError(.unsupportedURL)
+        }
+        var request = try PlayerDLNAProtocol.request(action,device:device)
+        guard request.httpMethod == "POST",request.url == device.controlURL,
+              request.value(forHTTPHeaderField:"Cookie") == nil,
+              request.value(forHTTPHeaderField:"Proxy-Authorization") == nil,
+              request.value(forHTTPHeaderField:"Authorization") == nil else { throw URLError(.badURL) }
+        request.httpShouldHandleCookies = false
+        request.allowsCellularAccess = false
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 8
+        let bytes = try await PlayerDLNALocalHTTP.send(request,matching:host,maxBytes:262_144)
+        try Task.checkCancellation()
+        return try PlayerDLNAProtocol.response(bytes,action:action,device:device)
+    }
+}
+
+@MainActor @Observable final class PlayerDLNAController {
+    private(set) var sessionID:UUID?
+    private(set) var device:PlayerDLNADevice?
+    private(set) var title = ""
+    private(set) var busy = false
+    private(set) var isPlaying = false
+    private(set) var isBuffering = false
+    private(set) var position:Double = 0
+    private(set) var duration:Double = 0
+    private(set) var bufferedPosition:Double = 0
+    private(set) var canSeek = false
+    private(set) var issue:String?
+    var active:Bool { sessionID != nil && device != nil }
+
+    @ObservationIgnored private var command:Task<Bool,Never>?
+    @ObservationIgnored private var commandID = UUID()
+    @ObservationIgnored private var poll:Task<Void,Never>?
+    @ObservationIgnored private var pollID = UUID()
+    @ObservationIgnored private var background = false
+    @ObservationIgnored private var missed = 0
+    @ObservationIgnored private var track:Data?
+    @ObservationIgnored private var lastRead:TimeInterval?
+    private static let missingStatus = "暂时无法获取电视状态，请确认两端仍在同一局域网"
+
+    // Only the user-confirmed cast call sends a URL. Keep no reusable copy
+    // of the signed URL, even for future Play or Seek commands.
+    @discardableResult
+    func cast(to device:PlayerDLNADevice,url:URL,title:String,creator:String = "",
+              start:Double = 0,autoplay:Bool = true) async -> Bool {
+        guard !busy,!Task.isCancelled else { return false }
+        guard !active else { issue = "请先停止当前投屏或断开控制"; return false }
+        guard PlayerDLNAProtocol.validMedia(url),let identity = Self.fingerprint(url) else {
+            issue = "此播放地址不适合直接投屏"
+            return false
+        }
+        let label = title.trimmed.or("BiliPai Video")
+        let initial = start.isFinite && start > 0 && start <= 31_536_000 ? start : 0
+        return await run { [self] ticket in
+            do {
+                _ = try await PlayerDLNAExchange.send(.setURL(url,label,creator),to:device)
+            } catch {
+                if current(ticket) { issue = "未能确认电视已接收视频，请检查设备及本地网络权限" }
+                return false
+            }
+            guard current(ticket) else { return false }
+            // The device already accepted the URI. Even if Play is rejected,
+            // keep Stop and manual Play available for this exact session.
+            self.device = device
+            self.title = label
+            sessionID = UUID()
+            track = identity
+            if autoplay {
+                do {
+                    _ = try await PlayerDLNAExchange.send(.play,to:device)
+                    guard current(ticket) else { return false }
+                    isPlaying = true
+                } catch {
+                    if current(ticket) { issue = "电视已接收地址，但未确认播放。可在电视上查看或手动播放" }
+                    return false
+                }
+            }
+            if initial >= 1 {
+                do {
+                    _ = try await PlayerDLNAExchange.send(.seek(initial),to:device)
+                    guard current(ticket) else { return false }
+                    position = initial.rounded(.down)
+                    bufferedPosition = position
+                } catch {
+                    guard current(ticket) else { return false }
+                    issue = "电视已接收视频，但未能跳到原播放位置"
+                }
+            }
+            return current(ticket)
+        }
+    }
+
+    @discardableResult func play(_ id:UUID) async -> Bool { await control(.play,id:id) }
+    @discardableResult func pause(_ id:UUID) async -> Bool { await control(.pause,id:id) }
+    @discardableResult func stop(_ id:UUID) async -> Bool { await control(.stop,id:id) }
+    @discardableResult
+    func seek(_ seconds:Double,session id:UUID) async -> Bool {
+        guard id == sessionID,!busy,canSeek,seconds.isFinite,duration > 0 else { return false }
+        return await control(.seek(min(duration,max(0,seconds)).rounded(.down)),id:id)
+    }
+
+    // Called on privacy lock, account changes, permission revocation or when
+    // the user chooses to leave the TV playing and detach local controls.
+    func disconnect() {
+        commandID = UUID()
+        command?.cancel()
+        command = nil
+        busy = false
+        reset()
+        issue = nil
+    }
+    func setBackground(_ value:Bool) {
+        guard background != value else { return }
+        background = value
+        if active && !busy { beginPolling(delayFirst:value) }
+    }
+    private func reset() {
+        cancelPolling()
+        sessionID = nil
+        device = nil
+        title = ""
+        track = nil
+        lastRead = nil
+        missed = 0
+        isPlaying = false
+        isBuffering = false
+        position = 0
+        bufferedPosition = 0
+        duration = 0
+        canSeek = false
+    }
+    private func current(_ ticket:UUID) -> Bool {
+        ticket == commandID && !Task.isCancelled
+    }
+    private func run(_ body:@escaping @MainActor (UUID) async -> Bool) async -> Bool {
+        guard !busy,!Task.isCancelled else { return false }
+        cancelPolling()
+        let ticket = UUID()
+        commandID = ticket
+        busy = true
+        issue = nil
+        let work = Task { @MainActor [weak self] in
+            guard self?.current(ticket) == true else { return false }
+            return await body(ticket)
+        }
+        command = work
+        let success = await withTaskCancellationHandler(operation:{
+            await work.value
+        },onCancel:{ work.cancel() })
+        guard ticket == commandID else { return false }
+        command = nil
+        busy = false
+        if active { beginPolling(delayFirst:background) }
+        return success && !Task.isCancelled
+    }
+    private func control(_ action:PlayerDLNAProtocol.Action,id:UUID) async -> Bool {
+        guard sessionID == id,let device,!busy else { return false }
+        return await run { [self] ticket in
+            guard current(ticket),sessionID == id else { return false }
+            // After suspension check for playback replaced at the TV before
+            // acting. Older receivers may not implement GetPositionInfo.
+            if let lastRead,ProcessInfo.processInfo.systemUptime - lastRead > 3 {
+                let info = try? await PlayerDLNAExchange.send(.position,to:device)
+                guard current(ticket),sessionID == id,matches(info) else { return false }
+            }
+            do {
+                _ = try await PlayerDLNAExchange.send(action,to:device)
+            } catch {
+                guard current(ticket),sessionID == id else { return false }
+                issue = "电视未确认本次操作，请查看设备上的播放状态"
+                return false
+            }
+            guard current(ticket),sessionID == id else { return false }
+            switch action {
+            case .play:isPlaying = true; isBuffering = false
+            case .pause:isPlaying = false; isBuffering = false
+            case .seek(let seconds):
+                position = seconds
+                bufferedPosition = max(bufferedPosition,seconds)
+            case .stop:reset()
+            default:return false
+            }
+            return true
+        }
+    }
+
+    private static func fingerprint(_ url:URL) -> Data? {
+        guard let host = url.host?.lowercased(),let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else { return nil }
+        // Ignore refreshed query signatures and never save playback URLs.
+        return Data(SHA256.hash(data:Data((host + "\n" + url.path).utf8)))
+    }
+    private func matches(_ response:PlayerDLNAProtocol.Reply?) -> Bool {
+        if let raw = response?.trackURI,let url = URL(string:raw),
+           let identity = Self.fingerprint(url),let track,track != identity {
+            reset()
+            issue = "电视已切换播放内容，已断开本机控制"
+            return false
+        }
+        return true
+    }
+    private func cancelPolling() {
+        pollID = UUID()
+        poll?.cancel()
+        poll = nil
+    }
+    private func beginPolling(delayFirst:Bool) {
+        cancelPolling()
+        guard !busy,let session = sessionID,let device else { return }
+        let epoch = pollID
+        poll = Task { @MainActor [weak self] in
+            var delay = delayFirst
+            while !Task.isCancelled {
+                if delay {
+                    let slow = self?.background == true || (self?.missed ?? 0) >= 3
+                    do { try await Task.sleep(nanoseconds:slow ? 5_000_000_000 : 1_000_000_000) }
+                    catch { return }
+                }
+                guard let self,self.validPoll(epoch,session) else { return }
+                await self.refresh(device,epoch:epoch,session:session)
+                delay = true
+            }
+        }
+    }
+    private func validPoll(_ epoch:UUID,_ session:UUID) -> Bool {
+        !Task.isCancelled && !busy && pollID == epoch && sessionID == session
+    }
+    private func refresh(_ device:PlayerDLNADevice,epoch:UUID,session:UUID) async {
+        let transport = try? await PlayerDLNAExchange.send(.transport,to:device)
+        guard validPoll(epoch,session) else { return }
+        let info = try? await PlayerDLNAExchange.send(.position,to:device)
+        guard validPoll(epoch,session),matches(info) else { return }
+        guard transport?.state != nil || info?.position != nil || info?.duration != nil else {
+            missed = min(3,missed + 1)
+            if missed >= 3 {
+                canSeek = false
+                if issue == nil { issue = Self.missingStatus }
+            }
+            return
+        }
+        missed = 0
+        if issue == Self.missingStatus { issue = nil }
+        if let state = transport?.state {
+            switch state {
+            case "PLAYING":isPlaying = true; isBuffering = false
+            case "TRANSITIONING":isBuffering = true
+            case "STOPPED","PAUSED_PLAYBACK","PAUSED_RECORDING":
+                isPlaying = false
+                isBuffering = false
+            case "NO_MEDIA_PRESENT":
+                reset()
+                issue = "电视已结束本次播放"
+                return
+            default:break
+            }
+        }
+        if let info {
+            lastRead = ProcessInfo.processInfo.systemUptime
+            if let total = info.duration,total.isFinite,total > 0 { duration = total }
+            if let time = info.position,time.isFinite,time >= 0 {
+                position = duration > 0 ? min(time,duration) : time
+                bufferedPosition = position
+            }
+            canSeek = duration > 0 && !isBuffering
+        }
+    }
+}

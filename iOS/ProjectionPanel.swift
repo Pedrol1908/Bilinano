@@ -1,4 +1,4 @@
-// GPL-3.0 · VideoCastPolicy. Device discovery and selection belong to AirPlay on iOS.
+// GPL-3.0 · VideoCastPolicy, DlnaCastPlugin. Keep AirPlay on the system picker.
 import SwiftUI
 import AVKit
 
@@ -99,6 +99,7 @@ struct ProjectionPanel:View {
     @State private var busy = false
     @State private var failure:String?
     @State private var attempt = 0
+    @State private var sendingDLNA = false
     var body:some View {
         NavigationStack {
             Form {
@@ -111,8 +112,13 @@ struct ProjectionPanel:View {
                 if let revision = engine.projectionControlID {
                     ProjectionControls(engine:engine,revision:revision).id(revision)
                 }
+                if !engine.live && !engine.offline {
+                    PlayerDLNAPanel(engine:engine,pending:$sendingDLNA,otherBusy:busy)
+                }
                 if !engine.ready {
                     Text("请等视频准备好后再试。")
+                } else if engine.dlna.active || engine.dlna.busy || sendingDLNA {
+                    Text("请结束 DLNA 投屏或断开控制后再选择 AirPlay。").font(.footnote)
                 } else if !engine.separateSound {
                     Section {
                         HStack {
@@ -143,7 +149,8 @@ struct ProjectionPanel:View {
                 }
             }
             .navigationTitle("投屏与 AirPlay").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { close() } }
+            .toolbar { Button("完成") { close() }.disabled(sendingDLNA || engine.dlna.busy) }
+            .interactiveDismissDisabled(sendingDLNA || engine.dlna.busy)
             .onChange(of:engine.source?.key) { close() }
             .task(id:attempt) {
                 guard attempt > 0 else { return }

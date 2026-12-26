@@ -10252,5 +10252,49 @@ private func checkEnhancementPolicy() {
 }
 checkEnhancementPolicy()
 
+func checkPlayerDLNAProtocol() {
+    typealias DLNA = PlayerDLNAProtocol
+    let host = "192.168.10.8"
+    let adText = "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.10.8:49152/tv/root.xml\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n"
+    check(DLNA.searches.count == 4,"SSDP renderer, transport, root and all")
+    check(DLNA.advertisement(Data(adText.utf8),source:"192.168.10.9") == nil,"SSDP must match sender")
+    let departure = "NOTIFY * HTTP/1.1\r\nNTS: ssdp:byebye\r\nLOCATION: http://192.168.10.8/device.xml\r\n\r\n"
+    check(DLNA.advertisement(Data(departure.utf8),source:host) == nil,"ignore departed TV")
+    guard let ad = DLNA.advertisement(Data(adText.utf8),source:host) else { check(false,"renderer without USN"); return }
+    check(ad.renderer,"MediaRenderer classified")
+    let type = "urn:schemas-upnp-org:service:AVTransport:1"
+    let xml = """
+    <root><device><friendlyName>Router</friendlyName><deviceList><device>
+    <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+    <friendlyName>TV &amp; screen</friendlyName><modelName>Receiver</modelName>
+    <serviceList><service><serviceType>\(type)</serviceType><controlURL>AVTransport:1/go</controlURL>
+    </service></serviceList></device></deviceList></device></root>
+    """
+    guard let device = DLNA.device(Data(xml.utf8),from:ad) else { check(false,"embedded AVTransport endpoint"); return }
+    check(device.name == "TV & screen" && device.model == "Receiver","label belongs to selected device")
+    check(device.controlURL.absoluteString == "http://192.168.10.8:49152/tv/AVTransport:1/go","relative colon control URL")
+    let redirect = xml.replacingOccurrences(of:"AVTransport:1/go",with:"http://192.168.10.9/go")
+    check(DLNA.device(Data(redirect.utf8),from:ad) == nil,"control endpoint cannot move hosts")
+    check(DLNA.device(Data(("<!DOCTYPE root>" + xml).utf8),from:ad) == nil,"reject device DTD")
+    check(DLNA.seconds("1:05:32.25") == 3932.25 && DLNA.seconds("0:60:00") == nil,"DLNA time range")
+    check(DLNA.seconds("00:00:nan") == nil && DLNA.seconds("NOT_IMPLEMENTED") == nil,"bad DLNA clocks")
+    guard let url = URL(string:"https://stream.bilivideo.com/o.mp4?a=1&b=2"),
+          let secret = URL(string:"https://stream.bilivideo.com/o.mp4?access_key=blocked") else { check(false,"DLNA fixture"); return }
+    check(!DLNA.validMedia(secret) && DLNA.validMedia(url),"never transmit account keys")
+    let request = try? DLNA.request(.setURL(url,"A & B","<name>"),device:device)
+    let body = String(decoding:request?.httpBody ?? Data(),as:UTF8.self)
+    check(request?.httpShouldHandleCookies == false && request?.httpMethod == "POST","cast uses anonymous SOAP")
+    check(body.contains("A &amp;amp; B") && body.contains("&amp;lt;name&amp;gt;"),"nested DIDL escaping")
+    let info = """
+    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>
+    <u:GetPositionInfoResponse xmlns:u="\(type)"><RelTime>00:00:05.50</RelTime>
+    <TrackDuration>0:01:00</TrackDuration></u:GetPositionInfoResponse></s:Body></s:Envelope>
+    """
+    let reply = try? DLNA.response(Data(info.utf8),action:.position,device:device)
+    check(reply?.position == 5.5 && reply?.duration == 60,"fractional position reply")
+    check((try? DLNA.response(Data(info.utf8),action:.play,device:device)) == nil,"unrelated SOAP reply is not acknowledgement")
+}
+checkPlayerDLNAProtocol()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

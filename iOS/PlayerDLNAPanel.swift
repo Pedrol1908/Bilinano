@@ -1,0 +1,238 @@
+// GPL-3.0 · BiliPai DlnaCastPlugin, VideoPlayerOverlay and SsdpCastClient.
+import SwiftUI
+
+struct PlayerDLNAPanel:View {
+    let engine:Transport
+    @Binding var pending:Bool
+    let otherBusy:Bool
+    @Environment(\.scenePhase) private var phase
+    @Environment(Library.self) private var library
+    @State private var devices:[PlayerDLNADevice] = []
+    @State private var search:UUID?
+    @State private var selected:PlayerDLNADevice?
+    @State private var issue:String?
+    @State private var submission:Task<Void,Never>?
+    @State private var requestID:UUID?
+    private var cast:PlayerDLNAController { engine.dlna }
+    private var available:Bool {
+        phase == .active && !library.privacy.locked && engine.canStartDLNA && !pending && !otherBusy
+    }
+    private func cancelSearch(clear:Bool) {
+        search = nil
+        if clear { selected = nil; devices = []; issue = nil }
+    }
+    private func cancelRequest() {
+        requestID = nil
+        submission?.cancel()
+        submission = nil
+        pending = false
+    }
+    private func discover(_ ticket:UUID) async {
+        guard available,search == ticket else { if search == ticket { search = nil }; return }
+        defer { if search == ticket { search = nil } }
+        do {
+            let results = try await PlayerDLNADiscovery.discover { batch in
+                guard available,search == ticket else { return }
+                devices = batch
+            }
+            guard !Task.isCancelled,available,search == ticket else { return }
+            devices = results
+            if results.isEmpty { issue = "未找到可用的电视。请检查同一局域网、电视上的 DLNA 功能及本地网络和多播权限。" }
+        } catch {
+            guard !Task.isCancelled,available,search == ticket else { return }
+            devices = []
+            issue = error.localizedDescription
+        }
+    }
+    private func send(to device:PlayerDLNADevice) {
+        guard available,devices.contains(device),let key = engine.source?.key else { return }
+        let id = UUID()
+        requestID = id
+        pending = true
+        issue = nil
+        search = nil
+        submission = Task { @MainActor in
+            defer {
+                if requestID == id { pending = false; submission = nil; requestID = nil }
+            }
+            do {
+                try await engine.sendDLNA(device,key:key)
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled,requestID == id else { return }
+                issue = (error as? Failure)?.localizedDescription ?? "无法取得适合电视的音视频地址，已保留本机播放。"
+            }
+        }
+    }
+    @ViewBuilder private var targets:some View {
+        if engine.offline {
+            Text("离线视频请使用 AirPlay。DLNA 不会上传本机缓存。")
+        } else if pending {
+            ProgressView("正在取得线路并等待电视确认…")
+        } else {
+            if search != nil {
+                HStack {
+                    ProgressView("正在搜索局域网设备")
+                    Spacer()
+                    Button("取消") { cancelSearch(clear:true) }
+                }
+            } else {
+                Button {
+                    guard available else { return }
+                    cancelSearch(clear:true)
+                    search = UUID()
+                } label: {
+                    Label(devices.isEmpty ? "搜索 DLNA 电视" : "重新搜索",systemImage:"tv.and.mediabox")
+                }.disabled(!available).accessibilityIdentifier("pai-dlna-search")
+            }
+            if !engine.canStartDLNA {
+                Text("请在普通视频或番剧播放就绪后使用。请先关闭 AirPlay、画中画或其他专用线路。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(devices) { device in
+                Button {
+                    guard available,devices.contains(device) else { return }
+                    search = nil
+                    selected = device
+                } label: {
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(verbatim:device.name).lineLimit(1)
+                        let detail = [device.model,device.location.host].compactMap { $0 }.joined(separator:" · ")
+                        Text(verbatim:detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.disabled(!available)
+            }
+            if let message = issue ?? cast.issue {
+                Text(verbatim:message).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+    var body:some View {
+        Section {
+            if let id = cast.sessionID,let device = cast.device {
+                PlayerDLNAControls(engine:engine,id:id,device:device).id(id)
+            } else { targets }
+        } header: {
+            Label("DLNA",systemImage:"tv")
+        } footer: {
+            if cast.active {
+                Text("关闭此面板后仍能从播放页操作电视。退出视频或切换账号会断开控制，电视可能继续播放。")
+            } else if !engine.offline {
+                Text("仅手动搜索同一局域网内的设备，需要允许本地网络，应用签名需支持多播。电视需能直接播放 HTTPS 音视频。")
+            }
+        }
+        .task(id:search) { if let search { await discover(search) } }
+        .confirmationDialog("确认投屏",isPresented:Binding(get:{ selected != nil },set:{ if !$0 { selected = nil } }),
+                            titleVisibility:.visible,presenting:selected) { device in
+            Button("投送并播放") { send(to:device) }
+            Button("取消",role:.cancel) {}
+        } message: { device in
+            Text("将《\(engine.label)》的临时播放地址、标题和作者发给 \(device.name)（\(device.location.host ?? "")）。接收端可能保留地址，局域网控制请求可能未加密。请只选择可信电视。")
+        }
+        .onChange(of:otherBusy) { if otherBusy { cancelSearch(clear:true) } }
+        .onChange(of:phase) {
+            if phase != .active { cancelSearch(clear:true) }
+            if phase == .background { cancelRequest() }
+        }
+        .onChange(of:cast.active) { if cast.active { cancelSearch(clear:true) } }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { cancelSearch(clear:true); cancelRequest() } }
+        .onChange(of:library.historyScope) { cancelSearch(clear:true); cancelRequest() }
+        .onDisappear { cancelSearch(clear:true); cancelRequest() }
+    }
+}
+
+private struct PlayerDLNAControls:View {
+    let engine:Transport
+    let id:UUID
+    let device:PlayerDLNADevice
+    @State private var preview:Double?
+    @State private var dragging = false
+    @State private var askDisconnect = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(Library.self) private var library
+    private var cast:PlayerDLNAController { engine.dlna }
+    private var current:Bool {
+        phase == .active && !library.privacy.locked && engine.seat.ownsDetail &&
+        cast.sessionID == id && cast.device == device && !cast.busy
+    }
+    private func jump(_ time:Double) {
+        guard current,cast.canSeek,time.isFinite else { return }
+        Task { @MainActor in
+            guard current else { return }
+            await cast.seek(time,session:id)
+        }
+    }
+    private func button(_ title:String,_ symbol:String,action:@escaping () -> Void) -> some View {
+        Button(action:action) {
+            Label(title,systemImage:symbol).labelStyle(.iconOnly).font(.title2).frame(minWidth:48,minHeight:48)
+        }.buttonStyle(.borderless).disabled(!current)
+    }
+    private func toggle() {
+        guard current else { return }
+        let pause = cast.isPlaying || cast.isBuffering
+        Task { @MainActor in
+            guard current else { return }
+            if pause { await cast.pause(id) }
+            else if await cast.play(id),cast.sessionID == id,engine.seat.ownsDetail { engine.pause() }
+        }
+    }
+    private var progress:some View {
+        let seconds = preview ?? cast.position
+        return VStack(spacing:4) {
+            if cast.canSeek,cast.duration > 0 {
+                Slider(value:Binding(get:{ min(cast.duration,max(0,seconds)) },set:{ next in
+                    if dragging { preview = next } else { jump(next) }
+                }),in:0...cast.duration,onEditingChanged:{ active in
+                    if active { dragging = true; preview = nil }
+                    else {
+                        dragging = false
+                        if let preview { jump(preview) }
+                        preview = nil
+                    }
+                })
+                .disabled(!current).accessibilityLabel("电视播放进度")
+            }
+            HStack {
+                Text(Format.clock(Int(seconds)))
+                Spacer()
+                if cast.duration > 0 { Text(Format.clock(Int(cast.duration))) }
+            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(verbatim:device.name).font(.headline)
+            Text(verbatim:cast.title).lineLimit(2)
+            if cast.busy { ProgressView("等待电视响应") }
+            else if cast.isBuffering { Text("电视正在缓冲") }
+            else { Text(cast.isPlaying ? "电视正在播放" : "电视未在播放") }
+            progress
+            HStack {
+                if cast.canSeek { button("快退 15 秒","gobackward.15") { jump(cast.position-15) } }
+                Spacer()
+                let pause = cast.isPlaying || cast.isBuffering
+                button(pause ? "暂停电视" : "播放电视",pause ? "pause.fill" : "play.fill",action:toggle)
+                Spacer()
+                if cast.canSeek { button("快进 15 秒","goforward.15") { jump(cast.position+15) } }
+            }
+            if let issue = cast.issue { Text(verbatim:issue).font(.footnote).foregroundStyle(.secondary) }
+        }
+        Button("停止电视播放",role:.destructive) {
+            Task { @MainActor in
+                guard current else { return }
+                let time = cast.position,key = engine.source?.key
+                if await cast.stop(id),cast.sessionID == nil,key == engine.source?.key,
+                   engine.ready,engine.seat.ownsDetail,!engine.playing,time > 0,time < engine.duration {
+                    engine.seek(time)
+                }
+            }
+        }.disabled(!current)
+        Button("仅断开控制") { askDisconnect = true }.disabled(!current)
+            .confirmationDialog("断开后电视可能继续播放。",isPresented:$askDisconnect,titleVisibility:.visible) {
+                Button("断开控制",role:.destructive) { if current { cast.disconnect() } }
+                Button("取消",role:.cancel) {}
+            }
+            .onChange(of:phase) { if phase != .active { dragging = false; preview = nil; askDisconnect = false } }
+            .onChange(of:cast.canSeek) { if !cast.canSeek { dragging = false; preview = nil } }
+    }
+}

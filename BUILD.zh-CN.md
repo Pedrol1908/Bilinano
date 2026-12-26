@@ -449,6 +449,12 @@ python3 Tools/verify_delivery.py build build/preview
 
 协议见 Android/tools/push-test/send_push.py 及 iOS/Push.swift。加密附加数据为 bilipai-push-v1。iOS 会验证消息时间、标识和认证标签，再提交本地通知。后台投递可能延迟或被系统限制。仓库未提供推送证书、服务器和设备令牌。不要在构建产物、截图或日志中留下推送配置二维码或其他密钥。
 
+## DLNA 设备发现与签名
+
+- 自动发现使用 SSDP 多播，需要系统授予本地网络权限。iOS 真机应用签名需要 §com.apple.developer.networking.multicast§ 权限及匹配的描述文件。请使用获 Apple 批准多播能力的 App ID，在 Xcode 签名设置中启用该能力并使用对应的描述文件。只修改 Info.plist 无法赋予该权限。
+- 未签名 IPA 及普通自签环境无法保证多播可用。项目没有将受限权限强制写入所有签名。AirPlay 使用系统路由选择器。
+- 设备搜索和投送只由使用者发起。接收端可能看到具备短期访问权限的播放地址，只选择可信设备和网络。
+
 ## 校验与交付
 
 - Windows 用 Get-FileHash -Algorithm SHA256 -LiteralPath .\build\BiliPai-unsigned.ipa 与 SHA256SUMS 比较。Mac 可在 build 目录执行 shasum -a 256 -c SHA256SUMS。

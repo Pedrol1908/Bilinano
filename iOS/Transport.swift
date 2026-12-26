@@ -168,7 +168,7 @@ private final class StereoTap {
         return true
     }
     var canRequestPicture:Bool {
-        guard !requestingPicture,!inPictureInPicture,ready,error == nil,!audioOnly,
+        guard !requestingPicture,!inPictureInPicture,ready,error == nil,!audioOnly,!dlna.active,!dlna.busy,
               !storySwitching,storyPrompt == nil,!controlsLocked,validPictureOwner else { return false }
         return AVPictureInPictureController.isPictureInPictureSupported()
     }
@@ -561,10 +561,41 @@ private final class StereoTap {
         default: break
         }
     }
+    let dlna = PlayerDLNAController()
+    private var eligibleForDLNA:Bool {
+        guard let source,let library,library.activeVideo === self,seat.ownsDetail,source.kind == .video,
+              (source.aid > 0 || source.episode > 0),source.cid > 0,historyScope == library.historyScope,
+              owner == library.account?.id,!library.privacy.locked,!offline,!audioOnly,!live,
+              ready,!busy,error == nil,!checkingMP4,!usingProjection,!inPictureInPicture,
+              !requestingPicture,!player.isExternalPlaybackActive,!storySwitching,story == nil,
+              source.interactive != true,!changingLanguage,language.isEmpty else { return false }
+        return true
+    }
+    var canStartDLNA:Bool { eligibleForDLNA && !dlna.busy && !dlna.active }
+    func sendDLNA(_ device:PlayerDLNADevice,key:String) async throws {
+        try Task.checkCancellation()
+        guard canStartDLNA,UIApplication.shared.applicationState == .active,let source,source.key == key,
+              let item = player.currentItem else { throw CancellationError() }
+        let token = iteration,scope = historyScope,revision = seekRevision
+        let route = try await Service.shared.projection(for:source,quality:quality,owner:owner)
+        try Task.checkCancellation()
+        guard token == iteration,scope == historyScope,revision == seekRevision,canStartDLNA,
+              UIApplication.shared.applicationState == .active,self.source?.key == key,
+              item === player.currentItem else { throw CancellationError() }
+        guard let url = route.urls.first(where:{ PlayerDLNAProtocol.validMedia($0) }) else {
+            throw Failure("没有可直接发送到电视的单文件线路，已保留本机播放")
+        }
+        let start = duration > 0 && clock >= duration - 0.2 ? 0 : clock
+        let started = await dlna.cast(to:device,url:url,title:source.title,creator:source.name,start:start)
+        // Acknowledging SetAVTransportURI alone does not mean the TV is playing.
+        guard started,dlna.active,dlna.device == device,token == iteration,scope == historyScope,
+              eligibleForDLNA,self.source?.key == key,item === player.currentItem else { return }
+        pause()
+    }
     var usingProjection:Bool { projectionQuality != nil }
     var separateSound:Bool { ready && !audioOnly && !usingProjection && (offline ? localCopy?.separateAudio == true : currentAudio != nil) }
     var canPrepareProjection:Bool {
-        ready && !checkingMP4 && separateSound && !live && !storySwitching && story == nil &&
+        ready && !checkingMP4 && separateSound && !dlna.busy && !dlna.active && !live && !storySwitching && story == nil &&
             source?.interactive != true && !changingLanguage && language.isEmpty && owner == library?.account?.id
     }
     func prepareProjection() async throws {
@@ -796,6 +827,7 @@ private final class StereoTap {
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                dlna.disconnect()
                 enhancement.load(for:source?.key)
                 requestedFlip = VideoFlip()
                 if displayedFlip.enabled { applyFrame(force:true) }
@@ -4829,6 +4861,7 @@ private final class StereoTap {
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false) {
+        dlna.disconnect()
         removeStereoTap()
         outputRevision = UUID()
         gainRequest = nil

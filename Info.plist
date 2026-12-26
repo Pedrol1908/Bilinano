@@ -12,7 +12,12 @@
     <string>验证身份以传输本人的登录会话、管理隐私设置和推送密钥。</string>
     <key>UIBackgroundModes</key>
     <array><string>audio</string><string>remote-notification</string></array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>在你搜索或使用 DLNA 投屏时，发现和控制同一局域网中的电视。</string>
     <key>NSAppTransportSecurity</key>
-    <dict><key>NSAllowsArbitraryLoadsForMedia</key><true/></dict>
+    <dict>
+        <key>NSAllowsArbitraryLoadsForMedia</key><true/>
+        <key>NSAllowsLocalNetworking</key><true/>
+    </dict>
 </dict>
 </plist>
