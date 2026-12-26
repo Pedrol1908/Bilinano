@@ -4570,8 +4570,8 @@ private func checkPoolActions() throws {
     check(page != Pool.Page(source:changed,generation:page.generation,revision:page.revision,segments:[1]) &&
           page != Pool.Page(source:source,generation:UUID(),revision:page.revision,segments:[1]),
           "relogin or leaving and returning to a segment invalidates the old row")
-    var offline = source
-    offline.offline = true
+    let offline = BulletWindow.Source(session:source.session,key:source.key,cid:source.cid,
+                                      offline:true,aid:source.aid,scope:source.scope)
     check(DanmakuActionTarget(row:other,source:offline,scope:scope) == nil,
           "offline rows can be read but cannot acquire an online action target")
 }
