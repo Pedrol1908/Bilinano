@@ -102,6 +102,7 @@ private final class StereoTap {
 
 @MainActor @Observable final class Transport {
     private struct AudioChoiceState: Equatable { let request:Int; let sound:Streams.Sound? }
+    let enhancement = PlayerEnhancementSession()
     private(set) var player = AVPlayer()
     private var sound = AVPlayer()
     @ObservationIgnored private weak var display:AVPlayerViewController?
@@ -795,6 +796,7 @@ private final class StereoTap {
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                enhancement.load(for:source?.key)
                 requestedFlip = VideoFlip()
                 if displayedFlip.enabled { applyFrame(force:true) }
                 if let sleepTarget,!sleepTarget.keeps(source) { self.sleepTarget = nil }

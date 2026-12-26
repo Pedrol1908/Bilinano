@@ -246,7 +246,7 @@ struct FullscreenMenu:Equatable,Sendable {
     static let key = "fullscreen_more_menu"
     enum Item:String,CaseIterable,Sendable {
         case overflow,chapters,volume,captions = "subtitle_settings",info = "playback_info"
-        case loop = "ab_loop",clip = "video_clip"
+        case loop = "ab_loop",clip = "video_clip",enhancement = "video_enhancement"
         case pool = "danmaku_list",download,cover = "save_cover"
         case timer = "sleep_timer",transform,chrome = "center_playback",header = "top_bar_items"
         case quality,speed
@@ -258,6 +258,7 @@ struct FullscreenMenu:Equatable,Sendable {
             case .captions:return "字幕与语言"
             case .loop:return "AB 区间循环"
             case .clip:return "剪辑片段"
+            case .enhancement:return "画质增强"
             case .pool:return "弹幕列表"
             case .download:return "离线缓存"
             case .cover:return "保存封面"

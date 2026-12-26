@@ -10164,5 +10164,93 @@ private func checkVideoMessageShare() {
 }
 checkVideoMessageShare()
 
+// VideoEnhancementSessionPolicyTest, Anime4KOutputPolicyTest and related policies.
+private func checkEnhancementPolicy() {
+    typealias Enhancement = PlayerEnhancement
+    var settings = Enhancement()
+    check(settings.algorithm == .anime4k && settings.preset == .fast &&
+          !settings.initialEnabled(pluginEnabled:true),"new media starts on the direct output")
+    check(settings.confirmsRemember(true) && !settings.confirmsRemember(false),
+          "warn before enabling persistent enhancement")
+    settings.toggle(true)
+    check(!settings.rememberedEnabled,"a one-video toggle does not change stored state")
+    settings.remember(true,current:true)
+    check(!settings.confirmsRemember(true) && settings.initialEnabled(pluginEnabled:true) &&
+          !settings.initialEnabled(pluginEnabled:false),"restoring requires both host and user consent")
+    settings.toggle(false)
+    check(!settings.initialEnabled(pluginEnabled:true),"remember a subsequent off switch")
+    settings.toggle(true)
+    settings.remember(false,current:true)
+    check(!settings.rememberAcrossVideos && !settings.rememberedEnabled,"forget the switch when disabling memory")
+    var guardState = Enhancement.LoadGuard()
+    check(guardState.shouldApplyLoadedConfig,"initial load may apply")
+    guardState.markLocalChange()
+    check(!guardState.shouldApplyLoadedConfig,"a late load cannot overwrite a user change")
+    let legacy = Enhancement.decode(#"{"preset":"QUALITY"}"#)
+    check(legacy.algorithm == .anime4k && legacy.preset == .quality &&
+          !legacy.rememberAcrossVideos && !legacy.rememberedEnabled,"preserve old quality config without enabling memory")
+    check(Enhancement.decode(#"{"preset":"BALANCED"}"#) == Enhancement() &&
+          Enhancement.read(#"{"algorithm":"OTHER"}"#) == nil,"migrate the retired preset and reject unknown algorithms")
+    let old = Enhancement.decode(#"{"fsrSharpness":0.69,"extra":true}"#)
+    check(old.sharpness == 0.7 && Enhancement.normalize(-0.2) == 0 && Enhancement.normalize(1.2) == 1 &&
+          Enhancement.normalize(.nan) == 0.9 && abs(Enhancement().rcasStops-0.2) < 0.0001,"discrete sharpness and RCAS stops")
+    var quality = Enhancement(preset:.quality,sharpness:0.7,rememberAcrossVideos:true,rememberedEnabled:true)
+    check(quality.adjusted(.normal) == quality && quality.adjusted(.elevated).preset == .fast &&
+          quality.adjusted(.critical).algorithm == .fsr && quality.adjusted(.critical).sharpness == 0.7 &&
+          quality.preset == .quality && quality.algorithm == .anime4k,"thermal changes never replace the saved selection")
+    quality.algorithm = .fsr
+    quality.sharpness = 0.36
+    check(quality.adjusted(.critical) == quality && quality.sharpness == 0.4 &&
+          Enhancement.decode(quality.encoded) == quality,"FSR remains fixed and config round trips")
+    check(Enhancement.thermal(status:0,lowPower:true) == .elevated &&
+          Enhancement.thermal(status:0,lowPower:false,headroom:0.88) == .elevated &&
+          Enhancement.thermal(status:3,lowPower:false) == .critical &&
+          Enhancement.thermal(status:0,lowPower:true,headroom:1) == .critical,"heat takes priority over power saving")
+    check(Enhancement.Preset.fast.shaderFiles.count == 7 &&
+          Enhancement.Preset.quality.shaderFiles.contains("Anime4K_Restore_CNN_VL.glsl"),
+          "the two Kazumi profiles retain distinct stage order")
+    check(Enhancement.input(width:1920,height:1080,maxTexture:4096) == .init(width:1920,height:1080) &&
+          Enhancement.input(width:7680,height:4320,maxTexture:4096) == .init(width:4096,height:2304),
+          "retain native dimensions unless they exceed a texture")
+    check(Enhancement.target(width:1280,height:720,outputWidth:3840,outputHeight:2160,maxTexture:4096) ==
+          .init(width:2560,height:1440),"FSR maximum scale is two per edge")
+    check(Enhancement.target(width:1920,height:1080,outputWidth:3840,outputHeight:2160,maxTexture:2048) ==
+          .init(width:2048,height:1152),"respect texture limits without changing aspect")
+    check(Enhancement.allowsFSR(width:1200,height:600,outputWidth:1000,outputHeight:500) &&
+          !Enhancement.allowsFSR(width:1201,height:600,outputWidth:1000,outputHeight:500) &&
+          !Enhancement.allowsFSR(width:0,height:600,outputWidth:1000,outputHeight:500),"guard both source axes at 1.2x")
+    check(Enhancement.input(width:0,height:20,maxTexture:40) == .minimum &&
+          Enhancement.target(width:1080,height:1920,outputWidth:1,outputHeight:1,maxTexture:4096) ==
+          .init(width:1080,height:1920),"invalid dimensions and native portrait output")
+    let fit = Enhancement.transform(width:1920,height:1080,outputWidth:2400,outputHeight:1080,mode:.fit)
+    let crop = Enhancement.transform(width:1920,height:1080,outputWidth:2400,outputHeight:1080,mode:.crop)
+    check(abs(fit.scaleX-0.8) < 0.0001 && fit.scaleY == 1 && crop.scaleX == 1 &&
+          abs(crop.scaleY-1.25) < 0.0001,"ultrawide fit and crop use complementary axes")
+    let portrait = Enhancement.transform(width:1080,height:1920,outputWidth:1920,outputHeight:1080,mode:.fit)
+    check(abs(portrait.scaleX-0.31640625) < 0.0001 &&
+          Enhancement.transform(width:1920,height:1080,outputWidth:2400,outputHeight:1080,mode:.stretch) == .identity,
+          "portrait aspect is preserved unless stretching was requested")
+    func bypass(_ enabled:Bool = true,_ available:Bool = true,hdr:Bool = false,pip:Bool = false,
+                audio:Bool = false,started:Bool = true) -> Enhancement.Bypass {
+        Enhancement.bypass(enabled:enabled,available:available,hdr:hdr,pip:pip,audioOnly:audio,started:started)
+    }
+    check(bypass() == .none && bypass(false,false,hdr:true) == .disabled && bypass(true,false) == .unavailable &&
+          bypass(hdr:true,pip:true) == .hdr && bypass(pip:true) == .pip &&
+          bypass(audio:true) == .audioOnly && bypass(started:false) == .inactive,"bypass priority follows Anime4KOutputPolicy")
+    func fallback(_ ms:Int,request:Bool = true,ready:Bool = true,shown:Bool = false,play:Bool = true,items:Int = 1) -> Bool {
+        Enhancement.fallback(requested:request,ready:ready,displayed:shown,playing:play,items:items,elapsedMS:ms)
+    }
+    check(!fallback(2999) && fallback(3000) && !fallback(4000,shown:true) &&
+          !fallback(4000,play:false) && !fallback(4000,ready:false) &&
+          !fallback(4000,request:false) && !fallback(4000,items:0),"watchdog applies only while waiting on an active player")
+    let restored:[String:Any] = [Enhancement.key:quality.encoded,Enhancement.pluginKey:true]
+    let root:[String:Any] = ["app":"BiliPai","schemaVersion":1,"sections":["playback":restored]]
+    let archive = try? JSONSerialization.data(withJSONObject:root)
+    let values = archive.flatMap { try? ConfigProfile.inspect($0) }
+    check((values?[Enhancement.key] as? String) == quality.encoded &&
+          (values?[Enhancement.pluginKey] as? Bool) == true,"backup restores validated enhancement settings")
+}
+checkEnhancementPolicy()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

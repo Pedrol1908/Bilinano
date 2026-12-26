@@ -973,6 +973,8 @@ struct NativePlayer: UIViewControllerRepresentable {
     private var exitSelection = PlaybackExitSelection()
     private var automaticPicture:Bool { engine.sessionExit(exitSelection.value).automaticPicture }
     private let activePlayer:AVPlayer
+    // Observe settings changes even when the player's identity is stable.
+    private let enhancementRevision:UInt
     private let custom: Bool
     private let expanded: Bool
     private let portraitAction:Bool
@@ -999,6 +1001,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         self.engine = engine
         self.landscape = landscape
         self.activePlayer = engine.player
+        self.enhancementRevision = engine.enhancement.generation
     }
     func makeCoordinator() -> Coordinator { Coordinator(engine) }
     func makeUIViewController(context:Context) -> UIViewController {
@@ -1013,7 +1016,10 @@ struct NativePlayer: UIViewControllerRepresentable {
         let viewport = custom ? PlayerViewport(native) : nil
         viewport?.owner = engine
         context.coordinator.install(native,viewport:viewport,inline:inlineSpeed != nil)
-        if let viewport { return viewport }
+        if let viewport {
+            viewport.enhancementHost.update(native,engine:engine)
+            return viewport
+        }
         return native
     }
     private static func native(_ container:UIViewController) -> AVPlayerViewController? {
@@ -1031,6 +1037,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             controller.player = activePlayer
             (container as? PlayerViewport)?.refreshPlacement()
         }
+        (container as? PlayerViewport)?.enhancementHost.update(controller,engine:engine)
         context.coordinator.updateLayers(landscape:landscape,host:bulletHost)
         context.coordinator.axis = axis
         context.coordinator.pointer = pointer
@@ -1041,6 +1048,7 @@ struct NativePlayer: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ container:UIViewController,coordinator:Coordinator) {
         guard let controller = native(container) else { return }
+        (container as? PlayerViewport)?.enhancementHost.stop()
         if !coordinator.engine.inPictureInPicture { controller.delegate = nil }
         coordinator.uninstall()
         coordinator.engine.unbindDisplay(controller)

@@ -245,6 +245,7 @@ struct PlayerHeaderActions {
     let share:(() -> Void)?
     let perform:(PlayerHeaderItem) -> Void
     let openChapters:() -> Void
+    let enhance:() -> Void
     let choose:(FullscreenMenu.Item) -> Void
     let configure:(Bool) -> Void
 }
@@ -440,6 +441,11 @@ private struct FullPlayerHeader:View {
             }
         case .info,.pool,.download,.cover: quickButton(entry)
         case .timer: TimerAction(engine:engine)
+        case .enhancement:
+            if item.kind == .video {
+                Button(action:actions.enhance) { Label(entry.title,systemImage:"wand.and.stars") }
+                    .accessibilityIdentifier("pai-enhance")
+            }
         case .transform: MirrorMenu(engine:engine)
         case .chrome: PlayerChromeSettings()
         case .header: Button { actions.configure(false) } label: { Label("全屏顶部按钮",systemImage:"slider.horizontal.3") }
@@ -580,6 +586,10 @@ struct PlayerSurface: View {
                     if let share = fullActions.share {
                         Button("分享视频",systemImage:"square.and.arrow.up",action:share)
                     } else if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
+                }
+                if item.kind == .video {
+                    Button(action:fullActions.enhance) { Label("画质增强",systemImage:"wand.and.stars") }
+                        .accessibilityIdentifier("pai-enhance")
                 }
                 MirrorMenu(engine:engine)
                 PlayerChromeSettings()

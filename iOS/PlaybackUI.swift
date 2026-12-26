@@ -2625,6 +2625,7 @@ struct DetailPlayer: View {
     @State private var headerSettings = false
     @State private var showingCaptions = false
     @State private var projectionPanel = false
+    @State private var showEnhancement = false
     @State private var showInformation = false
     @State private var selectingEpisode = false
     @State private var showCollection = false
@@ -2999,7 +3000,7 @@ struct DetailPlayer: View {
     }
     private var acceptsInput:Bool { !editing && allowsDetailInput }
     private var allowsDetailInput:Bool {
-        !detailModal && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
+        !detailModal && !showEnhancement && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
         !sponsorCompose && !videoNotes && shot == nil && engine.selectedBullet == nil && !library.privacy.locked &&
         relatedRoute == nil && descriptionRoute == nil && !library.showLogin && !leavingDetail && !engine.inPictureInPicture &&
         engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary
@@ -3273,6 +3274,11 @@ struct DetailPlayer: View {
                       engine.ready,!engine.chapters.isEmpty,phase == .active,engine.seat.detail == token else { return }
                 chapterDrawer = true
                 drawerOpen = true
+            },enhance:{
+                guard key == engine.source?.key,session == library.historyScope.session,entry.kind == .video,
+                      custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
+                      phase == .active,engine.seat.detail == token else { return }
+                showEnhancement = true
             },choose:{ action in
                 guard key == engine.source?.key,session == library.historyScope.session,
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
@@ -3358,6 +3364,7 @@ struct DetailPlayer: View {
         .onChange(of:library.privacy.locked) { if library.privacy.locked { cancelCapture() } }
         .sheet(isPresented:$sponsorCompose) { SponsorBlockCompose(engine:engine) }
         .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine,collection:showCollection) }
+        .sheet(isPresented:$showEnhancement) { PrivacyGate { PlayerEnhancementPanel(engine:engine) } }
         .sheet(isPresented:$showInformation) { PlaybackInformationPanel(engine:engine) }
         .sheet(isPresented:$projectionPanel) { ProjectionPanel(engine:engine) }
         .sheet(isPresented:$pickingCache) { PrivacyGate { CachePicker(item:entry,parts:engine.parts) } }

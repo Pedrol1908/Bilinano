@@ -42,6 +42,7 @@ extension View {
 @MainActor final class PlayerViewport:UIViewController {
     let native:AVPlayerViewController
     weak var owner:Transport?
+    let enhancementHost = PlayerEnhancementHost()
     private var placement = PlayerPlacement()
     private var pending:Task<Void,Never>?
 
