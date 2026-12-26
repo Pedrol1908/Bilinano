@@ -775,7 +775,7 @@ import Network
                     rows = try await CacheTransfer.bullets(local,segment:section)
                 } else {
                     guard !target.offline,let scope = target.scope else { return nil }
-                    let data = try await Service.shared.segment(cid:target.cid,number:section,scope:scope)
+                    let data = try await Service.shared.segment(cid:target.cid,number:section,scope:scope,requireWeights:false)
                     rows = try Danmaku.parseOnline(data)
                 }
             } catch {
@@ -1286,6 +1286,21 @@ import Network
     @ObservationIgnored private var monitor: Task<Void,Never>?
     @ObservationIgnored private var comments: Task<Void,Never>?
     @ObservationIgnored private var bulletWindow = BulletWindow()
+    private(set) var bulletWeightStatus = ""
+    private var wantsCloudWeights:Bool { UserDefaults.standard.integer(forKey:"dmWeight") > 0 }
+    func refreshBulletWeights() {
+        guard ready,!storySwitching,let library,library.activeVideo === self,
+              let identity = activeBulletSource,!identity.offline else { return }
+        fetchBullets()
+    }
+    private func updateWeightStatus() {
+        let message:String
+        if let identity = bulletWindow.source,identity.offline {
+            let count = localCopy?.resources?.cloudSegments?.count ?? 0
+            message = count > 0 ? "离线缓存中有 \(count) 段带云端权重" : "此缓存没有云端权重，保留原弹幕"
+        } else { message = bulletWindow.weightStatus }
+        if message != bulletWeightStatus { bulletWeightStatus = message }
+    }
     private var postDisabledFor:BulletWindow.Source?
     private var bulletRestriction:(source:BulletWindow.Source,reason:Danmaku.Restriction)?
     func noteBulletRefusal(_ error:Error,target:BulletWindow.Source) {
@@ -3048,6 +3063,7 @@ import Network
         comments?.cancel()
         comments = nil
         bulletWindow.reset(keeping:hidden)
+        bulletWeightStatus = ""
         bulletDurationGate = BulletDurationGate()
         bullets = BulletSnapshot()
         selectedBullet = nil
@@ -3176,11 +3192,13 @@ import Network
     private func updateBulletWindow(_ identity:BulletWindow.Source) {
         let previous = bulletWindow.pending
         let metadata = bulletWindow.metadata
-        let changed = bulletWindow.move(to:identity,time:bulletTime,duration:bulletDuration)
+        let changed = bulletWindow.move(to:identity,time:bulletTime,duration:bulletDuration,
+                                        requireWeights:wantsCloudWeights)
         if previous != bulletWindow.pending || metadata != bulletWindow.metadata { comments?.cancel(); comments = nil }
         if changed { selectedBullet = nil; publishBullets() }
     }
     private func publishBullets(echo:Bool = false) {
+        updateWeightStatus()
         guard let next = bulletWindow.snapshot(replacing:bullets,echo:echo) else { return }
         bulletHits.clear()
         if next.isEmpty { selectedBullet = nil }
@@ -3301,7 +3319,7 @@ import Network
         guard let request = bulletWindow.next(now:now) else { return }
         let copy = localCopy
         comments = Task { [weak self] in
-            let result:(rows:[Bullet],whole:Bool)?
+            let result:Danmaku.BatchResult?
             var reason:Danmaku.Restriction?
             var stop = false
             do {
@@ -3317,12 +3335,12 @@ import Network
                         <d p="0.2,1,25,16777215,0,0,b,502">前方高能</d>
                         <d p="1,7,36,65535,0,0,c,503">[0.1,0.32,"1-0.7",18,"轨迹测试",0,0,0.68,0.32,12,500,"false","","0"]</d></i>
                         """
-                        result = (try Danmaku.parseXML(Data(xml.utf8)),true)
+                        result = (try Danmaku.parseXML(Data(xml.utf8)),true,false)
                     } else {
-                        result = (try await CacheTransfer.bullets(copy,segment:request.segment),false)
+                        result = (try await CacheTransfer.bullets(copy,segment:request.segment),false,false)
                     }
                     #else
-                    result = (try await CacheTransfer.bullets(copy,segment:request.segment),false)
+                    result = (try await CacheTransfer.bullets(copy,segment:request.segment),false,false)
                     #endif
                 } else {
                     result = try await Danmaku.load(request)
@@ -3337,13 +3355,20 @@ import Network
             guard let self,!Task.isCancelled,self.bulletWindow.pending == request else { return }
             self.comments = nil
             guard self.activeBulletSource == identity else { self.resetInactiveBullets(); return }
+            // A preference change can win the race before the next clock poll
+            // or SwiftUI notification. Never commit a stale denial, either.
+            if !identity.offline,request.requireWeights != self.wantsCloudWeights {
+                self.updateBulletWindow(identity)
+                self.fetchBullets()
+                return
+            }
             // Native scrubs and offset changes can occur between clock polls.
             // Validate against the live playhead before publishing any rows.
             if let reason { self.bulletRestriction = (identity,reason) }
             if !stop { self.updateBulletWindow(identity) }
             if self.bulletWindow.pending == request {
                 self.bulletWindow.accept(request,rows:result?.rows,now:ProcessInfo.processInfo.systemUptime,
-                                         wholeVideo:result?.whole ?? false,stop:stop)
+                                         wholeVideo:result?.whole ?? false,stop:stop,weighted:result?.weighted ?? false)
                 self.publishBullets()
             }
             self.fetchBullets()

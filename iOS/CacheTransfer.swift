@@ -11,7 +11,7 @@ enum CacheTransfer {
         let attributes = try? FileManager.default.attributesOfItem(atPath:file.path)
         return (attributes?[.size] as? NSNumber)?.int64Value ?? 0
     }
-    static func run(_ job: CacheJob, wifi:Bool, update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> SavedVideo {
+    static func run(_ job: CacheJob, wifi:Bool, scope:HistoryScope, update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> SavedVideo {
         guard CacheJob.valid(job.item) else { throw Failure("视频编号无效") }
         let streams:Streams
         let preference = job.resources?.preference ?? TrackPreference()
@@ -49,7 +49,7 @@ enum CacheTransfer {
             throw Failure("没有可缓存的普通音轨，请重新选择可用音质")
         }
         try Task.checkCancellation()
-        var resources = try await extras(job,dir:dir,duration:streams.duration,wifi:wifi,update:update)
+        var resources = try await extras(job,dir:dir,duration:streams.duration,wifi:wifi,scope:scope,update:update)
         resources.audioLabel = audio?.label
         resources.codecLabel = VideoCodec.family(video.codec)?.title
         resources.videoQuality = video.id
@@ -58,7 +58,44 @@ enum CacheTransfer {
         return SavedVideo(item:saved,separateAudio:audio != nil,bytes:count + resources.size,resources:resources)
     }
 
-    private static func extras(_ job:CacheJob,dir:URL,duration:Int,wifi:Bool,
+    // DownloadDanmakuAssetService always asks for cloud ranks, including
+    // when the playback filter is off. Keep ordinary and weighted PB files
+    // distinct across interrupted jobs and legacy downloads.
+    private static func downloadSegment(_ cid:Int,_ n:Int,dir:URL,wifi:Bool,scope:HistoryScope) async throws
+        -> (size:Int,weighted:Bool) {
+        func location(_ trusted:Bool) -> URL {
+            dir.appendingPathComponent(CacheInventory.file(n,weighted:trusted))
+        }
+        func existing(_ trusted:Bool) -> Int? {
+            let url = location(trusted)
+            guard (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile) == true,
+                  size(url) <= ChunkRange.size,let previous = try? Data(contentsOf:url),
+                  (try? Danmaku.parseOnline(previous,weighted:trusted)) != nil else { return nil }
+            return previous.count
+        }
+        // A zero-byte protobuf is an authoritative empty segment.
+        if let count = existing(true) { return (count,true) }
+        try Task.checkCancellation()
+        do {
+            let payload = try await Service.shared.segmentPayload(cid:cid,number:n,wifi:wifi,
+                                                                  scope:scope,requireWeights:true)
+            let data = payload.bytes
+            let trusted = payload.weighted && payload.cacheable
+            guard data.count <= ChunkRange.size else { throw Failure("弹幕分段过大") }
+            _ = try Danmaku.parseOnline(data,weighted:trusted)
+            try Task.checkCancellation()
+            // HTTP may be saved as a normal offline attachment only. It
+            // can never validate or overwrite an existing weighted file.
+            try data.write(to:location(trusted),options:.atomic)
+            return (data.count,trusted)
+        } catch {
+            try Task.checkCancellation()
+            guard !Danmaku.stopRequests(error),let count = existing(false) else { throw error }
+            return (count,false)
+        }
+    }
+
+    private static func extras(_ job:CacheJob,dir:URL,duration:Int,wifi:Bool,scope:HistoryScope,
                                update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> CacheInventory {
         let options = job.resources ?? CacheOptions()
         var output = CacheInventory(requested:options)
@@ -92,29 +129,22 @@ enum CacheTransfer {
             } catch { try Task.checkCancellation() }
         }
         if options.danmaku {
+            guard job.owner == scope.primary else { throw Failure("账号变化，任务已暂停") }
             output.expected = CacheInventory.count(duration:duration > 0 ? duration : job.item.duration)
             var failures = 0
             for n in 1...output.expected {
                 try Task.checkCancellation()
                 if failures >= 3 || output.size >= 256 * 1024 * 1024 { break }
                 await update("弹幕 \(n)/\(output.expected)",0,0)
-                let url = dir.appendingPathComponent(CacheInventory.file(n))
                 do {
-                    let data:Data
-                    // A zero-byte protobuf is a valid, successfully cached
-                    // empty segment. Missing files and directories are not.
-                    if (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile) == true,
-                       size(url) <= ChunkRange.size,let previous = try? Data(contentsOf:url),
-                       (try? Danmaku.parseOnline(previous)) != nil {
-                        data = previous
-                    } else {
-                        data = try await Service.shared.segment(cid:job.item.cid,number:n,wifi:wifi)
-                        guard data.count <= ChunkRange.size else { throw Failure("弹幕分段过大") }
-                        _ = try Danmaku.parseOnline(data)
-                        try data.write(to:url,options:.atomic)
-                    }
-                    output.size += Int64(data.count)
+                    let stored = try await downloadSegment(job.item.cid,n,dir:dir,wifi:wifi,scope:scope)
+                    output.size += Int64(stored.size)
                     output.segments.insert(n)
+                    if stored.weighted {
+                        var trustedSegments = output.cloudSegments ?? []
+                        trustedSegments.insert(n)
+                        output.cloudSegments = trustedSegments
+                    }
                     failures = 0
                 } catch {
                     try Task.checkCancellation()
@@ -227,10 +257,11 @@ enum CacheTransfer {
     }
     static func bullets(_ copy:SavedVideo,segment:Int) async throws -> [Bullet] {
         guard copy.resources?.segments.contains(segment) == true else { return [] }
-        let file = copy.folder.appendingPathComponent(CacheInventory.file(segment))
+        let weighted = copy.resources?.cloudSegments?.contains(segment) == true
+        let file = copy.folder.appendingPathComponent(CacheInventory.file(segment,weighted:weighted))
         guard size(file) <= ChunkRange.size else { throw Failure("离线弹幕异常") }
         let rules = PaiRules.active(scope:"danmaku")
-        return try Danmaku.parse(Data(contentsOf:file)).compactMap { rules.transform($0) }
+        return try Danmaku.parse(Data(contentsOf:file),weighted:weighted).compactMap { rules.transform($0) }
     }
     private static func transfer(_ candidates:[URL],_ target:URL,session:URLSession,kind:AVMediaType,
                                  update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> Int64 {

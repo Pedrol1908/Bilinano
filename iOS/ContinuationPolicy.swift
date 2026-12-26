@@ -161,6 +161,84 @@ enum ProfileScroll {
 
 enum FreeDragReturn {
     enum Claim: Equatable { case continueDrag, claim, yield }
+    // VideoDetailPhoneInlineLayout only gives the detail pane on a portrait
+    // phone to this recognizer. Layout and hit regions are frozen on touch-down.
+    struct Region {
+        let owner:String
+        let host:CGRect
+        let top:CGFloat
+        let blocked:[CGRect]
+        let atTop,discussion,rtl:Bool
+        static func eligible(phone:Bool,size:CGSize,fullscreen:Bool,reduced:Bool,suppressed:Bool) -> Bool {
+            phone && size.width.isFinite && size.height.isFinite && size.width > 1 && size.height >= size.width &&
+                !fullscreen && !reduced && !suppressed
+        }
+        func accepts(_ p:CGPoint) -> Bool {
+            guard host.contains(p),top >= host.minY,p.y > top else { return false }
+            let leading = rtl ? host.maxX - p.x : p.x - host.minX
+            return leading >= 24 && !blocked.contains { $0.contains(p) }
+        }
+        func claim(from down:CGPoint,to point:CGPoint) -> Claim {
+            let dx = Double(point.x-down.x),dy = Double(point.y-down.y)
+            return FreeDragReturn.claim(enabled:accepts(down),downY:Double(down.y),playerBottom:Double(top),
+                totalDx:dx,totalDy:dy,touchSlop:10,childConsumed:false,
+                allowHorizontalSwipe:true,allowPullDown:atTop && !discussion,
+                postScrollUnconsumedX:0,postScrollUnconsumedY:0,density:1,allowBottomSwipeUp:true,
+                hostHeight:Double(host.height),downLocalY:Double(down.y-host.minY))
+        }
+    }
+
+    // The winning sample is the anchor. Neither the preview nor the final
+    // commit may use the distance the child had before gesture arbitration.
+    struct Track {
+        let region:Region
+        let down:CGPoint
+        private(set) var anchor:CGPoint?
+        private(set) var point:CGPoint
+        private var samples:[(point:CGPoint,time:Double)] = []
+        init?(region:Region,down:CGPoint,time:Double) {
+            guard region.accepts(down),time.isFinite else { return nil }
+            self.region = region
+            self.down = down
+            self.point = down
+            samples = [(down,time)]
+        }
+        private mutating func observe(_ p:CGPoint,time:Double) -> Bool {
+            guard p.x.isFinite,p.y.isFinite,time.isFinite,time >= (samples.last?.time ?? time) else { return false }
+            samples.removeAll { time - $0.time > 0.10 }
+            if time == samples.last?.time { samples.removeLast() }
+            samples.append((p,time))
+            return true
+        }
+        mutating func move(_ p:CGPoint,time:Double) -> Claim {
+            guard observe(p,time:time) else { return .yield }
+            point = p
+            if anchor != nil { return .claim }
+            let decision = region.claim(from:down,to:p)
+            if decision == .claim { anchor = p }
+            return decision
+        }
+        // Use the last moved point for displacement, but include lift time
+        // when measuring velocity. Holding still before lift removes a fling.
+        mutating func end(_ p:CGPoint,time:Double) -> Bool {
+            anchor != nil && observe(p,time:time)
+        }
+        var delta:CGSize {
+            guard let anchor else { return .zero }
+            return CGSize(width:point.x-anchor.x,height:point.y-anchor.y)
+        }
+        var velocity:CGSize {
+            guard let first = samples.first,let last = samples.last,last.time-first.time > 0.001 else { return .zero }
+            let dt = CGFloat(last.time-first.time)
+            return CGSize(width:(last.point.x-first.point.x)/dt,height:(last.point.y-first.point.y)/dt)
+        }
+        var shouldCommit:Bool {
+            guard anchor != nil else { return false }
+            return FreeDragReturn.shouldCommit(dx:Double(delta.width),dy:Double(delta.height),
+                velocityX:Double(velocity.width),velocityY:Double(velocity.height),
+                width:Double(region.host.width),height:Double(region.host.height),density:1)
+        }
+    }
     static let previewFraction = 0.44
     static let maxVelocity = 4800.0
     static let maxProgress = 0.999
@@ -290,8 +368,9 @@ enum FreeDragReturn {
     static func claim(enabled: Bool, downY: Double, playerBottom: Double, totalDx: Double, totalDy: Double,
                       touchSlop: Double, childConsumed: Bool, allowHorizontalSwipe: Bool,
                       allowPullDown: Bool, postScrollUnconsumedX: Double, postScrollUnconsumedY: Double,
-                      density: Double) -> Claim {
-        guard enabled else { return .yield }
+                      density: Double, allowBottomSwipeUp:Bool = false,
+                      hostHeight:Double = 0,downLocalY:Double? = nil) -> Claim {
+        guard enabled,downY.isFinite,playerBottom.isFinite,touchSlop.isFinite,density.isFinite else { return .yield }
         if playerBottom > 0, downY <= playerBottom { return .yield }
         guard totalDx.isFinite, totalDy.isFinite else { return .yield }
         let slop = max(1, touchSlop)
@@ -300,7 +379,13 @@ enum FreeDragReturn {
         let horizontal = ax >= ay * 1.1
         let downward = totalDy > 0 && ay >= ax * 1.1
         let upward = totalDy < 0 && ay >= ax * 1.1
-        if upward { return .yield }
+        if upward {
+            let y = downLocalY ?? downY
+            let edge = 64 * max(1,density)
+            guard allowBottomSwipeUp,hostHeight.isFinite,hostHeight > 0,y.isFinite,y >= 0,y <= hostHeight,
+                  y >= hostHeight - edge else { return .yield }
+            return .claim
+        }
         if !childConsumed {
             if horizontal && allowHorizontalSwipe { return .claim }
             if downward && allowPullDown { return .claim }

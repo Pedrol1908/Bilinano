@@ -146,6 +146,7 @@ struct CacheInventory: Codable,Sendable {
         return captionTracks ?? [.legacy]
     }
     var segments = Set<Int>()
+    var cloudSegments:Set<Int>?
     var expected = 0
     var size:Int64 = 0
     var summary:String {
@@ -156,13 +157,18 @@ struct CacheInventory: Codable,Sendable {
             if let count = expectedCaptions, count > 0 { label += " · 字幕 \(availableCaptions.count)/\(count) 轨" }
             else { label += captions ? " · 有字幕" : " · 未取得字幕" }
         }
-        if requested.danmaku { label += " · 弹幕 \(segments.count)/\(expected) 段" }
+        if requested.danmaku {
+            label += " · 弹幕 \(segments.count)/\(expected) 段"
+            if let cloudSegments,!cloudSegments.isEmpty { label += " · 云权重 \(cloudSegments.count) 段" }
+        }
         return label
     }
     static func count(duration:Int) -> Int {
         (min(max(duration,1),86400) + 359) / 360
     }
-    static func file(_ index:Int) -> String { "dm-\(index).pb" }
+    static func file(_ index:Int,weighted:Bool = false) -> String {
+        weighted ? "dm-cloud-\(index).pb" : "dm-\(index).pb"
+    }
     static func subtitleFile(_ index:Int) -> String { index == 0 ? "subtitles.json" : "subtitle-\(index).json" }
     static func filter(_ lines:[Subtitle]) -> [Subtitle] {
         lines.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 &&

@@ -258,7 +258,7 @@ private struct Shelf: Codable {
                     self.schedule()
                 }
                 do {
-                    let result = try await CacheTransfer.run(job,wifi:wifi) { [weak self] title,position,total in
+                    let result = try await CacheTransfer.run(job,wifi:wifi,scope:self.historyScope) { [weak self] title,position,total in
                         guard let self,let idx = self.cacheJobs.firstIndex(where:{ $0.id == job.id }),
                               self.cacheJobs[idx].state == .active else { return }
                         self.cacheJobs[idx].track = title

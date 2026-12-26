@@ -71,11 +71,16 @@ struct BulletPreferences: View {
                 Toggle("顶部",isOn:$top)
                 Toggle("底部",isOn:$bottom)
                 Toggle("彩色",isOn:$color)
-                Stepper(weight == 0 ? "权重过滤已关闭" : "最低权重 \(weight)",value:$weight,in:0...11)
+                Stepper(weight == 0 ? "智能云屏蔽已关闭" : "智能云屏蔽等级 \(weight)",value:$weight,in:0...11)
                     .accessibilityIdentifier("danmaku-weight")
+                    .onChange(of:weight > 0) { engine?.refreshBulletWeights() }
                 if weight > 0 {
-                    Text("仅按当前分段返回的本地权重过滤普通弹幕与 BAS，数值可能与 Android 云屏蔽不同。自己发送的弹幕不受权重限制，缺少权重的旧数据按 0 处理。")
+                    Text("等级越高，隐藏的低权重弹幕越多。仅过滤带云端权重的普通弹幕和 BAS，保留自己发送的弹幕。")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if let state = engine?.bulletWeightStatus,!state.isEmpty {
+                        Text(state).font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("danmaku-weight-source")
+                    }
                 }
                 TextField("屏蔽关键词，用逗号或换行分隔",text:$words,axis:.vertical).lineLimit(2...6)
                 Button("导入屏蔽规则") { importing = true }

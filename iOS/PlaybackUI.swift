@@ -1,6 +1,7 @@
 // GPL-3.0 · SwiftUI adaptation of VideoDetailScreen, VideoPlayer UI and ListenVideoScreen.
 import SwiftUI
 import AVKit
+import UIKit.UIGestureRecognizerSubclass
 
 private struct PlayerFramePreview:Identifiable {
     let id = UUID()
@@ -564,6 +565,85 @@ private struct ActionFeedback:View {
     }
 }
 
+// Attach only to the scrolling detail body. A simultaneous DragGesture
+// would also scroll or fold the list during a claimed bottom-edge return.
+@MainActor private final class DetailReturnRecognizer:UIGestureRecognizer {
+    var region:FreeDragReturn.Region?
+    private var finger:UITouch?
+    private(set) var track:FreeDragReturn.Track?
+
+    // Only the detail list waits for direction arbitration. Yield immediately
+    // in nested chapter/tag/part rows, system back edges and editable controls.
+    override func shouldBeRequiredToFail(by other:UIGestureRecognizer) -> Bool {
+        guard isEnabled,let scroll = other.view as? UIScrollView,
+              scroll.panGestureRecognizer === other else { return false }
+        return scroll.alwaysBounceVertical || scroll.contentSize.height > scroll.bounds.height
+    }
+    private func abort() {
+        state = state == .possible ? .failed : .cancelled
+    }
+    override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent) {
+        guard finger == nil,touches.count == 1,let touch = touches.first,let region else { abort(); return }
+        var current = touch.view
+        while let child = current {
+            if child is UITextField || child is UISlider || (child as? UITextView)?.isEditable == true {
+                abort()
+                return
+            }
+            current = child.superview
+        }
+        guard let sample = FreeDragReturn.Track(region:region,down:touch.location(in:nil),time:touch.timestamp) else {
+            abort()
+            return
+        }
+        finger = touch
+        track = sample
+    }
+    override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
+        guard let finger,touches.contains(finger),var sample = track,
+              sample.region.owner == region?.owner else { abort(); return }
+        let decision = sample.move(finger.location(in:nil),time:finger.timestamp)
+        track = sample
+        switch decision {
+        case .claim: state = state == .possible ? .began : .changed
+        case .yield: abort()
+        case .continueDrag: break
+        }
+    }
+    override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
+        guard let finger,touches.contains(finger),var sample = track,
+              sample.region.owner == region?.owner,
+              sample.end(finger.location(in:nil),time:finger.timestamp) else { abort(); return }
+        track = sample
+        state = .ended
+    }
+    override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent) { abort() }
+    override func reset() {
+        super.reset()
+        finger = nil
+        track = nil
+    }
+}
+
+private struct DetailReturnGesture:UIGestureRecognizerRepresentable {
+    let region:FreeDragReturn.Region?
+    let action:(FreeDragReturn.Track,UIGestureRecognizer.State) -> Void
+    func makeUIGestureRecognizer(context:Context) -> DetailReturnRecognizer {
+        let recognizer = DetailReturnRecognizer(target:nil,action:nil)
+        recognizer.cancelsTouchesInView = true
+        recognizer.region = region
+        recognizer.isEnabled = region != nil
+        return recognizer
+    }
+    func updateUIGestureRecognizer(_ recognizer:DetailReturnRecognizer,context:Context) {
+        recognizer.region = region
+        if recognizer.isEnabled != (region != nil) { recognizer.isEnabled = region != nil }
+    }
+    func handleUIGestureRecognizerAction(_ recognizer:DetailReturnRecognizer,context:Context) {
+        if let track = recognizer.track { action(track,recognizer.state) }
+    }
+}
+
 private struct DetailDragTransform:ViewModifier {
     let motion:FreeDragReturn.Motion
     func body(content:Content) -> some View {
@@ -743,8 +823,9 @@ struct DetailPlayer: View {
     @AppStorage("videoFreeDragReturn") private var freeDragReturn = false
     @Environment(\.accessibilityVoiceOverEnabled) private var returnVoiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceReturnMotion
-    @GestureState private var returnTouchActive = false
-    @State private var returnDecision = FreeDragReturn.Claim.continueDrag
+    @Environment(\.layoutDirection) private var returnLayout
+    @State private var detailStartY = CGFloat.infinity
+    @State private var commentSuppressesReturn = false
     @State private var returnMedia:String?
     @State private var dragMotion = FreeDragReturn.Motion()
     #if DEBUG && targetEnvironment(simulator)
@@ -863,6 +944,7 @@ struct DetailPlayer: View {
     }
     @State private var sendingDM = false
     @AppStorage("danmaku") private var danmaku = true
+    @AppStorage("dmWeight") private var activeBulletWeight = 0
     @Environment(\.dismiss) private var dismissDetail
     private func close() {
         if let finishRestore { finishRestore() }
@@ -888,8 +970,9 @@ struct DetailPlayer: View {
         guard let id = target?.id else { return false }
         return actionInFlight.contains(id)
     }
-    private var editing:Bool {
-        (area == 1 && !expanded) || drawerOpen || commentsOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
+    private var editing:Bool { (area == 1 && !expanded) || detailModal }
+    private var detailModal:Bool {
+        drawerOpen || commentsOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
             coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
     }
     private func portraitWindow(_ size:CGSize,inline:CGFloat) -> PortraitWindowMotion? {
@@ -996,7 +1079,7 @@ struct DetailPlayer: View {
             playerHostBounds = bounds
         }
         .onAppear { leavingDetail = false }
-        .onChange(of:returnTouchActive) { if !returnTouchActive { cancelReturn() } }
+        .onChange(of:returnOwner) { cancelReturn(reset:true) }
         .onChange(of:entry.key) {
             cancelCapture()
             cancelReturn(reset:true)
@@ -1006,53 +1089,49 @@ struct DetailPlayer: View {
         .onChange(of:reduceReturnMotion) { if reduceReturnMotion { cancelReturn(reset:true) } }
         .onChange(of:returnEnabled) { if !returnEnabled { cancelReturn(reset:true) } }
     }
+    private var returnOwner:String {
+        "\(token)/\(library.historyScope.session)/\(entry.key)/\(area)"
+    }
     private var returnEnabled:Bool {
-        freeDragReturn && !expanded && !leavingDetail && !returnVoiceOver &&
-            !engine.inPictureInPicture && !engine.inFullScreen && !engine.controlsLocked &&
-            !drawerOpen && !sendingDM && !selectingEpisode && !engine.storySwitching && engine.storyPrompt == nil
+        guard freeDragReturn,entryActive,phase == .active,!returnVoiceOver,
+              !engine.controlsLocked,!engine.requestingPicture,!engine.storySwitching,
+              engine.seat.detail == token,!engine.live,!engine.audioOnly else { return false }
+        return FreeDragReturn.Region.eligible(phone:UIDevice.current.userInterfaceIdiom == .phone,size:playerHostSize,
+            fullscreen:expanded || engine.inFullScreen,reduced:reduceReturnMotion || steadyPlayer,
+            suppressed:!allowsDetailInput || (area == 1 && commentSuppressesReturn))
     }
     private func cancelReturn(velocity:CGSize = .zero,reset:Bool = false) {
-        returnDecision = .continueDrag
         returnMedia = nil
-        if reset || reduceReturnMotion || leavingDetail { dragMotion = FreeDragReturn.Motion(); return }
+        if reset || reduceReturnMotion || steadyPlayer || leavingDetail { dragMotion = FreeDragReturn.Motion(); return }
         dragMotion.cancel(now:ProcessInfo.processInfo.systemUptime,velocityX:Double(velocity.width),velocityY:Double(velocity.height))
     }
-    // Attach to the detail pane only. SwiftUI translation and velocity are
-    // measured in points, so all thresholds use a density of one.
-    private var freeDragGesture:some Gesture {
-        DragGesture(minimumDistance:16,coordinateSpace:.global)
-            .updating($returnTouchActive) { _,active,_ in active = true }
-            .onChanged { value in
-                guard returnEnabled,returnDecision != .yield else { return }
-                if returnDecision == .continueDrag {
-                    let start = value.startLocation
-                    let child = tagBounds.contains(start) || partBounds.contains(start) || chapterBounds.contains(start)
-                    let dx = Double(value.translation.width),dy = Double(value.translation.height)
-                    let blocked = child || start.x < 24 || (!detailsAtTop && abs(dy) >= abs(dx))
-                    let decision = FreeDragReturn.claim(enabled:!blocked,downY:Double(start.y),playerBottom:0,
-                        totalDx:dx,totalDy:dy,touchSlop:16,childConsumed:blocked,
-                        allowHorizontalSwipe:!child && area != 1,allowPullDown:detailsAtTop,
-                        postScrollUnconsumedX:0,postScrollUnconsumedY:0,density:1)
-                    returnDecision = decision
-                    guard decision == .claim else { return }
-                    returnMedia = entry.key
-                    dragMotion.begin(now:ProcessInfo.processInfo.systemUptime,dx:dx,dy:dy)
-                }
-                guard returnMedia == entry.key,!reduceReturnMotion else { return }
-                dragMotion.follow(dx:Double(value.translation.width),dy:Double(value.translation.height),
-                                  touchX:Double(value.startLocation.x - playerHostBounds.minX),
-                                  touchY:Double(value.startLocation.y - playerHostBounds.minY),
-                                  width:Double(playerHostSize.width),height:Double(playerHostSize.height))
+    private var freeDragGesture:DetailReturnGesture {
+        let blocked = [tagBounds,partBounds,chapterBounds]
+        let region = FreeDragReturn.Region(owner:returnOwner,host:playerHostBounds,top:detailStartY,blocked:blocked,
+            atTop:detailsAtTop,discussion:area == 1,rtl:returnLayout == .rightToLeft)
+        return DetailReturnGesture(region:returnEnabled ? region : nil) { sample,state in
+            let owner = sample.region.owner
+            guard returnEnabled,owner == returnOwner,let anchor = sample.anchor else {
+                if returnMedia == owner { cancelReturn(reset:true) }
+                return
             }
-            .onEnded { value in
-                defer { cancelReturn(velocity:value.velocity) }
-                guard returnEnabled,returnDecision == .claim,returnMedia == entry.key else { return }
-                if FreeDragReturn.shouldCommit(dx:Double(value.translation.width),dy:Double(value.translation.height),
-                    velocityX:Double(value.velocity.width),velocityY:Double(value.velocity.height),
-                    width:Double(playerHostSize.width),height:Double(playerHostSize.height),density:1) {
-                    leaveVideo()
-                }
+            if state == .began {
+                returnMedia = owner
+                dragMotion.begin(now:ProcessInfo.processInfo.systemUptime,dx:0,dy:0)
             }
+            guard returnMedia == owner else { return }
+            switch state {
+            case .began,.changed:
+                let host = sample.region.host
+                dragMotion.follow(dx:Double(sample.delta.width),dy:Double(sample.delta.height),
+                    touchX:Double(anchor.x-host.minX),touchY:Double(anchor.y-host.minY),
+                    width:Double(host.width),height:Double(host.height))
+            case .ended:
+                if sample.shouldCommit { leaveVideo() }
+                cancelReturn(velocity:sample.velocity)
+            default: cancelReturn()
+            }
+        }
     }
     // A system pop does not call leaveVideo(). Route the navigation
     // button through it only when a native player can hand off to a mini.
@@ -1164,8 +1243,9 @@ struct DetailPlayer: View {
         default: break
         }
     }
-    private var acceptsInput:Bool {
-        !editing && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
+    private var acceptsInput:Bool { !editing && allowsDetailInput }
+    private var allowsDetailInput:Bool {
+        !detailModal && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
         !sponsorCompose && !videoNotes && shot == nil && engine.selectedBullet == nil && !library.privacy.locked &&
         relatedRoute == nil && descriptionRoute == nil && !library.showLogin && !leavingDetail && !engine.inPictureInPicture &&
         engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary
@@ -1257,6 +1337,7 @@ struct DetailPlayer: View {
         }
         .onReceive(NotificationCenter.default.publisher(for:.sponsorChanged)) { _ in engine.refreshSponsor() }
         .onChange(of:editing) { engine.interacting = editing }
+        .onChange(of:activeBulletWeight > 0) { engine.refreshBulletWeights() }
         .onChange(of:entry.id) {
             drawerOpen = false; relatedError = nil; area = 0
             if engine.source != nil { introChoice.select(readingScope); restoreScroll = nil }
@@ -1502,7 +1583,7 @@ struct DetailPlayer: View {
         }
     }
     private var returningVideo:Bool {
-        returnDecision == .claim || dragMotion.release != nil
+        returnMedia != nil || dragMotion.release != nil
     }
     private func windowGesture(landscape:Bool,covered:Bool) -> PlayerWindowSwipe? {
         guard custom,!covered,acceptsInput,!returningVideo,phase == .active,
@@ -1682,6 +1763,7 @@ struct DetailPlayer: View {
     private func details(_ pane:InlinePlayerPane) -> some View {
         VStack(spacing:0) {
             controlBar
+                .onGeometryChange(for:CGFloat.self) { $0.frame(in:.global).maxY } action: { detailStartY = $0 }
             Divider()
             InlineScrollingContent(pane:pane,tracker:DiscussionPosition(memory:currentDiscussion,section:area,
                 mediaKey:entry.key,related:area == 0 ? restoreScroll : nil,pane:pane,reading:readingHost)) {
@@ -1765,7 +1847,8 @@ struct DetailPlayer: View {
                 let top = y <= 1 && pane.travel < 1
                 if detailsAtTop != top { detailsAtTop = top }
             }
-            .simultaneousGesture(freeDragGesture,including:returnEnabled ? .all : .subviews)
+            .onPreferenceChange(DetailCommentSuppression.self) { commentSuppressesReturn = $0 }
+            .gesture(freeDragGesture)
         }
         .onGeometryChange(for:Bool.self) { $0.size.width > 1 && $0.size.height > 1 } action: {
             if $0 { entryBodyPlaced = true }

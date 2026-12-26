@@ -298,6 +298,12 @@ struct DiscussionPosition:ViewModifier {
     }
 }
 
+// Local editing and presentations must suppress the parent return gesture.
+struct DetailCommentSuppression:PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value:inout Bool,nextValue:() -> Bool) { value = value || nextValue() }
+}
+
 struct Discussion: View {
     let subject: Subject
     var root: Remark? = nil
@@ -416,6 +422,10 @@ struct Discussion: View {
         }
     }
     @FocusState private var editing: Bool
+    private var blocksDetailReturn:Bool {
+        editing || replyEditing || working || pictures.loading || !pictures.photos.isEmpty || !draft.trimmed.isEmpty ||
+            openedThread != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
+    }
     var body: some View {
         let filter = LocalCommentFilter(LocalCommentRules.read(commentRules))
         let visible = page.items.filter { !filter.blocks($0.content) }
@@ -476,6 +486,7 @@ struct Discussion: View {
             CursorFooter(page: page, empty: "暂无评论", load: load)
         }
         .scrollTargetLayout(isEnabled:videoPage != nil)
+        .preference(key:DetailCommentSuppression.self,value:blocksDetailReturn)
         .background {
             if videoPage != nil,let commentOwner {
                 Color.clear.preference(key:CommentRowBounds.self,

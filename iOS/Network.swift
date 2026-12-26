@@ -3,6 +3,9 @@
 import Foundation
 import CryptoKit
 import Security
+#if canImport(zlib)
+import zlib
+#endif
 
 enum WBI {
     static func form(_ params: [String: String]) -> String {
@@ -129,6 +132,216 @@ private final class VideoActionSessionDelegate:NSObject,URLSessionTaskDelegate {
     }
 }
 
+// DanmakuContentRepository.fetchDanmakuSegment. HTTP and DmSegMobile
+// both carry protobuf data but do not assign weights on the same scale.
+struct DanmakuSegmentPayload:Sendable {
+    let bytes:Data
+    let weighted:Bool
+    let cacheable:Bool
+}
+
+// Unary DmSegMobile only. Never accept a destination from the content,
+// a redirect, or a replacement identity when an existing account is refused.
+enum DanmakuGRPC {
+    static let limit = 8 * 1024 * 1024
+    private static let endpoint = "https://app.bilibili.com/bilibili.community.service.dm.v1.DM/DmSegMobile"
+    enum Fault:Error,Equatable { case frame,service }
+    enum Retry:Equatable { case stop,web,cooldown }
+    struct Backoff {
+        private var until:TimeInterval = 0
+        func permits(_ now:TimeInterval) -> Bool { now.isFinite && now >= until }
+        mutating func record(_ retry:Retry,at now:TimeInterval) {
+            if retry == .cooldown,now.isFinite { until = max(until,now + 30) }
+        }
+    }
+    static func retry(_ error:Error) -> Retry {
+        if Danmaku.stopRequests(error) { return .stop }
+        if let fault = error as? Fault { return fault == .service ? .web : .cooldown }
+        if let issue = error as? URLError {
+            switch issue.code {
+            case .timedOut,.cannotFindHost,.cannotConnectToHost,.dnsLookupFailed,
+                 .networkConnectionLost,.badServerResponse,.cannotDecodeContentData:
+                return .cooldown
+            default:return .stop
+            }
+        }
+        return .stop
+    }
+    // ProtoWire.int64 / int32 / string. All fields here are positive and
+    // numbered below 16. The unary request is always shorter than 64 bytes.
+    private static func varint(_ number:Int) -> [UInt8] {
+        var bytes:[UInt8] = []
+        var value = UInt(number)
+        while value >= 128 {
+            bytes.append(UInt8(value & 127) | 128)
+            value >>= 7
+        }
+        bytes.append(UInt8(value))
+        return bytes
+    }
+    private static func integer(_ field:UInt8,_ value:Int) -> [UInt8] {
+        [field << 3] + varint(value)
+    }
+    private static func string(_ field:UInt8,_ text:String) -> [UInt8] {
+        let bytes = Array(text.utf8)
+        return [(field << 3) | 2] + varint(bytes.count) + bytes
+    }
+    static func body(cid:Int,number:Int) -> Data? {
+        guard cid > 0,(1...Int(Int32.max)).contains(number) else { return nil }
+        let message = integer(2,cid) + integer(3,1) + integer(4,number)
+        return Data([0,0,0,0,UInt8(message.count)] + message)
+    }
+    static func request(cid:Int,number:Int,wifi:Bool,owner:Int,cookies:[String:String],
+                        privateMode:Bool) -> URLRequest? {
+        guard !privateMode,owner >= 0,let url = URL(string:endpoint),let payload = body(cid:cid,number:number),
+              let id = cookies["buvid3"],!id.isEmpty,id.utf8.count <= 256,
+              id.utf8.allSatisfy({ (33...126).contains($0) && $0 != 59 && $0 != 44 }) else { return nil }
+        var header = "buvid3=" + id
+        if owner > 0 {
+            guard cookies["DedeUserID"] == String(owner),let session = cookies["SESSDATA"],
+                  !session.isEmpty,session.utf8.count <= 8192,
+                  session.utf8.allSatisfy({ (33...126).contains($0) && $0 != 59 }) else { return nil }
+            header += "; DedeUserID=\(owner); SESSDATA=" + session
+        } else if cookies["DedeUserID"] != nil || cookies["SESSDATA"] != nil { return nil }
+        // BiliGrpcClient's app profile matches the existing HD protocol.
+        // Only serialize protocol fields and the session's existing buvid3.
+        // No hardware claims, generated identifiers, CSRF, or HD access token.
+        let app = "android_hd"
+        let build = 2001100
+        var metadata = string(2,app) + string(3,"android") + integer(4,build)
+        metadata += string(5,"master") + string(6,id) + string(7,"android")
+        var device = integer(1,5) + integer(2,build) + string(3,id)
+        device += string(4,app) + string(5,"android") + string(7,"master") + string(13,"2.0.1")
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:6)
+        request.httpMethod = "POST"
+        request.httpBody = payload
+        request.httpShouldHandleCookies = false
+        request.allowsCellularAccess = !wifi
+        request.setValue("application/grpc",forHTTPHeaderField:"Content-Type")
+        request.setValue("trailers",forHTTPHeaderField:"TE")
+        request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+        #if canImport(zlib)
+        request.setValue("gzip,identity",forHTTPHeaderField:"grpc-accept-encoding")
+        #else
+        request.setValue("identity",forHTTPHeaderField:"grpc-accept-encoding")
+        #endif
+        request.setValue("BiliPai-iOS",forHTTPHeaderField:"User-Agent")
+        request.setValue(Data(metadata).base64EncodedString(),forHTTPHeaderField:"x-bili-metadata-bin")
+        request.setValue(Data(device).base64EncodedString(),forHTTPHeaderField:"x-bili-device-bin")
+        request.setValue(id,forHTTPHeaderField:"buvid")
+        request.setValue(header,forHTTPHeaderField:"Cookie")
+        return request
+    }
+    // Gzip is per gRPC message, not HTTP Content-Encoding. Validate ISIZE,
+    // CRC, stream end and input consumption, including a valid empty segment.
+    private static func gunzip(_ data:Data) throws -> Data {
+        #if canImport(zlib)
+        guard data.count >= 18,data.prefix(3) == Data([31,139,8]) else { throw Fault.frame }
+        let size = data.suffix(4).reversed().reduce(0) { ($0 << 8) | Int($1) }
+        guard size <= limit else { throw Fault.frame }
+        var stream = z_stream()
+        guard inflateInit2_(&stream,31,ZLIB_VERSION,Int32(MemoryLayout<z_stream>.size)) == Z_OK
+        else { throw Fault.frame }
+        defer { inflateEnd(&stream) }
+        var output = Data(count:size + 1)
+        let status:Int32 = data.withUnsafeBytes { (src:UnsafeRawBufferPointer) in
+            output.withUnsafeMutableBytes { (dest:UnsafeMutableRawBufferPointer) in
+                stream.next_in = UnsafeMutablePointer(mutating:src.bindMemory(to:Bytef.self).baseAddress)
+                stream.avail_in = uInt(src.count)
+                stream.next_out = dest.bindMemory(to:Bytef.self).baseAddress
+                stream.avail_out = uInt(dest.count)
+                return inflate(&stream,Z_FINISH)
+            }
+        }
+        guard status == Z_STREAM_END,Int(stream.total_out) == size,stream.avail_in == 0 else { throw Fault.frame }
+        output.removeLast()
+        return output
+        #else
+        throw Fault.frame
+        #endif
+    }
+    static func unframe(_ frame:Data,encoding:String?) throws -> Data {
+        try Task.checkCancellation()
+        guard (5...(limit+5)).contains(frame.count),let flag = frame.first else { throw Fault.frame }
+        let size = frame.dropFirst().prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        guard size == frame.count - 5 else { throw Fault.frame }
+        let payload = Data(frame.dropFirst(5))
+        if flag == 0 { return payload }
+        guard flag == 1,encoding?.lowercased() == "gzip" else { throw Fault.frame }
+        return try gunzip(payload)
+    }
+    // Keep permission, verification and quota responses terminal for the
+    // existing Danmaku.stopRequests chain (including XML and nearby segments).
+    private static var denied:Failure { Failure("弹幕权重服务未授权或未返回可确认的状态",403) }
+    static func checkStatus(http:Int,status:String?,message:String?) throws {
+        if http != 200 {
+            if [401,403,412,429,451].contains(http) { throw Failure("弹幕请求被拒绝",http) }
+            if let status,!["0","4","12","13","14","15"].contains(status) { throw denied }
+            if [404,408,500,502,503,504].contains(http) { throw Fault.frame }
+            throw denied
+        }
+        guard let status else { return }
+        switch status {
+        case "0":return
+        case "1":throw CancellationError()
+        case "16":throw Failure("请重新确认登录状态",401)
+        case "8":throw Failure("弹幕请求过于频繁",429)
+        case "2":
+            guard let message,message.utf8.count <= 64,let decoded = message.removingPercentEncoding,
+                  let code = Int(decoded) else { throw denied }
+            let problem = Failure("弹幕服务拒绝请求",code)
+            if Danmaku.stopRequests(problem) { throw problem }
+            // A known not-found or unavailable segment is local to this CID.
+            if [-400,-404,-500,-503,-504].contains(code) { throw Fault.service }
+            throw denied
+        case "4","12","13","14","15":throw Fault.frame
+        default:throw denied
+        }
+    }
+    static func decode(_ data:Data,status:String?,encoding:String?) throws -> Data {
+        // URLSession does not always expose HTTP/2 trailers. A trailers-only
+        // failure must never look like a successful zero-length protobuf.
+        try checkStatus(http:200,status:status,message:nil)
+        if status == nil && data.isEmpty { throw denied }
+        if let first = data.first,first > 1 { throw denied }
+        let bytes = try unframe(data,encoding:encoding)
+        if bytes.first(where:{ ![9,10,13,32].contains($0) }) == 123,
+           let reply = try? Wire(data:bytes) {
+            try checkStatus(http:200,status:"2",message:String(reply["code"].int))
+        }
+        return bytes
+    }
+    static func fetch(_ request:URLRequest,using session:URLSession) async throws -> Data {
+        try Task.checkCancellation()
+        let (bytes,raw) = try await session.bytes(for:request,delegate:VideoActionSessionDelegate())
+        let task = bytes.task
+        defer { task.cancel() }
+        guard let initial = raw as? HTTPURLResponse,initial.url == request.url else { throw denied }
+        func validate(_ response:HTTPURLResponse) throws {
+            try checkStatus(http:response.statusCode,status:response.value(forHTTPHeaderField:"grpc-status"),
+                            message:response.value(forHTTPHeaderField:"grpc-message"))
+        }
+        try validate(initial)
+        guard let mime = initial.mimeType?.lowercased(),
+              ["application/grpc","application/grpc+proto"].contains(mime) else { throw denied }
+        guard initial.expectedContentLength <= Int64(limit + 5) else { throw Fault.frame }
+        return try await withTaskCancellationHandler(operation:{
+            var packet = Data()
+            for try await byte in bytes {
+                if packet.count % 16384 == 0 { try Task.checkCancellation() }
+                guard packet.count < limit + 5 else { throw Fault.frame }
+                packet.append(byte)
+            }
+            try Task.checkCancellation()
+            let response = (task.response as? HTTPURLResponse) ?? initial
+            try validate(response)
+            let status = response.value(forHTTPHeaderField:"grpc-status") ?? initial.value(forHTTPHeaderField:"grpc-status")
+            let encoding = response.value(forHTTPHeaderField:"grpc-encoding") ?? initial.value(forHTTPHeaderField:"grpc-encoding")
+            return try decode(packet,status:status,encoding:encoding)
+        },onCancel:{ task.cancel() })
+    }
+}
+
 actor Service {
     static let shared = Service()
     static let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -136,6 +349,7 @@ actor Service {
     static let site = "https://www.bilibili.com/"
     private var cookies = (try? SessionVault.read().current) ?? [:]
     private var generation = 0
+    private var segmentBackoff = DanmakuGRPC.Backoff()
     var playbackRevision:Int { generation }
     private var wbi = ""
     private var details = VideoDetailCache()
@@ -592,12 +806,51 @@ actor Service {
         try validateSession(scope,version:version)
         return try Danmaku.metadataCount(data)
     }
-    func segment(cid: Int, number: Int, wifi:Bool = false,scope:HistoryScope? = nil) async throws -> Data {
+    func segment(cid:Int,number:Int,wifi:Bool = false,scope:HistoryScope? = nil,
+                 requireWeights:Bool = false) async throws -> Data {
+        let result = try await segmentPayload(cid:cid,number:number,wifi:wifi,scope:scope,requireWeights:requireWeights)
+        return result.bytes
+    }
+    private func checkSegmentSession(_ scope:HistoryScope?,version:Int,privateMode:Bool) throws {
+        try Task.checkCancellation()
+        guard version == generation,privateMode == UserDefaults.standard.bool(forKey:"privateMode")
+        else { throw CancellationError() }
+        if let scope { try validateSession(scope,version:version) }
+    }
+    func segmentPayload(cid:Int,number:Int,wifi:Bool = false,scope:HistoryScope? = nil,
+                        requireWeights:Bool) async throws -> DanmakuSegmentPayload {
+        try Task.checkCancellation()
+        guard cid > 0,(1...Int(Int32.max)).contains(number) else { throw Failure("无效的弹幕分段") }
         let version = generation
-        if let scope { try validateSession(scope,version:version) }
-        let bytes = try await exchange(.getDanmakuSeg, ["type":"1","oid":"\(cid)","segment_index":"\(number)"],wifi:wifi).0
-        if let scope { try validateSession(scope,version:version) }
-        return bytes
+        let privateMode = UserDefaults.standard.bool(forKey:"privateMode")
+        var current = scope
+        // The offline downloader does not have a playback HistoryScope.
+        // Bind an existing login to its active primary, never the history owner.
+        if current == nil,requireWeights,!privateMode,cookies["DedeUserID"] != nil {
+            current = try SessionVault.read().scope
+        }
+        try checkSegmentSession(current,version:version,privateMode:privateMode)
+        if requireWeights,segmentBackoff.permits(ProcessInfo.processInfo.systemUptime),
+           let request = DanmakuGRPC.request(cid:cid,number:number,wifi:wifi,owner:current?.primary ?? 0,
+                                             cookies:cookies,privateMode:privateMode) {
+            let payload:Data?
+            do { payload = try await DanmakuGRPC.fetch(request,using:http) }
+            catch {
+                try checkSegmentSession(current,version:version,privateMode:privateMode)
+                let action = DanmakuGRPC.retry(error)
+                if action == .stop {
+                    if Danmaku.stopRequests(error) || (error as? URLError)?.code == .notConnectedToInternet { throw error }
+                    throw Failure("无法确认弹幕权重服务连接",403)
+                }
+                segmentBackoff.record(action,at:ProcessInfo.processInfo.systemUptime)
+                payload = nil
+            }
+            try checkSegmentSession(current,version:version,privateMode:privateMode)
+            if let payload { return .init(bytes:payload,weighted:true,cacheable:true) }
+        }
+        let bytes = try await exchange(.getDanmakuSeg,["type":"1","oid":"\(cid)","segment_index":"\(number)"],wifi:wifi).0
+        try checkSegmentSession(current,version:version,privateMode:privateMode)
+        return .init(bytes:bytes,weighted:false,cacheable:!requireWeights)
     }
     func fallbackBullets(cid:Int) async throws -> Data {
         guard cid > 0 else { throw Failure("无效的弹幕分段") }
@@ -704,6 +957,7 @@ actor Service {
 
     private func change(to values: [String:String]) {
         generation += 1
+        segmentBackoff = DanmakuGRPC.Backoff()
         pendingKey?.cancel()
         for job in fetching.values { job.task.cancel() }
         fetching = [:]

@@ -22,7 +22,8 @@ struct Bullet: Sendable, Equatable {
     var advanced:AdvancedDanmaku?
     var bas:BasScene?
     var basOverride:Int?
-    var weight = 0
+    // nil identifies HTTP, XML and legacy files. A missing gRPC field is zero.
+    var weight:Int?
     var special:Bool { advanced != nil || bas != nil }
     var rawText:String { originalText ?? text }
     func mine(_ mid:Int) -> Bool { isSelf || (mid > 0 && Int(userID.trimmed) == mid) }
@@ -91,8 +92,9 @@ private struct Reader {
         }
         return (number, 0, Data())
     }
-    mutating func entry(_ bas:inout BasScene.Budget) throws -> Bullet? {
+    mutating func entry(_ bas:inout BasScene.Budget,weighted:Bool) throws -> Bullet? {
         var b = Bullet()
+        if weighted { b.weight = 0 }
         var content = Data()
         var stringID = ""
         while available > 0 {
@@ -105,7 +107,7 @@ private struct Reader {
             case 5: b.color = f.value & 0xffffff
             case 6: b.userID = String(decoding:f.bytes.prefix(64),as:UTF8.self)
             case 7: content = f.bytes
-            case 9: b.weight = max(0,f.value)
+            case 9: if weighted { b.weight = max(0,Int(Int32(truncatingIfNeeded:f.value))) }
             case 12: if f.bytes.count <= 20 { stringID = Bullet.validID(String(decoding:f.bytes,as:UTF8.self)) }
             case 15: b.likes = max(0,f.value)
             case 28: b.duplicateCount = max(1,f.value)
@@ -186,7 +188,7 @@ enum Danmaku {
     static func stopRequests(_ error:Error) -> Bool {
         error is CancellationError || (error as? URLError)?.code == .cancelled || restriction(error) != nil
     }
-    static func parse(_ bytes:Data,rejectClosed:Bool = false) throws -> [Bullet] {
+    static func parse(_ bytes:Data,rejectClosed:Bool = false,weighted:Bool = false) throws -> [Bullet] {
         var reader = Reader(data: bytes)
         var rows: [Bullet] = []
         var closed = false
@@ -197,7 +199,7 @@ enum Danmaku {
             if f.id == 2 && f.value == 1 { closed = true }
             if f.id == 1 {
                 var nested = Reader(data: f.bytes)
-                if let item = try nested.entry(&budget) { rows.append(item) }
+                if let item = try nested.entry(&budget,weighted:weighted) { rows.append(item) }
             }
         }
         if closed {
@@ -206,16 +208,22 @@ enum Danmaku {
         }
         return rows.sorted { $0.start < $1.start }
     }
-    static func parseOnline(_ bytes:Data) throws -> [Bullet] {
+    static func parseOnline(_ bytes:Data,weighted:Bool = false) throws -> [Bullet] {
         try Task.checkCancellation()
         try checkServiceReply(bytes)
-        return try parse(bytes,rejectClosed:true)
+        return try parse(bytes,rejectClosed:true,weighted:weighted)
     }
-    static func load(cid: Int, segment: Int,scope:HistoryScope) async throws -> [Bullet] {
-        let bytes = try await Service.shared.segment(cid:cid,number:segment,scope:scope)
-        let rows = try parseOnline(bytes)
+    // Only the gRPC source carries the cloud filter's scale. In particular
+    // an empty gRPC response cannot be identified by inspecting its rows.
+    typealias BatchResult = (rows:[Bullet],whole:Bool,weighted:Bool)
+    static func load(cid:Int,segment:Int,scope:HistoryScope,requireWeights:Bool) async throws -> BatchResult {
+        let payload = try await Service.shared.segmentPayload(cid:cid,number:segment,scope:scope,
+                                                               requireWeights:requireWeights)
+        try Task.checkCancellation()
+        let trusted = requireWeights && payload.weighted && payload.cacheable
+        let rows = try parseOnline(payload.bytes,weighted:trusted)
         let rules = PaiRules.active(scope:"danmaku")
-        return rows.compactMap { rules.transform($0) }
+        return (rows.compactMap { rules.transform($0) },false,trusted)
     }
 }
 
@@ -255,10 +263,59 @@ struct BulletWindow {
         let segment:Int
         let token = UUID()
         let allowXML:Bool
+        var requireWeights = false
     }
     private(set) var source:Source?
     private(set) var segments:[Int] = []
     private(set) var pending:Request?
+    // The weight bit belongs to each segment request, not to Source.
+    // Retain the same CID's metadata, post restrictions, votes and recalls.
+    private(set) var requireWeights = false
+    private var cloud:[Int:[Bullet]] = [:]
+    private var refresh = Set<Int>()
+    private var temporary = Set<Int>()
+    private var switching = false
+    var weightStatus:String {
+        guard requireWeights,!stopped else { return "" }
+        if cloud[anchor] != nil { return "当前分段已使用云端权重" }
+        if temporary.contains(anchor) { return "当前分段暂用普通弹幕，不按云端权重过滤" }
+        if retryAt[anchor] != nil { return "云端权重暂不可用，稍后重试" }
+        return "正在获取当前分段的云端权重"
+    }
+    private func missing(_ index:Int) -> Bool { loaded[index] == nil || refresh.contains(index) }
+    private mutating func changeWeights(_ requested:Bool) -> Bool {
+        let enabled = requested && source?.offline == false
+        guard !stopped,enabled != requireWeights else { return false }
+        requireWeights = enabled
+        pending = nil
+        retryAt.removeAll()
+        temporary.removeAll()
+        refresh = Set(segments)
+        switching = !loaded.isEmpty
+        // A quick on/off/on transition may still have a valid cloud copy.
+        // Never replace that copy with an HTTP fallback or a stale response.
+        if enabled {
+            for (index,rows) in cloud { loaded[index] = rows }
+        }
+        return true
+    }
+    private mutating func install(_ rows:[Bullet],segment:Int,weighted:Bool,now:Double) {
+        refresh.remove(segment)
+        retryAt[segment] = nil
+        if requireWeights,weighted {
+            cloud[segment] = rows
+            temporary.remove(segment)
+        }
+        if requireWeights,!weighted,cloud[segment] == nil {
+            // One opportunistic retry after the repository's 30 s cooldown.
+            // A second successful HTTP fallback lives in this window only.
+            if temporary.insert(segment).inserted {
+                refresh.insert(segment)
+                retryAt[segment] = now + 30
+            }
+        }
+        loaded[segment] = requireWeights ? (cloud[segment] ?? rows) : rows
+    }
     private var loaded:[Int:[Bullet]] = [:]
     private var retryAt:[Int:Double] = [:]
     private var local:[Bullet] = []
@@ -300,6 +357,10 @@ struct BulletWindow {
     private mutating func stopLoading() {
         stopped = true
         pending = nil
+        cloud.removeAll()
+        refresh.removeAll()
+        temporary.removeAll()
+        switching = false
         loaded.removeAll()
         local.removeAll()
         retryAt.removeAll()
@@ -320,27 +381,33 @@ struct BulletWindow {
         self = empty
     }
 
-    @discardableResult mutating func move(to source:Source,time:Double,duration:Double) -> Bool {
+    @discardableResult mutating func move(to source:Source,time:Double,duration:Double,requireWeights requested:Bool = false) -> Bool {
         let changed = source != self.source
         if changed {
             if retainedSource != source { self = BulletWindow() }
             retainedSource = nil
             self.source = source
         }
+        let switched = changeWeights(requested)
         let current = DanmakuSegmentWindow.index(positionMs:time * 1000)
         let estimated = duration.isFinite && duration > 0 ? (Int(exactly:ceil(duration / 360)) ?? Int.max) : max(3,current)
         let total = metadataTotal ?? max(1,estimated)
         let previous = anchor
         anchor = min(current,total)
         let window = DanmakuSegmentWindow.window(positionMs:time * 1000,totalSegments:total)
-        guard segments != window || previous != anchor else { return changed }
+        guard segments != window || previous != anchor else { return changed || switched }
         segments = window
         loaded = loaded.filter { window.contains($0.key) }
+        cloud = cloud.filter { window.contains($0.key) }
+        refresh.formIntersection(window)
+        // Discard temporary HTTP rows on eviction, not the backoff for actual failures.
+        for index in temporary where !window.contains(index) { retryAt[index] = nil }
+        temporary.formIntersection(window)
         // Offline failures are terminal for this window. Network deadlines
         // survive a quick seek away and back to the same failed segment.
         if source.offline { retryAt = retryAt.filter { window.contains($0.key) } }
         if let pending {
-            let needsAnchor = previous != anchor && loaded[anchor] == nil && retryAt[anchor] == nil
+            let needsAnchor = previous != anchor && missing(anchor) && retryAt[anchor] == nil
             if !window.contains(pending.segment) || (needsAnchor && pending.segment != anchor) {
                 self.pending = nil
             }
@@ -352,30 +419,37 @@ struct BulletWindow {
     mutating func snapshot(replacing old:BulletSnapshot,echo:Bool = false) -> BulletSnapshot? {
         if !echo,!stopped,displayed != segments,displayed.contains(anchor),loaded[anchor] != nil,
            segments.contains(where:{ loaded[$0] == nil && retryAt[$0] == nil }) { return nil }
+        if switching {
+            if !echo,!stopped,displayed.contains(anchor),segments.contains(where:{ missing($0) && retryAt[$0] == nil }) {
+                return nil
+            }
+            switching = false
+        }
         let fresh = displayed.isEmpty
         displayed = segments
         let updated = rows
         return fresh || updated != old.rows ? BulletSnapshot(rows:updated) : nil
     }
     mutating func next(now:Double) -> Request? {
-        guard let source,!stopped,!needsMetadata,pending == nil,loaded.count < segments.count,now.isFinite else { return nil }
+        guard let source,!stopped,!needsMetadata,pending == nil,(loaded.count < segments.count || !refresh.isEmpty),now.isFinite else { return nil }
         retryAt = retryAt.filter { segments.contains($0.key) || $0.value > now }
         let order = [anchor] + segments.filter { $0 != anchor }
-        let missing = order.filter { loaded[$0] == nil }
+        let missing = order.filter { self.missing($0) }
         // Two slow failures must not keep a healthy, untried neighbor waiting
         // forever. Once every segment has been tried, retry the oldest due one.
         let fresh = missing.first { retryAt[$0] == nil }
         let due = missing.filter { (retryAt[$0] ?? .infinity) <= now }
         let oldest = due.min { (retryAt[$0] ?? .infinity) < (retryAt[$1] ?? .infinity) }
         guard let number = fresh ?? oldest else { return nil }
-        let request = Request(source:source,segment:number,allowXML:initial && !source.offline && number == anchor)
+        let request = Request(source:source,segment:number,allowXML:initial && !source.offline && number == anchor,
+                              requireWeights:requireWeights)
         pending = request
         initial = false
         return request
     }
     // nil is a failure, [] is a successful response with zero comments.
-    @discardableResult mutating func accept(_ request:Request,rows:[Bullet]?,now:Double,wholeVideo:Bool = false,stop:Bool = false) -> Bool {
-        guard pending == request,segments.contains(request.segment),request.source == source else { return false }
+    @discardableResult mutating func accept(_ request:Request,rows:[Bullet]?,now:Double,wholeVideo:Bool = false,stop:Bool = false,weighted:Bool = false) -> Bool {
+        guard pending == request,request.requireWeights == requireWeights,segments.contains(request.segment),request.source == source else { return false }
         pending = nil
         if stop { stopLoading(); return false }
         guard let rows else {
@@ -384,12 +458,11 @@ struct BulletWindow {
         }
         if wholeVideo {
             for index in segments where loaded[index] == nil {
-                loaded[index] = rows.filter { DanmakuSegmentWindow.index(positionMs:($0.start * 1000).rounded()) == index }
-                retryAt[index] = nil
+                let slice = rows.filter { DanmakuSegmentWindow.index(positionMs:($0.start * 1000).rounded()) == index }
+                install(slice,segment:index,weighted:false,now:now)
             }
         } else {
-            loaded[request.segment] = rows
-            retryAt[request.segment] = nil
+            install(rows,segment:request.segment,weighted:weighted,now:now)
         }
         return true
     }
@@ -464,7 +537,7 @@ struct BulletOptions:Equatable,Sendable {
         source.reserveCapacity(rows.count)
         for row in rows {
             if Task.isCancelled { return [] }
-            if row.mode != 7 && !row.isSelf && row.weight < min(11,max(0,weight)) { continue }
+            if row.mode != 7,!row.isSelf,let cloud = row.weight,cloud < min(11,max(0,weight)) { continue }
             if (advanced || (row.mode != 7 && row.mode != 9)) && filter.allows(row) { source.append(row) }
         }
         guard merge || suppress > 0 else { return source }
@@ -558,7 +631,6 @@ private final class BulletXML:NSObject,XMLParserDelegate {
         if values.count > 6 { row.userID = String(values[6].prefix(64)) }
         if values.count > 7 { row.id = Bullet.validID(values[7]) }
         if row.mode == 9 && !budget.admit(text.utf8.count) { return }
-        if (1...6).contains(row.mode),values.count > 8 { row.weight = max(0,Int(values[8]) ?? 0) }
         if row.decodeContent(text) { rows.append(row) }
         if rows.count > 100_000 { parser.abortParsing() }
     }
@@ -587,11 +659,11 @@ extension Danmaku {
         return try BulletXML().parse(Data(data.prefix(length)))
     }
 
-    static func load(_ request:BulletWindow.Request) async throws -> (rows:[Bullet],whole:Bool) {
+    static func load(_ request:BulletWindow.Request) async throws -> BatchResult {
         guard !request.source.offline,let scope = request.source.scope else { throw CancellationError() }
         let cid = request.source.cid
         do {
-            return (try await load(cid:cid,segment:request.segment,scope:scope),false)
+            return try await load(cid:cid,segment:request.segment,scope:scope,requireWeights:request.requireWeights)
         } catch {
             try Task.checkCancellation()
             guard request.allowXML,!stopRequests(error) else { throw error }
@@ -601,7 +673,7 @@ extension Danmaku {
             try Task.checkCancellation()
             try checkServiceReply(data)
             let rules = PaiRules.active(scope:"danmaku")
-            return (try parseXML(data).compactMap { rules.transform($0) },true)
+            return (try parseXML(data).compactMap { rules.transform($0) },true,false)
         }
     }
 }

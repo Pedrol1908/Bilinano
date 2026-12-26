@@ -4514,6 +4514,66 @@ do {
     check(drag.sample(now:11.06) == held && drag.release == nil, "680 regrab follows the in-flight pose without a jump")
 }
 
+// PageFreeDragPolicyTest and SharedContainerFreeDragTest · phone media detail.
+do {
+    typealias Drag = FreeDragReturn
+    let host = CGRect(x:32,y:54,width:390,height:800)
+    let chapter = CGRect(x:42,y:450,width:370,height:58)
+    func region(top:Bool = true,discussion:Bool = false,rtl:Bool = false) -> Drag.Region {
+        Drag.Region(owner:"A",host:host,top:294,blocked:[chapter],atTop:top,discussion:discussion,rtl:rtl)
+    }
+    func enabled(phone:Bool = true,size:CGSize = CGSize(width:390,height:844),full:Bool = false,
+                 reduced:Bool = false,suppressed:Bool = false) -> Bool {
+        Drag.Region.eligible(phone:phone,size:size,fullscreen:full,reduced:reduced,suppressed:suppressed)
+    }
+    check(enabled() && !enabled(phone:false) && !enabled(size:CGSize(width:844,height:390)) && !enabled(full:true),
+          "only portrait phones can start a media page return")
+    check(!enabled(reduced:true) && !enabled(suppressed:true),"reduce motion and local presentations prevent even a release")
+    let details = region()
+    check(!details.accepts(CGPoint(x:120,y:294)) && !details.accepts(CGPoint(x:100,y:490)),
+          "player, window swipe, and horizontal chapter controls keep their own gestures")
+    check(!details.accepts(CGPoint(x:46,y:390)) && !region(rtl:true).accepts(CGPoint(x:408,y:390)) &&
+          details.accepts(CGPoint(x:56,y:390)),"reserve the native leading-edge pop on either layout direction")
+    func intent(_ x:Int,_ y:Int,from:Int = 375,in area:Drag.Region) -> Drag.Claim {
+        area.claim(from:CGPoint(x:120,y:from),to:CGPoint(x:120+x,y:from+y))
+    }
+    check(intent(-26,0,in:details) == .claim && intent(26,0,in:region(rtl:true)) == .claim,
+          "media pages retain both horizontal directions")
+    check(intent(0,28,in:details) == .claim && intent(0,28,in:region(top:false)) == .yield,
+          "downward drag needs the expanded list top")
+    let discussion = region(discussion:true)
+    check(intent(0,28,in:discussion) == .yield && intent(-26,0,in:discussion) == .claim,
+          "comment refresh owns pull-down, a nonediting reader can return horizontally")
+    check(intent(0,-20,from:789,in:details) == .yield && intent(0,-20,from:790,in:details) == .claim,
+          "bottom swipe starts exactly 64 points above a nonzero host origin")
+    check(intent(0,-20,from:810,in:region(top:false)) == .claim &&
+          intent(0,-20,from:810,in:discussion) == .claim,"bottom swipe is independent of top or refresh state")
+    func edge(_ down:Double,_ allow:Bool) -> Drag.Claim {
+        Drag.claim(enabled:true,downY:down,playerBottom:600,totalDx:0,totalDy:-60,touchSlop:18,
+            childConsumed:true,allowHorizontalSwipe:true,allowPullDown:true,postScrollUnconsumedX:0,
+            postScrollUnconsumedY:0,density:3,allowBottomSwipeUp:allow,hostHeight:2400)
+    }
+    check(edge(2208,true) == .claim && edge(2207,true) == .yield && edge(2300,false) == .yield &&
+          edge(.nan,true) == .yield,"respect Android density, opt-out, and invalid geometry")
+    var gesture = Drag.Track(region:details,down:CGPoint(x:120,y:400),time:1)!
+    check(gesture.move(CGPoint(x:121,y:400),time:1.01) == .continueDrag && gesture.anchor == nil,
+          "no early claim on touch jitter")
+    check(gesture.move(CGPoint(x:140,y:400),time:1.03) == .claim && gesture.delta == .zero,
+          "the accepting touch is the free-drag anchor")
+    _ = gesture.move(CGPoint(x:223,y:400),time:1.07)
+    var fling = gesture
+    check(fling.end(CGPoint(x:223,y:400),time:1.08) && fling.shouldCommit,"fast outward lift commits")
+    check(gesture.end(CGPoint(x:223,y:400),time:1.35) && gesture.velocity == .zero && !gesture.shouldCommit,
+          "holding at 83 points prevents a stale fling and excludes the 20 points before capture")
+    var crossing = Drag.Track(region:details,down:CGPoint(x:130,y:833),time:2)!
+    _ = crossing.move(CGPoint(x:130,y:810),time:2.03)
+    check(crossing.move(CGPoint(x:130,y:240),time:2.4) == .claim && crossing.shouldCommit,
+          "an owned gesture can continue over the video")
+    check(Drag.Track(region:details,down:CGPoint(x:120,y:475),time:3) == nil,"chapter drag never becomes a page return")
+    let profile = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"videoFreeDragReturn":false}}}"#.utf8))
+    check(profile["videoFreeDragReturn"] as? Bool == false,"backup preserves the explicit return toggle")
+}
+
 // ReplyComponentsPolicyTest and ProfileLayoutPolicyTest (681).
 do {
     check(ReplyPrimaryTap.resolve(canReply:true,hasThread:true) == .reply,"reply action takes precedence over opening a thread")
@@ -4765,7 +4825,7 @@ do {
         wire += message(7,Array(script.utf8))
         wire += message(6,Array("owner".utf8))
         let input = message(1,wire) + entry(73,script,mode:9)
-        let special = try Danmaku.parse(Data(input))
+        let special = try Danmaku.parse(Data(input),weighted:true)
         guard let row = special.first,let scene = row.bas,let node = scene.elements.first else {
             throw Failure("BAS fixture missing")
         }
@@ -5873,6 +5933,87 @@ do {
         check(false,"687 refused body must not be a duration fallback")
     } catch { check(Danmaku.stopRequests(error),"687 JSON verification refusal cancels the segment chain") }
     let segments = [Data(),Data(),Data(),Data([10,10,16,232,7,24,1,58,3,97,98,99])]
+    // ProtoWireCodecTest, BiliGrpcExceptionTest, BiliGrpcCancellationTest.
+    // Pure wire fixtures, no transport or access to the saved account.
+    do {
+        typealias RPC = DanmakuGRPC
+        check(RPC.body(cid:150,number:2) == Data([0,0,0,0,7,16,150,1,24,1,32,2]),
+              "DmSegMobile fields 2/3/4 and an uncompressed big-endian unary request")
+        check(RPC.body(cid:0,number:1) == nil && RPC.body(cid:1,number:0) == nil &&
+              RPC.body(cid:1,number:Int(Int32.max)+1) == nil,"reject invalid CID or out-of-range mobile segment")
+        func fixture(_ cookies:[String:String],owner:Int = 0,privateMode:Bool = false) -> URLRequest? {
+            RPC.request(cid:150,number:2,wifi:true,owner:owner,cookies:cookies,privateMode:privateMode)
+        }
+        let guest = ["buvid3":"unit-test","sid":"not-forwarded"]
+        let request = fixture(guest)
+        check(request?.url?.absoluteString == "https://app.bilibili.com/bilibili.community.service.dm.v1.DM/DmSegMobile" &&
+              request?.httpMethod == "POST" && request?.allowsCellularAccess == false &&
+              request?.httpBody == RPC.body(cid:150,number:2) &&
+              request?.value(forHTTPHeaderField:"Cookie") == "buvid3=unit-test" &&
+              request?.value(forHTTPHeaderField:"Authorization") == nil,
+              "guest reuses an existing device cookie only on the fixed first-party endpoint")
+        check(fixture([:]) == nil && fixture(guest,privateMode:true) == nil &&
+              fixture(["buvid3":"broken;cookie"]) == nil && fixture(guest,owner:3) == nil,
+              "no fabricated device, no private-mode mobile request, no mismatched identity")
+        let signedIn = ["buvid3":"unit-test","DedeUserID":"3","SESSDATA":"offline-fixture","bili_jct":"discard"]
+        check(fixture(signedIn) == nil && fixture(signedIn,owner:4) == nil &&
+              fixture(signedIn,owner:3)?.value(forHTTPHeaderField:"Cookie") ==
+              "buvid3=unit-test; DedeUserID=3; SESSDATA=offline-fixture",
+              "a signed-in request never changes to guest or a second owner")
+        let raw = Data([10,12,16,232,7,24,1,58,3,97,98,99,72,9])
+        let identity = Data([0,0,0,0,14]) + raw
+        let decoded = try RPC.decode(identity,status:nil,encoding:nil)
+        let parsed = try Danmaku.parseOnline(decoded,weighted:true)
+        check(decoded == raw && parsed.first?.weight == 9 && parsed.first?.text == "abc",
+              "the existing parser sees real field 9 unchanged even without exposed trailers")
+        let sliced = (Data([255]) + identity).dropFirst()
+        check((try? RPC.unframe(sliced,encoding:"gzip")) == raw &&
+              (try? RPC.unframe(Data([0,0,0,0,0]),encoding:nil)) == Data(),
+              "a non-zero Data startIndex and a valid empty segment are supported")
+        for bad in [Data(),Data([0,0,0,0]),Data([2,0,0,0,0]),Data([0,255,255,255,255]),
+                    identity + Data([0]),Data(identity.dropLast()),Data([1,0,0,0,0])] {
+            check((try? RPC.unframe(bad,encoding:nil)) == nil,"bad length, compression flag or trailing bytes rejected")
+        }
+        #if canImport(zlib)
+        func packet(_ encoded:String) -> Data {
+            let content = Data(base64Encoded:encoded)!
+            return Data([1,0,0,0,UInt8(content.count)]) + content
+        }
+        let packed = packet("H4sIAAAAAAAC/+PiEXjBLsFoxZyYlOzBCQAgr6GFDgAAAA==")
+        let zero = packet("H4sIAAAAAAAC/wMAAAAAAAAAAAA=")
+        check((try? RPC.unframe(packed,encoding:"gzip")) == raw &&
+              (try? RPC.unframe(zero,encoding:"gzip")) == Data(),"gzip frame and zero-length gzip protobuf")
+        var corrupt = packed
+        corrupt[corrupt.count-5] ^= 1
+        var oversized = packed
+        oversized[oversized.count-1] = 1
+        check((try? RPC.unframe(corrupt,encoding:"gzip")) == nil &&
+              (try? RPC.unframe(oversized,encoding:"gzip")) == nil &&
+              (try? RPC.unframe(packed,encoding:"identity")) == nil,"reject CRC errors, large ISIZE and mismatched encoding")
+        #endif
+        func policy(_ status:String,_ message:String? = nil,http:Int = 200) -> RPC.Retry? {
+            do { try RPC.checkStatus(http:http,status:status,message:message);return nil }
+            catch { return RPC.retry(error) }
+        }
+        check(policy("0") == nil && policy("14") == .cooldown && policy("2","-404") == .web &&
+              policy("0",http:503) == .cooldown,"numeric business errors do not disable the mobile transport")
+        check(policy("16") == .stop && policy("7") == .stop && policy("8") == .stop &&
+              policy("2","%2D101") == .stop && policy("2","-352") == .stop && policy("2","unrecognized") == .stop &&
+              policy("0",http:403) == .stop && policy("0",http:302) == .stop &&
+              policy("16",http:503) == .stop,"never retry denied or redirected segments")
+        check(policy("1") == .stop && RPC.retry(CancellationError()) == .stop &&
+              RPC.retry(URLError(.cancelled)) == .stop && RPC.retry(URLError(.userAuthenticationRequired)) == .stop &&
+              RPC.retry(URLError(.timedOut)) == .cooldown,"only recoverable transport failures enable HTTP fallback")
+        do {
+            _ = try RPC.decode(Data(),status:nil,encoding:nil)
+            check(false,"an unobservable trailers-only failure is never a successful segment")
+        } catch { check(Danmaku.stopRequests(error),"unknown trailer status prevents a second request") }
+        var backoff = RPC.Backoff()
+        backoff.record(.web,at:1)
+        check(backoff.permits(1),"per-segment errors do not affect neighbors")
+        backoff.record(.cooldown,at:7)
+        check(!backoff.permits(36.999) && backoff.permits(37),"transport cooldown expires at 30 seconds, not before")
+    }
     let sizes = segments.map { (try? Danmaku.parseOnline($0))?.count ?? -1 }
     check(sizes == [0,0,0,1],"D02 empty segments before a populated fourth segment are successful")
     for data in [Data([0x10,1]),Data(#"{"code":-509}"#.utf8),Data(#"{"code":-111}"#.utf8),Data(#"{"code":-412}"#.utf8)] {
@@ -5946,6 +6087,78 @@ do {
           "687 on a two-segment seek the new anchor takes precedence even when both windows equal [1,2]")
     window.accept(primary,rows:nil,now:4,stop:true)
     check(window.stopped && window.next(now:999) == nil && window.rows.isEmpty,"687 denied segment cannot trigger neighbor retries")
+    // DanmakuManager / DanmakuContentRepository. The same protobuf can
+    // carry unrelated HTTP ranks or trusted gRPC cloud weights.
+    do {
+        let bytes = Data([10,7,24,1,58,1,65,72,3])
+        let normal = try Danmaku.parseOnline(bytes)
+        let cloud = try Danmaku.parseOnline(bytes,weighted:true)
+        let missing = try Danmaku.parseOnline(Data([10,5,24,1,58,1,66]),weighted:true)
+        let oldXML = try Danmaku.parseXML(Data(#"<i><d p="0,1,25,16777215,0,0,x,1,2">A</d></i>"#.utf8))
+        check(normal.count == 1 && normal.first?.weight == nil && oldXML.first?.weight == nil &&
+              cloud.first?.weight == 3 && missing.first?.weight == 0,"source determines cloud ranks, including omitted protobuf defaults")
+        check(BulletOptions(weight:4).visible(normal) == normal && BulletOptions(weight:4).visible(oldXML) == oldXML &&
+              BulletOptions(weight:4).visible(cloud).isEmpty && BulletOptions(weight:3).visible(cloud) == cloud &&
+              BulletOptions(weight:1).visible(missing).isEmpty,"filter known ranks only, inclusive boundary")
+        var window = BulletWindow()
+        let owner = BulletWindow.Source(session:UUID(),key:"cloud#1",cid:1,offline:false)
+        window.move(to:owner,time:0,duration:720)
+        let first = window.next(now:0)!
+        window.accept(first,rows:normal,now:0)
+        let neighbor = window.next(now:1)!
+        let before = window.snapshot(replacing:BulletSnapshot())!
+        check(window.move(to:owner,time:0,duration:720,requireWeights:true) && window.pending == nil &&
+              !window.accept(neighbor,rows:normal,now:1,stop:true) && !window.stopped,
+              "switch cancels pending prefetch, stale refusals do not suppress the new source")
+        let weighted = window.next(now:2)!
+        check(weighted.segment == 1 && weighted.requireWeights &&
+              !window.move(to:owner,time:0,duration:720,requireWeights:true) && window.pending == weighted,
+              "positive level changes re-filter the current source without a second fetch")
+        window.accept(weighted,rows:cloud,now:2,weighted:true)
+        check(window.snapshot(replacing:before) == nil,"hold the previous window until source change prefetch finishes")
+        let preload = window.next(now:3)!
+        check(preload.requireWeights && preload.segment == 2,"neighbor prefetch inherits the cloud source")
+        window.accept(preload,rows:[],now:3,weighted:true)
+        check(window.snapshot(replacing:before)?.rows == cloud && window.next(now:60) == nil,
+              "an empty trusted neighbor is a successful segment")
+        let local = Bullet(start:1,text:"local",id:"1",isSelf:true)
+        check(window.add(local,for:owner),"retain pending echo while switching sources")
+        window.move(to:owner,time:0,duration:720,requireWeights:false)
+        let ordinary = window.next(now:4)!
+        check(!ordinary.requireWeights,"disabling the filter returns to HTTP")
+        window.accept(ordinary,rows:normal,now:4)
+        let stale = window.next(now:5)!
+        window.move(to:owner,time:0,duration:720,requireWeights:true)
+        let newer = window.next(now:5)!
+        check(!window.accept(stale,rows:[],now:5) && !window.accept(weighted,rows:[],now:5,weighted:true),
+              "source A-B-A rejects both older request tokens")
+        window.accept(newer,rows:normal,now:5)
+        let rest = window.next(now:5)!
+        window.accept(rest,rows:normal,now:5)
+        check(window.rows == cloud + [local] && window.next(now:99) == nil,
+              "fallback replaces neither previous cloud data nor an authoritative empty cloud segment")
+        var cold = BulletWindow()
+        cold.move(to:owner,time:0,duration:10,requireWeights:true)
+        let fallback = cold.next(now:1)!
+        cold.accept(fallback,rows:normal,now:2)
+        check(cold.rows == normal && cold.next(now:31.99) == nil,"show fallback without treating HTTP values as cloud ranks")
+        let retry = cold.next(now:32)!
+        cold.accept(retry,rows:normal,now:32)
+        check(cold.next(now:500) == nil && cold.rows == normal,"no continuous prefetch loop on HTTP fallback")
+        var offline = BulletWindow()
+        let file = BulletWindow.Source(session:UUID(),key:"local#2",cid:2,offline:true)
+        offline.move(to:file,time:0,duration:20)
+        let disk = offline.next(now:1)!
+        check(!offline.move(to:file,time:0,duration:20,requireWeights:true) && offline.pending == disk &&
+              !disk.requireWeights && !disk.allowXML,"local source never re-fetches when filter level changes")
+        var catalog = CacheInventory(requested:CacheOptions(danmaku:true))
+        catalog.segments = [1,2]
+        catalog.cloudSegments = [2]
+        let restored = try JSONDecoder().decode(CacheInventory.self,from:JSONEncoder().encode(catalog))
+        check(restored.cloudSegments == [2] && CacheInventory.file(1) == "dm-1.pb" &&
+              CacheInventory.file(1,weighted:true) != CacheInventory.file(1),
+              "only explicitly weighted files and segments are eligible for offline filtering")
+    }
     let video = BulletWindow.Source(session:session,key:"C#3",cid:3,offline:false)
     let first = Bullet(start:1,text:"one",id:"1")
     let second = Bullet(start:360,text:"two",id:"2")
