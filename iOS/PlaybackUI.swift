@@ -5,6 +5,307 @@ import UIKit.UIGestureRecognizerSubclass
 
 import Photos
 
+// ShareRichTextTools, DynamicEmoteCatalog and ChatEmotePanel. Keep UIDs
+// and topic IDs with their labels, even when filtering the visible results.
+private struct VideoDynamicPicker:View {
+    enum Kind:String,Identifiable {
+        case mention,topic,emoji
+        var id:String { rawValue }
+        var title:String {
+            switch self {
+            case .mention: return "提及用户"
+            case .topic: return "选择话题"
+            case .emoji: return "选择表情"
+            }
+        }
+    }
+    let kind:Kind
+    let scope:HistoryScope
+    let valid:()->Bool
+    let choose:(String,Int) -> Void
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var query = ""
+    @State private var retry = 0
+    @State private var loaded:Search?
+    @State private var failed = false
+    @State private var rows:[Row] = []
+    @State private var selected:[Row] = []
+    @State private var warning = ""
+    @State private var packages:[Pack] = []
+    @State private var selectedPackage:Int?
+    @State private var foreground = false
+    @State private var closed = false
+
+    private struct Search:Equatable {
+        let kind:Kind
+        let word:String
+        let retry:Int
+    }
+    private struct Row:Identifiable {
+        let id:Int
+        let name,detail:String
+        let image:URL?
+    }
+    private struct Emote:Identifiable {
+        let id:String
+        let image:URL?
+    }
+    private struct Pack:Identifiable {
+        let id:Int
+        let name:String
+        let emotes:[Emote]
+    }
+    // CommentMediaPolicy's three built-in codes also work without images.
+    private static let common = Pack(id:-1,name:"常用",emotes:
+        ["[doge]","[笑哭]","[妙啊]"].map { Emote(id:$0,image:nil) })
+    private var search:Search { Search(kind:kind,word:query.trimmed,retry:retry) }
+    private var current:Bool {
+        scope.primary > 0 && !privateMode && !library.privacy.locked && !library.showLogin &&
+            scope.accepts(library.historyScope,loggedIn:library.account?.id) && valid()
+    }
+    private var active:Bool { foreground && !closed && current }
+    private var pack:Pack {
+        packages.first(where:{ $0.id == selectedPackage }) ?? packages.first ?? Self.common
+    }
+
+    var body:some View {
+        NavigationStack {
+            Group {
+                if active {
+                    if kind == .emoji { emojiGrid }
+                    else { results }
+                } else { ProgressView() }
+            }
+            .navigationTitle(kind.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { close() } }
+                if kind == .mention {
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("插入（\(selected.count)）") {
+                            guard active,!selected.isEmpty else { return }
+                            for user in selected where active { choose(user.name,user.id) }
+                            close()
+                        }.disabled(!active || selected.isEmpty).accessibilityIdentifier("video.dynamic.mention.insert")
+                    }
+                }
+            }
+        }
+        .onChange(of:phase,initial:true) { _,value in
+            foreground = value == .active
+            if value == .background { close() }
+        }
+        .onChange(of:current,initial:true) { _,value in if !value { close() } }
+        .task(id:active ? search : nil) {
+            guard active,loaded != search else { return }
+            await load(search)
+        }
+    }
+    private func close() {
+        guard !closed else { return }
+        closed = true
+        dismiss()
+    }
+    private var retryButton:some View {
+        Button("重新加载",systemImage:"arrow.clockwise") { retry += 1 }
+            .accessibilityIdentifier("video.dynamic.picker.retry")
+    }
+    private var results:some View {
+        List {
+            if !selected.isEmpty {
+                Section("已选择") {
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(selected) { user in
+                                Button(user.name,systemImage:"xmark.circle.fill") {
+                                    selected.removeAll { $0.id == user.id }
+                                    warning = ""
+                                }.buttonStyle(.bordered).accessibilityLabel("移除 \(user.name)")
+                            }
+                        }
+                    }
+                }
+            }
+            if !warning.isEmpty { Text(warning).font(.footnote).foregroundStyle(.secondary) }
+            if loaded != search { ProgressView("正在搜索…") }
+            else if failed {
+                Text("搜索失败，请检查网络后重试。")
+                retryButton
+            } else if rows.isEmpty {
+                Text("没有匹配的结果").foregroundStyle(.secondary)
+            } else {
+                ForEach(rows) { row in
+                    let picked = selected.contains { $0.id == row.id }
+                    Button { select(row) } label: {
+                        HStack(spacing:12) {
+                            if kind == .mention {
+                                Thumbnail(url:row.image,fallback:"person.crop.circle").clipShape(Circle())
+                            }
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(verbatim:row.name).foregroundStyle(.primary).lineLimit(2)
+                                if !row.detail.isEmpty {
+                                    Text(verbatim:row.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                            }
+                            Spacer()
+                            if kind == .mention {
+                                Image(systemName:picked ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
+                            }
+                        }.contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(picked ? .isSelected : [])
+                    .accessibilityIdentifier("video.dynamic.\(kind.rawValue).\(row.id)")
+                }
+            }
+        }.listStyle(.plain)
+        .searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),
+                    prompt:kind == .mention ? "搜索用户" : "搜索话题")
+    }
+    private func select(_ row:Row) {
+        guard active,loaded == search,rows.contains(where:{ $0.id == row.id && $0.name == row.name }) else { return }
+        if kind == .topic {
+            choose(row.name,row.id)
+            close()
+            return
+        }
+        warning = ""
+        if selected.contains(where:{ $0.id == row.id }) {
+            selected.removeAll { $0.id == row.id }
+        } else if selected.contains(where:{ $0.name == row.name }) {
+            warning = "已选同名用户，请根据 UID 确认后只保留一位。"
+        } else { selected.append(row) }
+    }
+    private var emojiGrid:some View {
+        let showing = pack
+        return ScrollView {
+            VStack(alignment:.leading,spacing:12) {
+                if loaded != search { ProgressView("正在加载表情…") }
+                else if failed {
+                    Text("部分表情未能加载，仍可使用当前表情。").font(.footnote).foregroundStyle(.secondary)
+                    retryButton
+                }
+                if packages.count > 1 {
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(packages) { item in
+                                Button(item.name) { selectedPackage = item.id }.buttonStyle(.bordered)
+                                    .tint(item.id == showing.id ? Color.accentColor : Color.secondary)
+                                    .accessibilityAddTraits(item.id == showing.id ? .isSelected : [])
+                            }
+                        }
+                    }
+                }
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:76),spacing:8)],spacing:12) {
+                    ForEach(showing.emotes) { item in
+                        Button {
+                            guard active,showing.id == pack.id,pack.emotes.contains(where:{ $0.id == item.id }) else { return }
+                            choose(item.id,0)
+                            close()
+                        } label: {
+                            VStack(spacing:4) {
+                                if item.image != nil { Thumbnail(url:item.image,fallback:"face.smiling") }
+                                Text(verbatim:item.id).font(.footnote).lineLimit(2)
+                            }.frame(maxWidth:.infinity,minHeight:48).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel(item.id)
+                    }
+                }
+            }.padding()
+        }.accessibilityIdentifier("video.dynamic.emoji")
+    }
+    private struct Thumbnail:View {
+        let url:URL?
+        let fallback:String
+        @State private var result:(URL,UIImage)?
+        var body:some View {
+            Group {
+                if let result,result.0 == url { Image(uiImage:result.1).resizable().scaledToFit() }
+                else { Image(systemName:fallback).font(.title2).foregroundStyle(.secondary) }
+            }.frame(width:42,height:42).accessibilityHidden(true)
+            .task(id:url) {
+                guard let url,let image = await CardImages.shared.image(url,pixels:160,creator:true),
+                      !Task.isCancelled else { return }
+                result = (url,image)
+            }
+        }
+    }
+    private static func clean(_ value:String) -> String? {
+        let name = value.trimmed
+        guard !name.isEmpty,name.utf16.count <= 256,
+              !name.unicodeScalars.contains(where:{ $0.properties.isBidiControl ||
+                  $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0) }) else { return nil }
+        return name
+    }
+    private func load(_ input:Search) async {
+        failed = false
+        rows = []
+        loaded = nil
+        if input.kind == .emoji { await loadEmotes(input); return }
+        do {
+            try await Task.sleep(for:.milliseconds(250))
+            guard active,input == search,!Task.isCancelled else { return }
+            guard input.word.utf16.count <= 256 else { loaded = input; return }
+            var entries:[Wire] = []
+            if input.kind == .mention {
+                let params:[String:String] = input.word.isEmpty ? [:] : ["keyword":input.word]
+                let data = try await Service.shared.scopedRequest(.searchMentionUsers,params,scope:scope)
+                for group in data["groups"].list.prefix(50) {
+                    entries.append(contentsOf:group["items"].list.prefix(100))
+                }
+            } else {
+                var params = ["page_size":"20","page_num":"1","web_location":"333.1365"]
+                if !input.word.isEmpty { params["keywords"] = input.word }
+                let data = try await Service.shared.scopedRequest(.searchDynamicPublishTopics,params,scope:scope)
+                entries = data["topic_items"].list
+            }
+            guard active,input == search,!Task.isCancelled else { return }
+            var seen = Set<Int>()
+            let member = input.kind == .mention
+            rows = entries.prefix(500).compactMap { entry -> Row? in
+                guard let id = entry[member ? "uid" : "id"].actionCount.intValue,id > 0,
+                      let name = Self.clean(entry["name"].text),seen.insert(id).inserted else { return nil }
+                let detail = member ? "UID \(id)" : entry.first("stat_desc","description").plain
+                let image = member ? CreatorAppearance.image(entry["face"].text) : nil
+                return Row(id:id,name:name,detail:detail,image:image)
+            }
+        } catch {
+            guard active,input == search,!Task.isCancelled else { return }
+            failed = true
+        }
+        loaded = input
+    }
+    private func loadEmotes(_ input:Search) async {
+        var found:[Pack] = []
+        var seen = Set<Int>()
+        var partial = false
+        for business in ["dynamic","reply"] {
+            guard active,input == search,!Task.isCancelled else { return }
+            do {
+                let data = try await Service.shared.scopedRequest(.getEmotes,["business":business],scope:scope)
+                guard active,input == search,!Task.isCancelled else { return }
+                let rows = data["packages"].isList ? data["packages"].list : data["all_packages"].list
+                for row in rows.prefix(120) {
+                    guard let id = row["id"].actionCount.intValue,!seen.contains(id) else { continue }
+                    var codes = Set<String>()
+                    let items = row["emote"].list.prefix(300).compactMap { entry -> Emote? in
+                        guard let text = Self.clean(entry["text"].text),!text.contains("://"),
+                              codes.insert(text).inserted else { return nil }
+                        return Emote(id:text,image:CreatorAppearance.image(entry["url"].text))
+                    }
+                    guard !items.isEmpty else { continue }
+                    seen.insert(id)
+                    found.append(Pack(id:id,name:Self.clean(row["text"].text) ?? "表情 \(id)",emotes:items))
+                }
+            } catch { partial = true }
+        }
+        guard active,input == search,!Task.isCancelled else { return }
+        packages = found
+        failed = partial || packages.isEmpty
+        loaded = input
+    }
+}
+
 private struct FullscreenTool:Identifiable {
     let id = UUID()
     let action:FullscreenMenu.Item
@@ -25,9 +326,185 @@ private struct FullscreenTool:Identifiable {
 
 // VideoShareSheet. Freeze the part and progress at presentation. No files,
 // cookies, playback URLs or account state are handed off to share extensions.
+// ContentDynamicShareSheet. A post and the optional video comment have
+// separate receipts. A failed comment cannot reopen the dynamic submission.
+private struct VideoDynamicComposer:View {
+    let draft:VideoShareDraft
+    let target:VideoDynamicShare.Target
+    let valid:()->Bool
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privacyMode = false
+    @State private var text = ""
+    @State private var mentions:[String:Int] = [:]
+    @State private var topic:DynamicEditTopic?
+    @State private var alsoComment = false
+    @State private var sheet:VideoDynamicPicker.Kind?
+    @State private var confirm = false
+    @State private var note = ""
+    @State private var delivery = VideoDynamicShare()
+    @State private var submission:Task<Void,Never>?
+    @FocusState private var editing:Bool
+
+    private var current:Bool {
+        valid() && !privacyMode && !library.privacy.locked && !library.showLogin &&
+        target.scope.accepts(library.historyScope,loggedIn:library.account?.id) &&
+        target.key == draft.key && target.bv == draft.bv
+    }
+    private var canEdit:Bool { current && !delivery.locked && phase == .active }
+    private var sendsComment:Bool { alsoComment && !text.trimmed.isEmpty }
+    private var canSend:Bool {
+        current && phase == .active && sheet == nil && !delivery.busy &&
+            (delivery.canRetryComment || (!delivery.locked && text.utf16.count <= VideoDynamicShare.limit))
+    }
+    private var sendTitle:String {
+        if delivery.canRetryComment { return "只重试评论" }
+        return sendsComment ? "发布动态并评论" : "发布动态"
+    }
+    private var outcome:String {
+        switch delivery.result {
+        case .done: return sendsComment ? "动态与视频评论均已发布" : "动态已发布"
+        case .retryComment: return "动态已发布，评论未成功。可以只重试评论。"
+        case .failed: return "未能发布动态，请检查账号和内容后重试。"
+        case .uncertain: return "未收到明确的动态回执，请先到个人空间确认，避免重复发布。"
+        case .commentUncertain: return "动态已发布。评论结果未知，请先到视频评论区确认。"
+        case .stale: return "登录或提交状态已变化，请检查个人空间和评论区。"
+        case nil: return ""
+        }
+    }
+    private func insert(_ kind:VideoDynamicPicker.Kind,name:String,id:Int) {
+        guard canEdit,!name.isEmpty,!name.utf8.contains(0) else { return }
+        var prefix = text
+        let addition:String
+        switch kind {
+        case .emoji: addition = name
+        case .mention:
+            guard id > 0 else { return }
+            if let previous = mentions[name],previous != id {
+                note = "存在同名用户，请先移除原来的提及。"
+                return
+            }
+            addition = "@" + name + " "
+        case .topic:
+            guard id > 0 else { return }
+            if let previous = topic {
+                prefix = prefix.replacingOccurrences(of:"#" + previous.name + "#",with:"")
+            }
+            addition = "#" + name + "# "
+        }
+        if !prefix.isEmpty,prefix.last?.isWhitespace == false,kind != .emoji { prefix += " " }
+        let candidate = prefix + addition
+        guard candidate.utf16.count <= VideoDynamicShare.limit else { note = "剩余字数不足"; return }
+        if kind == .mention { mentions[name] = id }
+        if kind == .topic { topic = DynamicEditTopic(id:id,name:name) }
+        text = candidate
+        note = ""
+    }
+    private func submit() {
+        guard canSend else { return }
+        guard let token = delivery.begin(target:target,text:text,alsoComment:sendsComment,mentions:mentions,topic:topic)
+        else { note = "请检查动态内容和当前视频"; return }
+        note = ""
+        submission = Task { @MainActor in
+            guard !Task.isCancelled,current,phase == .active else {
+                delivery.finish(token,.stale)
+                return
+            }
+            let result = await Service.shared.shareVideoDynamic(token)
+            guard !Task.isCancelled,current else { delivery.finish(token,.stale); return }
+            delivery.finish(token,result)
+            submission = nil
+        }
+    }
+    private var editor:some View {
+        Section {
+            TextField("说说你想分享的内容",text:$text,axis:.vertical)
+                .lineLimit(4...12).focused($editing).accessibilityIdentifier("pai-dynamic-text")
+                .onChange(of:text) { _,next in
+                    let capped = VideoDynamicShare.fit(next)
+                    if capped != next { text = capped }
+                    if let topic,!capped.contains("#" + topic.name + "#") { self.topic = nil }
+                    mentions = mentions.filter { capped.contains("@" + $0.key) }
+                    note = capped == next ? "" : "已达到字数上限"
+                }
+            HStack(spacing:14) {
+                ForEach([VideoDynamicPicker.Kind.mention,.topic,.emoji]) { kind in
+                    Button {
+                        guard canEdit else { return }
+                        editing = false
+                        sheet = kind
+                    } label: {
+                        Image(systemName:kind == .mention ? "at" : kind == .topic ? "number" : "face.smiling")
+                            .frame(minWidth:42,minHeight:44)
+                    }.accessibilityLabel(Text(kind.title))
+                }
+                Spacer()
+                Text("\(text.utf16.count)/\(VideoDynamicShare.limit)").font(.caption.monospacedDigit())
+            }.buttonStyle(.borderless)
+            Toggle("同时评论原视频",isOn:$alsoComment).disabled(text.trimmed.isEmpty)
+        } footer: {
+            Text("转发的是原视频。分 P 和当前时间不会自动写入动态。留空时使用默认分享文案，且不发布评论。")
+        }.disabled(!canEdit)
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(draft.title).font(.headline).lineLimit(3)
+                    Text(draft.bv).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                editor
+                Section {
+                    if !note.isEmpty { Text(note).font(.footnote) }
+                    if delivery.busy { ProgressView("正在提交…") }
+                    else if !outcome.isEmpty { Text(outcome).accessibilityIdentifier("pai-dynamic-outcome") }
+                    if !delivery.locked || delivery.canRetryComment {
+                        Button(sendTitle) {
+                            guard canSend else { return }
+                            editing = false
+                            confirm = true
+                        }.disabled(!canSend).accessibilityIdentifier("pai-dynamic-submit")
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("分享到动态").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(delivery.published ? "完成" : "关闭") { dismiss() }.disabled(delivery.busy) }
+            .confirmationDialog(sendTitle + "？",isPresented:$confirm,titleVisibility:.visible) {
+                Button(sendTitle) { submit() }
+                Button("取消",role:.cancel) {}
+            } message: {
+                Text(delivery.canRetryComment ? "将补发原评论，不会再次发布动态。" :
+                     sendsComment ? "内容会发布到你的动态，并在原视频下公开评论。" : "内容会发布到你的动态。")
+            }
+        }
+        .interactiveDismissDisabled(delivery.busy)
+        .sheet(item:$sheet) { kind in
+            VideoDynamicPicker(kind:kind,scope:target.scope,valid:{ current && !delivery.locked }) { name,id in
+                insert(kind,name:name,id:id)
+            }
+        }
+        .onChange(of:current,initial:true) { _,allowed in
+            if !allowed { confirm = false; sheet = nil; submission?.cancel(); dismiss() }
+        }
+        .onChange(of:phase) { _,next in if next != .active { confirm = false } }
+        .onDisappear { if sheet == nil { submission?.cancel() } }
+    }
+}
+
 private struct VideoSharePanel:View {
     let draft:VideoShareDraft
+    let aid:Int
+    let ownerID:Int
+    let scope:HistoryScope
+    let requestLogin:()->Void
     let valid:()->Bool
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var posting = false
+    private var dynamicTarget:VideoDynamicShare.Target? {
+        VideoDynamicShare.Target(draft:draft,aid:aid,scope:scope,precise:precise)
+    }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var cardMode = false
@@ -48,6 +525,7 @@ private struct VideoSharePanel:View {
         let retry:Int
     }
     private struct Card {
+        let id = UUID()
         let request:Request
         let jpeg:Data
         let preview:UIImage
@@ -61,7 +539,7 @@ private struct VideoSharePanel:View {
     private var request:Request { Request(url:address,retry:retry) }
     private var currentCard:Card? { cardMode && card?.request == request ? card : nil }
     private var active:Bool { !expired && foreground && valid() }
-    private var available:Bool { active && save == .idle && handoff == nil }
+    private var available:Bool { active && save == .idle && handoff == nil && !posting }
 
     var body:some View {
         NavigationStack {
@@ -75,15 +553,7 @@ private struct VideoSharePanel:View {
                         Toggle("从 \(draft.stamp) 开始",isOn:$precise)
                             .accessibilityIdentifier("video.share.time")
                     }
-                    if cardMode {
-                        cardPreview
-                    } else {
-                        Text(draft.title).font(.headline).lineLimit(4)
-                        if !draft.meta.isEmpty { Text(draft.meta).font(.footnote).foregroundStyle(.secondary) }
-                    }
-                    if draft.page > 1 { Text("第 \(draft.page) 分 P").font(.subheadline) }
-                    Text(verbatim:address.absoluteString).font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("video.share.url")
+                    sharePreview
                 }
                 Section {
                     if let card = currentCard {
@@ -101,6 +571,14 @@ private struct VideoSharePanel:View {
                             guard available else { return }
                             handoff = Delivery(payload:.text(draft.text(precise:precise)))
                         }.accessibilityIdentifier("video.share.text")
+                    }
+                    if !privateMode {
+                        Button(scope.primary > 0 ? "分享到动态" : "登录后分享到动态",systemImage:"square.and.pencil") {
+                            guard available,!privateMode else { return }
+                            if scope.primary == 0 { requestLogin() }
+                            else if dynamicTarget != nil { posting = true }
+                            else { message = "当前视频无法转发到动态" }
+                        }.accessibilityIdentifier("video.share.dynamic")
                     }
                     Button("复制链接",systemImage:"link") {
                         guard available else { return }
@@ -153,6 +631,13 @@ private struct VideoSharePanel:View {
             card = Card(request:input,jpeg:bytes,preview:preview)
         }
         .task(id:save) { await saveCard() }
+        .sheet(isPresented:$posting) {
+            if let chosen = dynamicTarget {
+                VideoDynamicComposer(draft:draft,target:chosen,valid:{
+                    valid() && !expired && posting && !privateMode && dynamicTarget == chosen
+                })
+            }
+        }
         .sheet(item:$handoff) { item in
             if !expired,valid(),handoff?.id == item.id {
                 Destination(item:item) { failed in
@@ -162,6 +647,76 @@ private struct VideoSharePanel:View {
                 }
             }
         }
+    }
+    @Environment(Library.self) private var dragLibrary
+    @AppStorage(VideoPreviewDrag.key) private var externalDrag = VideoPreviewDrag.defaultEnabled
+    @AppStorage("privateMode") private var privateDrag = false
+    @MainActor private final class DragVisit {
+        var visible = false
+        var id:UUID?
+    }
+    @State private var dragVisit = DragVisit()
+
+    private var dragTarget:VideoPreviewDrag? {
+        guard externalDrag,!privateDrag,available,phase == .active,
+              dragLibrary.ready,!dragLibrary.privacy.locked,!dragLibrary.showLogin,
+              let engine = dragLibrary.activeVideo,engine.ready,!engine.busy,engine.error == nil,
+              !engine.live,!engine.offline,!engine.storySwitching,engine.storyPrompt == nil,
+              engine.detailConfirmed,engine.episodeGuide.allowsShareDrag,
+              let source = engine.source,source.cid > 0,source.key == draft.key else { return nil }
+        let settings = UserDefaults.standard
+        let enabled = settings.object(forKey:VideoPreviewDrag.key) == nil
+            ? VideoPreviewDrag.defaultEnabled : settings.bool(forKey:VideoPreviewDrag.key)
+        let current = VideoShareDraft(source,parts:engine.parts,second:Double(draft.milliseconds) / 1000)
+        return VideoPreviewDrag(draft,current:current,scope:dragLibrary.historyScope,
+                                precise:precise,cardMode:cardMode,rendered:currentCard?.request.url,image:currentCard?.id,
+                                enabled:enabled,privateMode:settings.bool(forKey:"privateMode"),available:available)
+    }
+    // The receiving application can ask for bytes well after touch-down.
+    // Use one in-memory representation and revalidate on the main actor when
+    // it requests data. Reopening the same preview retires the old provider.
+    private func dragItem(_ ticket:VideoPreviewDrag) -> NSItemProvider {
+        let provider = NSItemProvider()
+        guard dragVisit.visible,ticket == dragTarget else { return provider }
+        let id = UUID()
+        let visit = dragVisit
+        visit.id = id
+        provider.registerDataRepresentation(forTypeIdentifier:ticket.typeIdentifier,visibility:.all) { complete in
+            Task { @MainActor in
+                guard visit.visible,visit.id == id,
+                      let data = ticket.bytes(current:dragTarget,jpeg:currentCard?.jpeg)
+                else { complete(nil,CancellationError()); return }
+                complete(data,nil)
+            }
+            return nil
+        }
+        return provider
+    }
+    private var previewBody:some View {
+        VStack(alignment:.leading,spacing:6) {
+            if cardMode {
+                cardPreview
+            } else {
+                Text(draft.title).font(.headline).lineLimit(4)
+                if !draft.meta.isEmpty { Text(draft.meta).font(.footnote).foregroundStyle(.secondary) }
+            }
+            if draft.page > 1 { Text("第 \(draft.page) 分 P").font(.subheadline) }
+            Text(verbatim:address.absoluteString).font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("video.share.url")
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private var sharePreview:some View {
+        let ticket = dragTarget
+        return Group {
+            if let ticket {
+                previewBody.contentShape(Rectangle())
+                    .onDrag { dragItem(ticket) }
+                    .accessibilityHint(Text(cardMode ? "长按并拖动分享这张卡片" : "长按并拖动分享标题和链接"))
+            } else { previewBody }
+        }
+        .onAppear { dragVisit.visible = true }
+        .onDisappear { dragVisit.visible = false; dragVisit.id = nil }
+        .onChange(of:ticket) { _,_ in dragVisit.id = nil }
     }
     @ViewBuilder private var cardPreview:some View {
         if let card = currentCard {
@@ -177,6 +732,7 @@ private struct VideoSharePanel:View {
     private func invalidate() {
         guard !expired else { return }
         expired = true
+        posting = false
         handoff = nil
         card = nil
         save = .idle
@@ -2041,16 +2597,18 @@ struct DetailPlayer: View {
         let id = UUID()
         let seat:UUID
         let scope:HistoryScope
+        let aid,ownerID:Int
         let draft:VideoShareDraft
     }
     @State private var sharingVideo:ShareVisit?
+    @State private var shareLogin:ShareVisit?
     private func stillSharing(_ visit:ShareVisit) -> Bool {
         guard sharingVideo?.id == visit.id,visit.seat == token,engine.seat.detail == token,
               library.activeVideo === engine,!library.privacy.locked,!library.showLogin,
               visit.scope.accepts(library.historyScope,loggedIn:library.account?.id),
               !leavingDetail,!engine.inPictureInPicture,!engine.requestingPicture,!engine.controlsLocked,
               relatedRoute == nil,descriptionRoute == nil,engine.detailConfirmed,
-              let source = engine.source,source.key == visit.draft.key,
+              let source = engine.source,source.key == visit.draft.key,source.aid == visit.aid,source.mid == visit.ownerID,
               let current = VideoShareDraft(source,parts:engine.parts,second:0) else { return false }
         return current.bv == visit.draft.bv && current.page == visit.draft.page
     }
@@ -2069,7 +2627,7 @@ struct DetailPlayer: View {
                 engine.notice = "暂时无法确认当前分 P，请稍后再试"
                 return
             }
-            sharingVideo = ShareVisit(seat:seat,scope:scope,draft:draft)
+            sharingVideo = ShareVisit(seat:seat,scope:scope,aid:current.aid,ownerID:current.mid,draft:draft)
         }
     }
     private var playbackNavigation:some View {
@@ -2362,8 +2920,18 @@ struct DetailPlayer: View {
     }
     private var headerPanels:some View {
         playbackData
-            .sheet(item:$sharingVideo) { visit in
-                VideoSharePanel(draft:visit.draft,valid:{ stillSharing(visit) })
+            .sheet(item:$sharingVideo,onDismiss:{
+                guard let login = shareLogin else { return }
+                shareLogin = nil
+                guard phase == .active,ownsEntry,login.seat == token,login.scope == library.historyScope,
+                      library.account == nil,!library.privacy.locked,entry.key == login.draft.key else { return }
+                library.showLogin = true
+            }) { visit in
+                VideoSharePanel(draft:visit.draft,aid:visit.aid,ownerID:visit.ownerID,scope:visit.scope,requestLogin:{
+                    guard stillSharing(visit),phase == .active,library.account == nil else { return }
+                    shareLogin = visit
+                    sharingVideo = nil
+                },valid:{ stillSharing(visit) })
             }
             .onChange(of:sharingVideo.map { stillSharing($0) }) { _,current in
                 if current == false { sharingVideo = nil }

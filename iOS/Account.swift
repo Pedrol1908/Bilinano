@@ -226,6 +226,7 @@ struct SettingsPage: View {
     @AppStorage("video_argue_msg_shown") private var showDeclarations = true
     @AppStorage("showOnlineCount") private var online = false
     @AppStorage("videoDetailShowOwnerFollow") private var showOwnerFollow = true
+    @AppStorage(VideoPreviewDrag.key) private var sharePreviewDrag = VideoPreviewDrag.defaultEnabled
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("searchHints") private var hints = true
@@ -292,6 +293,7 @@ struct SettingsPage: View {
                     }.disabled(privateMode || !remember)
                     Toggle("播放页显示在线人数",isOn:$online)
                     Toggle("播放页显示主 UP 关注按钮",isOn:$showOwnerFollow)
+                    Toggle("允许拖动视频分享预览到其他 App",isOn:$sharePreviewDrag)
                     Toggle("默认展开视频简介和标签",isOn:$expandInfo)
                     Toggle("在视频标签中显示配乐",isOn:$showDetailBGM)
                     Toggle("显示视频声明与禁止转载提示",isOn:$showDeclarations)

@@ -349,6 +349,7 @@ struct EpisodeGuide:Sendable {
     private(set) var creatorAppearance:CreatorAppearance?
     var team:[Contributor] = []
     var badges:[String] = []
+    private(set) var allowsShareDrag = false
     private var publication:VideoPublication?
     func publication(for media:Media,online:Bool) -> VideoPublication? {
         guard online,media.kind == .video,media.episode == 0,publication?.bv == media.bv else { return nil }
@@ -364,6 +365,7 @@ struct EpisodeGuide:Sendable {
     init(_ raw:Wire, media:Media, parts:[Part]) {
         descriptionText = VideoInfoPolicy.richDescription(raw["desc_v2"].list,fallback:media.details)
         publication = VideoPublication(raw,media:media)
+        allowsShareDrag = publication != nil && VideoPreviewDrag.permits(raw["rights"])
         coinLimit = raw["copyright"].int == 2 ? 1 : 2
         if raw["is_upower_exclusive"].yes {
             badges.append(raw["is_upower_preview"].yes ? "充电专属 · 可试看" : "充电专属")

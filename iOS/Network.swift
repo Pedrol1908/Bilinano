@@ -342,6 +342,78 @@ enum DanmakuGRPC {
     }
 }
 
+// VideoDynamicShareRepository.shareResource + ContentDynamicShareSheet.
+// One actor owns this ledger. The form and the dynamic have separate POSTs.
+// A retry is a new attempt against the *same* already published draft.
+struct VideoShareDelivery:Sendable {
+    private struct Key:Hashable,Sendable {
+        let scope:HistoryScope
+        let aid:Int
+        init(_ token:VideoDynamicShare.Token) {
+            scope = token.target.scope
+            aid = token.target.aid
+        }
+    }
+    private struct Receipt:Equatable,Sendable {
+        let target:VideoDynamicShare.Target
+        let draft:Data
+        let comment:Data
+        init(_ token:VideoDynamicShare.Token) {
+            target = token.target
+            // Retain neither the user's text nor the POST body after a failure.
+            draft = Data(SHA256.hash(data:token.dynamic))
+            comment = Data(SHA256.hash(data:Data(WBI.form(token.comment ?? [:]).utf8)))
+        }
+    }
+    private var active:[Key:VideoDynamicShare.Token] = [:]
+    private var claimed = Set<UUID>()
+    private var retry:[UUID:Receipt] = [:]
+
+    mutating func begin(_ token:VideoDynamicShare.Token) -> Bool {
+        let key = Key(token)
+        guard key.scope.primary > 0,key.aid > 0,CacheJob.validBV(token.target.bv),
+              active[key] == nil,token.id != token.attempt,!claimed.contains(token.attempt),
+              let body = try? Wire(data:token.dynamic),
+              body["dyn_req"]["scene"].actionCount.intValue == 5,
+              body["web_repost_src"]["revs_id"]["rid"].actionCount.intValue == key.aid,
+              body["web_repost_src"]["revs_id"]["dyn_type"].actionCount.intValue == 8 else { return false }
+        if let form = token.comment {
+            guard form["oid"] == String(key.aid),form["type"] == "1",form["plat"] == "1",
+                  let message = form["message"],!message.trimmed.isEmpty,message.utf16.count <= 2000,
+                  form.count == 4 else { return false }
+        }
+        if token.commentOnly {
+            guard token.comment != nil,retry[token.id] == Receipt(token) else { return false }
+            retry[token.id] = nil
+        } else {
+            guard claimed.insert(token.id).inserted else { return false }
+        }
+        claimed.insert(token.attempt)
+        active[key] = token
+        return true
+    }
+    @discardableResult
+    mutating func finish(_ token:VideoDynamicShare.Token,result:VideoDynamicShare.Result) -> Bool {
+        let key = Key(token)
+        guard active[key] == token else { return false }
+        active[key] = nil
+        if result == .retryComment,token.comment != nil {
+            retry[token.id] = Receipt(token)
+        }
+        return true
+    }
+    static func matches(_ root:Wire,target:VideoDynamicShare.Target) -> Bool {
+        let data = root["data"]
+        return VideoMutation.responseCode(root) == 0 && data["redirect_url"].text.trimmed.isEmpty &&
+            data["bvid"].text == target.bv && data["aid"].actionCount.intValue == target.aid
+    }
+    static func outcome(_ root:Wire,comment:Bool) -> VideoDynamicShare.Result {
+        guard let code = VideoMutation.responseCode(root) else { return comment ? .commentUncertain : .uncertain }
+        if code == 0 { return .done }
+        return comment ? .retryComment : .failed
+    }
+}
+
 actor Service {
     static let shared = Service()
     static let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -478,7 +550,7 @@ actor Service {
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
-    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false, videoAction:Bool = false, preheat:Bool = false) async throws -> (Data, HTTPURLResponse) {
+    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false, videoAction:Bool = false, preheat:Bool = false, videoShare:Bool = false) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
         let login = api.url.hasPrefix("https://passport.bilibili.com/")
@@ -585,7 +657,16 @@ actor Service {
             guard !login, !asQuery, api.post, request.url?.query == nil, request.httpBody != nil,
                   override == nil, json == nil, image == nil else { throw URLError(.badURL) }
         }
-        let (data, response) = try await http.data(for: request, delegate:(videoAction || publicSpace) ? VideoActionSessionDelegate() : nil)
+        if videoShare {
+            // ApiClient.createFeedDynamic requires csrf in the query and the
+            // draft in JSON. Do not loosen the form-only videoAction contract.
+            guard api.post,api.url == Endpoint.createFeedDynamic.url,!login,asQuery,
+                  !videoAction,!preheat,override == nil,image == nil,verification == nil,
+                  query == VideoDynamicShare.query,query["csrf"] == nil,
+                  let csrf = session["bili_jct"],!csrf.trimmed.isEmpty,fields["csrf"] == csrf,
+                  let json,!json.isEmpty,request.httpBody == json else { throw URLError(.badURL) }
+        }
+        let (data, response) = try await http.data(for: request, delegate:(videoAction || publicSpace || videoShare) ? VideoActionSessionDelegate() : nil)
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse, response.url?.host == host else { throw URLError(.badServerResponse) }
@@ -780,6 +861,52 @@ actor Service {
         let (data,_) = try await exchange(.getRelation,["fid":String(key.mid)])
         try verify()
         return try MemberFollow.relation(Wire(data:data),mid:key.mid)
+    }
+
+    private var videoShares = VideoShareDelivery()
+    func shareVideoDynamic(_ token:VideoDynamicShare.Token) async -> VideoDynamicShare.Result {
+        let scope = token.target.scope
+        let version = generation
+        func authorized() -> Bool {
+            do {
+                try validateSession(scope,version:version,writing:true)
+                let vault = try SessionVault.read()
+                guard scope.primary > 0,vault.scope == scope,vault.active == scope.primary,
+                      !UserDefaults.standard.bool(forKey:"privateMode"),
+                      let csrf = cookies["bili_jct"],!csrf.trimmed.isEmpty,csrf == vault.current["bili_jct"]
+                else { return false }
+                return true
+            } catch { return false }
+        }
+        guard authorized(),videoShares.begin(token) else { return .stale }
+        var result:VideoDynamicShare.Result = .failed
+        defer { videoShares.finish(token,result:result) }
+        do {
+            if !token.commentOnly {
+                // Verify the view response instead of trusting an aid from a feed.
+                let view = try await exchange(.getVideoInfo,["bvid":token.target.bv])
+                guard authorized() else { result = .stale; return result }
+                guard VideoShareDelivery.matches(try Wire(data:view.0),target:token.target) else { return result }
+                // From this point even cancellation can mean the server committed.
+                result = .uncertain
+                let post = try await exchange(.createFeedDynamic,VideoDynamicShare.query,
+                                              json:token.dynamic,videoShare:true)
+                guard authorized() else { result = .stale; return result }
+                result = VideoShareDelivery.outcome(try Wire(data:post.0),comment:false)
+                guard result == .done,token.comment != nil else { return result }
+            }
+            // The only route here is a successful dynamic or its bound receipt.
+            guard let form = token.comment,authorized() else { result = .stale; return result }
+            result = .commentUncertain
+            let reply = try await exchange(.addReply,form,videoAction:true)
+            guard authorized() else { result = .stale; return result }
+            result = VideoShareDelivery.outcome(try Wire(data:reply.0),comment:true)
+        } catch {
+            if version != generation { result = .stale }
+            // No automatic retry. In particular, a malformed body, failed HTTP
+            // transfer or timeout after either POST is not a negative response.
+        }
+        return result
     }
 
     // ActionRepository.setCollectionSubscription. Read once on explicit

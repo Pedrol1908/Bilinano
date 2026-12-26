@@ -9816,6 +9816,72 @@ private func checkPlayerClipRange() {
 checkPlayerClipRange()
 
 // VideoSharePolicyTest and ContentSharePolicyTest.preciseShareKeepsCurrentPartAndUsesOnlyRequestedPosition.
+// ExternalDragSourcePolicyTest. Only in-memory preview selections.
+private func checkVideoPreviewDrag() throws {
+    typealias Drag = VideoPreviewDrag
+    let scope = HistoryScope(primary:71,history:89)
+    let bv = "BV1xx411c7mD"
+    let rows = [Part(id:22,title:"第二节",duration:300,number:2)]
+    func make(_ title:String) throws -> VideoShareDraft {
+        guard var media = Media(Wire(["bvid":bv,"cid":22])) else { throw Failure("无法构造分享样本") }
+        media.name = "不应出现在拖拽文本中的作者"
+        media.cover = "https://i0.hdslb.com/cover.jpg?token=private"
+        media.title = title
+        guard let draft = VideoShareDraft(media,parts:rows,second:95.125) else { throw Failure("无法构造分 P 分享样本") }
+        return draft
+    }
+    let draft = try make("  精准\t 空降\n示例  ")
+    func ticket(_ entry:VideoShareDraft,session:HistoryScope,precise:Bool = true,
+                card:Bool = false,url:URL? = nil,id:UUID? = nil,
+                enabled:Bool = true,hidden:Bool = false,active:Bool = true) -> Drag? {
+        Drag(entry,current:entry,scope:session,precise:precise,cardMode:card,rendered:url,image:id,
+             enabled:enabled,privateMode:hidden,available:active)
+    }
+    func plain(_ entry:VideoShareDraft) -> String? {
+        guard let text = ticket(entry,session:scope),let bytes = text.bytes(current:text,jpeg:nil) else { return nil }
+        return String(data:bytes,encoding:.utf8)
+    }
+    let address = "https://www.bilibili.com/video/" + bv + "?p=2&t=95.125"
+    let blank = try make("  ")
+    let unsafe = try make("https://example.invalid/?token=private")
+    let long = try make(String(repeating:"字",count:47)+"🍎Z")
+    check(plain(draft) == "精准 空降 示例 " + address && plain(blank) == address && plain(unsafe) == address,
+          "use only the one-line title and canonical public URL, never other metadata")
+    check(plain(long) == String(repeating:"字",count:47) + " " + address,
+          "do not split a surrogate pair at 48 UTF16 units")
+    guard let text = ticket(draft,session:scope),let base = ticket(draft,session:scope,precise:false)
+    else { throw Failure("缺少拖拽文本") }
+    let next = HistoryScope(primary:71,history:89)
+    check(text.typeIdentifier == "public.utf8-plain-text" && text.bytes(current:base,jpeg:nil) == nil &&
+          text.bytes(current:ticket(draft,session:next),jpeg:nil) == nil && text.bytes(current:nil,jpeg:nil) == nil,
+          "a progress switch, same-account relogin or dismissed sheet retires the drag")
+    check(ticket(draft,session:scope,enabled:false) == nil && ticket(draft,session:scope,hidden:true) == nil &&
+          ticket(draft,session:scope,active:false) == nil,"disabled sharing, private mode and inactive previews have no payload")
+    check(Drag(draft,current:blank,scope:scope,precise:true,cardMode:false,rendered:nil,image:nil,
+               enabled:true,privateMode:false,available:true) == nil,"a replaced preview cannot use the old title")
+    let exact = draft.url(precise:true),id = UUID()
+    check(ticket(draft,session:scope,card:true) == nil &&
+          ticket(draft,session:scope,card:true,url:draft.url(precise:false),id:id) == nil &&
+          ticket(draft,session:scope,url:exact,id:id) == nil,"no card before render, no stale URL or mixed representations")
+    guard let card = ticket(draft,session:scope,card:true,url:exact,id:id) else { throw Failure("卡片拖拽标识无效") }
+    let replacement = ticket(draft,session:scope,card:true,url:exact,id:UUID())
+    let marker = Data([0xff,0xd8,0xff,0xe0,0xff,0xd9])
+    check(card.typeIdentifier == "public.jpeg" && card.bytes(current:card,jpeg:marker) == marker &&
+          card.bytes(current:replacement,jpeg:marker) == nil && text.bytes(current:text,jpeg:marker) == nil,
+          "only the same rendered card may supply its in-memory JPEG")
+    check(card.bytes(current:card,jpeg:nil) == nil && card.bytes(current:card,jpeg:Data(address.utf8)) == nil &&
+          card.bytes(current:card,jpeg:Data(marker.dropLast())) == nil,"no fallback to a URL or incomplete card")
+    check(Drag.defaultEnabled && Drag.permits(Wire()) && Drag.permits(Wire(["no_share":false])) &&
+          !Drag.permits(Wire(["no_share":1])) && !Drag.permits(Wire(["no_share":"?"])),"honor platform share restrictions")
+    let suite = "bilipai.drag." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName:suite) else { throw Failure("拖拽备份样本不可用") }
+    defer { defaults.removePersistentDomain(forName:suite) }
+    defaults.set(false,forKey:Drag.key)
+    let backup = try ConfigProfile.inspect(ConfigProfile.make(defaults))
+    check(backup[Drag.key] as? Bool == false,"restore a disabled external drag setting from the profile")
+}
+try checkVideoPreviewDrag()
+
 private func checkVideoShareDraft() {
     typealias Draft = VideoShareDraft
     let bv = "BV1aRG46aEnz"
@@ -9894,6 +9960,118 @@ private func checkVideoShareDraft() {
     check(Draft(media,parts:[],second:15) == nil,"reject query injection in a BV identifier")
 }
 checkVideoShareDraft()
+
+// ContentSharePolicyTest / DynamicApiContractTest / VideoDynamicShareRepository.
+private func checkVideoDynamicShare() {
+    typealias Share = VideoDynamicShare
+    typealias Gate = VideoShareDelivery
+    let scope = HistoryScope(primary:81,history:82)
+    let aid = 987654321
+    let code = "BV1aRG46aEnz"
+    var media = Media(Wire(["bvid":code,"cid":99,"aid":aid]))!
+    let part = Part(id:99,title:"合集",duration:600,number:3)
+    guard let draft = VideoShareDraft(media,parts:[part],second:125.6),
+          let target = Share.Target(draft:draft,aid:aid,scope:scope,precise:true),
+          let alternate = Share.Target(draft:draft,aid:aid,scope:HistoryScope(primary:81,history:82),precise:true)
+    else { check(false,"a confirmed video and account permit composing"); return }
+    check(target.url.absoluteString == "https://www.bilibili.com/video/BV1aRG46aEnz?p=3&t=125.6" &&
+          target.key == media.key && target.scope == scope,"freeze part, account and optional progress")
+    check(Share.Target(draft:draft,aid:0,scope:scope) == nil &&
+          Share.Target(draft:draft,aid:aid,scope:HistoryScope()) == nil,"a guest or unknown archive cannot post")
+    media.cid = 0
+    let missing = VideoShareDraft(media,parts:[],second:0)
+    check(missing.flatMap { Share.Target(draft:$0,aid:aid,scope:scope) } == nil,"no dynamic without a confirmed CID")
+    let limit = String(repeating:"文",count:1999)
+    check(Share.fit(limit+"🙂") == limit && Share.fit(limit+"文") == limit+"文" &&
+          Share.fit(limit+"👩‍🔬") == limit,"2000 UTF-16 units never split a grapheme")
+    var share = Share()
+    check(share.begin(target:target,text:limit+"🙂",alsoComment:true) == nil &&
+          share.begin(target:target,text:"a\u{0}b",alsoComment:true) == nil && !share.busy,
+          "reject oversized and embedded-NUL submissions before writing")
+    let topic = DynamicEditTopic(id:75,name:"讨论")
+    let text = "你好 @小明 同学 @小明同学 @A.+ #讨论#"
+    guard let first = share.begin(target:target,text:text,alsoComment:true,mentions:["小明":42,"A.+":43],topic:topic),
+          let data = try? Wire(data:first.dynamic) else { check(false,"scene five video payload"); return }
+    let request = data["dyn_req"]
+    let source = data["web_repost_src"]
+    let fields = request["content"]["contents"].list
+    check(request["scene"].int == 5 && source["revs_id"]["dyn_type"].int == 8 &&
+          source["revs_id"]["rid"].int == aid && !source["dyn_id_str"].exists,
+          "native UGC dynamic uses archive resource identity, not CID or episode")
+    check(request["upload_id"].text.hasPrefix("0_") && request["meta"]["app_meta"]["mobi_app"].text == "web" &&
+          Share.query["x-bili-web-req-json"] == #"{"spm_id":"333.999"}"# && Share.query["csrf"] == nil,
+          "use create-feed identity and do not cache CSRF in the draft")
+    check(fields.map { $0["raw_text"].text }.joined() == text &&
+          fields.filter { $0["type"].int == 2 }.map { $0["biz_id"].text } == ["42","43"],
+          "preserve text, match mentions literally and reject name prefixes")
+    check(request["topic"]["id"].int == 75 && request["topic"]["name"].text == "讨论" &&
+          request["topic"]["from_source"].text == "dyn.web.list","selected topic survives while its marker is present")
+    check(first.comment?["oid"] == String(aid) && first.comment?["type"] == "1" &&
+          first.comment?["message"] == text && first.comment?["sync_to_dynamic"] == nil,
+          "a separate root video comment must not create a second dynamic")
+    check(share.busy && share.locked && !share.published && !first.commentOnly &&
+          share.begin(target:target,text:text,alsoComment:true) == nil,"suppress double tap")
+    check(share.finish(first,.retryComment) && share.published && share.locked && share.canRetryComment &&
+          !share.finish(first,.done),"accept the first matching receipt only")
+    check(share.begin(target:alternate,text:text,alsoComment:true) == nil,"same account with a new session cannot resume an old comment")
+    guard let retry = share.begin(target:target,text:"已修改",alsoComment:false) else {
+        check(false,"retry the original comment"); return
+    }
+    check(retry.id == first.id && retry.attempt != first.attempt && retry.commentOnly &&
+          retry.comment == first.comment && retry.dynamic == first.dynamic,"only retry the frozen comment after publication")
+    check(!share.finish(first,.done) && share.busy && share.finish(retry,.done) && share.done &&
+          share.begin(target:target,text:text,alsoComment:true) == nil,"late receipts cannot close another attempt or re-enable publication")
+    var plain = Share()
+    guard let bare = plain.begin(target:target,text:"",alsoComment:true,topic:topic),
+          let empty = try? Wire(data:bare.dynamic) else { check(false,"allow an empty caption"); return }
+    check(bare.comment == nil && !empty["dyn_req"]["topic"].exists &&
+          empty["dyn_req"]["content"]["contents"].list.first?["raw_text"].text == "分享内容",
+          "empty caption has the upstream fallback, no removed topic, no blank comment")
+    check(plain.finish(bare,.failed) && !plain.locked && !plain.published,"an explicit pre-publication rejection permits editing")
+    guard let next = plain.begin(target:target,text:"更正",alsoComment:false) else {
+        check(false,"fresh submit after rejection"); return
+    }
+    check(next.id != bare.id && next.comment == nil && plain.finish(next,.uncertain) && plain.locked &&
+          !plain.done && plain.begin(target:target,text:"更正",alsoComment:false) == nil,
+          "an ambiguous write never automatically repeats a dynamic")
+    var uncertain = Share()
+    guard let note = uncertain.begin(target:target,text:text,alsoComment:true) else {
+        check(false,"comment attempt"); return
+    }
+    check(uncertain.finish(note,.commentUncertain) && uncertain.published && uncertain.locked &&
+          !uncertain.canRetryComment && !uncertain.done,"a lost comment receipt cannot cause a duplicate")
+    var switched = Share()
+    if let ticket = switched.begin(target:target,text:text,alsoComment:false) {
+        check(switched.finish(ticket,.stale) && switched.locked && !switched.done &&
+              switched.begin(target:alternate,text:text,alsoComment:false) == nil,"session changes end the whole submission")
+    } else { check(false,"create session guard") }
+
+    // The Service actor separately rejects re-entry while it awaits a response.
+    var gate = Gate()
+    check(!gate.begin(retry) && gate.begin(first) && !gate.begin(first) && !gate.begin(bare),
+          "no orphaned comment, repeated token or concurrent second writer")
+    check(!gate.finish(retry,result:.done) && gate.finish(first,result:.retryComment) &&
+          !gate.begin(first) && gate.begin(retry) && !gate.begin(retry),"delivery gate binds each attempt to its confirmed dynamic")
+    check(!gate.finish(first,result:.done) && gate.finish(retry,result:.done) && !gate.begin(retry),
+          "ignore stale completion and comment replay")
+    let ok = Wire(["code":0])
+    let failure = Wire(["code":-101])
+    check(Gate.outcome(ok,comment:false) == .done && Gate.outcome(ok,comment:true) == .done &&
+          Gate.outcome(failure,comment:false) == .failed && Gate.outcome(failure,comment:true) == .retryComment,
+          "separate create and reply acknowledgements")
+    check(Gate.outcome(Wire(),comment:false) == .uncertain &&
+          Gate.outcome(Wire(["code":"invalid"]),comment:true) == .commentUncertain,
+          "missing or malformed server codes cannot be treated as zero")
+    func detail(_ bv:String,_ id:Int,_ redirect:String = "",code:Int = 0) -> Wire {
+        let item:[String:Any] = ["bvid":bv,"aid":id,"redirect_url":redirect]
+        return Wire(["code":code,"data":item] as [String:Any])
+    }
+    check(Gate.matches(detail(code,aid),target:target) && !Gate.matches(detail(code,99),target:target) &&
+          !Gate.matches(detail("BV1aRG46aEny",aid),target:target) &&
+          !Gate.matches(detail(code,aid,"https://www.bilibili.com/bangumi/play/ep1"),target:target) &&
+          !Gate.matches(detail(code,aid,code:-404),target:target),"revalidate archive and reject changed or redirected resources")
+}
+checkVideoDynamicShare()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

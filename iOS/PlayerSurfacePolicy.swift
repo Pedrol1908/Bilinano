@@ -664,6 +664,69 @@ struct TimelineDrag {
 // VideoSharePolicy and ContentSharePayload.buildPositionShareUrl. Snapshot
 // the playing part and time once, keeping the QR, link and text in agreement.
 // The separate playback handoff uses PlayerHeaderItem.positionURL unchanged.
+// VideoShareSheet / ExternalDragSourcePolicy. Local identity is only used
+// for validation. Never encode the ticket itself or hand out a file URL.
+struct VideoPreviewDrag:Equatable,Sendable {
+    static let key = "external_drag_share_enabled"
+    static let defaultEnabled = true
+    private let scope:HistoryScope
+    private let media:String
+    private let address:URL
+    private let card:UUID?
+    private let text:String?
+    var typeIdentifier:String { card == nil ? "public.utf8-plain-text" : "public.jpeg" }
+    static func permits(_ rights:Wire) -> Bool {
+        let denial = rights["no_share"]
+        return !denial.exists || denial.text == "0" || denial.text == "false"
+    }
+    init?(_ draft:VideoShareDraft,current:VideoShareDraft?,scope:HistoryScope,
+          precise:Bool,cardMode:Bool,rendered:URL?,image:UUID?,
+          enabled:Bool,privateMode:Bool,available:Bool) {
+        guard enabled,!privateMode,available,current == draft,!precise || draft.canTime else { return nil }
+        let link = draft.url(precise:precise)
+        self.scope = scope
+        media = draft.key
+        address = link
+        if cardMode {
+            guard rendered == link,let image else { return nil }
+            card = image
+            text = nil
+        } else {
+            guard rendered == nil,image == nil else { return nil }
+            card = nil
+            let caption = Self.caption(draft)
+            text = (caption.isEmpty ? "" : caption + " ") + link.absoluteString
+        }
+    }
+    // buildUrlDragShareText. The public title has already passed the share
+    // composer's line/control filter. Do not append a second link or credentials.
+    private static func caption(_ draft:VideoShareDraft) -> String {
+        let title = draft.title.split(whereSeparator:{ $0.isWhitespace }).joined(separator:" ")
+        let lower = title.lowercased()
+        guard title != draft.bv,!["//","www.","sessdata","bili_jct","dedeuserid","access_key=",
+                                 "token=","auth_key=","w_rid=","cookie:"].contains(where:{ lower.contains($0) })
+        else { return "" }
+        var result = ""
+        var remaining = 48
+        for character in title {
+            let length = character.utf16.count
+            guard length <= remaining else { break }
+            result.append(character)
+            remaining -= length
+        }
+        return result.trimmed
+    }
+    // Only call with the current renderer's JPEG. No second representation,
+    // remote image, playback request or automatic text fallback for a card.
+    func bytes(current:Self?,jpeg:Data?) -> Data? {
+        guard current == self else { return nil }
+        if let text { return jpeg == nil ? Data(text.utf8) : nil }
+        guard card != nil,let jpeg,(5...16_777_216).contains(jpeg.count),
+              jpeg.starts(with:[0xff,0xd8,0xff]),jpeg.suffix(2).elementsEqual([0xff,0xd9]) else { return nil }
+        return jpeg
+    }
+}
+
 struct VideoShareDraft:Hashable,Sendable {
     let key,bv,title,owner,views:String
     let cover:URL?
