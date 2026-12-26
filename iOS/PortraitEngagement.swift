@@ -408,10 +408,16 @@ struct PortraitEngagement<Content:View>:View {
         guard let value = count?.intValue,value >= 0 else { return "" }
         return Format.stat(value)
     }
+    @State private var charging = false
     private func face(_ symbol:String,count:String,active:Bool = false) -> some View {
         VStack(spacing:3) {
             Image(systemName:symbol).font(.system(size:27,weight:.semibold))
                 .frame(height:36).foregroundStyle(active ? Color.accentColor : Color.white)
+                .overlay {
+                    if ["hand.thumbsup.fill","bitcoinsign.circle.fill","star.fill"].contains(symbol) {
+                        VideoChargeRing(active:charging).frame(width:40,height:40)
+                    }
+                }
             Text(verbatim:count).font(.system(size:11,weight:.medium)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.75).frame(width:60,height:16)
         }.frame(width:64,height:68).contentShape(Rectangle())
@@ -454,7 +460,8 @@ struct PortraitEngagement<Content:View>:View {
                     face("hand.thumbsup.fill",count:count,active:selected)
                         .accessibilityHidden(true).allowsHitTesting(false)
                     VideoLikeControl(enabled:ready && loading == nil,selected:selected,count:count,
-                        tap:{ choose(.like,for:bound) },triple:{ choose(.triple,for:bound) })
+                        tap:{ choose(.like,for:bound) },triple:{ choose(.triple,for:bound) },charging:$charging)
+                        .id(bound.revision.uuidString + bound.scope.session.uuidString + bound.key)
                         .frame(width:64,height:68)
                 }
                 button("评论","bubble.left.fill",metric(stats?.reply)) {

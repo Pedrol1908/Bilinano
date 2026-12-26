@@ -2619,5 +2619,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineScrollRecoveryTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailReturnLoadBudgetPolicyTest.kt",
     "design-system/src/test/java/com/android/purebilibili/core/ui/AdaptivePullToRefreshPolicyTest.kt"
+  ],
+  "VideoTripleHoldPolicy.swift VideoTripleSheet.swift PlaybackUI.swift PortraitEngagement.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoActionSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/feedback/TripleActionMotionSpec.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/feedback/VideoTriplePressState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/feedback/TriplePressHapticPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/feedback/VideoTriplePressStateTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/feedback/TriplePressHapticPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoTriplePressPolicyTest.kt"
   ]
 }

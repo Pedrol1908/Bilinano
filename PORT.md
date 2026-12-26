@@ -135,6 +135,8 @@
 
 - 依照 `VideoCommentRefreshContainer` 和 `VideoDetailInlineScrollRecovery` 接入内联评论刷新，手势必须从列表顶部开始，使用 iOS 弹性滚动和 72 点释放阈值。排序、账号、页面布局变化或开始离开时撤销刷新，切换全屏时中断未完成的折叠滚动。无新增封面过渡，未编译或模拟验证。
 
+- 按 `VideoTriplePressState` 和 `TriplePressHapticPolicy` 补长按识别后 900ms 蓄力、六个渐强触感节点和松手回退。iOS 用 280ms 识别长按，轻点和长按分开，保留确认面板与辅助功能。仅对详情与竖屏操作生效，未接独立全屏顶部三连样式。未编译或执行真实互动。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

@@ -1840,6 +1840,8 @@ struct VideoActionBar: View {
     let cacheEnabled: Bool
     let shareURL: URL?
     var onShare:(() -> Void)? = nil
+    @State private var charging = false
+    var actionIdentity = ""
     let onLike: () -> Void
     let onTriple: () -> Void
     let onDislike: () -> Void
@@ -1870,7 +1872,13 @@ struct VideoActionBar: View {
     private func item(_ id:String,_ label:String,_ text:String,_ icon:String,
                       active:Bool = false,selected:Bool = false,enabled:Bool = true,
                       action:@escaping () -> Void) -> some View {
-        Button(action:action) { face(text,icon,active) }
+        Button(action:action) {
+            face(text,icon,active).overlay(alignment:.top) {
+                if id == "pai-action-coin" || id == "pai-action-favorite" {
+                    VideoChargeRing(active:charging).frame(width:32,height:32)
+                }
+            }
+        }
             .buttonStyle(.plain).disabled(!enabled)
             .accessibilityIdentifier(id)
             .accessibilityLabel(label)
@@ -1887,7 +1895,9 @@ struct VideoActionBar: View {
                         .opacity(enabled && likeEnabled ? 1 : 0.45)
                         .accessibilityHidden(true).allowsHitTesting(false)
                     VideoLikeControl(enabled:enabled && likeEnabled,selected:liked == true,
-                                     count:text,tap:onLike,triple:onTriple)
+                                     count:text,tap:onLike,triple:onTriple,charging:$charging)
+                        .id(actionIdentity)
+                        .overlay(alignment:.top) { VideoChargeRing(active:charging).frame(width:32,height:32) }
                 }
                 .frame(maxWidth:.infinity,minHeight:54)
                 item("pai-action-coin","投币",metric(.coin,fallback:"投币"),
@@ -5052,7 +5062,7 @@ struct DetailPlayer: View {
             favoriteEnabled: !engine.offline && !actionBusy,
             laterEnabled: !library.changing.contains(entry.id),
             cacheEnabled: !((fetching || saved) && engine.parts.count < 2),
-            shareURL: entry.link,onShare:videoShareAction,
+            shareURL: entry.link,onShare:videoShareAction,actionIdentity:entry.key + library.historyScope.session.uuidString,
             onLike: {
                 guard let request = target else { library.showLogin = true; return }
                 Task { await change(request,follow:nil) }

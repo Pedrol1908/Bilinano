@@ -13354,5 +13354,19 @@ private func checkInlineCommentRefresh() {
 }
 checkInlineCommentRefresh()
 
+
+
+func checkTripleCadence918() {
+    var press = VideoTripleHoldPolicy()
+    check(press.sample(.nan) == nil && press.sample(0.159) == nil,"no premature triple feedback")
+    check(press.sample(0.16) == .low && press.sample(0.16) == nil,"first tick only once")
+    check(press.sample(0.67) == .medium && press.sample(0.6) == nil,"coalesce skipped ticks")
+    check(press.sample(0.82) == .high && press.sample(0.92) == .high,"last two ticks before completion")
+    check(press.sample(1) == .completed && press.sample(1) == nil,"one confirmation per hold")
+    check(VideoTripleHoldPolicy.intensity(.infinity) == 0.66 &&
+          VideoTripleHoldPolicy.intensity(2) == 1,"bound haptic intensity")
+}
+checkTripleCadence918()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

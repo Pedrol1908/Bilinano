@@ -383,6 +383,7 @@ ports["VideoCommentHeaderPolicy.swift VideoCommentVote.swift VideoCommentPolicy.
 ports["Recovery.swift PlaybackCDNDiagnostics.swift Transport.swift PlaybackInformation.swift"] = "CdnRegionPolicy CdnRegionPlugin CdnRangeRequest PlaybackCdnPlugin PlaybackCdnDiagnostics CdnTransferPanel PlaybackNetworkDiagnostics VideoPlaybackViewModel"
 ports["PlaybackLifetimePolicy.swift MiniPlayer.swift MiniPlayerPolicy.swift PlaybackUI.swift Transport.swift"] = "PlaybackLifecycleCoordinator PlayerLifecyclePlaybackPolicy VideoPlayerState"
 ports["InlineCommentRefreshPolicy.swift Discussion.swift PlaybackUI.swift"] = "VideoCommentRefreshContainer PortraitDetailPresentationPolicy VideoDetailPhoneInlineLayout VideoContentSection VideoDetailInlineScrollRecovery VideoDetailReturnLoadBudgetPolicy AdaptivePullToRefreshPolicy"
+ports["VideoTripleHoldPolicy.swift VideoTripleSheet.swift PlaybackUI.swift PortraitEngagement.swift"] = "VideoTriplePressState TriplePressHapticPolicy VideoActionSection TripleActionMotionSpec"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -390,6 +391,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoTripleHoldPolicy.swift VideoTripleSheet.swift PlaybackUI.swift PortraitEngagement.swift": ["VideoTriplePressStateTest", "TriplePressHapticPolicyTest", "VideoTriplePressPolicyTest"],
     "InlineCommentRefreshPolicy.swift Discussion.swift PlaybackUI.swift": ["PortraitDetailPresentationPolicyTest", "VideoDetailInlineScrollRecoveryTest", "VideoDetailReturnLoadBudgetPolicyTest", "AdaptivePullToRefreshPolicyTest"],
     "PlaybackLifetimePolicy.swift MiniPlayer.swift MiniPlayerPolicy.swift PlaybackUI.swift Transport.swift": ["PlaybackLifecycleCoordinatorTest", "PlayerLifecyclePlaybackPolicyTest"],
     "Recovery.swift PlaybackCDNDiagnostics.swift Transport.swift PlaybackInformation.swift": ["CdnRangeRequestTest", "CdnRegionPolicyTest", "PlaybackNetworkDiagnosticsTest"],

@@ -11,7 +11,7 @@ struct VideoLikeControl:UIViewRepresentable {
     let count:String
     let tap:() -> Void
     let triple:() -> Void
-    static let holdSeconds:TimeInterval = 0.9
+    @Binding var charging:Bool
 
     func makeCoordinator() -> Events { Events(self) }
     func makeUIView(context:Context) -> UIButton {
@@ -23,11 +23,11 @@ struct VideoLikeControl:UIViewRepresentable {
         view.accessibilityCustomActions = [
             UIAccessibilityCustomAction(name:"一键三连",target:context.coordinator,selector:#selector(Events.accessibleHold))
         ]
-        view.addTarget(context.coordinator,action:#selector(Events.begin(_:)),for:.touchDown)
-        view.addTarget(context.coordinator,action:#selector(Events.cancel),for:[.touchCancel,.touchUpOutside,.touchDragExit])
         view.addTarget(context.coordinator,action:#selector(Events.activate),for:.primaryActionTriggered)
         let hold = UILongPressGestureRecognizer(target:context.coordinator,action:#selector(Events.hold(_:)))
-        hold.minimumPressDuration = Self.holdSeconds
+        // Separate recognition from the 900 ms hold. Cancelling after the
+        // gesture wins cannot fall back to a short like.
+        hold.minimumPressDuration = 0.28
         hold.allowableMovement = 20
         hold.cancelsTouchesInView = true
         view.addGestureRecognizer(hold)
@@ -38,48 +38,126 @@ struct VideoLikeControl:UIViewRepresentable {
         view.isEnabled = enabled
         view.isSelected = selected
         view.accessibilityValue = count
-        if !enabled { context.coordinator.cancel() }
+        if !enabled { context.coordinator.invalidate() }
+    }
+    static func dismantleUIView(_ view:UIButton,coordinator:Events) {
+        coordinator.invalidate()
     }
     func sizeThatFits(_ proposal:ProposedViewSize,uiView:UIButton,context:Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions(by:CGSize(width:44,height:54))
     }
     @MainActor final class Events:NSObject {
         var owner:VideoLikeControl
-        private let ring = CAShapeLayer()
-        init(_ owner:VideoLikeControl) { self.owner = owner }
-        @objc func begin(_ button:UIButton) {
-            cancel()
-            guard owner.enabled,!UIAccessibility.isReduceMotionEnabled else { return }
-            let center = CGPoint(x:button.bounds.midX,y:button.bounds.minY+15)
-            ring.path = UIBezierPath(arcCenter:center,radius:15,startAngle:-CGFloat.pi/2,
-                                     endAngle:1.5 * CGFloat.pi,clockwise:true).cgPath
-            ring.fillColor = UIColor.clear.cgColor
-            ring.strokeColor = button.tintColor.cgColor
-            ring.lineWidth = 2
-            ring.lineCap = .round
-            button.layer.addSublayer(ring)
-            let draw = CABasicAnimation(keyPath:"strokeEnd")
-            draw.fromValue = 0
-            draw.toValue = 1
-            draw.duration = VideoLikeControl.holdSeconds
-            ring.add(draw,forKey:"hold")
+        private var timer:Task<Void,Never>?
+        private var stamp = UUID()
+        private var pressing = false
+        private let impact = UIImpactFeedbackGenerator(style:.medium)
+        private let light = UIImpactFeedbackGenerator(style:.light)
+        private let tick = UISelectionFeedbackGenerator()
+        private var haptics:Bool {
+            UserDefaults.standard.object(forKey:OfficialVibration.master) as? Bool != false
         }
-        @objc func cancel() { ring.removeAllAnimations(); ring.removeFromSuperlayer() }
+        init(_ owner:VideoLikeControl) {
+            self.owner = owner
+            super.init()
+            NotificationCenter.default.addObserver(self,selector:#selector(interrupt),
+                name:UIApplication.willResignActiveNotification,object:nil)
+        }
+        func invalidate() {
+            stamp = UUID()
+            timer?.cancel()
+            timer = nil
+            guard pressing else { return }
+            pressing = false
+            let tag = stamp
+            // Dismantling and disabling are synchronous view updates.
+            Task { @MainActor [self] in
+                if stamp == tag && !pressing { owner.charging = false }
+            }
+        }
+        @objc private func interrupt() { invalidate() }
         @objc func activate() {
-            cancel()
-            if owner.enabled { owner.tap() }
+            guard !pressing,owner.enabled,UIApplication.shared.applicationState == .active else { return }
+            if haptics { light.impactOccurred() }
+            owner.tap()
         }
         @objc func accessibleHold() -> Bool {
-            guard owner.enabled else { return false }
+            guard !pressing,owner.enabled,UIApplication.shared.applicationState == .active else { return false }
             owner.triple()
             return true
         }
-        @objc func hold(_ sender:UILongPressGestureRecognizer) {
-            cancel()
-            guard sender.state == .began,owner.enabled else { return }
-            (sender.view as? UIButton)?.cancelTracking(with:nil)
-            owner.triple()
+        private func permitted(_ gesture:UILongPressGestureRecognizer,tag:UUID) -> Bool {
+            guard tag == stamp,pressing,owner.enabled,let button = gesture.view as? UIButton,
+                  button.window?.windowScene?.activationState == .foregroundActive,
+                  gesture.state == .began || gesture.state == .changed else { return false }
+            return button.bounds.insetBy(dx:-10,dy:-10).contains(gesture.location(in:button))
         }
+        @objc func hold(_ gesture:UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                guard owner.enabled,!pressing else { return }
+                (gesture.view as? UIButton)?.cancelTracking(with:nil)
+                stamp = UUID()
+                pressing = true
+                owner.charging = true
+                let tag = stamp
+                let start = CACurrentMediaTime()
+                timer = Task { [weak self,weak gesture] in
+                    guard let self,let gesture else { return }
+                    var cadence = VideoTripleHoldPolicy()
+                    // Schedule seven deadlines, never a permanent frame timer.
+                    for mark in VideoTripleHoldPolicy.marks + [1.0] {
+                        let deadline = start + mark * VideoTripleHoldPolicy.hold
+                        while CACurrentMediaTime() < deadline {
+                            do { try await Task.sleep(for:.seconds(max(0,deadline-CACurrentMediaTime()))) }
+                            catch { return }
+                        }
+                        guard !Task.isCancelled,stamp == tag else { return }
+                        guard permitted(gesture,tag:tag) else { invalidate(); return }
+                        let elapsed = (CACurrentMediaTime()-start)/VideoTripleHoldPolicy.hold
+                        let progress = max(mark,min(elapsed,mark < 1 ? 0.999 : 1))
+                        guard let cue = cadence.sample(progress) else { continue }
+                        if cue == .completed {
+                            pressing = false
+                            owner.charging = false
+                            if haptics { impact.impactOccurred(intensity:1) }
+                            owner.triple()
+                            do { try await Task.sleep(for:.seconds(VideoTripleHoldPolicy.secondPulse)) }
+                            catch { return }
+                            if stamp == tag,haptics,UIApplication.shared.applicationState == .active { tick.selectionChanged() }
+                            return
+                        }
+                        if haptics {
+                            let value = CGFloat(VideoTripleHoldPolicy.intensity(progress))
+                            switch cue {
+                            case .low: light.impactOccurred(intensity:value)
+                            case .medium: impact.impactOccurred(intensity:value * 0.85)
+                            case .high: impact.impactOccurred(intensity:value)
+                            case .completed: break
+                            }
+                        }
+                    }
+                }
+            case .changed:
+                if pressing && !permitted(gesture,tag:stamp) { invalidate() }
+            default:
+                if pressing { invalidate() }
+            }
+        }
+    }
+}
+
+struct VideoChargeRing:View {
+    let active:Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body:some View {
+        Circle()
+            .trim(from:0,to:active ? 1 : 0)
+            .stroke(Color.accentColor,style:StrokeStyle(lineWidth:2.2,lineCap:.round))
+            .rotationEffect(.degrees(-90))
+            .animation(reduceMotion ? nil : (active ? .linear(duration:VideoTripleHoldPolicy.hold)
+                : .easeOut(duration:VideoTripleHoldPolicy.reverse)),value:active)
+            .accessibilityHidden(true).allowsHitTesting(false)
     }
 }
 
