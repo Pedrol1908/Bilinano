@@ -66,7 +66,7 @@ struct PlayerEnhancementPanel:View {
     @State private var key:String?
     private var session:PlayerEnhancementSession { engine.enhancement }
     private var current:Bool {
-        key != nil && key == engine.source?.key && engine.seat.ownsDetail && session.mediaKey == key
+        key != nil && key == engine.source?.key && engine.ownsVideoEnhancement && session.mediaKey == key
     }
     private func binding<Value>(_ field:WritableKeyPath<PlayerEnhancement,Value>) -> Binding<Value> {
         Binding(get:{ session.config[keyPath:field] },set:{ value in
@@ -296,7 +296,7 @@ private final class EnhancementWorker:@unchecked Sendable {
         value == (kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
     }
     private func allowed(_ native:AVPlayerViewController,_ engine:Transport) -> String? {
-        guard engine.ownsDisplay(native),native.player === engine.player,engine.seat.ownsDetail,
+        guard engine.ownsDisplay(native),native.player === engine.player,engine.ownsVideoEnhancement,
               engine.source?.key == engine.enhancement.mediaKey,engine.source?.kind == .video,
               !engine.live,!engine.usingProjection,!engine.player.isExternalPlaybackActive else { return "当前播放方式使用原画面" }
         let bypass = PlayerEnhancement.bypass(enabled:engine.enhancement.active,available:true,

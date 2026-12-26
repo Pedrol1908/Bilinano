@@ -1,0 +1,338 @@
+// GPL-3.0 · PortraitBottomContainer, ThinWigglyProgressBar,
+// VideoProgressScrubbingPolicy, PortraitProgressSyncPolicy and SeekPreviewBubble.
+import SwiftUI
+import AVFoundation
+import UIKit
+
+private struct PortraitTrackOwner:Equatable {
+    let page:String
+    let source:String
+    let scope:HistoryScope
+    let item:ObjectIdentifier
+    let revision:UInt
+    let width:Double
+    let duration:Double
+}
+
+// Capture the owner on touch-down, before the pan recognizer decides its
+// direction. A tap that ends after a page change cannot seek its replacement.
+private struct PortraitTrackInput:UIViewRepresentable {
+    enum Event {
+        case tap(Double)
+        case begin(Double)
+        case move(Double,Double)
+        case finish(Double)
+        case cancel
+    }
+    let owner:PortraitTrackOwner
+    let receive:(Event) -> Void
+    func makeUIView(context:Context) -> Zone { Zone(frame:.zero) }
+    func updateUIView(_ view:Zone,context:Context) {
+        if owner != view.owner { view.invalidate() }
+        view.owner = owner
+        view.receive = receive
+    }
+    static func dismantleUIView(_ view:Zone,coordinator:()) {
+        view.invalidate()
+        view.receive = nil
+    }
+
+    final class Zone:UIView,UIGestureRecognizerDelegate {
+        var owner:PortraitTrackOwner?
+        var receive:((Event) -> Void)?
+        private var touched:PortraitTrackOwner?
+        private var start:CGFloat = 0
+        private var moved = false
+        override init(frame:CGRect) {
+            super.init(frame:frame)
+            isAccessibilityElement = false
+            backgroundColor = .clear
+            let pan = UIPanGestureRecognizer(target:self,action:#selector(drag(_:)))
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            addGestureRecognizer(pan)
+            let tap = UITapGestureRecognizer(target:self,action:#selector(tapped(_:)))
+            tap.delegate = self
+            tap.require(toFail:pan)
+            addGestureRecognizer(tap)
+        }
+        required init?(coder:NSCoder) { return nil }
+        func invalidate() { touched = nil; moved = false }
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+            guard let owner else { return false }
+            touched = owner
+            start = touch.location(in:self).x
+            return true
+        }
+        override func gestureRecognizerShouldBegin(_ recognizer:UIGestureRecognizer) -> Bool {
+            guard touched != nil,touched == owner,window != nil else { return false }
+            if let pan = recognizer as? UIPanGestureRecognizer {
+                let v = pan.velocity(in:self)
+                return abs(v.x) > abs(v.y)
+            }
+            return true
+        }
+        @objc private func tapped(_ gesture:UITapGestureRecognizer) {
+            guard touched != nil,touched == owner,!moved,gesture.state == .ended,window != nil else { return }
+            receive?(.tap(gesture.location(in:self).x))
+            invalidate()
+        }
+        @objc private func drag(_ gesture:UIPanGestureRecognizer) {
+            guard touched != nil,touched == owner else { return }
+            let x = gesture.location(in:self).x
+            switch gesture.state {
+            case .began:
+                moved = true
+                receive?(.begin(start))
+                receive?(.move(x,gesture.velocity(in:self).x))
+            case .changed:
+                receive?(.move(x,gesture.velocity(in:self).x))
+            case .ended:
+                receive?(.finish(x))
+                invalidate()
+            case .cancelled,.failed:
+                if moved { receive?(.cancel) }
+                invalidate()
+            default: break
+            }
+        }
+    }
+}
+
+private struct PortraitTrackPreview:View {
+    let frame:PlayerShots.Frame?
+    let aspect:Double?
+    let size:PortraitProgressPolicy.Preview?
+    let text:String
+    let layout:PortraitProgressPolicy.Layout
+    let trackWidth,center,top:Double
+    let tilt:Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var loaded:URL?
+    @State private var sheet:UIImage?
+    private var picture:CGImage? {
+        guard let frame,loaded == frame.url,let image = sheet?.cgImage,
+              let crop = frame.sourceRect(sheetWidth:image.width,sheetHeight:image.height,aspect:aspect) else { return nil }
+        return image.cropping(to:crop)
+    }
+    var body:some View {
+        let image = picture
+        let compact = image != nil && size != nil
+        let width = min(trackWidth,compact ? (size?.width ?? 0) : layout.font*9.5)
+        let x = PortraitProgressPolicy.left(x:center,width:trackWidth,bubble:width)
+        let y = compact ? (size?.offset ?? layout.bubbleY) : layout.bubbleY
+        ZStack(alignment:.bottom) {
+            if let image,let size {
+                Image(decorative:image,scale:1).resizable().scaledToFill()
+                    .frame(width:width,height:size.height).clipped()
+            }
+            Text(verbatim:text)
+                .font(.system(size:compact ? layout.font*0.72 : layout.font,weight:.semibold,design:.rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                .padding(.horizontal,compact ? 4 : layout.paddingX).padding(.vertical,layout.paddingY)
+                .frame(width:width).foregroundStyle(.white)
+                .background(.black.opacity(compact ? 0.68 : 0.82))
+        }
+        .clipShape(.rect(cornerRadius:layout.bubbleCorner))
+        .rotationEffect(.degrees(reduceMotion ? 0 : tilt),anchor:.bottom)
+        .animation(reduceMotion ? nil : .spring(duration:0.22,bounce:0.15),value:tilt)
+        .offset(x:x,y:max(0,top+y))
+        .allowsHitTesting(false).accessibilityHidden(true)
+        .task(id:frame?.url) {
+            guard let url = frame?.url,size != nil,loaded != url else { return }
+            do { try await Task.sleep(for:.milliseconds(80)) } catch { return }
+            guard let image = await CardImages.shared.image(url,pixels:2048),!Task.isCancelled else { return }
+            sheet = image
+            loaded = url
+        }
+    }
+}
+
+struct PortraitProgressBar:View {
+    private typealias Policy = PortraitProgressPolicy
+    let engine:Transport
+    let row:Media
+    let enabled:Bool
+    @Binding var scrubbing:Bool
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("playerRelativeDrag") private var relative = false
+    @AppStorage("playerShowShots") private var showShots = true
+    @AppStorage("playerGlass") private var glass = true
+    @AppStorage("reduceMotion") private var steady = false
+    @AppStorage(OfficialVibration.master) private var haptics = true
+    @State private var drag:Policy.Drag?
+    @State private var owner:PortraitTrackOwner?
+    @State private var shots:PlayerShots?
+    @State private var loadedKey:String?
+    @State private var tilt:Double = 0
+    @State private var movement:UInt = 0
+    @State private var pending:Double?
+    @State private var pendingRevision:UInt?
+    @State private var impact = UIImpactFeedbackGenerator(style:.light)
+
+    private var visible:Bool {
+        guard enabled,phase == .active,!library.privacy.locked,library.activeVideo === engine,
+              engine.ready,!engine.live,!engine.audioOnly,!engine.busy,!engine.controlsLocked,
+              !engine.inFullScreen,!engine.inPictureInPicture,!engine.requestingPicture,
+              !engine.dlna.active,!engine.player.isExternalPlaybackActive,engine.error == nil,
+              engine.surfaceSeekable,engine.duration < Double(Int.max),let source = engine.source,
+              source.kind == .video,!engine.storySwitching,engine.storyPrompt == nil else { return false }
+        return Policy.accepts(snapshot:row.bv,snapshotCID:row.cid,current:source.bv,currentCID:source.cid)
+    }
+    private func identity(_ width:Double) -> PortraitTrackOwner? {
+        guard visible,width > 1,let item = engine.player.currentItem,let source = engine.source else { return nil }
+        return PortraitTrackOwner(page:row.key,source:source.key,scope:library.historyScope,
+                                  item:ObjectIdentifier(item),revision:engine.seekRevision,width:width,duration:engine.duration)
+    }
+    private var time:Double {
+        if let drag { return drag.target }
+        if let pending,pendingRevision == engine.seekRevision,Policy.holding(pending,clock:engine.clock) { return pending }
+        return Policy.clamped(engine.clock,duration:engine.duration)
+    }
+    private func clearDrag() {
+        if owner != nil { scrubbing = false }
+        drag = nil
+        owner = nil
+        tilt = 0
+    }
+    private func clearPending() { pending = nil; pendingRevision = nil }
+    private func commit(_ value:Double,for snapshot:PortraitTrackOwner) {
+        guard identity(snapshot.width) == snapshot,value.isFinite else { return }
+        let target = Policy.clamped(value,duration:snapshot.duration)
+        engine.surfaceSeek(target,session:nil)
+        if engine.seekRevision != snapshot.revision {
+            pending = target
+            pendingRevision = engine.seekRevision
+        }
+    }
+    private func step(_ x:Double,speed:Double) {
+        if let strength = drag?.move(x:x,now:ProcessInfo.processInfo.systemUptime),haptics {
+            impact.impactOccurred(intensity:strength)
+        }
+        if !steady && !reduceMotion {
+            tilt = Policy.tilt(velocity:speed)
+            movement &+= 1
+        }
+    }
+    private func handle(_ event:PortraitTrackInput.Event,for snapshot:PortraitTrackOwner) {
+        guard identity(snapshot.width) == snapshot else { clearDrag(); return }
+        switch event {
+        case .tap(let x):
+            guard !scrubbing,let value = Policy.target(x:x,width:snapshot.width,duration:snapshot.duration) else { return }
+            if haptics { impact.impactOccurred() }
+            commit(value,for:snapshot)
+        case .begin(let x):
+            guard !scrubbing,let next = Policy.Drag(origin:time,x:x,width:snapshot.width,duration:snapshot.duration,
+                                                   relative:relative,now:ProcessInfo.processInfo.systemUptime) else { return }
+            owner = snapshot
+            drag = next
+            scrubbing = true
+            if haptics { impact.impactOccurred() }
+        case .move(let x,let velocity):
+            if owner == snapshot { step(x,speed:velocity) }
+        case .finish(let x):
+            guard owner == snapshot else { return }
+            step(x,speed:0)
+            if let target = drag?.target { commit(target,for:snapshot) }
+            clearDrag()
+        case .cancel: clearDrag()
+        }
+    }
+    private func loadShots(for key:String?) async {
+        guard let key,loadedKey != key,visible,showShots,!engine.offline,let source = engine.source,
+              source.bv.hasPrefix("BV"),source.cid > 0,source.key == key else { return }
+        let scope = library.historyScope
+        let fields = ["bvid":source.bv,"cid":String(source.cid),"index":"1"]
+        guard let data = try? await Service.shared.request(.getVideoshot,fields),!Task.isCancelled,
+              visible,scope == library.historyScope,engine.source?.key == key else { return }
+        shots = PlayerShots(data,duration:engine.duration)
+        loadedKey = key
+    }
+    private func preview(_ value:Policy.Drag,at x:Double,top:Double,size:CGSize,layout:Policy.Layout) -> some View {
+        let frame = showShots && engine.source?.key == loadedKey ? shots?.frame(at:value.target) : nil
+        let natural = frame.map { Double($0.width)/Double($0.height) } ?? 16.0/9
+        let aspect = engine.videoPresentationAspect ?? natural
+        let metrics = Policy.preview(width:size.width,height:size.height,aspect:aspect)
+        let delta = Int((value.target-value.origin).rounded())
+        let text = Format.clock(Int(value.target)) + "  " + (delta > 0 ? "+" : "") + String(delta) + " 秒"
+        return PortraitTrackPreview(frame:frame,aspect:aspect,size:metrics,text:text,layout:layout,
+                                    trackWidth:value.width,center:x,top:top,tilt:tilt)
+    }
+    private func track(_ snapshot:PortraitTrackOwner,layout:Policy.Layout) -> some View {
+        let width = snapshot.width
+        let bar = drag == nil ? layout.idle : layout.dragging
+        let x = width * Policy.fraction(time,duration:snapshot.duration)
+        let buffer = width * Policy.fraction(engine.bufferedTo,duration:snapshot.duration)
+        let thumb = min(layout.thumb,width)
+        let shape = RoundedRectangle(cornerRadius:layout.corner)
+        return ZStack(alignment:.leading) {
+            shape.fill(.white.opacity(0.3)).frame(width:width,height:bar)
+            shape.fill(.white.opacity(0.55)).frame(width:buffer,height:bar)
+            shape.fill(.white.opacity(0.9)).frame(width:x,height:bar)
+            if drag != nil {
+                Circle().fill(.white.opacity(glass ? 0.85 : 1))
+                    .frame(width:thumb,height:thumb)
+                    .shadow(color:.black.opacity(0.35),radius:2)
+                    .offset(x:min(width-thumb,max(0,x-thumb/2)))
+            }
+            PortraitTrackInput(owner:snapshot) { event in handle(event,for:snapshot) }
+                .frame(width:width,height:layout.touchHeight)
+        }
+        .frame(width:width,height:layout.touchHeight)
+        .animation(steady || reduceMotion ? nil : .easeOut(duration:0.14),value:drag != nil)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("竖屏播放进度")
+        .accessibilityValue(Text(Format.clock(Int(time))+" / "+Format.clock(Int(snapshot.duration))))
+        .accessibilityAdjustableAction { direction in
+            guard !scrubbing else { return }
+            commit(time + (direction == .increment ? 10 : -10),for:snapshot)
+        }
+        .accessibilityIdentifier("pai-portrait-progress")
+    }
+    var body:some View {
+        GeometryReader { geo in
+            let style = Policy.layout(width:geo.size.width)
+            let left = style.inset(geo.safeAreaInsets.leading)
+            let right = style.inset(geo.safeAreaInsets.trailing)
+            let width = max(0,Double(geo.size.width)-left-right)
+            let bottom = max(style.bottomInset,Double(geo.safeAreaInsets.bottom))
+            let top = max(0,Double(geo.size.height)-bottom-style.touchHeight)
+            let snapshot = identity(width)
+            ZStack(alignment:.topLeading) {
+                if let snapshot {
+                    track(snapshot,layout:style).offset(x:left,y:top)
+                    if let drag,owner == snapshot {
+                        preview(drag,at:width*Policy.fraction(drag.target,duration:snapshot.duration),
+                                top:top,size:geo.size,layout:style).offset(x:left)
+                    }
+                }
+            }
+            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            .onChange(of:snapshot) { _,next in
+                if owner != nil,owner != next { clearDrag() }
+                if next == nil || pendingRevision != next?.revision { clearPending() }
+            }
+        }
+        .task(id:showShots ? owner?.source : nil) { await loadShots(for:owner?.source) }
+        .task(id:movement) {
+            guard tilt != 0 else { return }
+            do { try await Task.sleep(for:.milliseconds(85)) } catch { return }
+            if !Task.isCancelled { tilt = 0 }
+        }
+        .task(id:pendingRevision) {
+            guard let expected = pendingRevision else { return }
+            for _ in 0..<30 {
+                do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
+                guard pendingRevision == expected,!Task.isCancelled else { return }
+                let clock = engine.player.currentTime().seconds
+                if !Policy.holding(pending,clock:clock) { break }
+            }
+            if pendingRevision == expected { clearPending() }
+        }
+        .onChange(of:engine.source?.key) { clearDrag(); clearPending(); shots = nil; loadedKey = nil }
+        .onChange(of:library.historyScope) { clearDrag(); clearPending(); shots = nil; loadedKey = nil }
+        .onDisappear { clearDrag(); clearPending(); shots = nil; loadedKey = nil }
+    }
+}

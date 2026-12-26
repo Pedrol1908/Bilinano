@@ -824,7 +824,7 @@ private struct PlaybackLayers:View {
                     ProgressView().tint(.white).padding(12).background(.black.opacity(0.7),in:.circle)
                 }
             }
-            if danmaku && !engine.bullets.isEmpty {
+            if danmaku && !engine.portraitClean && !engine.bullets.isEmpty {
                 let work = host.work(visible:hasBounds,firstFrame:engine.firstFrame,
                                      playing:engine.playing,buffering:engine.buffering,
                                      picture:engine.inPictureInPicture,audio:engine.audioOnly)
@@ -1028,13 +1028,22 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let askBas:((BasNavigation) -> Void)?
     private let basInput:Bool
     private let inlineSpeed:Bool?
+    private let portraitInput:Bool
+    private let portraitControls:Bool
+    private let portraitClean:Bool
+    private let portraitManipulating:((Bool) -> Void)?
     private let windowSwipe:PlayerWindowSwipe?
     private let windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)?
     @AppStorage("phoneExpansion") private var direction = 0
     init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false,
          bulletHost:BulletHostState = BulletHostState(),windowSwipe:PlayerWindowSwipe? = nil,
          windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil,inlineSpeed:Bool? = nil,basInput:Bool = false,
+         portraitInput:Bool = true,portraitControls:Bool = true,portraitClean:Bool = false,portraitManipulating:((Bool) -> Void)? = nil,
          askBas:((BasNavigation) -> Void)? = nil) {
+        self.portraitInput = portraitInput
+        self.portraitControls = portraitControls
+        self.portraitClean = portraitClean
+        self.portraitManipulating = portraitManipulating
         self.askBas = askBas
         self.basInput = basInput
         self.inlineSpeed = inlineSpeed
@@ -1061,7 +1070,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         native.delegate = context.coordinator
         let viewport = custom ? PlayerViewport(native) : nil
         viewport?.owner = engine
-        context.coordinator.install(native,viewport:viewport,inline:inlineSpeed != nil)
+        context.coordinator.install(native,viewport:viewport,inline:inlineSpeed != nil || (custom && engine.portraitPager))
         if let viewport {
             viewport.enhancementHost.update(native,engine:engine)
             return viewport
@@ -1076,7 +1085,9 @@ struct NativePlayer: UIViewControllerRepresentable {
         guard let controller = Self.native(container) else { return }
         context.coordinator.askBas = askBas
         context.coordinator.basInput = basInput
-        context.coordinator.updateInlineSpeed(inlineSpeed == true)
+        let pager = custom && engine.portraitPager
+        context.coordinator.setPortraitInput(pager && portraitInput,controls:portraitControls,clean:portraitClean,activity:portraitManipulating)
+        context.coordinator.updateInlineSpeed(pager ? portraitInput : inlineSpeed == true)
         guard engine.ownsDisplay(controller) else { return }
         controller.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && automaticPicture
         if controller.player !== activePlayer {
@@ -1134,6 +1145,117 @@ struct NativePlayer: UIViewControllerRepresentable {
         private weak var controller:AVPlayerViewController?
         private let pan = UIPanGestureRecognizer()
         private let wheel = UIPanGestureRecognizer()
+        // The vertical pager owns one-finger vertical motion. Its controls are
+        // siblings of this viewport, never children of the transformed video.
+        private var portraitInput = false
+        private var portraitControls = true
+        private var portraitClean = false
+        private var portraitReporting = false
+        private var portraitManipulating:((Bool) -> Void)?
+        private var portraitKey:String?
+        private var portraitTapVisit:ChapterSurfaceVisit?
+        private let portraitPan = UIPanGestureRecognizer()
+        private var portraitDown:ChapterSurfaceVisit?
+        private var portraitAnchor:(visit:ChapterSurfaceVisit,start:Double,duration:Double,size:CGSize)?
+        private var portraitSecond:Double = 0
+        private var portraitTick:TimeInterval = 0
+        private let ticks = UISelectionFeedbackGenerator()
+
+        private var canTouchPortrait:Bool {
+            guard engine.portraitPager,portraitInput,engine.ready,!engine.busy,engine.error == nil,
+                  !engine.live,!engine.audioOnly,!engine.storySwitching,engine.storyPrompt == nil,
+                  !engine.controlsLocked,!engine.inPictureInPicture,!engine.requestingPicture,
+                  !engine.dlna.active,!engine.dlna.busy,!engine.player.isExternalPlaybackActive,
+                  engine.ownsDisplay(controller),controller?.player === engine.player,
+                  let key = engine.source?.key,key == portraitKey,!UIAccessibility.isVoiceOverRunning,
+                  viewport?.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive else { return false }
+            return true
+        }
+        private func portraitActivity() {
+            guard engine.portraitPager else { return }
+            let busy = portraitInput && (portraitAnchor != nil || inlinePress != nil || pair != nil)
+            guard portraitReporting != busy else { return }
+            portraitReporting = busy
+            portraitManipulating?(busy)
+        }
+        func setPortraitInput(_ enabled:Bool,controls:Bool,clean:Bool,activity:((Bool) -> Void)?) {
+            guard engine.portraitPager else { return }
+            let key = engine.source?.key
+            let reset = (portraitInput && !enabled) || portraitKey != key
+            portraitInput = enabled
+            portraitControls = controls
+            portraitClean = clean
+            portraitManipulating = activity
+            portraitKey = key
+            if reset {
+                portraitTapVisit = nil
+                portraitDown = nil
+                endPortraitPan()
+                stopInlineHold()
+                if pair != nil { endPair(at:0,cancelled:true) }
+                tap.cancelCapture()
+                // Cancel the recognizer as well as its preview, so a gesture
+                // begun on a departing page cannot finish on the next page.
+                for gesture in [portraitPan,contacts,inlineHold,twice,tap] as [UIGestureRecognizer] {
+                    gesture.isEnabled = false
+                    gesture.isEnabled = true
+                }
+                portraitActivity()
+            }
+        }
+        private func endPortraitPan() {
+            let previous = portraitAnchor
+            portraitAnchor = nil
+            if let previous,previous.visit.key == engine.source?.key,engine.ownsDisplay(controller) {
+                engine.dragPreview = nil
+                engine.showFeedback(nil)
+            }
+            portraitActivity()
+        }
+        private var haptics:Bool {
+            UserDefaults.standard.object(forKey:OfficialVibration.master) as? Bool != false
+        }
+        @objc private func movePortraitPan(_ gesture:UIPanGestureRecognizer) {
+            guard gesture.state == .began || gesture.state == .changed || gesture.state == .ended,
+                  canTouchPortrait,engine.surfaceSeekable,let view = gesture.view,
+                  !contacts.multiple,pair == nil,inlinePress == nil,!engine.heldRate.pressing,
+                  let visit = portraitDown,visit.current(engine) else { endPortraitPan(); return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let size = view.bounds.size
+            if gesture.state == .began {
+                guard engine.clock.isFinite else { return }
+                let start = min(engine.duration,max(0,engine.clock))
+                portraitAnchor = (visit,start,engine.duration,size)
+                portraitSecond = floor(start)
+                portraitTick = now
+                if haptics { ticks.selectionChanged() }
+                tap.cancelCapture()
+                portraitActivity()
+            }
+            guard let anchor = portraitAnchor,anchor.visit == visit,anchor.size == size,
+                  anchor.duration == engine.duration,
+                  let target = ScreenDrag.target(start:anchor.start,duration:anchor.duration,
+                    dx:Double(gesture.translation(in:view).x),width:Double(size.width),
+                    fixed:UserDefaults.standard.integer(forKey:"fixedSwipeSeconds")),
+                  let seconds = Int(exactly:floor(target)),let duration = Int(exactly:floor(anchor.duration))
+            else { endPortraitPan(); return }
+            if gesture.state == .ended {
+                endPortraitPan()
+                if visit.current(engine),ScreenDrag.commit(start:anchor.start,target:target) {
+                    engine.surfaceSeek(target,session:visit.session)
+                }
+                return
+            }
+            if floor(target) != portraitSecond {
+                portraitSecond = floor(target)
+                if haptics,now-portraitTick >= 0.060 {
+                    ticks.selectionChanged()
+                    portraitTick = now
+                }
+            }
+            engine.dragPreview = target
+            engine.showFeedback(.message(Format.clock(seconds) + " / " + Format.clock(duration),"clock"),seconds:nil)
+        }
         private var contactVisit:ChapterSurfaceVisit?
         private var remoteSwipe:(visit:ChapterSurfaceVisit,anchor:Double,duration:Double)?
         private var wheelVisit:ChapterSurfaceVisit?
@@ -1191,7 +1313,8 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var pairWasFull = false
         private var pairValid:Bool {
             guard let host = viewport?.viewIfLoaded,let pairKey else { return false }
-            return pairVisit?.current(engine) == true && pairKey == engine.source?.key &&
+            return (!engine.portraitPager || canTouchPortrait) &&
+                pairVisit?.current(engine) == true && pairKey == engine.source?.key &&
                 pairSize == host.bounds.size && full == pairWasFull &&
                 !engine.controlsLocked && !engine.storySwitching && engine.storyPrompt == nil &&
                 !UIAccessibility.isVoiceOverRunning && PlayerZoomInput.allowsPinch(ready:engine.ready,
@@ -1209,7 +1332,8 @@ struct NativePlayer: UIViewControllerRepresentable {
                   inlineHold.view?.window?.windowScene?.activationState == .foregroundActive,
                   !UIAccessibility.isVoiceOverRunning,
                   UserDefaults.standard.object(forKey:"holdToSpeed") as? Bool != false else { return false }
-            let blocked = engine.dlna.active || engine.dlna.busy || engine.busy || engine.storySwitching || engine.storyPrompt != nil ||
+            let blocked = (engine.portraitPager && !canTouchPortrait) ||
+                engine.dlna.active || engine.dlna.busy || engine.busy || engine.storySwitching || engine.storyPrompt != nil ||
                 engine.error != nil || engine.selectedBullet != nil || engine.dragPreview != nil ||
                 engine.usingProjection || engine.player.isExternalPlaybackActive
             return InlineRate.permits(input:inlineInput,fullscreen:full || requested || expanded,
@@ -1228,6 +1352,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             inlinePress = nil
             inlineKey = nil
             session?.stopInlinePress(cancelled:cancelled)
+            portraitActivity()
         }
         @objc private func handleInlineHold(_ gesture:UILongPressGestureRecognizer) {
             if gesture.state == .ended { stopInlineHold(cancelled:engine.dlna.active || engine.dlna.busy); return }
@@ -1240,6 +1365,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 guard !engine.heldRate.pressing else { stopInlineHold(); return }
                 tap.cancelCapture()
                 inlinePress = FullscreenTools(engine:engine)
+                portraitActivity()
             } else if engine.heldRate.previous == nil {
                 stopInlineHold()
                 return
@@ -1273,7 +1399,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
             contacts.suppressSingle = { [weak self] active in
                 guard let self else { return }
-                if active { self.stopInlineHold() }
+                if active {
+                    self.stopInlineHold()
+                    if self.engine.portraitPager { self.endPortraitPan() }
+                }
+                if self.engine.portraitPager { self.portraitPan.isEnabled = !active }
                 self.inlineHold.isEnabled = !active
                 self.tools?.suppressSingleFinger(active)
                 self.tap.isEnabled = !active
@@ -1298,9 +1428,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
             engine.resumeZoomGesture()
             pairRate = engine.rate
-            let transform = ViewportGesture.allowsTransform(full:full,verticalVideo:engine.verticalVideo,
-                                                            locked:engine.controlsLocked)
-            pair = ViewportGesture(start:start,scale:engine.zoomScale,canZoom:transform,axis:full ? axis : 0)
+            let transform = engine.portraitPager || ViewportGesture.allowsTransform(full:full,
+                verticalVideo:engine.verticalVideo,locked:engine.controlsLocked)
+            pair = ViewportGesture(start:start,scale:engine.zoomScale,canZoom:transform,
+                                    axis:full && !engine.portraitPager ? axis : 0)
+            portraitActivity()
         }
         private func movePair(_ sample:ViewportGesture.Sample) {
             guard pairValid else { endPair(at:0,cancelled:true); return }
@@ -1319,7 +1451,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
         }
         private func endPair(at time:Double,cancelled:Bool) {
-            defer { pair = nil; pairKey = nil; pairVisit = nil }
+            defer { pair = nil; pairKey = nil; pairVisit = nil; portraitActivity() }
             guard let pair,let visit = pairVisit,visit.current(engine) else { chapterTaps = ChapterTap(); return }
             let valid = !cancelled && pairValid
             let size = viewport?.viewIfLoaded?.bounds.size ?? pairSize
@@ -1328,7 +1460,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 engine.finishZoom(snap:valid && pair.pinching && snap,width:Double(size.width),
                                   height:Double(size.height),animated:valid)
             }
-            guard valid,!engine.chapters.isEmpty,
+            guard valid,!engine.portraitPager,!engine.chapters.isEmpty,
                   UserDefaults.standard.object(forKey:"twoFingerChapter") as? Bool != false,
                   let fraction = pair.chapterFraction(elapsed:time-pairStarted,width:Double(size.width)) else {
                 chapterTaps = ChapterTap()
@@ -1407,6 +1539,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 engine.duration > 0 && UserDefaults.standard.object(forKey:"dmAdvanced") as? Bool != false
         }
         private var canSelectBullet:Bool {
+            (!engine.portraitPager || (!portraitClean && !PlayerZoom.zoomed(engine.zoomScale))) &&
             !engine.dlna.active && !engine.dlna.busy && engine.ownsDisplay(controller) && engine.ready && !engine.controlsLocked && !engine.inPictureInPicture &&
                 !engine.audioOnly && !engine.live && engine.error == nil && engine.selectedBullet == nil &&
                 engine.storyPrompt == nil && engine.dragPreview == nil && !engine.storySwitching &&
@@ -1414,8 +1547,12 @@ struct NativePlayer: UIViewControllerRepresentable {
                 UserDefaults.standard.object(forKey:"danmaku") as? Bool != false
         }
         @objc private func tapped() {
-            defer { tap.cancelCapture() }
+            defer { tap.cancelCapture(); portraitTapVisit = nil }
             guard !engine.controlsLocked,engine.storyPrompt == nil else { return }
+            if engine.portraitPager {
+                guard canTouchPortrait,portraitTapVisit?.current(engine) == true,inlinePress == nil,
+                      pair == nil,portraitAnchor == nil else { return }
+            }
             if canSelectBullet,canSeekButton,let layer = layers,
                layer.window?.windowScene?.activationState == .foregroundActive,
                let action = tap.buttonDestination(layer:layer,engine:engine) {
@@ -1430,13 +1567,24 @@ struct NativePlayer: UIViewControllerRepresentable {
                 engine.selectedBullet = selection
                 return
             }
-            engine.controlsPulse &+= 1
+            if engine.portraitPager { engine.portraitTap &+= 1 }
+            else { engine.controlsPulse &+= 1 }
         }
         func install(_ view:AVPlayerViewController,viewport:PlayerViewport?,inline:Bool = false) {
             self.viewport = viewport
             let host:UIView = viewport?.view ?? view.view
             if viewport != nil {
                 configurePair()
+                if engine.portraitPager {
+                    portraitPan.minimumNumberOfTouches = 1
+                    portraitPan.maximumNumberOfTouches = 1
+                    portraitPan.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+                    portraitPan.delegate = self
+                    portraitPan.addTarget(self,action:#selector(movePortraitPan(_:)))
+                    host.addGestureRecognizer(portraitPan)
+                    tap.require(toFail:portraitPan)
+                    twice.require(toFail:portraitPan)
+                }
                 tap.addTarget(self,action:#selector(tapped))
                 tap.cancelsTouchesInView = false
                 tap.require(toFail:twice)
@@ -1524,6 +1672,13 @@ struct NativePlayer: UIViewControllerRepresentable {
             if current { engine.inFullScreen = false }
         }
         func uninstall() {
+            if engine.portraitPager {
+                portraitInput = false
+                endPortraitPan()
+                if pair != nil { endPair(at:0,cancelled:true) }
+                portraitManipulating = nil
+                portraitPan.view?.removeGestureRecognizer(portraitPan)
+            }
             stopInlineHold()
             inlineHold.view?.removeGestureRecognizer(inlineHold)
             askBas = nil
@@ -1586,6 +1741,21 @@ struct NativePlayer: UIViewControllerRepresentable {
                     view.accessibilityTraits.contains(.adjustable) { return false }
                 node = view.superview
             }
+            if engine.portraitPager {
+                guard canTouchPortrait,let view = gestureRecognizer.view else { return false }
+                let start = touch.location(in:view)
+                if gestureRecognizer === portraitPan {
+                    let bottom:CGFloat = portraitControls && !portraitClean ? 140 : 56
+                    guard engine.surfaceSeekable,inlinePress == nil,!engine.heldRate.pressing,
+                          UserDefaults.standard.object(forKey:"screenDrags") as? Bool != false,
+                          start.x >= 48,start.x < view.bounds.width-48,
+                          start.y >= 48,start.y < view.bounds.height-bottom else { return false }
+                    portraitDown = ChapterSurfaceVisit(engine)
+                    return true
+                }
+                if start.y >= view.bounds.height-56 && portraitControls && !portraitClean { return false }
+                if gestureRecognizer === tap { portraitTapVisit = ChapterSurfaceVisit(engine) }
+            }
             if gestureRecognizer === contacts,contactVisit == nil || gestureRecognizer.numberOfTouches == 0 {
                 contactVisit = ChapterSurfaceVisit(engine)
             }
@@ -1606,6 +1776,17 @@ struct NativePlayer: UIViewControllerRepresentable {
             return true
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
+            if engine.portraitPager {
+                guard canTouchPortrait else { return false }
+                if gestureRecognizer === portraitPan {
+                    guard let view = portraitPan.view,portraitDown?.current(engine) == true,
+                          portraitPan.numberOfTouches == 1,!contacts.multiple,pair == nil,
+                          inlinePress == nil,!engine.heldRate.pressing else { return false }
+                    let offset = portraitPan.translation(in:view)
+                    return abs(offset.x) > 0 && abs(offset.x) >= abs(offset.y)*1.2
+                }
+                if gestureRecognizer === wheel { return false }
+            }
             if gestureRecognizer === inlineHold {
                 guard permitsInline,inlineHold.numberOfTouches == 1,let view = inlineHold.view,
                       contacts.state != .began,contacts.state != .changed else { return false }
@@ -1633,7 +1814,26 @@ struct NativePlayer: UIViewControllerRepresentable {
             return !engine.dlna.active && !engine.dlna.busy && axis != 0 && !engine.live &&
                 (landscape || full) && controller?.videoGravity == .resizeAspect
         }
-        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool { true }
+        private func isParentScroll(_ gesture:UIGestureRecognizer) -> Bool {
+            guard let scroll = gesture.view as? UIScrollView,gesture === scroll.panGestureRecognizer,
+                  let host = viewport?.viewIfLoaded else { return false }
+            return host.isDescendant(of:scroll)
+        }
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,
+                               shouldBeRequiredToFailBy otherGestureRecognizer:UIGestureRecognizer) -> Bool {
+            // Let the horizontal recognizer choose at UIKit's pan threshold.
+            // It fails immediately for a vertical drag, leaving paging free.
+            engine.portraitPager && gestureRecognizer === portraitPan && isParentScroll(otherGestureRecognizer)
+        }
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool {
+            if engine.portraitPager {
+                if isParentScroll(otherGestureRecognizer) { return false }
+                if gestureRecognizer === portraitPan && otherGestureRecognizer === inlineHold ||
+                    gestureRecognizer === inlineHold && otherGestureRecognizer === portraitPan { return false }
+            }
+            return true
+        }
         @objc private func chapterTap(_ gesture:UITapGestureRecognizer) {
             guard let view = gesture.view,view.bounds.width > 0,let visit = chapters.visit else { return }
             seekChapter(visit:visit,x:Double(gesture.location(in:view).x/view.bounds.width),at:ProcessInfo.processInfo.systemUptime)
@@ -1660,9 +1860,15 @@ struct NativePlayer: UIViewControllerRepresentable {
                 intended:engine.surfaceWillPause,playing:engine.surfacePlaying,buffering:engine.surfaceBuffering,
                 backward:settings.integer(forKey:"doubleTapBackwardSeconds"),
                 forward:settings.integer(forKey:"doubleTapForwardSeconds"),legacy:settings.integer(forKey:"jumpSeconds")) {
-            case .toggle: engine.surfaceToggle(session:visit.session)
+            case .toggle:
+                if engine.portraitPager,haptics { ticks.selectionChanged() }
+                engine.surfaceToggle(session:visit.session)
             case .seek(let seconds):
-                if let session = visit.session {
+                if engine.portraitPager {
+                    guard engine.surfaceSeekable else { return }
+                    if haptics { ticks.selectionChanged() }
+                    engine.surfaceSeek(engine.surfaceClock + Double(seconds),session:visit.session)
+                } else if let session = visit.session {
                     guard engine.surfaceSeekable else { return }
                     engine.surfaceSeek(engine.surfaceClock + Double(seconds),session:session)
                 } else { engine.doubleTapSeek(seconds,custom:tap.view != nil) }

@@ -70,6 +70,13 @@ struct StoryFeed: View {
     @State private var pager = PortraitSwitchPolicy()
     @State private var selected:String?
     @State private var scrolling = false
+    @State private var manipulating = false
+    @State private var chromeVisible = true
+    @State private var chromeModal = false
+    @State private var showEnhancement = false
+    @State private var scrubbing = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
     @State private var player = Transport()
     @State private var visible = false
     @State private var request:UUID?
@@ -173,7 +180,7 @@ struct StoryFeed: View {
         }
         .scrollPosition(id:$selected,anchor:.center)
         .scrollTargetBehavior(.paging)
-        .scrollDisabled(player.inPictureInPicture || player.requestingPicture)
+        .scrollDisabled(portraitBlocked || manipulating || scrubbing)
         .onScrollGeometryChange(for:PagePosition.self) { PagePosition($0) } action: { _,position in
             // A programmatic page change may complete without a phase transition.
             guard !scrolling,position.height > 0,!deck.rows.isEmpty else { return }
@@ -188,8 +195,10 @@ struct StoryFeed: View {
             if now == .interacting && old != .interacting { drags += 1 }
             #endif
             if now == .interacting { cancelFocus() }
-            scrolling = now != .idle
-            if !scrolling {
+            // Touch tracking alone must not cancel taps, horizontal seeks,
+            // pinch or long press before the scroll view chooses an axis.
+            scrolling = now != .idle && now != .tracking
+            if now == .idle,!manipulating,!scrubbing {
                 let position = PagePosition(context.geometry)
                 settled = position
                 settle(position)
@@ -200,10 +209,21 @@ struct StoryFeed: View {
         ScrollViewReader { reader in
             scrollingPages.task(id:focus?.id) { await align(reader) }
         }
+        .overlay { portraitProgress }
+        .onChange(of:player.portraitTap) { togglePortraitControls() }
+        .onChange(of:player.controlsPulse) { if !player.portraitClean { chromeVisible = true } }
+        .onChange(of:voiceOver) { if voiceOver { chromeVisible = true; player.portraitClean = false } }
+        .onChange(of:player.error) { if player.error != nil { chromeVisible = true; player.portraitClean = false } }
+        .onChange(of:pager.committed) { resetPortraitInput() }
+        .sheet(isPresented:$showEnhancement) { PrivacyGate { PlayerEnhancementPanel(engine:player) } }
+        .sheet(item:Binding(get:{ player.selectedBullet },set:{ player.selectedBullet = $0 })) { selection in
+            PrivacyGate { BulletMenu(selection:selection,engine:player) }
+                .onDisappear { player.bulletHits.release(selection.id) }
+        }
         .onChange(of:seriesKey) { enrich() }
         .onChange(of:expandCollections) { if expandCollections { enrich() } }
         .onChange(of:library.privacy.locked) {
-            if library.privacy.locked { choosing = false; choice = nil; cancelFocus() }
+            if library.privacy.locked { choosing = false; choice = nil; cancelFocus(); resetPortraitInput() }
             else { enrich() }
         }
         .sheet(isPresented:$choosing,onDismiss:chooseEpisode) {
@@ -295,6 +315,12 @@ struct StoryFeed: View {
     }
     private var options:some View {
         Menu {
+            Button(player.portraitClean ? "退出清屏" : "清屏播放") {
+                guard acceptsPortrait,!scrubbing,!manipulating else { return }
+                player.portraitClean.toggle()
+                chromeVisible = !player.portraitClean
+                if player.portraitClean { player.invalidateBulletTouch() }
+            }.disabled(!acceptsPortrait || voiceOver)
             Toggle("只看竖屏视频",isOn:$onlyVertical)
             if onlyVertical {
                 Picker("最低高宽比",selection:$ratio) {
@@ -317,11 +343,118 @@ struct StoryFeed: View {
             Label("竖屏播放设置",systemImage:"slider.horizontal.3")
         }
     }
+    private var portraitBlocked:Bool {
+        choosing || showEnhancement || chromeModal || player.selectedBullet != nil ||
+            library.privacy.locked || library.showLogin || player.inPictureInPicture || player.requestingPicture
+    }
+    private var acceptsPortrait:Bool {
+        active && !scrolling && !portraitBlocked && focus == nil && pendingDetail == nil
+    }
+    private var showChrome:Bool {
+        !player.portraitClean && (chromeVisible || voiceOver || player.error != nil)
+    }
+    private func resetPortraitInput() {
+        chromeVisible = true
+        manipulating = false
+        scrubbing = false
+        showEnhancement = false
+        player.portraitClean = false
+        player.selectedBullet = nil
+        player.dragPreview = nil
+        player.releaseSpeed(force:true)
+    }
+    private func togglePortraitControls() {
+        guard acceptsPortrait,!scrubbing,!manipulating else { return }
+        if player.portraitClean {
+            player.portraitClean = false
+            chromeVisible = true
+        } else { chromeVisible.toggle() }
+    }
+    @ViewBuilder private var portraitProgress:some View {
+        if let row = currentSlot,active,!player.portraitClean,!player.inFullScreen {
+            PortraitProgressBar(engine:player,row:row,
+                enabled:acceptsPortrait && !manipulating && deck.owns(player.original,slot:row),
+                scrubbing:$scrubbing)
+                .id(row.key)
+        }
+    }
+    private var episodeTitle:String? {
+        guard let value = series,value.available else { return nil }
+        return value.episodes.isEmpty ? "选集 · \(value.parts.count) P" : "选集 · " + value.season.title.or("合集")
+    }
+    @ViewBuilder private func portraitStatus(_ row:Media) -> some View {
+        VStack(spacing:8) {
+            if let error = player.error {
+                Text(error).font(.caption).lineLimit(3)
+                HStack {
+                    Button("重新播放") { if acceptsPortrait { player.retry() } }
+                    if player.canTryMP4 { Button("兼容播放") { if acceptsPortrait { player.switchToMP4() } } }
+                    if player.compatible { Button("恢复原线路") { if acceptsPortrait { player.returnFromMP4() } } }
+                }.buttonStyle(.bordered)
+            }
+            if let message = feed.message {
+                Button { request = UUID() } label: {
+                    Label(message + " · 重新加载",systemImage:"arrow.clockwise").font(.caption).lineLimit(2)
+                }.disabled(feed.busy)
+            } else if feed.busy && showChrome { ProgressView().tint(.white) }
+            if player.heldRate.locked {
+                Button {
+                    guard pager.committed == row.key else { return }
+                    player.releaseSpeed(force:true)
+                    player.showFeedback(nil)
+                } label: {
+                    Label(String(format:"%.2g× · 解除锁速",Double(player.rate)),systemImage:"lock.open.fill")
+                        .padding(.horizontal,14).frame(minHeight:44).background(.black.opacity(0.62),in:Capsule())
+                }.accessibilityIdentifier("portrait-unlock-rate")
+            }
+            if showChrome,!manipulating,PlayerZoom.zoomed(player.zoomScale) {
+                Button {
+                    guard pager.committed == row.key else { return }
+                    player.resetZoom(animated:true)
+                } label: {
+                    Label(zoomBadge ? String(format:"%.2f× · 还原",player.zoomScale) : "还原画面",
+                          systemImage:"arrow.down.right.and.arrow.up.left")
+                        .padding(.horizontal,14).frame(minHeight:44).background(.black.opacity(0.62),in:Capsule())
+                }.accessibilityIdentifier("portrait-reset-zoom")
+            }
+        }
+        .font(.subheadline.weight(.medium)).foregroundStyle(.white)
+        .padding(.horizontal,12).padding(.top,12)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+        .allowsHitTesting(acceptsPortrait && !scrubbing && !manipulating)
+    }
+    private func portraitButtons(_ row:Media) -> some View {
+        PortraitChrome(engine:player,item:row,visible:$chromeVisible,modal:$chromeModal,
+            enabled:active && !scrolling && focus == nil && !choosing && !showEnhancement &&
+                player.selectedBullet == nil && !scrubbing && !manipulating,
+            episodeLabel:episodeTitle,playbackValue:playbackValue(row),toggle:{
+                guard acceptsPortrait,pager.committed == row.key else { return }
+                if !deck.owns(player.original,slot:row) { activate(explicit:true) }
+                else { player.toggle() }
+            },episodes:{
+                guard acceptsPortrait,pager.committed == row.key,series?.available == true else { return }
+                choice = nil
+                choosing = true
+            },details:{
+                if acceptsPortrait,pager.committed == row.key { open(row) }
+            },enhance:{
+                guard acceptsPortrait,pager.committed == row.key,player.ownsVideoEnhancement else { return }
+                showEnhancement = true
+            })
+            .opacity(showChrome && !scrubbing && !manipulating ? 1 : 0)
+            .allowsHitTesting(showChrome && !scrubbing && !manipulating)
+    }
     private func page(_ row:Media,current:Bool) -> some View {
         ZStack(alignment:.bottomLeading) {
             Color.black
             if current {
-                NativePlayer(engine:player,landscape:false)
+                NativePlayer(engine:player,landscape:false,custom:true,
+                    portraitInput:acceptsPortrait && !scrubbing && deck.owns(player.original,slot:row),
+                    portraitControls:showChrome,portraitClean:player.portraitClean,
+                    portraitManipulating:{ inUse in
+                        guard pager.committed == row.key else { return }
+                        manipulating = inUse
+                    })
             }
             if !current || !player.firstFrame || !deck.owns(player.original,slot:row) {
                 Cover(row.cover).allowsHitTesting(false)
@@ -330,86 +463,21 @@ struct StoryFeed: View {
                 ProgressView().tint(.white).frame(maxWidth:.infinity,maxHeight:.infinity)
                     .allowsHitTesting(false)
             }
-            if current,active,!scrolling,!choosing,focus == nil,deck.owns(player.original,slot:row) {
-                WeakPlaybackBanner(engine:player)
+            if current {
+                if acceptsPortrait,!scrubbing,deck.owns(player.original,slot:row) {
+                    WeakPlaybackBanner(engine:player)
+                }
+                portraitButtons(row)
+                portraitStatus(row)
+                PlayerFeedbackLayer(engine:player).frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .allowsHitTesting(false)
+            } else {
+                VStack(alignment:.leading,spacing:6) {
+                    if !row.name.isEmpty { Text(row.name).font(.headline).lineLimit(1) }
+                    Text(row.title).lineLimit(2)
+                }.padding().padding(.bottom,72).foregroundStyle(.white).allowsHitTesting(false)
             }
-            VStack(alignment:.leading,spacing:9) {
-                if current && !player.inFullScreen {
-                    MissingSoundMenu(engine:player)
-                    if let currentSeries = series,currentSeries.available {
-                        Button {
-                            choice = nil
-                            choosing = true
-                        } label: {
-                            Label(currentSeries.episodes.isEmpty ? "选集 · \(currentSeries.parts.count) P" :
-                                  "选集 · " + currentSeries.season.title.or("合集"),systemImage:"rectangle.stack")
-                                .font(.subheadline.weight(.semibold)).lineLimit(1)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(scrolling || focus != nil || player.inPictureInPicture || player.requestingPicture)
-                        .accessibilityIdentifier("portrait-episodes")
-                    }
-                }
-                if !row.name.isEmpty { Text(row.name).font(.headline).lineLimit(1) }
-                Text(row.title).lineLimit(2)
-                if current {
-                    if let error = player.error {
-                        Text(error).font(.caption)
-                        HStack {
-                            Button("重新播放") { player.retry() }
-                            if player.canTryMP4 { Button("兼容播放") { player.switchToMP4() } }
-                            if player.compatible { Button("恢复原线路") { player.returnFromMP4() } }
-                        }.buttonStyle(.bordered)
-                    }
-                    if let message = feed.message {
-                        Button { request = UUID() } label: {
-                            Label(message + " · 重新加载",systemImage:"arrow.clockwise")
-                                .font(.caption).lineLimit(2)
-                        }.disabled(feed.busy)
-                    }
-                }
-                HStack(spacing:16) {
-                    if current {
-                        playButton(row)
-                        Button("详情和评论") { open(row) }.buttonStyle(.borderedProminent)
-                            .disabled(scrolling)
-                    }
-                    Spacer()
-                    if current && feed.busy { ProgressView().tint(.white) }
-                    Menu {
-                        if current {
-                            if player.compatible { Button("恢复原线路") { player.returnFromMP4() } }
-                            else {
-                                TrackControls(engine:player)
-                                if player.canTryMP4 { Button("兼容播放 · 公开 MP4") { player.switchToMP4() } }
-                            }
-                        }
-                        VideoMenu(item:row)
-                    } label: {
-                        Image(systemName:"ellipsis.circle").font(.title2).frame(width:44,height:44)
-                    }.accessibilityLabel("更多操作")
-                }
-            }
-            .padding()
-            .foregroundStyle(.white)
-            .background(LinearGradient(colors:[.clear,.black.opacity(0.82)],startPoint:.top,endPoint:.bottom))
-            .padding(.bottom,50)
         }
-    }
-    private func playButton(_ row:Media) -> some View {
-        let moving = player.playing || player.buffering
-        return Button {
-            guard active,!scrolling,pager.committed == row.key else { return }
-            if !deck.owns(player.original,slot:row) { activate(explicit:true) }
-            else if moving { player.pause() }
-            else { player.play() }
-        } label: {
-            Image(systemName:moving ? "pause.fill" : "play.fill")
-                .font(.title3).frame(width:44,height:44).background(.ultraThinMaterial,in:Circle())
-        }
-        .accessibilityIdentifier("story-play")
-        .accessibilityLabel(moving ? "暂停" : "播放")
-        .accessibilityValue(playbackValue(row))
     }
     private func playbackValue(_ row:Media) -> String {
         #if DEBUG && targetEnvironment(simulator)
@@ -427,6 +495,7 @@ struct StoryFeed: View {
     private func prepare() {
         player.stop()
         player.portraitPager = true
+        resetPortraitInput()
         request = nil
         pager = PortraitSwitchPolicy()
         settled = nil
@@ -500,6 +569,10 @@ struct StoryFeed: View {
         pager.remember(key:key,position:player.clock,play:play)
     }
     private func suspend() {
+        manipulating = false
+        scrubbing = false
+        player.releaseSpeed(force:true)
+        player.dragPreview = nil
         cancelFocus()
         guard visible,!player.inPictureInPicture,let key = pager.committed,owns(key) else { return }
         pager.suspend(key:key,play:player.relatedPlaybackIntent)

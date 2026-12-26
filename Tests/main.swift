@@ -10594,5 +10594,51 @@ func checkPlayerTelevisionRemote() {
 checkPlayerTelevisionRemote()
 
 
+
+// PortraitProgressBarLayoutPolicyTest, PortraitProgressSyncPolicyTest,
+// PortraitSeekUiSyncPolicyTest, SeekTickHapticPolicyTest and VideoProgressScrubbingPolicyTest.
+func checkPortraitProgress() {
+    typealias P = PortraitProgressPolicy
+    let phone = P.layout(width:393)
+    check(phone.touch == 48 && phone.thumb == 12 && phone.corner == 4 && phone.font == 18,"portrait phone touch targets")
+    check(phone.portraitY == -250 && phone.landscapeY == -124 && phone.idle == 2 && phone.dragging == 5,"portrait phone dimensions")
+    check(phone.inset(6) == 20 && phone.inset(48) == 48 && phone.touchHeight >= 44,"portrait insets use larger edge only")
+    let medium = P.layout(width:600)
+    check(medium.touch == 52 && medium.thumb == 13 && medium.corner == 5 && medium.font == 19,"portrait medium edge")
+    let tablet = P.layout(width:840)
+    check(tablet.touch == 56 && tablet.thumb == 14 && tablet.corner == 5 && tablet.font == 20,"portrait tablet layout")
+    let wide = P.layout(width:1600)
+    check(wide.touch == 64 && wide.thumb == 16 && wide.corner == 6 && wide.font == 22,"portrait ultra-wide layout")
+    check(P.preview(width:390,height:259,aspect:0.5) == nil,"portrait short screen uses text bubble")
+    let vertical = P.preview(width:390,height:812,aspect:9.0/16)
+    check(vertical?.width == 120 && vertical?.height == 213 && vertical?.offset == -250,"portrait vertical thumbnail")
+    let compact = P.preview(width:700,height:350,aspect:16.0/9)
+    check(compact?.width == 158 && compact?.height == 89 && compact?.offset == -137,"portrait low-height thumbnail")
+    check(P.left(x:-10,width:300,bubble:120) == 0 && P.left(x:400,width:300,bubble:120) == 180,"portrait thumbnail side clipping")
+    check(P.tilt(velocity:900) == 1.75 && P.tilt(velocity:-900) == -1.75 && P.tilt(velocity:.infinity) == 0,"portrait speed tilt")
+    check(!P.accepts(snapshot:"",snapshotCID:1,current:"",currentCID:1),"portrait no blank BVID sync")
+    check(P.accepts(snapshot:"BV1",snapshotCID:0,current:"BV1",currentCID:2),"portrait CID resolved later")
+    check(!P.accepts(snapshot:"BV1",snapshotCID:1,current:"BV1",currentCID:2),"portrait rejects different part")
+    check(!P.accepts(snapshot:"BV1",snapshotCID:1,current:"BV2",currentCID:1),"portrait rejects different video")
+    check(P.clamped(150,duration:120) == 120 && P.clamped(-8,duration:100) == 0 && P.clamped(42,duration:0) == 42,"portrait committed bounds")
+    check(P.holding(25,clock:1) && !P.holding(25,clock:24.5) && !P.holding(nil,clock:1),"portrait pending seek tolerance")
+    check(P.target(x:1,width:3,duration:2) == 0.667 && P.target(x:3,width:0,duration:20) == nil,"portrait rounds tap to millisecond")
+    guard var relative = P.Drag(origin:70,x:15,width:100,duration:100,relative:true,now:1),
+          var absolute = P.Drag(origin:70,x:15,width:100,duration:100,relative:false,now:1) else {
+        check(false,"portrait drag initialization")
+        return
+    }
+    check(relative.target == 70 && absolute.target == 15,"portrait independent drag origins")
+    check(relative.move(x:65,now:1.01) == nil && relative.target == 100,"portrait quick crossing rate limit")
+    check(relative.move(x:64,now:1.08) != nil && relative.target == 99,"portrait immediate reversal at end")
+    _ = relative.move(x:-80,now:1.3)
+    _ = relative.move(x:-78,now:1.5)
+    check(relative.target == 2,"portrait immediate reversal at start")
+    _ = absolute.move(x:80,now:1.1)
+    check(absolute.target == 80 && absolute.origin == 70,"portrait absolute horizontal target")
+}
+checkPortraitProgress()
+
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

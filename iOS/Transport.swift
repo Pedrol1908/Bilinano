@@ -1590,6 +1590,14 @@ private final class StereoTap {
     // The standalone vertical pager owns its queue. Never dispatch a page
     // completion to the detail player's playlist or related-video drawer.
     @ObservationIgnored var portraitPager = false
+    var portraitTap:UInt = 0
+    var portraitClean = false
+    var ownsVideoEnhancement:Bool {
+        guard seat.ownsDetail || portraitPager,let library,library.activeVideo === self,
+              historyScope == library.historyScope,owner == library.account?.id,
+              !library.privacy.locked,!live,!audioOnly else { return false }
+        return true
+    }
     private(set) var portraitEnd:UUID?
     func replayPortrait() {
         guard portraitPager,ready,!interruption.active,error == nil else { return }
@@ -4282,7 +4290,7 @@ private final class StereoTap {
 
     // A detached or floating host must never borrow the new display's output.
     var ambientDisplay:AVPlayerViewController? {
-        guard seat.ownsDetail,let display,display.player === player,
+        guard seat.ownsDetail || portraitPager,let display,display.player === player,
               let library,library.activeVideo === self,!library.privacy.locked,
               historyScope == library.historyScope,owner == library.account?.id else { return nil }
         return display
