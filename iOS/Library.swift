@@ -44,6 +44,7 @@ private struct Shelf: Codable {
     var notes: [Memo] = []
     var queue: [Media] = []
     var lastListen:ListenBookmark?
+    var listenNext:String?
     var recentSeasons:[Int]?
     var descendingSeasons:[Int]?
     var terms: [String] = []
@@ -287,6 +288,7 @@ private struct Shelf: Codable {
     }
     var notes: [Memo] { shelf.notes }
     private var watchQueue:[Media]?
+    private var watchNext:String?
     var listeningLater:Bool { watchQueue != nil }
     private var offlineQueue:[Media]?
     var listeningOffline:Bool { offlineQueue != nil }
@@ -575,6 +577,7 @@ private struct Shelf: Codable {
         let items = displayed.filter { $0.kind == .video }.distinct()
         guard let first = items.first else { return }
         if listeningOffline { endWatchQueue() }
+        watchNext = nil
         watchQueue = items
         openListenTab()
         listen(first)
@@ -582,6 +585,7 @@ private struct Shelf: Codable {
     func endWatchQueue() {
         listener.stop()
         watchQueue = nil
+        watchNext = nil
         offlineQueue = nil
         listener.watchLater = false
     }
@@ -601,24 +605,78 @@ private struct Shelf: Codable {
     }
     func enqueue(_ item: Media, play: Bool = false, jump:Int? = nil, online:Bool = false) {
         guard item.kind == .video else { return }
-        if !shelf.queue.contains(where: { $0.key == item.key }) { shelf.queue.append(item); save() }
+        if !shelf.queue.contains(where: { $0.key == item.key }) {
+            shelf.queue.append(item)
+            save()
+            if !temporaryListening { listener.listenOrderChanged() }
+        }
         if play {
             if temporaryListening { endWatchQueue() }
             openListenTab()
             listen(item,jump:jump,online:online)
         } else { message = temporaryListening ? "已加入原听视频队列，结束临时播放后可见" : "已加入听视频队列" }
     }
-    func removeQueued(_ item: Media) {
-        guard !listeningOffline else { return }
-        if listener.original?.key == item.key { listener.stop() }
-        if listeningLater {
-            watchQueue?.removeAll { $0.key == item.key }
-            if watchQueue?.isEmpty == true { endWatchQueue() }
-            return
+    private var listenSource:ListenQueuePolicy.Source {
+        listeningOffline ? .offline : (listeningLater ? .watchLater : .library)
+    }
+    private var nextListenKey:String? {
+        listeningOffline ? nil : (listeningLater ? watchNext : shelf.listenNext)
+    }
+    var listenVisit:ListenQueuePolicy.Visit {
+        .init(scope:historyScope,source:listenSource,keys:queue.map(\.key),
+              current:listener.original?.key,pending:nextListenKey)
+    }
+    private func acceptsListen(_ visit:ListenQueuePolicy.Visit) -> Bool {
+        ready && visit.scope.accepts(historyScope,loggedIn:account?.id) &&
+            (!temporaryListening || !privacy.locked) && visit == listenVisit
+    }
+    func selectListenRow(_ key:String,visit:ListenQueuePolicy.Visit) {
+        guard acceptsListen(visit),let item = queue.first(where:{ $0.key == key }) else { return }
+        if visit.current == key,listener.error == nil,activeVideo == nil {
+            // Keep the current AVPlayer, selected part and clock. Transport
+            // rewinds an ended item in play() and respects interruptions.
+            if listener.ready && !listener.toggleWillPause { listener.play() }
+            if listener.ready || listener.busy { return }
         }
-        if shelf.lastListen?.queueID == item.key { shelf.lastListen = nil }
-        shelf.queue.removeAll { $0.key == item.key }
-        save()
+        listen(item)
+    }
+    func editListenQueue(_ edit:ListenQueuePolicy.Edit,visit:ListenQueuePolicy.Visit) {
+        guard acceptsListen(visit),
+              let result = ListenQueuePolicy.edit(edit,rows:queue,visit:visit) else { return }
+        switch visit.source {
+        case .offline:return
+        case .watchLater:
+            // Only edit the local snapshot. Never mutate the remote list,
+            // the persisted queue or its resume bookmark.
+            if result.rows.isEmpty { endWatchQueue(); return }
+            watchQueue = result.rows
+            watchNext = result.pending
+        case .library:
+            var copy = shelf
+            copy.queue = result.rows
+            copy.listenNext = result.pending
+            if let id = copy.lastListen?.queueID,!result.rows.contains(where:{ $0.key == id }) {
+                copy.lastListen = nil
+            }
+            do {
+                try LibraryFiles.write(copy,name:shelfName)
+                shelf = copy
+            } catch {
+                message = "无法保存听视频队列，已保留原顺序"
+                return
+            }
+        }
+        listener.listenOrderChanged()
+        if case .insertNext = edit { message = "已设为听视频下一首" }
+    }
+    func consumeListenNext(_ key:String) {
+        guard nextListenKey == key else { return }
+        if listeningLater { watchNext = nil }
+        else if !listeningOffline { shelf.listenNext = nil; save() }
+    }
+    func listenDestination(_ direction:Int) -> Media? {
+        ListenQueuePolicy.destination(direction,rows:queue,current:listener.original?.key,
+                                      pending:nextListenKey,source:listenSource)
     }
     func resumeListenerOnEntry() {
         guard ready,tab == 3 else { return }
@@ -643,10 +701,7 @@ private struct Shelf: Codable {
         listener.start(item,library:self,audioOnly:true,jump:jump,online:online,cacheOnly:listeningOffline)
     }
     func next(_ offset: Int) {
-        let i = queue.firstIndex { $0.key == listener.original?.key }
-        if let index = WatchPlayback.index(current:i,count:queue.count,direction:offset,wrap:!temporaryListening) {
-            listen(queue[index])
-        }
+        if let item = listenDestination(offset) { listen(item) }
     }
     func refreshLater() async throws {
         guard let id = account?.id else { return }

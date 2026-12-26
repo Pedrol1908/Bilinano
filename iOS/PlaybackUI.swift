@@ -4606,6 +4606,7 @@ struct DetailPlayer: View {
                 }
                 if !engine.live {
                     Button { library.enqueue(entry) } label: { Label("加入听视频", systemImage: "headphones") }
+                    ListenInsertNextButton(item:entry)
                     Button(action:listenToVideo) { Label("转到听视频", systemImage: "play.circle") }
                     if !engine.offline {
                         Button("发送弹幕") {
@@ -4973,31 +4974,23 @@ struct Listen: View {
                 } else if library.listeningLater {
                     Section {
                         Button("结束稍后再看并返回原队列") { library.endWatchQueue() }
-                    } footer: { Text("按打开时已显示的顺序播放，到最后一项停止。原听视频队列已保留。") }
+                    } footer: { Text("按本次队列播放，到最后一项停止。调整顺序只在本次生效，稍后再看列表和原听视频队列均保留。") }
                 }
-                Section(library.listeningOffline ? "离线收听 · \(library.queue.count) 项" :
-                        library.listeningLater ? "稍后再看 · \(library.queue.count) 项" : "播放队列") {
-                    if library.queue.isEmpty { Empty("长按视频卡片，选择「加入听视频」", "headphones") }
-                    ForEach(library.queue, id: \.key) { item in
-                        Button { library.listen(item) } label: {
-                            HStack {
-                                Cover(item.cover).frame(width: 70,height: 45).clipShape(.rect(cornerRadius: 6))
-                                Text(item.title).font(.subheadline).lineLimit(2)
-                                Spacer()
-                                if item.key == engine.original?.key { Image(systemName: "waveform").foregroundStyle(.tint) }
-                            }
-                        }.buttonStyle(.plain).swipeActions {
-                            if !library.listeningOffline { Button("移除", role: .destructive) { library.removeQueued(item) } }
-                        }
-                    }
-                }
+                ListenQueueSection()
             }
             .navigationTitle("听视频")
             .onChange(of:library.ready && library.tab == 3,initial:true) {
                 library.resumeListenerOnEntry()
             }
             .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine) }
-            .toolbar { if engine.original != nil { Button("停止") { engine.stop() } } }
+            .toolbar {
+                if !library.listeningOffline && library.queue.count > 1 {
+                    ToolbarItem(placement:.topBarLeading) { EditButton() }
+                }
+                if engine.original != nil {
+                    ToolbarItem(placement:.topBarTrailing) { Button("停止") { engine.stop() } }
+                }
+            }
         }
     }
 }

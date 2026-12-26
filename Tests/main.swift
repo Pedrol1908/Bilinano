@@ -12570,5 +12570,65 @@ func thermalLayers899() {
 }
 thermalLayers899()
 
+
+
+func checkListenQueue900() {
+    typealias Policy = ListenQueuePolicy
+    let scope = HistoryScope(primary:42)
+    let rows = (1...4).compactMap { cid in
+        Media(Wire(["bvid":"BV1234567890","cid":cid,"title":"Part \(cid)"]))
+    }
+    guard rows.count == 4 else { check(false,"listen queue fixtures"); return }
+    let current = rows[2].key
+    func visit(_ items:[Media],_ pending:String? = nil,_ source:Policy.Source = .library) -> Policy.Visit {
+        .init(scope:scope,source:source,keys:items.map(\.key),current:current,pending:pending)
+    }
+    let base = visit(rows)
+    check(Policy.drop(IndexSet(integer:0),at:4,count:4)?.1 == 3 &&
+          Policy.drop(IndexSet(integer:3),at:0,count:4)?.1 == 0 &&
+          Policy.drop(IndexSet(integer:1),at:2,count:4) == nil &&
+          Policy.drop(IndexSet(integersIn:0...1),at:3,count:4) == nil &&
+          Policy.drop(IndexSet(integer:0),at:5,count:4) == nil,"listen queue drag gap conversion")
+    check(Policy.edit(.remove(current),rows:rows,visit:base) == nil &&
+          Policy.edit(.next(current),rows:rows,visit:base) == nil &&
+          Policy.edit(.remove(rows[1].key),rows:rows,visit:visit(rows,nil,.offline)) == nil,
+          "listen queue protects current and read-only cache")
+    guard let first = Policy.edit(.next(rows[0].key),rows:rows,visit:base) else {
+        check(false,"listen insert from earlier position"); return
+    }
+    check(first.rows.map(\.cid) == [2,3,1,4] && first.pending == rows[0].key,
+          "listen next does not skip or merge same-BV parts")
+    check(Policy.edit(.remove(rows[0].key),rows:first.rows,visit:base) == nil,
+          "listen stale menu cannot edit reordered rows")
+    guard let moved = Policy.edit(.move(current,3),rows:first.rows,visit:visit(first.rows,first.pending)) else {
+        check(false,"listen move current"); return
+    }
+    check(moved.rows.map(\.cid) == [2,1,4,3] && moved.pending == rows[0].key,
+          "listen current and explicit next survive reordering")
+    check(Policy.destination(1,rows:moved.rows,current:current,pending:moved.pending,source:.watchLater)?.cid == 1 &&
+          Policy.destination(-1,rows:moved.rows,current:current,pending:moved.pending,source:.watchLater)?.cid == 4 &&
+          Policy.destination(1,rows:moved.rows,current:current,pending:nil,source:.watchLater) == nil &&
+          Policy.destination(1,rows:moved.rows,current:current,pending:nil,source:.library)?.cid == 2 &&
+          Policy.destination(1,rows:moved.rows,current:current,pending:moved.pending,source:.offline) == nil,
+          "listen explicit next precedes end, former direction stays linear and only normal queue wraps")
+    let edited = visit(moved.rows,moved.pending)
+    let removed = Policy.edit(.remove(rows[0].key),rows:moved.rows,visit:edited)
+    check(removed?.rows.map(\.cid) == [2,4,3] && removed?.pending == nil,"listen removing pending key cancels it")
+    let kept = Policy.edit(.keepCurrent,rows:moved.rows,visit:edited)
+    check(kept?.rows.map(\.cid) == [3] && kept?.pending == nil,"listen clear retains only current")
+    var external = rows[0]
+    external.cid = 5
+    check(Policy.edit(.insertNext(external),rows:rows,visit:base)?.rows.map(\.cid) == [1,2,3,5,4] &&
+          Policy.edit(.insertNext(rows[0]),rows:rows,visit:base)?.rows == first.rows &&
+          Policy.edit(.insertNext(external),rows:rows,visit:visit(rows,nil,.watchLater)) == nil,
+          "listen card inserts once and cannot contaminate temporary playlists")
+    let stopped = Policy.Visit(scope:scope,source:.library,keys:base.keys,current:nil,pending:nil)
+    check(!stopped.canClear && Policy.edit(.keepCurrent,rows:rows,visit:stopped) == nil &&
+          Policy.edit(.next(rows[0].key),rows:rows,visit:stopped) == nil,"listen stopped queue has no current slot")
+    let switched = Policy.Visit(scope:HistoryScope(primary:42),source:.library,keys:base.keys,current:current,pending:nil)
+    check(switched != base && visit(rows,nil,.watchLater) != base,"listen account session and temporary visit identity")
+}
+checkListenQueue900()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -2433,5 +2433,14 @@
     "design-system/src/main/java/com/android/purebilibili/core/ui/adaptive/DeviceThermalBudgetPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/SpecialDanmakuThermalPolicyTest.kt",
     "design-system/src/test/java/com/android/purebilibili/core/ui/adaptive/DeviceThermalBudgetPolicyTest.kt"
+  ],
+  "ListenQueuePolicy.swift ListenQueueSection.swift PlaybackUI.swift Library.swift Transport.swift Design.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/ListenVideoScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/AudioModeMusicPlayer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/MusicPlayerContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/viewmodel/ListenVideoViewModel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/library/ListenVideoLibraryPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/screen/ListenVideoLayoutPolicyTest.kt"
   ]
 }

@@ -2820,6 +2820,7 @@ private final class StereoTap {
         self.continuing = continuing
         onlineRequested = online
         original = input
+        if audioOnly,library.listener === self { library.consumeListenNext(input.key) }
         queueRevision = library.videoQueue.revision
         queuePartOrigin = partOrigin
         obsoleteQueuePart = nil
@@ -6013,9 +6014,7 @@ private final class StereoTap {
               ready,!busy,!storySwitching,storyPrompt == nil,source.interactive != true,
               !usingProjection,!externalVideo,!interruption.active,error == nil else { return nil }
         if audioOnly {
-            let index = library.queue.firstIndex { $0.key == original?.key }
-            return library.queue.count > 1 && WatchPlayback.index(current:index,count:library.queue.count,
-                direction:next ? 1 : -1,wrap:!library.temporaryListening) != nil ? .listen : nil
+            return library.queue.count > 1 && library.listenDestination(next ? 1 : -1) != nil ? .listen : nil
         }
         // A part precedes the playlist. Explicit remote actions can step even
         // with auto-advance disabled, but never play an unsolicited suggestion.
@@ -6213,6 +6212,9 @@ private final class StereoTap {
         refreshTelevisionRemote()
     }
 
+    func listenOrderChanged() {
+        if audioOnly,controlsThisSession { updateNowPlaying() }
+    }
     private func updateNowPlaying() {
         guard controlsThisSession,let library else { return }
         if televisionRemoteID != dlna.sessionID {

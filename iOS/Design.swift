@@ -97,6 +97,7 @@ struct VideoMenu: View {
                 }.disabled(library.changing.contains(item.id))
             }
             Button { library.enqueue(item) } label: { Label("加入听视频", systemImage: "headphones") }
+            ListenInsertNextButton(item:item)
             Menu("首页不感兴趣") {
                 Button("这个视频") { hiddenBvids = HomeNotInterested.add(item.bv,to:hiddenBvids) }
                 if item.mid > 0 { Button("这个 UP 主") { hiddenMids = HomeNotInterested.add(mid:item.mid,to:hiddenMids) } }
