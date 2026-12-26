@@ -11,6 +11,7 @@ struct BulletPreferences: View {
     @AppStorage("dmScroll") private var scroll = false
     @AppStorage("dmColor") private var color = false
     @AppStorage("dmScale") private var scale = 1.0
+    @AppStorage("dmFontWeight") private var typeWeight = DanmakuTypeface.standard
     @AppStorage("dmDuration") private var duration = DanmakuFlow.defaultScroll
     @AppStorage("dmStaticDuration") private var pinnedDuration = DanmakuFlow.defaultPinned
     @AppStorage("dmSpeed") private var speedFactor = 1.0
@@ -63,6 +64,10 @@ struct BulletPreferences: View {
             Section("样式") {
                 control("不透明度",$opacity,0.2...1)
                 control("文字缩放",$scale,0.6...2)
+                Stepper(value:$typeWeight,in:1...9) {
+                    Text("弹幕字重 \(typeWeight)").fontWeight(DanmakuTypeface.weight(typeWeight))
+                }
+                .accessibilityIdentifier("danmaku-font-weight")
                 control("显示区域",$area,0.2...1)
             }
             timingControls
@@ -89,6 +94,7 @@ struct BulletPreferences: View {
             }
             Button("恢复默认样式") {
                 scale = 1
+                typeWeight = DanmakuTypeface.standard
                 duration = DanmakuFlow.defaultScroll
                 pinnedDuration = DanmakuFlow.defaultPinned
                 speedFactor = 1

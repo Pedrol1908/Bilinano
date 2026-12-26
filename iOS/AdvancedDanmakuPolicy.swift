@@ -4,6 +4,33 @@ import Foundation
 import CoreGraphics
 
 
+// DanmakuSettingsPolicy, DanmakuConfig and BasScenePainter (BiliPai 697).
+// This is a typeface setting. A bullet's cloud weight belongs to filtering.
+enum DanmakuTypeface {
+    static let standard = 5
+    static func level(_ preference:Int,bold:Bool = false) -> Int {
+        min(9,max(bold ? 7 : 1,preference))
+    }
+    enum Family:Sendable,Equatable {
+        case sans,serif,monospaced,condensed
+        init(_ name:String?) {
+            // Resolve the authored family once, before the first frame. Never
+            // look up fonts on the network or treat a BAS value as a file.
+            switch name?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased() ?? "" {
+            case "serif": self = .serif
+            case "monospace","serif-monospace": self = .monospaced
+            case "sans-serif-condensed": self = .condensed
+            default: self = .sans // includes SimHei and the button default
+            }
+        }
+    }
+    // The same rounded width is used by the glyph layer, child transforms
+    // and button hit map. Preserve the caller's existing drawing limits.
+    static func layout(_ metrics:CGSize) -> CGSize {
+        CGSize(width:max(1,metrics.width.rounded(.up)),height:metrics.height)
+    }
+}
+
 // BasScenePainter uses AndroidX PathParser for BAS d strings. Keep these
 // commands local to BAS: do not expand the XML mask parser's accepted input.
 private struct BasPathData {
@@ -450,6 +477,10 @@ struct BasScene:Sendable,Equatable {
         var children:[Int] = []
         func number(_ key:String,_ fallback:Double = 0) -> Double { attributes[key]?.number ?? fallback }
         var button = false
+        var typeFamily:DanmakuTypeface.Family = .sans
+        func typeLevel(_ preference:Int) -> Int {
+            DanmakuTypeface.level(preference,bold:number("bold",button ? 0 : 1) != 0)
+        }
         var content:String { attributes[button ? "text" : "content"]?.text ?? "请输入内容" }
         var destinationMS:Int? {
             guard button,let time = attributes["target"],time.link == nil else { return nil }
@@ -1079,6 +1110,7 @@ struct BasScene:Sendable,Equatable {
             for (key,raw) in definition.fields { attributes[key] = try checked(raw,key:key) }
             var element = Element(name:id,attributes:attributes)
             element.button = definition.button
+            element.typeFamily = .init(attributes["fontFamily"]?.text)
             if vector {
                 guard let d = attributes["d"]?.text,
                       let path = paths[d] ?? Vector.makePath(d) else { throw Invalid.script }

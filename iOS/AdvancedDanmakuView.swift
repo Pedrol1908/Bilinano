@@ -2,11 +2,36 @@
 import SwiftUI
 
 
+extension DanmakuTypeface {
+    static func weight(_ value:Int) -> Font.Weight {
+        switch level(value) {
+        case 1: return .ultraLight
+        case 2: return .thin
+        case 3: return .light
+        case 4: return .regular
+        case 5: return .medium
+        case 6: return .semibold
+        case 7: return .bold
+        case 8: return .heavy
+        default: return .black
+        }
+    }
+    static func font(size:CGFloat,level:Int,family:Family = .sans) -> Font {
+        let stroke = weight(level)
+        switch family {
+        case .sans: return .system(size:size,weight:stroke)
+        case .serif: return .system(size:size,weight:stroke,design:.serif)
+        case .monospaced: return .system(size:size,weight:stroke,design:.monospaced)
+        case .condensed: return Font.system(size:size,weight:stroke).width(.condensed)
+        }
+    }
+}
+
 // BasScenePainter. The caller supplies the letterboxed viewport, unshifted
 // media time, global opacity, and the same thermal sampling as mode 7.
 private extension BasScene {
     func draw(_ index:Int,ms:Int,in context:GraphicsContext,container:CGSize,stage:CGRect,
-              fontScale:Double,tint:Int?,budget:inout Int,visits:inout Int,
+              fontScale:Double,typeWeight:Int,tint:Int?,budget:inout Int,visits:inout Int,
               start:Double,buttons:inout [BulletHitMap.Button],world:Double = 1,parent:World = World()) {
         guard budget > 0,visits > 0 else { return }
         visits -= 1
@@ -43,14 +68,15 @@ private extension BasScene {
             }
             return
         }
+        let size = CGFloat(min(256,max(0.01,frame.font * fontScale)))
+        let font = DanmakuTypeface.font(size:size,level:node.typeLevel(typeWeight),family:node.typeFamily)
         if node.button {
             guard budget >= 2 else { return }
-            let size = CGFloat(min(256,max(0.01,frame.font * fontScale)))
             let rgba = Color(pai:tint ?? Int(node.number("textColor")))
-            let text = Text(verbatim:frame.text).font(.system(size:size,weight:.regular))
+            let text = Text(verbatim:frame.text).font(font)
                 .foregroundColor(rgba.opacity(min(1,max(0,node.number("textAlpha",1)))))
             let resolved = layer.resolve(text)
-            let glyphs = resolved.measure(in:CGSize(width:4096,height:2048))
+            let glyphs = DanmakuTypeface.layout(resolved.measure(in:CGSize(width:4096,height:2048)))
             guard let layout = node.buttonLayout(frame,glyphs:glyphs,stage:stage,tint:tint) else { return }
             budget -= 2
             let box = CGSize(width:glyphs.width+40,height:glyphs.height+20)
@@ -68,17 +94,15 @@ private extension BasScene {
             let basis = parent.placing(frame,box:box,anchorX:0,anchorY:0)
             for child in node.children {
                 draw(child,ms:ms,in:layer,container:box,stage:stage,fontScale:fontScale,
-                     tint:tint,budget:&budget,visits:&visits,start:start,buttons:&buttons,
+                     typeWeight:typeWeight,tint:tint,budget:&budget,visits:&visits,start:start,buttons:&buttons,
                      world:world * frame.scale,parent:basis)
             }
             return
         }
         layer.opacity *= min(1,frame.alpha)
-        let size = min(256,max(0.01,frame.font * fontScale))
-        let font = Font.system(size:CGFloat(size),weight:node.number("bold",1) != 0 ? .bold : .medium)
         let text = Text(verbatim:frame.text).font(font)
         let resolved = layer.resolve(text.foregroundColor(Color(pai:tint ?? frame.color)))
-        let measured = resolved.measure(in:CGSize(width:16384,height:8192))
+        let measured = DanmakuTypeface.layout(resolved.measure(in:CGSize(width:16384,height:8192)))
         var box = measured
         if let width,let height { box = CGSize(width:width,height:height) }
         guard box.width >= 0,box.height >= 0,box.width <= 16384,box.height <= 8192,
@@ -123,7 +147,7 @@ private extension BasScene {
         // and world axes, without flattening its descendants into the filter.
         for child in node.children {
             draw(child,ms:ms,in:layer,container:box,stage:stage,fontScale:fontScale,
-                 tint:tint,budget:&budget,visits:&visits,start:start,buttons:&buttons,
+                 typeWeight:typeWeight,tint:tint,budget:&budget,visits:&visits,start:start,buttons:&buttons,
                  world:world * frame.scale,parent:basis)
         }
     }
@@ -140,13 +164,14 @@ struct AdvancedBulletCanvas:View,Equatable {
     let issued:UInt64
     let showButtons:Bool
     let scale:Double
+    let typeWeight:Int
 
     // The same frozen time in the same prepared window has identical rows.
     // Avoid traversing the path arrays or repainting on ordinary-only pulses.
     nonisolated static func == (lhs:Self,rhs:Self) -> Bool {
         lhs.hits === rhs.hits && lhs.owner == rhs.owner && lhs.showButtons == rhs.showButtons &&
         lhs.revision == rhs.revision && lhs.options == rhs.options && lhs.media == rhs.media &&
-            lhs.videoBounds == rhs.videoBounds && lhs.scale == rhs.scale
+            lhs.videoBounds == rhs.videoBounds && lhs.scale == rhs.scale && lhs.typeWeight == rhs.typeWeight
     }
     var body:some View {
         Canvas { context,size in
@@ -155,7 +180,7 @@ struct AdvancedBulletCanvas:View,Equatable {
                 videoBounds.minX.isFinite && videoBounds.minY.isFinite &&
                 videoBounds.width.isFinite && videoBounds.height.isFinite
             let bounds = valid ? videoBounds : CGRect(origin:.zero,size:size)
-            let font = Font.system(size:AdvancedDanmaku.fontSize(scale:scale),weight:.medium)
+            let font = DanmakuTypeface.font(size:AdvancedDanmaku.fontSize(scale:scale),level:typeWeight)
             context.clip(to:Path(bounds))
             var buttons:[BulletHitMap.Button] = []
             var remaining = 48,visits = 192
@@ -165,7 +190,8 @@ struct AdvancedBulletCanvas:View,Equatable {
                 else { continue }
                 for root in scene.roots {
                     scene.draw(root,ms:ms,in:context,container:bounds.size,stage:bounds,
-                               fontScale:scale.isFinite ? min(2,max(0.3,scale)) : 1,tint:row.basOverride,budget:&remaining,visits:&visits,
+                               fontScale:scale.isFinite ? min(2,max(0.3,scale)) : 1,
+                               typeWeight:typeWeight,tint:row.basOverride,budget:&remaining,visits:&visits,
                                start:row.start,buttons:&buttons)
                 }
             }

@@ -1475,6 +1475,7 @@ struct BulletOverlay: View {
     @AppStorage("dmScroll") private var scroll = false
     @AppStorage("dmColor") private var color = false
     @AppStorage("dmScale") private var scale = 1.0
+    @AppStorage("dmFontWeight") private var typeWeight = DanmakuTypeface.standard
     @AppStorage("dmDuration") private var duration = DanmakuFlow.defaultScroll
     @AppStorage("dmStaticDuration") private var pinnedDuration = DanmakuFlow.defaultPinned
     @AppStorage("dmSpeed") private var speedFactor = 1.0
@@ -1519,6 +1520,7 @@ struct BulletOverlay: View {
         let special = timeline?.advanced.sample(at:media)
         // Read the preferences during body evaluation. A slider change while
         // paused can repaint without downloading or filtering the timeline.
+        let face = DanmakuTypeface.level(typeWeight)
         let flow = DanmakuFlow(duration:duration,pinnedDuration:pinnedDuration,speedFactor:speedFactor,
             fixedVelocity:fixedVelocity,staticToScroll:staticToScroll,displayScale:Double(displayScale),
             playbackRate:playbackRate)
@@ -1527,13 +1529,13 @@ struct BulletOverlay: View {
         Canvas { context,size in
             guard let timeline,let special,size.width > 0,size.height > 0 else { return }
             draw(timeline,issued:issued,in:&context,size:size,clock:clock,special:special,owner:owner,
-                 timing:flow.timing(width:Double(size.width)))
+                 timing:flow.timing(width:Double(size.width)),face:face)
         }
         .overlay {
             if let special,!special.items.isEmpty || (owner != nil && (timeline?.advanced.count ?? 0) > 0) {
                 AdvancedBulletCanvas(rows:special.items,revision:key.revision,options:options,
                     media:media,videoBounds:videoBounds,hits:hits,owner:owner,issued:issued,
-                    showButtons:opacity > 0,scale:scale).equatable()
+                    showButtons:opacity > 0,scale:scale,typeWeight:face).equatable()
             }
         }
         .task(id:key) {
@@ -1559,7 +1561,7 @@ struct BulletOverlay: View {
 
     private func draw(_ timeline:BulletPresentation,issued:UInt64,in context:inout GraphicsContext,size:CGSize,
                       clock:DanmakuPlaybackTime,special:TimedDanmakuWindow<Bullet>.Frame,owner:UUID?,
-                      timing:DanmakuFlow.Timing) {
+                      timing:DanmakuFlow.Timing,face:Int) {
         var visibleCount = 0
         let cursor = clock.ordinaryCursor
         let viewport = Double(size.width)
@@ -1587,9 +1589,11 @@ struct BulletOverlay: View {
         }
         standard.addFilter(.shadow(color:.black.opacity(0.9),radius:1,x:1,y:1))
         let frozen = owner != nil ? hits?.frozen(revision:timeline.revision,size:size,owner:owner) : nil
+        let normal = DanmakuTypeface.weight(face)
+        let emphasized = DanmakuTypeface.weight(max(8,face)) // preserve plugin emphasis
         func styled(_ row:Bullet) -> Text {
             Text(row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
-                weight:row.bold ? .heavy : .semibold)).foregroundColor(Color(pai:row.color))
+                weight:row.bold ? emphasized : normal)).foregroundColor(Color(pai:row.color))
         }
         for row in timeline.active(at:cursor,duration:timing.lookback) {
             let pinned = timing.isPinned(row.mode)

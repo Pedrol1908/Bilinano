@@ -10875,5 +10875,38 @@ do {
 }
 
 
+
+func checkDanmakuTypeface() {
+    typealias Face = DanmakuTypeface
+    check(Face.standard == 5 && Face.level(Int.min) == 1 && Face.level(Int.max) == 9 &&
+          (1...9).allSatisfy { Face.level($0) == $0 },
+          "danmaku user typeface preserves nine levels and clamps before applying bold")
+    let normal = BasScene.parse(#"def text a {content="A"}"#)?.elements.first
+    let label = BasScene.parse(#"def button b {text="B" target=seek {time=2s}}"#)?.elements.first
+    check(normal?.typeLevel(1) == 7 && normal?.typeLevel(9) == 9 && normal?.typeFamily == .sans &&
+          label?.typeLevel(1) == 1 && label?.typeLevel(8) == 8 && label?.destinationMS == 2000,
+          "BAS text is bold by default and button text follows the user's weight")
+    let authored = BasScene.parse(#"def text t {content="x" fontFamily="serif" bold=0}"#)?.elements.first
+    check(authored?.typeFamily == .serif && authored?.typeLevel(2) == 2 && authored?.typeLevel(8) == 8 &&
+          Face.Family(" monospace ") == .monospaced && Face.Family("sans-serif-condensed") == .condensed &&
+          Face.Family("SimHei") == .sans && Face.Family("unknown") == .sans,
+          "BAS family and explicit nonbold text survive materialization with a safe fallback")
+    check(BasScene.parse(#"def button b {fontFamily="serif"}"#) == nil &&
+          BasScene.parse(#"def button b {bold=1}"#) == nil,
+          "font support keeps button properties within the BAS grammar")
+    let glyphs = Face.layout(CGSize(width:11.25,height:18))
+    let frame = label?.frame(0,width:300,height:100,stage:300)
+    let box = frame.flatMap { label?.buttonLayout($0,glyphs:glyphs,stage:CGRect(x:0,y:0,width:300,height:100)) }
+    check(Face.layout(.zero).width == 1 && glyphs.width == 12 && box?.rect.width == 52 &&
+          box?.rect.height == 38 && box?.destination == 2000,
+          "BAS rounded glyph layout and target area share the same padded button box")
+    let saved = try? ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"danmaku":{"dmWeight":11,"dmFontWeight":3}}}"#.utf8))
+    let out = try? ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"danmaku":{"dmFontWeight":10}}}"#.utf8))
+    check(saved?["dmWeight"] as? Int == 11 && saved?["dmFontWeight"] as? Int == 3 &&
+          out != nil && out?["dmFontWeight"] == nil,
+          "font weight and cloud threshold are independent backed-up settings")
+}
+checkDanmakuTypeface()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

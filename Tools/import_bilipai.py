@@ -205,7 +205,7 @@ out("iOS/Generated.swift", "\n".join([*rows, "}"]))
 # The mapping is produced from git objects, including with a sparse checkout.
 ports = {
     "OfficialVibrationPolicy.swift OfficialVibrationPlayer.swift": "OfficialVibrationTrackParser OfficialVibrationTrackPlayer VideoResponse PlayerInfoResponse VideoPlaybackUseCase VideoPlaybackViewModel SettingsManager AnimationSettingsScreen",
-    "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift": "DanmakuParser AdvancedDanmakuData AdvancedDanmakuOverlay SpecialDanmakuThermalPolicy DanmakuPlaybackSyncPolicy BasEasing BasLexer BasModels BasScriptParser BasTimeline BasDanmakuOverlay BasScenePainter BasDanmakuFilterPolicy",
+    "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift": "DanmakuParser AdvancedDanmakuData AdvancedDanmakuOverlay SpecialDanmakuThermalPolicy DanmakuPlaybackSyncPolicy BasEasing BasLexer BasModels BasScriptParser BasTimeline BasDanmakuOverlay BasScenePainter BasDanmakuFilterPolicy DanmakuSettingsPolicy DanmakuConfig DanmakuSettingsPanel",
     "DanmakuActionPolicy.swift DanmakuActions.swift": "ApiClient DanmakuRepository DanmakuThumbupResponse SendDanmakuResponse DanmakuManager VideoPlaybackViewModel VideoDetailOverlayHost DanmakuContextMenu DanmakuReportForm PiliDanmakuReportActions",
     "OfflineSponsorPolicy.swift": "DownloadSponsorSnapshot OfflineSponsorPlayback PlayerVolumeController DownloadManager DownloadTask SponsorBlockPlugin LocalSponsorDetector LocalSponsorStore SponsorBlockPlaybackSession SponsorBlockSegmentLoader",
     "SponsorFeedPolicy.swift SponsorFeedBadge.swift": "SponsorBlockSegmentLoader SponsorBlockServerCooldown SponsorBlockRepository SponsorFeedBadge IdUtils SponsorBlockConfigStore SponsorBlockModels VideoCard RelatedVideoItem PlayerUpNextAndDrawerOverlays",
@@ -327,6 +327,7 @@ ports["PortraitPreloadPolicy.swift PortraitWarmPlayer.swift"] = "PortraitVideoLo
 ports["GoogleCastPolicy.swift PlayerGoogleCast.swift"] = "CastOptionsProvider GoogleCastRouteManager GoogleCastRoutePolicy GoogleCastPlugin Media3CastPlaybackController CastPluginApi VideoPlayerOverlay"
 ports["PlayerDLNAProtocolPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift"] = "CastOptionsProvider GoogleCastRouteManager GoogleCastRoutePolicy GoogleCastPlugin Media3CastPlaybackController CastPluginApi VideoPlayerOverlay"
 ports["InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift ChapterControls.swift Transport.swift Preferences.swift"] = "PortraitDetailPresentationPolicy LargeScreenVideoLayoutPolicy TabletVideoLayoutPolicy VideoDetailPhoneInlineLayout VideoDetailInlineCollapseState VideoDetailInlineCollapseMotion PlayerCollapseAutoPausePolicy PlayerCollapsePlaybackEffect VideoDetailTransitionPolicy CollapsedPlayerControls VideoDetailScreenStateHolder"
+ports["PlaybackUI.swift PlayerTools.swift Preferences.swift AdvancedDanmakuView.swift"] = "DanmakuSettingsPolicy DanmakuConfig DanmakuSettingsPanel AdvancedDanmakuOverlay BasDanmakuOverlay BasScenePainter BasScriptParser"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -334,6 +335,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackUI.swift PlayerTools.swift Preferences.swift AdvancedDanmakuView.swift": ["DanmakuSettingsMappingPolicyTest", "DanmakuSettingsPanelPolicyTest"],
     "InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift ChapterControls.swift Transport.swift Preferences.swift": ["PortraitDetailPresentationPolicyTest", "LargeScreenVideoLayoutPolicyTest", "TabletVideoLayoutPolicyTest", "VideoDetailInlineCollapseStateTest", "VideoDetailInlineCollapseMotionTest", "PlayerCollapseAutoPausePolicyTest"],
     "PlayerDLNAProtocolPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift": ["VideoPlayerOverlayCastPolicyTest"],
     "GoogleCastPolicy.swift PlayerGoogleCast.swift": ["CastOptionsProviderPolicyTest", "GoogleCastMediaLoaderTest", "GoogleCastRoutePolicyTest", "Media3CastPlaybackPolicyTest", "GoogleCastPluginTest"],
@@ -362,7 +364,7 @@ for target, cases in {
     "SubtitlePolicy.swift SubtitleUI.swift Preferences.swift": ["SubtitleWordTimingTest", "PiliSubtitleSessionTest"],
     "CachePolicy.swift CacheTransfer.swift CacheViews.swift": ["OfflineEpisodeQueuePolicyTest"],
     "Library.swift": ["AudioLibraryPolicyTest", "VideoInteractionStatusCacheTest"],
-    "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift": ["BasDurationTest", "BasLexerTest", "BasPathFrameTest", "BasScriptParserTest", "BasTimelineTest", "BasDanmakuFilterPolicyTest"],
+    "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift": ["BasDurationTest", "BasLexerTest", "BasPathFrameTest", "BasScriptParserTest", "BasTimelineTest", "BasDanmakuFilterPolicyTest", "DanmakuSettingsPolicyTest"],
     "OfficialVibrationPolicy.swift OfficialVibrationPlayer.swift": ["OfficialVibrationTrackParserTest"],
     "SleepTimerPolicy.swift": ["SleepTimerFadePolicyTest","PlaybackCompletionPolicyTest"],
     "Interactive.swift BranchOverlay.swift": ["InteractiveVideoChoicePolicyTest"],
