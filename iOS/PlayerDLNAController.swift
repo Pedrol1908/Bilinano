@@ -10,7 +10,7 @@ private enum PlayerDLNAExchange {
                      relay:PlayerCastRelay? = nil) async throws
         -> PlayerDLNAProtocol.Reply {
         try Task.checkCancellation()
-        guard let host = device.location.host,
+        guard device.googleRoute == nil,let host = device.location.host,
               PlayerDLNALocalHTTP.isLocal(device.location),
               PlayerDLNALocalHTTP.isLocal(device.controlURL,matching:host)
         else { throw URLError(.badURL) }
@@ -39,6 +39,7 @@ private enum PlayerDLNAExchange {
     private(set) var device:PlayerDLNADevice?
     private(set) var title = ""
     private(set) var relaying = false
+    @ObservationIgnored private let google = PlayerGoogleCast()
     @ObservationIgnored private var relay:PlayerCastRelay?
     private(set) var busy = false
     private(set) var isPlaying = false
@@ -80,6 +81,22 @@ private enum PlayerDLNAExchange {
         let initial = start.isFinite && start > 0 && start <= 31_536_000 ? start : 0
         return await run { [self] ticket in
             do {
+                if device.googleRoute != nil {
+                    let request = GoogleCastPolicy.Request(url:url,title:label,creator:creator,
+                        contentType:relay?.contentType ?? "video/mp4",startMS:Int(initial*1000),autoplay:autoplay)
+                    let session = try await google.load(request,on:device,replacing:previous)
+                    guard current(ticket) else { google.disconnect(); return false }
+                    self.relay?.stop()
+                    self.relay = relay
+                    self.relaying = relay != nil
+                    self.device = device
+                    self.title = request.title
+                    self.sessionID = session
+                    self.track = identity
+                    missed = 0
+                    lastRead = nil
+                    return refreshGoogle(session)
+                }
                 _ = try await PlayerDLNAExchange.send(.setURL(url,label,creator),to:device,relay:relay)
             } catch {
                 if current(ticket) { issue = "未能确认电视已接收视频，请检查设备及本地网络权限" }
@@ -154,6 +171,7 @@ private enum PlayerDLNAExchange {
     }
     private func reset() {
         cancelPolling()
+        google.disconnect()
         relay?.stop()
         relay = nil
         relaying = false
@@ -198,6 +216,28 @@ private enum PlayerDLNAExchange {
         guard sessionID == id,let device,!busy else { return false }
         return await run { [self] ticket in
             guard current(ticket),sessionID == id else { return false }
+            if device.googleRoute != nil {
+                let command:GoogleCastPolicy.Command
+                switch action {
+                case .play:command = .play
+                case .pause:command = .pause
+                case .stop:command = .stop
+                case .seek(let value):
+                    guard value.isFinite,value >= 0,value <= 31_536_000 else { return false }
+                    command = .seek(Int(value*1000))
+                default:return false
+                }
+                do { try await google.send(command,id:id) }
+                catch {
+                    if current(ticket),sessionID == id,refreshGoogle(id) {
+                        issue = "Google Cast 未确认操作，请查看电视上的播放状态"
+                    }
+                    return false
+                }
+                guard current(ticket),sessionID == id else { return false }
+                if command == .stop { reset(); return true }
+                return refreshGoogle(id)
+            }
             // After suspension check for playback replaced at the TV before
             // acting. Older receivers may not implement GetPositionInfo.
             if let lastRead,ProcessInfo.processInfo.systemUptime - lastRead > 3 {
@@ -254,7 +294,8 @@ private enum PlayerDLNAExchange {
             while !Task.isCancelled {
                 if delay {
                     let slow = self?.background == true || (self?.missed ?? 0) >= 3
-                    do { try await Task.sleep(nanoseconds:slow ? 5_000_000_000 : 1_000_000_000) }
+                    let interval = device.googleRoute == nil ? 1000 : GoogleCastPolicy.syncMS
+                    do { try await Task.sleep(for:.milliseconds(slow ? 5000 : interval)) }
                     catch { return }
                 }
                 guard let self,self.validPoll(epoch,session) else { return }
@@ -263,10 +304,30 @@ private enum PlayerDLNAExchange {
             }
         }
     }
+    @discardableResult private func refreshGoogle(_ id:UUID) -> Bool {
+        guard id == sessionID,device?.googleRoute != nil else { return false }
+        guard let state = google.snapshot(id),state.active,state.sessionID == id else {
+            reset()
+            issue = "Google Cast 已断开或电视已换片，本机不再控制电视"
+            return false
+        }
+        position = Double(state.positionMS)/1000
+        duration = Double(state.durationMS)/1000
+        bufferedPosition = Double(state.bufferedMS)/1000
+        isPlaying = state.playing
+        isBuffering = state.buffering
+        canSeek = state.canSeek && duration > 0 && !state.buffering
+        return true
+    }
     private func validPoll(_ epoch:UUID,_ session:UUID) -> Bool {
         !Task.isCancelled && !busy && pollID == epoch && sessionID == session
     }
     private func refresh(_ device:PlayerDLNADevice,epoch:UUID,session:UUID) async {
+        if device.googleRoute != nil {
+            guard validPoll(epoch,session) else { return }
+            refreshGoogle(session)
+            return
+        }
         let transport = try? await PlayerDLNAExchange.send(.transport,to:device)
         guard validPoll(epoch,session) else { return }
         let info = try? await PlayerDLNAExchange.send(.position,to:device)

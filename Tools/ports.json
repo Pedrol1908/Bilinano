@@ -1967,5 +1967,29 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPrefetchWindowExecutorTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoLoadPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicyTest.kt"
+  ],
+  "GoogleCastPolicy.swift PlayerGoogleCast.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/CastOptionsProvider.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/GoogleCastRouteManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/GoogleCastRoutePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/GoogleCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/Media3CastPlaybackController.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/CastOptionsProviderPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/GoogleCastMediaLoaderTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/GoogleCastRoutePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/googlecast/Media3CastPlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/GoogleCastPluginTest.kt"
+  ],
+  "PlayerDLNAProtocolPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/CastOptionsProvider.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/GoogleCastRouteManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/GoogleCastRoutePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/GoogleCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/Media3CastPlaybackController.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
   ]
 }

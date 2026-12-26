@@ -11,7 +11,8 @@ struct PlayerDLNADevice:Identifiable,Hashable,Sendable {
     let location:URL
     let controlURL:URL
     let serviceType:String
-    var id:String { "ssdp:" + location.absoluteString }
+    var googleRoute:String? = nil
+    var id:String { googleRoute.map { "cast:" + $0 } ?? ("ssdp:" + location.absoluteString) }
 }
 
 enum PlayerDLNAProtocol {

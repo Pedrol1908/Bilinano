@@ -2,7 +2,7 @@
 
 ## 复制给其他编程智能体
 
-> 请直接在 https://github.com/Pedrol1908/Bilinano 的 main 上工作，不要新建开发分支或 PR。只以 https://github.com/jay3-yy/BiliPai 为上游。先读仓库根目录的 BUILD.zh-CN.md、PORT.md、README.md、NOTICE.md 以及 .github/workflows/ios.yml。比较 Android 子模块固定的提交与上游最新 main，快进同步我的 Pedrol1908/BiliPai fork，把差异逐项移植到现有 SwiftUI 工程。保留 iOS 27+，同步代码、来源映射、功能表和测试，推送 main，等待设备构建和模拟器验证结束。给出完整提交号、功能差异、未验证项和验证链接。把通过校验的未签名真机 IPA、SHA256SUMS 和截图交付到 D:\2022\软件\bilibili源码 下的新版本目录，保留原包。需要发布时请使用新版本号并校验公开下载的文件。
+> 请直接在 https://github.com/Pedrol1908/Bilinano 的 main 上工作，不要新建开发分支或 PR。只以 https://github.com/jay3-yy/BiliPai 为上游。先读仓库根目录的 BUILD.zh-CN.md、PORT.md、README.md、NOTICE.md 以及 .github/workflows/ios.yml。比较 Android 子模块固定的提交与上游最新 main，快进同步我的 Pedrol1908/BiliPai fork，把差异逐项移植到现有 SwiftUI 工程。保留 iOS 27+，同步代码、来源映射、功能表和测试，源码移植阶段推送 main，提交附 `[skip ci]`，不触发构建和模拟复核。待用户要求恢复验证，再运行完整构建和集中验收。给出完整提交号、功能差异、未验证项和已有验证链接。把通过校验的未签名真机 IPA、SHA256SUMS 和截图交付到 D:\2022\软件\bilibili源码 下的新版本目录，保留原包。需要发布时请使用新版本号并校验公开下载的文件。
 
 只要重新打包时可以改用这一句。
 
@@ -12,7 +12,11 @@
 
 ## 当前接手规则
 
-目前优先补足播放相关源码，再处理其余模块。批量提交时使用仓库现有 `[device]` 模式，仅做来源、Swift 断言、设备编译和包检查。模拟器复核推迟至集中联调，不能把此类构建登记为已通过模拟器或整体验收。下段描述恢复完整复核时的要求。
+目前优先补足播放相关源码，再处理其余模块。当前使用 `[skip ci]` 提交源码和待运行的断言，不运行复核、编译或打包。后续恢复集中验证时，按以下记录处理。不要将已写入的源码登记为已编译、已测试或已交付。
+
+### Google Cast 可选适配
+
+上游使用 Media3 和 Google Cast。iOS 适配层位于 `iOS/PlayerGoogleCast.swift`，以 `canImport(GoogleCast)` 区分可用性。默认 Xcode 工程和 Actions 未引入 Google Cast 二进制依赖，不会显示此入口。若后续启用，按 [Google Cast iOS SDK 官方集成说明](https://developers.google.com/cast/docs/ios_sender/integrate) 为 BiliPai 应用目标链接兼容的官方 SDK 及资源和依赖，并按该 SDK 的分发要求处理。勿提交本机二进制。接收器采用默认 ID `CC1AD845`，Info.plist 声明本地网络及两个 Bonjour 服务。仅用户点搜索后才初始化 SDK。恢复验证时分别覆盖带 SDK 和不带 SDK 的构建，并在同网真机上验证搜索、设备身份变化、接收端切片、停止与断开、中转及后台行为。
 
 ## 0.8.54 播放待验
 

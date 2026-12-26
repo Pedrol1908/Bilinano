@@ -28,6 +28,8 @@
 
 - 按 `PortraitVideoLoadPolicy`、`PortraitPrefetchWindowExecutor`、`PortraitWifiPreloadQueue` 和 `PortraitPagerSwitchPolicy`，手动滚动四分之一页后优先准备候选，越过中点切换，反向滑动可回原页。程序选集等待滚动结束。前台首个视频就绪后再启动预载。Wi-Fi 默认预取后续两条的播放信息，开启播放器预取后扩展为三条。只为第一候选预卷，双轨一并接手，未准备好时沿用前台加载。iOS 使用 AVFoundation 约 3 秒时长目标，不控制 Android 的精确字节数。蜂窝网络默认不预取，单独允许后只预取资料和地址。低数据、低电量及隐私模式不预取。网络切换、快速来回翻页和实际流量待测。
 
+- 对照 `GoogleCastPlugin`、`GoogleCastRouteManager`、`GoogleCastRoutePolicy` 与 `Media3CastPlaybackController`，为链接 Google Cast iOS 发送端 SDK 的工程提供手动搜索、设备去重、确认、默认媒体接收器加载和遥控。只接受与本机同一局域网的 IPv4 设备。沿用电视选轨和中转逻辑，通过接收器、SDK 会话和媒体会话标识限定指令。默认工程没有 Google Cast SDK，常规构建隐藏其入口。未编译适配层，未验证 SDK 版本、设备发现、投送、进度或 DASH 兼容性。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

@@ -8,6 +8,8 @@ struct PlayerDLNAPanel:View {
     @Environment(\.scenePhase) private var phase
     @Environment(Library.self) private var library
     @State private var devices:[PlayerDLNACandidate] = []
+    @State private var googleSearch = false
+    @State private var receivers:[PlayerDLNADevice] = []
     @State private var retryID:UUID?
     @State private var retryLocation:URL?
     @State private var retryTask:Task<Void,Never>?
@@ -26,7 +28,7 @@ struct PlayerDLNAPanel:View {
         retryTask?.cancel()
         retryTask = nil
         search = nil
-        if clear { selected = nil; devices = []; issue = nil }
+        if clear { selected = nil; devices = []; receivers = []; googleSearch = false; issue = nil }
     }
     private func cancelRequest() {
         requestID = nil
@@ -38,6 +40,15 @@ struct PlayerDLNAPanel:View {
         guard available,search == ticket else { if search == ticket { search = nil }; return }
         defer { if search == ticket { search = nil } }
         do {
+            if googleSearch {
+                try await PlayerGoogleCast.discover { batch in
+                    guard available,search == ticket else { return }
+                    receivers = batch
+                }
+                guard !Task.isCancelled,available,search == ticket else { return }
+                if receivers.isEmpty { issue = "未找到 Google Cast 设备。请检查本地网络权限和 Wi-Fi 连接。" }
+                return
+            }
             let results = try await PlayerDLNADiscovery.discover { batch in
                 guard available,search == ticket else { return }
                 devices = batch
@@ -52,9 +63,14 @@ struct PlayerDLNAPanel:View {
         }
     }
     private func send(to device:PlayerDLNADevice) {
-        guard available,retryID == nil,let row = devices.first(where:{ $0.device == device }),
-              let key = engine.source?.key else { return }
-        guard row.current else {
+        guard available,retryID == nil,let key = engine.source?.key else { return }
+        let valid:Bool
+        if device.googleRoute != nil {
+            valid = googleSearch && receivers.contains(device)
+        } else {
+            valid = devices.first(where:{ $0.device == device })?.current == true
+        }
+        guard valid else {
             cancelSearch(clear:true)
             issue = "局域网连接已变化，请重新搜索电视。"
             return
@@ -154,7 +170,7 @@ struct PlayerDLNAPanel:View {
     }
     @ViewBuilder private var targets:some View {
         if engine.offline {
-            Text("离线视频请使用 AirPlay。DLNA 不会上传本机缓存。")
+            Text("离线视频请使用 AirPlay。局域网投屏不会上传本机缓存。")
         } else if pending {
             ProgressView("正在取得线路并等待电视确认…")
         } else {
@@ -170,14 +186,38 @@ struct PlayerDLNAPanel:View {
                     cancelSearch(clear:true)
                     search = UUID()
                 } label: {
-                    Label(devices.isEmpty ? "搜索 DLNA 电视" : "重新搜索",systemImage:"tv.and.mediabox")
+                    Label(devices.isEmpty ? "搜索 DLNA 电视" : "重新搜索 DLNA 电视",systemImage:"tv.and.mediabox")
                 }.disabled(!available).accessibilityIdentifier("pai-dlna-search")
+                if PlayerGoogleCast.linked {
+                    Button {
+                        guard available else { return }
+                        cancelSearch(clear:true)
+                        googleSearch = true
+                        search = UUID()
+                    } label: {
+                        Label("搜索 Google Cast 设备",systemImage:"tv")
+                    }.disabled(!available).accessibilityIdentifier("pai-google-cast-search")
+                }
             }
             if !engine.canStartDLNA {
                 Text("请在普通视频或番剧播放就绪后使用。请先关闭 AirPlay、画中画或其他专用线路。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(devices) { row in candidate(row) }
+            ForEach(receivers) { row in
+                Button {
+                    guard available,selected == nil,receivers.contains(row) else { return }
+                    search = nil
+                    issue = nil
+                    selected = row
+                } label: {
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(verbatim:row.name).lineLimit(1)
+                        Text(verbatim:["Google Cast",row.model,row.location.host].compactMap { $0 }.joined(separator:" · "))
+                            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.disabled(!available).accessibilityIdentifier("pai-google-cast-device")
+            }
             if let message = issue ?? cast.issue {
                 Text(verbatim:message).font(.footnote).foregroundStyle(.secondary)
             }
@@ -189,7 +229,7 @@ struct PlayerDLNAPanel:View {
                 PlayerDLNAControls(engine:engine,id:id,device:device).id(id)
             } else { targets }
         } header: {
-            Label("DLNA",systemImage:"tv")
+            Label(PlayerGoogleCast.linked ? "DLNA 与 Google Cast" : "DLNA",systemImage:"tv")
         } footer: {
             if cast.relaying {
                 Text("正在通过本机中转。请保持应用前台及网络连接。断开控制、退出播放或切换账号会关闭中转。")
@@ -207,6 +247,7 @@ struct PlayerDLNAPanel:View {
         } message: { device in
             Text("将《\(engine.label)》的临时播放地址、标题和作者发给 \(device.name)（\(device.location.host ?? "")）。投屏期间在本页切换清晰度或分集时，电视会跟随切换。如果需要手机中转，将临时开放仅限这台电视的播放地址。局域网传输可能未加密，请只选择可信电视。")
         }
+        .onChange(of:engine.source?.key) { cancelSearch(clear:true); cancelRequest() }
         .onChange(of:otherBusy) { if otherBusy { cancelSearch(clear:true) } }
         .onChange(of:phase) {
             if phase != .active { cancelSearch(clear:true) }

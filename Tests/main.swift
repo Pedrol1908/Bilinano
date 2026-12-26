@@ -10750,5 +10750,70 @@ do {
           "automatic paging transfers ownership after settling")
 }
 
+
+// GoogleCastRoutePolicyTest, GoogleCastMediaLoaderTest and Media3CastPlaybackPolicyTest.
+func checkGoogleCastPolicy() {
+    typealias Cast = GoogleCastPolicy
+    guard let receiver = Cast.route(id:"tv",name:"Living Room",description:"Chromecast",
+                                   isDefaultOrBluetooth:false,supportsCast:true),
+          let media = URL(string:"https://example.com/stream.mpd?part=2") else {
+        check(false,"Google Cast fixtures")
+        return
+    }
+    check(Cast.route(id:"bt",name:"Headphones",isDefaultOrBluetooth:true,supportsCast:true) == nil &&
+          Cast.route(id:"other",name:"Speaker",isDefaultOrBluetooth:false,supportsCast:false) == nil,
+          "Google Cast filters local, Bluetooth and non-Cast routes")
+    let anonymous = Cast.Route(id:"tv2",name:"  ")
+    check(receiver.description == "Chromecast" && anonymous.name == "Unknown Device" &&
+          anonymous.description == nil,"Google Cast preserves device descriptions and falls back for empty labels")
+    let list = [receiver,anonymous,Cast.Route(id:"tv",name:"Duplicate"),Cast.Route(id:" ",name:"Invalid")]
+    check(Cast.routes(list) == [receiver,anonymous] && Cast.routes(list,permitted:false).isEmpty,
+          "Google Cast keeps discovery order and clears the list on permission loss")
+    let blank = Cast.Request(url:media,title:" \n",creator:" ",contentType:" ",startMS:-200)
+    check(blank.title == "BiliPai Video" && blank.subtitle == nil && blank.contentType == "video/mp4" &&
+          blank.startMS == 0 && blank.autoplay,"Google Cast applies media defaults and clamps negative starts")
+    let remote = Cast.Request(url:media,title:" Title ",creator:" Author ",contentType:" application/dash+xml ",
+                              startMS:4100,autoplay:false)
+    check(remote.url == media && remote.contentType == "application/dash+xml" &&
+          remote.title == "Title" && remote.subtitle == "Author" && remote.startMS == 4100 && !remote.autoplay,
+          "Google Cast preserves manifest, creator, position and remote pause on reload")
+    check(Cast.scanMS == 8000 && Cast.pollMS == 100 && Cast.syncMS == 1000 &&
+          Cast.waiting(ready:false,elapsedMS:9999) && !Cast.waiting(ready:false,elapsedMS:10000) &&
+          !Cast.waiting(ready:true,elapsedMS:500),"Google Cast uses Media3 scan, connection and position intervals")
+    let session = Cast.Session(routeID:receiver.id,remoteID:"remote")
+    let replacement = Cast.Session(routeID:receiver.id,remoteID:"remote")
+    func command(_ action:Cast.Command,_ current:Cast.Session,device:String = "tv",
+                 connection:String = "remote",connected:Bool = true) -> Cast.Command? {
+        Cast.command(action,session:current,expected:session.id,routeID:device,remoteID:connection,connected:connected)
+    }
+    check(command(.play,session) == .play && command(.pause,session) == .pause &&
+          command(.stop,session) == .stop && command(.seek(-20),session) == .seek(0) &&
+          command(.seek(4300),session) == .seek(4300),"Google Cast controls target the current session")
+    check(command(.stop,replacement) == nil && command(.pause,session,device:"tv2") == nil &&
+          command(.play,session,connection:"switched") == nil && command(.seek(2),session,connected:false) == nil,
+          "Google Cast ignores commands from old loads, devices and remote sessions")
+    func snapshot(_ phase:Cast.Phase,item:Bool,connected:Bool = true,connection:String = "remote",
+                  duration:Int = -1,seekable:Bool = false) -> Cast.State {
+        Cast.state(session:session,routeID:receiver.id,remoteID:connection,connected:connected,hasItem:item,
+                   phase:phase,playing:phase == .ready,positionMS:-2,durationMS:duration,bufferedMS:-3,
+                   seekable:seekable,deviceLabel:receiver.name,title:remote.title)
+    }
+    check(snapshot(.ready,item:true,connected:false) == Cast.State() &&
+          snapshot(.ready,item:true,connection:"new") == Cast.State(),
+          "Google Cast rejects stale media after disconnect and remote replacement")
+    let pending = snapshot(.buffering,item:false)
+    check(!snapshot(.idle,item:false).active && snapshot(.idle,item:true).active &&
+          pending.active && pending.buffering && !pending.playing,
+          "Google Cast requires an item or a non-idle player on the live receiver")
+    check(pending.positionMS == 0 && pending.durationMS == 0 && pending.bufferedMS == 0 && !pending.canSeek,
+          "Google Cast normalizes unavailable timing values")
+    let ready = snapshot(.ready,item:true,duration:12000)
+    check(ready.active && ready.playing && !ready.buffering && ready.canSeek &&
+          ready.sessionID == session.id && ready.deviceLabel == receiver.name && ready.title == "Title" &&
+          snapshot(.ready,item:true,seekable:true).canSeek,
+          "Google Cast exposes the controlled session and honors seekability or a known duration")
+}
+checkGoogleCastPolicy()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

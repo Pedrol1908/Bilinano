@@ -324,6 +324,8 @@ ports["PortraitProgressBar.swift PortraitProgressPolicy.swift"] = "PortraitProgr
 ports["PortraitEngagement.swift"] = "PortraitVideoEngagementSession PortraitVideoEngagementSeed PortraitVideoPager TopControlBar VideoPlayerOverlay VideoEngagementViewModel FavoriteInteractionSettingsStore"
 ports["PortraitComments.swift PortraitCommentPolicy.swift"] = "PortraitCommentPresentationPolicy PortraitCommentSheet VideoCommentSheetHost PortraitVideoPager PortraitDetailPresentationPolicy"
 ports["PortraitPreloadPolicy.swift PortraitWarmPlayer.swift"] = "PortraitVideoLoadPolicy PortraitPrefetchWindowExecutor PortraitWifiPreloadQueue PortraitVideoPager"
+ports["GoogleCastPolicy.swift PlayerGoogleCast.swift"] = "CastOptionsProvider GoogleCastRouteManager GoogleCastRoutePolicy GoogleCastPlugin Media3CastPlaybackController CastPluginApi VideoPlayerOverlay"
+ports["PlayerDLNAProtocolPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift"] = "CastOptionsProvider GoogleCastRouteManager GoogleCastRoutePolicy GoogleCastPlugin Media3CastPlaybackController CastPluginApi VideoPlayerOverlay"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -331,6 +333,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlayerDLNAProtocolPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift": ["VideoPlayerOverlayCastPolicyTest"],
+    "GoogleCastPolicy.swift PlayerGoogleCast.swift": ["CastOptionsProviderPolicyTest", "GoogleCastMediaLoaderTest", "GoogleCastRoutePolicyTest", "Media3CastPlaybackPolicyTest", "GoogleCastPluginTest"],
     "PortraitPreloadPolicy.swift PortraitWarmPlayer.swift": ["PortraitPrefetchWindowExecutorTest", "PortraitVideoLoadPolicyTest", "PortraitPagerSwitchPolicyTest"],
     "PortraitComments.swift PortraitCommentPolicy.swift": ["PortraitCommentPresentationPolicyTest", "PortraitCommentReplyRoutingPolicyTest"],
     "PortraitEngagement.swift": ["PortraitVideoEngagementSessionTest"],

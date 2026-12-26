@@ -13,7 +13,12 @@
     <key>UIBackgroundModes</key>
     <array><string>audio</string><string>remote-notification</string></array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>在你搜索或使用 DLNA 投屏时，发现和控制同一局域网中的电视。</string>
+    <string>在你搜索或使用 DLNA 或 Google Cast 投屏时，发现和控制同一局域网中的电视。</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_googlecast._tcp</string>
+        <string>_CC1AD845._googlecast._tcp</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoadsForMedia</key><true/>
