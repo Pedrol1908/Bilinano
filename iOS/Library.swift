@@ -71,6 +71,42 @@ private struct Shelf: Codable {
     // actor serializes edits and atomic writes, including the final selection.
     private var savedVideoQueue = VideoUpNext()
     private var temporaryVideoQueue = VideoUpNext()
+    private(set) var subscriptions = CollectionSubscription()
+    private var subscriptionHints:[String:Bool] = [:]
+    private var subscriptionFile:String { "collection-status-\(historyScope.primary).json" }
+    func subscriptionHint(_ target:CollectionSubscription.Target) -> Bool? {
+        guard allowsSubscription(target) else { return nil }
+        return subscriptionHints[target.storageKey]
+    }
+    private func allowsSubscription(_ target:CollectionSubscription.Target) -> Bool {
+        target.allowed(historyScope,account:account?.id,locked:privacy.locked,privateMode:queueIsPrivate)
+    }
+    private func rememberSubscription(_ value:Bool,for target:CollectionSubscription.Target) {
+        guard subscriptionHints[target.storageKey] != value else { return }
+        subscriptionHints[target.storageKey] = value
+        do { try LibraryFiles.write(subscriptionHints,name:subscriptionFile) }
+        catch { message = "已获取云端订阅状态，无法更新本机缓存" }
+    }
+    func receiveSubscription(_ value:Bool?,for target:CollectionSubscription.Target,since revision:UUID?) {
+        guard let value,allowsSubscription(target),subscriptions.receive(value,for:target,since:revision) else { return }
+        rememberSubscription(value,for:target)
+    }
+    @discardableResult
+    func updateSubscription(_ target:CollectionSubscription.Target,expected:Bool?) async -> Bool {
+        guard allowsSubscription(target),let token = subscriptions.begin(target,expected:expected) else { return false }
+        do {
+            let value = try await Service.shared.collectionSubscription(token)
+            guard allowsSubscription(target) else { subscriptions.finish(token,result:nil); return false }
+            guard subscriptions.finish(token,result:value) else { return false }
+            if expected != nil { message = value ? "已订阅合集" : "已取消合集订阅" }
+            rememberSubscription(value,for:target)
+            return expected != nil
+        } catch {
+            guard subscriptions.finish(token,result:nil),allowsSubscription(target) else { return false }
+            message = expected == nil ? "合集订阅状态暂不可用，请重试" : "无法确认操作结果，请重新查询合集订阅状态"
+            return false
+        }
+    }
     private var privateDescending:[Int] = []
     func descending(_ id:Int) -> Bool {
         guard id > 0,!privacy.locked else { return false }
@@ -143,6 +179,8 @@ private struct Shelf: Codable {
             resetTemporaryQueue()
         }
         historyScope = scope
+        subscriptions = CollectionSubscription()
+        subscriptionHints = scope.primary > 0 ? (LibraryFiles.read([String:Bool].self,name:subscriptionFile) ?? [:]) : [:]
         savedVideoQueue = VideoUpNext(stored:LibraryFiles.read(PlaylistSnapshot.self,name:queueFile))
         historyUser = user
         syncFailure = nil

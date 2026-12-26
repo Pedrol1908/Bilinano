@@ -1,6 +1,53 @@
 // GPL-3.0 · BiliPai EpisodeSelectionSheet, CollectionRow and VideoInfoSection.
 import SwiftUI
 
+struct CollectionButton:View {
+    let engine:Transport
+    let compact:Bool
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var feedback = false
+    var body:some View {
+        if phase == .active,!privateMode,let target = engine.collectionTarget {
+            let state = library.subscriptions.value(target)
+            let busy = library.subscriptions.pending[target.storageKey] != nil
+            let hint = library.subscriptionHint(target)
+            let label = state.map { $0 ? "取消订阅合集" : "订阅合集" } ?? "查询合集订阅状态"
+            let icon = state.map { $0 ? "bell.fill" : "bell" } ?? "arrow.clockwise"
+            Button {
+                guard !busy else { return }
+                Task { @MainActor in
+                    guard phase == .active,!privateMode,engine.collectionTarget == target,
+                          library.subscriptions.value(target) == state else { return }
+                    if await library.updateSubscription(target,expected:state),
+                       engine.collectionTarget == target,!privateMode { feedback.toggle() }
+                }
+            } label: {
+                if busy { ProgressView().frame(minWidth:44,minHeight:44) }
+                else if compact {
+                    VStack(spacing:1) {
+                        Image(systemName:icon)
+                        Text(state.map { $0 ? "已订阅" : "订阅" } ?? "查询").font(.caption2)
+                    }.fixedSize().frame(minWidth:44,minHeight:44)
+                } else {
+                    VStack(alignment:.leading,spacing:2) {
+                        Label(label,systemImage:icon)
+                        if state == nil,let hint {
+                            Text(hint ? "上次查询已订阅" : "上次查询未订阅").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.frame(minHeight:44)
+                }
+            }
+            .buttonStyle(.borderless).disabled(busy)
+            .accessibilityLabel(Text(busy ? "正在更新合集状态" : label))
+            .accessibilityHint(Text(state == nil ? "仅查询，不更改订阅" : "更新当前哔哩哔哩账号的合集订阅"))
+            .accessibilityIdentifier(compact ? "collection-subscribe-row" : "collection-subscribe-panel")
+            .sensoryFeedback(.selection,trigger:feedback)
+        }
+    }
+}
+
 struct EpisodePanel:View {
     let engine:Transport
     @Environment(Library.self) private var library
@@ -27,6 +74,9 @@ struct EpisodePanel:View {
                             Text("当前分 P").tag(false)
                             Text("合集").tag(true)
                         }.pickerStyle(.segmented)
+                    }
+                    if collection,query.isEmpty {
+                        CollectionButton(engine:engine,compact:false)
                     }
                     if collection && !guide.intro.isEmpty && query.isEmpty {
                         DisclosureGroup("合集简介") { Text(guide.intro).font(.subheadline).foregroundStyle(.secondary) }

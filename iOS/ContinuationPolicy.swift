@@ -836,6 +836,135 @@ enum DescriptionDestination: Hashable {
     }
 }
 
+// VideoOwnerLiveBadge. The cache holds only the public status and room
+// number. Keep the page's BV/CID separate from the per-creator request key.
+enum CreatorBroadcast:Equatable,Sendable {
+    case off,live(Int?)
+    struct Owner:Hashable,Sendable {
+        let mid:Int
+        let scope:HistoryScope
+    }
+    struct Visit:Equatable,Sendable {
+        let owner:Owner
+        let media:String
+        init?(_ item:Media,scope:HistoryScope,online:Bool,permitted:Bool) {
+            guard online,permitted,item.kind == .video,item.episode == 0,item.episodeRestriction == nil,
+                  item.cid > 0,CacheJob.validBV(item.bv),item.mid > 0 else { return nil }
+            owner = Owner(mid:item.mid,scope:scope)
+            media = item.key
+        }
+    }
+    struct Display:Equatable {
+        let visit:Visit
+        let status:CreatorBroadcast
+        func room(for current:Visit?,author:String) -> Media? {
+            guard current == visit,case .live(let id?) = status,id > 0 else { return nil }
+            let name = String(author.prefix(80))
+            let fields:[String:Any] = ["roomid":id,"mid":visit.owner.mid,"uname":name,
+                                       "title":name.isEmpty ? "直播间" : name + "的直播间"]
+            return Media(Wire(fields),kind:.live)
+        }
+    }
+    // ApiClient.buildSpaceAggregateParams for a guest. No access key or device
+    // registration, even when the playback session has an account.
+    static func fields(mid:Int,time:Int) throws -> [String:String] {
+        guard mid > 0,time > 0 else { throw CancellationError() }
+        return Passport.hd(["build":"8430300","version":"8.43.0","c_locale":"zh_CN",
+            "channel":"master","mobi_app":"android","platform":"android","s_locale":"zh_CN",
+            "statistics":#"{"appId":1,"platform":3,"version":"8.43.0","abtest":""}"#,
+            "ts":String(time),"vmid":String(mid)])
+    }
+    // BilibiliNavigationTargetParser: use only a numeric room from a recognized
+    // first-party route. Never expose or open the response URL.
+    private static func roomNumber(_ raw:String) -> Int? {
+        guard !raw.isEmpty,raw.utf8.count <= 2048,
+              let url = URLComponents(string:raw.hasPrefix("//") ? "https:" + raw : raw),
+              let scheme = url.scheme?.lowercased(),let host = url.host?.lowercased(),
+              url.user == nil,url.password == nil,url.port == nil,
+              ((scheme == "https" || scheme == "http") && host == "live.bilibili.com") ||
+                  (scheme == "bilibili" && host == "live"),
+              let first = url.percentEncodedPath.split(separator:"/").first,
+              first.utf8.allSatisfy({ (48...57).contains($0) }),let id = Int(first),id > 0 else { return nil }
+        return id
+    }
+    static func read(_ root:Wire,mid:Int) throws -> Self {
+        let data = root["data"]
+        guard mid > 0,root["code"].actionCount.intValue == 0,data.valueMap != nil,
+              !data["card"]["mid"].exists || data["card"]["mid"].actionCount.intValue == mid else {
+            throw Failure("无法确认 UP 主直播状态")
+        }
+        let live = data["live"]
+        guard live.exists else { return .off }
+        guard live.valueMap != nil,let status = live["liveStatus"].actionCount.intValue else {
+            throw Failure("直播状态不完整")
+        }
+        guard status == 1 else { return .off }
+        if let id = live["roomid"].actionCount.intValue,id > 0 { return .live(id) }
+        return .live(roomNumber(live["url"].text))
+    }
+}
+
+// VideoCatalogRepository.creatorLiveRoomCache. The Service actor serializes
+// acquisition and release. One disappearing page must not cancel another.
+struct CreatorBroadcastCache {
+    typealias Owner = CreatorBroadcast.Owner
+    private struct Row {
+        let owner:Owner
+        let value:CreatorBroadcast
+        let since:TimeInterval
+    }
+    private struct Flight {
+        let id = UUID()
+        let job:Task<CreatorBroadcast,Error>
+        var readers = Set<UUID>()
+        var delivered = false
+    }
+    struct Lease:Sendable {
+        let owner:Owner
+        let flight,reader:UUID
+        let job:Task<CreatorBroadcast,Error>
+    }
+    private var rows:[Row] = []
+    private var requests:[Owner:Flight] = [:]
+    mutating func cached(_ owner:Owner,now:TimeInterval) -> CreatorBroadcast? {
+        rows.removeAll { !now.isFinite || now < $0.since || now-$0.since >= 30 }
+        guard let index = rows.firstIndex(where:{ $0.owner == owner }) else { return nil }
+        let hit = rows.remove(at:index)
+        rows.append(hit)
+        return hit.value
+    }
+    mutating func acquire(_ owner:Owner,make:() -> Task<CreatorBroadcast,Error>) -> Lease {
+        var flight = requests[owner] ?? Flight(job:make())
+        let reader = UUID()
+        flight.readers.insert(reader)
+        requests[owner] = flight
+        return Lease(owner:owner,flight:flight.id,reader:reader,job:flight.job)
+    }
+    mutating func commit(_ status:CreatorBroadcast,lease:Lease,now:TimeInterval) throws {
+        guard now.isFinite,var current = requests[lease.owner],current.id == lease.flight,
+              current.readers.contains(lease.reader),!current.job.isCancelled else { throw CancellationError() }
+        guard !current.delivered else { return }
+        current.delivered = true
+        requests[lease.owner] = current
+        rows.removeAll { $0.owner == lease.owner }
+        rows.append(Row(owner:lease.owner,value:status,since:now))
+        if rows.count > 32 { rows.removeFirst(rows.count-32) }
+    }
+    mutating func release(_ lease:Lease) {
+        guard var current = requests[lease.owner],current.id == lease.flight,
+              current.readers.remove(lease.reader) != nil else { return }
+        if current.readers.isEmpty {
+            requests[lease.owner] = nil
+            current.job.cancel()
+        } else { requests[lease.owner] = current }
+    }
+    mutating func clear() {
+        for flight in requests.values { flight.job.cancel() }
+        requests.removeAll()
+        rows.removeAll()
+    }
+}
+
 enum VideoInfoPolicy {
     static func initialExpanded(hasDescription: Bool, hasTags: Bool, defaultExpanded: Bool) -> Bool { defaultExpanded && (hasDescription || hasTags) }
     static func ownerStats(followers: Int?, videos: Int?, format: (Int) -> String = { String($0) }) -> [String] {

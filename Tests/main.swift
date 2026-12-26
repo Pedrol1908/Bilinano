@@ -1965,6 +1965,76 @@ check(WatchingNow(guideCurrent,enabled:false,active:true,ready:true,offline:fals
 check(WatchingNow(guideCurrent,enabled:true,active:true,ready:true,offline:true) == nil && WatchingNow(guideCurrent,enabled:true,active:true,ready:false,offline:false) == nil,"no polling when offline or loading")
 check(WatchingNow.label(Wire(["total":"9.4万+","count":"20"])) == "9.4万+ 人正在看" && WatchingNow.label(Wire(["count":"10"])) == nil,"only use all-platform count")
 
+// CollectionSubscriptionPolicyTest + CollectionEpisodePolicy, 697.
+private func checkCollectionSubscriptions(_ guideCurrent:Media) throws {
+    let raw = try Wire(data:Data(#"""
+    {"ugc_season":{"title":"  A  ","sections":[{"season_id":0,"episodes":[
+       {"bvid":"BV0000000010","cid":43,"pages":[{"cid":43},{"cid":44}]}]},
+       {"season_id":97,"episodes":[{"bvid":"BV0000000010","cid":45,"pages":[{"cid":45},{"cid":47}]},{"bvid":"BV0000000011","cid":46}]}]}}
+    """#.utf8))
+    var media = guideCurrent
+    media.cid = 45
+    media.aid = 0
+    let guide = EpisodeGuide(raw,media:media,parts:[])
+    let scope = HistoryScope(primary:11,history:22)
+    let other = HistoryScope(primary:22)
+    guard let target = CollectionSubscription.Target(guide,source:media,scope:scope,offline:false) else {
+        check(false,"UGC section fallback resolves a valid local target"); return
+    }
+    check(target.id == 97 && target.storageKey == "11_97" && guide.collectionPosition(media) == "2/3",
+          "prefer exact CID and count outer episodes across sections in server order")
+    check(target.relationFields == ["bvid":media.bv],"relation accepts BV without an aid")
+    let (add,form) = target.command(subscribe:true)
+    let (remove,undo) = target.command(subscribe:false)
+    check(add.post && remove.post && add.url == "https://api.bilibili.com/x/v3/fav/season/fav" &&
+          remove.url == "https://api.bilibili.com/x/v3/fav/season/unfav" &&
+          form == ["platform":"web","season_id":"97"] && form == undo,
+          "use season ID, never a folder ID, and leave CSRF insertion to exchange")
+    media.cid = 47
+    check(guide.collectionPosition(media) == "2/3","a repeated BV's nested CID stays with the correct outer episode")
+    media.cid = 44
+    media.aid = 902
+    check(guide.collectionPosition(media) == "1/3","locate the first outer episode by its nested CID")
+    check(CollectionSubscription.Target(guide,source:media,scope:scope,offline:false)?.relationFields ==
+          ["bvid":media.bv,"aid":"902"],"relation carries a known aid")
+    check(CollectionSubscription.Target(guide,source:media,scope:scope,offline:true) == nil &&
+          CollectionSubscription.Target(guide,source:media,scope:HistoryScope(),offline:false) == nil &&
+          CollectionSubscription.Target(EpisodeGuide.playlist([media,guideCurrent]),source:media,scope:scope,offline:false) == nil,
+          "offline, guest and external queues cannot create subscriptions")
+    media.bv = "BV0000000011"
+    check(CollectionSubscription.Target(guide,source:media,scope:scope,offline:false) == nil,
+          "a replaced video cannot reuse the old guide")
+    func allowed(_ current:HistoryScope,_ account:Int?,locked:Bool = false,hidden:Bool = false) -> Bool {
+        target.allowed(current,account:account,locked:locked,privateMode:hidden)
+    }
+    check(allowed(scope,11) && !allowed(scope,22) && !allowed(other,22) && !allowed(scope,nil) &&
+          !allowed(HistoryScope(primary:11,history:22),11),"reject history identity, account changes and stale sessions")
+    check(!allowed(scope,11,locked:true) && !allowed(scope,11,hidden:true),"lock and private mode suppress subscriptions")
+    check(CollectionSubscription.flag(Wire(["season_fav":true,"favorite":false])) == true &&
+          CollectionSubscription.flag(Wire(["season_fav":0,"favorite":true])) == false &&
+          CollectionSubscription.flag(Wire(["favorite":true])) == nil &&
+          CollectionSubscription.flag(Wire(["season_fav":2])) == nil,"season favorite is separate from video favorite")
+    var book = CollectionSubscription()
+    check(book.begin(target,expected:true) == nil && book.begin(target,expected:false) == nil,
+          "unknown subscription cannot trigger a mutation")
+    check(book.receive(false,for:target,since:nil),"a fresh relation fills the current session")
+    let stamp = book.revision(target)
+    guard let first = book.begin(target,expected:false) else { check(false,"start season subscription"); return }
+    check(book.begin(target,expected:false) == nil && !book.receive(false,for:target,since:stamp),
+          "duplicate subscriptions and late reads are ignored")
+    check(book.finish(first,result:true) && book.value(target) == true && !book.finish(first,result:false),
+          "a success is applied only once")
+    check(!book.receive(false,for:target,since:stamp) && book.begin(target,expected:false) == nil,
+          "old results and stale button actions cannot reverse a confirmed change")
+    guard let second = book.begin(target,expected:true) else { check(false,"start cancellation"); return }
+    check(book.finish(second,result:nil) && book.value(target) == nil && book.begin(target,expected:true) == nil,
+          "ambiguous write failure needs a fresh lookup")
+    guard let refresh = book.begin(target,expected:nil) else { check(false,"start retry"); return }
+    check(refresh.expected == nil && book.finish(refresh,result:false) && book.value(target) == false,
+          "manual retry reads status without resubmitting cancellation")
+}
+try checkCollectionSubscriptions(guideCurrent)
+
 // VideoPlayerSectionPolicyTest and PiliEpisodeNavigation.
 private func checkFullscreenEpisodeSwipes() throws {
     let source = try Wire(data:Data(#"""
@@ -5121,6 +5191,103 @@ do {
     check(gate.commit(b,parent:a2,session:session,seconds:0,playing:true) == nil, "C04 late return cannot replace new media")
     check(RelatedReturn.seek(33,from:a,to:a2) == 0 && RelatedReturn.seek(33,from:a,to:a) == 33, "C04 no progress from a removed part")
 }
+
+// SpaceAggregateRequestPolicyTest and VideoOwnerLiveBadge (697). No network.
+private func checkCreatorBroadcasts() throws {
+    typealias Status = CreatorBroadcast
+    let api = Endpoint.getSpaceAggregate
+    check(!api.post && api.url == "https://app.bilibili.com/x/v2/space","use the pinned public space endpoint")
+    let fields = try Status.fields(mid:2,time:123)
+    let keys:Set<String> = ["vmid","build","version","c_locale","channel","mobi_app","platform",
+                            "s_locale","statistics","ts","appkey","sign"]
+    check(Set(fields.keys) == keys && fields["vmid"] == "2" && fields["ts"] == "123" &&
+          fields["statistics"] == #"{"appId":1,"platform":3,"version":"8.43.0","abtest":""}"# &&
+          fields["appkey"] == Pai.hdApp && fields["sign"]?.isEmpty == false &&
+          Passport.hd(fields.filter { $0.key != "sign" })["sign"] == fields["sign"],
+          "guest space request uses exactly the upstream guest fields")
+    check((try? Status.fields(mid:0,time:123)) == nil,"invalid creator IDs never start a request")
+    func envelope(_ live:[String:Any],owner:Int = 2,code:Int = 0) -> Wire {
+        let data:[String:Any] = ["live":live,"card":["mid":owner]]
+        return Wire(["code":code,"data":data])
+    }
+    func read(_ live:[String:Any]) -> Status? {
+        try? Status.read(envelope(live),mid:2)
+    }
+    let room:[String:Any] = ["liveStatus":1,"roomid":"42","url":"https://live.bilibili.com/81"]
+    check(read(room) == .live(42) && read(["liveStatus":2,"roomid":42]) == .off &&
+          read(["liveStatus":0]) == .off,"positive room ID wins over URL, loops and offline creators are hidden")
+    check(read(["liveStatus":"1","roomid":0,"url":"https://live.bilibili.com/87?from=video"]) == .live(87) &&
+          read(["liveStatus":1,"url":"bilibili://live/88"]) == .live(88),
+          "live links resolve to a room number only")
+    for raw in ["https://live.bilibili.com.example.org/77","https://user@live.bilibili.com/77",
+                "https://live.bilibili.com:8443/77","bilibili://live/-1","file:///77","https://live.bilibili.com/7x"] {
+        check(read(["liveStatus":1,"roomid":false,"url":raw]) == .live(nil),
+              "a verified live status without a usable room is display-only")
+    }
+    check((try? Status.read(envelope(room,owner:12),mid:2)) == nil &&
+          (try? Status.read(envelope(room,code:-352),mid:2)) == nil &&
+          (try? Status.read(Wire(["code":0]),mid:2)) == nil &&
+          read(["liveStatus":true]) == nil,"refusal, wrong owner and malformed data cannot publish a badge")
+    let absent = Wire(["code":0,"data":["card":["mid":2]]])
+    check((try? Status.read(absent,mid:2)) == .off,"a successful missing live record clears the badge")
+    let scope = HistoryScope(primary:8)
+    guard var item = Media(Wire(["bvid":"BV1234567890","cid":10,"mid":2])),
+          let visit = Status.Visit(item,scope:scope,online:true,permitted:true) else {
+        check(false,"missing owner live visit")
+        return
+    }
+    let display = Status.Display(visit:visit,status:.live(42))
+    let target = display.room(for:visit,author:"UP")
+    check(target?.kind == .live && target?.mid == 2 && target?.room == 42 &&
+          target?.link?.absoluteString == "https://live.bilibili.com/42" &&
+          Status.Display(visit:visit,status:.live(nil)).room(for:visit,author:"UP") == nil,
+          "only a valid explicit action produces a canonical live destination")
+    check(Status.Visit(item,scope:scope,online:false,permitted:true) == nil &&
+          Status.Visit(item,scope:scope,online:true,permitted:false) == nil,
+          "offline and private playback do not request a badge")
+    item.cid += 1
+    let otherPart = Status.Visit(item,scope:scope,online:true,permitted:true)
+    check(display.room(for:otherPart,author:"UP") == nil && visit.owner == otherPart?.owner,
+          "same creator shares the short cache but a late old episode action is rejected")
+    item.episode = 6
+    check(Status.Visit(item,scope:scope,online:true,permitted:true) == nil,"no creator request on an episode")
+    var cache = CreatorBroadcastCache()
+    var starts = 0
+    func stub() -> Task<Status,Error> {
+        starts += 1
+        return Task { .off }
+    }
+    let key = visit.owner
+    let first = cache.acquire(key,make:stub),second = cache.acquire(key,make:stub)
+    check(starts == 1 && first.flight == second.flight && first.reader != second.reader,
+          "two concurrent readers share one creator request")
+    cache.release(first)
+    try cache.commit(.live(42),lease:second,now:10)
+    cache.release(second)
+    let other = Status.Owner(mid:key.mid,scope:HistoryScope(primary:8))
+    check(cache.cached(other,now:15) == nil && cache.cached(key,now:39.999) == .live(42) &&
+          cache.cached(key,now:40) == nil,"the cache is account-session scoped and expires after thirty seconds")
+    let failed = cache.acquire(key,make:stub)
+    cache.release(failed)
+    check(cache.cached(key,now:41) == nil,"a failure or last-reader cancellation leaves no cache entry")
+    let stale = cache.acquire(key,make:stub)
+    cache.clear()
+    let replacement = cache.acquire(key,make:stub)
+    check(stale.flight != replacement.flight && (try? cache.commit(.live(1),lease:stale,now:42)) == nil,
+          "late completion after privacy lock cannot replace a new request")
+    cache.release(stale)
+    try cache.commit(.off,lease:replacement,now:42)
+    cache.release(replacement)
+    check(cache.cached(key,now:42) == .off,"confirmed non-live results are cacheable")
+    for id in 3...34 {
+        let lease = cache.acquire(Status.Owner(mid:id,scope:scope),make:stub)
+        try cache.commit(.off,lease:lease,now:43)
+        cache.release(lease)
+    }
+    check(cache.cached(key,now:44) == nil && cache.cached(Status.Owner(mid:3,scope:scope),now:44) == .off,
+          "retain exactly the 32 most recent successful creator lookups")
+}
+try checkCreatorBroadcasts()
 
 // 677 continuation · C/D/E/F/G/H policy regressions. Constructed values only.
 do {

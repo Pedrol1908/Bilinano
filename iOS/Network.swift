@@ -352,6 +352,35 @@ actor Service {
     private var segmentBackoff = DanmakuGRPC.Backoff()
     var playbackRevision:Int { generation }
     private var wbi = ""
+    private var broadcasts = CreatorBroadcastCache()
+    func clearCreatorBroadcasts() { broadcasts.clear() }
+    private func detachBroadcast(_ lease:CreatorBroadcastCache.Lease) { broadcasts.release(lease) }
+    func creatorBroadcast(_ owner:CreatorBroadcast.Owner) async throws -> CreatorBroadcast {
+        let version = generation
+        guard owner.mid > 0,!UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        try validateSession(owner.scope,version:version)
+        if let value = broadcasts.cached(owner,now:ProcessInfo.processInfo.systemUptime) { return value }
+        let lease = broadcasts.acquire(owner) {
+            Task { [self] in
+                try self.validateSession(owner.scope,version:version)
+                guard !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+                let fields = try CreatorBroadcast.fields(mid:owner.mid,time:Int(Date.now.timeIntervalSince1970))
+                let result = try await self.exchange(.getSpaceAggregate,fields,override:[:])
+                try self.validateSession(owner.scope,version:version)
+                return try CreatorBroadcast.read(Wire(data:result.0),mid:owner.mid)
+            }
+        }
+        return try await withTaskCancellationHandler {
+            defer { broadcasts.release(lease) }
+            let value = try await lease.job.value
+            try validateSession(owner.scope,version:version)
+            guard !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+            try broadcasts.commit(value,lease:lease,now:ProcessInfo.processInfo.systemUptime)
+            return value
+        } onCancel: {
+            Task { await self.detachBroadcast(lease) }
+        }
+    }
     private var details = VideoDetailCache()
     private var fetching: [String: (id:UUID, task:Task<VideoMetadata,Error>)] = [:]
 
@@ -487,7 +516,20 @@ actor Service {
                           Endpoint.safeCenterGetInfo.url, Endpoint.safeCenterPreCapture.url,
                           Endpoint.safeCenterSendSms.url, Endpoint.safeCenterVerifySms.url,
                           Endpoint.oauth2AccessToken.url].contains(api.url)
-        if secureFlow {
+        let publicSpace = api.url == Endpoint.getSpaceAggregate.url
+        if publicSpace {
+            guard !api.post,override?.isEmpty == true,session.isEmpty,host == "app.bilibili.com",
+                  url.path == "/x/v2/space",!UserDefaults.standard.bool(forKey:"privateMode"),
+                  Set(fields.keys) == ["appkey","sign","vmid","ts","build","version","c_locale","channel",
+                                       "mobi_app","platform","s_locale","statistics"] else { throw CancellationError() }
+            request.timeoutInterval = 5
+            request.httpShouldHandleCookies = false
+            request.setValue("Mozilla/5.0 BiliDroid/8.43.0 (bbcallen@gmail.com) os/android model/android mobi_app/android build/8430300 channel/master innerVer/8430300 osVer/15 network/2",forHTTPHeaderField:"User-Agent")
+            request.setValue("cronet",forHTTPHeaderField:"bili-http-engine")
+            request.setValue("prod",forHTTPHeaderField:"env")
+            request.setValue("android64",forHTTPHeaderField:"app-key")
+            request.setValue("sh001",forHTTPHeaderField:"x-bili-aurora-zone")
+        } else if secureFlow {
             request.setValue("android_hd",forHTTPHeaderField:"app-key")
             request.setValue(Passport.loginBuvid,forHTTPHeaderField:"buvid")
             if let verification, api.url == Endpoint.safeCenterSendSms.url || api.url == Endpoint.safeCenterVerifySms.url {
@@ -543,7 +585,7 @@ actor Service {
             guard !login, !asQuery, api.post, request.url?.query == nil, request.httpBody != nil,
                   override == nil, json == nil, image == nil else { throw URLError(.badURL) }
         }
-        let (data, response) = try await http.data(for: request, delegate:videoAction ? VideoActionSessionDelegate() : nil)
+        let (data, response) = try await http.data(for: request, delegate:(videoAction || publicSpace) ? VideoActionSessionDelegate() : nil)
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse, response.url?.host == host else { throw URLError(.badServerResponse) }
@@ -695,6 +737,37 @@ actor Service {
         let (data,_) = try await exchange(endpoint,fields,videoAction:endpoint.post)
         try validate()
         return try action.result(Wire(data:data),for:target)
+    }
+
+    // ActionRepository.setCollectionSubscription. Read once on explicit
+    // retry. A failed POST is never automatically repeated.
+    private var activeCollections = Set<String>()
+    func collectionSubscription(_ token:CollectionSubscription.Token) async throws -> Bool {
+        let target = token.target
+        let version = generation
+        func verify() throws {
+            try validateSession(target.scope,version:version,writing:token.expected != nil)
+            guard target.scope.primary > 0,!UserDefaults.standard.bool(forKey:"privateMode") else {
+                throw CancellationError()
+            }
+        }
+        try verify()
+        guard activeCollections.insert(target.storageKey).inserted else { throw Failure("正在更新合集状态") }
+        defer { activeCollections.remove(target.storageKey) }
+        if let previous = token.expected {
+            let profile = try SessionVault.read()
+            guard let csrf = cookies["bili_jct"],!csrf.isEmpty,csrf == profile.current["bili_jct"],
+                  profile.scope == target.scope else { throw Failure("请重新登录",-101) }
+            let (api,fields) = target.command(subscribe:!previous)
+            let (data,_) = try await exchange(api,fields,videoAction:true)
+            try verify()
+            guard VideoMutation.responseCode(try Wire(data:data)) == 0 else { throw Failure("合集订阅操作未确认") }
+            return !previous
+        }
+        let data = try await owned(.getVideoRelation,target.relationFields,user:target.scope.primary)
+        try verify()
+        guard let value = CollectionSubscription.flag(data) else { throw Failure("缺少合集订阅状态") }
+        return value
     }
 
     func owned(_ api: Endpoint, _ fields: [String:String], user: Int) async throws -> Wire {
@@ -961,6 +1034,7 @@ actor Service {
         pendingKey?.cancel()
         for job in fetching.values { job.task.cancel() }
         fetching = [:]
+        broadcasts.clear()
         details = VideoDetailCache()
         cookies = values
         wbi = ""

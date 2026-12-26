@@ -669,6 +669,12 @@ import Network
     private(set) var parts: [Part] = []
     private(set) var chapters:[Chapter] = []
     private(set) var episodeGuide = EpisodeGuide()
+    var collectionTarget:CollectionSubscription.Target? {
+        guard ready,!busy,!live,!audioOnly,!portraitPager,!storySwitching,storyPrompt == nil,
+              let library,let source,let historyScope,owner == library.account?.id,
+              historyScope == library.historyScope,!library.privacy.locked else { return nil }
+        return CollectionSubscription.Target(episodeGuide,source:source,scope:historyScope,offline:offline)
+    }
     private var reversedCollections:[String] = []
     private var seasonKey:String? {
         guard let source,episodeGuide.published.count > 1 else { return nil }

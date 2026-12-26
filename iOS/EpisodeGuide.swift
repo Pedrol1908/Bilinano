@@ -1,6 +1,85 @@
 // GPL-3.0 · PlayerEpisodeMenuPolicy, VideoInfoDisplayPolicy and OnlineCountPolling.
 import Foundation
 
+// CollectionSubscriptionButton, ActionRepository and SettingsManager.
+// Only a verified response can authorize a toggle. The on-disk hint is for
+// display while opening the page and never determines a write by itself.
+struct CollectionSubscription:Sendable {
+    struct Target:Equatable,Sendable {
+        let scope:HistoryScope
+        let id:Int
+        let key:String
+        let bv:String
+        let aid:Int
+        init?(_ guide:EpisodeGuide,source:Media,scope:HistoryScope,offline:Bool) {
+            guard !offline,scope.primary > 0,guide.collectionID > 0,
+                  source.cid > 0,CacheJob.validBV(source.bv),guide.collectionPosition(source) != nil
+            else { return nil }
+            self.scope = scope
+            id = guide.collectionID
+            key = source.key
+            bv = source.bv
+            aid = source.aid
+        }
+        var storageKey:String { "\(scope.primary)_\(id)" }
+        var relationFields:[String:String] {
+            var fields = ["bvid":bv]
+            if aid > 0 { fields["aid"] = String(aid) }
+            return fields
+        }
+        func command(subscribe:Bool) -> (Endpoint,[String:String]) {
+            (subscribe ? .favoriteSeason : .unfavoriteSeason,["platform":"web","season_id":String(id)])
+        }
+        func allowed(_ current:HistoryScope,account:Int?,locked:Bool,privateMode:Bool) -> Bool {
+            !privateMode && !locked && scope.accepts(current,loggedIn:account)
+        }
+    }
+    static func flag(_ relation:Wire) -> Bool? {
+        switch relation["season_fav"].text {
+        case "1","true": return true
+        case "0","false": return false
+        default: return nil
+        }
+    }
+    struct Token:Equatable,Sendable {
+        let nonce = UUID()
+        let target:Target
+        // nil is a read, otherwise the previously confirmed value.
+        let expected:Bool?
+    }
+    private(set) var pending:[String:Token] = [:]
+    private var confirmed:[String:Bool] = [:]
+    private var revisions:[String:UUID] = [:]
+    func value(_ target:Target) -> Bool? { confirmed[target.storageKey] }
+    func revision(_ target:Target) -> UUID? { revisions[target.storageKey] }
+    mutating func receive(_ value:Bool?,for target:Target,since revision:UUID?) -> Bool {
+        let key = target.storageKey
+        guard let value,pending[key] == nil,revisions[key] == revision else { return false }
+        confirmed[key] = value
+        revisions[key] = UUID()
+        return true
+    }
+    mutating func begin(_ target:Target,expected:Bool?) -> Token? {
+        let key = target.storageKey
+        guard pending[key] == nil,expected == value(target) else { return nil }
+        let token = Token(target:target,expected:expected)
+        pending[key] = token
+        revisions[key] = token.nonce
+        return token
+    }
+    @discardableResult
+    mutating func finish(_ token:Token,result:Bool?) -> Bool {
+        let key = token.target.storageKey
+        guard pending[key] == token else { return false }
+        pending[key] = nil
+        revisions[key] = UUID()
+        // An interrupted write may have reached the server. Require a fresh
+        // relation read before permitting any further write.
+        confirmed[key] = result
+        return true
+    }
+}
+
 struct EpisodeGuide:Sendable {
     struct Row:Identifiable,Sendable {
         let id, number, title, cover:String
@@ -36,6 +115,15 @@ struct EpisodeGuide:Sendable {
         online || (portrait && explicit)
     }
     var groups:[Group] = []
+    private var collectionBV = ""
+    private var collectionCount = 0
+    private var collectionPositions:[Int:Int] = [:]
+    func collectionPosition(_ item:Media) -> String? {
+        guard hasCollection,item.kind == .video,item.episode == 0,!collectionBV.isEmpty,
+              item.bv == collectionBV,let position = collectionPositions[max(0,item.cid)] ?? collectionPositions[0]
+        else { return nil }
+        return "\(position)/\(collectionCount)"
+    }
     private(set) var collectionID = 0
     private(set) var published:[Row] = []
     var title = ""
@@ -92,6 +180,7 @@ struct EpisodeGuide:Sendable {
             groups.append(Group(id:-1,name:"分 P",rows:rows))
         }
         let season = raw["ugc_season"]
+        collectionBV = media.bv
         collectionID = max(0,season["id"].int)
         if collectionID == 0 {
             collectionID = season["sections"].list.lazy.map { $0["season_id"].int }.first { $0 > 0 } ?? 0
@@ -101,6 +190,12 @@ struct EpisodeGuide:Sendable {
         for (section,group) in season["sections"].list.enumerated() {
             var rows:[Row] = []
             for (index,episode) in group["episodes"].list.enumerated() {
+                collectionCount += 1
+                if episode["bvid"].text == collectionBV {
+                    if collectionPositions[0] == nil { collectionPositions[0] = collectionCount }
+                    let cid = episode["cid"].int
+                    if cid > 0,collectionPositions[cid] == nil { collectionPositions[cid] = collectionCount }
+                }
                 guard var video = Media(episode) else { continue }
                 let arc = episode["arc"]
                 video.aid = episode["aid"].int > 0 ? episode["aid"].int : arc["aid"].int
@@ -117,6 +212,9 @@ struct EpisodeGuide:Sendable {
                 for (offset,page) in (pages.isEmpty ? [Wire()] : pages).enumerated() {
                     var target = video
                     if page["cid"].int > 0 { target.cid = page["cid"].int }
+                    if video.bv == collectionBV,target.cid > 0,collectionPositions[target.cid] == nil {
+                        collectionPositions[target.cid] = collectionCount
+                    }
                     guard seen.insert(target.cid).inserted else { continue }
                     let n = page["page"].int > 0 ? page["page"].int : offset+1
                     let label = pages.count > 1 ? "\(index+1) · P\(n)" : "\(index+1)"

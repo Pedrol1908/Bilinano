@@ -66,6 +66,7 @@ struct VideoResponseState {
     var disliked:Bool?
     var follows:Bool?
     var favorite:Bool?
+    var subscribedSeason:Bool?
     var coins:Int?
     var stats:VideoActionStats?
     init(_ target:ActionTarget,_ data:Wire,stats:VideoActionStats? = nil) {
@@ -78,6 +79,7 @@ struct VideoResponseState {
         liked = flag("like")
         disliked = flag("dislike")
         follows = flag("attention")
+        subscribedSeason = CollectionSubscription.flag(data)
         favorite = flag("favorite")
         if let amount = data["coin"].actionCount.intValue,(0...2).contains(amount) { coins = amount }
     }

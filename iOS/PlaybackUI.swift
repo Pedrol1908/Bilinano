@@ -921,6 +921,64 @@ struct DetailPlayer: View {
     }
     @State private var descriptionRoute:DescriptionDestination?
     @State private var confirmation:ActionConfirmation?
+    @AppStorage("privateMode") private var privateOwnerMode = false
+    @State private var broadcast:CreatorBroadcast.Display?
+    private var hideBroadcast:Bool { privateOwnerMode || library.privacy.locked || engine.offline }
+    private var broadcastVisit:CreatorBroadcast.Visit? {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--ci-preview") { return nil }
+        #endif
+        guard ownsEntry,phase == .active,!expanded,!engine.inFullScreen,!engine.inPictureInPicture,
+              !library.showLogin,engine.detailConfirmed,engine.error == nil,!engine.busy else { return nil }
+        return CreatorBroadcast.Visit(entry,scope:library.historyScope,online:!engine.offline,permitted:!hideBroadcast)
+    }
+    private func refreshBroadcast(_ visit:CreatorBroadcast.Visit?) async {
+        guard let visit,!Task.isCancelled else { return }
+        if broadcast?.visit != visit { broadcast = nil }
+        // A transient failure on foregrounding may keep this same visit's
+        // known status. An explicit non-live response removes it immediately.
+        guard let value = try? await Service.shared.creatorBroadcast(visit.owner),
+              !Task.isCancelled,broadcastVisit == visit else { return }
+        broadcast = CreatorBroadcast.Display(visit:visit,status:value)
+    }
+    private var liveMark:some View {
+        HStack(spacing:2) {
+            Image(systemName:"waveform")
+                .symbolEffect(.variableColor.iterative,isActive:phase == .active && !reduceReturnMotion)
+            Text("直播中")
+        }.font(.caption2.bold()).fixedSize()
+            .padding(.horizontal,5).padding(.vertical,3)
+            .foregroundStyle(.white).background(Color.accentColor,in:.capsule)
+    }
+    private var creatorRow:some View {
+        let visit = broadcastVisit
+        return HStack(spacing:5) {
+            if let user = Media.author(entry.mid, entry.name, entry.avatar) {
+                NavigationLink(value:user) { Text(entry.name.or("UP 主空间")).font(.subheadline.bold()).lineLimit(1) }
+            } else { Text(entry.name.or("BiliPai")).font(.subheadline.bold()).lineLimit(1) }
+            if let visit,let display = broadcast,display.visit == visit,case .live = display.status {
+                if let room = display.room(for:visit,author:entry.name) {
+                    Button {
+                        guard broadcast == display,broadcastVisit == visit,!hideBroadcast else { return }
+                        descriptionRoute = .video(room,nil)
+                    } label: { liveMark.frame(minHeight:32).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).accessibilityLabel("正在直播，进入直播间")
+                        .accessibilityIdentifier("pai-creator-live")
+                } else {
+                    liveMark.accessibilityElement(children:.ignore).accessibilityLabel("正在直播")
+                }
+            }
+        }
+        .task(id:visit) { await refreshBroadcast(visit) }
+        .onChange(of:entry.key) { broadcast = nil }
+        .onChange(of:library.historyScope) { broadcast = nil }
+        .onChange(of:hideBroadcast) {
+            if hideBroadcast {
+                broadcast = nil
+                if privateOwnerMode || library.privacy.locked { Task { await Service.shared.clearCreatorBroadcasts() } }
+            }
+        }
+    }
     @State private var statsForOwner:[String] = []
     @State private var statsKey = ""
     private var ownerKey:String {
@@ -1422,9 +1480,14 @@ struct DetailPlayer: View {
         .task(id:"\(target?.id ?? "")-\(reloadActions)") {
             actions = nil; reactionError = nil
             guard let request = target else { return }
+            let collection = engine.collectionTarget
+            let stamp = collection.flatMap { library.subscriptions.revision($0) }
             do {
                 let data = try await Service.shared.playerRelation(request)
                 guard !Task.isCancelled,request.id == target?.id else { return }
+                if let collection,engine.collectionTarget == collection {
+                    library.receiveSubscription(data.subscribedSeason,for:collection,since:stamp)
+                }
                 // A partial relation should not disable the independent folder and coin sheets.
                 actions = data
                 if data.liked == nil || data.favorite == nil || data.coins == nil {
@@ -2196,9 +2259,7 @@ struct DetailPlayer: View {
             HStack {
                 Cover(entry.avatar, symbol: "person.fill").frame(width: 38,height: 38).clipShape(Circle())
                 VStack(alignment:.leading,spacing:3) {
-                    if let user = Media.author(entry.mid, entry.name, entry.avatar) {
-                        NavigationLink(value:user) { Text(entry.name.or("UP 主空间")).font(.subheadline.bold()) }
-                    } else { Text(entry.name.or("BiliPai")).font(.subheadline.bold()) }
+                    creatorRow
                     if !ownerKey.isEmpty,statsKey == ownerKey,!statsForOwner.isEmpty {
                         Text(statsForOwner.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
                             .lineLimit(2).minimumScaleFactor(0.85)
@@ -2359,8 +2420,14 @@ struct DetailPlayer: View {
                         showCollection = true
                         selectingEpisode = true
                     } label: {
-                        Label(engine.episodeGuide.title,systemImage:"rectangle.stack").lineLimit(1)
+                        HStack(spacing:5) {
+                            Label(engine.episodeGuide.title,systemImage:"rectangle.stack").lineLimit(1)
+                            if let position = engine.episodeGuide.collectionPosition(entry) {
+                                Text(position).font(.caption.monospacedDigit()).fixedSize()
+                            }
+                        }
                     }
+                    CollectionButton(engine:engine,compact:true)
                 }
                 Spacer(minLength:0)
             }.font(.subheadline.bold()).disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)
