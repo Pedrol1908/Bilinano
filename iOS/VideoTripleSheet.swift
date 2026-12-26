@@ -87,6 +87,7 @@ struct VideoTripleSheet:View {
     let target:ActionTarget
     let engine:Transport
     let totals:VideoActionStats?
+    var permitsAction:()->Bool = { true }
     let didFinish:(VideoResponseState,Bool)->Void
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
@@ -99,7 +100,7 @@ struct VideoTripleSheet:View {
     @State private var startedID = 0
     @State private var prepareID = 0
     private var active:String? {
-        guard engine.ready,!engine.offline,!engine.live,
+        guard permitsAction(),engine.ready,!engine.offline,!engine.live,
               target.matches(engine.source,owner:library.account?.id,session:library.historyScope.session)
         else { return nil }
         return target.id

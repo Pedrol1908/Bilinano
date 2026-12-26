@@ -735,6 +735,7 @@ struct VideoShareDraft:Hashable,Sendable {
     let milliseconds:Int64
     private let base:URL
     private let positioned:URL?
+    private let titleWasBlank:Bool
 
     init?(_ media:Media,parts:[Part],second:Double) {
         let code = media.bv.trimmed
@@ -758,7 +759,9 @@ struct VideoShareDraft:Hashable,Sendable {
         bv = code
         page = current
         base = link
-        title = Self.singleLine(media.title).or(code)
+        let normalized = Self.singleLine(media.title)
+        titleWasBlank = normalized.isEmpty
+        title = normalized.or(code)
         owner = Self.singleLine(media.name)
         views = media.views > 0 ? Format.count(media.views) : ""
         cover = CreatorAppearance.image(media.cover)
@@ -785,6 +788,11 @@ struct VideoShareDraft:Hashable,Sendable {
     }
     func url(precise:Bool) -> URL { precise ? (positioned ?? base) : base }
     func text(precise:Bool) -> String { "【\(title)】\n" + url(precise:precise).absoluteString }
+    // PortraitSharePolicy: only the public URL when there is no title.
+    // PortraitVideoPager still preserves the part and optional start time.
+    func portraitText(precise:Bool) -> String {
+        titleWasBlank ? url(precise:precise).absoluteString : text(precise:precise)
+    }
     var meta:String {
         var fields = [String]()
         if !owner.isEmpty { fields.append("UP主：" + owner) }

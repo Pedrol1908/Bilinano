@@ -4,6 +4,7 @@ import SwiftUI
 struct VideoFolderSheet:View {
     let target:ActionTarget
     let engine:Transport
+    var permitsAction:()->Bool = { true }
     let saved:(Bool)->Void
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
@@ -14,7 +15,7 @@ struct VideoFolderSheet:View {
     @State private var creating = false
     @State private var confirm = false
     @State private var refresh = 0
-    private var current:Bool { target.matches(engine.source,owner:library.account?.id,session:library.historyScope.session) }
+    private var current:Bool { permitsAction() && target.matches(engine.source,owner:library.account?.id,session:library.historyScope.session) }
     var body:some View {
         NavigationStack {
             List {

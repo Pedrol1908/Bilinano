@@ -73,6 +73,10 @@ struct StoryFeed: View {
     @State private var manipulating = false
     @State private var chromeVisible = true
     @State private var chromeModal = false
+    @State private var engagementModal = false
+    @State private var comments:PortraitCommentVisit?
+    @State private var sharing:PortraitShareVisit?
+    @State private var loginAfterShare:PortraitShareVisit?
     @State private var showEnhancement = false
     @State private var scrubbing = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -206,10 +210,7 @@ struct StoryFeed: View {
         }
     }
     var body:some View {
-        ScrollViewReader { reader in
-            scrollingPages.task(id:focus?.id) { await align(reader) }
-        }
-        .overlay { portraitProgress }
+        portraitPages
         .onChange(of:player.portraitTap) { togglePortraitControls() }
         .onChange(of:player.controlsPulse) { if !player.portraitClean { chromeVisible = true } }
         .onChange(of:voiceOver) { if voiceOver { chromeVisible = true; player.portraitClean = false } }
@@ -344,7 +345,8 @@ struct StoryFeed: View {
         }
     }
     private var portraitBlocked:Bool {
-        choosing || showEnhancement || chromeModal || player.selectedBullet != nil ||
+        choosing || showEnhancement || chromeModal || engagementModal || comments != nil ||
+            sharing != nil || loginAfterShare != nil || player.selectedBullet != nil ||
             library.privacy.locked || library.showLogin || player.inPictureInPicture || player.requestingPicture
     }
     private var acceptsPortrait:Bool {
@@ -358,6 +360,9 @@ struct StoryFeed: View {
         manipulating = false
         scrubbing = false
         showEnhancement = false
+        comments = nil
+        sharing = nil
+        loginAfterShare = nil
         player.portraitClean = false
         player.selectedBullet = nil
         player.dragPreview = nil
@@ -371,7 +376,7 @@ struct StoryFeed: View {
         } else { chromeVisible.toggle() }
     }
     @ViewBuilder private var portraitProgress:some View {
-        if let row = currentSlot,active,!player.portraitClean,!player.inFullScreen {
+        if let row = currentSlot,active,comments == nil,!player.portraitClean,!player.inFullScreen {
             PortraitProgressBar(engine:player,row:row,
                 enabled:acceptsPortrait && !manipulating && deck.owns(player.original,slot:row),
                 scrubbing:$scrubbing)
@@ -424,25 +429,66 @@ struct StoryFeed: View {
         .allowsHitTesting(acceptsPortrait && !scrubbing && !manipulating)
     }
     private func portraitButtons(_ row:Media) -> some View {
-        PortraitChrome(engine:player,item:row,visible:$chromeVisible,modal:$chromeModal,
-            enabled:active && !scrolling && focus == nil && !choosing && !showEnhancement &&
-                player.selectedBullet == nil && !scrubbing && !manipulating,
-            episodeLabel:episodeTitle,playbackValue:playbackValue(row),toggle:{
-                guard acceptsPortrait,pager.committed == row.key else { return }
-                if !deck.owns(player.original,slot:row) { activate(explicit:true) }
-                else { player.toggle() }
-            },episodes:{
-                guard acceptsPortrait,pager.committed == row.key,series?.available == true else { return }
-                choice = nil
-                choosing = true
-            },details:{
-                if acceptsPortrait,pager.committed == row.key { open(row) }
-            },enhance:{
-                guard acceptsPortrait,pager.committed == row.key,player.ownsVideoEnhancement else { return }
-                showEnhancement = true
+        let eligible = acceptsPortrait && !scrubbing && !manipulating
+        let visible = showChrome && !scrubbing && !manipulating && comments == nil
+        return PortraitEngagement(engine:player,item:row,enabled:eligible && visible,
+            modal:$engagementModal,comment:{
+                guard acceptsPortrait,pager.committed == row.key,deck.owns(player.original,slot:row),
+                      let item = player.source else { return }
+                comments = PortraitCommentVisit(item,scope:library.historyScope)
+            },share:{
+                guard acceptsPortrait,pager.committed == row.key,deck.owns(player.original,slot:row),
+                      let item = player.source else { return }
+                sharing = PortraitShareVisit(source:item,engine:player,scope:library.historyScope,slot:row.key)
+            }) { follow,dislike in
+            PortraitChrome(engine:player,item:row,visible:$chromeVisible,modal:$chromeModal,
+                enabled:eligible,
+                episodeLabel:episodeTitle,playbackValue:playbackValue(row),toggle:{
+                    guard acceptsPortrait,pager.committed == row.key else { return }
+                    if !deck.owns(player.original,slot:row) { activate(explicit:true) }
+                    else { player.toggle() }
+                },episodes:{
+                    guard acceptsPortrait,pager.committed == row.key,series?.available == true else { return }
+                    choice = nil
+                    choosing = true
+                },details:{
+                    if acceptsPortrait,pager.committed == row.key { open(row) }
+                },enhance:{
+                    guard acceptsPortrait,pager.committed == row.key,player.ownsVideoEnhancement else { return }
+                    showEnhancement = true
+                },follow:follow,dislike:dislike)
+        }
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
+    }
+    private func finishShare() {
+        guard let request = loginAfterShare else { return }
+        loginAfterShare = nil
+        guard active,!scrolling,library.account == nil,pager.committed == request.slot,
+              request.matches(engine:player,library:library) else { return }
+        library.showLogin = true
+    }
+    private var portraitPages:some View {
+        ScrollViewReader { reader in
+            scrollingPages.task(id:focus?.id) { await align(reader) }
+        }
+        .overlay { portraitProgress }
+        .modifier(PortraitComments(engine:player,visit:$comments))
+        .sheet(item:$sharing,onDismiss:finishShare) { visit in
+            PortraitSharePanel(visit:visit,engine:player,requestLogin:{
+                guard active,sharing?.id == visit.id,library.account == nil,pager.committed == visit.slot,
+                      visit.matches(engine:player,library:library) else { return }
+                loginAfterShare = visit
+                sharing = nil
+            },valid:{
+                sharing?.id == visit.id && pager.committed == visit.slot && visible && detail == nil &&
+                    shownDetail == nil && pendingDetail == nil && scope == library.historyScope && !scrolling
             })
-            .opacity(showChrome && !scrubbing && !manipulating ? 1 : 0)
-            .allowsHitTesting(showChrome && !scrubbing && !manipulating)
+        }
+        .onChange(of:player.source?.key) {
+            if let sharing,sharing.draft.key != player.source?.key { self.sharing = nil; loginAfterShare = nil }
+        }
     }
     private func page(_ row:Media,current:Bool) -> some View {
         ZStack(alignment:.bottomLeading) {
@@ -468,7 +514,7 @@ struct StoryFeed: View {
                     WeakPlaybackBanner(engine:player)
                 }
                 portraitButtons(row)
-                portraitStatus(row)
+                if comments == nil { portraitStatus(row) }
                 PlayerFeedbackLayer(engine:player).frame(maxWidth:.infinity,maxHeight:.infinity)
                     .allowsHitTesting(false)
             } else {
@@ -644,7 +690,7 @@ struct StoryFeed: View {
     }
     private func finish() {
         guard let key = pager.committed,owns(key),!player.inFullScreen,!player.inPictureInPicture,
-              !player.requestingPicture,!scrolling,!choosing,focus == nil,active,library.activeVideo === player else { return }
+              !player.requestingPicture,acceptsPortrait,!manipulating,!scrubbing,library.activeVideo === player else { return }
         let mode = CompletionChoice(rawValue:completion) ?? .automatic
         if let current = series,current.available {
             switch current.end(mode:mode,autoParts:continueParts,autoList:continueList) {

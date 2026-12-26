@@ -10640,5 +10640,32 @@ func checkPortraitProgress() {
 checkPortraitProgress()
 
 
+
+// PortraitCommentPresentationPolicyTest.kt and viewport alignment after pinch.
+func checkPortraitCommentPresentation() {
+    typealias P = PortraitCommentPolicy
+    let shown = P(width:600,height:1000,aspect:nil,drag:0)
+    check(shown.height == 600 && shown.offset == 0 && shown.progress == 1,"portrait comments main sheet fraction")
+    check(abs(shown.scale - 0.58) < 0.001 && abs(shown.translation + 180) < 0.001,"portrait comments use top scale anchor")
+    let half = P(width:600,height:1000,aspect:0.5,drag:300)
+    check(half.progress == 0.5 && abs(half.scale - 0.79) < 0.001 && abs(half.translation + 90) < 0.001,
+          "portrait comments track vertical drag")
+    let wide = P(width:600,height:1000,aspect:16.0/9,drag:0,verticalOffset:-48)
+    check(wide.translation > 0 && abs(wide.translation + 621 * wide.scale - 400) < 0.001,
+          "portrait comments align visible picture instead of letterbox")
+    let hidden = P(width:600,height:1000,aspect:16.0/9,drag:900,verticalOffset:-48)
+    check(hidden.progress == 0 && hidden.scale == 1 && hidden.translation == 0 && hidden.offset == 600,
+          "portrait comments return to the unscaled viewport")
+    let zoomed = P(width:600,height:1000,aspect:16.0/9,drag:-200,zoom:2,verticalOffset:30)
+    check(zoomed.progress == 1 && abs(zoomed.translation + 868 * zoomed.scale - 400) < 0.001,
+          "portrait comments respect local zoom and pan")
+    check(!P.dismiss(offset:131,height:600) && P.dismiss(offset:132,height:600),"portrait comments dismissal boundary")
+    check(!P.dismiss(offset:10,height:0) && !P.dismiss(offset:.nan,height:600),"portrait comments invalid drag cannot dismiss")
+    let empty = P(width:.nan,height:0,aspect:.infinity,drag:.nan)
+    check(empty.scale == 1 && empty.translation == 0 && empty.progress == 0,"portrait comments empty layout")
+}
+checkPortraitCommentPresentation()
+
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

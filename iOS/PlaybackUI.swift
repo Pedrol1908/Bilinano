@@ -736,6 +736,64 @@ private struct VideoRecipientSheet:View {
     }
 }
 
+// PortraitVideoPager owns the pager slot. The resolved source owns the actual
+// CID and page number. Freeze that identity and the share time on the tap.
+struct PortraitShareVisit:Identifiable {
+    let id = UUID()
+    let slot:String
+    let scope:HistoryScope
+    let draft:VideoShareDraft
+    let aid,ownerID:Int
+    private let player:ObjectIdentifier
+
+    @MainActor init?(source:Media,engine:Transport,scope:HistoryScope,slot:String) {
+        guard !slot.isEmpty,engine.portraitPager,engine.detailConfirmed,engine.ready,!engine.busy,
+              !engine.offline,!engine.controlsLocked,!engine.storySwitching,engine.storyPrompt == nil,
+              !engine.inPictureInPicture,!engine.requestingPicture,!engine.inFullScreen,
+              source.key == engine.source?.key,source.aid == engine.source?.aid,source.mid == engine.source?.mid,
+              source.cid > 0,let draft = VideoShareDraft(source,parts:engine.parts,second:engine.surfaceClock)
+        else { return nil }
+        self.slot = slot
+        self.scope = scope
+        self.draft = draft
+        aid = source.aid
+        ownerID = source.mid
+        player = ObjectIdentifier(engine)
+    }
+
+    @MainActor func matches(engine:Transport,library:Library) -> Bool {
+        guard player == ObjectIdentifier(engine),engine.portraitPager,library.activeVideo === engine,
+              library.ready,!library.privacy.locked,!library.showLogin,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              engine.detailConfirmed,!engine.offline,!engine.controlsLocked,
+              !engine.inPictureInPicture,!engine.requestingPicture,!engine.inFullScreen,
+              !engine.storySwitching,engine.storyPrompt == nil,
+              let source = engine.source,source.key == draft.key,source.aid == aid,source.mid == ownerID,
+              let current = VideoShareDraft(source,parts:engine.parts,second:0) else { return false }
+        return current.bv == draft.bv && current.page == draft.page
+    }
+}
+
+struct PortraitSharePanel:View {
+    let visit:PortraitShareVisit
+    let engine:Transport
+    let requestLogin:() -> Void
+    let valid:() -> Bool
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
+
+    private var current:Bool { valid() && visit.matches(engine:engine,library:library) }
+    var body:some View {
+        VideoSharePanel(draft:visit.draft,aid:visit.aid,ownerID:visit.ownerID,scope:visit.scope,requestLogin:{
+            guard current,phase == .active,!privateMode,library.account == nil else { return }
+            requestLogin()
+        },valid:{ current },portrait:true)
+        .id(visit.id)
+        .opacity(current && (!library.privacy.enabled || phase == .active) ? 1 : 0)
+    }
+}
+
 private struct VideoSharePanel:View {
     let draft:VideoShareDraft
     let aid:Int
@@ -743,6 +801,7 @@ private struct VideoSharePanel:View {
     let scope:HistoryScope
     let requestLogin:()->Void
     let valid:()->Bool
+    var portrait = false
     @AppStorage("privateMode") private var privateMode = false
     @State private var posting = false
     @State private var messaging = false
@@ -816,7 +875,8 @@ private struct VideoSharePanel:View {
                     } else if !cardMode || failed == request {
                         Button("分享链接",systemImage:"square.and.arrow.up") {
                             guard available else { return }
-                            handoff = Delivery(payload:.text(draft.text(precise:precise)))
+                            let text = portrait ? draft.portraitText(precise:precise) : draft.text(precise:precise)
+                            handoff = Delivery(payload:.text(text))
                         }.accessibilityIdentifier("video.share.text")
                     }
                     if !privateMode {

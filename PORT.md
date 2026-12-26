@@ -21,7 +21,10 @@
 - §VideoPlayerOverlay§ 投屏播放状态已接到自定义播放控件、拖动、手势、章节、键盘、手柄与时间点分享。同一播放页的有效电视会话跟随换源，地址不变时不重复投送，改变时沿用电视的时间与播放状态。按 §SsdpDevicePresentationPolicy§ 对已收到广播但未取得描述的电视显示重试入口，补全设备信息后仍需用户确认。
 - 按 §CastLiveUpdateCoordinator§、§LiveUpdateActionReceiver§ 和 §LiveUpdatePolicy§ 的会话隔离与状态更新规则接入 iOS「正在播放」和系统播放、暂停、切换、停止指令。系统能否展示并控制已暂停本机音频的投屏会话有待真机验证。未移植 Android 通知样式，未添加后台保活。终端适配、自动重投、遥控时序和断线处理均未经运行验证。
 
-- §PortraitVideoPager§ 的竖屏播放器改用原有自定义 AVKit 播放面。接入 §PortraitPlayerChrome§ 的标题展开、UP、详情、选集与播放工具栏，§PortraitProgressBar§ 的宽度分档、拖动预览、精确时间与辅助操作，§PortraitPageGestureModifier§ 的单击显隐、双击分区、长按倍速、横向拖动、双指缩放和平移。清屏时隐藏弹幕，恢复后可选弹幕。接入字幕、动态环境光和画质增强。竖屏评论抽屉、互动侧栏和独立预载策略仍待继续。真实触控、横拖与纵向滚动冲突、首帧和画面切换待测。
+- §PortraitVideoPager§ 的竖屏播放器改用原有自定义 AVKit 播放面。接入 §PortraitPlayerChrome§ 的标题展开、UP、详情、选集与播放工具栏，§PortraitProgressBar§ 的宽度分档、拖动预览、精确时间与辅助操作，§PortraitPageGestureModifier§ 的单击显隐、双击分区、长按倍速、横向拖动、双指缩放和平移。清屏时隐藏弹幕，恢复后可选弹幕。接入字幕、动态环境光和画质增强。竖屏独立预载策略仍待继续。真实触控、横拖与纵向滚动冲突、首帧和画面切换待测。
+
+- §PortraitVideoEngagementSession§ 与 §PortraitVideoEngagementSeed§ 对应右侧互动栏、作者关注与更多菜单内的点踩。点赞长按进入三连确认，收藏长按选夹。投币、三连与收藏沿用正式面板，增加当前竖屏分 P、账号、隐私和弹窗身份约束。§PortraitSharePolicy§ 复用详情页分享、公开链接、分 P 和时间点选择，账号分享沿用原确认。
+- §PortraitCommentPresentationPolicy§ 与 §VideoCommentSheetHost§ 通过竖屏评论抽屉接入主楼、子楼和回复。播放器随抽屉变换，展开期间禁用翻页、自动切换和播放手势，子楼可返回原楼层。提交状态未知时避免重复发送。本批仅编写源码，没有执行真实账号操作、Swift 用例或设备测试。
 
 ## 0.8.54（183）联合投稿创作团队
 
@@ -427,7 +430,7 @@ iOS 0.8.1（130）接入播放页自绘控件、竖屏和全屏共用的分章�
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及图片评论回复，一级评论可手动同步到动态，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |
 | ArticleDetail | 部分 | 正文、图片、文集、作者、赞、收藏和评论。复杂富文本可打开官方排版 | Reading.swift |
-| Story | 部分 | 0.8.55 源码加入竖屏手势、控制栏、拖动缩略图和画质增强。0.8.44 支持竖屏普通视频选集和同 BV 分 P。分区与发现中上下翻页播放短视频，可选音质与 AI 配音，与详情页共用首帧、全屏菜单、播放重试和兼容 MP4，未涵盖全部手势 | ShortVideo.swift |
+| Story | 部分 | 0.8.55 源码加入竖屏手势、控制栏、拖动缩略图、画质增强、互动侧栏、评论抽屉和分享。0.8.44 支持竖屏普通视频选集和同 BV 分 P。分区与发现中上下翻页播放短视频，可选音质与 AI 配音，与详情页共用首帧、全屏菜单、播放重试和兼容 MP4，未涵盖全部手势 | ShortVideo.swift |
 | OpenSourceLicenses | 有实现 | 设置中查看 GPLv3 和原作者声明 | Account.swift |
 | AppearanceSettings | 部分 | 跟随系统、浅色、深色、主题色和液态玻璃，未覆盖 Android 皮肤 | Account.swift |
 | HomeSettings | 部分 | 首页频道排序、列数与缩放，可选三种全局视频卡片封面比例及首页相邻图片预加载，设置页可查看并清空首页不感兴趣的本机视频/UP/分区列表，缺少全部推荐过滤选项 | Account.swift |

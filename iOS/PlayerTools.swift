@@ -192,11 +192,12 @@ struct CoinSheet: View {
     let request:ActionTarget
     let engine:Transport
     var likeStatusKnown:Bool = true
+    var permitsAction:()->Bool = { true }
     let didSend:(Int,Int,Bool)->Void
     private var item:Media { request.video }
     private var limit:Int { request.limit }
     private var current:Bool {
-        request.matches(engine.source,owner:library.account?.id,session:library.historyScope.session)
+        permitsAction() && request.matches(engine.source,owner:library.account?.id,session:library.historyScope.session)
     }
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close

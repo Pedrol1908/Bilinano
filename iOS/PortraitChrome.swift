@@ -46,6 +46,8 @@ struct PortraitChrome:View {
     let episodes:() -> Void
     let details:() -> Void
     let enhance:() -> Void
+    let follow:AnyView
+    let dislike:AnyView
 
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
@@ -157,6 +159,7 @@ struct PortraitChrome:View {
                     NavigationLink(value:author) { authorLine }
                         .accessibilityLabel("查看 UP 主 " + name)
                 } else { authorLine }
+                follow
             }
             Spacer(minLength:0)
             Button {
@@ -297,6 +300,7 @@ struct PortraitChrome:View {
                     if interactive,key == source?.key,session == engine.subtitles.identity { enhance() }
                 } label: { Label("画质增强",systemImage:"wand.and.stars") }.disabled(!interactive)
             }
+            dislike
             VideoMenu(item:profile)
         } label: {
             Image(systemName:"ellipsis.circle").font(.title2).frame(width:44,height:44)
@@ -337,7 +341,8 @@ struct PortraitChrome:View {
     var body:some View {
         VStack(alignment:.leading,spacing:3) {
             if source != nil { MissingSoundMenu(engine:engine) }
-            metadata
+            VStack(alignment:.leading,spacing:3) { metadata }
+                .padding(.trailing,64)
             HStack(spacing:4) {
                 playback.layoutPriority(1)
                 tools
