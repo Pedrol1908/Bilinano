@@ -79,6 +79,8 @@
 
 - `BpxSandboxRuntime`、`BpxPlayerTrackMergePolicy` 与 `DanmakuManager` 的播放轨道入口已接入普通和竖屏视频。内置简介脚本默认关，每份结果至多读取 64 个章节标记、1500 条字幕和 2500 条弹幕。保留官方章节及用户字幕选择，不给插件弹幕赋予服务端互动身份。换分 P 或切换互动节点时取消旧任务，无痕和锁定时不启动扩展。仅支持本机离线元数据权限和节选的清单格式，联网弹幕和完整 BPX 宿主仍缺。尚未编译运行。
 
+- 对照 `LandscapeDanmakuComposer`、`DanmakuComposerPolicy` 与 `VideoPlaybackViewModel` 实现横屏输入和样式切换。普通弹幕沿用上游实际提交参数，UP 主关注指令单独调用 `sendCommandDanmaku`，不伪造本地普通弹幕回显。仅新增源码和待执行断言，未发送任何弹幕。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

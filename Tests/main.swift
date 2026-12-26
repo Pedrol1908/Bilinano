@@ -12018,5 +12018,52 @@ func checkBpxOfflineManifest() {
 }
 checkBpxOfflineManifest()
 
+
+func testDanmakuComposer888() {
+    typealias Composer = DanmakuComposerPolicy
+    check(Composer.control(width:720,space:96) == .capsule && Composer.control(width:720,space:95) == .menu &&
+          Composer.control(width:719,space:144) == .menu,"888 preserve the minimum measured capsule width")
+    check(Composer.control(width:479,space:44) == .compact && Composer.control(width:479,space:43) == .menu &&
+          Composer.control(width:480,space:88) == .menu,"888 narrow fullscreen does not squeeze the clock")
+    check(Composer.accepts(String(repeating:"弹",count:100)) && !Composer.accepts(String(repeating:"弹",count:101)) &&
+          !Composer.accepts(String(repeating:"😀",count:51)),"888 Android's 100 UTF-16 units")
+    let allowed = Composer.author(user:7,creator:7,verified:true,ordinaryVideo:true,repeatText:false)
+    check(allowed && !Composer.author(user:7,creator:8,verified:true,ordinaryVideo:true,repeatText:false) &&
+          !Composer.author(user:7,creator:7,verified:false,ordinaryVideo:true,repeatText:false) &&
+          !Composer.author(user:7,creator:7,verified:true,ordinaryVideo:false,repeatText:false) &&
+          !Composer.author(user:7,creator:7,verified:true,ordinaryVideo:true,repeatText:true),
+          "888 no UP option for another author, unconfirmed source, season or repeat")
+    var draft = Composer.Draft(text:"  hello  ",color:-1,size:18,mode:4)
+    func submission(_ vip:Bool,_ author:Bool) -> Composer.Submission? {
+        Composer.Submission(draft,aid:8,cid:10,progress:9123,vip:vip,author:author)
+    }
+    let normal = submission(true,true)
+    check(normal?.attention == false && normal?.fields["colorful"] == "60001" &&
+          normal?.fields["msg"] == "hello" && normal?.fields["oid"] == "10" &&
+          normal?.fields["mode"] == "4" && normal?.fields["fontsize"] == "18" &&
+          normal?.fields["checkbox_type"] == nil && normal?.fields["data"] == nil &&
+          submission(false,true) == nil,"888 ordinary posts never imply an UP identity or attention command")
+    draft.attention = true
+    let command = submission(false,true)
+    let args = ["aid":"8","cid":"10","type":"5","progress":"9123","plat":"1",
+                "data":#"{"duration":6000,"posX":240,"posY":160}"#]
+    check(command?.attention == true && command?.fields == args && submission(true,false) == nil,
+          "888 explicit author attention uses only the command endpoint fields")
+    check(Composer.receivedCommand(Wire(["id":1,"mid":7,"oid":10]),user:7,cid:10) &&
+          !Composer.receivedCommand(Wire(["id":1,"mid":7,"oid":11]),user:7,cid:10) &&
+          !Composer.receivedCommand(Wire(["code":0]),user:7,cid:10),
+          "888 null command data or a stale CID is not a receipt")
+    let session = UUID()
+    let one = BulletWindow.Source(session:session,key:"part",cid:10,offline:false,aid:8,scope:HistoryScope(primary:7))
+    let saved = Composer.Saved(source:one,draft:draft)
+    var two = one
+    two.scope = HistoryScope(primary:7)
+    check(saved.restore(for:one) == draft && saved.restore(for:two) == Composer.Draft(),
+          "888 same user after a session change cannot inherit a command draft")
+    draft.text = "   "
+    check(submission(true,true) == nil,"888 no whitespace-only send")
+}
+testDanmakuComposer888()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

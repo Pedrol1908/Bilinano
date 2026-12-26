@@ -299,32 +299,73 @@ struct CoinSheet: View {
     }
 }
 struct SendBullet: View {
-    let item: Media
+    typealias Composer = DanmakuComposerPolicy
+    let item:Media
     let engine:Transport
     var repeatSelection:BulletSelection? = nil
+    var visit:Composer.Visit? = nil
+    var restored:Composer.Draft? = nil
+    var changed:((Composer.Draft) -> Void)? = nil
+    var finish:((Bool) -> Void)? = nil
     @Environment(\.scenePhase) private var scenePhase
-    private var validRepeat:Bool {
-        guard let repeatSelection else { return true }
-        return scenePhase == .active && repeatSelection.hot == .repeatText &&
-            engine.danmakuTarget(repeatSelection) != nil && engine.source?.key == item.key
-    }
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var draft = Composer.Draft()
     @State private var time = 0.0
     @State private var target:BulletWindow.Source?
     @State private var owner:Int?
-    @Environment(Library.self) private var library
-    @Environment(\.dismiss) private var close
-    @State private var text = ""
-    @State private var color = 0xFFFFFF
     @State private var vipTarget:BulletWindow.Source?
-    @AppStorage("privateMode") private var privateMode = false
-    private var paletteTarget:BulletWindow.Source? {
-        guard !privateMode,!library.privacy.locked,validRepeat,let id = library.account?.id,id == owner,
-              let target,target == engine.postingTarget(for:item,user:id),
-              target.scope?.accepts(library.historyScope,loggedIn:id) == true else { return nil }
+    @State private var sending = false
+    @State private var pending:Task<Void,Never>?
+    @State private var message:String?
+    @State private var confirming = false
+    @State private var advanced = false
+    private var validRepeat:Bool {
+        guard let repeatSelection else { return true }
+        return repeatSelection.hot == .repeatText && engine.danmakuTarget(repeatSelection) != nil &&
+            engine.source?.key == item.key
+    }
+    private var current:BulletWindow.Source? {
+        guard !library.privacy.locked,validRepeat,let user = library.account?.id,user == owner,
+              let target,target == engine.postingTarget(for:item,user:user),
+              target.aid == item.aid,target.cid == item.cid,target.key == item.key,
+              target.scope?.accepts(library.historyScope,loggedIn:user) == true else { return nil }
+        if let visit {
+            guard visit.source == target,engine.inFullScreen,library.activeVideo === engine,
+                  !engine.inPictureInPicture,!engine.requestingPicture,!engine.controlsLocked,
+                  !engine.dlna.active,!engine.usingProjection,engine.ready,engine.error == nil else { return nil }
+        }
         return target
     }
+    private var paletteTarget:BulletWindow.Source? { privateMode ? nil : current }
     private var vip:Bool { vipTarget != nil && vipTarget == paletteTarget }
-    private var paint:DanmakuColorPolicy.Post? { DanmakuColorPolicy.Post(color,vip:vip) }
+    private var author:Bool {
+        guard let user = library.account?.id,let source = engine.source,current != nil,
+              source.aid == item.aid,source.cid == item.cid,source.mid == item.mid else { return false }
+        return Composer.author(user:user,creator:source.mid,verified:engine.detailConfirmed,
+            ordinaryVideo:source.kind == .video && source.episode == 0,repeatText:repeatSelection != nil)
+    }
+    private var input:Binding<String> {
+        Binding(get:{ draft.text },set:{ value in
+            if Composer.accepts(value) || value.utf16.count < draft.text.utf16.count {
+                draft.text = value
+                message = nil
+            } else { message = "弹幕最多 100 个字符，部分表情占两个字符" }
+        })
+    }
+    private var error:String? {
+        if let restriction = engine.bulletSendingRestriction { return restriction }
+        if library.account == nil { return "请先登录后再发送弹幕" }
+        if owner != nil,current == nil { return "登录或播放内容已变化，请重新打开发送窗口" }
+        if draft.attention && !author { return "当前账号无法发送关注按钮，请取消此选项" }
+        if !Composer.accepts(draft.text) { return "弹幕超过 100 个字符，请缩短后发送" }
+        return message
+    }
+    private var canSubmit:Bool {
+        !sending && scenePhase == .active && current != nil && draft.ready &&
+            (draft.attention ? author : DanmakuColorPolicy.Post(draft.color,vip:vip) != nil)
+    }
     private func loadPalette(_ source:BulletWindow.Source?) async {
         guard !Task.isCancelled else { return }
         vipTarget = nil
@@ -334,71 +375,114 @@ struct SendBullet: View {
         else { return }
         vipTarget = source
     }
-    @State private var size = 25
-    @State private var mode = 1
-    @State private var sending = false
-    @State private var message: String?
-    var body: some View {
+    private func close(_ delivered:Bool) {
+        if let finish { finish(delivered) } else { dismiss() }
+    }
+    @ViewBuilder private var settings:some View {
+        if !draft.attention {
+            Picker("位置",selection:$draft.mode) {
+                Text("滚动").tag(1); Text("顶部").tag(5); Text("底部").tag(4)
+            }
+            Picker("字号",selection:$draft.size) { Text("小").tag(18); Text("标准").tag(25) }
+            DanmakuColorView(selection:$draft.color,vip:vip)
+        }
+        if author || draft.attention {
+            Button(advanced ? "收起发送选项" : "更多发送选项") { advanced.toggle() }
+                .buttonStyle(.borderless)
+            if advanced || draft.attention {
+                Toggle("以 UP 主身份发送关注按钮",isOn:$draft.attention)
+                    .accessibilityIdentifier("danmaku-attention-command")
+                if draft.attention {
+                    Text("确认后仅展示关注按钮 6 秒。输入的文字不会发布。").font(.caption)
+                }
+            }
+        }
+    }
+    private var sheet:some View {
         NavigationStack {
             Form {
                 Section("视频时间 " + Format.clock(Int(time))) {
                     TextField(library.account == nil ? "登录后发送弹幕" : "发个友善的弹幕见证当下",
-                              text:$text,axis:.vertical).lineLimit(1...3)
-                    Picker("位置",selection:$mode) {
-                        Text("滚动").tag(1); Text("顶部").tag(5); Text("底部").tag(4)
-                    }
-                    Picker("字号",selection:$size) { Text("小").tag(18); Text("标准").tag(25) }
-                    DanmakuColorView(selection:$color,vip:vip)
+                              text:input,axis:.vertical).lineLimit(1...3)
+                    settings
                 }
-                if let restriction = engine.bulletSendingRestriction { Text(restriction).foregroundStyle(.red) }
-                else if let message { Text(message).foregroundStyle(.red) }
-            }.disabled(sending).navigationTitle("发送弹幕").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement:.cancellationAction) { Button("取消") { close() }.disabled(sending) }
-                    ToolbarItem(placement:.confirmationAction) {
-                        Button(repeatSelection == nil ? "发送" : "确认跟发") { Task { await send() } }
-                            .disabled(!validRepeat || sending || paint == nil || text.trimmed.isEmpty ||
-                                      library.account == nil || engine.bulletSendingRestriction != nil)
-                    }
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+            .disabled(sending).navigationTitle("发送弹幕").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { close(false) }.disabled(sending) }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button(draft.attention ? "发送关注按钮" : repeatSelection == nil ? "发送" : "确认跟发",
+                           action:request).disabled(!canSubmit)
                 }
+            }
         }.interactiveDismissDisabled(sending).presentationDetents([.medium,.large])
+    }
+    var body:some View {
+        Group {
+            if visit != nil {
+                LandscapeDanmakuComposer(text:input,sending:sending,canSubmit:canSubmit,
+                    attention:draft.attention,error:error,cancel:{ close(false) },send:request) { settings }
+            } else { sheet }
+        }
+        .confirmationDialog("在当前分 P 发送关注按钮？",isPresented:$confirming,titleVisibility:.visible) {
+            Button("确认发送关注按钮") { begin(attention:true) }
+            Button("取消",role:.cancel) {}
+        } message: {
+            Text("将以 UP 主身份展示 6 秒关注按钮，不会同时发送输入框里的文字。")
+        }
         .onAppear {
             guard owner == nil,let me = library.account else { return }
-            if let repeatSelection { text = repeatSelection.row.rawText }
             owner = me.id
-            target = engine.postingTarget(for:item,user:me.id)
+            target = visit?.source ?? engine.postingTarget(for:item,user:me.id)
+            if visit != nil,let restored { draft = restored; advanced = restored.attention }
+            if let repeatSelection { draft.text = repeatSelection.row.rawText }
             time = engine.clock
         }
+        .onChange(of:draft) { if current != nil { changed?(draft) } }
         .task(id:paletteTarget) { [source = paletteTarget] in await loadPalette(source) }
+        .onDisappear { pending?.cancel(); pending = nil; sending = false }
     }
-    private func send() async {
-        guard !sending else { return }
-        guard validRepeat,let me = library.account,me.id == owner,let target,target == engine.postingTarget(for:item,user:me.id),
-              let scope = target.scope,scope.accepts(library.historyScope,loggedIn:me.id),
-              let progress = Danmaku.postProgress(time) else {
-            message = "登录或播放内容已变化，请重新打开发送窗口"
-            return
-        }
-        sending = true; defer { sending = false }
-        guard let paint,!text.trimmed.isEmpty else { message = "请检查弹幕文字和颜色"; return }
-        var params = ["oid":String(item.cid),"aid":String(item.aid),"type":"1","msg":text.trimmed,"progress":String(progress),
-                      "fontsize":String(size),"mode":String(mode),"pool":"0","plat":"1"]
-        for (key,value) in paint.fields { params[key] = value }
-        do {
-            let data = try await Service.shared.scopedRequest(.sendDanmaku,params,scope:scope)
-            guard !Task.isCancelled,library.account?.id == me.id,target == engine.postingTarget(for:item,user:me.id) else {
-                close()
-                return
+    private func request() {
+        guard canSubmit else { return }
+        if draft.attention { confirming = true }
+        else { begin(attention:false) }
+    }
+    private func begin(attention:Bool) {
+        guard attention == draft.attention,canSubmit,let source = current,
+              let scope = source.scope,let me = library.account,
+              let progress = Danmaku.postProgress(visit == nil ? time : engine.clock),
+              let post = Composer.Submission(draft,aid:source.aid,cid:source.cid,progress:progress,
+                                             vip:vip,author:author) else { return }
+        let sent = draft
+        sending = true
+        message = nil
+        pending = Task { @MainActor in
+            defer { sending = false; pending = nil }
+            guard !Task.isCancelled,scenePhase == .active,source == current,
+                  sent == draft,!post.attention || author else { return }
+            do {
+                let api = post.attention ? Endpoint.sendCommandDanmaku : Endpoint.sendDanmaku
+                let data = try await Service.shared.scopedRequest(api,post.fields,scope:scope)
+                guard !Task.isCancelled,source == current,me.id == library.account?.id else { return }
+                if let paint = post.paint {
+                    var echo = Bullet.confirmed(data,text:sent.text.trimmed,time:Double(progress)/1000,mode:sent.mode,
+                                                size:sent.size,color:paint.rgb,uid:me.id)
+                    echo.vipGradient = paint.gradient
+                    engine.echoBullet(echo,target:source)
+                } else {
+                    guard author,Composer.receivedCommand(data,user:me.id,cid:source.cid) else {
+                        message = "无法确认关注按钮是否发送成功，请核对后再操作"
+                        return
+                    }
+                    engine.showFeedback(.message("已发送关注按钮","checkmark.circle"))
+                }
+                close(true)
+            } catch {
+                guard !Task.isCancelled,source == current else { return }
+                if !post.attention { engine.noteBulletRefusal(error,target:source) }
+                message = engine.bulletSendingRestriction == nil ? error.localizedDescription : nil
             }
-            var echo = Bullet.confirmed(data,text:text.trimmed,time:Double(progress)/1000,mode:mode,
-                size:size,color:paint.rgb,uid:me.id)
-            echo.vipGradient = paint.gradient
-            engine.echoBullet(echo,target:target)
-            close()
-        } catch {
-            guard !Task.isCancelled,target == engine.postingTarget(for:item,user:me.id) else { return }
-            engine.noteBulletRefusal(error,target:target)
-            message = engine.bulletSendingRestriction == nil ? error.localizedDescription : nil
         }
     }
 }

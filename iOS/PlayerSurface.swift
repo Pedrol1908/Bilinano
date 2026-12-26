@@ -569,6 +569,7 @@ struct PlayerSurface: View {
     @Binding var portraitAction:Bool
     @Binding var drawerOpen:Bool
     @AppStorage("playerDrawerHint") private var hintEnabled = true
+    @AppStorage(PlayerHeaderItem.send.rawValue) private var showComposer = true
     @AppStorage("nextVideoPrompt") private var prompt = 2
     @State private var dismissed = false
     @State private var hintVisible = true
@@ -780,7 +781,14 @@ struct PlayerSurface: View {
                 #if DEBUG && targetEnvironment(simulator)
                 .accessibilityValue(Text(engine.surfaceSeekState))
                 #endif
-            Spacer(minLength:0)
+            if expanded,showComposer,!remote,!engine.offline,engine.ready,!engine.usingProjection,
+               item.kind == .video,item.episode == 0,item.aid > 0,item.cid > 0,item.episodeHidesBullets != true,
+               !controlType.isAccessibilitySize,(width >= 720 || width < 480) {
+                DanmakuControlSlot(width:width,logged:fullActions.logged) {
+                    reveal()
+                    fullActions.perform(.send)
+                }
+            } else { Spacer(minLength:0) }
             if bar.menuSkips || (bar.menuRate && !expanded && !remote) ||
                 (bar.menuActions && ((expanded && !remote) || engine.episodeGuide.available || (!expanded && hasQuality))) {
                 Menu {
