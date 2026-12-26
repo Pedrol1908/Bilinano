@@ -12359,5 +12359,45 @@ func checkDeviceAudioRouting() {
 }
 checkDeviceAudioRouting()
 
+
+func checkBluetoothCalibrator895() {
+    typealias Policy = BluetoothCalibratorPolicy
+    check(Policy.beat(-300) == [.init(0,.click),.init(300,.light),.init(370,.dark)],
+          "calibration click leads the flash for delayed sound")
+    check(Policy.beat(0) == [.init(0,.light),.init(0,.click),.init(70,.dark)],
+          "calibration zero starts light and sound together")
+    check(Policy.beat(26) == [.init(0,.light),.init(25,.click),.init(70,.dark)],
+          "calibration snaps to 25 ms and keeps the flash lit during the click")
+    check(Policy.beat(Int.max) == [.init(0,.light),.init(70,.dark),.init(300,.click)] &&
+          Policy.beat(Int.min) == Policy.beat(-300),"calibration clamps both extremes before negation")
+    check(Policy.period == 800 && stride(from:-300,through:300,by:25).allSatisfy { value in
+        let events = Policy.beat(value)
+        let times = events.map(\.at)
+        return times == times.sorted() && times.allSatisfy { $0 >= 0 && $0 < Policy.period }
+    },"calibration events cannot overrun the next beat")
+    let wave = [UInt8](Policy.pulse())
+    guard wave.count == 44+1234*2 else { check(false,"calibration 28 ms PCM length"); return }
+    check(String(decoding:wave.prefix(4),as:UTF8.self) == "RIFF" &&
+          String(decoding:wave[8..<16],as:UTF8.self) == "WAVEfmt " &&
+          String(decoding:wave[36..<40],as:UTF8.self) == "data","calibration WAV container")
+    func word(_ index:Int) -> Int { Int(wave[index]) + Int(wave[index+1])*256 }
+    check(word(4) == wave.count-8 && word(20) == 1 && word(22) == 1 &&
+          word(24) == 44100 && word(34) == 16 && word(40) == 2468,"calibration PCM16 mono header")
+    var peak = 0
+    for i in stride(from:44,to:wave.count,by:2) {
+        peak = max(peak,abs(Int(Int16(truncatingIfNeeded:word(i)))))
+    }
+    check(word(44) == 0 && word(wave.count-2) == 0 && peak > 14000 && peak <= 14745,
+          "calibration Hann envelope and peak limit")
+    let revision = UUID()
+    let output = Policy.Output(revision:revision,kind:"A2DP",uid:"Device A")
+    check(output.accepts(output) && !output.accepts(nil) &&
+          !output.accepts(.init(revision:revision,kind:"A2DP",uid:"Device B")) &&
+          !output.accepts(.init(revision:revision,kind:"HFP",uid:"Device A")) &&
+          !output.accepts(.init(revision:UUID(),kind:"A2DP",uid:"Device A")),
+          "calibration rejects disconnected, switched, profile-changed and reconnected outputs")
+}
+checkBluetoothCalibrator895()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -123,6 +123,7 @@ struct PlaybackInformationPanel:View {
                     if engine.hasSeparateAudio {
                         let currentOutput = engine.outputRevision
                         Button("立即重新对齐音轨") { engine.calibrate(engine.syncOffset) }
+                        BluetoothCalibratorButton(engine:engine)
                         Stepper(value:Binding(get:{ engine.syncOffset },set:{ proposed in
                             if engine.outputRevision == currentOutput { engine.calibrate(proposed) }
                         }),in:-300...300,step:25) {

@@ -2394,5 +2394,11 @@
     "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadPreferences.kt",
     "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt"
+  ],
+  "BluetoothCalibratorPolicy.swift BluetoothCalibrator.swift PlaybackInformation.swift": [
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerAudioBluetoothDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/BluetoothAvSyncCalibratorDialog.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt"
   ]
 }
