@@ -15,6 +15,7 @@ final class BulletHitMap:@unchecked Sendable {
     }
     private let lock = NSLock()
     private var hits:[Hit] = []
+    private var visibility:MaskDrawing.Placement?
     private var revision:UUID?
     private var size:CGSize = .zero
     private var time = 0.0
@@ -26,6 +27,7 @@ final class BulletHitMap:@unchecked Sendable {
     private var visibleItemCount = 0
     private func resetLocked() {
         hits = []
+        visibility = nil
         revision = nil
         selection = nil
         owner = nil
@@ -47,10 +49,12 @@ final class BulletHitMap:@unchecked Sendable {
             resetLocked()
         }
     }
-    func publish(_ drawn:[Hit],at time:Double,revision:UUID,size:CGSize,owner:UUID? = nil) {
+    func publish(_ drawn:[Hit],at time:Double,revision:UUID,size:CGSize,owner:UUID? = nil,
+                 mask:MaskDrawing.Placement? = nil) {
         lock.withLock {
             guard self.owner == owner,DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return }
             if self.revision != revision || self.size != size { selection = nil }
+            visibility = mask
             self.hits = drawn
             self.time = time
             self.revision = revision
@@ -63,7 +67,7 @@ final class BulletHitMap:@unchecked Sendable {
                   selection?.confirmed != true else { return nil }
             selection = nil
             guard self.revision == revision,self.size == size,abs(self.time-time) < 0.4,
-                  CGRect(origin:.zero,size:size).contains(point),
+                  CGRect(origin:.zero,size:size).contains(point),visibility?.allows(point) != false,
                   let hit = hits.last(where:{ $0.rect.contains(point) }) else { return nil }
             let target = Capture(hit:hit)
             selection = target

@@ -747,6 +747,35 @@ extension Service {
         return (CaptionTrack.read(data["subtitle"]["subtitles"].list),chapters)
     }
 
+    // DanmakuRepository.getWebMask. No account cookies on CDN requests.
+    func maskFile(_ source:OfficialMask.Source) async throws -> MaskReader {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 35
+        let client = URLSession(configuration:config,delegate:SameOrigin(),delegateQueue:nil)
+        defer { client.invalidateAndCancel() }
+        var request = URLRequest(url:source.url)
+        request.setValue(Self.ua,forHTTPHeaderField:"User-Agent")
+        request.setValue(Self.site,forHTTPHeaderField:"Referer")
+        let (stream,response) = try await client.bytes(for:request)
+        guard let http = response as? HTTPURLResponse,http.statusCode == 200,
+              let url = http.url,url.host == source.url.host,OfficialMask.address(url.absoluteString) == url,
+              response.expectedContentLength <= Int64(OfficialMask.limit) else { throw Failure("官方蒙版暂不可用") }
+        var data = Data()
+        for try await byte in stream {
+            guard data.count < OfficialMask.limit else { throw Failure("官方蒙版文件过大") }
+            if data.count % 8192 == 0 { try Task.checkCancellation() }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        guard let parsed = MaskReader(data,source:source) else { throw Failure("无法读取官方蒙版") }
+        return parsed
+    }
+
     func captionLines(_ track:CaptionTrack,wifi:Bool = false) async throws -> [Subtitle] {
         guard let url = track.url, CaptionTrack.trusted(url) else { throw Failure("字幕地址无效") }
         #if DEBUG && targetEnvironment(simulator)

@@ -2,6 +2,8 @@
 import SwiftUI
 
 struct BulletPreferences: View {
+    var engine:Transport? = nil
+    @AppStorage("dmOfficialMask") private var useOfficialMask = false
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("dmWords") private var words = ""
     @AppStorage("dmTop") private var top = false
@@ -20,6 +22,7 @@ struct BulletPreferences: View {
     @AppStorage("dmCount") private var count = 2
     @AppStorage("dmSuppress") private var suppress = 0
     @AppStorage("dmAdvanced") private var advanced = true
+    @AppStorage("dmWeight") private var weight = 0
     @AppStorage("dmOffset") private var offset = 0.0
     @AppStorage("dmTap") private var tap = true
     @AppStorage("dmRefreshMode") private var refreshMode = 0
@@ -33,6 +36,16 @@ struct BulletPreferences: View {
                     Text("流畅 · 最高刷新率").tag(2)
                 }
                 Toggle("显示高级弹幕",isOn:$advanced)
+                if advanced {
+                    Text("支持第 7 类高级弹幕、BAS 文字和矢量动画。遇到不支持的脚本或按钮时跳过整条弹幕。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Toggle("智能防遮挡",isOn:$useOfficialMask)
+                    .accessibilityIdentifier("danmaku-official-mask")
+                if useOfficialMask {
+                    Text(engine?.maskStatus.or("仅对提供官方蒙版的在线视频生效") ?? "仅对提供官方蒙版的在线视频生效")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Toggle("点按弹幕查看、跳转和屏蔽",isOn:$tap)
                 Stepper("时间偏移 \(offset, specifier: "%+.1f") 秒",value:$offset,in:-60...60,step:0.1)
                 if offset != 0 { Button("恢复同步") { offset = 0 } }
@@ -58,6 +71,12 @@ struct BulletPreferences: View {
                 Toggle("顶部",isOn:$top)
                 Toggle("底部",isOn:$bottom)
                 Toggle("彩色",isOn:$color)
+                Stepper(weight == 0 ? "权重过滤已关闭" : "最低权重 \(weight)",value:$weight,in:0...11)
+                    .accessibilityIdentifier("danmaku-weight")
+                if weight > 0 {
+                    Text("仅按当前分段返回的本地权重过滤普通弹幕与 BAS，数值可能与 Android 云屏蔽不同。自己发送的弹幕不受权重限制，缺少权重的旧数据按 0 处理。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 TextField("屏蔽关键词，用逗号或换行分隔",text:$words,axis:.vertical).lineLimit(2...6)
                 Button("导入屏蔽规则") { importing = true }
                 Text("关键词 \(counts.keyword.count) · 正则 \(counts.regex.count) · 用户 \(counts.userHash.count)")

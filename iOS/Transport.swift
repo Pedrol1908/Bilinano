@@ -4,6 +4,7 @@ import SwiftUI
 import AVKit
 import AVFAudio
 import MediaPlayer
+import Network
 
 @MainActor @Observable final class Transport {
     private struct AudioChoiceState: Equatable { let request:Int; let sound:Streams.Sound? }
@@ -13,14 +14,32 @@ import MediaPlayer
     @ObservationIgnored private var surfaceWatch = SurfaceWatch()
     @ObservationIgnored private var trackWatch = AudioTrackWatch()
     private(set) var firstFrame = false
+    private(set) var automaticEntry = false
+    private(set) var entryPoster:String?
+    func stageEntryCover(_ url:String) {
+        guard original == nil,seat.detail == nil,seat.floating == nil else { return }
+        entryPoster = url
+    }
     var controlsPulse = 0
     var dragPreview: Double?
     @ObservationIgnored weak var customScreen: UIView?
     var userMuted: Bool { mutedByUser }
-    func setUserMute(_ value: Bool) {
+    private func applyUserMute(_ value:Bool) {
         mutedByUser = value
         player.isMuted = value
         sound.isMuted = value
+    }
+    private func ownsMute(_ library:Library) -> Bool {
+        guard historyScope == library.historyScope,owner == library.account?.id,displacedIntent == nil else { return false }
+        return audioOnly ? (library.listener === self && library.activeVideo == nil) : library.activeVideo === self
+    }
+    func setUserMute(_ value: Bool) {
+        applyUserMute(value)
+        if let library { library.playbackMute.record(value,active:ownsMute(library)) }
+    }
+    private func inheritMute() {
+        guard let library,ownsMute(library),library.playbackMute.muted != mutedByUser else { return }
+        applyUserMute(library.playbackMute.muted)
     }
     var bufferedTo: Double {
         guard duration > 0, let main = player.currentItem else { return 0 }
@@ -32,7 +51,7 @@ import MediaPlayer
     private(set) var inPictureInPicture = false
     var waitingForFrame:Bool {
         !firstFrame && !audioOnly && !inPictureInPicture && !usingProjection && !live &&
-            error == nil && (busy || ready) && !player.isExternalPlaybackActive
+            error == nil && (busy || ready || entryPoster != nil) && !player.isExternalPlaybackActive
     }
     // Only the active PiP host is retained by the library. The engine has
     // a weak library reference and ignores callbacks from replaced hosts.
@@ -580,6 +599,8 @@ import MediaPlayer
                 surfaceWatch = SurfaceWatch()
                 invalidateFoldPause()
                 resetBullets()
+                discardMaskReader()
+                maskMetadata = nil
                 dragPreview = nil
                 showFeedback(nil)
             }
@@ -853,6 +874,175 @@ import MediaPlayer
             !library.privacy.locked && historyScope == library.historyScope && owner == library.account?.id &&
             source.episode == 0 && source.interactive != true && story == nil && storyPrompt == nil && !storySwitching
     }
+    private struct WarmContinuation {
+        let key:NextContinuation.Key
+        let revision:Int
+        let created:TimeInterval
+        let detail:VideoMetadata
+        let part:String
+        let streams:Streams
+        let video,audio:AVURLAsset?
+    }
+    @ObservationIgnored private var preheatMonitor:NWPathMonitor?
+    @ObservationIgnored private var preheatAttempt:NextContinuation.Key?
+    @ObservationIgnored private var preheatWork:Task<Void,Never>?
+    @ObservationIgnored private var preheatFailures = 0
+    @ObservationIgnored private var retryPreheatAt:TimeInterval?
+    @ObservationIgnored private weak var warmPicture:AVPlayerItem?
+    @ObservationIgnored private weak var warmSound:AVPlayerItem?
+    @ObservationIgnored private var preheated:WarmContinuation?
+
+    private func cancelPreheat() {
+        preheatWork?.cancel()
+        preheatWork = nil
+        preheatMonitor?.cancel()
+        preheatMonitor = nil
+        preheatFailures = 0
+        retryPreheatAt = nil
+        preheatAttempt = nil
+        preheated = nil
+    }
+
+    private nonisolated static func canPreheat(_ path:NWPath) -> Bool {
+        NextContinuation.allowsNetwork(connected:path.status == .satisfied,wifi:path.usesInterfaceType(.wifi),
+            cellular:path.usesInterfaceType(.cellular),expensive:path.isExpensive,constrained:path.isConstrained)
+    }
+
+    private func preheatIntent() -> (key:NextContinuation.Key,target:Media)? {
+        let prefs = UserDefaults.standard
+        guard prefs.bool(forKey:"prefetchVideo"),let source,let library,let scope = historyScope,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              library.activeVideo === self,!library.privacy.locked,!offline,!live,!usingProjection,!compatible,
+              !storySwitching,story == nil,!afterCurrent,countdown == nil,!interacting,!abLoop.isActive,
+              language.isEmpty,displacedIntent == nil,!interruption.active,error == nil,
+              UIApplication.shared.applicationState == .active,
+              NextContinuation.allowed(enabled:prefs.bool(forKey:"prefetchVideo"),privateMode:prefs.bool(forKey:"privateMode"),
+                  lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled,audioOnly:audioOnly,portrait:portraitPager,slow:buffering)
+        else { return nil }
+        let configured = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
+        let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
+        guard mode != .stop,mode != .repeatOne else { return nil }
+        let entries = playlist.isEmpty && !watchLater ? episodeGuide.continuation(source,reversed:reversedSeason) : playlist
+        let index = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
+        let action = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:index,count:entries.count,
+            autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:"continueList"))
+        let queueEligible = canShowDrawer && entries.isEmpty && (parts.isEmpty || parts.last?.id == source.cid)
+        let queued = queueEligible && upcoming.queued(after:source,mode:mode) != nil ? nextSuggestion : nil
+        let plan = NextContinuation.planned(action,queued:queued)
+        guard let target = NextContinuation.target(source:source,action:plan,entries:entries,queued:queued),
+              !library.stored.contains(where:{ $0.id == target.key }) else { return nil }
+        let qn = prefs.integer(forKey:"quality")
+        let key = NextContinuation.Key(scope:scope,source:source.key,target:target.key,
+            quality:qn > 0 ? qn : 80,preference:.saved(prefs),speed:rate)
+        return (key,target)
+    }
+
+    // Let AVFoundation read the container header on the actual asset to be
+    // handed off. A standalone Range request would not prime AVPlayer's cache.
+    private nonisolated static func warmAsset(_ url:URL?) async -> AVURLAsset? {
+        guard let url,url.scheme == "https",!Task.isCancelled else { return nil }
+        let options:[String:Any] = [AVURLAssetHTTPUserAgentKey:Service.ua,
+            "AVURLAssetHTTPHeaderFieldsKey":["Referer":Service.site],
+            AVURLAssetAllowsCellularAccessKey:false,AVURLAssetAllowsExpensiveNetworkAccessKey:false,
+            AVURLAssetAllowsConstrainedNetworkAccessKey:false]
+        let asset = AVURLAsset(url:url,options:options)
+        let playable = await withTaskCancellationHandler {
+            (try? await asset.load(.isPlayable)) == true
+        } onCancel: { asset.cancelLoading() }
+        return playable && !Task.isCancelled ? asset : nil
+    }
+
+    private func preheatStillCurrent(_ key:NextContinuation.Key,token:UUID) -> Bool {
+        guard !Task.isCancelled,iteration == token,ready,player.timeControlStatus == .playing,
+              pendingSeek == nil,preheatAttempt == key,let monitor = preheatMonitor,
+              Self.canPreheat(monitor.currentPath) else { return false }
+        return preheatIntent()?.key == key
+    }
+
+    // The transport already samples the playback clock. No second polling
+    // loop, new timer, or network monitor during the main body of a video.
+    private func updatePreheat() {
+        guard duration >= 10,clock >= 0,duration-clock <= 25 else {
+            if preheatMonitor != nil { cancelPreheat() }
+            return
+        }
+        guard let intent = preheatIntent() else {
+            if preheatMonitor != nil { cancelPreheat() }
+            return
+        }
+        let key = intent.key
+        if let previous = preheatAttempt,previous != key { cancelPreheat() }
+        if let saved = preheated {
+            if ProcessInfo.processInfo.systemUptime - saved.created >= 45 { cancelPreheat() }
+            return
+        }
+        guard ready,pendingSeek == nil,player.timeControlStatus == .playing,
+              NextContinuation.delay(duration:duration,position:clock,speed:rate) == 0,
+              bufferedTo-clock >= min(3,duration-clock-0.1) else {
+            if preheatMonitor != nil { cancelPreheat() }
+            return
+        }
+        guard let monitor = preheatMonitor else {
+            let probe = NWPathMonitor()
+            preheatMonitor = probe
+            probe.pathUpdateHandler = { [weak self,weak probe] path in
+                guard !Self.canPreheat(path) else { return }
+                Task { @MainActor in
+                    guard let self,let probe,self.preheatMonitor === probe else { return }
+                    self.preheatWork?.cancel()
+                    self.preheatWork = nil
+                    self.preheated = nil
+                    self.preheatFailures = 0
+                    self.retryPreheatAt = nil
+                    self.preheatAttempt = nil
+                }
+            }
+            probe.start(queue:DispatchQueue.global(qos:.utility))
+            return
+        }
+        if let retryPreheatAt,ProcessInfo.processInfo.systemUptime >= retryPreheatAt {
+            self.retryPreheatAt = nil
+            preheatAttempt = nil
+        }
+        guard preheatAttempt == nil,Self.canPreheat(monitor.currentPath) else { return }
+        let token = iteration
+        preheatAttempt = key
+        preheatWork = Task(priority:.utility) { [weak self] in
+            guard self?.preheatStillCurrent(key,token:token) == true else { return }
+            do {
+                let start = ProcessInfo.processInfo.systemUptime
+                let result = try await Service.shared.warmContinuation(intent.target,key:key)
+                guard self?.preheatStillCurrent(key,token:token) == true else { return }
+                let selected = result.streams.select(key.quality)
+                let sound = result.streams.selection(key.audio,rate:key.speed).sound
+                async let video = Self.warmAsset(selected.url)
+                async let audio = Self.warmAsset(sound?.track.url)
+                let pair = await (video,audio)
+                guard await Service.shared.playbackRevision == result.revision,
+                      self?.preheatStillCurrent(key,token:token) == true else { return }
+                // Stream and detail responses are reusable even if neither
+                // container header could be probed before the next episode.
+                self?.preheated = WarmContinuation(key:key,revision:result.revision,created:start,
+                    detail:result.detail,part:result.part,streams:result.streams,video:pair.0,audio:pair.1)
+            } catch let error as URLError {
+                // No repeated attempts for login, policy or server refusals.
+                guard [.timedOut,.networkConnectionLost,.cannotConnectToHost,.cannotFindHost,.dnsLookupFailed].contains(error.code),
+                      let self,self.preheatStillCurrent(key,token:token) else { return }
+                self.preheatFailures += 1
+                if let delay = NextContinuation.retryDelay(failures:self.preheatFailures,remaining:self.duration-self.clock) {
+                    self.retryPreheatAt = ProcessInfo.processInfo.systemUptime + delay
+                }
+            } catch { return }
+        }
+    }
+    private func continuationForStart(_ input:Media,part:Int?) -> WarmContinuation? {
+        guard let prepared = preheated,let monitor = preheatMonitor,Self.canPreheat(monitor.currentPath),
+              let intent = preheatIntent(),intent.key == prepared.key else { return nil }
+        var item = input
+        if let part { item.cid = part }
+        return item.key == prepared.key.target ? prepared : nil
+    }
+
     var nextSuggestion:Media? {
         guard canShowDrawer,let source,!afterCurrent,!interacting,!abLoop.isActive else { return nil }
         let prefs = UserDefaults.standard
@@ -1073,10 +1263,23 @@ import MediaPlayer
         settleFrame(animated:animated)
         if result.snappedToFill { showFeedback(.message("已铺满画面","arrow.up.left.and.arrow.down.right")) }
     }
+    var videoPresentationAspect:Double? {
+        PortraitWindowMotion.aspect(player.currentItem?.presentationSize ?? .zero)
+    }
     var verticalVideo:Bool {
-        let size = player.currentItem?.presentationSize ?? .zero
-        if size.width > 0,size.height > 0 { return size.height > size.width }
+        if let aspect = videoPresentationAspect { return aspect < 1 }
         return source?.portrait == true
+    }
+    func canMovePortraitOutput(for key:String) -> Bool {
+        guard source?.key == key,let display,display.player === player,
+              let viewport = display.parent as? PlayerViewport,viewport.owner === self,
+              display.viewIfLoaded?.window != nil,display.isReadyForDisplay,
+              player.currentItem?.status == .readyToPlay,ready,firstFrame,!busy,error == nil else { return false }
+        // AVKit owns external playback, PiP and HDR surfaces. An explicit
+        // aspect override or an ongoing zoom must also keep its own transform.
+        return !live && !audioOnly && !usingProjection && !player.isExternalPlaybackActive &&
+            !inPictureInPicture && !requestingPicture && quality != 125 && quality != 126 &&
+            frameMode == .fit && abs(zoomScale-1) < 0.001 && storyPrompt == nil && !storySwitching
     }
     var audioOnly = false
     @ObservationIgnored private var runner: Task<Void,Never>?
@@ -1406,6 +1609,7 @@ import MediaPlayer
             !requestingPicture && restoringID == nil && validPictureOwner &&
             input.interactive != true && library.pictureOwner?.controller === display && display?.player === player
         if historyScope != library.historyScope || audioOnly { backgroundChoices.clear() }
+        let warmNext = continuing && !audioOnly && !online && !cacheOnly ? continuationForStart(input,part:part) : nil
         resetPlayback(keepingPicture:keepPicture)
         displacedIntent = nil
         if replace { discardFailedPlayers() }
@@ -1415,6 +1619,7 @@ import MediaPlayer
         owner = library.account?.id
         historyScope = library.historyScope
         self.audioOnly = audioOnly
+        inheritMute()
         if input.kind == .live { rate = 1 }
         else if !continuing { rate = RateChoices.preferred() }
         player.defaultRate = rate
@@ -1437,6 +1642,7 @@ import MediaPlayer
         sleepTarget = stopAtEnd?.keeps(chosen) == true ? stopAtEnd : nil
         requestedPlay = PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
             continuing:continuing,audio:audioOnly,autoplay:UserDefaults.standard.object(forKey:"autoplay") as? Bool ?? true)
+        automaticEntry = requestedPlay
         // Pauses, another player taking over, and audio route notifications
         // can precede the first suspension in resolve, even for local files.
         observeOutput(AVAudioSession.sharedInstance())
@@ -1445,7 +1651,7 @@ import MediaPlayer
         runner = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly)
+                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly,warmNext:warmNext)
                 try Task.checkCancellation()
             } catch {
                 if token == self.iteration && !Task.isCancelled {
@@ -1465,7 +1671,7 @@ import MediaPlayer
         }
     }
 
-    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool) async throws {
+    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool,warmNext:WarmContinuation? = nil) async throws {
         guard let library else { return }
         #if DEBUG && targetEnvironment(simulator)
         if portraitPager,ProcessInfo.processInfo.arguments.contains("--story-check") {
@@ -1558,11 +1764,23 @@ import MediaPlayer
         let preference = TrackPreference.saved(defaults)
         let revision = await Service.shared.playbackRevision
         try Task.checkCancellation()
-        async let initial:Streams? = early ? Service.shared.streams(for:input,quality:firstQuality,preference:preference,discovering:discover) : nil
+        var preparedNext:WarmContinuation?
+        if let value = warmNext,let historyScope,discover,!library.privacy.locked,
+           defaults.bool(forKey:"prefetchVideo"),!defaults.bool(forKey:"privateMode"),
+           !ProcessInfo.processInfo.isLowPowerModeEnabled,historyScope.accepts(library.historyScope,loggedIn:library.account?.id) {
+            let criteria = NextContinuation.Key(scope:historyScope,source:value.key.source,target:input.key,
+                quality:target,preference:preference,speed:rate)
+            if value.key.reusable(for:criteria,revision:value.revision,currentRevision:revision,created:value.created,
+                                  now:ProcessInfo.processInfo.systemUptime) { preparedNext = value }
+        }
+        let needsInitial = early && preparedNext == nil
+        async let initial:Streams? = needsInitial ? Service.shared.streams(for:input,quality:firstQuality,preference:preference,discovering:discover) : nil
         var item = input
         if item.episode == 0 {
             stage = "view"
-            let detail = try await Service.shared.videoDetail(input.bv)
+            let detail:VideoMetadata
+            if let preparedNext { detail = preparedNext.detail }
+            else { detail = try await Service.shared.videoDetail(input.bv) }
             try Task.checkCancellation()
             parts = detail.parts
             episodeGuide = detail.guide
@@ -1607,7 +1825,9 @@ import MediaPlayer
         async let history:Wire? = loadRemote ? (try? Service.shared.historyCall(.progress,fields,scope:scope)) : nil
         stage = "playurl"
         var result:Streams
-        if early,Streams.matchesInitial(input,item),let fetched = try await initial {
+        if let preparedNext,preparedNext.part == item.key,item.interactive != true {
+            result = preparedNext.streams
+        } else if early,Streams.matchesInitial(input,item),let fetched = try await initial {
             result = fetched
         } else {
             let ordinary = discover && item.episode == 0
@@ -1641,8 +1861,15 @@ import MediaPlayer
         missingMedia.begin(part:item.key,session:scope.session)
         let warmVideo = missingMedia.preferred(track.urls).first ?? track.url
         let warmAudio = missingMedia.preferred(choice.sound?.track.urls ?? []).first
-        let main = warm ? asset(audioOnly ? (warmAudio ?? warmVideo) : warmVideo) : nil
-        let separate = warm && !audioOnly ? warmAudio.map(asset) : nil
+        let confirmedNext = preparedNext?.part == item.key ? preparedNext : nil
+        func preparedItem(_ asset:AVURLAsset?,_ url:URL?) -> AVPlayerItem? {
+            guard let asset,let url,asset.url == url else { return nil }
+            return AVPlayerItem(asset:asset)
+        }
+        let main = preparedItem(confirmedNext?.video,warmVideo) ??
+            (warm ? asset(audioOnly ? (warmAudio ?? warmVideo) : warmVideo) : nil)
+        let separate = preparedItem(confirmedNext?.audio,warmAudio) ??
+            (warm && !audioOnly ? warmAudio.map(asset) : nil)
         let preload = [main,separate].compactMap { $0 }.map { item in
             Task { _ = try? await item.asset.load(.isPlayable) }
         }
@@ -1660,6 +1887,8 @@ import MediaPlayer
             }
         }
         let at = HistoryScope.initialPosition(local:startPosition(item),remote:remote,duration:duration)
+        if let video = confirmedNext?.video,main?.asset === video { warmPicture = main }
+        if let audio = confirmedNext?.audio,separate?.asset === audio { warmSound = separate }
         install(track:track,streams:result,jump:Double(at),autoplay:requestedPlay,selection:choice,prepared:main,preparedAudio:separate)
     }
 
@@ -1815,6 +2044,7 @@ import MediaPlayer
 
     private func recover(video:Bool,sound:Bool,error:NSError?) {
         guard ready,let main = player.currentItem,video || self.sound.currentItem != nil else { return }
+        cancelPreheat()
         let token = iteration
         let pair = failurePair
         let other = self.sound.currentItem
@@ -1867,6 +2097,23 @@ import MediaPlayer
         install(track:track,streams:streams,jump:position,autoplay:resume)
         return true
     }
+    // AVURLAsset keeps the Wi-Fi-only options used for background warming.
+    // If the foreground route changes, retry that pair once with the standard
+    // playback options, retaining both the user's pause and current position.
+    private func reopenWarmPair(video:Bool,sound:Bool,status:Int,network:Bool) -> Bool {
+        let restricted = (video && warmPicture != nil && warmPicture === player.currentItem) ||
+            (sound && warmSound != nil && warmSound === self.sound.currentItem)
+        guard NextContinuation.reopenRestricted(restricted:restricted,status:status,network:network,denied:reportedDenial != nil),
+              let library,owner == library.account?.id,historyScope == library.historyScope,
+              library.activeVideo === self,!library.privacy.locked,!interruption.active,displacedIntent == nil,
+              !usingProjection,!offline,!audioOnly,!live,let selected = videoHosts.first else { return false }
+        warmPicture = nil
+        warmSound = nil
+        let at = requestedTime,play = requestedPlay
+        discardFailedPlayers()
+        install(video:selected,audio:audioHosts.first,jump:at,autoplay:play)
+        return true
+    }
     private func handleFailure(video:Bool,sound:Bool,error:NSError?,status:Int) {
         // Refusals and identity changes must win over all automatic actions,
         // including a pending track rollback and a local timeout retry.
@@ -1883,6 +2130,9 @@ import MediaPlayer
             return
         }
         if usingProjection { restoreLocalTracks(failed:true); return }
+        let network = fault == .network || diagnosis.code == NSURLErrorDataNotAllowed ||
+            (error?.domain == NSURLErrorDomain && error?.code == NSURLErrorDataNotAllowed)
+        if reopenWarmPair(video:video,sound:sound,status:status,network:network) { return }
         if PlayerTimeoutRecovery.isLocalTimeout(error,status:status) {
             // Re-open only the selected pair, including after an earlier CDN switch.
             // Never let an unavailable or protected cache fall through to an online source.
@@ -2189,6 +2439,7 @@ import MediaPlayer
                 // A pause or a new seek during the log read supersedes this sample.
                 self.watchPlayback(main)
             } else {
+                if self.reopenWarmPair(video:video,sound:!video,status:status,network:!outputMissing) { return }
                 self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary)
                 guard !self.retryMedia(video:video,sound:!video) else { return }
                 // Losing output on a running timeline is not a URL timeout.
@@ -2586,7 +2837,8 @@ import MediaPlayer
                 refreshAudio()
             }
         }
-        if player.isMuted != mutedByUser { mutedByUser = player.isMuted }
+        if player.isMuted != mutedByUser { setUserMute(player.isMuted) }
+        else { inheritMute() }
         if let audio = sound.currentItem {
             if sound.isMuted != mutedByUser { sound.isMuted = mutedByUser }
             if sound.volume != player.volume { sound.volume = player.volume }
@@ -2613,6 +2865,7 @@ import MediaPlayer
         #endif
         if countdown != nil,!expireSleepTimer() { adjustVolume(0) }
         updateHeartbeat(flush:false)
+        updatePreheat()
         if hasPlayed && abs(Int(clock) - lastSaved) >= 10 { save() }
         let now = ProcessInfo.processInfo.systemUptime
         if remoteSession != nil,(now - remoteUpdateTime >= 1 || remotePlaying != playing) { updateNowPlaying() }
@@ -2812,6 +3065,56 @@ import MediaPlayer
         return identity
     }
     private var bulletsDisabled:Bool { UserDefaults.standard.object(forKey:"danmaku") as? Bool == false }
+    @ObservationIgnored private var maskMetadata:(target:OfficialMask.Target,source:OfficialMask.Source?)?
+    @ObservationIgnored private var maskCache = OfficialMask.SessionCache()
+    var maskStatus = ""
+    func discardMaskReader() {
+        maskCache.clear()
+        maskStatus = ""
+    }
+    var maskTarget:OfficialMask.Target? {
+        guard ready,!live,!audioOnly,!offline,!inPictureInPicture,!storySwitching,story == nil,
+              let source,source.kind == .video,source.episode == 0,source.interactive != true,
+              let identity = activeBulletSource,!identity.offline,let library,library.activeVideo === self,
+              !library.privacy.locked else { return nil }
+        return .init(session:iteration,key:source.key,cid:source.cid)
+    }
+    func maskFile(for target:OfficialMask.Target) async throws -> MaskReader? {
+        try Task.checkCancellation()
+        guard maskTarget == target else { throw CancellationError() }
+        if let cached = maskCache.cached(for:target) { return cached }
+        let generation = maskCache.generation
+        // Usually playerInfo is in flight for subtitles. Reuse even a confirmed
+        // absence of dm_mask. A failed lookup can be retried on the next toggle.
+        for _ in 0..<15 {
+            guard maskTarget == target else { throw CancellationError() }
+            if maskMetadata?.target == target { break }
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        guard maskTarget == target,let source else { throw CancellationError() }
+        if maskMetadata?.target != target {
+            let info = try await playerInfo(for:source)
+            try Task.checkCancellation()
+            guard maskTarget == target else { throw CancellationError() }
+            maskMetadata = (target,OfficialMask.Source(info,target:target))
+        }
+        guard generation == maskCache.generation else { throw CancellationError() }
+        guard let request = maskMetadata?.source,request.target == target else { return nil }
+        let incoming:MaskReader
+        do { incoming = try await Service.shared.maskFile(request) }
+        catch {
+            // Re-read metadata on explicit retry, including an expired URL.
+            if !Task.isCancelled,generation == maskCache.generation,maskMetadata?.target == target {
+                maskMetadata = nil
+            }
+            throw error
+        }
+        try Task.checkCancellation()
+        guard maskTarget == target,maskCache.store(incoming,for:target,generation:generation) else {
+            throw CancellationError()
+        }
+        return incoming
+    }
     private var activeBulletSource:BulletWindow.Source? {
         bulletsDisabled ? nil : permittedBulletSource
     }
@@ -3056,6 +3359,10 @@ import MediaPlayer
         if let source,let file = OfficialVibration.Source.supplemental(info,bv:source.bv,cid:source.cid) {
             vibrationFallback = file
         }
+        if let source,source.episode == 0 {
+            let target = OfficialMask.Target(session:iteration,key:key,cid:source.cid)
+            maskMetadata = (target,OfficialMask.Source(info,target:target))
+        }
         chapters = Chapter.normalized(info["view_points"].list,duration:duration)
         refreshHighlights()
         let data = info["subtitle"]
@@ -3179,7 +3486,7 @@ import MediaPlayer
         applyVolume(window > 0 ? SleepTimer.fadeFactor(elapsed:window-left,total:window) : 1)
     }
     private func applyVolume(_ factor:Float) {
-        let output = sponsorMuted ? 0 : volume * factor
+        let output = PlayerMuteSession.gain(volume,fade:factor,temporaryMute:sponsorMuted)
         player.volume = output
         sound.volume = output
     }
@@ -3204,6 +3511,7 @@ import MediaPlayer
             catch { notice = "音频正在被其他应用使用，请稍后重试"; return }
             interruption = PlaybackInterruption()
         }
+        inheritMute()
         clearSleepPrompt()
         if remoteSession == nil { configureRemote() }
         requestedPlay = true
@@ -3219,6 +3527,7 @@ import MediaPlayer
         updateNowPlaying()
     }
     func pause() {
+        if preheated == nil || duration-clock > 1 { cancelPreheat() }
         if storyPrompt != nil || storySwitching { storyPauseVersion &+= 1 }
         vibration.pause()
         invalidateFoldPause()
@@ -3507,6 +3816,7 @@ import MediaPlayer
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool) {
         guard !live, value.isFinite else { return }
+        if preheated == nil || duration-value > 25 { cancelPreheat() }
         clearJumpSuggestion()
         if !automatic { dismissSponsorSkip(); sponsorCursor.seek(value,rows:sponsorSegments) }
         else { sponsorCursor.endMute() }
@@ -3665,6 +3975,7 @@ import MediaPlayer
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false) {
+        cancelPreheat()
         clearSleepPrompt()
         vibration.clear()
         vibrationFallback = nil
@@ -3731,6 +4042,7 @@ import MediaPlayer
         projectionExport?.discard(); projectionExport = nil
         videoHosts = []; audioHosts = []; requestedTime = 0; pendingSeek = nil
         firstFrame = false
+        entryPoster = nil
         bulletPlacement = nil
         #if DEBUG && targetEnvironment(simulator)
         surfaceSeekState = ""
@@ -3738,6 +4050,8 @@ import MediaPlayer
         resetZoom()
         historyScope = nil
         preparedInfo = nil
+        maskMetadata = nil
+        discardMaskReader()
         dragPreview = nil
         showFeedback(nil)
         obsoleteQueuePart = nil

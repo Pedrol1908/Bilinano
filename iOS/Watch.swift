@@ -51,7 +51,7 @@ struct BulletFilter {
     }
     func allows(_ row: Bullet) -> Bool {
         if hideTop && row.mode == 5 || hideBottom && row.mode == 4 || hideScroll && (row.mode <= 3 || row.mode == 6) { return false }
-        if hideColor && row.color != 0xFFFFFF { return false }
+        if hideColor && (row.color != 0xFFFFFF || (row.basOverride == nil && row.bas?.colorful == true)) { return false }
         return !matchers.contains { $0.matches(row.rawText,userHash:row.userID) }
     }
 }

@@ -112,6 +112,7 @@ struct BulletOverlay: View {
     var playback:DanmakuPlaybackTime? = nil
     var specialTime:Double? = nil
     var playbackRate:Double = 1
+    var officialMask:MaskDrawing? = nil
     @Environment(\.displayScale) private var displayScale
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("dmWords") private var words = ""
@@ -131,6 +132,7 @@ struct BulletOverlay: View {
     @AppStorage("dmCount") private var count = 2
     @AppStorage("dmSuppress") private var suppress = 0
     @AppStorage("dmAdvanced") private var advanced = true
+    @AppStorage("dmWeight") private var weight = 0
     @AppStorage("dmTap") private var tap = true
     @State private var prepared:BulletPresentation?
     @State private var hitWindow:(map:BulletHitMap,owner:UUID)?
@@ -150,7 +152,7 @@ struct BulletOverlay: View {
     }
     var body: some View {
         let options = BulletOptions(words:words,top:top,bottom:bottom,scroll:scroll,color:color,
-            merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced)
+            merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced,weight:weight)
         let key = Key(revision:snapshot.revision,options:options,paint:paint,
                       hitMap:tap ? hits.map { ObjectIdentifier($0) } : nil)
         // Capture a value in this frame. Reading @State from a late Canvas
@@ -213,6 +215,21 @@ struct BulletOverlay: View {
         var fixed = [4: -1.0,5: -1.0]
         var drawn:[BulletHitMap.Hit] = []
         var standard = context
+        let placement = officialMask?.placed(in:videoBounds)
+        if let mask = placement {
+            // The SVG is a visibility matte. Letterboxes stay untouched.
+            standard.clipToLayer { layer in
+                var outside = Path(CGRect(origin:.zero,size:size))
+                outside.addRect(mask.video)
+                layer.fill(outside,with:.color(.white),style:FillStyle(eoFill:true))
+                layer.clip(to:Path(mask.video))
+                let mapping = mask.transform
+                for shape in mask.image.shapes {
+                    layer.fill(Path(shape.path).applying(mapping),with:.color(.white),
+                               style:FillStyle(eoFill:shape.evenOdd,antialiased:true))
+                }
+            }
+        }
         standard.addFilter(.shadow(color:.black.opacity(0.9),radius:1,x:1,y:1))
         let frozen = owner != nil ? hits?.frozen(revision:timeline.revision,size:size,owner:owner) : nil
         func styled(_ row:Bullet) -> Text {
@@ -264,7 +281,7 @@ struct BulletOverlay: View {
             drawn.append(frozen)
             visibleCount += 1
         }
-        if let owner { hits?.publish(drawn,at:time,revision:timeline.revision,size:size,owner:owner) }
+        if let owner { hits?.publish(drawn,at:time,revision:timeline.revision,size:size,owner:owner,mask:placement) }
         renderProbe?.publish(issued:issued,visible:visibleCount,clock:clock,timeline:timeline,special:special)
     }
 }
@@ -561,6 +578,102 @@ private struct DetailDragTransform:ViewModifier {
     }
 }
 
+// GestureLevelOverlay.SwipeToFullscreenHint. Track displacement in a
+// small overlay so dragging does not invalidate the whole playback page.
+@MainActor @Observable private final class WindowSwipeFeedback {
+    var hint:PlayerWindowSwipe.Hint?
+}
+
+private struct WindowSwipeOverlay:View {
+    let feedback:WindowSwipeFeedback
+    var body:some View {
+        if let hint = feedback.hint,hint.progress > 0.01 {
+            HStack(spacing:12) {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.25),lineWidth:3)
+                    Circle().trim(from:0,to:CGFloat(hint.progress))
+                        .stroke(.white,style:StrokeStyle(lineWidth:3,lineCap:.round))
+                        .rotationEffect(.degrees(-90))
+                    Image(systemName:hint.up ? "arrow.up" : "arrow.down").font(.subheadline.bold())
+                }.frame(width:34,height:34)
+                Text((hint.commit ? "松手" : (hint.up ? "上滑" : "下滑")) + hint.title)
+                    .font(.subheadline.weight(.medium)).lineLimit(2)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal,16).padding(.vertical,12)
+            .background(.black.opacity(0.78),in:.capsule)
+            .accessibilityIdentifier("player-window-swipe")
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+// Scope the display clock to the actual navigation child. SwiftUI
+// onAppear can run during the push, well before it owns the visible page.
+private struct DetailEntryClock:UIViewControllerRepresentable {
+    let running:Bool
+    let visibility:@MainActor (UUID,Bool) -> Void
+    let tick:@MainActor (UUID) -> Bool
+    final class Controller:UIViewController {
+        var config:DetailEntryClock?
+        private var visit:UUID?
+        private var link:CADisplayLink?
+        override func loadView() {
+            view = UIView()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+        override func viewDidAppear(_ animated:Bool) {
+            super.viewDidAppear(animated)
+            let id = visit ?? UUID()
+            visit = id
+            config?.visibility(id,true)
+            refresh()
+        }
+        override func viewWillDisappear(_ animated:Bool) {
+            super.viewWillDisappear(animated)
+            stop()
+            if let visit { config?.visibility(visit,false) }
+            visit = nil
+        }
+        func stop() {
+            link?.invalidate()
+            link = nil
+        }
+        func refresh() {
+            guard visit != nil,config?.running == true else { stop(); return }
+            guard link == nil else { return }
+            let driver = CADisplayLink(target:self,selector:#selector(step(_:)))
+            link = driver
+            driver.add(to:.main,forMode:.common)
+        }
+        @objc private func step(_ driver:CADisplayLink) {
+            guard link === driver,let visit,let config,config.running else { stop(); return }
+            guard viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+                  !isBeingDismissed,!isMovingFromParent,transitionCoordinator == nil else { return }
+            if let top = navigationController?.topViewController {
+                var host:UIViewController? = parent
+                while let controller = host,controller !== top { host = controller.parent }
+                guard host === top else { return }
+            }
+            if !config.tick(visit) { stop() }
+        }
+    }
+    func makeUIViewController(context:Context) -> Controller {
+        let controller = Controller()
+        controller.config = self
+        return controller
+    }
+    func updateUIViewController(_ controller:Controller,context:Context) {
+        controller.config = self
+        controller.refresh()
+    }
+    static func dismantleUIViewController(_ controller:Controller,coordinator:()) {
+        controller.stop()
+        controller.config = nil
+    }
+}
+
 struct DetailPlayer: View {
     let item: Media
     var jump: Int? = nil
@@ -571,6 +684,11 @@ struct DetailPlayer: View {
     @State private var engine:Transport
     @State private var token:UUID
     @State private var restoring:Bool
+    @State private var entryWork:DetailEntryWork
+    @State private var entryVisit:UUID?
+    @State private var entryShown = false
+    @State private var entryBodyPlaced = false
+    @State private var entryPlayerPlaced = false
     @State private var miniRequest:Bool?
     private var exitSelection = PlaybackExitSelection()
     private var preferPicture:Bool {
@@ -595,6 +713,7 @@ struct DetailPlayer: View {
         _engine = State(initialValue:resume?.session.engine ?? Transport())
         _token = State(initialValue:resume?.id ?? UUID())
         _restoring = State(initialValue:resume != nil)
+        _entryWork = State(initialValue:DetailEntryWork(stagger:item.kind == .video && item.episode == 0))
         _expanded = State(initialValue:resume?.expanded == true && (UserDefaults.standard.object(forKey:"paiSurface") as? Bool ?? true))
     }
     @State private var chat = LiveChat()
@@ -602,7 +721,7 @@ struct DetailPlayer: View {
     @Environment(\.scenePhase) private var phase
     @State private var area = 0
     private var related:[Media] {
-        guard engine.detailConfirmed,!engine.offline,!relatedKey.isEmpty,relatedKey == detailKey,relatedError == nil else { return [] }
+        guard entryWork.relatedReady,engine.detailConfirmed,!engine.offline,!relatedKey.isEmpty,relatedKey == detailKey,relatedError == nil else { return [] }
         return engine.recommendations
     }
     @State private var drawerOpen = false
@@ -665,7 +784,7 @@ struct DetailPlayer: View {
     private var relatedBatch:RelatedTagBatch? {
         RelatedTagBatch(detail:detailKey,published:relatedKey,scope:library.historyScope,
             keywords:relatedTagKeywords,rules:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords],
-            source:relatedSource,active:entry.episode == 0 && !engine.offline && !engine.live &&
+            source:relatedSource,active:canPublishRelated && entry.episode == 0 && !engine.offline && !engine.live &&
                 phase == .active && relatedRoute == nil && descriptionRoute == nil &&
                 !leavingDetail && !library.privacy.locked)
     }
@@ -710,6 +829,8 @@ struct DetailPlayer: View {
     @State private var coinTarget:ActionTarget?
     @State private var tripleTarget:ActionTarget?
     @State private var pickingCache = false
+    @State private var portraitDiscussion = false
+    @State private var headerSettings = false
     @State private var showingCaptions = false
     @State private var projectionPanel = false
     @State private var showInformation = false
@@ -725,6 +846,8 @@ struct DetailPlayer: View {
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @State private var expanded = false
     @State private var portraitAction = false
+    private var windowOptions = WindowGestureOptions()
+    @State private var windowFeedback = WindowSwipeFeedback()
     @State private var theater = false
     @State private var shot:PlayerFramePreview?
     @State private var capturing:Task<Void,Never>?
@@ -769,6 +892,14 @@ struct DetailPlayer: View {
         (area == 1 && !expanded) || drawerOpen || commentsOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
             coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
     }
+    private func portraitWindow(_ size:CGSize,inline:CGFloat) -> PortraitWindowMotion? {
+        guard custom,!returningVideo,!leavingDetail,phase == .active else { return nil }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let direction = PhoneExpansion.request(phoneMode,phone:phone,portraitAction:portraitAction)
+        return PortraitWindowMotion(window:size,inline:inline,aspect:engine.videoPresentationAspect,
+            phone:phone,portrait:direction == .vertical || direction == nil,
+            reduced:reduceReturnMotion || steadyPlayer,shared:engine.canMovePortraitOutput(for:entry.key))
+    }
     private var playbackLayout:some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height * 1.15
@@ -786,8 +917,9 @@ struct DetailPlayer: View {
                     let height = expanded || split ? geo.size.height : preferred - CGFloat(pane.travel)
                     let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
-                    screen(landscape,covered:pane.folded).frame(height:max(1,height - (bar ? 23 : 0)))
-                        .clipped()
+                    screen(landscape,covered:pane.folded)
+                        .portraitWindowStage(pane.progress > 0 || split ? nil : portraitWindow(geo.size,inline:preferred),
+                                             expanded:expanded,height:max(1,height - (bar ? 23 : 0)))
                         .accessibilityHidden(pane.folded)
                         .allowsHitTesting(!pane.folded)
                         .overlay {
@@ -803,7 +935,7 @@ struct DetailPlayer: View {
                         }
                     if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }
                     if !expanded && !split { details(pane) }
-                }.frame(maxWidth:.infinity)
+                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
                 if split {
                     details(inlinePane(geo.size,expandedHeight:0,portrait:false))
                         .frame(width:min(CGFloat(tabletPolicy.infoMaxWidthDp),infoWidth))
@@ -1033,7 +1165,7 @@ struct DetailPlayer: View {
         }
     }
     private var acceptsInput:Bool {
-        !editing && !showInformation && !showingCaptions &&
+        !editing && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
         !sponsorCompose && !videoNotes && shot == nil && engine.selectedBullet == nil && !library.privacy.locked &&
         relatedRoute == nil && descriptionRoute == nil && !library.showLogin && !leavingDetail && !engine.inPictureInPicture &&
         engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary
@@ -1062,6 +1194,12 @@ struct DetailPlayer: View {
     }
 
     private func leavePlaybackSession() {
+        entryShown = false
+        // The UIKit controller owns entryVisit. A cancelled transition can
+        // bring this same controller back without creating a new visit.
+        entryWork.suspend()
+        relatedLease = UUID()
+        preparingRelated = false
         cancelCapture()
         guard engine.seat.detail == token else { return }
         let handoff = PlaybackHandoff.onDetailDisappear(
@@ -1079,8 +1217,20 @@ struct DetailPlayer: View {
             escapeEnabled:expanded && acceptsInput,exitExpanded:{ expanded = false },pageAction:keyboardAction))
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
-        .onAppear { enterPlayback() }
-        .onChange(of:library.ready) { enterPlayback() }
+        .background {
+            if entryWork.stagger {
+                DetailEntryClock(running:needsEntryFrames,visibility:entryVisibility,tick:entryTick)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .onAppear {
+            entryShown = true
+            openEntry()
+        }
+        .onChange(of:library.ready) { if library.ready { openEntry() } }
+        .onChange(of:entryCanPrepare) { if entryCanPrepare { enterPlayback() } }
+        .onChange(of:entryActive) { if !entryActive { entryWork.suspend() } }
+        .onChange(of:canPublishRelated) { if canPublishRelated { projectRelated() } }
         .onChange(of:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords,relatedTagKeywords]) { projectRelated() }
         .task(id:relatedBatch) { await completeRelatedTags(relatedBatch) }
         .onChange(of:engine.inPictureInPicture) {
@@ -1166,7 +1316,8 @@ struct DetailPlayer: View {
                 loadedTagRequest = request
             }
         }
-        .task(id:discussionKey) { await prepareDiscussionAndRelated() }
+        .task(id:EntryLoadKey(subject:discussionKey,visit:entryVisit)) { await prepareDiscussion() }
+        .task(id:EntryLoadKey(subject:relatedRequestKey,visit:entryVisit)) { await prepareRelated() }
         .task(id:"\(target?.id ?? "")-\(reloadActions)") {
             actions = nil; reactionError = nil
             guard let request = target else { return }
@@ -1183,9 +1334,92 @@ struct DetailPlayer: View {
             }
         }
     }
+    private var headerPanels:some View {
+        playbackData
+            .sheet(isPresented:$headerSettings) {
+                NavigationStack {
+                    PlayerHeaderSettings().toolbar { Button("完成") { headerSettings = false } }
+                }
+            }
+            .sheet(isPresented:$portraitDiscussion) {
+                NavigationStack {
+                    if let page = fullscreenCommentPage {
+                        ScrollView {
+                            Discussion(subject:page.subject,seek:engine.seek,initial:page,
+                                duration:Int(engine.duration),panel:true)
+                        }
+                        .modifier(DiscussionPosition(memory:page,section:1,mediaKey:entry.key,wide:true))
+                        .navigationTitle("视频评论").navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button("完成") { portraitDiscussion = false } }
+                    }
+                }.presentationDetents([.medium,.large])
+            }
+            .onChange(of:fullscreenCommentPage != nil) {
+                if fullscreenCommentPage == nil { portraitDiscussion = false }
+            }
+            .onChange(of:entry.key) { portraitDiscussion = false }
+            .onChange(of:expanded) { if !expanded { headerSettings = false; portraitDiscussion = false } }
+    }
+
+    private var headerActions:PlayerHeaderActions {
+        let key = entry.key, session = library.historyScope.session
+        // A system menu can outlive the frame, the current part or the login.
+        return PlayerHeaderActions(reactions:reactions,logged:library.account != nil,busy:actionBusy,
+            comments:fullscreenCommentPage != nil,perform:{ item in
+                guard key == engine.source?.key,session == library.historyScope.session,
+                      expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
+                      phase == .active,engine.seat.detail == token else { return }
+                headerAction(item)
+            },configure:{
+                guard expanded,acceptsInput,phase == .active else { return }
+                headerSettings = true
+            })
+    }
+    private func headerAction(_ item:PlayerHeaderItem) {
+        switch item {
+        case .home:
+            leaveVideo()
+            library.returnToHome()
+        case .comment:
+            guard fullscreenCommentPage != nil else { return }
+            if landscapePage != nil { openLandscapeComments() } else { portraitDiscussion = true }
+        case .related: drawerOpen = true
+        case .audio:
+            guard !engine.offline,entry.episode == 0,entry.kind == .video else { return }
+            listenToVideo()
+        case .cast: if !engine.offline { projectionPanel = true }
+        case .sponsor: sponsorCompose = true
+        case .pip: if engine.supportsMini { requestWindow() }
+        case .summary: if !engine.offline,entry.episode == 0 { showingSummary = true }
+        case .send:
+            guard !engine.offline,entry.aid > 0,entry.cid > 0,entry.episodeHidesBullets != true else { return }
+            if library.account == nil { library.showLogin = true } else { sendingDM = true }
+        case .bullets: danmaku.toggle()
+        case .style: tools = true
+        case .like,.dislike,.coin,.favorite:
+            guard engine.ready,!actionBusy,!engine.offline,entry.aid > 0,entry.episode == 0 else { return }
+            guard library.account != nil else { library.showLogin = true; return }
+            guard let request = target else { return }
+            switch item {
+            case .like: Task { await change(request,follow:nil) }
+            case .dislike: Task { await changeDislike(request) }
+            case .coin: coinTarget = request
+            case .favorite: updatingFolders = request
+            default: break
+            }
+        case .status,.share,.handoff: break // Native views own these items.
+        }
+    }
+    private func listenToVideo() {
+        let input = entry
+        engine.stop()
+        close()
+        library.enqueue(input,play:true)
+    }
+
     private var playbackSheets:some View {
         @Bindable var model = engine
-        return playbackData.problem($model.notice)
+        return headerPanels.problem($model.notice)
         .navigationDestination(item:$relatedRoute) { video in Detail(item:video) }
         .navigationDestination(item:$descriptionRoute) { destination in
             switch destination {
@@ -1225,7 +1459,7 @@ struct DetailPlayer: View {
     var body:some View {
         interactionSheets.sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
         .sheet(isPresented:$tools) {
-            NavigationStack { BulletPreferences().toolbar { Button("完成") { tools = false } } }
+            NavigationStack { BulletPreferences(engine:engine).toolbar { Button("完成") { tools = false } } }
         }
         .sheet(isPresented:$showingSummary) { VideoSummary(item:entry, engine:engine) }
         .sheet(isPresented:$videoNotes) { VideoNoteSheet(item:entry,time:Int(engine.clock)) }
@@ -1270,13 +1504,49 @@ struct DetailPlayer: View {
     private var returningVideo:Bool {
         returnDecision == .claim || dragMotion.release != nil
     }
+    private func windowGesture(landscape:Bool,covered:Bool) -> PlayerWindowSwipe? {
+        guard custom,!covered,acceptsInput,!returningVideo,phase == .active,
+              !engine.controlsLocked,!engine.storySwitching,engine.ready,!engine.busy,
+              engine.error == nil,library.activeVideo === engine,let key = engine.source?.key else { return nil }
+        let mayEnter = windowOptions.center || windowOptions.inline
+        let portrait = windowOptions.portrait && !landscape && engine.verticalVideo &&
+            UIDevice.current.userInterfaceIdiom == .phone
+        return PlayerWindowSwipe(key:key,full:expanded,portrait:portrait,
+            center:windowOptions.center,inline:windowOptions.inline,
+            reverse:mayEnter && windowOptions.reverse,minimize:windowOptions.minimize)
+    }
+    private func windowMove(_ hint:PlayerWindowSwipe.Hint?,_ finished:Bool) {
+        guard finished else { windowFeedback.hint = hint; return }
+        windowFeedback.hint = nil
+        guard let hint,hint.commit,acceptsInput,custom,!returningVideo,phase == .active,
+              !engine.controlsLocked,!engine.storySwitching,!engine.requestingPicture,
+              engine.ready,engine.inFullScreen == expanded,engine.episodeSwipeID == nil,
+              library.activeVideo === engine,engine.seat.detail == token else { return }
+        switch hint.action {
+        case .back:
+            guard !expanded else { return }
+            leaveVideo()
+        case .exit:
+            guard expanded else { return }
+            expanded = false
+        case .portrait,.enter:
+            guard !expanded else { return }
+            portraitAction = hint.action == .portrait
+            expanded = true
+        }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
     private func screen(_ landscape:Bool,covered:Bool) -> some View {
         ZStack {
             Color.black
             NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded,portraitAction:portraitAction,
                          bulletHost:BulletHostState(covered:covered,background:phase == .background,
-                                                   dragging:returningVideo,removing:leavingDetail))
+                                                   dragging:returningVideo,removing:leavingDetail),
+                         windowSwipe:windowGesture(landscape:landscape,covered:covered),windowMove:windowMove)
                 .id(custom)
+                .onGeometryChange(for:Bool.self) { $0.size.width > 1 && $0.size.height > 1 } action: {
+                    if $0 { entryPlayerPlaced = true }
+                }
             if custom && !engine.inPictureInPicture && !engine.controlsLocked && engine.storyPrompt == nil {
                 if engine.error == nil {
                     PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,close:{ leaveVideo() },
@@ -1284,10 +1554,13 @@ struct DetailPlayer: View {
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
                         sponsor:{ sponsorCompose = true },info:{ showInformation = true },
-                        comments:landscapePage == nil ? nil : openLandscapeComments)
+                        fullActions:headerActions)
                         .id(entry.key)
                 }
             }
+            WindowSwipeOverlay(feedback:windowFeedback)
+                .onChange(of:windowGesture(landscape:landscape,covered:covered)) { windowFeedback.hint = nil }
+                .onDisappear { windowFeedback.hint = nil }
             if let hint = engine.recoveryHint {
                 VStack(spacing:8) {
                     ProgressView().tint(.white)
@@ -1370,7 +1643,11 @@ struct DetailPlayer: View {
             PhoneExpansion.request(phoneMode,phone:UIDevice.current.userInterfaceIdiom == .phone,
                                    portraitAction:portraitAction) == .vertical
         guard LandscapeCommentPolicy.available(expanded:expanded,portrait:portrait,
-                  picture:engine.inPictureInPicture,blocked:!custom || drawerUnavailable || !engine.ready),
+                  picture:engine.inPictureInPicture,blocked:!custom || drawerUnavailable || !engine.ready) else { return nil }
+        return fullscreenCommentPage
+    }
+    private var fullscreenCommentPage:VideoCommentPage? {
+        guard expanded,custom,!drawerUnavailable,engine.ready,!library.privacy.locked,
               let page = warmDiscussion,page.session == library.historyScope else { return nil }
         #if DEBUG && targetEnvironment(simulator)
         if previewComments && page.subject == Subject(id:"777",type:1) { return page }
@@ -1410,9 +1687,15 @@ struct DetailPlayer: View {
                 mediaKey:entry.key,related:area == 0 ? restoreScroll : nil,pane:pane,reading:readingHost)) {
                 Group {
                 if area == 1 && entry.aid > 0 && !engine.offline {
-                    Discussion(subject:Subject(id:String(entry.aid),type:1),seek:engine.seek,
-                        initial:currentDiscussion,duration:Int(engine.duration),picture:engine.inPictureInPicture)
-                        .id(entry.key + library.historyScope.session.uuidString)
+                    if !entryWork.stagger || (entryWork.commentsReady && currentDiscussion != nil) {
+                        Discussion(subject:Subject(id:String(entry.aid),type:1),seek:engine.seek,
+                            initial:currentDiscussion,duration:Int(engine.duration),picture:engine.inPictureInPicture)
+                            .id(entry.key + library.historyScope.session.uuidString)
+                    } else if engine.error != nil && !engine.detailConfirmed {
+                        Empty("无法获取视频信息")
+                    } else {
+                        ProgressView("加载评论").frame(maxWidth:.infinity,minHeight:72)
+                    }
                 }
                 else if area == 2 { noteList }
                 else {
@@ -1434,7 +1717,7 @@ struct DetailPlayer: View {
                         if !engine.live && !engine.offline {
                             if entry.episode == 0 { actionBar }
                             partList
-                            if !related.isEmpty || relatedError != nil {
+                            if entryWork.relatedReady && (!related.isEmpty || relatedError != nil) {
                                 HStack {
                                     Text("相关推荐").font(.headline)
                                     Spacer()
@@ -1456,7 +1739,7 @@ struct DetailPlayer: View {
                                         .id(video.key)
                                     }
                                 }.scrollTargetLayout()
-                            } else if let relatedError {
+                            } else if entryWork.relatedReady,let relatedError {
                                 HStack {
                                     Text(relatedError).font(.caption).foregroundStyle(.secondary)
                                     Button("重试") {
@@ -1466,7 +1749,7 @@ struct DetailPlayer: View {
                                         relatedRetry += 1
                                     }.font(.footnote)
                                 }
-                            } else if preparingRelated {
+                            } else if entryWork.relatedReady && preparingRelated {
                                 ProgressView("加载相关推荐").font(.footnote).frame(maxWidth:.infinity)
                             }
                         }
@@ -1484,16 +1767,79 @@ struct DetailPlayer: View {
             }
             .simultaneousGesture(freeDragGesture,including:returnEnabled ? .all : .subviews)
         }
+        .onGeometryChange(for:Bool.self) { $0.size.width > 1 && $0.size.height > 1 } action: {
+            if $0 { entryBodyPlaced = true }
+        }
     }
-    // VideoDetailEntryWorkHandoff staggers the two secondary reads after
-    // confirmed metadata, independently of AVKit's first frame.
+    private func openEntry() {
+        guard entryShown,!leavingDetail,library.ready else { return }
+        if entryWork.stagger,entryWork.phase == .content,!restoring,engine.original == nil,
+           !item.cover.isEmpty,!library.stored.contains(where:{ $0.id == item.key }) {
+            engine.stageEntryCover(item.cover)
+        }
+        enterPlayback()
+    }
+    private var entryActive:Bool {
+        entryShown && library.ready && !leavingDetail && relatedRoute == nil && descriptionRoute == nil &&
+            (!entryWork.stagger || (phase == .active && entryVisit != nil && !library.showLogin))
+    }
+    private var entryCanPrepare:Bool {
+        entryShown && library.ready && !leavingDetail &&
+            entryWork.playbackReady(reusing:restoring,settled:entryActive)
+    }
+    private var usesEntryPlacement:Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && playerHostSize.height >= playerHostSize.width &&
+            !expanded && !engine.inFullScreen && !engine.inPictureInPicture && engine.error == nil
+    }
+    private var needsEntryFrames:Bool {
+        guard entryActive,!entryWork.relatedReady,playerHostSize.width > 1,playerHostSize.height > 1 else { return false }
+        if usesEntryPlacement {
+            if entryWork.phase == .content && !entryBodyPlaced { return false }
+            if entryWork.phase == .playback && !entryPlayerPlaced { return false }
+        }
+        return true
+    }
+    private func entryVisibility(_ id:UUID,_ shown:Bool) {
+        if shown { entryVisit = id }
+        else if entryVisit == id {
+            entryVisit = nil
+            entryWork.suspend()
+            relatedLease = UUID()
+            preparingRelated = false
+        }
+    }
+    private func entryTick(_ id:UUID) -> Bool {
+        guard id == entryVisit,needsEntryFrames else { return false }
+        let placed = usesEntryPlacement
+        let released = entryWork.frame(visible:true,bodyPlaced:placed ? entryBodyPlaced : nil,
+                                      playerPlaced:placed ? entryPlayerPlaced : nil)
+        if released == .playback { enterPlayback() }
+        return needsEntryFrames
+    }
+    private var ownsEntry:Bool {
+        entryActive && engine.seat.detail == token && library.activeVideo === engine &&
+            !engine.offline && !engine.live
+    }
+    // RelatedVideoPublicationGate: a completed primary request (success or
+    // failure) may fetch ahead. Keep those rows private until the final phase.
+    private var canPublishRelated:Bool { entryWork.relatedReady && ownsEntry }
+    private var relatedRequestKey:String {
+        guard ownsEntry,!engine.busy else { return "" }
+        return detailKey
+    }
+    private struct EntryLoadKey:Equatable {
+        let subject:String
+        let visit:UUID?
+    }
     private var discussionKey:String {
         #if DEBUG && targetEnvironment(simulator)
         if previewComments { return library.historyScope.session.uuidString }
         #endif
+        guard entryWork.commentsReady,ownsEntry else { return "" }
         return detailKey
     }
-    private func prepareDiscussionAndRelated() async {
+    private func prepareDiscussion() async {
+        guard !Task.isCancelled else { return }
         #if DEBUG && targetEnvironment(simulator)
         if previewComments {
             let preview = VideoCommentPage(aid:777,session:library.historyScope)
@@ -1502,37 +1848,43 @@ struct DetailPlayer: View {
             return
         }
         #endif
-        guard !Task.isCancelled else { return }
-        let lease = UUID()
-        relatedLease = lease
-        let key = detailKey
-        let current = entry
-        let scope = library.historyScope
-        guard !key.isEmpty,!engine.offline else {
-            warmDiscussion = nil; engine.recommendations = []; relatedError = nil; preparingRelated = false
+        guard !discussionKey.isEmpty else {
+            if detailKey.isEmpty || engine.offline { warmDiscussion = nil }
             return
         }
+        let current = entry
+        let scope = library.historyScope
         let subject = Subject(id:String(current.aid),type:1)
         let first:VideoCommentPage
-        if let old = warmDiscussion,old.session == scope,old.subject == subject { first = old }
+        // The previous visit may still be unwinding a cancelled first
+        // request. Reuse loaded comments, not a cancelled busy placeholder.
+        if let old = warmDiscussion,old.session == scope,old.subject == subject,
+           old.page.started || !old.page.busy { first = old }
         else {
             first = VideoCommentPage(aid:current.aid,session:scope)
             warmDiscussion = first
         }
+        await first.load()
+    }
+    private func prepareRelated() async {
+        guard !Task.isCancelled else { return }
+        let lease = UUID()
+        relatedLease = lease
+        let key = relatedRequestKey
+        guard !key.isEmpty else {
+            preparingRelated = false
+            // A detached page can share its transport with a newer mini host.
+            if ownsEntry && detailKey.isEmpty { engine.recommendations = []; relatedError = nil }
+            return
+        }
+        let current = entry
+        let scope = library.historyScope
+        let visit = entryVisit
         preparingRelated = true
         relatedError = nil
         if key != relatedKey { engine.recommendations = []; relatedCandidates = [] }
-        defer { if lease == relatedLease,key == detailKey { preparingRelated = false } }
+        defer { if lease == relatedLease { preparingRelated = false } }
         do {
-            try await Task.sleep(for:.milliseconds(34))
-            guard key == detailKey else { return }
-            async let comments:Void = first.load()
-            // RelatedVideoPublicationGate. Let both success and failure finish primary loading first.
-            while engine.busy {
-                try await Task.sleep(for:.milliseconds(80))
-                guard key == detailKey else { return }
-            }
-            guard key == detailKey,lease == relatedLease,!Task.isCancelled else { return }
             if relatedKey != key {
                 let rows:[Media]
                 if current.episode == 0 {
@@ -1541,22 +1893,21 @@ struct DetailPlayer: View {
                     rows = try await Service.shared.related(current.bv,scope:scope)
                 }
                 try Task.checkCancellation()
-                guard key == detailKey,lease == relatedLease,scope == library.historyScope,
-                      !engine.offline,!leavingDetail else { return }
+                guard key == relatedRequestKey,lease == relatedLease,scope == library.historyScope,
+                      visit == entryVisit else { return }
                 relatedSource = rows
                 relatedKey = key
             }
             projectRelated()
-            preparingRelated = false
-            _ = await comments
         } catch {
-            if !Task.isCancelled,lease == relatedLease,key == detailKey,scope == library.historyScope {
+            if !Task.isCancelled,lease == relatedLease,key == relatedRequestKey,
+               scope == library.historyScope,visit == entryVisit {
                 relatedError = "相关推荐暂不可用"
             }
         }
     }
     private func projectRelated() {
-        guard !relatedKey.isEmpty,relatedKey == detailKey,!engine.offline else { return }
+        guard canPublishRelated,!relatedKey.isEmpty,relatedKey == detailKey,!engine.offline else { return }
         let filters:[PaiRules] = activeRules.isEmpty ? [] : PaiRules.active(scope:"feed")
         let candidates = RelatedVideoPolicy.visible(relatedSource,current:entry.bv,hiddenVideos:hiddenBvids,
                           hiddenAuthors:hiddenMids,keywords:hiddenKeywords,project:{ $0 })
@@ -1570,7 +1921,7 @@ struct DetailPlayer: View {
         _ = projectRelatedTags(prefetch:false)
     }
     private func projectRelatedTags(prefetch:Bool) -> [RelatedLookupKey] {
-        guard !relatedKey.isEmpty,relatedKey == detailKey,!engine.offline else { return [] }
+        guard canPublishRelated,!relatedKey.isEmpty,relatedKey == detailKey,!engine.offline else { return [] }
         let words = entry.episode == 0 ? RelatedTagPolicy.keywords(relatedTagKeywords) : []
         let result = RelatedVideoLookup.shared.project(relatedCandidates,scope:library.historyScope,
                                                       words:words,prefetch:prefetch)
@@ -1602,14 +1953,14 @@ struct DetailPlayer: View {
         relatedRoute = child
     }
     private func enterPlayback() {
-        guard library.ready else { return }
+        guard entryCanPrepare else { return }
         miniRequest = nil
         if restoring {
             guard engine.seat.detail == token,engine.original != nil,library.activeVideo === engine else { close(); return }
             restoring = false
             return
         }
-        guard engine.original == nil else { return }
+        guard engine.original == nil,engine.seat.detail == nil,engine.seat.floating == nil else { return }
         engine.seat.enter(token)
         engine.playlist = playlist
         engine.watchLater = watchLater
@@ -1703,12 +2054,7 @@ struct DetailPlayer: View {
                 }
                 if !engine.live {
                     Button { library.enqueue(entry) } label: { Label("加入听视频", systemImage: "headphones") }
-                    Button {
-                        let input = entry
-                        engine.stop()
-                        close()
-                        library.enqueue(input, play: true)
-                    } label: { Label("转到听视频", systemImage: "play.circle") }
+                    Button(action:listenToVideo) { Label("转到听视频", systemImage: "play.circle") }
                     if !engine.offline {
                         Button("发送弹幕") {
                             if library.account == nil { library.showLogin = true } else { sendingDM = true }

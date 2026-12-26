@@ -197,6 +197,25 @@ private actor AmbientWorker {
 }
 #endif
 
+@MainActor enum PlayerBatteryMonitor {
+    // AVKit may briefly have two hosts during transitions. Restore the
+    // device's prior monitoring state only after the last sampler detaches.
+    private static var batteryReaders = 0
+    private static var startedMonitoring = false
+    static func monitorBattery(_ start:Bool) {
+        if start {
+            if batteryReaders == 0 {
+                startedMonitoring = !UIDevice.current.isBatteryMonitoringEnabled
+                if startedMonitoring { UIDevice.current.isBatteryMonitoringEnabled = true }
+            }
+            batteryReaders += 1
+        } else if batteryReaders > 0 {
+            batteryReaders -= 1
+            if batteryReaders == 0,startedMonitoring { UIDevice.current.isBatteryMonitoringEnabled = false }
+        }
+    }
+}
+
 @MainActor private final class AmbientView:UIView {
     private weak var engine:Transport?
     private weak var player:AVPlayer?
@@ -212,22 +231,6 @@ private actor AmbientWorker {
     private var strips:[CALayer] = []
     private var failures = 0
     private var settleUntil = 0.0
-    // AVKit may briefly have two hosts during transitions. Restore the
-    // device's prior monitoring state only after the last sampler detaches.
-    private static var batteryReaders = 0
-    private static var startedMonitoring = false
-    private static func monitorBattery(_ start:Bool) {
-        if start {
-            if batteryReaders == 0 {
-                startedMonitoring = !UIDevice.current.isBatteryMonitoringEnabled
-                if startedMonitoring { UIDevice.current.isBatteryMonitoringEnabled = true }
-            }
-            batteryReaders += 1
-        } else if batteryReaders > 0 {
-            batteryReaders -= 1
-            if batteryReaders == 0,startedMonitoring { UIDevice.current.isBatteryMonitoringEnabled = false }
-        }
-    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -286,7 +289,7 @@ private actor AmbientWorker {
     private func detach() {
         task?.cancel()
         task = nil
-        if output != nil { Self.monitorBattery(false) }
+        if output != nil { PlayerBatteryMonitor.monitorBattery(false) }
         if let item,let output { AmbientTap.remove(output,from:item) }
         item = nil
         output = nil
@@ -323,7 +326,7 @@ private actor AmbientWorker {
         if output == nil {
             let tap = AmbientTap.attach(to:current)
             output = tap
-            Self.monitorBattery(true)
+            PlayerBatteryMonitor.monitorBattery(true)
             item = current
             worker = AmbientWorker()
         }

@@ -1,5 +1,512 @@
 // GPL-3.0 · DanmakuDensity, RenderClock, DanmakuController and DanmakuOverlayViewPolicy.
 import Foundation
+import CoreGraphics
+#if canImport(zlib)
+import zlib
+#endif
+
+// WebMaskParser / PlayerInfoResponse. Bytes and times belong to one player
+// incarnation. Never reuse a signed file URL across a CID or account change.
+enum OfficialMask {
+    static let limit = 16 * 1024 * 1024
+    struct Target:Equatable,Sendable {
+        let session:UUID
+        let key:String
+        let cid:Int
+    }
+    // Keep just one successful webmask for this playback incarnation.
+    // Invalidating a pending fetch must also reject a late same-CID result.
+    struct SessionCache:Sendable {
+        private var reader:MaskReader?
+        private(set) var generation = UUID()
+        func cached(for target:Target) -> MaskReader? {
+            guard let reader,reader.target == target else { return nil }
+            return reader
+        }
+        mutating func store(_ value:MaskReader,for target:Target,generation:UUID) -> Bool {
+            guard generation == self.generation,value.target == target else { return false }
+            reader = value
+            return true
+        }
+        mutating func clear() {
+            reader = nil
+            generation = UUID()
+        }
+    }
+    struct Source:Equatable,Sendable {
+        let target:Target
+        let url:URL
+        let fps:Int
+        init?(_ info:Wire,target:Target) {
+            let mask = info["dm_mask"]
+            guard target.cid > 0,mask["cid"].int == 0 || mask["cid"].int == target.cid,
+                  let address = OfficialMask.address(mask["mask_url"].text) else { return nil }
+            self.target = target
+            url = address
+            fps = min(60,max(1,mask["fps"].int))
+        }
+    }
+    static func address(_ text:String) -> URL? {
+        let raw = text.trimmed
+        guard !raw.isEmpty,raw.utf8.count <= 4096,!raw.contains("\\"),
+              var components = URLComponents(string:raw.hasPrefix("//") ? "https:" + raw : raw),
+              let host = components.host?.lowercased(),!host.isEmpty,
+              host.hasSuffix(".hdslb.com") || host.hasSuffix(".bilivideo.com") || host.hasSuffix(".bilibili.com"),
+              components.user == nil,components.password == nil,components.fragment == nil,
+              components.scheme == "https" || components.scheme == "http",
+              components.port == nil || components.port == 443,!components.path.isEmpty else { return nil }
+        components.scheme = "https"
+        return components.url
+    }
+    struct Chunk:Equatable,Sendable {
+        let start,end:Int
+        let bytes:Range<Int>
+    }
+    private static func read(_ data:Data,_ offset:Int) -> Int {
+        let i = data.startIndex + offset
+        return Int(data[i]) << 24 | Int(data[i+1]) << 16 | Int(data[i+2]) << 8 | Int(data[i+3])
+    }
+    static func index(_ data:Data) -> [Chunk] {
+        guard data.count >= 32,data.count <= limit,data.prefix(4) == Data("MASK".utf8),
+              read(data,4) == 1 else { return [] }
+        let count = read(data,12)
+        guard (1...20000).contains(count),16 + count*16 <= data.count else { return [] }
+        var result:[Chunk] = []
+        for i in 0..<count {
+            let base = 16 + i*16
+            let start = max(0,Int(Int32(truncatingIfNeeded:read(data,base+4))))
+            let offset = read(data,base+12)
+            let next = i+1 < count ? read(data,base+28) : data.count
+            let time = i+1 < count ? read(data,base+20) : 0
+            guard offset >= 16+count*16,offset < next,next <= data.count,
+                  time <= Int(Int32.max) else { return [] }
+            result.append(Chunk(start:start,end:time > start ? time : start+10000,bytes:offset..<next))
+        }
+        return result
+    }
+    static func inflateChunk(_ compressed:Data,budget:Int = OfficialMask.limit) -> Data? {
+        #if canImport(zlib)
+        guard compressed.count >= 18,compressed.count <= limit,compressed.prefix(3) == Data([31,139,8]) else { return nil }
+        let count = compressed.suffix(4).reversed().reduce(0) { ($0 << 8) | Int($1) }
+        guard (1...limit).contains(count),count <= budget else { return nil }
+        var stream = z_stream()
+        guard inflateInit2_(&stream,31,ZLIB_VERSION,Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
+        defer { inflateEnd(&stream) }
+        var output = Data(count:count+1)
+        let status:Int32 = compressed.withUnsafeBytes { (input:UnsafeRawBufferPointer) in
+            output.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                stream.next_in = UnsafeMutablePointer(mutating:input.bindMemory(to:Bytef.self).baseAddress)
+                stream.avail_in = uInt(input.count)
+                stream.next_out = raw.bindMemory(to:Bytef.self).baseAddress
+                stream.avail_out = uInt(raw.count)
+                return inflate(&stream,Z_FINISH)
+            }
+        }
+        guard status == Z_STREAM_END,Int(stream.total_out) == count,stream.avail_in == 0 else { return nil }
+        output.removeLast()
+        return output
+        #else
+        return nil
+        #endif
+    }
+    static func svg(_ payload:Data) -> Data? {
+        let prefix = Data("data:image/svg+xml;base64,".utf8)
+        let clean = payload.drop(while:{ $0 <= 32 })
+        let start = String(decoding:clean.prefix(5),as:UTF8.self).lowercased()
+        if start.hasPrefix("<svg") || start == "<?xml" { return Data(clean) }
+        guard let range = clean.range(of:prefix) else { return nil }
+        let text = clean[range.upperBound...].prefix { b in
+            (65...90).contains(b) || (97...122).contains(b) || (48...57).contains(b) || b == 43 || b == 47 || b == 61
+        }
+        guard !text.isEmpty else { return nil }
+        return Data(base64Encoded:Data(text))
+    }
+    struct Frame:Sendable {
+        let start,end:Int
+        let image:MaskDrawing
+    }
+    static func frames(_ data:Data,chunk:Chunk,fps:Int) -> [Frame] {
+        guard data.count <= limit else { return [] }
+        var result:[Frame] = []
+        var offset = 0
+        var count = 0
+        while offset+12 <= data.count,count < 1200 {
+            guard !Task.isCancelled else { return [] }
+            let size = read(data,offset)
+            let start = max(0,Int(Int32(truncatingIfNeeded:read(data,offset+8))))
+            offset += 12
+            guard size > 0,size <= data.count-offset else { break }
+            let begin = offset
+            offset += size
+            count += 1
+            let next = offset+12 <= data.count ? read(data,offset+8) : 0
+            let fallback = start + 1000 / min(60,max(1,fps))
+            let end = next > start && next <= Int(Int32.max) ? next : (chunk.end > start ? chunk.end : fallback)
+            guard size <= 512*1024,start >= chunk.start,start <= chunk.end,
+                  let xml = svg(data.subdata(in:(data.startIndex+begin)..<(data.startIndex+offset))),
+                  let drawing = MaskDrawing.decode(xml) else { continue }
+            // A final sample exactly on the chunk boundary still lasts
+            // a frame. A following chunk's newer sample wins the lookup.
+            let until = start < chunk.end ? min(end,chunk.end) : fallback
+            result.append(Frame(start:start,end:until,image:drawing))
+        }
+        return result
+    }
+    struct Window:Sendable {
+        let target:Target
+        let frames:[Frame]
+        func drawing(at media:Double) -> MaskDrawing? {
+            guard let ms = OfficialMask.position(media) else { return nil }
+            var low = 0,high = frames.count
+            while low < high {
+                let mid = (low+high)/2
+                if frames[mid].start <= ms { low = mid+1 } else { high = mid }
+            }
+            guard low > 0,ms < frames[low-1].end else { return nil }
+            return frames[low-1].image
+        }
+    }
+    static func position(_ media:Double) -> Int? {
+        guard media.isFinite,media >= 0,media <= Double(Int32.max)/1000 else { return nil }
+        return Int(media*1000)
+    }
+}
+
+// Cache parsed geometry only around the current player time. When seeking,
+// publish a new window atomically. The SVG parser never runs on MainActor.
+actor MaskReader {
+    nonisolated let target:OfficialMask.Target
+    private let data:Data
+    private let index:[OfficialMask.Chunk]
+    private let fps:Int
+    private struct ChunkCache {
+        let size:Int
+        let frames:[OfficialMask.Frame]
+    }
+    private var cached:[Int:ChunkCache] = [:]
+    init?(_ data:Data,source:OfficialMask.Source) {
+        let parsed = OfficialMask.index(data)
+        guard !parsed.isEmpty else { return nil }
+        self.data = data
+        index = parsed
+        fps = source.fps
+        target = source.target
+    }
+    func trimGeometry() { cached.removeAll() }
+    func window(at time:Int) throws -> OfficialMask.Window {
+        let range = max(0,time-10000)...(time+30000)
+        let wanted = index.filter { $0.start <= range.upperBound && $0.end > range.lowerBound }
+            .sorted { abs($0.start-time) < abs($1.start-time) }.prefix(12)
+        var keep:[Int:ChunkCache] = [:]
+        var budget = OfficialMask.limit
+        for chunk in wanted {
+            try Task.checkCancellation()
+            let key = chunk.bytes.lowerBound
+            let part:ChunkCache
+            if let old = cached[key] { part = old }
+            else {
+                let lo = data.startIndex + chunk.bytes.lowerBound
+                let hi = data.startIndex + chunk.bytes.upperBound
+                guard let raw = OfficialMask.inflateChunk(data.subdata(in:lo..<hi),budget:budget) else { continue }
+                part = ChunkCache(size:raw.count,frames:OfficialMask.frames(raw,chunk:chunk,fps:fps))
+            }
+            guard part.size <= budget else { continue }
+            budget -= part.size
+            keep[key] = part
+        }
+        try Task.checkCancellation()
+        cached = keep
+        // Decode nearby chunks first for the memory budget, but order ties
+        // by file offset so a newer sample wins after a forward or back seek.
+        let rows = keep.keys.sorted().flatMap { keep[$0]?.frames ?? [] }
+        return OfficialMask.Window(target:target,frames:rows.sorted { $0.start < $1.start })
+    }
+}
+
+// WebMaskSvgGeometry. These are the allowed regions, not the outlines of
+// people. A path touching an edge still masks the rest of the full viewBox.
+final class MaskDrawing:@unchecked Sendable {
+    struct Shape {
+        let path:CGPath
+        let evenOdd:Bool
+    }
+    let bounds:CGRect
+    let shapes:[Shape]
+    private init(_ bounds:CGRect,_ shapes:[Shape]) { self.bounds = bounds; self.shapes = shapes }
+    // BAS consumes only a local path string. No SVG document, resource
+    // reference, URL, data URI or style is interpreted by this entry point.
+    static func basPath(_ d:String) -> CGPath? {
+        MaskSVG.basPath(d)
+    }
+    static func decode(_ xml:Data) -> MaskDrawing? {
+        guard !xml.isEmpty,xml.count <= 512*1024,let text = String(data:xml,encoding:.utf8),
+              !text.contains("\0"),!text.contains("<!DOCTYPE"),!text.contains("<!ENTITY") else { return nil }
+        let parser = XMLParser(data:xml)
+        let reader = MaskSVG()
+        parser.shouldResolveExternalEntities = false
+        parser.externalEntityResolvingPolicy = .never
+        parser.delegate = reader
+        guard parser.parse(),reader.valid,let bounds = reader.bounds,!reader.shapes.isEmpty else { return nil }
+        return MaskDrawing(bounds,reader.shapes)
+    }
+    struct Placement:Sendable {
+        let image:MaskDrawing
+        let video:CGRect
+        var transform:CGAffineTransform {
+            let scaleX = video.width / image.bounds.width,scaleY = video.height / image.bounds.height
+            return CGAffineTransform(a:scaleX,b:0,c:0,d:scaleY,
+                tx:video.minX-image.bounds.minX*scaleX,ty:video.minY-image.bounds.minY*scaleY)
+        }
+        func allows(_ point:CGPoint) -> Bool {
+            guard video.contains(point) else { return true }
+            let p = point.applying(transform.inverted())
+            return image.shapes.contains { $0.path.contains(p,using:$0.evenOdd ? .evenOdd : .winding) }
+        }
+    }
+    func placed(in video:CGRect) -> Placement? {
+        guard video.width > 1,video.height > 1,video.origin.x.isFinite,video.origin.y.isFinite,
+              video.width.isFinite,video.height.isFinite else { return nil }
+        let placement = Placement(image:self,video:video)
+        let map = placement.transform
+        guard map.a.isFinite,map.a > 0,map.d.isFinite,map.d > 0,map.tx.isFinite,map.ty.isFinite,
+              (map.a * map.d).isFinite,map.a * map.d > 0 else { return nil }
+        return placement
+    }
+}
+
+private final class MaskSVG:NSObject,XMLParserDelegate {
+    private struct Scope {
+        var transform = CGAffineTransform.identity
+        var evenOdd = false
+        var hidden = false
+        var filled = true
+    }
+    private var stack:[Scope] = []
+    private(set) var valid = true
+    private(set) var bounds:CGRect?
+    private(set) var shapes:[MaskDrawing.Shape] = []
+    private var remaining = 24000
+    private static func scanner(_ text:String) -> Scanner {
+        let s = Scanner(string:text)
+        s.locale = Locale(identifier:"en_US_POSIX")
+        s.charactersToBeSkipped = CharacterSet(charactersIn:", \r\n\t")
+        return s
+    }
+    private static func number(_ s:Scanner) -> CGFloat? {
+        guard let value = s.scanDouble(),value.isFinite,abs(value) <= 1e7 else { return nil }
+        return CGFloat(value)
+    }
+    private static func list(_ text:String,limit:Int) -> [CGFloat]? {
+        let s = scanner(text)
+        var values:[CGFloat] = []
+        while !s.isAtEnd {
+            guard values.count < limit,let n = number(s) else { return nil }
+            values.append(n)
+        }
+        return values
+    }
+    private static func transform(_ text:String) -> CGAffineTransform? {
+        let s = scanner(text)
+        var combined = CGAffineTransform.identity
+        var count = 0
+        while !s.isAtEnd {
+            count += 1
+            guard count <= 32,let name = s.scanCharacters(from:.letters),s.scanString("(") != nil,
+                  let raw = s.scanUpToString(")"),s.scanString(")") != nil,let a = list(raw,limit:6) else { return nil }
+            let next:CGAffineTransform
+            switch (name,a.count) {
+            case ("translate",1),("translate",2):
+                next = CGAffineTransform(translationX:a[0],y:a.count == 2 ? a[1] : 0)
+            case ("scale",1),("scale",2):
+                next = CGAffineTransform(scaleX:a[0],y:a.count == 2 ? a[1] : a[0])
+            case ("matrix",6):
+                next = CGAffineTransform(a:a[0],b:a[1],c:a[2],d:a[3],tx:a[4],ty:a[5])
+            case ("rotate",1),("rotate",3):
+                let x:CGFloat = a.count == 3 ? a[1] : 0,y:CGFloat = a.count == 3 ? a[2] : 0
+                next = CGAffineTransform(translationX:x,y:y).rotated(by:a[0] * .pi / 180).translatedBy(x:-x,y:-y)
+            default:return nil
+            }
+            combined = next.concatenating(combined)
+        }
+        return combined
+    }
+    // WebMaskSvgGeometry.viewBoxTransform. First map SVG user units
+    // to its own viewport, then place that viewport in the AVKit picture.
+    private static func viewport(_ box:[CGFloat],width:CGFloat,height:CGFloat,aspect:String?) -> CGAffineTransform? {
+        guard box.count == 4,box[2] >= 1e-6,box[3] >= 1e-6,width >= 1e-6,height >= 1e-6 else { return nil }
+        let parts = (aspect ?? "").split(whereSeparator:{ $0.isWhitespace }).filter { $0 != "defer" }
+        let align = parts.first.map { String($0) } ?? "xMidYMid"
+        let mode = parts.dropFirst().first.map { String($0) } ?? "meet"
+        guard parts.count <= 2,mode == "meet" || mode == "slice",
+              ["none","xMinYMin","xMinYMid","xMinYMax","xMidYMin","xMidYMid","xMidYMax",
+               "xMaxYMin","xMaxYMid","xMaxYMax"].contains(align) else { return nil }
+        var sx = width / box[2],sy = height / box[3]
+        var dx:CGFloat = 0,dy:CGFloat = 0
+        if align != "none" {
+            let scale = mode == "slice" ? max(sx,sy) : min(sx,sy)
+            let x:CGFloat = align.hasPrefix("xMin") ? 0 : (align.hasPrefix("xMax") ? 1 : 0.5)
+            let y:CGFloat = align.hasSuffix("YMin") ? 0 : (align.hasSuffix("YMax") ? 1 : 0.5)
+            dx = (width - box[2]*scale)*x
+            dy = (height - box[3]*scale)*y
+            sx = scale
+            sy = scale
+        }
+        let tx = dx - box[0]*sx,ty = dy - box[1]*sy
+        guard [sx,sy,tx,ty].allSatisfy({ $0.isFinite && abs($0) <= 1e7 }) else { return nil }
+        return CGAffineTransform(a:sx,b:0,c:0,d:sy,tx:tx,ty:ty)
+    }
+    static func basPath(_ d:String) -> CGPath? {
+        guard !d.isEmpty,d.utf8.count <= 8192 else { return nil }
+        let parser = MaskSVG()
+        parser.remaining = 512
+        guard let path = parser.outline(d),!path.isEmpty else { return nil }
+        let box = path.boundingBox
+        guard [box.minX,box.minY,box.maxX,box.maxY].allSatisfy({ $0.isFinite && abs($0) <= 100000 }) else { return nil }
+        return path.copy()
+    }
+    private func outline(_ text:String) -> CGPath? {
+        let s = Self.scanner(text)
+        let path = CGMutablePath()
+        var current = CGPoint.zero,first = CGPoint.zero
+        var cubic:CGPoint?,quad:CGPoint?
+        var command:Character?
+        while !s.isAtEnd {
+            remaining -= 1
+            guard remaining >= 0 else { return nil }
+            let before = s.currentIndex
+            if let c = s.scanCharacter(),c.isLetter { command = c }
+            else { s.currentIndex = before }
+            guard let c = command else { return nil }
+            let relative = c.isLowercase
+            let x = relative ? current.x : 0,y = relative ? current.y : 0
+            func point() -> CGPoint? {
+                guard let dx = Self.number(s),let dy = Self.number(s) else { return nil }
+                return CGPoint(x:x+dx,y:y+dy)
+            }
+            let lastC = cubic,lastQ = quad
+            cubic = nil
+            quad = nil
+            let name = c.uppercased()
+            guard !path.isEmpty || name == "M" else { return nil }
+            switch name {
+            case "M","L":
+                guard let p = point() else { return nil }
+                if name == "M" {
+                    path.move(to:p)
+                    first = p
+                    command = relative ? "l" : "L"
+                } else { path.addLine(to:p) }
+                current = p
+            case "H","V":
+                guard let value = Self.number(s) else { return nil }
+                if name == "H" { current.x = x+value } else { current.y = y+value }
+                path.addLine(to:current)
+            case "C","S":
+                let reflected = lastC.map { CGPoint(x:2*current.x-$0.x,y:2*current.y-$0.y) } ?? current
+                guard let a = name == "C" ? point() : reflected,let b = point(),let p = point() else { return nil }
+                path.addCurve(to:p,control1:a,control2:b)
+                cubic = b
+                current = p
+            case "Q","T":
+                let reflected = lastQ.map { CGPoint(x:2*current.x-$0.x,y:2*current.y-$0.y) } ?? current
+                guard let a = name == "Q" ? point() : reflected,let p = point() else { return nil }
+                path.addQuadCurve(to:p,control:a)
+                quad = a
+                current = p
+            case "Z":
+                path.closeSubpath()
+                current = first
+                command = nil
+            default:return nil
+            }
+        }
+        return path
+    }
+    func parser(_ parser:XMLParser,didStartElement name:String,namespaceURI:String?,qualifiedName:String?,
+                attributes attrs:[String:String] = [:]) {
+        func reject() { valid = false; parser.abortParsing() }
+        guard stack.count < 32,shapes.count < 1024 else { reject();return }
+        var state = stack.last ?? Scope()
+        let element = name.lowercased()
+        if element == "defs" || element == "title" || element == "desc" || element == "metadata" { state.hidden = true }
+        if state.hidden { stack.append(state);return }
+        // Reject unimplemented composition instead of displaying an inverted
+        // silhouette. No CSS, links, resources or embedded script are loaded.
+        var properties = attrs
+        for field in (attrs["style"] ?? "").split(separator:";") {
+            let pair = field.split(separator:":",maxSplits:1)
+            if pair.count == 2 { properties[String(pair[0]).trimmed] = String(pair[1]).trimmed }
+        }
+        guard properties["clip-path"] == nil,properties["mask"] == nil else { reject();return }
+        if let v = properties["fill-rule"] { state.evenOdd = v.lowercased() == "evenodd" }
+        if let v = properties["fill"] { state.filled = v != "none" && v != "transparent" }
+        if properties["display"] == "none" || properties["visibility"] == "hidden" ||
+            properties["opacity"] == "0" || properties["fill-opacity"] == "0" {
+            state.hidden = true
+        }
+        if let text = attrs["transform"] {
+            guard let change = Self.transform(text) else { reject();return }
+            state.transform = change.concatenating(state.transform)
+        }
+        stack.append(state)
+        if state.hidden { return }
+        func n(_ key:String,_ fallback:CGFloat = 0) -> CGFloat {
+            guard var raw = attrs[key] else { return fallback }
+            if raw.hasSuffix("px") { raw.removeLast(2) }
+            guard let value = Double(raw),value.isFinite,abs(value) <= 1e7 else { valid = false;return 0 }
+            return CGFloat(value)
+        }
+        let shape:CGPath
+        switch element {
+        case "svg":
+            guard stack.count == 1 else { reject();return }
+            if let raw = attrs["viewBox"] {
+                guard let v = Self.list(raw,limit:4),v.count == 4 else { reject();return }
+                let w = attrs["width"] == "100%" ? v[2] : n("width",v[2])
+                let h = attrs["height"] == "100%" ? v[3] : n("height",v[3])
+                guard let mapping = Self.viewport(v,width:w,height:h,aspect:attrs["preserveAspectRatio"])
+                else { reject();return }
+                state.transform = mapping.concatenating(state.transform)
+                stack[stack.count-1] = state
+                bounds = CGRect(x:0,y:0,width:w,height:h)
+            } else {
+                let w = n("width",1920),h = n("height",1080)
+                guard w >= 1e-6,h >= 1e-6 else { reject();return }
+                bounds = CGRect(x:0,y:0,width:w,height:h)
+            }
+            return
+        case "g":return
+        case "path":
+            guard let text = attrs["d"],let result = outline(text) else { reject();return }
+            shape = result
+        case "rect":
+            let w = n("width"),h = n("height")
+            guard w > 0,h > 0 else { return }
+            shape = CGPath(rect:CGRect(x:n("x"),y:n("y"),width:w,height:h),transform:nil)
+        case "circle","ellipse":
+            let x = n("cx"),y = n("cy"),rx = n("rx",n("r")),ry = n("ry",n("r"))
+            guard rx > 0,ry > 0 else { return }
+            shape = CGPath(ellipseIn:CGRect(x:x-rx,y:y-ry,width:rx*2,height:ry*2),transform:nil)
+        case "polygon","polyline":
+            guard let v = Self.list(attrs["points"] ?? "",limit:remaining),v.count >= 6,v.count%2 == 0 else { reject();return }
+            remaining -= v.count
+            let p = CGMutablePath()
+            p.move(to:CGPoint(x:v[0],y:v[1]))
+            for i in stride(from:2,to:v.count,by:2) { p.addLine(to:CGPoint(x:v[i],y:v[i+1])) }
+            p.closeSubpath()
+            shape = p
+        default:reject();return
+        }
+        guard state.filled,!shape.isEmpty else { return }
+        var transform = state.transform
+        guard [transform.a,transform.b,transform.c,transform.d,transform.tx,transform.ty].allSatisfy({ $0.isFinite && abs($0) <= 1e7 }),
+              let path = shape.copy(using:&transform) else { reject();return }
+        shapes.append(.init(path:path,evenOdd:state.evenOdd))
+    }
+    func parser(_ parser:XMLParser,didEndElement name:String,namespaceURI:String?,qualifiedName:String?) {
+        if !stack.isEmpty { stack.removeLast() }
+    }
+}
 
 // DanmakuConfig / DanmakuPlaybackSyncPolicy / DanmakuManager.
 // The Android renderer animates in wall milliseconds. AVPlayer timestamps

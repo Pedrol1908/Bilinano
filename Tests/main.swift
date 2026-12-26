@@ -708,6 +708,18 @@ do {
           !prior.matches(player:player,session:UUID(),item:one.key) &&
           !prior.matches(player:player,session:session,item:other.key),"ignore stale timer actions")
 }
+do {
+    var mute = PlayerMuteSession()
+    check(!mute.muted && PlayerMuteSession.gain(1,fade:1,temporaryMute:false) == 1,"new player session starts unmuted")
+    mute.record(true,active:true)
+    mute.record(false,active:false)
+    check(mute.muted,
+          "an inactive player cannot clear the next player's manual mute")
+    mute.record(false,active:true)
+    check(PlayerMuteSession.gain(0.75,fade:1,temporaryMute:true) == 0 && !mute.muted &&
+          PlayerMuteSession.gain(0.75,fade:1,temporaryMute:false) == 0.75 &&
+          PlayerMuteSession.gain(0.75,fade:0.5,temporaryMute:false) == 0.375,"temporary segment mute never changes manual preference")
+}
 check(SleepTimer.normalizeFade(1) == 3 && SleepTimer.normalizeFade(500) == 120 && SleepTimer.normalizeFade(20) == 20,"fade duration is clamped to three and one hundred twenty seconds")
 check(SleepTimer.parseFade("12") == 12 && SleepTimer.parseFade("2") == nil && SleepTimer.parseFade("121") == nil && SleepTimer.parseFade("abc") == nil && SleepTimer.parseFade("  ") == nil,"only a whole number inside the range parses")
 check(SleepTimer.fadeWindow(remaining:60,enabled:true,configured:12) == 12 && SleepTimer.fadeWindow(remaining:5,enabled:true,configured:12) == 5,"the fade window never exceeds the remaining time")
@@ -1399,6 +1411,55 @@ do {
     files.begin(part:"BV1bY4y1v7Mb#42",session:UUID())
     check(files.alternatives([signed,audio]) == [signed,audio],"account session changes clear missing media memory")
 }
+// NextContinuationPreheaterTest. These fixtures never start a URL task.
+do {
+    check(NextContinuation.delay(duration:60,position:0,speed:1) == 35 &&
+          NextContinuation.delay(duration:60,position:0,speed:2) == 17.5 &&
+          NextContinuation.delay(duration:60,position:45,speed:1) == 0,"preheat lead uses media time and playback speed")
+    check(NextContinuation.delay(duration:9.99,position:2,speed:1) == nil &&
+          NextContinuation.delay(duration:60,position:59,speed:1) == nil &&
+          NextContinuation.delay(duration:60,position:0,speed:.nan) == 35,"skip short and finished items, handle invalid speed")
+    func link(_ wifi:Bool = true,_ cellular:Bool = false,_ expensive:Bool = false,_ limited:Bool = false) -> Bool {
+        NextContinuation.allowsNetwork(connected:true,wifi:wifi,cellular:cellular,expensive:expensive,constrained:limited)
+    }
+    check(link() && !link(false) && !link(true,true) && !link(true,false,true) && !link(true,false,false,true),
+          "only unmetered Wi-Fi can warm the next video")
+    func canWarm(_ mask:Int) -> Bool {
+        NextContinuation.allowed(enabled:mask & 1 == 0,privateMode:mask & 2 != 0,lowPower:mask & 4 != 0,
+            audioOnly:mask & 8 != 0,portrait:mask & 16 != 0,slow:mask & 32 != 0)
+    }
+    check(canWarm(0) && (1...63).allSatisfy { !canWarm($0) },"opt-in, privacy, power, audio, portrait and slow network gates")
+    let source = Media(Wire(["bvid":"BV1bY4y1v7Mb","cid":41,"title":"Part"]))!
+    let queued = Media(Wire(["bvid":"BV17x411w7KC","title":"Queue"]))!
+    check(NextContinuation.planned(.part(42),queued:queued) == .stop &&
+          NextContinuation.planned(.repeatCurrent,queued:queued) == .stop &&
+          NextContinuation.planned(.part(42),queued:nil) == .part(42),"queue takes precedence when the last P would loop")
+    check(NextContinuation.retryDelay(failures:1,remaining:7) == 2 &&
+          NextContinuation.retryDelay(failures:1,remaining:4) == nil &&
+          NextContinuation.retryDelay(failures:2,remaining:24) == nil,"bounded tail retry without last-second work")
+    check(NextContinuation.reopenRestricted(restricted:true,status:-1020,network:true,denied:false) &&
+          !NextContinuation.reopenRestricted(restricted:false,status:0,network:true,denied:false) &&
+          !NextContinuation.reopenRestricted(restricted:true,status:403,network:true,denied:false) &&
+          !NextContinuation.reopenRestricted(restricted:true,status:0,network:true,denied:true),
+          "only a warmed item can return once to ordinary playback after a network restriction")
+    let part = NextContinuation.target(source:source,action:.part(42),entries:[],queued:nil)
+    check(part?.bv == source.bv && part?.cid == 42 &&
+          NextContinuation.target(source:source,action:.entry(0),entries:[queued],queued:nil) == queued &&
+          NextContinuation.target(source:source,action:.stop,entries:[],queued:queued) == queued,"explicit parts, collections and CID-less queues")
+    check(NextContinuation.target(source:source,action:.part(41),entries:[],queued:nil) == nil &&
+          NextContinuation.target(source:source,action:.stop,entries:[queued],queued:nil) == nil &&
+          NextContinuation.target(source:source,action:.repeatCurrent,entries:[],queued:queued) == nil,
+          "never fetch the same part, a speculative suggestion or a repeated item")
+    let scope = HistoryScope()
+    func key(_ owner:HistoryScope,_ quality:Int = 80,_ speed:Float = 1) -> NextContinuation.Key {
+        NextContinuation.Key(scope:owner,source:source.key,target:queued.key,quality:quality,preference:TrackPreference(),speed:speed)
+    }
+    func reuse(_ next:NextContinuation.Key,_ revision:Int = 1,_ now:Double = 30) -> Bool {
+        key(scope).reusable(for:next,revision:1,currentRevision:revision,created:1,now:now)
+    }
+    check(reuse(key(scope)) && !reuse(key(HistoryScope())) && !reuse(key(scope),2) && !reuse(key(scope),1,46) &&
+          !reuse(key(scope,64)) && !reuse(key(scope,80,2)),"no stale reuse across sessions, revision, age, quality or speed changes")
+}
 var mediaRetries = SourceRecovery()
 check(mediaRetries.next(.denied,quality:80,choices:[64],audioOnly:false) == .stop, "restriction stops recovery")
 check(mediaRetries.next(.network,quality:80,choices:[32,80,64],audioOnly:false) == .refresh, "refresh after backups")
@@ -1761,6 +1822,60 @@ private func checkFullscreenEpisodeSwipes() throws {
 try checkFullscreenEpisodeSwipes()
 
 // FullscreenPlayerOverlay and VideoPlayerSectionPolicy.
+// VideoPlayerSectionPolicyTest, VideoGestureFeedbackPolicyTest.
+do {
+    func window(_ full:Bool = false,portrait:Bool = false,center:Bool = true,inline:Bool = true,
+                reverse:Bool = false,minimize:Bool = true) -> PlayerWindowSwipe {
+        PlayerWindowSwipe(key:"movie",full:full,portrait:portrait,center:center,inline:inline,
+                          reverse:reverse,minimize:minimize)
+    }
+    let normal = window(),full = window(true),reverse = window(reverse:true)
+    check(normal.hint(-25)?.progress == 0.5 && normal.hint(-50)?.commit == false &&
+          normal.hint(-50.1)?.commit == true && normal.hint(-150)?.progress == 1,
+          "fullscreen entry is strictly beyond 50 points although progress is clamped")
+    check(normal.hint(-70)?.action == .enter && window(portrait:true).hint(-70)?.action == .portrait &&
+          full.hint(51)?.action == .exit && full.hint(-120) == nil,"inline orientation and full exit use opposite directions")
+    check(reverse.hint(60)?.action == .enter && reverse.hint(-60) == nil &&
+          window(true,reverse:true).hint(-60)?.action == .exit && window(true,reverse:true).hint(70) == nil,
+          "reverse mode cannot accidentally navigate back")
+    check(normal.hint(32)?.progress == 0.5 && normal.hint(63.9)?.commit == false &&
+          normal.hint(64)?.commit == true && normal.hint(64)?.action == .back,
+          "downward navigation has its own inclusive 64-point threshold")
+    check(normal.hint(.nan) == nil && normal.hint(.infinity) == nil && normal.hint(0) == nil &&
+          window(minimize:false).hint(75) == nil,"invalid or disallowed movements cannot emit an action")
+    check(window(center:false).hint(-60)?.action == .enter && !window(true,center:false).available &&
+          !window(center:false,inline:false,minimize:false).available,"inline-only preference cannot capture fullscreen swipes")
+    func gesture(_ config:PlayerWindowSwipe,x:Double = 200,episode:Bool = false) -> ViewportSwipe? {
+        ViewportSwipe(key:"movie",x:x,y:140,width:400,height:300,switchEpisodes:episode,window:config)
+    }
+    check(gesture(normal,x:100) == nil && gesture(normal,x:310) == nil &&
+          gesture(normal,x:120) != nil && gesture(normal,x:280) != nil,"inline gesture is restricted to the viewport center")
+    var up = gesture(normal)!
+    check(up.update(key:"movie",x:203,y:72,width:400,height:300,touches:1,context:normal) == nil &&
+          up.windowClaimed,"the window gesture does not also send an AVKit seek")
+    _ = up.update(key:"movie",x:203,y:71,width:400,height:300,touches:2,context:normal)
+    check(up.invalid && !up.windowClaimed,"a second finger cancels the pending action")
+    var changed = gesture(normal)!
+    _ = changed.update(key:"movie",x:200,y:60,width:400,height:300,touches:1,context:reverse)
+    check(changed.invalid && !changed.windowClaimed,"a setting or presentation change invalidates the original contact")
+    var horizontal = gesture(normal)!
+    _ = horizontal.update(key:"movie",x:260,y:141,width:400,height:300,touches:1,context:normal)
+    check(horizontal.invalid && !horizontal.windowClaimed,"do not add horizontal scrubbing to inline playback")
+    var episodes = gesture(full,episode:true)!
+    check(episodes.update(key:"movie",x:200,y:224,width:400,height:300,touches:1,context:full) == .episode &&
+          !episodes.windowClaimed,"the existing episode gesture has priority")
+    var left = gesture(full,x:90)!,right = gesture(full,x:315)!,middle = gesture(full)!
+    check(left.update(key:"movie",x:91,y:80,width:400,height:300,touches:1,context:full) == .shade &&
+          right.update(key:"movie",x:314,y:80,width:400,height:300,touches:1,context:full) == .volume &&
+          middle.update(key:"movie",x:260,y:143,width:400,height:300,touches:1,context:full) == .seek,
+          "fullscreen levels and horizontal progress retain their original routes")
+    let profile = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"centerSwipeToFullscreenEnabled":false,"portraitSwipeToFullscreenEnabled":true,"portraitSwipeDownMinimizeEnabled":false,"fullscreenGestureReverse":true,"videoPageStoryEnabled":false}}}"#.utf8))
+    check(profile["centerSwipeToFullscreenEnabled"] as? Bool == false &&
+          profile["portraitSwipeToFullscreenEnabled"] as? Bool == true &&
+          profile["portraitSwipeDownMinimizeEnabled"] as? Bool == false &&
+          profile["fullscreenGestureReverse"] as? Bool == true &&
+          profile["videoPageStoryEnabled"] as? Bool == false,"window gesture settings survive backup restore")
+}
 check(ScreenDrag.span(30) == 30 && ScreenDrag.span(-1) == 0,"short clip follows duration")
 check(abs(ScreenDrag.span(600)-86.07) < 0.1 && ScreenDrag.span(1380) == 100,"official medium clip curve")
 check(ScreenDrag.span(2700) == 120 && abs(ScreenDrag.span(3600)-249.72) < 0.2,"long clip seek curve")
@@ -3465,6 +3580,51 @@ check(PlayerShots(Wire(["image":["//i0.hdslb.com/a.jpg"],"img_x_len":0]),duratio
 check(PlayerShots(Wire(["image":["//i0.hdslb.com/a.jpg"],"img_x_len":Int.max]),duration:2) == nil,"reject oversized grids before multiplication")
 check(PlayerShots(Wire(["image":["https://hdslb.com.invalid/a"]]),duration:2)?.frame(at:1) == nil,"do not load untrusted sprite hosts")
 check(PlayerShots(Wire(["image":["//i0.hdslb.com/a.jpg"],"index":[0,5,1]]),duration:8) == nil,"reject unsorted timeline")
+// TopControlBarPolicyTest.fullscreenTopBarItemVisibility_appliesToSingleVideoPortraitFullscreenWithoutAffectingInlineOrSimplified
+do {
+    typealias Item = PlayerHeaderItem
+    let all = Set(Item.allCases)
+    check(all.count == 18 && Item.primary + Item.interaction == Item.allCases,"all Android top-bar preference groups")
+    check(Item.priority.count == 17 && Set(Item.priority) == all.subtracting([.status]),"each action has one place in the overflow order")
+    check(Item.home.shown(full:true,simplified:false,visible:[.home]),"selected home button")
+    check(!Item.pip.shown(full:true,simplified:false,visible:[.home]),"portrait full-screen obeys hidden PiP")
+    check(Item.pip.shown(full:false,simplified:false,visible:[.home]),"inline does not use full-screen settings")
+    check(Item.pip.shown(full:true,simplified:true,visible:[.home]),"simplified short feed retains its own controls")
+    let portrait = Item.layout(width:320,portrait:true,offline:false,ugc:true,available:all,visible:all)
+    let compact = portrait.row + portrait.menu
+    check(portrait.row == [.comment,.related,.like] && compact.count == 15 && !portrait.clock,
+          "narrow phone reserves back, title and overflow controls")
+    check(!compact.contains(.cast) && !compact.contains(.audio) && compact.contains(.pip),"orientation-specific actions")
+    let wide = Item.layout(width:844,portrait:false,offline:false,ugc:true,available:all,visible:all)
+    check(wide.clock && wide.row + wide.menu == Item.priority && wide.menu.count == 3,"landscape clock and ordered overflow")
+    for portrait in [true,false] {
+        let only = Item.layout(width:393,portrait:portrait,offline:false,ugc:true,available:all,visible:[.home,.pip])
+        check(!only.clock && only.row == [.pip,.home] && only.menu.isEmpty,"shared settings in both full-screen orientations")
+        let hidden = Item.layout(width:1024,portrait:portrait,offline:false,ugc:true,available:all,visible:[])
+        check(hidden.row.isEmpty && hidden.menu.isEmpty && !hidden.clock,"hidden items cannot reappear via overflow")
+    }
+    let offline = Item.layout(width:.nan,portrait:false,offline:true,ugc:true,available:all,visible:all)
+    check(offline.row.isEmpty && !offline.clock && !offline.menu.contains(.like) && !offline.menu.contains(.send) &&
+          !offline.menu.contains(.cast) && offline.menu.contains(.sponsor),"invalid width and offline sources retain only supported actions")
+    let limited = Item.layout(width:640,portrait:false,offline:false,ugc:false,available:[.audio,.dislike,.summary,.style],visible:all)
+    check(limited.row == [.style] && limited.menu.isEmpty,"UGC and unavailable actions stay hidden")
+    let input = Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"show_fs_top_comment":false,"show_fs_top_pip":true,"show_fs_top_home":"oops","show_fs_top_other":true}}}"#.utf8)
+    let restored = try ConfigProfile.inspect(input)
+    check(restored[Item.comment.rawValue] as? Bool == false && restored[Item.pip.rawValue] as? Bool == true &&
+          restored[Item.home.rawValue] == nil && restored["show_fs_top_other"] == nil,"valid visibility keys survive backup")
+    var media = Media(Wire(["bvid":"BV1234567890","cid":12]))!
+    let parts = [Part(id:11,title:"A",duration:60),Part(id:12,title:"B",duration:120)]
+    check(Item.positionURL(media,parts:parts,second:12.9)?.absoluteString == "https://www.bilibili.com/video/BV1234567890?p=2&t=12",
+          "share public web URL with the correct part and elapsed second")
+    media.cid = 99
+    check(Item.positionURL(media,parts:parts,second:12) == nil && Item.positionURL(media,parts:[],second:.nan) == nil,
+          "unknown part or invalid timestamp cannot point another device to the wrong moment")
+    media.episode = 77
+    check(Item.positionURL(media,parts:parts,second:0)?.absoluteString == "https://www.bilibili.com/bangumi/play/ep77?t=0",
+          "episodes do not inherit UGC part numbers")
+    media.interactive = true
+    check(Item.positionURL(media,parts:[],second:1) == nil,"a timestamp cannot identify an interactive story branch")
+}
 check(PlayerSurfacePolicy.position(x:-1,width:20,duration:5) == 0 && PlayerSurfacePolicy.position(x:30,width:20,duration:5) == 5,"scrubbing clamps")
 check(PlayerSurfacePolicy.position(x:5,width:20,duration:20) == 5 && PlayerSurfacePolicy.position(x:0,width:0,duration:1) == nil,"scrub maps actual usable width")
 for code in 0...8 {
@@ -3496,6 +3656,34 @@ let stripShots = PlayerShots(grid,duration:121)
 check(stripShots?.sampleStep == 15,"long filmstrip step bounded")
 check(stripShots?.dimensions(340).height == 46 && stripShots?.dimensions(900).height == 60 && stripShots?.dimensions(600).height == 54,"filmstrip height steps")
 check(stripShots?.tiles(at:0,width:360).first?.left == 180,"filmstrip starts at playhead")
+// VideoProgressScrubbingPolicyTest and SeekPreviewBubblePolicyTest.
+if let shots = stripShots,let first = shots.frame(at:0),let last = shots.frame(at:121) {
+    let portrait = 9.0/16
+    let tile = shots.dimensions(390,videoAspect:portrait)
+    check(tile.height == 58 && tile.width == 32,"portrait filmstrip uses taller, narrower cells")
+    check(shots.dimensions(300,videoAspect:portrait).width == 30 &&
+          shots.dimensions(600,videoAspect:portrait).height == 68 &&
+          shots.dimensions(900,videoAspect:0.99).width == 56,"portrait preview dimensions respect both size limits")
+    check(shots.dimensions(390,videoAspect:.nan).width == shots.dimensions(390).width &&
+          shots.dimensions(390,videoAspect:1).height == 46,"invalid and square videos keep standard filmstrip dimensions")
+    check(first.sourceRect(sheetWidth:320,sheetHeight:180,aspect:portrait) == CGRect(x:55,y:0,width:51,height:90),
+          "remove pillarboxes from a 160x90 cell before filling a vertical tile")
+    check(last.sourceRect(sheetWidth:320,sheetHeight:180,aspect:portrait) == CGRect(x:215,y:90,width:51,height:90),
+          "a crop is local to the correct sprite row and column")
+    check(first.sourceRect(sheetWidth:320,sheetHeight:180,aspect:16.0/9) == CGRect(x:0,y:0,width:160,height:90) &&
+          first.sourceRect(sheetWidth:320,sheetHeight:180,aspect:.nan) == CGRect(x:0,y:0,width:160,height:90),
+          "landscape and unknown ratios retain the complete cell")
+    check(first.sourceRect(sheetWidth:100,sheetHeight:200,aspect:0.625) == CGRect(x:0,y:10,width:50,height:80),
+          "a narrower source is cropped vertically without stretching")
+    check(last.sourceRect(sheetWidth:159,sheetHeight:89,aspect:nil) == CGRect(x:80,y:45,width:79,height:44) &&
+          first.sourceRect(sheetWidth:1,sheetHeight:0,aspect:portrait) == nil,"downsampled sheets use shared integer edges")
+    let start = shots.tiles(at:0,width:390,videoAspect:portrait)
+    check(start.first?.width == tile.width && start.first?.left == 195,"vertical tile placement uses the actual cell width")
+    if let tail = shots.tiles(at:121,width:390,videoAspect:portrait).last {
+        check(abs(tail.width-tile.width/15) < 0.001 && abs(tail.left+tail.width-195) < 0.001,
+              "the partial last tile still ends at the playhead")
+    } else { check(false,"vertical filmstrip must contain the end tile") }
+} else { check(false,"missing vertical sprite sample") }
 let tailTiles = stripShots?.tiles(at:121,width:360)
 if let tile = tailTiles?.last {
     check(tile.id == 8 && abs(tile.left + tile.width - 180) < 0.001,"partial final frame ends at playhead")
@@ -4167,6 +4355,42 @@ do {
     check(PlaybackRemoteIntent.playIsNoop(requested: true, playing: true, buffering: false, interruption: false) && !PlaybackRemoteIntent.playIsNoop(requested: false, playing: false, buffering: true, interruption: true), "duplicate remote play is idempotent")
     check(PlaybackRemoteIntent.pauseIsNoop(requested: false, playing: false, buffering: false) && !PlaybackRemoteIntent.pauseIsNoop(requested: true, playing: true, buffering: false), "duplicate remote pause is idempotent")
     check(PlaybackHandoff.onDetailDisappear(fullScreen: false, pictureInPicture: true, handedOff: false) == .keep && PlaybackHandoff.onDetailDisappear(fullScreen: false, pictureInPicture: false, handedOff: false) == .stop, "PiP handoff retains the player; a real exit stops it")
+    // VideoDetailEntryWorkHandoffTest, VideoDetailEntryLoadPolicyTest.
+    do {
+        var gate = DetailEntryWork(stagger:true)
+        func tick(_ body:Bool? = true,_ player:Bool? = true,_ visible:Bool = true) -> DetailEntryWork.Phase? {
+            gate.frame(visible:visible,bodyPlaced:body,playerPlaced:player)
+        }
+        check(gate.playbackReady(reusing:true,settled:false) && !gate.playbackReady(reusing:false,settled:true),
+              "mini restoration can keep its live player, a fresh entry still waits")
+        check(tick(false) == nil && tick(false) == nil && gate.phase == .content,
+              "display callbacks cannot bypass absent phone body placement")
+        check(tick(true,true,false) == nil && gate.phase == .content,"leaving before layout never starts media")
+        check(tick() == .playback && gate.playbackReady(reusing:false,settled:true) &&
+              !gate.playbackReady(reusing:false,settled:false),"one settled body frame opens playback only on the visible entry")
+        check(tick(true,false) == nil && tick(true,false) == nil && !gate.commentsReady,
+              "comments wait for player placement, not decoded video")
+        check(tick() == nil && tick(true,true,false) == nil && !gate.commentsReady,
+              "leaving after playback cancels the pending comment frame")
+        check(tick() == nil && tick() == .comments && gate.commentsReady && !gate.relatedReady,
+              "resuming starts at the last completed phase without replaying playback")
+        check(tick() == nil && tick(true,true,false) == nil && !gate.relatedReady,
+              "leaving after comment release cancels the pending recommendation frame")
+        check(tick() == nil && tick() == .related && gate.relatedReady,
+              "related publication is two frames after comments even if playback buffers")
+        gate.suspend()
+        check(tick() == nil && gate.relatedReady,"returning or switching parts does not replay entry work")
+        gate = DetailEntryWork(stagger:true)
+        let wide = (1...6).map { _ in tick(nil,nil) }
+        check(wide == [nil,.playback,nil,.comments,nil,.related],"without layout signals use two frames per release")
+        gate = DetailEntryWork(stagger:false)
+        check(gate.relatedReady && tick() == nil,"unstaggered routes never install the entry frame loop")
+        check(DetailEntryWork.fadeMS(automatic:true,reduced:false,failed:false) == 150 &&
+              DetailEntryWork.fadeMS(automatic:true,reduced:true,failed:false) == 100 &&
+              DetailEntryWork.fadeMS(automatic:false,reduced:false,failed:false) == 0 &&
+              DetailEntryWork.fadeMS(automatic:true,reduced:false,failed:true) == 0,
+              "automatic, reduced, manual and failed cover handoffs use independent reveal rules")
+    }
     var handoffWatch = SurfaceWatch()
     let monitorA = NSObject(),monitorB = NSObject()
     let a = SurfaceWatch.Output(monitorA,monitorA)
@@ -4533,6 +4757,70 @@ do {
             fields += varint(29*8) + [1]
         }
         return message(1,fields)
+    }
+    // BasScriptParserTest / BasTimelineTest / BasDanmakuFilterPolicyTest.
+    do {
+        let script = #"def text blocked { content = "开头" x = 10% color = 0xffffff } set blocked { x = 50% color = 0x000000 } 1s then set blocked { content = "后续" alpha = 0 } 2s"#
+        var wire:[UInt8] = [16,100,24,9,72,3]
+        wire += message(7,Array(script.utf8))
+        wire += message(6,Array("owner".utf8))
+        let input = message(1,wire) + entry(73,script,mode:9)
+        let special = try Danmaku.parse(Data(input))
+        guard let row = special.first,let scene = row.bas,let node = scene.elements.first else {
+            throw Failure("BAS fixture missing")
+        }
+        check(row.mode == 9 && row.start == 0.1 && row.weight == 3 && scene.duration == 3000 &&
+              row.rawText == "开头\n后续","BAS retains visible text and protobuf metadata")
+        let middle = node.frame(500,width:200,height:100,stage:200)
+        let late = node.frame(2000,width:400,height:100,stage:400)
+        let back = node.frame(500,width:400,height:100,stage:400)
+        check(middle?.x == 60 && middle?.color == 0x808080 && late?.text == "后续" &&
+              late?.alpha == 0.5 && back?.x == 120 && back?.text == "开头","BAS resize and backward seek resample RGB and position")
+        let window = TimedDanmakuWindow([row]) { scene.window($0.start) }
+        check(window.sample(at:0.09).items.isEmpty && window.sample(at:0.1).items.count == 1 &&
+              window.sample(at:3.1).items.isEmpty && window.sample(at:2).items.count == 1 &&
+              node.frame(3000,width:1,height:1,stage:1) == nil,"BAS does not inherit the mode 7 window shoulders")
+        check(BulletOptions(words:"blocked",top:true,bottom:true,scroll:true).visible(special).count == 2 &&
+              BulletOptions(words:"后续").visible(special).isEmpty &&
+              BulletOptions(color:true).visible(special).isEmpty &&
+              BulletOptions(advanced:false).visible(special).isEmpty,"BAS excludes commands from the filter and does not merge")
+        var mine = row
+        mine.isSelf = true
+        check(BulletOptions(weight:4).visible([row,mine]) == [mine] &&
+              BulletOptions(words:"uid:owner",weight:4).visible([mine]).isEmpty,
+              "BAS self bypasses only the weight threshold")
+        let path = #"def path shape { d = "M0,0L10,10Z" viewBox = "0 0 10 20" width = 50% fillColor = 0xff0000 }"#
+        let xml = #"<i><d p="1,9,25,16777215,0,0,a,12">"# + path + "</d></i>"
+        let vector = try Danmaku.parseXML(Data(xml.utf8))
+        check(vector.first?.bas?.elements.first?.vector?.box?.height == 20 && vector.first?.bas?.duration == 4000 &&
+              BulletOptions(color:true).visible(vector).isEmpty,"legacy BAS path and authored fill color")
+        let parallel = #"def text a { content = "A" duration = 3s } def text b { parent = a content = "B" } { set a { x = 100 alpha = 0.5 } 1s set a { y = 50 } 1s } then set b { fontSize = [5%, "ease"] } 2s"#
+        let group = BasScene.parse(parallel)
+        let first = group?.elements.first?.frame(500,width:200,height:200,stage:200)
+        let child = group?.elements.last?.frame(1000,width:200,height:200,stage:200)
+        check(group?.duration == 3000 && group?.roots == [0] && group?.elements.first?.children == [1] &&
+              first?.x == 0 && first?.y == 25 && first?.alpha == 0.75 && child?.font == 10 &&
+              group?.elements.first?.frame(1000,width:200,height:200,stage:200)?.alpha == 0.5,
+              "parallel transforms use source order, retain other channels and compile before then")
+        let steps = #"def text a { content = "\u5f39\x41" duration = 1m2s3ms } set a { x = [100,"steps(4)"] } 1s"#
+        let timed = BasScene.parse(steps)
+        check(timed?.duration == 62003 && timed?.content == "弹A" &&
+              timed?.elements.first?.frame(499,width:100,height:100,stage:100)?.x == 25,"BAS escapes, ordered time components and per-property easing")
+        var tinted = vector.first ?? row
+        tinted.basOverride = 0xffffff
+        check(BulletOptions(color:true).visible([tinted]) == [tinted],"explicit white replaces original BAS color for filtering")
+        let manyLines = #"def text t { content = ""# + String(repeating:#"a\r"#,count:16) + #"" }"#
+        let bad = [manyLines,#"def text a { parent = a }"#,#"def button a { target = seek { time = 1s } }"#,
+                   #"def text a { x = 1e100 }"#,#"def text a { duration = 1s2m }"#,
+                   #"def text a { rotateY = 45 }"#,#"def path p { d = "https://example.invalid" }"#,
+                   #"def text a { content = "安全" } run()"#,String(repeating:"{",count:1000),
+                   #"def text a { } set a { x = 50 } 1s, "steps(1,jump-none)""#]
+        check(bad.allSatisfy { BasScene.parse($0) == nil },"reject unsafe and unsupported BAS rows without partial execution")
+        let fallback = try Danmaku.parse(Data(entry(20,bad[1],mode:9) + entry(21,"保留")))
+        check(fallback.map(\.text) == ["保留"],"rejected mode 9 never appears as ordinary text")
+        var allowance = BasScene.Budget()
+        check(!allowance.admit(16385) && (0..<16).allSatisfy { _ in allowance.admit(16384) } &&
+              !allowance.admit(1),"per-script and per-response decode limits")
     }
     var fixture = entry(9,"同文",likes:4)
     fixture += entry(10,"同文",user:"beta",likes:5)
@@ -4980,6 +5268,33 @@ do {
     check(PlayerRemoteCommand.pause.target(clock:8,duration:20,live:false) == nil,"pause cannot seek")
 }
 do {
+    // PortraitInWindowFullscreenMotionTest. Use a single aspect-fit
+    // movie and interpolate its clip separately from the surface scale.
+    func motion(_ aspect:Double? = 9.0/16,phone:Bool = true,portrait:Bool = true,
+                shared:Bool = true,reduced:Bool = false,height:CGFloat = 844) -> PortraitWindowMotion? {
+        PortraitWindowMotion(window:CGSize(width:390,height:height),inline:440,aspect:aspect,
+            phone:phone,portrait:portrait,reduced:reduced,shared:shared)
+    }
+    check(PortraitWindowMotion.aspect(CGSize(width:1080,height:1920)) == 9.0/16 &&
+          PortraitWindowMotion.aspect(CGSize(width:0,height:1920)) == nil &&
+          PortraitWindowMotion.aspect(CGSize(width:1080,height:CGFloat.nan)) == nil,
+          "use only a measured, finite presentation ratio")
+    check(motion(phone:false) == nil && motion(portrait:false) == nil && motion(reduced:true) == nil &&
+          motion(shared:false) == nil,"tablet, landscape, reduced motion and a replaced surface bypass the morph")
+    check(motion(nil) == nil && motion(.nan) == nil && motion(height:350) == nil,
+          "skip an unmeasured movie or invalid portrait geometry")
+    if let window = motion() {
+        let first = window.frame(0),last = window.frame(1)
+        check(first.hostHeight == 440 && first.scale == 1 && last.hostHeight == 844 && last.scale == 1,
+              "settle both directions without keeping a scaled host")
+        let middle = window.frame(0.5)
+        check(middle.moving && middle.hostHeight == 844 && middle.visibleHeight == 642 &&
+              abs(390*middle.scale - (440*9.0/16 + 390)/2) < 0.0001,
+              "uniform image scale interpolates fitted video widths independently of the aperture")
+        check(!window.frame(-0.1).moving && !window.frame(1.2).moving && !window.frame(.nan).moving,
+              "never apply an overshoot transform to a settled player")
+    } else { check(false,"missing portrait window motion") }
+    check(motion(16.0/9)?.frame(0.5).scale == 1,"wide movies stay width-fitted through a portrait resize")
     var placement = PlayerPlacement()
     let small = CGSize(width:922,height:1331)
     let large = CGSize(width:922,height:1840)
@@ -5843,6 +6158,126 @@ private func checkDanmakuFlow() throws {
           "legacy seven-second preference survives invalid new fields")
 }
 try checkDanmakuFlow()
+
+// WebMaskParserTest, f58fb242f and MaskDanmaku. No network.
+private func checkOfficialMasks() throws {
+    let target = OfficialMask.Target(session:UUID(),key:"BV0000000012#4",cid:4)
+    let info = Wire(["dm_mask":["cid":4,"fps":64,"mask_url":"//i0.hdslb.com/bfs/dm/test.webmask"]])
+    let source = OfficialMask.Source(info,target:target)
+    check(source?.url.absoluteString == "https://i0.hdslb.com/bfs/dm/test.webmask" && source?.fps == 60,
+          "official mask uses the current player metadata and caps frame rate")
+    let next = OfficialMask.Target(session:target.session,key:"BV0000000012#5",cid:5)
+    check(OfficialMask.Source(info,target:next) == nil && OfficialMask.Source(Wire(),target:target) == nil,
+          "a missing mask or different part is never reused")
+    check(OfficialMask.address("https://i0.hdslb.com.example.org/a") == nil &&
+          OfficialMask.address("https://x@i0.hdslb.com/a") == nil &&
+          OfficialMask.address("https://i0.hdslb.com:8888/a") == nil &&
+          OfficialMask.address("file:///tmp/local.svg") == nil,"official masks reject foreign and local URLs")
+    func words(_ fields:[Int]) -> Data {
+        var data = Data()
+        for n in fields {
+            var be = UInt32(n).bigEndian
+            withUnsafeBytes(of:&be) { data.append(contentsOf:$0) }
+        }
+        return data
+    }
+    var archive = Data("MASK".utf8)
+    archive.append(words([1,0,2,9,0,7,48,8,10000,6,64]))
+    archive.append(Data(repeating:0,count:32))
+    let chunks = OfficialMask.index(archive)
+    check(chunks == [.init(start:0,end:10000,bytes:48..<64),.init(start:10000,end:20000,bytes:64..<80)],
+          "MASK v1 has a big-endian 16-byte index and ignores reserved fields")
+    var broken = archive
+    broken[47] = 48
+    check(OfficialMask.index(broken).isEmpty && OfficialMask.index(Data(archive.prefix(40))).isEmpty &&
+          OfficialMask.index(Data(repeating:0,count:64)).isEmpty,"reject duplicate offsets, short index and wrong signature")
+    var cache = OfficialMask.SessionCache()
+    let old = cache.generation
+    if let source,let reader = MaskReader(archive,source:source) {
+        let stored = cache.store(reader,for:target,generation:old)
+        let another = OfficialMask.Target(session:UUID(),key:target.key,cid:target.cid)
+        check(stored && cache.cached(for:target) === reader && cache.cached(for:next) == nil &&
+              cache.cached(for:another) == nil,"resume the same downloaded mask without sharing across CIDs or sessions")
+        cache.clear()
+        let late = cache.store(reader,for:target,generation:old)
+        let fresh = cache.generation
+        let mismatch = cache.store(reader,for:next,generation:fresh)
+        check(!late && !mismatch && cache.cached(for:target) == nil,
+              "memory pressure and explicit disable prevent a delayed fetch from restoring the old source")
+    } else { check(false,"mask source and index fixture must initialize") }
+    let svg = #"<svg viewBox="0 0 10 10"><rect x="2" width="8" height="10"/></svg>"#
+    let xml = Data(svg.utf8)
+    let payload = Data(("data:image/svg+xml;base64," + xml.base64EncodedString()).utf8)
+    var packed = words([xml.count,0,120])
+    packed.append(xml)
+    var body = packed
+    body.append(words([payload.count,0,460]))
+    body.append(payload)
+    body.append(words([900000,0,720]))
+    let chunk = OfficialMask.Chunk(start:0,end:10000,bytes:48..<64)
+    var edge = words([xml.count,0,10000])
+    edge.append(xml)
+    let boundary = OfficialMask.frames(edge,chunk:chunk,fps:20)
+    check(boundary.first?.start == 10000 && boundary.first?.end == 10050,
+          "the last sample on a chunk boundary survives for one frame")
+    let rows = OfficialMask.frames(body,chunk:chunk,fps:20)
+    check(rows.map(\.start) == [120,460] && rows.map(\.end) == [460,720],
+          "raw and base64 SVG frames retain the first record and stop at malformed payloads")
+    #if canImport(zlib)
+    let compressed = Data(base64Encoded:"H4sIAAAAAAAC/2NgYHBigIAKm+KydIWyzNRyp/wKWyUDBQMFQxBSsrMpSk0uUQCKGSkplGemlGTYKlkoKWSkZqZnlNgqAVXo29noAzXbAQA99/jhTgAAAA==")!
+    check(OfficialMask.inflateChunk(compressed) == packed,"GZIP payload decodes and verifies its trailer")
+    var damaged = compressed
+    damaged[damaged.count-5] ^= 1
+    check(OfficialMask.inflateChunk(damaged) == nil && OfficialMask.inflateChunk(Data(compressed.dropLast())) == nil &&
+          OfficialMask.inflateChunk(compressed,budget:10) == nil,
+          "bad CRC and short GZIP input are ignored")
+    #endif
+    let window = OfficialMask.Window(target:target,frames:rows)
+    check(window.drawing(at:0.119) == nil && window.drawing(at:0.12) != nil &&
+          window.drawing(at:0.72) == nil && window.drawing(at:0.4) != nil &&
+          window.drawing(at:.nan) == nil,"seek and backwards lookup choose the correct unshifted frame")
+    let rect = CGRect(x:10,y:20,width:100,height:100)
+    let matte = window.drawing(at:0.3)?.placed(in:rect)
+    check(matte?.allows(CGPoint(x:12,y:50)) == false && matte?.allows(CGPoint(x:40,y:50)) == true &&
+          matte?.allows(CGPoint(x:12,y:8)) == true,"edge occlusion uses the entire viewport and preserves letterboxes")
+    let nested = #"<svg viewBox="0 0 10 10"><g transform="translate(0 10) scale(.1,-.1)"><path fill-rule="evenodd" d="M0 0h100v100H0Z M25 25 l50 0 0 50 -50 0z"/></g></svg>"#
+    func viewport(_ aspect:String,_ shape:String) -> MaskDrawing.Placement? {
+        let text = "<svg width='200' height='100' viewBox='10 20 100 100' \(aspect)>\(shape)</svg>"
+        return MaskDrawing.decode(Data(text.utf8))?.placed(in:CGRect(x:0,y:0,width:200,height:100))
+    }
+    let full = "<rect x='10' y='20' width='100' height='100'/>"
+    let centered = viewport("",full)
+    check(centered?.allows(CGPoint(x:12,y:50)) == false && centered?.allows(CGPoint(x:60,y:50)) == true &&
+          centered?.allows(CGPoint(x:188,y:50)) == false,"xMidYMid meet centers a square viewBox in a wider viewport")
+    let stretched = viewport("preserveAspectRatio='none'",full)
+    check(stretched?.allows(CGPoint(x:12,y:50)) == true && stretched?.allows(CGPoint(x:188,y:50)) == true,
+          "none scales both axes independently and honors the nonzero viewBox origin")
+    let sliced = viewport("preserveAspectRatio='xMaxYMax slice'","<rect x='10' y='70' width='100' height='25'/>")
+    check(sliced?.allows(CGPoint(x:12,y:5)) == true && sliced?.allows(CGPoint(x:12,y:75)) == false,
+          "slice crops the oversize axis using the requested alignment")
+    let tiny = "<svg viewBox='0 0 1e-300 1'><rect width='1' height='1'/></svg>"
+    check(MaskDrawing.decode(Data(tiny.utf8)) == nil,"near-zero viewport dimensions cannot overflow the placement")
+    let transformed = MaskDrawing.decode(Data(nested.utf8))?.placed(in:rect)
+    check(transformed?.allows(CGPoint(x:60,y:70)) == false && transformed?.allows(CGPoint(x:20,y:30)) == true,
+          "inverted Potrace scale and even-odd holes preserve the person silhouette")
+    let shapes = #"<svg width="100px" height="100"><defs><circle r="100"/></defs><polygon points="0,0 40,0 0,40"/><circle cx="70" cy="70" r="10"/></svg>"#
+    let primitives = MaskDrawing.decode(Data(shapes.utf8))?.placed(in:rect)
+    check(primitives?.allows(CGPoint(x:20,y:30)) == true && primitives?.allows(CGPoint(x:80,y:90)) == true &&
+          primitives?.allows(CGPoint(x:60,y:70)) == false,"shape union ignores definitions outside the painted group")
+    check(MaskDrawing.decode(Data("<!DOCTYPE svg><svg/>".utf8)) == nil &&
+          MaskDrawing.decode(Data("<svg><script/></svg>".utf8)) == nil &&
+          MaskDrawing.decode(Data("<svg><path d='M0,0 C NaN'/></svg>".utf8)) == nil,
+          "untrusted or unsupported SVG never substitutes a generic mask")
+    let hits = BulletHitMap(),revision = UUID(),size = CGSize(width:120,height:140)
+    let hit = BulletHitMap.Hit(rect:rect,row:Bullet(start:0,text:"test"))
+    hits.publish([hit],at:0.3,revision:revision,size:size,mask:matte)
+    check(hits.capture(CGPoint(x:12,y:50),at:0.3,revision:revision,size:size) == nil &&
+          hits.capture(CGPoint(x:40,y:50),at:0.3,revision:revision,size:size) != nil,
+          "a hidden portion of a partially visible row is not a tap target")
+    let preferences = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"danmaku":{"dmOfficialMask":true}}}"#.utf8))
+    check(preferences["dmOfficialMask"] as? Bool == true,"restore only the opt-in flag, never mask content")
+}
+try checkOfficialMasks()
 
 // D04 · e44cced2a DanmakuClickCapture, DanmakuContextMenu, DanmakuReportParityPolicyTest
 do {

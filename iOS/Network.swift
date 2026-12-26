@@ -165,6 +165,39 @@ actor Service {
         try Task.checkCancellation()
         return result
     }
+    // Only warm an ordinary video with an existing playback session. Do not
+    // join a foreground metadata task or start a separate credentials refresh.
+    func warmContinuation(_ target:Media,key:NextContinuation.Key) async throws
+        -> (detail:VideoMetadata,part:String,streams:Streams,revision:Int) {
+        let revision = generation
+        try validateSession(key.scope,version:revision)
+        guard target.key == key.target,target.episode == 0,target.kind == .video,
+              CacheJob.validBV(target.bv),!wbi.isEmpty else { throw CancellationError() }
+        let detail:VideoMetadata
+        if let cached = details.cached(target.bv) { detail = cached }
+        else {
+            let response = try await exchange(.getVideoInfo,["bvid":target.bv],wifi:true,preheat:true)
+            try validateSession(key.scope,version:revision)
+            detail = try VideoMetadata(decode(response.0),expected:target.bv)
+        }
+        let item = try detail.playbackSelection(target,requireExact:true).item
+        guard item.cid > 0,item.interactive != true,item.key != key.source,
+              !wbi.isEmpty,Date.now.timeIntervalSince(keyTime) < 1800 else { throw CancellationError() }
+        let qn = Streams.initialQuality(key.quality)
+        let params = ["bvid":item.bv,"cid":String(item.cid),"qn":String(qn),"fnver":"0","fnval":"4048",
+                      "fourk":"1","voice_balance":"1"]
+        let fields = WBI.signed(params,secret:wbi,time:Int(Date.now.timeIntervalSince1970))
+        let response = try await exchange(.getPlayUrl,fields,wifi:true,preheat:true)
+        try validateSession(key.scope,version:revision)
+        let payload = try decode(response.0)
+        try Streams.requireAccess(payload)
+        let preference = TrackPreference(first:key.first,second:key.second,audio:key.audio)
+        let streams = try Streams(payload,preference:preference)
+        let audio = streams.selection(key.audio,rate:key.speed)
+        guard !streams.needsSound(audio,listen:false) else { throw CancellationError() }
+        return (detail,item.key,streams,revision)
+    }
+
     func probeCache(_ item:Media,owner:Int) async throws -> FeedCacheRequest.Probe {
         let version = generation
         guard owner > 0,cookies["DedeUserID"] == String(owner) else { throw CancellationError() }
@@ -202,7 +235,7 @@ actor Service {
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
-    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false, videoAction:Bool = false) async throws -> (Data, HTTPURLResponse) {
+    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false, videoAction:Bool = false, preheat:Bool = false) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
         let login = api.url.hasPrefix("https://passport.bilibili.com/")
@@ -221,7 +254,16 @@ actor Service {
         guard let url = URL(string: api.url + ((api.post && !asQuery) || body.isEmpty ? "" : "?" + body)),
               url.scheme == "https", let host = url.host, host.hasSuffix(".bilibili.com") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
-        request.allowsCellularAccess = !wifi
+        request.allowsCellularAccess = !wifi && !preheat
+        if preheat {
+            try Task.checkCancellation()
+            guard !api.post,UserDefaults.standard.bool(forKey:"prefetchVideo"),
+                  !UserDefaults.standard.bool(forKey:"privateMode"),!ProcessInfo.processInfo.isLowPowerModeEnabled
+            else { throw CancellationError() }
+            request.allowsConstrainedNetworkAccess = false
+            request.allowsExpensiveNetworkAccess = false
+            request.timeoutInterval = 5
+        }
         if api.url == Endpoint.getSearchSuggest.url { request.timeoutInterval = 1.8 }
         if api.url == Endpoint.getDanmakuView.url { request.timeoutInterval = 3 }
         if api.url == Endpoint.getPlayerInfo.url,override != nil { request.timeoutInterval = 3 }

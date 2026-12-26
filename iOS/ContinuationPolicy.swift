@@ -61,6 +61,55 @@ struct PlayerTimeoutRecovery: Sendable {
     mutating func reset() { retries = 0 }
 }
 
+// VideoDetailEntryWorkHandoff + VideoDetailEntryLoadPolicy. Keep the
+// released phases for the navigation entry, including switches within it.
+// A missing placement signal (wide layout) uses the two-frame path.
+struct DetailEntryWork:Equatable,Sendable {
+    enum Phase:Int,Sendable { case content,playback,comments,related }
+    let stagger:Bool
+    private(set) var phase:Phase
+    private var elapsed = 0
+    init(stagger:Bool) {
+        self.stagger = stagger
+        phase = stagger ? .content : .related
+    }
+    func playbackReady(reusing:Bool,settled:Bool) -> Bool {
+        reusing || (settled && phase != .content)
+    }
+    var commentsReady:Bool { phase == .comments || phase == .related }
+    var relatedReady:Bool { phase == .related }
+    mutating func suspend() { elapsed = 0 }
+    mutating func frame(visible:Bool,bodyPlaced:Bool?,playerPlaced:Bool?) -> Phase? {
+        guard visible,!relatedReady else { suspend(); return nil }
+        let next:Phase
+        let neededFrames:Int
+        switch phase {
+        case .content:
+            guard bodyPlaced != false else { suspend(); return nil }
+            next = .playback
+            neededFrames = bodyPlaced == true ? 1 : 2
+        case .playback:
+            guard playerPlaced != false else { suspend(); return nil }
+            next = .comments
+            neededFrames = 2
+        case .comments:
+            next = .related
+            neededFrames = 2
+        case .related:return nil
+        }
+        elapsed += 1
+        guard elapsed >= neededFrames else { return nil }
+        elapsed = 0
+        phase = next
+        return next
+    }
+    // VideoDetailEntryReveal. Manual starts reveal the player's own frame
+    // directly. A failure never animates the old cover over the retry controls.
+    static func fadeMS(automatic:Bool,reduced:Bool,failed:Bool) -> Int {
+        automatic && !failed ? (reduced ? 100 : 150) : 0
+    }
+}
+
 enum PlaybackHandoff: Equatable, Sendable {
     case keep, stop
     static func onDetailDisappear(fullScreen: Bool, pictureInPicture: Bool, handedOff: Bool) -> Self {

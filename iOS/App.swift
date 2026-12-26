@@ -139,7 +139,7 @@ private struct Root: View {
     var body: some View {
         @Bindable var library = library
         TabView(selection: $library.tab) {
-            Tab("首页", systemImage: "house.fill", value: 0) { Home() }
+            Tab("首页", systemImage: "house.fill", value: 0) { Home().id(library.homeReturn) }
             if activity { Tab("动态", systemImage: "bell", value: 1) { ActivityFeed() } }
             if history { Tab("历史", systemImage: "clock.arrow.circlepath", value: 2) { PrivacyGate { History().id(library.historyScope) } } }
             if listen { Tab("听视频", systemImage: "music.note.square.stack", value: 3) { PrivacyGate(required:library.listeningLater) { Listen() } } }

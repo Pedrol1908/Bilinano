@@ -1,11 +1,51 @@
 // GPL-3.0 · VideoshotData, PlayerControlsAutoHide and PortraitPlayerCollapseMode
 import Foundation
 
+// PlayerVolumeController. This bit only lives for the app session.
+// A pause, sleep fade, or temporary SponsorBlock mute must not change it.
+struct PlayerMuteSession {
+    private(set) var muted = false
+    mutating func record(_ value:Bool,active:Bool) {
+        if active { muted = value }
+    }
+    // The AVPlayer.isMuted switch is independent of this gain, so an
+    // explicit unmute during a quiet segment cannot make the segment audible.
+    static func gain(_ volume:Float,fade:Float,temporaryMute:Bool) -> Float {
+        guard !temporaryMute,volume.isFinite,fade.isFinite else { return 0 }
+        return min(1,max(0,volume)) * min(1,max(0,fade))
+    }
+}
+
 struct PlayerShots: Sendable {
     struct Frame: Hashable, Sendable {
         let url: URL
         let x, y, width, height: Int
         let columns, rows: Int
+
+        // SeekPreviewBubble.resolveSeekPreviewSourceCrop. Locate a single
+        // decoded cell first. A downsampled sprite can have fractional cell
+        // boundaries, so use the same rounded edge for adjacent cells.
+        func sourceRect(sheetWidth:Int,sheetHeight:Int,aspect:Double?) -> CGRect? {
+            guard width > 0,height > 0,x >= 0,y >= 0,columns > 0,rows > 0,
+                  sheetWidth >= columns,sheetHeight >= rows,
+                  sheetWidth <= 65536,sheetHeight <= 65536 else { return nil }
+            let column = x / width,row = y / height
+            guard column < columns,row < rows else { return nil }
+            func edge(_ index:Int,_ extent:Int,_ count:Int) -> Double {
+                (Double(index) * Double(extent) / Double(count)).rounded()
+            }
+            let left = edge(column,sheetWidth,columns),top = edge(row,sheetHeight,rows)
+            let w = edge(column+1,sheetWidth,columns) - left
+            let h = edge(row+1,sheetHeight,rows) - top
+            guard w > 0,h > 0 else { return nil }
+            guard let aspect,aspect.isFinite,aspect >= 0.1,aspect < 1 else {
+                return CGRect(x:left,y:top,width:w,height:h)
+            }
+            let cropWidth = max(1,min(w,(h * aspect).rounded()))
+            let cropHeight = max(1,min(h,(w / aspect).rounded()))
+            return CGRect(x:left+((w-cropWidth)/2).rounded(),y:top+((h-cropHeight)/2).rounded(),
+                          width:cropWidth,height:cropHeight)
+        }
     }
     let columns, rows, width, height: Int
     let images: [String]
@@ -47,16 +87,21 @@ struct PlayerShots: Sendable {
         }
         return max(1,min(15,floor(step * 1000) / 1000))
     }
-    func dimensions(_ width:Double) -> (width:Double,height:Double) {
+    func dimensions(_ width:Double,videoAspect:Double? = nil) -> (width:Double,height:Double) {
         let safe = width.isFinite && width > 0 ? width : 360
+        if let ratio = videoAspect,ratio.isFinite,ratio >= 0.1,ratio < 1 {
+            let h:Double = safe >= 900 ? 76 : (safe >= 600 ? 68 : (safe >= 340 ? 58 : 50))
+            let aspect = min(0.85,max(9.0/16,ratio))
+            return (min(56,max(30,floor(h * aspect))),h)
+        }
         let h:Double = safe >= 900 ? 60 : (safe >= 600 ? 54 : (safe >= 340 ? 46 : 40))
         let aspect = min(1.48,max(1.25,Double(self.width) / Double(height)))
         return (min(90,max(50,floor(h * aspect))),h)
     }
-    func tiles(at target:Double,width:Double) -> [Tile] {
+    func tiles(at target:Double,width:Double,videoAspect:Double? = nil) -> [Tile] {
         guard width > 0,width <= 8192,width.isFinite,target.isFinite,duration < 1e12 else { return [] }
         let step = sampleStep
-        let unit = dimensions(width).width
+        let unit = dimensions(width,videoAspect:videoAspect).width
         let slot = max(0,min(duration,target)) / step
         let radius = width / (2 * unit)
         let lo = max(0,Int(floor(slot - radius - 1)))
@@ -96,6 +141,99 @@ struct PlayerShots: Sendable {
         let offset = index % perImage
         return Frame(url:url, x:(offset % columns) * width, y:(offset / columns) * height,
                      width:width, height:height, columns:columns, rows:rows)
+    }
+}
+
+// FullscreenTopBarSettings. Keep Android's stable per-item Boolean keys.
+enum PlayerHeaderItem:String, CaseIterable, Sendable {
+    case home = "show_fs_top_home"
+    case status = "show_fs_top_status"
+    case audio = "show_fs_top_audio"
+    case cast = "show_fs_top_cast"
+    case handoff = "show_fs_top_nearby_handoff"
+    case sponsor = "show_fs_top_sponsor"
+    case send = "show_fs_top_send_danmaku"
+    case bullets = "show_fs_top_danmaku_toggle"
+    case style = "show_fs_top_danmaku_settings"
+    case pip = "show_fs_top_pip"
+    case comment = "show_fs_top_comment"
+    case related = "show_fs_top_related"
+    case summary = "show_fs_top_ai_summary"
+    case like = "show_fs_top_like"
+    case dislike = "show_fs_top_dislike"
+    case coin = "show_fs_top_coin"
+    case favorite = "show_fs_top_favorite"
+    case share = "show_fs_top_share"
+    var presentation:(title:String,icon:String) {
+        switch self {
+        case .home: return ("返回首页","house")
+        case .status: return ("电量与时间","clock")
+        case .audio: return ("转到听视频","headphones")
+        case .cast: return ("投屏与 AirPlay","airplayvideo")
+        case .handoff: return ("分享播放进度","iphone.radiowaves.left.and.right")
+        case .sponsor: return ("空降助手","forward.end")
+        case .send: return ("发弹幕","paperplane")
+        case .bullets: return ("弹幕开关","text.bubble.fill")
+        case .style: return ("弹幕设置","slider.horizontal.3")
+        case .pip: return ("画中画或小窗","pip.enter")
+        case .comment: return ("评论","text.bubble")
+        case .related: return ("相关推荐与播放面板","list.bullet.rectangle")
+        case .summary: return ("AI 视频总结","sparkles")
+        case .like: return ("点赞","hand.thumbsup")
+        case .dislike: return ("点踩","hand.thumbsdown")
+        case .coin: return ("投币","centsign.circle")
+        case .favorite: return ("收藏","star")
+        case .share: return ("分享视频","square.and.arrow.up")
+        }
+    }
+    static let primary:[Self] = [.home,.status,.audio,.cast,.handoff,.sponsor,.send,.bullets,.style,.pip]
+    static let interaction:[Self] = [.comment,.related,.summary,.like,.dislike,.coin,.favorite,.share]
+    static let priority:[Self] = [.comment,.related,.like,.coin,.favorite,.bullets,.pip,.share,
+                                .send,.style,.cast,.audio,.dislike,.sponsor,.summary,.handoff,.home]
+
+    // Full portrait shares switches with landscape. The short feed owns separate chrome.
+    func shown(full:Bool,simplified:Bool,visible:Set<Self>) -> Bool {
+        !full || simplified || visible.contains(self)
+    }
+
+    struct Layout {
+        let clock:Bool
+        let row,menu:[PlayerHeaderItem]
+    }
+    static func layout(width:Double,portrait:Bool,offline:Bool,ugc:Bool,available:Set<Self>,
+                       visible:Set<Self>) -> Layout {
+        let width = width.isFinite ? max(0,min(width,16384)) : 0
+        let clock = !portrait && width >= 380 && visible.contains(.status)
+        // Two 40pt permanent controls, margins, flexible title and optional 88pt clock.
+        let room = max(0,Int(width) - 166 - (clock ? 88 : 0))
+        let actions = priority.filter { item in
+            guard available.contains(item),item.shown(full:true,simplified:false,visible:visible) else { return false }
+            switch item {
+            case .audio: return !portrait && !offline && ugc
+            case .cast: return !portrait && !offline
+            case .summary,.dislike: return !offline && ugc
+            case .send,.like,.coin,.favorite,.handoff: return !offline
+            default: return true
+            }
+        }
+        return Layout(clock:clock,row:Array(actions.prefix(room/40)),menu:Array(actions.dropFirst(room/40)))
+    }
+
+    // Send only a timestamped public link through the native iOS share sheet.
+    static func positionURL(_ media:Media,parts:[Part],second:Double) -> URL? {
+        guard media.kind == .video,media.interactive != true,second.isFinite,(0...31_536_000).contains(second),
+              media.episode > 0 || (media.bv.hasPrefix("BV") && media.bv.utf8.count == 12 &&
+                  media.bv.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) })),
+              let link = media.link,var result = URLComponents(url:link,resolvingAgainstBaseURL:false) else { return nil }
+        var query = [URLQueryItem]()
+        if media.episode == 0,parts.count > 1 {
+            guard let index = parts.firstIndex(where:{ $0.id == media.cid }) else { return nil }
+            let part = parts[index]
+            query.append(URLQueryItem(name:"p",value:String(part.number > 0 ? part.number : index+1)))
+        }
+        query.append(URLQueryItem(name:"t",value:String(Int(second))))
+        result.queryItems = query
+        return result.url
     }
 }
 

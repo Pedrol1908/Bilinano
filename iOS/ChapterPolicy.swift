@@ -365,16 +365,60 @@ enum PlayerTap:Equatable {
 }
 
 // VideoPlayerSectionPolicy.kt and FullscreenPlayerOverlay.kt
+// VideoPlayerSectionPolicy (697). Use the same displacement for the
+// hint and the release action. Returning follows the normal page back path.
+struct PlayerWindowSwipe:Equatable {
+    enum Action:Equatable { case enter,portrait,exit,back }
+    struct Hint:Equatable {
+        let action:Action
+        let progress:Double
+        let commit,up:Bool
+        var title:String {
+            switch action {
+            case .enter:return "进入全屏"
+            case .portrait:return "进入竖屏全屏"
+            case .exit:return "退出全屏"
+            case .back:return "返回上一页"
+            }
+        }
+    }
+    let key:String
+    let full,portrait,center,inline,reverse,minimize:Bool
+    var available:Bool {
+        center || (!full && (inline || (minimize && !reverse)))
+    }
+    func hint(_ drag:Double) -> Hint? {
+        guard drag.isFinite,drag != 0 else { return nil }
+        let distance = full != reverse ? drag : -drag
+        if distance > 0,center || (!full && inline) {
+            let action:Action = full ? .exit : (portrait ? .portrait : .enter)
+            return Hint(action:action,progress:min(1,distance/50),commit:distance > 50,up:drag < 0)
+        }
+        if !full,!reverse,minimize,drag > 0 {
+            return Hint(action:.back,progress:min(1,drag/64),commit:drag >= 64,up:false)
+        }
+        return nil
+    }
+}
+
 // A new single-finger session starts only on a fresh down in the unscaled
 // viewport. Never use the last remaining finger of a pinch as the origin.
 struct ViewportSwipe {
     let key:String
     let x,y,width,height:Double
     let switchEpisodes:Bool
+    let window:PlayerWindowSwipe?
+    private(set) var windowClaimed = false
     private(set) var mode:ScreenDrag?
     private(set) var invalid = false
-    init?(key:String,x:Double,y:Double,width:Double,height:Double,switchEpisodes:Bool = false) {
+    init?(key:String,x:Double,y:Double,width:Double,height:Double,switchEpisodes:Bool = false,
+          window:PlayerWindowSwipe? = nil) {
         guard !key.isEmpty,ScreenDrag.accepts(x:x,y:y,width:width,height:height) else { return nil }
+        if let window {
+            guard window.key == key else { return nil }
+            if !window.full && (!window.available || !ScreenDrag.center(x:x,width:width)) { return nil }
+        }
+        self.window = window
         self.switchEpisodes = switchEpisodes
         self.key = key
         self.x = x
@@ -382,17 +426,30 @@ struct ViewportSwipe {
         self.width = width
         self.height = height
     }
-    mutating func update(key:String?,x:Double,y:Double,width:Double,height:Double,touches:Int) -> ScreenDrag? {
-        guard !invalid, touches == 1,key == self.key,width == self.width,height == self.height,
-              x.isFinite,y.isFinite else {
+    mutating func update(key:String?,x:Double,y:Double,width:Double,height:Double,touches:Int,
+                         context:PlayerWindowSwipe? = nil) -> ScreenDrag? {
+        guard !invalid,touches == 1,key == self.key,width == self.width,height == self.height,
+              x.isFinite,y.isFinite,mode != nil || window == context else {
             invalid = true
             mode = nil
+            windowClaimed = false
             return nil
         }
         if let mode { return mode }
+        if windowClaimed { return nil }
         let dx = x-self.x,dy = y-self.y
         guard hypot(dx,dy) >= 8 else { return nil }
-        mode = ScreenDrag.mode(x:self.x,width:width,dx:dx,dy:dy,switchEpisodes:switchEpisodes)
+        let existing = ScreenDrag.mode(x:self.x,width:width,dx:dx,dy:dy,switchEpisodes:switchEpisodes)
+        // Never promote the existing fullscreen seek/level actions to inline.
+        // In fullscreen, episode switching, horizontal seeking and the two
+        // edge controls all get first refusal before the center gesture.
+        if let existing {
+            if window?.full == false { invalid = true; return nil }
+            mode = existing
+        } else if let window,ScreenDrag.center(x:self.x,width:width),abs(dy) >= abs(dx)*1.2 {
+            windowClaimed = window.hint(dy) != nil
+            if !windowClaimed { invalid = true }
+        }
         return mode
     }
 }
@@ -421,6 +478,9 @@ struct EpisodeSwipeMotion {
 
 enum ScreenDrag:Equatable {
     case seek, volume, shade, episode
+    static func center(x:Double,width:Double) -> Bool {
+        width.isFinite && width > 0 && x >= width * 0.3 && x <= width * 0.7
+    }
     static func accepts(x:Double,y:Double,width:Double,height:Double) -> Bool {
         guard width.isFinite,height.isFinite,width > 0,height > 0 else { return false }
         let edge = min(width / 2,48)

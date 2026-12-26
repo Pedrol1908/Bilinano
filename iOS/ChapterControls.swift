@@ -89,6 +89,112 @@ struct ChapterList: View {
     }
 }
 
+// SettingsManager and PlaybackSettingsScreen. Keep separate upstream
+// flags for the two-way gesture and the inline-only fallback.
+struct WindowGestureOptions:DynamicProperty {
+    @AppStorage("centerSwipeToFullscreenEnabled") var center = true
+    @AppStorage("portraitSwipeToFullscreenEnabled") var inline = true
+    @AppStorage("portraitSwipeDownMinimizeEnabled") var minimize = true
+    @AppStorage("fullscreenGestureReverse") var reverse = false
+    @AppStorage("videoPageStoryEnabled") var portrait = true
+}
+
+private struct WindowGestureSettings:View {
+    private var options = WindowGestureOptions()
+    var body:some View {
+        Section {
+            Picker("中部滑动全屏",selection:Binding<Int>(
+                get:{ options.center ? 2 : (options.inline ? 1 : 0) },
+                set:{ options.center = $0 == 2; options.inline = $0 != 0 })) {
+                Text("关闭").tag(0)
+                Text("仅进入全屏").tag(1)
+                Text("进入和退出全屏").tag(2)
+            }
+            if options.center || options.inline {
+                Toggle("反转上下滑动方向",isOn:options.$reverse)
+                Toggle("竖向视频优先竖屏全屏",isOn:options.$portrait)
+            }
+            if !options.reverse || (!options.center && !options.inline) {
+                Toggle("播放画面中部下滑返回",isOn:options.$minimize)
+            }
+        } header: { Text("播放画面手势") } footer: {
+            Text("从画面中部上滑超过 50 点进入全屏，下滑退出。退出需开启全屏单指滑动，可切集时优先切集。反转后改为下滑进入、上滑退出。未反转时，非全屏下滑 64 点可按离开播放页设置返回。")
+        }
+    }
+}
+
+struct PlayerHeaderOptions:DynamicProperty {
+    @AppStorage(PlayerHeaderItem.home.rawValue) private var home = true
+    @AppStorage(PlayerHeaderItem.status.rawValue) private var status = true
+    @AppStorage(PlayerHeaderItem.audio.rawValue) private var audio = true
+    @AppStorage(PlayerHeaderItem.cast.rawValue) private var cast = true
+    @AppStorage(PlayerHeaderItem.handoff.rawValue) private var handoff = true
+    @AppStorage(PlayerHeaderItem.sponsor.rawValue) private var sponsor = true
+    @AppStorage(PlayerHeaderItem.send.rawValue) private var send = true
+    @AppStorage(PlayerHeaderItem.bullets.rawValue) private var bullets = true
+    @AppStorage(PlayerHeaderItem.style.rawValue) private var style = true
+    @AppStorage(PlayerHeaderItem.pip.rawValue) private var pip = true
+    @AppStorage(PlayerHeaderItem.comment.rawValue) private var comment = true
+    @AppStorage(PlayerHeaderItem.related.rawValue) private var related = true
+    @AppStorage(PlayerHeaderItem.summary.rawValue) private var summary = true
+    @AppStorage(PlayerHeaderItem.like.rawValue) private var like = true
+    @AppStorage(PlayerHeaderItem.dislike.rawValue) private var dislike = true
+    @AppStorage(PlayerHeaderItem.coin.rawValue) private var coin = true
+    @AppStorage(PlayerHeaderItem.favorite.rawValue) private var favorite = true
+    @AppStorage(PlayerHeaderItem.share.rawValue) private var share = true
+    func binding(_ item:PlayerHeaderItem) -> Binding<Bool> {
+        switch item {
+        case .home: return $home
+        case .status: return $status
+        case .audio: return $audio
+        case .cast: return $cast
+        case .handoff: return $handoff
+        case .sponsor: return $sponsor
+        case .send: return $send
+        case .bullets: return $bullets
+        case .style: return $style
+        case .pip: return $pip
+        case .comment: return $comment
+        case .related: return $related
+        case .summary: return $summary
+        case .like: return $like
+        case .dislike: return $dislike
+        case .coin: return $coin
+        case .favorite: return $favorite
+        case .share: return $share
+        }
+    }
+    var visible:Set<PlayerHeaderItem> { Set(PlayerHeaderItem.allCases.filter { binding($0).wrappedValue }) }
+}
+
+struct PlayerHeaderSettings:View {
+    private var options = PlayerHeaderOptions()
+    private func toggles(_ items:[PlayerHeaderItem]) -> some View {
+        ForEach(items,id:\.self) { item in
+            Toggle(isOn:options.binding(item)) {
+                Label(item.presentation.title,systemImage:item.presentation.icon)
+            }.accessibilityIdentifier(item.rawValue)
+        }
+    }
+    var body:some View {
+        Form {
+            Section { toggles(PlayerHeaderItem.primary) } header: {
+                Text("顶部功能按钮")
+            } footer: {
+                Text("横屏和单视频竖屏全屏共用设置。时间、电量、听视频和投屏只在横屏显示。分享播放进度可通过系统分享菜单发送带时间的网页链接。")
+            }
+            Section { toggles(PlayerHeaderItem.interaction) } header: {
+                Text("互动与侧栏按钮")
+            } footer: {
+                Text("仅显示当前视频支持的操作。宽度不足时，已开启的按钮会移到更多菜单。")
+            }
+            Button("恢复默认显示") {
+                for item in PlayerHeaderItem.allCases { UserDefaults.standard.removeObject(forKey:item.rawValue) }
+            }
+        }.navigationTitle("全屏顶部按钮").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct PlaybackGestures: View {
     @AppStorage("chapterPosition") private var position = 1
     @AppStorage("paiSurface") private var custom = true
@@ -121,6 +227,7 @@ struct PlaybackGestures: View {
     @AppStorage("continueParts") private var parts = false
     @AppStorage("continueList") private var list = false
     @AppStorage("continueRelated") private var related = false
+    @AppStorage("prefetchVideo") private var prefetchVideo = false
     @AppStorage("doubleTapSeek") private var doubleTap = false
     @AppStorage("twoFingerChapter") private var twoFingerChapter = true
     @AppStorage("fullFrame") private var frame = FrameMode.fit.rawValue
@@ -150,6 +257,7 @@ struct PlaybackGestures: View {
                             ForEach(PhoneExpansion.allCases,id:\.rawValue) { Text($0.label).tag($0.rawValue) }
                         }
                     }
+                    NavigationLink("全屏顶部按钮") { PlayerHeaderSettings() }
                     Toggle("全屏显示上滑推荐入口",isOn:$drawerHint)
                     Picker("片尾下一条提示",selection:$nextPrompt) {
                         Text("关闭").tag(0)
@@ -190,6 +298,12 @@ struct PlaybackGestures: View {
                 }
                 if completion != 1 && completion != 3 {
                     Toggle("自动续播相关推荐",isOn:$related)
+                    Toggle("仅在 Wi-Fi 下预载下一集",isOn:$prefetchVideo)
+                        .accessibilityIdentifier("continuation-prefetch")
+                    if prefetchVideo {
+                        Text("剩余 25 秒时准备下一分 P、合集或队列视频。不会预载相关推荐。隐私模式、低电量或低数据模式下暂停。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             } footer: { Text("普通视频会优先播放手动加入的待播视频。关闭推荐续播不会影响待播队列。查看评论或设置播完暂停时会停止。") }
             Section {
@@ -211,6 +325,7 @@ struct PlaybackGestures: View {
                 Toggle("记住全屏画面调整",isOn:$rememberFrame)
                 if custom { Toggle("缩放时吸附铺满并显示倍率",isOn:$zoomBadge) }
             } footer: { Text("退出全屏后恢复自动适配。关闭记忆时，全屏菜单里的调整只用于当前视频及其分 P。全屏或播放竖向视频时，双指捏合缩放，放大后双指平移，轻点还原画面。单指仍可在全屏调整进度。") }
+            if custom { WindowGestureSettings() }
             Section {
                 Toggle("全屏单指滑动",isOn:$screenDrags)
                 if screenDrags {
@@ -416,6 +531,14 @@ private struct PlaybackLayers:View {
     let landscape:Bool
     let host:BulletHostState
     @State private var hasBounds = false
+    @Environment(\.accessibilityReduceMotion) private var reduceEntryMotion
+    @AppStorage("reduceMotion") private var steadyEntry = false
+    private var coverAnimation:Animation? {
+        guard engine.firstFrame else { return nil }
+        let ms = DetailEntryWork.fadeMS(automatic:engine.automaticEntry,
+            reduced:reduceEntryMotion || steadyEntry,failed:engine.error != nil)
+        return ms == 0 ? nil : .easeOut(duration:Double(ms)/1000)
+    }
     #if DEBUG && targetEnvironment(simulator)
     private static var layerTrace = ""
     private func traceLine(_ mode:BulletHostState.Work) -> String {
@@ -440,7 +563,7 @@ private struct PlaybackLayers:View {
             if engine.waitingForFrame {
                 ZStack {
                     Color.black
-                    if let poster = engine.source?.cover,!poster.isEmpty,!engine.offline {
+                    if let poster = engine.source?.cover ?? engine.entryPoster,!poster.isEmpty,!engine.offline {
                         Cover(poster).opacity(0.65)
                     }
                     if !engine.busy && !engine.buffering && engine.playing {
@@ -477,7 +600,7 @@ private struct PlaybackLayers:View {
         .onGeometryChange(for:Bool.self) { proxy in
             proxy.size.width > 1 && proxy.size.height > 1
         } action: { hasBounds = $0 }
-        .animation(.easeOut(duration:0.16),value:engine.firstFrame)
+        .animation(coverAnimation,value:engine.firstFrame)
         .allowsHitTesting(false)
     }
 }
@@ -601,9 +724,14 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let expanded: Bool
     private let portraitAction:Bool
     private let bulletHost:BulletHostState
+    private let windowSwipe:PlayerWindowSwipe?
+    private let windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)?
     @AppStorage("phoneExpansion") private var direction = 0
     init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false,
-         bulletHost:BulletHostState = BulletHostState()) {
+         bulletHost:BulletHostState = BulletHostState(),windowSwipe:PlayerWindowSwipe? = nil,
+         windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil) {
+        self.windowSwipe = windowSwipe
+        self.windowMove = windowMove
         self.bulletHost = bulletHost
         self.portraitAction = portraitAction
         self.custom = custom
@@ -643,6 +771,8 @@ struct NativePlayer: UIViewControllerRepresentable {
         context.coordinator.updateLayers(landscape:landscape,host:bulletHost)
         context.coordinator.axis = axis
         context.coordinator.pointer = pointer
+        context.coordinator.windowSwipe = custom ? windowSwipe : nil
+        context.coordinator.windowMove = custom ? windowMove : nil
         if custom { context.coordinator.setExpanded(expanded,direction:direction,portrait:portraitAction) }
     }
 
@@ -706,11 +836,29 @@ struct NativePlayer: UIViewControllerRepresentable {
                     audioOnly:engine.audioOnly,live:engine.live,pictureInPicture:engine.inPictureInPicture,
                     hasError:engine.error != nil)
         }
+        var windowSwipe:PlayerWindowSwipe?
+        var windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)?
+        private var currentWindow:PlayerWindowSwipe? {
+            guard let windowSwipe,windowSwipe.available,windowSwipe.key == engine.source?.key,
+                  windowSwipe.full == full,requested == full,engine.ownsDisplay(controller),
+                  engine.ready,!engine.busy,!engine.live,!engine.audioOnly,!engine.controlsLocked,
+                  !engine.inPictureInPicture,!engine.requestingPicture,!engine.storySwitching,
+                  engine.storyPrompt == nil,engine.error == nil,!UIAccessibility.isVoiceOverRunning,
+                  viewport?.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive else { return nil }
+            if full,tools?.swipeKey != windowSwipe.key || engine.episodeSwipeID != nil { return nil }
+            return windowSwipe
+        }
         private func configurePair() {
             contacts.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
             contacts.cancelsTouchesInView = false
             contacts.delegate = self
             contacts.singleKey = { [weak self] in self?.tools?.swipeKey }
+            contacts.windowContext = { [weak self] in self?.currentWindow }
+            contacts.onWindowMove = { [weak self] hint,finished in
+                guard let self else { return }
+                self.tap.cancelCapture()
+                self.windowMove?(hint,finished)
+            }
             contacts.switchEpisodes = { [weak self] in self?.engine.episodeSwipeID != nil }
             contacts.onSwipe = { [weak self] mode,state,point,delta in
                 self?.tools?.customDrag(mode,state:state,point:point,delta:delta)
@@ -924,6 +1072,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             if current { engine.inFullScreen = false }
         }
         func uninstall() {
+            windowMove = nil
+            windowSwipe = nil
             tap.cancelCapture()
             if engine.ownsDisplay(controller) {
                 restoreOrientation()

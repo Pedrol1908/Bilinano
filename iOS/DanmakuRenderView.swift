@@ -205,18 +205,87 @@ private struct DanmakuFrameHost:UIViewRepresentable {
 
 // Keep the high-frequency invalidation inside the canvas, below subscriptions
 // to item, power and scene events.
+// Keep the low-frequency prefetch task separate from the display link.
+private struct MaskLoader:View {
+    let engine:Transport
+    let target:OfficialMask.Target?
+    @Binding var window:OfficialMask.Window?
+    @State private var reader:MaskReader?
+    private struct Work:Equatable {
+        let reader:ObjectIdentifier
+        let bucket:Int
+    }
+    private var job:Work? {
+        guard let target,let reader,reader.target == target,let ms = OfficialMask.position(engine.clock) else { return nil }
+        return Work(reader:ObjectIdentifier(reader),bucket:ms/10000)
+    }
+    var body:some View {
+        let current = job
+        Color.clear.allowsHitTesting(false)
+            .task(id:target) {
+                guard !Task.isCancelled else { return }
+                window = nil
+                let previous = reader
+                reader = nil
+                guard let target,engine.maskTarget == target else {
+                    await previous?.trimGeometry()
+                    return
+                }
+                engine.maskStatus = "正在获取官方蒙版"
+                do {
+                    let incoming = try await engine.maskFile(for:target)
+                    guard !Task.isCancelled,engine.maskTarget == target else { return }
+                    reader = incoming
+                    engine.maskStatus = incoming == nil ? "此视频未提供可用的官方蒙版" : "正在解析官方蒙版"
+                } catch {
+                    guard !Task.isCancelled,engine.maskTarget == target else { return }
+                    engine.maskStatus = "官方蒙版加载失败，重新打开开关可重试"
+                }
+            }
+            .task(id:current) {
+                guard let current,let reader,ObjectIdentifier(reader) == current.reader,
+                      let target,reader.target == target else { return }
+                guard let next = try? await reader.window(at:current.bucket * 10000),
+                      !Task.isCancelled,engine.maskTarget == target,self.reader === reader else { return }
+                window = next
+                engine.maskStatus = next.frames.isEmpty ? "当前时段没有可用的官方蒙版" : "已加载当前视频的官方蒙版"
+            }
+    }
+}
+
 private struct DanmakuCanvas:View {
     let engine:Transport
     let state:DanmakuDisplayState
     let hidden:Bool
     let probe:DanmakuRenderProbe
     @State private var pulse = DanmakuFramePulse()
+    @AppStorage("dmOfficialMask") private var enabled = false
+    @AppStorage("danmaku") private var showBullets = true
+    @State private var visibleMask:OfficialMask.Window?
+    @State private var trimmedTarget:OfficialMask.Target?
+    private func resetMask() {
+        trimmedTarget = nil
+        visibleMask = nil
+        engine.discardMaskReader()
+    }
     var body:some View {
+        let requested = enabled && showBullets && !hidden && !state.release && !engine.bullets.isEmpty ? engine.maskTarget : nil
+        let target = requested == trimmedTarget ? nil : requested
         let clock = engine.bulletClock
+        let drawing = target != nil && visibleMask?.target == target ? visibleMask?.drawing(at:clock.media) : nil
         let media = pulse.specialTime(moving:state.motion,jump:state.jump,media:clock.media)
         BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.bulletChrome,
-            paint:!hidden,renderProbe:probe,playback:clock,specialTime:media,playbackRate:state.rate)
+            paint:!hidden,renderProbe:probe,playback:clock,specialTime:media,playbackRate:state.rate,officialMask:drawing)
+            .background { MaskLoader(engine:engine,target:target,window:$visibleMask) }
+            .onChange(of:enabled) { if !enabled { resetMask() } }
+            .onChange(of:showBullets) { if !showBullets { resetMask() } }
+            .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                resetMask()
+                guard enabled,showBullets,let current = engine.maskTarget else { return }
+                trimmedTarget = current
+                engine.maskStatus = "内存不足，已释放蒙版。重新打开开关可重试"
+            }
             .background { DanmakuFrameHost(config:state,engine:engine,probe:probe,pulse:$pulse) }
     }
 }

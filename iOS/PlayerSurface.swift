@@ -3,22 +3,22 @@ import SwiftUI
 import AVKit
 
 private extension PlayerShots.Frame {
-    func crop(_ image:CGImage) -> CGImage? {
-        let scaleX = Double(image.width) / Double(width * columns)
-        let scaleY = Double(image.height) / Double(height * rows)
-        return image.cropping(to:CGRect(x:Double(x)*scaleX,y:Double(y)*scaleY,
-                                         width:Double(width)*scaleX,height:Double(height)*scaleY))
+    func crop(_ image:CGImage,aspect:Double?) -> CGImage? {
+        guard let rect = sourceRect(sheetWidth:image.width,sheetHeight:image.height,aspect:aspect) else { return nil }
+        return image.cropping(to:rect)
     }
 }
 
 private struct ShotFilmstrip: View {
     let shots: PlayerShots
     let target,width: Double
+    let aspect:Double?
     @State private var sheets: [URL:UIImage] = [:]
 
     var body:some View {
-        let tiles = shots.tiles(at:target,width:width)
-        let h = shots.dimensions(width).height
+        let tiles = shots.tiles(at:target,width:width,videoAspect:aspect)
+        let dimensions = shots.dimensions(width,videoAspect:aspect)
+        let h = dimensions.height
         let center = width / 2
         let ordered = tiles.sorted { lhs,rhs in
             let left = lhs.left + lhs.width / 2 - center
@@ -31,9 +31,11 @@ private struct ShotFilmstrip: View {
         ZStack(alignment:.topLeading) {
             Color.black.opacity(0.6)
             ForEach(tiles) { tile in
-                if let page = sheets[tile.frame.url]?.cgImage,let cell = tile.frame.crop(page) {
+                if let page = sheets[tile.frame.url]?.cgImage,let cell = tile.frame.crop(page,aspect:aspect) {
                     Image(decorative:cell,scale:1).resizable().scaledToFill()
-                        .frame(width:max(1,tile.width-0.75),height:h).clipped().offset(x:tile.left)
+                        .frame(width:dimensions.width,height:h).clipped()
+                        .frame(width:max(1,tile.width-0.75),height:h,alignment:.leading)
+                        .clipped().offset(x:tile.left)
                 }
             }
             LinearGradient(colors:[.black.opacity(0.55),.clear,.clear,.black.opacity(0.55)],
@@ -57,17 +59,21 @@ private struct ShotFilmstrip: View {
 
 private struct ShotTile: View {
     let frame: PlayerShots.Frame
+    let aspect: Double?
+    let available: CGSize
     @State private var sprite: UIImage?
     @State private var loaded: URL?
     private var tile: CGImage? {
         guard loaded == frame.url, let image = sprite?.cgImage else { return nil }
-        return frame.crop(image)
+        return frame.crop(image,aspect:aspect)
     }
     var body: some View {
         Group {
             if let tile {
                 Image(decorative:tile,scale:1).resizable().scaledToFit()
-                    .frame(maxWidth:168,maxHeight:99).clipShape(.rect(cornerRadius:8))
+                    .frame(maxWidth:min(168,max(1,available.width-32)),
+                           maxHeight:min(tile.height > tile.width ? 224 : 99,max(1,available.height-140)))
+                    .clipShape(.rect(cornerRadius:8))
             } else { Color.clear.frame(width:0,height:0) }
         }
         .task(id:frame.url) {
@@ -195,6 +201,142 @@ private struct PlayerTimeline: View {
     }
 }
 
+private struct PlayerHeaderStatus:View {
+    @State private var monitoring = false
+    var body:some View {
+        TimelineView(.periodic(from:.now,by:15)) { tick in
+            let battery = monitoring ? UIDevice.current.batteryLevel : -1
+            HStack(spacing:5) {
+                Text(tick.date,format:.dateTime.hour().minute())
+                if battery >= 0,battery <= 1 {
+                    Text("\(Int((battery*100).rounded()))%").accessibilityLabel("电量 \(Int((battery*100).rounded()))%")
+                }
+            }.font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
+        }
+        .frame(width:88)
+        .onAppear {
+            if !monitoring { PlayerBatteryMonitor.monitorBattery(true); monitoring = true }
+        }
+        .onDisappear {
+            if monitoring { PlayerBatteryMonitor.monitorBattery(false); monitoring = false }
+        }
+    }
+}
+
+struct PlayerHeaderActions {
+    let reactions:VideoResponseState?
+    let logged,busy,comments:Bool
+    let perform:(PlayerHeaderItem) -> Void
+    let configure:() -> Void
+}
+
+private struct FullPlayerHeader:View {
+    let engine:Transport
+    let item:Media
+    let size:CGSize
+    let hasPanel,mini,preferPicture,showing:Bool
+    let actions:PlayerHeaderActions
+    let exit,reveal,captions,info:() -> Void
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("danmaku") private var bullets = true
+    var options = PlayerHeaderOptions()
+
+    private var positionURL:URL? {
+        guard !engine.offline,engine.ready,engine.source?.key == item.key else { return nil }
+        return PlayerHeaderItem.positionURL(item,parts:engine.parts,second:engine.clock)
+    }
+    private var layout:PlayerHeaderItem.Layout {
+        var items:Set<PlayerHeaderItem> = [.home,.sponsor,.style,.bullets,.cast]
+        if item.link != nil { items.insert(.share) }
+        if actions.comments { items.insert(.comment) }
+        if hasPanel { items.insert(.related) }
+        if mini { items.insert(.pip) }
+        if item.kind == .video && engine.ready {
+            items.formUnion([.audio,.summary])
+            if item.aid > 0,item.episode == 0 {
+                items.formUnion([.like,.dislike,.coin,.favorite])
+                if item.cid > 0,item.episodeHidesBullets != true { items.insert(.send) }
+            }
+            if positionURL != nil { items.insert(.handoff) }
+        }
+        return PlayerHeaderItem.layout(width:Double(size.width),portrait:size.height >= size.width,
+            offline:engine.offline,ugc:item.episode == 0,available:items,visible:options.visible)
+    }
+    private func label(_ slot:PlayerHeaderItem) -> (String,String) {
+        switch slot {
+        case .like where actions.reactions?.liked == true: return ("取消点赞","hand.thumbsup.fill")
+        case .dislike where actions.reactions?.disliked == true: return ("取消点踩","hand.thumbsdown.fill")
+        case .coin where (actions.reactions?.coins ?? 0) > 0: return ("已投币","centsign.circle.fill")
+        case .favorite where actions.reactions?.favorite == true: return ("管理收藏","star.fill")
+        case .pip: return (preferPicture ? "桌面画中画" : "应用内小窗","pip.enter")
+        case .comment: return ("全屏评论","text.bubble")
+        case .related where !engine.canShowDrawer: return ("章节","list.bullet.rectangle")
+        case .bullets: return bullets ? ("关闭弹幕","text.bubble.fill") : ("开启弹幕","text.bubble")
+        default: return slot.presentation
+        }
+    }
+    private func disabled(_ slot:PlayerHeaderItem) -> Bool {
+        switch slot {
+        case .like: return actions.busy || (actions.logged && actions.reactions?.liked == nil)
+        case .dislike: return actions.busy || (actions.logged && actions.reactions?.disliked == nil)
+        case .coin,.favorite: return actions.busy
+        default: return false
+        }
+    }
+    @ViewBuilder private func control(_ slot:PlayerHeaderItem) -> some View {
+        let (title,icon) = label(slot)
+        if slot == .share || slot == .handoff {
+            if let url = (slot == .share ? item.link : positionURL) {
+                ShareLink(item:url) { Label(title,systemImage:icon) }.accessibilityLabel(title)
+            }
+        } else {
+            Button {
+                reveal()
+                actions.perform(slot)
+            } label: { Label(title,systemImage:icon) }
+                .disabled(disabled(slot))
+                .accessibilityLabel(title)
+                .accessibilityIdentifier(slot == .comment ? "pai-comments" : slot == .related ? "pai-drawer" : "pai-" + slot.rawValue)
+        }
+    }
+    private func more(_ layout:PlayerHeaderItem.Layout) -> some View {
+        Menu {
+            ForEach(layout.menu,id:\.self) { slot in control(slot) }
+            if !layout.row.contains(.related),!layout.menu.contains(.related),
+               !engine.chapters.isEmpty || (engine.canShowDrawer && !engine.upcoming.items.isEmpty) {
+                Button { reveal(); actions.perform(.related) } label: { Label("章节和待播队列",systemImage:"list.bullet") }
+            }
+            Button { reveal(); engine.setUserMute(!engine.userMuted) } label: {
+                Label(engine.userMuted ? "取消静音" : "静音",systemImage:engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            }
+            Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
+            Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
+            TimerAction(engine:engine)
+            Button(action:actions.configure) { Label("全屏顶部按钮",systemImage:"slider.horizontal.3") }
+        } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
+            .accessibilityLabel("更多播放操作")
+            .accessibilityIdentifier("pai-top-more")
+    }
+    var body:some View {
+        let layout = self.layout
+        HStack(spacing:0) {
+            Button(action:exit) { Image(systemName:"chevron.left").frame(width:40,height:40) }
+                .accessibilityLabel("退出全屏").accessibilityIdentifier("pai-back")
+            if layout.clock,showing,phase == .active { PlayerHeaderStatus() }
+            Text(engine.sponsorMuted ? "片段静音" : item.title)
+                .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth:.infinity,alignment:.leading)
+            Spacer(minLength:4)
+            ForEach(layout.row,id:\.self) { slot in
+                control(slot).labelStyle(.iconOnly).frame(width:40,height:40).contentShape(Rectangle())
+            }
+            more(layout)
+        }
+        .font(.system(size:17,weight:.semibold))
+        .padding(.horizontal,5)
+    }
+}
+
 struct PlayerSurface: View {
     let engine: Transport
     let item: Media
@@ -216,7 +358,7 @@ struct PlayerSurface: View {
     let parts: () -> Void
     let sponsor: () -> Void
     let info: () -> Void
-    let comments:(() -> Void)?
+    let fullActions:PlayerHeaderActions
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -270,14 +412,6 @@ struct PlayerSurface: View {
                     .accessibilityValue(engine.miniProof)
                     #endif
             }
-            if let comments {
-                button("text.bubble","全屏评论",comments)
-                    .accessibilityIdentifier("pai-comments")
-            }
-            if hasPanel {
-                button("list.bullet.rectangle","章节和待播队列") { drawerOpen = true }
-                    .accessibilityIdentifier("pai-drawer")
-            }
             button(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                    engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
             button("captions.bubble", "字幕与语言",captions)
@@ -286,9 +420,6 @@ struct PlayerSurface: View {
                     .accessibilityLabel("分享视频")
             }
             Menu {
-                if let mini,expanded {
-                    Button(action:mini) { Label(preferPicture ? "桌面画中画" : "应用内小窗",systemImage:"pip.enter") }
-                }
                 Button(action:sponsor) { Label("标记社区片段",systemImage:"plus.rectangle.on.rectangle") }
                 Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
                 TimerAction(engine:engine)
@@ -365,9 +496,10 @@ struct PlayerSurface: View {
         let chapter = Chapter.at(target,in:engine.chapters)
         return VStack(spacing:4) {
             if showShots,!engine.offline,filmstrip,size.height >= 206,let shots {
-                ShotFilmstrip(shots:shots,target:target,width:min(860,max(1,size.width - 48)))
+                ShotFilmstrip(shots:shots,target:target,width:min(860,max(1,size.width - 48)),
+                              aspect:engine.videoPresentationAspect)
             } else if showShots, !engine.offline, size.height >= 260, let image = shots?.frame(at:target) {
-                ShotTile(frame:image)
+                ShotTile(frame:image,aspect:engine.videoPresentationAspect,available:size)
             }
             HStack(spacing:8) {
                 Text(Format.clock(Int(target))).bold()
@@ -422,7 +554,8 @@ struct PlayerSurface: View {
     private var chrome: some View {
         VStack(spacing:0) {
             VStack(spacing:-6) {
-                header
+                if expanded { Color.clear.frame(height:40).allowsHitTesting(false) }
+                else { header }
                 if position == 2 { timeline(true) }
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
@@ -516,6 +649,15 @@ struct PlayerSurface: View {
     var body:some View {
         GeometryReader { geo in
             display(geo.size)
+            // Keep the system menu/share presenter attached across auto-hide.
+            .overlay(alignment:.top) {
+                if expanded {
+                    FullPlayerHeader(engine:engine,item:item,size:geo.size,hasPanel:hasPanel,
+                        mini:mini != nil,preferPicture:preferPicture,showing:showing,actions:fullActions,
+                        exit:exit,reveal:reveal,captions:captions,info:info)
+                        .opacity(showing ? 1 : 0).allowsHitTesting(showing).accessibilityHidden(!showing)
+                }
+            }
             .overlay(alignment:.topLeading) { restoreButton }
             .onChange(of:geo.size) { _,next in
                 guard next.width > 1,next.height > 1 else { return }

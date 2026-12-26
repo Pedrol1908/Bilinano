@@ -27,6 +27,45 @@ struct PlayerPlacement {
     }
 }
 
+// PortraitInWindowFullscreenMotion. The phone's inline slot shares
+// the window width. Interpolate the visible bounds separately from the movie
+// scale. AVKit keeps its full-size output while the window is moving.
+struct PortraitWindowMotion {
+    struct Frame {
+        let hostHeight,visibleHeight,scale:CGFloat
+        let moving:Bool
+        init(height:CGFloat,visible:CGFloat? = nil,scale:CGFloat = 1) {
+            hostHeight = height
+            visibleHeight = visible ?? height
+            self.scale = scale
+            moving = visible != nil
+        }
+    }
+    let inlineHeight,windowHeight,startScale:CGFloat
+    static func aspect(_ size:CGSize) -> Double? {
+        guard size.width.isFinite,size.height.isFinite,size.width > 1,size.height > 1 else { return nil }
+        let ratio = Double(size.width / size.height)
+        return ratio.isFinite && ratio > 0.05 ? ratio : nil
+    }
+    init?(window:CGSize,inline:CGFloat,aspect:Double?,phone:Bool,portrait:Bool,reduced:Bool,shared:Bool) {
+        guard phone,portrait,!reduced,shared,let aspect,aspect.isFinite,aspect > 0.05,
+              inline.isFinite,inline > 1,window.width.isFinite,window.height.isFinite,
+              window.height > window.width,window.width > 1,window.height > inline else { return nil }
+        let fullWidth = min(window.width,window.height * CGFloat(aspect))
+        let smallWidth = min(window.width,inline * CGFloat(aspect))
+        guard fullWidth > 1,smallWidth > 1 else { return nil }
+        windowHeight = window.height
+        inlineHeight = inline
+        startScale = min(1,max(0.2,smallWidth / fullWidth))
+    }
+    func frame(_ progress:CGFloat) -> Frame {
+        guard progress.isFinite,progress > 0 else { return Frame(height:inlineHeight) }
+        guard progress < 1 else { return Frame(height:windowHeight) }
+        return Frame(height:windowHeight,visible:inlineHeight+(windowHeight-inlineHeight)*progress,
+                     scale:startScale+(1-startScale)*progress)
+    }
+}
+
 // PlaybackFirstFrameTracker and VideoPlayerSurfaceRecoveryEffects. Each watch
 // belongs to just one AVPlayerItem, even if an automatic switch keeps the CID.
 struct SurfaceWatch {

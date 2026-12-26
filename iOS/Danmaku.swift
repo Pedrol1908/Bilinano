@@ -20,6 +20,10 @@ struct Bullet: Sendable, Equatable {
     var isSelf = false
     var originalText:String?
     var advanced:AdvancedDanmaku?
+    var bas:BasScene?
+    var basOverride:Int?
+    var weight = 0
+    var special:Bool { advanced != nil || bas != nil }
     var rawText:String { originalText ?? text }
     func mine(_ mid:Int) -> Bool { isSelf || (mid > 0 && Int(userID.trimmed) == mid) }
     static func validID(_ raw:String) -> String {
@@ -33,7 +37,11 @@ struct Bullet: Sendable, Equatable {
     }
     mutating func decodeContent(_ content:String) -> Bool {
         guard !content.isEmpty,start.isFinite,start >= 0,start <= Double(Int32.max)/1000 else { return false }
-        if mode == 7 {
+        if mode == 9 {
+            guard let scene = BasScene.parse(content) else { return false }
+            bas = scene
+            text = scene.content
+        } else if mode == 7 {
             guard let parsed = AdvancedDanmakuParser.parse(content,startTimeMs:Int((start * 1000).rounded())) else { return false }
             advanced = parsed
             text = parsed.content
@@ -83,7 +91,7 @@ private struct Reader {
         }
         return (number, 0, Data())
     }
-    mutating func entry() throws -> Bullet? {
+    mutating func entry(_ bas:inout BasScene.Budget) throws -> Bullet? {
         var b = Bullet()
         var content = Data()
         var stringID = ""
@@ -97,6 +105,7 @@ private struct Reader {
             case 5: b.color = f.value & 0xffffff
             case 6: b.userID = String(decoding:f.bytes.prefix(64),as:UTF8.self)
             case 7: content = f.bytes
+            case 9: b.weight = max(0,f.value)
             case 12: if f.bytes.count <= 20 { stringID = Bullet.validID(String(decoding:f.bytes,as:UTF8.self)) }
             case 15: b.likes = max(0,f.value)
             case 28: b.duplicateCount = max(1,f.value)
@@ -105,6 +114,7 @@ private struct Reader {
             }
         }
         if b.id.isEmpty { b.id = stringID }
+        if b.mode == 9 && !bas.admit(content.count) { return nil }
         guard content.count <= 65_536,let value = String(data:content,encoding:.utf8),
               b.decodeContent(value) else { return nil }
         return b
@@ -180,13 +190,14 @@ enum Danmaku {
         var reader = Reader(data: bytes)
         var rows: [Bullet] = []
         var closed = false
+        var budget = BasScene.Budget()
         while reader.available > 0 {
             try Task.checkCancellation()
             let f = try reader.field()
             if f.id == 2 && f.value == 1 { closed = true }
             if f.id == 1 {
                 var nested = Reader(data: f.bytes)
-                if let item = try nested.entry() { rows.append(item) }
+                if let item = try nested.entry(&budget) { rows.append(item) }
             }
         }
         if closed {
@@ -445,6 +456,7 @@ struct BulletOptions:Equatable,Sendable {
     var count = 2
     var suppress = 0
     var advanced = true
+    var weight = 0
 
     func visible(_ rows:[Bullet]) -> [Bullet] {
         let filter = BulletFilter(words,top:top,bottom:bottom,scroll:scroll,color:color)
@@ -452,13 +464,14 @@ struct BulletOptions:Equatable,Sendable {
         source.reserveCapacity(rows.count)
         for row in rows {
             if Task.isCancelled { return [] }
-            if (advanced || row.mode != 7) && filter.allows(row) { source.append(row) }
+            if row.mode != 7 && !row.isSelf && row.weight < min(11,max(0,weight)) { continue }
+            if (advanced || (row.mode != 7 && row.mode != 9)) && filter.allows(row) { source.append(row) }
         }
         guard merge || suppress > 0 else { return source }
         var other:[Bullet] = []
         var candidates:[DanmakuMergeItem] = []
         for (index,row) in source.enumerated() {
-            guard row.advanced == nil,!row.isSelf,let ms = Int(exactly:(row.start * 1000).rounded()),ms >= 0 else {
+            guard !row.special,!row.isSelf,let ms = Int(exactly:(row.start * 1000).rounded()),ms >= 0 else {
                 other.append(row)
                 continue
             }
@@ -491,11 +504,12 @@ struct BulletPresentation:Sendable {
     let advanced:TimedDanmakuWindow<Bullet>
     static func make(_ snapshot:BulletSnapshot,_ options:BulletOptions) async -> Self {
         let rows = options.visible(snapshot.rows)
-        let special = TimedDanmakuWindow(rows.filter { $0.advanced != nil }) { row in
-            row.advanced?.displayWindow ?? (.nan,.nan)
+        let special = TimedDanmakuWindow(rows.filter { $0.special }) { row in
+            if let scene = row.bas { return scene.window(row.start) }
+            return row.advanced?.displayWindow ?? (.nan,.nan)
         }
         return Self(revision:snapshot.revision,options:options,
-                    standard:rows.filter { $0.advanced == nil },advanced:special)
+                    standard:rows.filter { !$0.special },advanced:special)
     }
     func active(at time:Double,duration:Double) -> ArraySlice<Bullet> {
         var low = 0,high = standard.count
@@ -510,6 +524,7 @@ struct BulletPresentation:Sendable {
 // The legacy endpoint returns one whole video. Never resolve an external
 // entity, load a font URL or evaluate a script embedded in a comment.
 private final class BulletXML:NSObject,XMLParserDelegate {
+    private var budget = BasScene.Budget()
     private var fields:[String]?
     private var text = ""
     private var rows:[Bullet] = []
@@ -542,6 +557,8 @@ private final class BulletXML:NSObject,XMLParserDelegate {
             color:(Int(values[3]) ?? 0xffffff) & 0xffffff)
         if values.count > 6 { row.userID = String(values[6].prefix(64)) }
         if values.count > 7 { row.id = Bullet.validID(values[7]) }
+        if row.mode == 9 && !budget.admit(text.utf8.count) { return }
+        if (1...6).contains(row.mode),values.count > 8 { row.weight = max(0,Int(values[8]) ?? 0) }
         if row.decodeContent(text) { rows.append(row) }
         if rows.count > 100_000 { parser.abortParsing() }
     }

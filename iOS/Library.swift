@@ -40,6 +40,7 @@ private struct Shelf: Codable {
     let privacy = PrivacySession()
     @ObservationIgnored var pictureOwner:Transport.PictureSession?
     var sleepFinished:SleepTimer.Finished?
+    @ObservationIgnored var playbackMute = PlayerMuteSession()
     @ObservationIgnored weak var activeVideo:Transport?
     @ObservationIgnored weak var remoteOwner:Transport?
     var mini:MiniSession?
@@ -146,6 +147,11 @@ private struct Shelf: Codable {
     var queue: [Media] { watchQueue ?? shelf.queue }
     var terms: [String] { shelf.terms }
     var tab = 0
+    private(set) var homeReturn = UUID()
+    func returnToHome() {
+        homeReturn = UUID()
+        tab = 0
+    }
     var showLogin = false
     var syncFailure: String?
     var unread = 0

@@ -4,6 +4,39 @@ import AVKit
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 
+// Animate the viewport in the existing SwiftUI hierarchy. The same
+// AVPlayerViewController stays attached to its item in both directions.
+private struct PortraitWindowStage:ViewModifier,Animatable {
+    let motion:PortraitWindowMotion?
+    let height:CGFloat
+    var animatableData:CGFloat
+    func body(content:Content) -> some View {
+        let frame = motion?.frame(animatableData) ?? PortraitWindowMotion.Frame(height:height)
+        return content
+            .frame(height:frame.hostHeight)
+            .scaleEffect(frame.scale,anchor:.center)
+            .frame(height:frame.visibleHeight)
+            .background(.black)
+            .clipped()
+            .allowsHitTesting(!frame.moving)
+            .transaction { transaction in
+                // This modifier already supplies the intermediate frame.
+                // A second animated bounds change would distort the surface.
+                if frame.moving { transaction.animation = nil }
+            }
+    }
+}
+
+extension View {
+    func portraitWindowStage(_ motion:PortraitWindowMotion?,expanded:Bool,height:CGFloat) -> some View {
+        let stiffness:Double = expanded ? 420 : 460
+        let spring = Animation.interpolatingSpring(mass:1,stiffness:stiffness,
+            damping:2 * stiffness.squareRoot(),initialVelocity:0)
+        return modifier(PortraitWindowStage(motion:motion,height:height,animatableData:expanded ? 1 : 0))
+            .animation(motion == nil ? nil : spring,value:expanded)
+    }
+}
+
 // The outer view is never transformed. Keep hit testing, captions, danmaku,
 // chapter targets and lock controls fixed while the AVKit child moves.
 @MainActor final class PlayerViewport:UIViewController {
@@ -41,8 +74,11 @@ import UIKit.UIGestureRecognizerSubclass
         // A transformed UIView's frame is undefined. Only adjust bounds and center.
         let size = CGRect(origin:.zero,size:bounds.size)
         let center = CGPoint(x:bounds.midX,y:bounds.midY)
-        if native.view.bounds != size { native.view.bounds = size }
-        if native.view.center != center { native.view.center = center }
+        guard native.view.superview === view,bounds.width > 1,bounds.height > 1 else { return }
+        UIView.performWithoutAnimation {
+            if native.view.bounds != size { native.view.bounds = size }
+            if native.view.center != center { native.view.center = center }
+        }
     }
 
     init(_ player:AVPlayerViewController) {
@@ -102,14 +138,25 @@ import UIKit.UIGestureRecognizerSubclass
     private var swipe:ViewportSwipe?
     var singleKey:(() -> String?)?
     var switchEpisodes:(() -> Bool)?
+    var windowContext:(() -> PlayerWindowSwipe?)?
+    var onWindowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)?
     var onSwipe:((ScreenDrag,UIGestureRecognizer.State,CGPoint,CGPoint) -> Void)?
     private func moveSingle(_ touch:UITouch,ended:Bool) {
         guard let view,var current = swipe,!multiple else { return }
         let point = touch.location(in:view)
-        let mode = current.update(key:singleKey?(),x:point.x,y:point.y,width:view.bounds.width,
-                                  height:view.bounds.height,touches:fingers.count)
+        let context = windowContext?()
+        let mode = current.update(key:singleKey?() ?? context?.key,x:point.x,y:point.y,width:view.bounds.width,
+                                  height:view.bounds.height,touches:fingers.count,context:context)
         if current.invalid { cancelSingle(); return }
         swipe = current
+        if current.windowClaimed {
+            if state == .possible { state = .began }
+            guard state == .began || state == .changed else { cancelSingle(); return }
+            let hint = current.window?.hint(point.y-current.y)
+            if ended { swipe = nil } else { state = .changed }
+            onWindowMove?(hint,ended)
+            return
+        }
         guard let mode else { return }
         let delta = CGPoint(x:point.x-current.x,y:point.y-current.y)
         if state == .possible {
@@ -126,6 +173,7 @@ import UIKit.UIGestureRecognizerSubclass
         }
     }
     private func cancelSingle() {
+        if swipe?.windowClaimed == true { onWindowMove?(nil,false) }
         if let mode = swipe?.mode { onSwipe?(mode,.cancelled,.zero,.zero) }
         swipe = nil
     }
@@ -144,10 +192,11 @@ import UIKit.UIGestureRecognizerSubclass
         #endif
         lastTime = event.timestamp
         if fingers.count == 1 {
-            guard !multiple,let view,let first = fingers.first,let key = singleKey?() else { return }
+            let context = windowContext?()
+            guard !multiple,let view,let first = fingers.first,let key = singleKey?() ?? context?.key else { return }
             let start = first.location(in:view)
             swipe = ViewportSwipe(key:key,x:start.x,y:start.y,width:view.bounds.width,height:view.bounds.height,
-                                  switchEpisodes:switchEpisodes?() == true)
+                                  switchEpisodes:switchEpisodes?() == true,window:context)
             return
         }
         cancelSingle()

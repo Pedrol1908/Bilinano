@@ -2,6 +2,75 @@
 // and AudioPlaybackProgressStore. Playback seconds and media position differ.
 import Foundation
 
+// NextContinuationPreheater. Never derive a preload from a recommendation.
+enum NextContinuation {
+    struct Key:Equatable,Sendable {
+        let scope:HistoryScope
+        let source,target:String
+        let quality:Int
+        let audio:Int
+        let first,second:VideoCodec
+        let speed:Float
+        init(scope:HistoryScope,source:String,target:String,quality:Int,preference:TrackPreference,speed:Float) {
+            self.scope = scope
+            self.source = source
+            self.target = target
+            self.quality = quality
+            audio = preference.audio
+            first = preference.first
+            second = preference.second
+            self.speed = speed
+        }
+        func reusable(for current:Key,revision:Int,currentRevision:Int,created:TimeInterval,now:TimeInterval) -> Bool {
+            self == current && revision == currentRevision && now >= created && now - created < 45
+        }
+    }
+    static func delay(duration:Double,position:Double,speed:Float) -> TimeInterval? {
+        guard duration.isFinite,duration >= 10,position.isFinite,position >= 0,duration-position > 1 else { return nil }
+        let rate = speed.isFinite && speed > 0 ? Double(speed) : 1
+        return max(0,duration-position-25)/rate
+    }
+    static func allowsNetwork(connected:Bool,wifi:Bool,cellular:Bool,expensive:Bool,constrained:Bool) -> Bool {
+        connected && wifi && !cellular && !expensive && !constrained
+    }
+    static func allowed(enabled:Bool,privateMode:Bool,lowPower:Bool,audioOnly:Bool,portrait:Bool,slow:Bool) -> Bool {
+        enabled && !privateMode && !lowPower && !audioOnly && !portrait && !slow
+    }
+    // Match completeAfterStory: the explicit queue wins at the last P
+    // even when list looping would otherwise select the first P.
+    static func planned(_ action:CompletionChoice.Action,queued:Media?) -> CompletionChoice.Action {
+        queued == nil ? action : .stop
+    }
+    static func retryDelay(failures:Int,remaining:Double) -> TimeInterval? {
+        failures == 1 && remaining.isFinite && remaining > 4 ? 2 : nil
+    }
+    static func reopenRestricted(restricted:Bool,status:Int,network:Bool,denied:Bool) -> Bool {
+        restricted && !denied && network && status <= 0
+    }
+    static func target(source:Media,action:CompletionChoice.Action,entries:[Media],queued:Media?) -> Media? {
+        guard source.kind == .video,source.episode == 0,source.cid > 0,source.interactive != true else { return nil }
+        let result:Media
+        switch action {
+        case .repeatCurrent: return nil
+        case .part(let cid):
+            guard cid > 0 else { return nil }
+            var part = source
+            part.cid = cid
+            result = part
+        case .entry(let index):
+            guard entries.indices.contains(index) else { return nil }
+            result = entries[index]
+        case .stop:
+            guard let queued else { return nil }
+            result = queued
+        }
+        guard result.kind == .video,result.episode == 0,result.interactive != true,result.episodeRestriction == nil,
+              result.key != source.key,result.cid >= 0,CacheJob.validBV(result.bv),
+              result.bv != source.bv || result.cid > 0 else { return nil }
+        return result
+    }
+}
+
 struct PlaybackHeartbeat:Sendable {
     static func permitted(_ settings:UserDefaults) -> Bool {
         settings.bool(forKey:"syncHistory") && !settings.bool(forKey:"privateMode") &&

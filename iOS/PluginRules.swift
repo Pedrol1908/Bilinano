@@ -115,6 +115,7 @@ struct PaiRules {
             let style = rule["style"]
             if let color = Int(style["color"].text.trimmingCharacters(in:CharacterSet(charactersIn:"#")),radix:16) {
                 row.color = color & 0xffffff
+                if row.bas != nil { row.basOverride = row.color }
             }
             row.bold = style["bold"].yes
         }
