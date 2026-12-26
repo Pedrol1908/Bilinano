@@ -12630,5 +12630,72 @@ func checkListenQueue900() {
 }
 checkListenQueue900()
 
+
+
+func checkListenOrder901() {
+    typealias Policy = ListenOrderPolicy
+    let keys = ["BVa#11","BVa#12","BVb#13","BVc#14"]
+    func advance(_ state:inout Policy,_ index:Int,_ direction:Int = 1,ended:Bool = false,
+                 pending:String? = nil,pages:[Int] = [],list:[String]? = nil) -> Policy.Action? {
+        state.step(direction,ended:ended,keys:list ?? keys,current:keys[index],pending:pending,
+                   cid:11+index,parts:pages,choose:{ $0.last })
+    }
+    var order = Policy()
+    check(advance(&order,3) == nil && advance(&order,0,-1) == nil,
+          "listen sequential ends at both bounds")
+    check(advance(&order,0,ended:true,pages:[11,12]) == .part(12) &&
+          advance(&order,1,-1,pages:[11,12]) == .part(11) &&
+          advance(&order,0,pending:keys[3],pages:[11,12]) == .track(keys[3]),
+          "listen parts before linear queue except explicit insert")
+    order.cycle()
+    check(order.mode == .one && advance(&order,0,ended:true) == .restart &&
+          advance(&order,0,pages:[11,12]) == .track(keys[1]) && advance(&order,3) == nil,
+          "listen repeat one restarts only on natural completion and manual next skips parts")
+    check(advance(&order,1,ended:true,pending:keys[3]) == .track(keys[3]) &&
+          advance(&order,1,ended:true,pending:"deleted") == .restart,
+          "listen explicit pending overrides repeat once")
+    order.cycle()
+    check(advance(&order,3) == .track(keys[0]) && advance(&order,0,-1) == .track(keys[3]),
+          "listen repeat all wraps")
+    order.cycle()
+    order.toggleShuffle(current:keys[0])
+    check(order.mode == .sequential && order.shuffled,"listen random independent of repeat mode")
+    check(advance(&order,0,pages:[11,12]) == .track(keys[3]) &&
+          advance(&order,3) == .track(keys[2]) && advance(&order,2) == .track(keys[1]),
+          "listen randomized traversal visits each part once")
+    check(order.played == Set(keys) && advance(&order,1) == nil,
+          "listen random sequential mode stops after exhaustion")
+    let before = order
+    var preview = order
+    check(advance(&preview,1,-1) == .track(keys[2]) && order == before,
+          "listen remote previews leave history untouched")
+    check(advance(&order,1,-1) == .track(keys[2]) && advance(&order,2) == .track(keys[1]),
+          "listen next after previous follows actual history")
+    order.cycle()
+    check(advance(&order,1,ended:true) == .restart && order.shuffled,
+          "listen repeat one does not disable random traversal")
+    order.cycle()
+    check(advance(&order,1) == .track(keys[3]) && order.played == Set([keys[1],keys[3]]),
+          "listen shuffle cycle starts only with repeat all and excludes the current song")
+    var edit = Policy(shuffle:true)
+    edit.selected(keys[1])
+    let reordered = [keys[1],keys[0],keys[2],keys[3]]
+    edit.edited(reordered,current:keys[1])
+    check(advance(&edit,1,pending:keys[0],list:reordered) == .track(keys[0]) &&
+          advance(&edit,0,-1,list:reordered) == .track(keys[1]),
+          "listen queued next and previous preserve part identity through edits")
+    edit.edited([keys[1],keys[3]],current:keys[1])
+    check(edit.history == [keys[1]] && edit.played == Set([keys[1]]) &&
+          advance(&edit,1,list:[keys[1],keys[3]]) == .track(keys[3]),
+          "listen edit discards removed traversal and retains valid progress")
+    edit.edited([keys[3]],current:keys[3])
+    check(advance(&edit,3,list:[keys[3]]) == nil && edit.history == [keys[3]],
+          "listen clearing queue cannot resurrect deleted tracks")
+    let legacy = Policy(saved:"SHUFFLE")
+    check(legacy.shuffled && legacy.mode == .all && Policy(saved:"invalid").mode == .sequential,
+          "listen restores shuffle and repeat independently")
+}
+checkListenOrder901()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

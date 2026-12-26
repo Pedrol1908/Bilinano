@@ -2442,5 +2442,15 @@
     "app/src/main/java/com/android/purebilibili/feature/audio/viewmodel/ListenVideoViewModel.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/library/ListenVideoLibraryPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/screen/ListenVideoLayoutPolicyTest.kt"
+  ],
+  "ListenOrderPolicy.swift ListenOrderControls.swift PlaybackUI.swift Library.swift Transport.swift Account.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistTransportPreferences.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/MusicPlayerContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/MusicPlayerVisualPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistManagerShufflePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/screen/MusicPlayerVisualPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicyTest.kt"
   ]
 }

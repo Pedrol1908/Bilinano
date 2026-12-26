@@ -45,6 +45,8 @@ private struct Shelf: Codable {
     var queue: [Media] = []
     var lastListen:ListenBookmark?
     var listenNext:String?
+    var listenRepeat:String?
+    var listenShuffle:Bool?
     var recentSeasons:[Int]?
     var descendingSeasons:[Int]?
     var terms: [String] = []
@@ -289,6 +291,7 @@ private struct Shelf: Codable {
     var notes: [Memo] { shelf.notes }
     private var watchQueue:[Media]?
     private var watchNext:String?
+    private(set) var listenOrder = ListenOrderPolicy()
     var listeningLater:Bool { watchQueue != nil }
     private var offlineQueue:[Media]?
     var listeningOffline:Bool { offlineQueue != nil }
@@ -497,6 +500,7 @@ private struct Shelf: Codable {
         ready = true
         cacheJobs.removeAll { job in stored.contains { $0.id == job.id } }
         shelf = LibraryFiles.read(Shelf.self, name: shelfName) ?? Shelf()
+        resetListenOrder()
         if let user,let (scope,profile) = Service.historyBinding(for:user) { bindHistory(scope,user:profile) }
         else { bindHistory(HistoryScope(primary:user?.id ?? 0),user:user) }
         later = []
@@ -577,6 +581,7 @@ private struct Shelf: Codable {
         let items = displayed.filter { $0.kind == .video }.distinct()
         guard let first = items.first else { return }
         if listeningOffline { endWatchQueue() }
+        resetListenOrder()
         watchNext = nil
         watchQueue = items
         openListenTab()
@@ -588,6 +593,7 @@ private struct Shelf: Codable {
         watchNext = nil
         offlineQueue = nil
         listener.watchLater = false
+        resetListenOrder()
     }
     // A cache handoff is transient. Never put the user's existing online
     // queue, bookmarks or Watch Later entries into the offline rotation.
@@ -666,17 +672,58 @@ private struct Shelf: Codable {
                 return
             }
         }
+        listenOrder.edited(result.rows.map(\.key),current:visit.current)
         listener.listenOrderChanged()
         if case .insertNext = edit { message = "已设为听视频下一首" }
     }
+    func resetListenOrder() {
+        listenOrder = ListenOrderPolicy(saved:shelf.listenRepeat,shuffle:shelf.listenShuffle == true)
+    }
+    func changeListenOrder(shuffle:Bool,visit:ListenQueuePolicy.Visit) {
+        guard acceptsListen(visit),visit.source != .offline else { return }
+        if shuffle { listenOrder.toggleShuffle(current:visit.current) }
+        else { listenOrder.cycle() }
+        // Keep temporary selections out of every later queue and history
+        // write. The saved pair changes only on an explicit remembered edit.
+        if UserDefaults.standard.object(forKey:ListenOrderPolicy.rememberKey) as? Bool != false {
+            var updated = shelf
+            updated.listenRepeat = listenOrder.mode.rawValue
+            updated.listenShuffle = listenOrder.shuffled
+            do {
+                try LibraryFiles.write(updated,name:shelfName)
+                shelf = updated
+            } catch { message = "播放顺序已更改，本次未能保存" }
+        }
+        listener.listenOrderChanged()
+    }
     func consumeListenNext(_ key:String) {
+        if !listeningOffline { listenOrder.selected(key) }
         guard nextListenKey == key else { return }
         if listeningLater { watchNext = nil }
         else if !listeningOffline { shelf.listenNext = nil; save() }
     }
-    func listenDestination(_ direction:Int) -> Media? {
-        ListenQueuePolicy.destination(direction,rows:queue,current:listener.original?.key,
-                                      pending:nextListenKey,source:listenSource)
+    private func listenStep(_ direction:Int,ended:Bool,preview:Bool)
+        -> (ListenOrderPolicy.Action,ListenOrderPolicy)? {
+        guard ready,listener.canStepListening,let original = listener.original,
+              let source = listener.source,!temporaryListening || !privacy.locked else { return nil }
+        var proposed = listenOrder
+        if listeningOffline {
+            // Offline autoplay belongs to CompletionChoice and checked cached
+            // parts. Hardware skips stay inside the existing offline group.
+            guard !ended,let item = ListenQueuePolicy.destination(direction,rows:queue,current:original.key,
+                pending:nil,source:.offline) else { return nil }
+            return (.track(item.key),proposed)
+        }
+        let allowParts = !listener.offline && listener.error == nil && source.episode == 0 &&
+            source.interactive != true && source.bv == original.bv
+        let parts = allowParts ? listener.parts.map(\.id) : []
+        guard let action = proposed.step(direction,ended:ended,keys:queue.map(\.key),current:original.key,
+            pending:nextListenKey,cid:source.cid,parts:parts,
+            choose:{ options in preview ? options.first : options.randomElement() }) else { return nil }
+        return (action,proposed)
+    }
+    func canStepListen(_ direction:Int) -> Bool {
+        listenStep(direction,ended:false,preview:true) != nil
     }
     func resumeListenerOnEntry() {
         guard ready,tab == 3 else { return }
@@ -700,8 +747,33 @@ private struct Shelf: Codable {
         listener.watchLater = listeningLater
         listener.start(item,library:self,audioOnly:true,jump:jump,online:online,cacheOnly:listeningOffline)
     }
-    func next(_ offset: Int) {
-        if let item = listenDestination(offset) { listen(item) }
+    @discardableResult func next(_ offset:Int,ended:Bool = false) -> Bool {
+        guard let (action,proposed) = listenStep(offset,ended:ended,preview:false),
+              let original = listener.original,let source = listener.source else { return false }
+        switch action {
+        case .restart:
+            listener.repeatListenItem()
+        case .part(let cid):
+            // A part explicitly listed as a track must also advance the queue
+            // cursor. Unlisted parts belong to their original queue entry.
+            let row = queue.first { $0.bv == source.bv && $0.cid == cid && $0.episode == 0 } ?? original
+            listener.start(row,library:self,audioOnly:true,jump:0,part:cid,continuing:true,forcedPlay:true,
+                           online:listener.onlineRequested,selectedEpisode:true)
+        case .track(let key):
+            guard let row = queue.first(where:{ $0.key == key }) else { return false }
+            if listeningOffline {
+                guard stored.contains(where:{ $0.id == key && $0.playableFiles }) else {
+                    message = "所选缓存已被移除或缺少音轨，请重新选集"
+                    return false
+                }
+            } else { listenOrder = proposed }
+            if row.key == original.key && row.cid == source.cid && listener.ready {
+                listener.repeatListenItem()
+            } else {
+                listen(row,jump:ended || row.key == original.key ? 0 : nil)
+            }
+        }
+        return true
     }
     func refreshLater() async throws {
         guard let id = account?.id else { return }

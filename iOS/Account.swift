@@ -219,6 +219,7 @@ struct SettingsPage: View {
     @AppStorage("quality") private var quality = 80
     @AppStorage("autoplay") private var autoplay = true
     @AppStorage("listenVideoAutoResume") private var listenVideoAutoResume = false
+    @AppStorage(ListenOrderPolicy.rememberKey) private var rememberListenOrder = true
     @AppStorage("skipOpEd") private var skipOpEd = false
     @AppStorage("remember") private var remember = true
     @AppStorage("videoDetailBGM") private var showDetailBGM = false
@@ -287,6 +288,10 @@ struct SettingsPage: View {
                     Toggle("自动播放", isOn: $autoplay)
                     Toggle("自动跳过番剧片头和片尾",isOn:$skipOpEd)
                     Toggle("记忆播放进度", isOn: $remember)
+                    Toggle(isOn:$rememberListenOrder) {
+                        Text("记住听视频的播放顺序")
+                        Text("关闭后，新的随机和循环选择仅用于当前队列。下次打开时沿用之前保存的模式。")
+                    }
                     Toggle(isOn:$listenVideoAutoResume) {
                         Text("进入听视频时自动续播")
                         Text("启动后首次进入时，续播上次听到的曲目。需开启进度记忆并关闭隐私模式。")

@@ -4959,11 +4959,14 @@ struct Listen: View {
                             HStack(spacing: 24) {
                                 RateAction(engine: engine)
                                 Button { library.next(-1) } label: { Image(systemName: "backward.end.fill") }.accessibilityLabel("上一首")
+                                    .disabled(!library.canStepListen(-1))
                                 Button { engine.toggle() } label: { Image(systemName: engine.toggleWillPause ? "pause.circle.fill" : "play.circle.fill").font(.largeTitle) }
                                     .accessibilityLabel(engine.toggleWillPause ? "暂停" : "播放").disabled(!engine.ready)
                                 Button { library.next(1) } label: { Image(systemName: "forward.end.fill") }.accessibilityLabel("下一首")
+                                    .disabled(!library.canStepListen(1))
                                 TimerAction(engine: engine).labelStyle(.iconOnly)
                             }.buttonStyle(.borderless).font(.body)
+                            if !library.listeningOffline { ListenOrderControls() }
                         }.padding(.vertical, 10)
                     }
                 }
@@ -4974,7 +4977,7 @@ struct Listen: View {
                 } else if library.listeningLater {
                     Section {
                         Button("结束稍后再看并返回原队列") { library.endWatchQueue() }
-                    } footer: { Text("按本次队列播放，到最后一项停止。调整顺序只在本次生效，稍后再看列表和原听视频队列均保留。") }
+                    } footer: { Text("按所选模式播放。队列编辑只在本次生效，稍后再看列表和原听视频队列均保留。") }
                 }
                 ListenQueueSection()
             }

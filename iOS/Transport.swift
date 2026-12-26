@@ -5654,7 +5654,8 @@ private final class StereoTap {
         if usingProjection { return }
         guard !live,let library,let source,owner == library.account?.id else { return }
         if audioOnly && !library.listeningOffline {
-            if library.queue.count > 1 { library.next(1) }
+            // Sleep timer and external projection have already been handled.
+            if library.listener === self,canStepListening { library.next(1,ended:true) }
             return
         }
         if offline,!watchLater,!portraitPager {
@@ -5715,6 +5716,7 @@ private final class StereoTap {
         }
     }
     func stop() {
+        if audioOnly,let library,library.listener === self { library.resetListenOrder() }
         if portraitLoan != nil { portraitLoan = nil; portraitPager = false }
         stopPortraitWindow()
         missingMedia = MissingMediaFiles()
@@ -6014,7 +6016,7 @@ private final class StereoTap {
               ready,!busy,!storySwitching,storyPrompt == nil,source.interactive != true,
               !usingProjection,!externalVideo,!interruption.active,error == nil else { return nil }
         if audioOnly {
-            return library.queue.count > 1 && library.listenDestination(next ? 1 : -1) != nil ? .listen : nil
+            return library.canStepListen(next ? 1 : -1) ? .listen : nil
         }
         // A part precedes the playlist. Explicit remote actions can step even
         // with auto-advance disabled, but never play an unsolicited suggestion.
@@ -6049,7 +6051,7 @@ private final class StereoTap {
         case .track:
             guard let target,let library,let source else { return false }
             switch target {
-            case .listen: library.next(next ? 1 : -1)
+            case .listen: return library.next(next ? 1 : -1)
             case .part(let cid):
                 start(original ?? source,library:library,jump:0,part:cid,continuing:true,forcedPlay:true,cacheOnly:offline)
             case .video(let media,let back):
@@ -6212,6 +6214,20 @@ private final class StereoTap {
         refreshTelevisionRemote()
     }
 
+    var canStepListening:Bool {
+        guard audioOnly,let library,library.listener === self,library.activeVideo == nil,
+              let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id,displacedIntent == nil,!interruption.active,
+              !live,!busy,!storySwitching,storyPrompt == nil,!usingProjection,
+              source != nil,original != nil else { return false }
+        return ready || error != nil
+    }
+    func repeatListenItem() {
+        guard canStepListening,ready,error == nil else { return }
+        consumedCuts = []
+        seek(0)
+        play()
+    }
     func listenOrderChanged() {
         if audioOnly,controlsThisSession { updateNowPlaying() }
     }
