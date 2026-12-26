@@ -1218,6 +1218,7 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferControls.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadPreferenceControls.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/PlaybackQualityDiscovery.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/BangumiRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
@@ -1337,6 +1338,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuSession.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/VideoDetailPlayerFactory.kt",
@@ -1496,6 +1498,8 @@
     "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicEmoteCatalog.kt",
     "app/src/main/java/com/android/purebilibili/feature/message/ChatEmotePanel.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/EmoteModels.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/dash/LocalDashManifestBuilder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/LocalProxyServer.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInternalBvidSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackStallRecoveryPolicyTest.kt",
@@ -1813,6 +1817,8 @@
   "PlayerDLNAProtocolPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastRoutePolicy.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/dash/LocalDashManifestBuilder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/LocalProxyServer.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpDiscovery.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpLocalNetworkPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpDevicePresentationPolicy.kt",
@@ -1828,8 +1834,28 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastRoutePolicy.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/dash/LocalDashManifestBuilder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/LocalProxyServer.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpDiscovery.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpLocalNetworkPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpDevicePresentationPolicy.kt"
+  ],
+  "PlayerCastRoutePolicy.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/dash/LocalDashManifestBuilder.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/VideoCastPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
+  ],
+  "PlayerCastRelayPolicy.swift PlayerCastRelay.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/dash/LocalDashManifestBuilder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/LocalProxyServer.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/dash/LocalDashManifestBuilderTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/LocalProxyServerPolicyTest.kt"
   ]
 }

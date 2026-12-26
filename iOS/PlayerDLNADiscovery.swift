@@ -33,7 +33,7 @@ private enum PlayerDLNADiscoveryError: LocalizedError {
 }
 
 // Keep address arithmetic in host byte order. Only the socket boundary uses network order.
-private struct PlayerDLNALink: Sendable {
+struct PlayerDLNALink: Sendable {
     let index: UInt32
     let address: UInt32
     let mask: UInt32

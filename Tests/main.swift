@@ -10296,5 +10296,191 @@ func checkPlayerDLNAProtocol() {
 }
 checkPlayerDLNAProtocol()
 
+
+// VideoCastPolicyTest and VideoPlayerOverlayCastPolicyTest.
+func checkPlayerCastRoutes() throws {
+    typealias Cast = PlayerCastRoutePolicy
+    typealias Row = [String:Any]
+    let root = "https://v.bilivideo.com/"
+    func row(_ id:Int,_ codec:String,_ name:String,_ bandwidth:Int = 200_000) -> Row {
+        ["id":id,"codecs":codec,"base_url":root+name+".m4s","bandwidth":bandwidth]
+    }
+    let aac = row(30280,"mp4a.40.2","aac")
+    let ec3 = row(30250,"ec-3","dolby",400_000)
+    let avc = row(64,"AVC1.4d401e","avc")
+    let hevc = row(80,"hvc1.2.4.L153","hevc")
+    let av1 = row(80,"av01.0.13M.10","av1")
+    func pair(_ videos:[Row],_ audios:[Row],_ target:Int = 80) -> Cast.Pair? {
+        let dash:Row = ["video":videos,"audio":audios,"duration":124,"min_buffer_time":1.5,
+                        "dolby":["type":1,"audio":[ec3]],"flac":["audio":aac]]
+        return try? Cast.dash(response:Wire(["dash":dash]),quality:target)
+    }
+    let first = pair([av1,hevc,avc],[ec3,aac])
+    check(first?.video.id == 64 && first?.video.url.lastPathComponent == "avc.m4s","TV prefers AVC over HEVC and AV1 at higher quality")
+    check(first?.audio.id == 30280,"TV accepts AAC only")
+    check(first?.durationMS == 124000 && first?.minBufferTimeMS == 1500,"TV manifest seconds to milliseconds")
+    check(pair([av1,hevc],[aac])?.video.codec.hasPrefix("hvc1") == true,"TV recognizes hvc1 as HEVC")
+    let lower = row(32,"avc1","lower")
+    let upper = row(116,"avc1","upper")
+    check(pair([upper,lower,avc],[aac],80)?.video.id == 64,"TV takes highest available quality below target")
+    check(pair([upper,avc],[aac],16)?.video.id == 64,"TV takes lowest higher quality when all exceed target")
+    check(pair([avc,upper],[aac],116)?.video.id == 116,"TV exact tier precedes lower tier")
+    check(pair([row(64,"avc1","slow",400_000),avc],[aac])?.video.bandwidth == 200_000,"TV prefers lower video bandwidth on ties")
+    check(pair([avc],[row(30216,"MP4A","higher",300_000),aac])?.audio.id == 30216,"TV prefers highest AAC bandwidth")
+    check(pair([avc],[]) == nil && pair([avc],[ec3]) == nil,"TV ignores FLAC and Dolby audio collections")
+    check(pair([], [aac]) == nil,"TV needs both tracks")
+    var unsafe = avc
+    unsafe["base_url"] = root+"bad.m4s?access_key=fixture"
+    check(pair([unsafe],[aac]) == nil,"TV refuses API credentials in DASH")
+    unsafe["backupUrl"] = [root+"backup.m4s"]
+    check(pair([unsafe],[aac])?.video.url.lastPathComponent == "backup.m4s","TV keeps eligible track backup")
+    var encoded = avc
+    encoded["segment_base"] = ["initialization":"0-612","index_range":"613-910"]
+    encoded["width"] = 1280
+    encoded["height"] = 720
+    encoded["frame_rate"] = "24000/1001"
+    let detail:Row = ["timelength":125041,"dash":["video":[encoded],"audio":[aac],"duration":125,"minBufferTime":0.25] as Row]
+    let exact = try Cast.dash(response:Wire(["video_info":detail]),quality:0)
+    check(exact?.durationMS == 125041 && exact?.minBufferTimeMS == 250,"TV prefers precise timelength inside video_info")
+    check(exact?.video.width == 1280 && exact?.video.height == 720 && exact?.video.frameRate == "24000/1001","TV preserves video metadata")
+    check(exact?.video.initialization == "0-612" && exact?.video.indexRange == "613-910","TV parses segment_base byte ranges")
+    encoded["segment_base"] = ["initialization":"0--20","index_range":"100-30"]
+    let malformed = pair([encoded],[aac])
+    check(malformed != nil && malformed?.video.indexRange == nil && malformed?.video.initialization == nil,"TV drops malformed byte ranges")
+    check(Cast.permitsEmptyRoute(Wire(["durl":[] as [Row]])) && !Cast.permitsEmptyRoute(Wire()),"TV distinguishes empty media from malformed envelope")
+    check(!Cast.permitsEmptyRoute(Wire(["v_voucher":"verify","durl":[] as [Row]] as Row)),"TV never treats voucher as empty response")
+    let blocked:Row = ["video_info":detail,"rights":["area_limit":1]]
+    check((try? Cast.dash(response:Wire(blocked),quality:64)) == nil,"TV respects nested rights refusal")
+    let mux = root+"file.mp4"
+    let raw = Wire(["durl":[["url":mux]]])
+    let stream = try Streams(raw)
+    guard let item = Media(Wire(["bvid":"BV1234567890","aid":12,"cid":34] as Row)) else {
+        check(false,"cast item fixture")
+        return
+    }
+    func accepts(_ error:Error = Cast.NoSingleFile(),authorized:Bool = true,played:Bool = true,
+                 muxed:Bool = true,split:Bool = false,current:String? = nil,source:Streams? = nil) -> Bool {
+        Cast.direct(after:error,media:item,streams:source ?? stream,current:URL(string:current ?? mux),
+                    separateAudio:split,authorized:authorized,played:played,muxed:muxed) != nil
+    }
+    check(accepts() && accepts(URLError(.timedOut)),"TV fallback uses only a previously authorized muxed URL")
+    check(!accepts(authorized:false) && !accepts(played:false) && !accepts(muxed:false) && !accepts(split:true),"TV fallback requires a played mux and no separate audio")
+    check(!accepts(current:root+"different.mp4"),"TV fallback URL must match current response")
+    check(!accepts(CancellationError()) && !accepts(URLError(.cancelled)) && !accepts(URLError(.userAuthenticationRequired)),"TV cannot downgrade cancellation or credential failure")
+    for code in [0,-101,-352,-403,-10403,401,403,412,429,451] {
+        check(!accepts(Failure("fixture",code)),"TV rejects account, status and verification failures")
+    }
+    let split = try Streams(Wire(["dash":["video":[avc],"audio":[aac]]]),available:[.avc])
+    check(!accepts(current:root+"avc.m4s",source:split),"TV rejects a DASH video without its companion")
+    let restricted = Wire(["durl":[["url":mux]],"is_pay_preview":1] as Row)
+    let preview = try Streams(restricted)
+    let rewritten = try? CompatiblePlayback.read(restricted)
+    check(!accepts(source:preview) && rewritten.map({ !accepts(source:$0) }) != false,"TV preserves preview restrictions through legacy playback or rejects the preview")
+}
+try checkPlayerCastRoutes()
+
+
+func checkCastRelayPolicy() {
+    typealias Relay = PlayerCastRelayPolicy
+    let local = "192.168.50.23",peer = "192.168.50.24",host = "192.168.50.23:8901"
+    guard let url = URL(string:"https://upos-sz-mirroraliov.bilivideo.com/video.mp4?deadline=123"),
+          let single = Relay(local:local,receiver:peer,port:8901,source:.single(url)),
+          let replacement = Relay(local:local,receiver:peer,port:8901,source:.single(url)) else {
+        check(false,"cast relay trusted single media route")
+        return
+    }
+    check(single.mediaURL != replacement.mediaURL,"fresh relay paths for repeated casts")
+    check(single.mediaURL.host == local && single.mediaURL.port == 8901 && single.mediaURL.query == nil,
+          "relay exposes no CDN URL or query")
+    check(Relay(local:"127.0.0.1",receiver:peer,port:8901,source:.single(url)) == nil,"no loopback route")
+    check(Relay(local:local,receiver:local,port:8901,source:.single(url)) == nil,"no self route")
+    check(Relay(local:local,receiver:"8.8.8.8",port:8901,source:.single(url)) == nil,"no remote receiver")
+    check(Relay(local:local,receiver:peer,port:8901,source:.single(URL(fileURLWithPath:"/movie.mp4"))) == nil,
+          "relay cannot expose local files")
+    func request(_ path:String,_ method:String = "GET",_ extra:String = "") -> Data {
+        Data("\(method) \(path) HTTP/1.1\r\nHost: \(host)\r\n\(extra)\r\n".utf8)
+    }
+    func localReply(_ result:Relay.Reply) -> String {
+        if case .local(let data) = result { return String(decoding:data,as:UTF8.self) }
+        return ""
+    }
+    let path = single.mediaURL.path
+    check(localReply(single.resolve(request(path),peer:"192.168.50.25")).hasPrefix("HTTP/1.1 403"),"reject other clients")
+    check(localReply(replacement.resolve(request(path),peer:peer)).hasPrefix("HTTP/1.1 404"),"old relay paths expire")
+    check(localReply(single.resolve(request(path+"?url=https://example.org"),peer:peer)).hasPrefix("HTTP/1.1 404"),
+          "no URL-to-proxy parameter")
+    check(localReply(single.resolve(request(path,"POST"),peer:peer)).hasPrefix("HTTP/1.1 405"),"no uploads")
+    check(localReply(single.resolve(request(path,"OPTIONS"),peer:peer)).contains("Access-Control-Allow-Origin: *"),
+          "cast receiver preflight")
+    for extra in ["Host: 127.0.0.1\r\n","Content-Length: 2\r\n","Transfer-Encoding: chunked\r\n",
+                  "Range: bytes=1-\r\nRange: bytes=2-\r\n"] {
+        check(localReply(single.resolve(request(path,"GET",extra),peer:peer)).hasPrefix("HTTP/1.1 400"),
+              "reject ambiguous cast request headers")
+    }
+    for bad in ["bytes=-0","bytes=90-87","bytes=1-2,5-8","items=0-","bytes=9223372036854775808-"] {
+        check(localReply(single.resolve(request(path,"GET","Range: \(bad)\r\n"),peer:peer)).hasPrefix("HTTP/1.1 416"),
+              "reject invalid single byte range \(bad)")
+    }
+    let packet = request(path,"GET","Range: bytes=20-39\r\nCookie: private\r\nAuthorization: secret\r\n")
+    guard case .upstream(let get,let route) = single.resolve(packet,peer:peer),
+          let ok = HTTPURLResponse(url:url,statusCode:206,httpVersion:"HTTP/1.1",headerFields:[
+            "Content-Range":"bytes 20-39/80","Content-Length":"20","Set-Cookie":"private","Content-Type":"video/mp4"
+          ]),let result = single.response(ok,for:route) else {
+        check(false,"relay accepts consistent partial response")
+        return
+    }
+    check(get.url == url && get.value(forHTTPHeaderField:"Range") == "bytes=20-39" &&
+          get.value(forHTTPHeaderField:"Cookie") == nil && get.value(forHTTPHeaderField:"Authorization") == nil,
+          "relay creates a separate media request")
+    let head = String(decoding:result.head,as:UTF8.self)
+    check(result.length == 20 && !result.chunked && result.body && head.contains("Content-Range: bytes 20-39/80")
+          && !head.contains("private"),"partial bytes and no credentials")
+    if let bad = HTTPURLResponse(url:url,statusCode:206,httpVersion:"HTTP/1.1",headerFields:[
+        "Content-Range":"bytes 19-38/80","Content-Length":"20"]) {
+        check(single.response(bad,for:route) == nil,"reject shifted response ranges")
+    }
+    if case .upstream(_,let metadata) = single.resolve(request(path,"HEAD"),peer:peer),
+       let headers = HTTPURLResponse(url:url,statusCode:200,httpVersion:"HTTP/1.1",headerFields:["Content-Length":"80"]),
+       let reply = single.response(headers,for:metadata) {
+        check(!reply.body && reply.length == nil && String(decoding:reply.head,as:UTF8.self).contains("Content-Length: 80"),
+              "HEAD exposes the size without emitting a body")
+    } else { check(false,"HEAD route") }
+    if case .upstream(_,let full) = single.resolve(request(path),peer:peer),
+       let raw = HTTPURLResponse(url:url,statusCode:200,httpVersion:"HTTP/1.1",headerFields:["Content-Type":"video/mp4"]),
+       let reply = single.response(raw,for:full) {
+        check(reply.body && reply.chunked && reply.length == nil,"chunked response for unknown size")
+    } else { check(false,"full route") }
+    let video:[String:Any] = ["id":80,"baseUrl":"https://x.bilivideo.com/v.m4s?deadline=456",
+                              "codecs":"avc1.640028","bandwidth":8_000_000,"width":1920,"height":1080,
+                              "frameRate":"60","SegmentBase":["Initialization":"0-999","indexRange":"1000-1999"],
+                              "segment_base":["initialization":"0-999","index_range":"1000-1999"]]
+    let audio:[String:Any] = ["id":30280,"baseUrl":"https://x.bilivideo.com/a.m4s",
+                              "codecs":"mp4a.40.2","bandwidth":192_000]
+    let dash:[String:Any] = ["video":[video],"audio":[audio],"minBufferTime":1.5,"min_buffer_time":1.5]
+    let payload = Wire(["timelength":123_456,"dash":dash])
+    guard let pair = try? PlayerCastRoutePolicy.dash(response:payload,quality:80),
+          let relay = Relay(local:local,receiver:peer,port:8901,source:.dash(pair)) else {
+        check(false,"MPD prepared from TV response")
+        return
+    }
+    let mpdPath = relay.mediaURL.path
+    let mpd = localReply(relay.resolve(request(mpdPath),peer:peer))
+    check(mpdPath.hasPrefix("/dash/") && mpdPath.hasSuffix(".mpd") && relay.contentType == "application/dash+xml",
+          "manifest path and content type")
+    check(mpd.contains("mediaPresentationDuration=\"PT123.456S\"") && mpd.contains("minBufferTime=\"PT1.500S\"") &&
+          mpd.contains("Representation id=\"80\"") && mpd.contains("Representation id=\"30280\""),
+          "DASH timestamps and both selected streams")
+    check(mpd.contains("indexRange=\"1000-1999\"") && mpd.contains("<Initialization range=\"0-999\"/>"),
+          "DASH segment byte ranges")
+    check(!mpd.contains("bilivideo") && !mpd.contains("deadline") && mpd.contains("<BaseURL>http://\(host)/stream/"),
+          "only per-session local routes appear in the MPD")
+    let headOnly = localReply(relay.resolve(request(mpdPath,"HEAD"),peer:peer))
+    check(headOnly.contains("Content-Length: ") && !headOnly.contains("<MPD"),"no HEAD manifest body")
+    let suffix = localReply(relay.resolve(request(mpdPath,"GET","Range: bytes=-7\r\n"),peer:peer))
+    check(suffix.hasPrefix("HTTP/1.1 206") && suffix.hasSuffix("</MPD>\n"),"manifest suffix ranges")
+}
+checkCastRelayPolicy()
+
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -1686,6 +1686,12 @@ actor Service {
     // VideoRepository.getTvCastPlayData. Only resolve the currently selected
     // account. Never forward the API request or its credentials to a receiver.
     func projection(for item:Media,quality:Int,owner:Int?) async throws -> Projection {
+        let response = try await televisionResponse(for:item,quality:quality,owner:owner)
+        return try Projection(response)
+    }
+    // Keep the original DASH description until the receiver-specific choice.
+    // The AirPlay path above still needs a single playable asset.
+    func televisionResponse(for item:Media,quality:Int,owner:Int?) async throws -> Wire {
         let access:String?
         if let owner {
             let saved = try SessionVault.read()
@@ -1700,9 +1706,13 @@ actor Service {
             access = nil
         }
         let fields = try Projection.fields(item,quality:quality,access:access)
+        let identity = generation
         let response = try await request(.getTvPlayUrl,fields)
         try Task.checkCancellation()
-        return try Projection(response)
+        guard generation == identity else { throw CancellationError() }
+        try Streams.requireAccess(response)
+        guard !PlayerCastRoutePolicy.restricted(response) else { throw Failure("当前视频不允许投屏") }
+        return response
     }
 
     // The vote panel needs the same csrf the form channel injects.

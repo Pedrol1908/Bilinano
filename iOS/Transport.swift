@@ -572,21 +572,76 @@ private final class StereoTap {
         return true
     }
     var canStartDLNA:Bool { eligibleForDLNA && !dlna.busy && !dlna.active }
+    private enum TelevisionStream {
+        case direct(URL)
+        case relay(PlayerCastRelayPolicy.Source)
+    }
+    private func resolveTelevision(_ source:Media,item:AVPlayerItem) async throws -> TelevisionStream {
+        typealias Routes = PlayerCastRoutePolicy
+        let problem:Error
+        do {
+            let data = try await Service.shared.televisionResponse(for:source,quality:quality,owner:owner)
+            try Task.checkCancellation()
+            if let route = try? Projection(data),let url = route.urls.first(where:PlayerDLNAProtocol.validMedia) {
+                return .direct(url)
+            }
+            if let pair = try Routes.dash(response:data,quality:quality),pair.durationMS > 0 {
+                return .relay(.dash(pair))
+            }
+            guard Routes.permitsEmptyRoute(data) else {
+                throw Failure("未取得可供电视播放的完整线路。请使用 AirPlay 或屏幕镜像。")
+            }
+            problem = Routes.NoSingleFile()
+        } catch {
+            try Task.checkCancellation()
+            guard Routes.allowsFallback(after:error) else { throw error }
+            problem = error
+        }
+
+        // Never send the current playback URL to the receiver. Only relay
+        // this same, already playing, authorized, combined audio/video asset.
+        guard canStartDLNA,item === player.currentItem,source.key == self.source?.key,hasPlayed,
+              !separateSound,sound.currentItem == nil,currentAudio == nil,
+              let asset = item.asset as? AVURLAsset,PlayerDLNAProtocol.validMedia(asset.url),
+              !(try await asset.load(.hasProtectedContent)) else {
+            throw Failure("电视线路暂时不可用，当前视频无法使用单文件中转")
+        }
+        let video = try await asset.loadTracks(withMediaType:.video)
+        let audio = try await asset.loadTracks(withMediaType:.audio)
+        try Task.checkCancellation()
+        guard item === player.currentItem,source.key == self.source?.key,
+              let url = Routes.direct(after:problem,media:source,streams:streams,current:asset.url,
+                    separateAudio:separateSound || sound.currentItem != nil || currentAudio != nil,
+                    authorized:canStartDLNA,played:hasPlayed,muxed:!audio.isEmpty && !video.isEmpty) else {
+            throw Failure("没有获准中转的完整音视频，已保留本机播放")
+        }
+        return .relay(.single(url))
+    }
     func sendDLNA(_ device:PlayerDLNADevice,key:String) async throws {
         try Task.checkCancellation()
         guard canStartDLNA,UIApplication.shared.applicationState == .active,let source,source.key == key,
               let item = player.currentItem else { throw CancellationError() }
         let token = iteration,scope = historyScope,revision = seekRevision
-        let route = try await Service.shared.projection(for:source,quality:quality,owner:owner)
-        try Task.checkCancellation()
-        guard token == iteration,scope == historyScope,revision == seekRevision,canStartDLNA,
-              UIApplication.shared.applicationState == .active,self.source?.key == key,
-              item === player.currentItem else { throw CancellationError() }
-        guard let url = route.urls.first(where:{ PlayerDLNAProtocol.validMedia($0) }) else {
-            throw Failure("没有可直接发送到电视的单文件线路，已保留本机播放")
+        func current() -> Bool {
+            !Task.isCancelled && token == iteration && scope == historyScope && revision == seekRevision &&
+                canStartDLNA && UIApplication.shared.applicationState == .active && self.source?.key == key &&
+                item === player.currentItem
+        }
+        let stream = try await resolveTelevision(source,item:item)
+        guard current() else { throw CancellationError() }
+        let url:URL,relay:PlayerCastRelay?
+        switch stream {
+        case .direct(let address):
+            url = address
+            relay = nil
+        case .relay(let binding):
+            let session = try await PlayerCastRelay.open(source:binding,for:device)
+            guard current() else { session.stop(); throw CancellationError() }
+            relay = session
+            url = session.mediaURL
         }
         let start = duration > 0 && clock >= duration - 0.2 ? 0 : clock
-        let started = await dlna.cast(to:device,url:url,title:source.title,creator:source.name,start:start)
+        let started = await dlna.cast(to:device,url:url,title:source.title,creator:source.name,start:start,relay:relay)
         // Acknowledging SetAVTransportURI alone does not mean the TV is playing.
         guard started,dlna.active,dlna.device == device,token == iteration,scope == historyScope,
               eligibleForDLNA,self.source?.key == key,item === player.currentItem else { return }

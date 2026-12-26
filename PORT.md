@@ -14,7 +14,9 @@
 - 移植 `PortraitVideoEnhancementSurface`、`Anime4KPipelineRenderer` 和 `Fsr1Shaders`。自定义视频控件的更多菜单可启用画质增强、切换 Anime4K 效率档与质量档、选择 FSR 1.0 并调节锐度。跨视频记忆需单独确认。使用独立 AVFoundation 视频输出和 Metal 叠层，按温度和低电量模式调档。首帧超时、帧失效及不支持的播放场景保留系统原画面。受保护、需旋转变换及 HDR 视频暂不处理。尚未编译着色器，也未在真机测量色彩、速度、同步、功耗或内存。
 - `Tools/import_bilipai.py` 同时调用 `Tools/import_anime4k.py` 从固定提交转换九个 GLSL 文件。Metal 源文件保留许可声明，应用同时包含 `PlayerEnhancementLicenses.txt`。本批渲染层暂以物理内存的六分之一和 768 MiB 中较小值限制中间纹理，输出最长边限制 4096 像素，最多同时处理一帧。
 
-- 按 §SsdpDiscovery§、§SsdpCastClient§、§DlnaCastPlugin§ 和 §DlnaCastRoutePolicy§ 接入手动 DLNA 搜索、设备描述与嵌套渲染器、投送确认、播放暂停、快进快退、进度和独立的停止与断开。只有电视接受播放请求后才暂停本机。账号切换、隐私锁和退出时释放控制。当前仅投送符合条件的在线 HTTPS 单文件音视频，设备限同一子网内的私有或链路本地 IPv4 地址。尚缺 DASH 和本地中转。真机多播需要相应签名和权限，未联网搜设备或实测投送。
+- 按 §SsdpDiscovery§、§SsdpCastClient§、§DlnaCastPlugin§ 和 §DlnaCastRoutePolicy§ 接入手动 DLNA 搜索、设备描述与嵌套渲染器、投送确认、播放暂停、快进快退、进度和独立的停止与断开。只有电视接受播放请求后才暂停本机。账号切换、隐私锁和退出时释放控制。优先投送符合条件的在线 HTTPS 单文件音视频，设备限同一子网内的私有或链路本地 IPv4 地址。分轨与单文件中转见下项。真机多播需要相应签名和权限，未联网搜设备或实测投送。
+
+- 对照 §VideoPlayerOverlay.resolveCastPlayUrl§、§VideoCastPolicy§、§LocalProxyServer§ 和 §LocalDashManifestBuilder§，在电视专用单文件线路之外增加 DASH 选轨、MPD 生成与手机中转。已播放且同时含音视频的合规单文件允许在明确的线路缺失或网络故障时中转。区域、预览、DRM、拒绝投屏和登录错误不启用中转。中转只面向选定电视和本机接口，路径随会话生成，关闭后撤销。iOS 后台挂起和切换网络可能中断中转。未验证电视端兼容性、Range 请求、进退后台或实际清晰度切换。
 
 ## 0.8.54（183）联合投稿创作团队
 

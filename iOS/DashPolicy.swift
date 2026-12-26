@@ -162,6 +162,7 @@ struct Streams: Sendable {
     var audio:URL? { audioURLs.first }
     var ordinary:Sound? { sounds.first { $0.kind == .standard } }
 
+    private(set) var castRestricted = false
     private(set) var clipRestricted = false
     static func requireAccess(_ root:Wire) throws {
         // A successful envelope can still contain a rights refusal. Check it
@@ -179,6 +180,7 @@ struct Streams: Sendable {
          requestedLanguage:String = "") throws {
         try Self.requireAccess(root)
         let info = root["video_info"].exists ? root["video_info"] : root
+        castRestricted = PlayerCastRoutePolicy.restricted(root)
         clipRestricted = PlayerClipPermission.restrictedStream(root) || PlayerClipPermission.restrictedStream(info)
         vibrationFile = OfficialVibration.Source.file(info["event"]["shake"]["file"].text)
         let dash = info["dash"]
@@ -260,6 +262,7 @@ struct Streams: Sendable {
         var result = self
         // A merged directory can select either response's CDN tracks.
         // Carry the strictest export permission through the entire ladder.
+        result.castRestricted = castRestricted || extra.castRestricted
         result.clipRestricted = clipRestricted || extra.clipRestricted
         result.discoveryFinished = true
         result.vibrationFile = vibrationFile ?? extra.vibrationFile

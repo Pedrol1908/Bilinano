@@ -6,17 +6,20 @@ import CryptoKit
 // Keep SOAP off the account's Service session. Discovery pins the address
 // of the description and the control endpoint to the same LAN IPv4 host.
 private enum PlayerDLNAExchange {
-    static func send(_ action:PlayerDLNAProtocol.Action,to device:PlayerDLNADevice) async throws
+    static func send(_ action:PlayerDLNAProtocol.Action,to device:PlayerDLNADevice,
+                     relay:PlayerCastRelay? = nil) async throws
         -> PlayerDLNAProtocol.Reply {
         try Task.checkCancellation()
         guard let host = device.location.host,
               PlayerDLNALocalHTTP.isLocal(device.location),
               PlayerDLNALocalHTTP.isLocal(device.controlURL,matching:host)
         else { throw URLError(.badURL) }
-        if case .setURL(let url,_,_) = action,!PlayerDLNAProtocol.validMedia(url) {
-            throw URLError(.unsupportedURL)
+        if case .setURL(let url,_,_) = action {
+            guard relay?.allows(url,for:device) ?? PlayerDLNAProtocol.validMedia(url) else {
+                throw URLError(.unsupportedURL)
+            }
         }
-        var request = try PlayerDLNAProtocol.request(action,device:device)
+        var request = try PlayerDLNAProtocol.request(action,device:device,relay:relay?.policy)
         guard request.httpMethod == "POST",request.url == device.controlURL,
               request.value(forHTTPHeaderField:"Cookie") == nil,
               request.value(forHTTPHeaderField:"Proxy-Authorization") == nil,
@@ -35,6 +38,8 @@ private enum PlayerDLNAExchange {
     private(set) var sessionID:UUID?
     private(set) var device:PlayerDLNADevice?
     private(set) var title = ""
+    private(set) var relaying = false
+    @ObservationIgnored private var relay:PlayerCastRelay?
     private(set) var busy = false
     private(set) var isPlaying = false
     private(set) var isBuffering = false
@@ -55,14 +60,16 @@ private enum PlayerDLNAExchange {
     @ObservationIgnored private var lastRead:TimeInterval?
     private static let missingStatus = "暂时无法获取电视状态，请确认两端仍在同一局域网"
 
-    // Only the user-confirmed cast call sends a URL. Keep no reusable copy
-    // of the signed URL, even for future Play or Seek commands.
+    // A relay owns the selected resources only for this TV session.
+    // Commands after setup use only the session identity, not signed URLs.
     @discardableResult
     func cast(to device:PlayerDLNADevice,url:URL,title:String,creator:String = "",
-              start:Double = 0,autoplay:Bool = true) async -> Bool {
+              start:Double = 0,autoplay:Bool = true,relay:PlayerCastRelay? = nil) async -> Bool {
+        defer { if let relay,self.relay !== relay { relay.stop() } }
         guard !busy,!Task.isCancelled else { return false }
         guard !active else { issue = "请先停止当前投屏或断开控制"; return false }
-        guard PlayerDLNAProtocol.validMedia(url),let identity = Self.fingerprint(url) else {
+        guard relay?.allows(url,for:device) ?? PlayerDLNAProtocol.validMedia(url),
+              let identity = Self.fingerprint(url) else {
             issue = "此播放地址不适合直接投屏"
             return false
         }
@@ -70,7 +77,7 @@ private enum PlayerDLNAExchange {
         let initial = start.isFinite && start > 0 && start <= 31_536_000 ? start : 0
         return await run { [self] ticket in
             do {
-                _ = try await PlayerDLNAExchange.send(.setURL(url,label,creator),to:device)
+                _ = try await PlayerDLNAExchange.send(.setURL(url,label,creator),to:device,relay:relay)
             } catch {
                 if current(ticket) { issue = "未能确认电视已接收视频，请检查设备及本地网络权限" }
                 return false
@@ -78,6 +85,8 @@ private enum PlayerDLNAExchange {
             guard current(ticket) else { return false }
             // The device already accepted the URI. Even if Play is rejected,
             // keep Stop and manual Play available for this exact session.
+            self.relay = relay
+            self.relaying = relay != nil
             self.device = device
             self.title = label
             sessionID = UUID()
@@ -133,6 +142,9 @@ private enum PlayerDLNAExchange {
     }
     private func reset() {
         cancelPolling()
+        relay?.stop()
+        relay = nil
+        relaying = false
         sessionID = nil
         device = nil
         title = ""
@@ -248,8 +260,16 @@ private enum PlayerDLNAExchange {
         let info = try? await PlayerDLNAExchange.send(.position,to:device)
         guard validPoll(epoch,session),matches(info) else { return }
         guard transport?.state != nil || info?.position != nil || info?.duration != nil else {
-            missed = min(3,missed + 1)
+            missed = min(12,missed + 1)
             if missed >= 3 {
+                if relaying && (!PlayerDLNALink.interfaces().contains(where: { link in
+                    guard let host = device.location.host,let ip = PlayerDLNALink.parse(host) else { return false }
+                    return link.contains(ip)
+                }) || missed >= 12) {
+                    reset()
+                    issue = "电视连接中断，已关闭本机中转"
+                    return
+                }
                 canSeek = false
                 if issue == nil { issue = Self.missingStatus }
             }

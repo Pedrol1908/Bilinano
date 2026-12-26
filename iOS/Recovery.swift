@@ -393,7 +393,13 @@ enum CompatiblePlayback {
         }
         let segment:[String:Any] = ["url":url.absoluteString,"backup_url":route.urls.dropFirst().map(\.absoluteString),
                                     "id":route.quality,"length":raw["length"].int]
-        return try Streams(Wire(["durl":[segment]]))
+        // Keep the stream restrictions through the single-file rewrite.
+        var payload = data.valueMap ?? [:]
+        payload["durl"] = [segment]
+        payload.removeValue(forKey:"dash")
+        payload.removeValue(forKey:"video_info")
+        if PlayerCastRoutePolicy.restricted(data) { payload["no_cast"] = 1 }
+        return try Streams(Wire(payload))
     }
 }
 

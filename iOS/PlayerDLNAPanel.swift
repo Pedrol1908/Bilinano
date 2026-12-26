@@ -115,10 +115,12 @@ struct PlayerDLNAPanel:View {
         } header: {
             Label("DLNA",systemImage:"tv")
         } footer: {
-            if cast.active {
+            if cast.relaying {
+                Text("正在通过本机中转。请保持应用前台及网络连接。断开控制、退出播放或切换账号会关闭中转。")
+            } else if cast.active {
                 Text("关闭此面板后仍能从播放页操作电视。退出视频或切换账号会断开控制，电视可能继续播放。")
             } else if !engine.offline {
-                Text("仅手动搜索同一局域网内的设备，需要允许本地网络，应用签名需支持多播。电视需能直接播放 HTTPS 音视频。")
+                Text("仅搜索同一局域网中的设备，需要本地网络和多播权限。优先使用电视直链。分离音视频可能需要手机中转和电视支持 DASH。")
             }
         }
         .task(id:search) { if let search { await discover(search) } }
@@ -127,7 +129,7 @@ struct PlayerDLNAPanel:View {
             Button("投送并播放") { send(to:device) }
             Button("取消",role:.cancel) {}
         } message: { device in
-            Text("将《\(engine.label)》的临时播放地址、标题和作者发给 \(device.name)（\(device.location.host ?? "")）。接收端可能保留地址，局域网控制请求可能未加密。请只选择可信电视。")
+            Text("将《\(engine.label)》的临时播放地址、标题和作者发给 \(device.name)（\(device.location.host ?? "")）。如果需要手机中转，将临时开放仅限这台电视的播放地址。局域网传输可能未加密，请只选择可信电视。")
         }
         .onChange(of:otherBusy) { if otherBusy { cancelSearch(clear:true) } }
         .onChange(of:phase) {
@@ -227,8 +229,8 @@ private struct PlayerDLNAControls:View {
                 }
             }
         }.disabled(!current)
-        Button("仅断开控制") { askDisconnect = true }.disabled(!current)
-            .confirmationDialog("断开后电视可能继续播放。",isPresented:$askDisconnect,titleVisibility:.visible) {
+        Button(cast.relaying ? "断开控制并关闭中转" : "仅断开控制") { askDisconnect = true }.disabled(!current)
+            .confirmationDialog(cast.relaying ? "断开后电视将无法继续读取中转视频。" : "断开后电视可能继续播放。",isPresented:$askDisconnect,titleVisibility:.visible) {
                 Button("断开控制",role:.destructive) { if current { cast.disconnect() } }
                 Button("取消",role:.cancel) {}
             }

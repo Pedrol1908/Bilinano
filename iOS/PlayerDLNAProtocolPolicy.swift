@@ -205,19 +205,30 @@ enum PlayerDLNAProtocol {
               s.isFinite,s >= 0,s < 60 else { return nil }
         return Double(h*3600+m*60)+s
     }
-    static func request(_ action:Action,device:PlayerDLNADevice) throws -> URLRequest {
+    static func request(_ action:Action,device:PlayerDLNADevice,
+                        relay:PlayerCastRelayPolicy? = nil) throws -> URLRequest {
         guard isLocal(device.location),isLocal(device.controlURL,matching:device.location.host),
               validService(device.serviceType) else { throw URLError(.badURL) }
         let content:String
         switch action {
         case .setURL(let url,let title,let creator):
-            guard validMedia(url) else { throw URLError(.badURL) }
+            // Local playback accepts exactly the active session's generated
+            // manifest/file URL and the selected TV. Never accept arbitrary HTTP URLs.
+            let mime:String
+            if let relay {
+                guard relay.authorizes(url,device:device),["application/dash+xml","video/mp4"].contains(relay.contentType)
+                    else { throw URLError(.badURL) }
+                mime = relay.contentType
+            } else {
+                guard validMedia(url) else { throw URLError(.badURL) }
+                mime = "video/mp4"
+            }
             let uri = escaped(url.absoluteString)
             let metadata = """
             <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
             <item id="1" parentID="0" restricted="1"><dc:title>\(escaped(String(title.prefix(512))))</dc:title>
             <upnp:class>object.item.videoItem</upnp:class><dc:creator>\(escaped(String(creator.prefix(256))))</dc:creator>
-            <res protocolInfo="http-get:*:video/mp4:*">\(uri)</res></item></DIDL-Lite>
+            <res protocolInfo="http-get:*:\(mime):*">\(uri)</res></item></DIDL-Lite>
             """
             content = "<CurrentURI>\(uri)</CurrentURI><CurrentURIMetaData>\(escaped(metadata))</CurrentURIMetaData>"
         case .play:content = "<Speed>1</Speed>"
