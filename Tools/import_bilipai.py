@@ -336,6 +336,7 @@ ports["FrameOCRPolicy.swift PlayerFrameOCRView.swift"] = "OnDeviceFrameOcrEngine
 ports["FramePostcardPolicy.swift PlayerFramePostcardView.swift"] = "VideoPostcardModels VideoPostcardRenderer VideoPostcardSheet VideoPlayerSection"
 ports["HotDanmakuPolicy.swift HotDanmakuBar.swift"] = "HotDanmakuPolicy HotDanmakuBar DanmakuConfig DanmakuManager VideoPlayerSectionHosts DanmakuSettingsPanel SettingsManager"
 ports["Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Transport.swift PlaybackUI.swift ChapterControls.swift PlayerTools.swift Preferences.swift"] = "HotDanmakuPolicy HotDanmakuBar DanmakuConfig DanmakuManager VideoPlayerSectionHosts DanmakuSettingsPanel SettingsManager"
+ports["VideoHDRPolicy.swift PlayerHDRHost.swift ChapterControls.swift"] = "VideoHdrPresentationPolicy VideoPlayerSection"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -343,6 +344,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoHDRPolicy.swift PlayerHDRHost.swift ChapterControls.swift": ["VideoHdrPresentationPolicyTest"],
     "HotDanmakuPolicy.swift HotDanmakuBar.swift": ["HotDanmakuPolicyTest"],
     "FramePostcardPolicy.swift PlayerFramePostcardView.swift": ["VideoPostcardPolicyTest"],
     "FrameOCRPolicy.swift PlayerFrameOCRView.swift": ["VideoFrameOcrPolicyTest"],

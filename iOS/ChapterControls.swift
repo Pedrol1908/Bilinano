@@ -771,6 +771,7 @@ private struct PlaybackLayers:View {
     let nativeFeedback:Bool
     let landscape:Bool
     let host:BulletHostState
+    let hdr:PlayerHDRHost
     @State private var hasBounds = false
     @Environment(\.accessibilityReduceMotion) private var reduceEntryMotion
     @AppStorage("reduceMotion") private var steadyEntry = false
@@ -829,6 +830,7 @@ private struct PlaybackLayers:View {
                                      playing:engine.playing,buffering:engine.buffering,
                                      picture:engine.inPictureInPicture,audio:engine.audioOnly)
                 DanmakuRenderView(engine:engine,work:work)
+                    .colorMultiply(Color(.sRGB,red:hdr.brightness,green:hdr.brightness,blue:hdr.brightness,opacity:1))
                     .opacity(work == .hidden ? 0 : 1)
                 #if DEBUG && targetEnvironment(simulator)
                 .onChange(of:traceLine(work),initial:true) { _,line in record(line) }
@@ -1054,6 +1056,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let custom: Bool
     private let expanded: Bool
     private let portraitAction:Bool
+    @AppStorage("danmaku") private var hdrBullets = true
     private let bulletHost:BulletHostState
     private let askBas:((BasNavigation) -> Void)?
     private let basInput:Bool
@@ -1126,6 +1129,13 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         (container as? PlayerViewport)?.enhancementHost.update(controller,engine:engine)
         context.coordinator.updateLayers(landscape:landscape,host:bulletHost)
+        let chrome = engine.bulletChrome
+        let controls = pager ? portraitControls && !portraitClean : custom && (chrome.top > 0 || chrome.bottom > 0)
+        let overlays = hdrBullets && !engine.bullets.isEmpty && !portraitClean && !engine.portraitClean
+        context.coordinator.hdr.bind(controller,controls:controls,bullets:overlays,
+            eligible:!bulletHost.covered && !bulletHost.background && !engine.inPictureInPicture &&
+                !engine.requestingPicture && !engine.live && !engine.audioOnly && !engine.dlna.active &&
+                !engine.usingProjection && !activePlayer.isExternalPlaybackActive)
         context.coordinator.axis = axis
         context.coordinator.pointer = pointer
         context.coordinator.windowSwipe = custom ? windowSwipe : nil
@@ -1147,6 +1157,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         var axis = 0
         var pointer = false
         private var landscape = false
+        let hdr = PlayerHDRHost()
         private var bulletHost = BulletHostState()
         func updateLayers(landscape:Bool,host:BulletHostState) {
             guard self.landscape != landscape || bulletHost != host else { return }
@@ -1164,7 +1175,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             let wide = landscape
             let native = tap.view == nil
             let state = bulletHost
-            return UIHostingConfiguration { PlaybackLayers(engine:playback,nativeFeedback:native,landscape:wide,host:state) }
+            let presentation = hdr
+            return UIHostingConfiguration { PlaybackLayers(engine:playback,nativeFeedback:native,landscape:wide,host:state,hdr:presentation) }
                 .margins(.all,0)
         }
         private var surface:BranchSurface?
@@ -1724,6 +1736,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             if current { engine.inFullScreen = false }
         }
         func uninstall() {
+            hdr.stop()
             if engine.portraitPager {
                 portraitInput = false
                 endPortraitPan()

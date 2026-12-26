@@ -11170,5 +11170,18 @@ func checkHotDanmaku() {
 }
 checkHotDanmaku()
 
+do {
+    let plain = VideoHDRPolicy(hdr:false,controls:true,bullets:true)
+    let disabled = VideoHDRPolicy(hdr:true,controls:true,bullets:true,soften:false)
+    check(!plain.constrained && plain.brightness == 1 && plain == disabled,"HDR unchanged for SDR and disabled presentation")
+    let full = VideoHDRPolicy(hdr:true,controls:true,bullets:true)
+    let bars = VideoHDRPolicy(hdr:true,controls:true,bullets:false)
+    let text = VideoHDRPolicy(hdr:true,controls:false,bullets:true)
+    let clean = VideoHDRPolicy(hdr:true,controls:false,bullets:false)
+    check(full.brightness == 0.78 && full.headroom == 1.6 && bars.headroom == 1.8 && bars.brightness == 1,
+          "HDR with controls only dims visible danmaku")
+    check(text.headroom == 2.5 && text.brightness == 0.78 && clean == plain,"HDR releases headroom in cinema mode")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

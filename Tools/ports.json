@@ -2117,5 +2117,10 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/HotDanmakuBar.kt"
+  ],
+  "VideoHDRPolicy.swift PlayerHDRHost.swift ChapterControls.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/VideoHdrPresentationPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/VideoHdrPresentationPolicyTest.kt"
   ]
 }
