@@ -2400,5 +2400,12 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerAudioBluetoothDialog.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/BluetoothAvSyncCalibratorDialog.kt",
     "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt"
+  ],
+  "PortraitChrome.swift PlayerTools.swift DanmakuComposerPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSendDialog.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicyTest.kt"
   ]
 }

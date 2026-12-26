@@ -332,7 +332,8 @@ struct SendBullet: View {
               target.aid == item.aid,target.cid == item.cid,target.key == item.key,
               target.scope?.accepts(library.historyScope,loggedIn:user) == true else { return nil }
         if let visit {
-            guard visit.source == target,engine.inFullScreen,library.activeVideo === engine,
+            let presenting = visit.portrait ? engine.portraitPager : engine.inFullScreen
+            guard visit.source == target,presenting,library.activeVideo === engine,
                   !engine.inPictureInPicture,!engine.requestingPicture,!engine.controlsLocked,
                   !engine.dlna.active,!engine.usingProjection,engine.ready,engine.error == nil else { return nil }
         }
@@ -376,6 +377,7 @@ struct SendBullet: View {
         vipTarget = source
     }
     private func close(_ delivered:Bool) {
+        if delivered,visit?.portrait == true { changed?(draft.sentInPager) }
         if let finish { finish(delivered) } else { dismiss() }
     }
     @ViewBuilder private var settings:some View {
@@ -401,7 +403,7 @@ struct SendBullet: View {
     private var sheet:some View {
         NavigationStack {
             Form {
-                Section("视频时间 " + Format.clock(Int(time))) {
+                Section("视频时间 " + Format.clock(Int(visit?.portrait == true ? engine.clock : time))) {
                     TextField(library.account == nil ? "登录后发送弹幕" : "发个友善的弹幕见证当下",
                               text:input,axis:.vertical).lineLimit(1...3)
                     settings
@@ -420,7 +422,7 @@ struct SendBullet: View {
     }
     var body:some View {
         Group {
-            if visit != nil {
+            if let visit,!visit.portrait {
                 LandscapeDanmakuComposer(text:input,sending:sending,canSubmit:canSubmit,
                     attention:draft.attention,error:error,cancel:{ close(false) },send:request) { settings }
             } else { sheet }

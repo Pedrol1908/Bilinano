@@ -19,10 +19,17 @@ enum DanmakuComposerPolicy {
         var mode = 1
         var attention = false
         var ready:Bool { !text.trimmed.isEmpty && DanmakuComposerPolicy.accepts(text) }
+        var sentInPager:Self {
+            var next = self
+            next.text = ""
+            next.attention = false
+            return next
+        }
     }
     struct Visit:Identifiable,Equatable,Sendable {
         let id = UUID()
         let source:BulletWindow.Source
+        var portrait = false
     }
     struct Saved:Equatable,Sendable {
         let source:BulletWindow.Source

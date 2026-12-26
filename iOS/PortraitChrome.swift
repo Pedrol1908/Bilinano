@@ -57,6 +57,7 @@ struct PortraitChrome:View {
     @AppStorage("danmaku") private var bullets = true
     @AppStorage("rateOptions") private var rates = ""
     @State private var openPanel:Panel?
+    @State private var portraitDraft:DanmakuComposerPolicy.Saved?
     @State private var ownsSheet = false
     @State private var reload:UInt = 0
     @State private var warning:String?
@@ -68,6 +69,7 @@ struct PortraitChrome:View {
         let media:Media
         let captions:UUID
         let scope:HistoryScope
+        let composer:DanmakuComposerPolicy.Visit?
     }
     private struct Load:Equatable {
         let key:String
@@ -108,6 +110,7 @@ struct PortraitChrome:View {
     }
     private func open(_ tool:Tool) {
         guard interactive,openPanel == nil,let media = source else { return }
+        var composer:DanmakuComposerPolicy.Visit?
         if tool == .send {
             guard !engine.offline,media.episodeHidesBullets != true,media.aid > 0,media.cid > 0 else { return }
             guard let user = library.account?.id else { library.showLogin = true; return }
@@ -116,11 +119,17 @@ struct PortraitChrome:View {
                 warning = engine.bulletSendingRestriction ?? "当前分 P 暂时无法发送弹幕"
                 return
             }
+            composer = .init(source:target,portrait:true)
         }
-        let value = Panel(tool:tool,media:media,captions:engine.subtitles.identity,scope:library.historyScope)
+        let value = Panel(tool:tool,media:media,captions:engine.subtitles.identity,scope:library.historyScope,composer:composer)
         ownsSheet = true
         modal = true
         openPanel = value
+    }
+    private func forgetDraft() {
+        openPanel = nil
+        warning = nil
+        portraitDraft = nil
     }
     private func endSheet() {
         guard ownsSheet else { return }
@@ -136,7 +145,16 @@ struct PortraitChrome:View {
                         if owns(panel) { reload &+= 1 }
                     }
                 case .send:
-                    SendBullet(item:panel.media,engine:engine)
+                    if let visit = panel.composer {
+                        SendBullet(item:panel.media,engine:engine,visit:visit,
+                            restored:portraitDraft?.restore(for:visit.source),changed:{ draft in
+                                guard openPanel?.id == panel.id,owns(panel) else { return }
+                                portraitDraft = .init(source:visit.source,draft:draft)
+                            },finish:{ _ in
+                                guard openPanel?.id == panel.id else { return }
+                                openPanel = nil
+                            }).id(visit.id)
+                    }
                 }
             } else {
                 Button("返回播放") { openPanel = nil }
@@ -371,10 +389,10 @@ struct PortraitChrome:View {
         .accessibilityHidden(!visible || !accessible)
         .task(id:captionLoad) { await load(captionLoad) }
         .sheet(item:$openPanel,onDismiss:endSheet) { panel in sheet(panel) }
-        .onChange(of:source?.key) { openPanel = nil; warning = nil }
-        .onChange(of:engine.subtitles.identity) { openPanel = nil; warning = nil }
-        .onChange(of:library.historyScope) { openPanel = nil; warning = nil }
-        .onChange(of:library.privacy.locked) { if library.privacy.locked { openPanel = nil; warning = nil } }
+        .onChange(of:source?.key) { forgetDraft() }
+        .onChange(of:engine.subtitles.identity) { forgetDraft() }
+        .onChange(of:library.historyScope) { forgetDraft() }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { forgetDraft() } }
         .onChange(of:engine.inPictureInPicture) { if engine.inPictureInPicture { openPanel = nil } }
         .onDisappear { openPanel = nil; endSheet() }
         .problem($warning)

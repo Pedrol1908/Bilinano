@@ -12399,5 +12399,19 @@ func checkBluetoothCalibrator895() {
 }
 checkBluetoothCalibrator895()
 
+
+func checkPortraitDanmakuDraft() {
+    let source = BulletWindow.Source(session:UUID(),key:"BV-P1",cid:7,offline:false,aid:91,scope:HistoryScope(primary:12))
+    let draft = DanmakuComposerPolicy.Draft(text:"草稿",color:0x336699,size:18,mode:5,attention:true)
+    let saved = DanmakuComposerPolicy.Saved(source:source,draft:draft)
+    check(saved.restore(for:source) == draft,"reopening portrait input keeps its unsent message and style")
+    let sent = draft.sentInPager
+    check(!sent.ready && !sent.attention && sent.mode == 5 && sent.size == 18 && sent.color == 0x336699,
+          "portrait success clears command and text only")
+    let part = BulletWindow.Source(session:source.session,key:"BV-P2",cid:8,offline:false,aid:91,scope:source.scope)
+    check(saved.restore(for:part) == DanmakuComposerPolicy.Draft(),"the next CID never inherits a portrait draft")
+}
+checkPortraitDanmakuDraft()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
