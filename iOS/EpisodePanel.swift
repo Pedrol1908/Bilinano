@@ -106,7 +106,7 @@ struct EpisodePanel:View {
     private func play(_ row:EpisodeGuide.Row) {
         guard engine.source != nil,engine.ready,engine.storyPrompt == nil,!engine.storySwitching else { return }
         if engine.audioOnly {
-            guard !library.listeningLater else { return }
+            guard !library.temporaryListening else { return }
             library.enqueue(row.item,play:true)
         } else {
             engine.selectEpisode(row)
@@ -146,10 +146,97 @@ private struct EpisodeLine:View {
     }
 }
 
+// VideoInfoSection uses a wrapping stats row and separate chips. Measure
+// each label at its preferred size, then cap a single long label to the pane.
+private struct VideoMetaRows:Layout {
+    var gap:CGFloat = 6
+    private func arrange(_ views:Subviews,width:CGFloat?) -> (size:CGSize,frames:[CGRect]) {
+        let limit = max(1,width ?? .infinity)
+        var frames = [CGRect]()
+        var x:CGFloat = 0,y:CGFloat = 0,high:CGFloat = 0,wide:CGFloat = 0
+        for view in views {
+            var size = view.sizeThatFits(.unspecified)
+            if size.width > limit { size = view.sizeThatFits(ProposedViewSize(width:limit,height:nil)) }
+            if x > 0,x + size.width > limit { x = 0; y += high + gap; high = 0 }
+            frames.append(CGRect(origin:CGPoint(x:x,y:y),size:size))
+            wide = max(wide,x + size.width)
+            high = max(high,size.height)
+            x += size.width + gap
+        }
+        return (CGSize(width:wide,height:y+high),frames)
+    }
+    func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) -> CGSize {
+        arrange(subviews,width:proposal.width).size
+    }
+    func placeSubviews(in bounds:CGRect,proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) {
+        for (view,frame) in zip(subviews,arrange(subviews,width:bounds.width).frames) {
+            view.place(at:CGPoint(x:bounds.minX+frame.minX,y:bounds.minY+frame.minY),
+                       anchor:.topLeading,proposal:ProposedViewSize(frame.size))
+        }
+    }
+}
+
+private struct VideoPublicationBadges:View {
+    let info:VideoPublication
+    let badges:[String]
+    @AppStorage("video_argue_msg_shown") private var showDeclarations = true
+
+    private func chip(_ text:String,symbol:String) -> some View {
+        Label(text,systemImage:symbol)
+            .padding(.horizontal,9).padding(.vertical,6)
+            .background(Color.accentColor.opacity(0.11),in:.rect(cornerRadius:10))
+            .frame(minHeight:38).contentShape(Rectangle())
+    }
+    @ViewBuilder private func honor(_ entry:VideoHonor) -> some View {
+        switch entry.destination {
+        case .web(let url):
+            Link(destination:url) { chip(entry.text,symbol:"medal") }
+        default:
+            NavigationLink {
+                switch entry.destination {
+                case .precious: BrowsePage(source:.precious)
+                case .weekly(let number):
+                    if let number { BrowsePage(source:.weekly(number)) }
+                    else { Weekly().toolbar(.visible,for:.navigationBar) }
+                case .ranking: BrowsePage(source:.rank(0,"全站"))
+                case .popular: BrowsePage(source:.popularVideos)
+                case .web: EmptyView()
+                }
+            } label: { chip(entry.text,symbol:"medal") }
+        }
+    }
+    var body:some View {
+        if !info.partition.isEmpty || !info.honors.isEmpty || !badges.isEmpty {
+            VideoMetaRows {
+                if let id = info.area {
+                    NavigationLink { BrowsePage(source:.area(id,info.partition)) } label: {
+                        chip(info.partition,symbol:"square.grid.2x2")
+                    }.accessibilityIdentifier("video-partition-\(id)")
+                } else if !info.partition.isEmpty { Text(info.partition) }
+                ForEach(info.honors,id:\.self) { entry in honor(entry) }
+                ForEach(badges,id:\.self) { text in
+                    Text(text).padding(.horizontal,9).padding(.vertical,6)
+                        .background(.quaternary,in:.rect(cornerRadius:10)).frame(minHeight:38)
+                }
+            }.font(.caption.weight(.medium)).foregroundStyle(.tint)
+        }
+        if showDeclarations,!info.declarations.isEmpty {
+            VStack(alignment:.leading,spacing:3) {
+                ForEach(info.declarations,id:\.self) { line in
+                    Label(line,systemImage:"info.circle").fixedSize(horizontal:false,vertical:true)
+                }
+            }.font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("video-declarations")
+        }
+    }
+}
+
 struct CreatorTeam:View {
     let guide:EpisodeGuide
+    let publication:VideoPublication?
     var body:some View {
-        if !guide.badges.isEmpty {
+        if let publication {
+            VideoPublicationBadges(info:publication,badges:guide.badges)
+        } else if !guide.badges.isEmpty {
             Text(guide.badges.joined(separator:" · ")).font(.caption.weight(.medium)).foregroundStyle(.tint)
         }
         if !guide.team.isEmpty {
@@ -172,6 +259,7 @@ struct CreatorTeam:View {
 struct PlaybackCounts:View {
     let item:Media
     let engine:Transport
+    let publication:VideoPublication?
     @Environment(\.scenePhase) private var phase
     @AppStorage("showOnlineCount") private var enabled = false
     @State private var visible = false
@@ -181,12 +269,21 @@ struct PlaybackCounts:View {
         WatchingNow(item,enabled:enabled,active:visible && phase == .active && !engine.inFullScreen,
                     ready:engine.ready,offline:engine.offline)
     }
+    @ViewBuilder private var counters:some View {
+        Label(Format.count(item.views),systemImage:"play.circle")
+        Label(Format.count(item.danmaku),systemImage:"text.bubble")
+        if let time = publication?.time {
+            if time.highlighted {
+                Text(time.label).fontWeight(.medium).padding(.horizontal,8).padding(.vertical,4)
+                    .background(.quaternary,in:.rect(cornerRadius:7))
+            } else { Text(time.label) }
+        } else if publication == nil,item.date > 0 { Text(Format.age(item.date)) }
+        if let request,observed == request,!text.isEmpty { Text(text).foregroundStyle(.tint) }
+    }
     var body:some View {
-        HStack(spacing:12) {
-            Label(Format.count(item.views),systemImage:"play.circle")
-            Label(Format.count(item.danmaku),systemImage:"text.bubble")
-            if item.date > 0 { Text(Format.age(item.date)) }
-            if let request,observed == request,!text.isEmpty { Text(text).foregroundStyle(.tint) }
+        Group {
+            if publication != nil { VideoMetaRows(gap:8) { counters } }
+            else { HStack(spacing:12) { counters } }
         }.font(.caption).foregroundStyle(.secondary)
             .onScrollVisibilityChange(threshold:0.1) { visible = $0 }
             .task(id:request) {

@@ -4,7 +4,7 @@ import Foundation
 
 enum PeopleKind: String { case following = "关注", fans = "粉丝", blocked = "黑名单" }
 enum Listing: Hashable {
-    case area(Int, String), rank(Int, String), weekly(Int), precious, live(Int, Int, String), liveFollowing
+    case area(Int, String), rank(Int, String), weekly(Int), precious, popularVideos, live(Int, Int, String), liveFollowing
     case people(Int, PeopleKind), liked(Int), following(Int, Int)
     case series(Int, Int, Bool, String)
     var title: String {
@@ -13,6 +13,7 @@ enum Listing: Hashable {
         case .rank(_,let title): return title + "排行榜"
         case .weekly(let number): return "每周必看 · 第 \(number) 期"
         case .precious: return "入站必刷"
+        case .popularVideos: return "综合热门"
         case .liveFollowing: return "关注的直播"
         case .people(_,let kind): return kind.rawValue
         case .liked: return "点赞视频"
@@ -88,6 +89,8 @@ extension Service {
             } else { rows = try await request(.getRankingVideos, ["rid":String(id),"type":"all"])["list"].list }
         case .weekly(let id):
             rows = try await request(.getWeeklySeriesVideos, ["number":String(id)])["list"].list
+        case .popularVideos:
+            return try await channel(.popular,index:max(0,page-1))
         case .precious:
             rows = try await request(.getPopularPreciousVideos)["list"].list
         case .live(let parent,let child,_):

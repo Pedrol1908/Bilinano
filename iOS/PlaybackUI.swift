@@ -469,6 +469,8 @@ struct VideoIntroduction:View {
     @Binding var choice:Bool?
     @Binding var tagBounds:CGRect
     @Binding var route:DescriptionDestination?
+    var videoCode:String? = nil
+    @State private var copiedCode:String?
     @State private var measuredIntro:IntroTextLayout?
     @AppStorage("videoInfoDefaultExpanded") private var expandByDefault = false
     private func chip(_ tag:DetailTag) -> some View {
@@ -486,7 +488,7 @@ struct VideoIntroduction:View {
     }
 
     var body:some View {
-        if !text.characters.isEmpty || !tags.isEmpty {
+        if !text.characters.isEmpty || !tags.isEmpty || videoCode != nil {
             Button {
                 expanded.wrappedValue.toggle()
             } label: {
@@ -501,6 +503,24 @@ struct VideoIntroduction:View {
             .accessibilityValue(expanded.wrappedValue ? "已展开" : "已收起")
             if expanded.wrappedValue {
                 VStack(alignment:.leading,spacing:12) {
+                    if let videoCode,videoCode == item.bv {
+                        Button {
+                            UIPasteboard.general.string = videoCode
+                            copiedCode = videoCode
+                            AccessibilityNotification.Announcement("已复制 BV 号").post()
+                        } label: {
+                            Label(copiedCode == videoCode ? "已复制 " + videoCode : videoCode,
+                                  systemImage:copiedCode == videoCode ? "checkmark" : "doc.on.doc")
+                                .font(.footnote.monospacedDigit()).frame(minHeight:42)
+                        }
+                        .accessibilityIdentifier("video-copy-bvid")
+                        .accessibilityLabel("复制 BV 号 " + videoCode)
+                        .task(id:copiedCode) {
+                            guard copiedCode == videoCode else { return }
+                            do { try await Task.sleep(for:.seconds(2)) } catch { return }
+                            if copiedCode == videoCode { copiedCode = nil }
+                        }
+                    }
                     if !text.characters.isEmpty {
                         IntroPassage(text:text,measurement:$measuredIntro)
                             .frame(maxWidth:.infinity,alignment:.leading)
@@ -1466,7 +1486,7 @@ struct DetailPlayer: View {
             if landscapePage != nil { openLandscapeComments() } else { portraitDiscussion = true }
         case .related: drawerOpen = true
         case .audio:
-            guard !engine.offline,entry.episode == 0,entry.kind == .video else { return }
+            guard entry.episode == 0,entry.kind == .video else { return }
             listenToVideo()
         case .cast: if !engine.offline { projectionPanel = true }
         case .sponsor: sponsorCompose = true
@@ -1493,9 +1513,16 @@ struct DetailPlayer: View {
     }
     private func listenToVideo() {
         let input = entry
+        guard let position = engine.listeningPosition(input) else {
+            engine.notice = "当前视频尚未就绪或缓存已锁定，请重新选择后再试"
+            return
+        }
+        let cached = engine.offline
+        let online = engine.onlineRequested
         engine.stop()
         close()
-        library.enqueue(input,play:true)
+        if cached { library.listenFromCache(input,jump:position) }
+        else { library.enqueue(input,play:true,jump:position,online:online) }
     }
 
     private var playbackSheets:some View {
@@ -2184,14 +2211,15 @@ struct DetailPlayer: View {
                 #if DEBUG && targetEnvironment(simulator)
                 .accessibilityIdentifier(observedDragCancel ? "video-detail-after-cancel" : "video-detail-title")
                 #endif
-            PlaybackCounts(item:entry,engine:engine)
+            let publication = engine.episodeGuide.publication(for:entry,online:engine.detailConfirmed && !engine.offline)
+            PlaybackCounts(item:entry,engine:engine,publication:publication)
             if !engine.sponsorSegments.isEmpty {
                 Button { sponsorCompose = true } label: {
                     Label("空降助手 · \(engine.sponsorSegments.count) 个片段",systemImage:"forward.end")
                 }.font(.footnote)
             }
             if engine.sponsorMuted { Label("片段静音中",systemImage:"speaker.slash").font(.caption) }
-            CreatorTeam(guide:engine.episodeGuide)
+            CreatorTeam(guide:engine.episodeGuide,publication:publication)
             if let reactionError, target != nil {
                 HStack {
                     Text(reactionError).foregroundStyle(.secondary)
@@ -2213,7 +2241,7 @@ struct DetailPlayer: View {
             .onDisappear { chapterBounds = .zero }
             let rich = engine.episodeGuide.descriptionText
             VideoIntroduction(item:entry,text:rich.characters.isEmpty ? VideoInfoPolicy.linkedDescription(entry.details) : rich,
-                              tags:tags,choice:expandIntro,tagBounds:$tagBounds,route:$descriptionRoute)
+                              tags:tags,choice:expandIntro,tagBounds:$tagBounds,route:$descriptionRoute,videoCode:publication?.bv)
         }
     }
     private var actionBar: some View {
@@ -2334,7 +2362,7 @@ struct DetailPlayer: View {
                 LazyHStack {
                     ForEach(engine.parts) { part in
                         Button(part.title) {
-                            if part.id != entry.cid { engine.start(engine.original ?? item,library:library,part:part.id,continuing:true) }
+                            if part.id != entry.cid { engine.start(engine.original ?? item,library:library,part:part.id,continuing:true,cacheOnly:engine.offline) }
                         }.disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)
                             .buttonStyle(.bordered).tint(part.id == entry.cid ? Color.accentColor : .secondary)
                             .lineLimit(1).font(.footnote).frame(maxWidth: 240)
@@ -2386,7 +2414,7 @@ struct Listen: View {
                                 Text("音频输出").font(.footnote)
                                 SystemRoutePicker(video:false).frame(width:44,height:44)
                             }
-                            if engine.ready && engine.episodeGuide.available && !library.listeningLater {
+                            if engine.ready && engine.episodeGuide.available && !library.temporaryListening {
                                 Button { selectingEpisode = true } label: { Label("选集与合集",systemImage:"list.number") }
                                     .buttonStyle(.borderless)
                             }
@@ -2409,12 +2437,17 @@ struct Listen: View {
                         }.padding(.vertical, 10)
                     }
                 }
-                if library.listeningLater {
+                if library.listeningOffline {
+                    Section {
+                        Button("结束离线收听并返回原队列") { library.endWatchQueue() }
+                    } footer: { Text("只播放本机同组缓存，按播放器的播完行为续播。原听视频队列已保留。") }
+                } else if library.listeningLater {
                     Section {
                         Button("结束稍后再看并返回原队列") { library.endWatchQueue() }
                     } footer: { Text("按打开时已显示的顺序播放，到最后一项停止。原听视频队列已保留。") }
                 }
-                Section(library.listeningLater ? "稍后再看 · \(library.queue.count) 项" : "播放队列") {
+                Section(library.listeningOffline ? "离线收听 · \(library.queue.count) 项" :
+                        library.listeningLater ? "稍后再看 · \(library.queue.count) 项" : "播放队列") {
                     if library.queue.isEmpty { Empty("长按视频卡片，选择「加入听视频」", "headphones") }
                     ForEach(library.queue, id: \.key) { item in
                         Button { library.listen(item) } label: {
@@ -2424,7 +2457,9 @@ struct Listen: View {
                                 Spacer()
                                 if item.key == engine.original?.key { Image(systemName: "waveform").foregroundStyle(.tint) }
                             }
-                        }.buttonStyle(.plain).swipeActions { Button("移除", role: .destructive) { library.removeQueued(item) } }
+                        }.buttonStyle(.plain).swipeActions {
+                            if !library.listeningOffline { Button("移除", role: .destructive) { library.removeQueued(item) } }
+                        }
                     }
                 }
             }

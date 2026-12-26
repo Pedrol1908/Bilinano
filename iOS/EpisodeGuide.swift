@@ -26,6 +26,15 @@ struct EpisodeGuide:Sendable {
         let role:String
         var id:Int { author.mid }
     }
+    // Shared by the portrait pager and regular collection sheet.
+    static func toggling(_ id:Int,in current:[Int]) -> [Int] {
+        guard id > 0 else { return current }
+        if current.contains(id) { return current.filter { $0 != id } }
+        return Array(current.suffix(127)) + [id]
+    }
+    static func exactPart(online:Bool,portrait:Bool,explicit:Bool) -> Bool {
+        online || (portrait && explicit)
+    }
     var groups:[Group] = []
     private(set) var collectionID = 0
     private(set) var published:[Row] = []
@@ -33,6 +42,11 @@ struct EpisodeGuide:Sendable {
     var intro = ""
     var team:[Contributor] = []
     var badges:[String] = []
+    private var publication:VideoPublication?
+    func publication(for media:Media,online:Bool) -> VideoPublication? {
+        guard online,media.kind == .video,media.episode == 0,publication?.bv == media.bv else { return nil }
+        return publication
+    }
     var coinLimit = 2
     var descriptionText = AttributedString()
     var hasParts:Bool { groups.first?.id == -1 }
@@ -42,9 +56,12 @@ struct EpisodeGuide:Sendable {
     init() {}
     init(_ raw:Wire, media:Media, parts:[Part]) {
         descriptionText = VideoInfoPolicy.richDescription(raw["desc_v2"].list,fallback:media.details)
+        publication = VideoPublication(raw,media:media)
         coinLimit = raw["copyright"].int == 2 ? 1 : 2
         if raw["is_upower_exclusive"].yes {
             badges.append(raw["is_upower_preview"].yes ? "充电专属 · 可试看" : "充电专属")
+        } else if publication != nil,media.interactive == true {
+            badges.append("互动视频")
         }
         let staff = raw["staff"].list
         if raw["rights"]["is_cooperation"].yes || !staff.isEmpty { badges.append("联合投稿") }
@@ -212,6 +229,129 @@ struct EpisodeGuide:Sendable {
             if flags["pay"].int > 0 || flags["arc_pay"].int > 0 { return "付费" }
         }
         return String(episode["badge"].text.trimmed.prefix(18))
+    }
+}
+
+// VideoHonorNavigationPolicyTest: use the explicit week, then the Bili
+// URL, then the displayed text. Unknown redirects never open arbitrary hosts.
+struct VideoHonor:Hashable,Sendable {
+    enum Destination:Hashable,Sendable {
+        case precious,weekly(Int?),ranking,popular,web(URL)
+    }
+    let text:String
+    let destination:Destination
+
+    private static func positive(_ text:String) -> Int? {
+        guard let number = VideoActionCount.parse(text).intValue,number > 0,number <= Int(Int32.max) else { return nil }
+        return number
+    }
+    private static func week(_ link:String,caption:String) -> Int? {
+        if let url = URLComponents(string:link),let host = url.host?.lowercased(),
+           url.user == nil,url.password == nil {
+            let path = url.path.split(separator:"/").map(String.init)
+            let app = url.scheme == "bilibili" && host == "popular" && path == ["weekly"]
+            let web = link.biliLink != nil && ["www.bilibili.com","m.bilibili.com","bilibili.com"].contains(host)
+                && path == ["v","popular","weekly"]
+            if app || web {
+                for key in ["number","num"] {
+                    if let raw = url.queryItems?.first(where:{ $0.name == key })?.value,let number = positive(raw) {
+                        return number
+                    }
+                }
+            }
+        }
+        if let range = caption.range(of:#"第\s*[0-9]+\s*期"#,options:.regularExpression) {
+            return positive(String(caption[range].filter { $0.isNumber }))
+        }
+        return nil
+    }
+    init?(_ data:Wire,aid:Int) {
+        if let origin = data["aid"].actionCount.intValue,origin > 0,aid > 0,origin != aid { return nil }
+        let name = data["honor_name"].text.plain.trimmed
+            .replacingOccurrences(of:#"第\s*([0-9]+)\s*([期名])"#,with:"第$1$2",options:.regularExpression)
+        let url = data["honor_url"].text.trimmed
+        let detail = data["desc"].text.trimmed
+        switch data["type"].actionCount.intValue ?? 0 {
+        case 1: text = name.or("入站必刷收录"); destination = .precious
+        case 2:
+            let explicit = data["weekly_recommend_num"].actionCount.intValue.flatMap { Self.positive(String($0)) }
+            let number = explicit ?? Self.week(url,caption:name + " " + detail)
+            text = name.or(explicit.map { "第\($0)期每周必看" } ?? "每周必看")
+            destination = .weekly(number)
+        case 3:
+            text = name.or(Self.positive(detail).map { "全站排行榜最高第\($0)名" } ?? "全站排行榜上榜作品")
+            destination = .ranking
+        case 4: text = name.or("热门"); destination = .popular
+        default:
+            guard !name.isEmpty,let safe = url.biliLink,safe.user == nil,safe.password == nil else { return nil }
+            text = name
+            destination = .web(safe)
+        }
+    }
+}
+
+// Title and stats use precise local time. News also includes a relative
+// label for recent publications, never a duplicate abbreviated date.
+struct VideoPublishTime:Equatable,Sendable {
+    let label:String
+    let highlighted:Bool
+    private static let areas = ["资讯","热点","环球","社会","新闻","时政"]
+    private static let words = ["时政","新闻","快讯","发布会","记者会","回应","通报","局势","突发","声明","公告",
+        "联合国","白宫","国务院","外交部","国防部","两会","俄乌","巴以","选举"]
+
+    init?(stamp:Int,partition:String,title:String,now:Date = .now,zone:TimeZone = .current) {
+        guard (1...253_402_300_799).contains(stamp),now.timeIntervalSince1970.isFinite else { return nil }
+        let date = Date(timeIntervalSince1970:Double(stamp))
+        var calendar = Calendar(identifier:.gregorian)
+        calendar.timeZone = zone
+        let components = calendar.dateComponents([.year,.month,.day,.hour,.minute],from:date)
+        guard let year = components.year,let month = components.month,let day = components.day,
+              let hour = components.hour,let minute = components.minute else { return nil }
+        let clock = String(format:"%02d:%02d",hour,minute)
+        let precise = String(format:"%04d-%02d-%02d ",year,month,day) + clock
+        highlighted = Self.areas.contains { partition.contains($0) } || Self.words.contains { title.contains($0) }
+        guard highlighted else { label = precise; return }
+        let elapsed = max(0,now.timeIntervalSince(date))
+        let relative:String
+        if elapsed < 60 { relative = "刚刚" }
+        else if elapsed < 3600 { relative = "\(Int(elapsed / 60))分钟前" }
+        else if elapsed < 86400 { relative = "\(Int(elapsed / 3600))小时前" }
+        else {
+            let days = calendar.dateComponents([.day],from:calendar.startOfDay(for:date),to:calendar.startOfDay(for:now)).day ?? 4
+            if days == 1 { relative = "昨天 " + clock }
+            else if (2...3).contains(days) { relative = "\(days)天前" }
+            else { relative = "" }
+        }
+        label = "发布时间 " + (relative.isEmpty ? "" : relative + "  ·  ") + precise
+    }
+}
+
+struct VideoPublication:Sendable {
+    let bv:String
+    let partition:String
+    let area:Int?
+    let time:VideoPublishTime?
+    let honors:[VideoHonor]
+    let declarations:[String]
+    init?(_ raw:Wire,media:Media) {
+        guard media.kind == .video,media.episode == 0,media.bv.count == 12,
+              raw["bvid"].text == media.bv else { return nil }
+        bv = media.bv
+        let name = raw["tname"].text.plain.trimmed
+        partition = name
+        let id = raw["tid"].actionCount.intValue ?? 0
+        area = !name.isEmpty && (1...Int(Int32.max)).contains(id) ? id : nil
+        time = VideoPublishTime(stamp:raw["pubdate"].actionCount.intValue ?? 0,partition:name,title:media.title)
+        var found = Set<VideoHonor>()
+        honors = raw["honor_reply"]["honor"].list.compactMap { row -> VideoHonor? in
+            guard let item = VideoHonor(row,aid:media.aid),found.insert(item).inserted else { return nil }
+            return item
+        }
+        let message = raw["argue_info"]["argue_msg"].text.plain.trimmed
+        let warning = "未经作者授权，请勿转载"
+        var lines = message.isEmpty ? [] : [message]
+        if raw["rights"]["no_reprint"].actionCount.intValue == 1,message != warning { lines.append(warning) }
+        declarations = lines
     }
 }
 

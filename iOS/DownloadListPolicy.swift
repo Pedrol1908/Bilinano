@@ -200,15 +200,15 @@ enum DownloadList {
 
     static func episodeIndex(_ text: String) -> Int {
         let trimmed = text.trimmed
-        if let first = trimmed.first, first == "P" || first == "p" {
-            let digits = trimmed.dropFirst().prefix { $0.isNumber }
+        if let range = trimmed.range(of:"^[Pp][0-9]+\\b",options:.regularExpression) {
+            let digits = trimmed[range].filter(\.isNumber)
             if let value = Int(digits), value > 0 { return value }
         }
         if let range = trimmed.range(of: "第\\s*(\\d+)\\s*[集话讲章回期]", options: .regularExpression) {
             let digits = trimmed[range].filter(\.isNumber)
             if let value = Int(digits), value > 0 { return value }
         }
-        if let range = trimmed.range(of: "[Ee][Pp]?\\s*(\\d+)", options: .regularExpression) {
+        if let range = trimmed.range(of: "\\b[Ee][Pp]?\\s*(\\d+)\\b", options: .regularExpression) {
             let digits = trimmed[range].filter(\.isNumber)
             if let value = Int(digits), value > 0 { return value }
         }

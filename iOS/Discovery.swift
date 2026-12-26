@@ -190,7 +190,7 @@ struct PersonRow: View {
         }.buttonStyle(.plain)
     }
 }
-private struct Weekly: View {
+struct Weekly: View {
     var body: some View {
         RemoteBlock(api: .getWeeklySeriesList) { data in
             List {

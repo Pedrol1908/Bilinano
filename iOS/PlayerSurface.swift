@@ -368,6 +368,8 @@ struct PlayerSurface: View {
     @AppStorage("chapterPosition") private var position = 1
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("jumpSeconds") private var step = 10
+    @AppStorage("doubleTapBackwardSeconds") private var backwardSeconds = 0
+    @AppStorage("doubleTapForwardSeconds") private var forwardSeconds = 0
     @State private var visible = true
     @State private var revision = 0
     @State private var drag: TimelineDrag?
@@ -384,7 +386,8 @@ struct PlayerSurface: View {
         PlayerSurfacePolicy.hideDelay(timeout,playing:engine.playing && !engine.buffering,
             accessible:voiceOver || focus,active:phase == .active && preview == nil)
     }
-    private var amount: Int { (1...300).contains(step) ? step : 10 }
+    private var backStep:Int { PlayerTap.seconds(backwardSeconds,legacy:step) }
+    private var forwardStep:Int { PlayerTap.seconds(forwardSeconds,legacy:step) }
     private func reveal() { visible = true; revision &+= 1 }
     private func exit() {
         if expanded { expanded = false; reveal() } else { close() }
@@ -434,7 +437,7 @@ struct PlayerSurface: View {
     }
     private var center: some View {
         HStack(spacing:32) {
-            button("gobackward","快退 \(amount) 秒") { engine.seek(engine.clock - Double(amount)) }
+            button("gobackward","快退 \(backStep) 秒") { engine.seek(engine.clock - Double(backStep)) }
                 .background(.black.opacity(0.36),in:.circle)
             Button {
                 engine.toggle()
@@ -445,7 +448,7 @@ struct PlayerSurface: View {
                     .contentShape(Rectangle())
             }.accessibilityLabel(engine.playing ? "暂停" : "播放").accessibilityIdentifier("pai-play")
                 .accessibilityFocused($focus)
-            button("goforward","快进 \(amount) 秒") { engine.seek(engine.clock + Double(amount)) }
+            button("goforward","快进 \(forwardStep) 秒") { engine.seek(engine.clock + Double(forwardStep)) }
                 .background(.black.opacity(0.36),in:.circle)
         }
     }

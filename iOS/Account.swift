@@ -223,6 +223,7 @@ struct SettingsPage: View {
     @AppStorage("remember") private var remember = true
     @AppStorage("videoDetailBGM") private var showDetailBGM = false
     @AppStorage("videoInfoDefaultExpanded") private var expandInfo = false
+    @AppStorage("video_argue_msg_shown") private var showDeclarations = true
     @AppStorage("showOnlineCount") private var online = false
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("opacity") private var opacity = 0.9
@@ -291,6 +292,7 @@ struct SettingsPage: View {
                     Toggle("播放页显示在线人数",isOn:$online)
                     Toggle("默认展开视频简介和标签",isOn:$expandInfo)
                     Toggle("在视频标签中显示配乐",isOn:$showDetailBGM)
+                    Toggle("显示视频声明与禁止转载提示",isOn:$showDeclarations)
                     Toggle("显示弹幕", isOn: $danmaku)
                     NavigationLink("音质与视频编码") { TrackSettings() }
                     NavigationLink("字幕偏好与样式") { CaptionAppearance() }

@@ -229,6 +229,9 @@ struct PlaybackGestures: View {
     @AppStorage("continueRelated") private var related = false
     @AppStorage("prefetchVideo") private var prefetchVideo = false
     @AppStorage("doubleTapSeek") private var doubleTap = false
+    @AppStorage("doubleTapBackwardSeconds") private var backwardSeconds = 0
+    @AppStorage("doubleTapForwardSeconds") private var forwardSeconds = 0
+    @AppStorage("jumpSeconds") private var legacySeconds = 10
     @AppStorage("twoFingerChapter") private var twoFingerChapter = true
     @AppStorage("fullFrame") private var frame = FrameMode.fit.rawValue
     @AppStorage("rememberFrame") private var rememberFrame = false
@@ -357,9 +360,19 @@ struct PlaybackGestures: View {
                     Text("关闭").tag(0); Text("上下滑动").tag(1); Text("左右滑动").tag(2)
                 }
                 Toggle("双击两侧快退或快进",isOn:$doubleTap)
+                if custom || doubleTap {
+                    Picker("快退时长",selection:$backwardSeconds) {
+                        Text("沿用原设置（\(PlayerTap.seconds(0,legacy:legacySeconds)) 秒）").tag(0)
+                        ForEach(PlayerTap.choices,id:\.self) { Text("\($0) 秒").tag($0) }
+                    }
+                    Picker("快进时长",selection:$forwardSeconds) {
+                        Text("沿用原设置（\(PlayerTap.seconds(0,legacy:legacySeconds)) 秒）").tag(0)
+                        ForEach(PlayerTap.choices,id:\.self) { Text("\($0) 秒").tag($0) }
+                    }
+                }
                 if custom && doubleTap { Toggle("快进后提示高能时刻或下一章",isOn:$suggest) }
                 Toggle("鼠标滚轮控制",isOn:$pointer)
-            } footer: { Text("横屏或全屏且未放大时，双指向上或向右滑动加速，反向减速。滚轮上下调整播放器音量，左右滑动调整进度。直播不支持调速和跳转。") }
+            } footer: { Text("自定义播放器双击可播放或暂停。开启两侧跳转后，播放时双击左侧或右侧 30% 区域可快退或快进。横屏或全屏且未放大时，双指向上或向右滑动加速，反向减速。滚轮上下调整播放器音量，左右滑动调整进度。直播不支持调速和跳转。") }
         }.navigationTitle("章节与播放手势")
     }
 }
@@ -1141,7 +1154,9 @@ struct NativePlayer: UIViewControllerRepresentable {
                     UserDefaults.standard.object(forKey:"twoFingerChapter") as? Bool != false
             }
             if gestureRecognizer === twice {
-                return !engine.live && (tap.view != nil || landscape || full) && UserDefaults.standard.bool(forKey:"doubleTapSeek")
+                return !engine.live && !engine.audioOnly && engine.error == nil && !UIAccessibility.isVoiceOverRunning &&
+                    PlayerTap.route(custom:tap.view != nil,full:landscape || full,
+                                    seekEnabled:UserDefaults.standard.bool(forKey:"doubleTapSeek"))
             }
             if gestureRecognizer === wheel { return pointer }
             return axis != 0 && !engine.live && (landscape || full) && controller?.videoGravity == .resizeAspect
@@ -1160,10 +1175,16 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         @objc private func doubleTap(_ gesture:UITapGestureRecognizer) {
             guard let view = gesture.view,view.bounds.width > 0 else { return }
-            let step = UserDefaults.standard.integer(forKey:"jumpSeconds")
+            guard gestureRecognizerShouldBegin(gesture) else { return }
             let x = gesture.location(in:view).x / view.bounds.width
-            switch PlayerTap.action(x:Double(x),isPlaying:engine.playing || engine.buffering,step:step == 0 ? 10 : step) {
-            case .toggle: engine.toggle()
+            let settings = UserDefaults.standard
+            switch PlayerTap.action(x:Double(x),seekEnabled:settings.bool(forKey:"doubleTapSeek"),
+                intended:engine.tapPlaybackIntent,playing:engine.playing,buffering:engine.buffering,
+                backward:settings.integer(forKey:"doubleTapBackwardSeconds"),
+                forward:settings.integer(forKey:"doubleTapForwardSeconds"),legacy:settings.integer(forKey:"jumpSeconds")) {
+            case .toggle:
+                if engine.tapPlaybackIntent && engine.buffering { engine.pause() }
+                else { engine.toggle() }
             case .seek(let seconds):
                 engine.doubleTapSeek(seconds,custom:tap.view != nil)
                 engine.showFeedback(.message("\(seconds > 0 ? "+" : "")\(seconds) 秒",

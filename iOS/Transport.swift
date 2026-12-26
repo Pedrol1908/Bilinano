@@ -617,10 +617,18 @@ import Network
         return id > 0 ? "season:\(id)" : "video:\(source.bv)"
     }
     var reversedSeason:Bool {
+        if episodeGuide.collectionID > 0,let library,historyScope == library.historyScope {
+            return library.descending(episodeGuide.collectionID)
+        }
         guard let seasonKey else { return false }
         return reversedCollections.contains(seasonKey)
     }
     func reverseSeason() {
+        if episodeGuide.collectionID > 0 {
+            guard let library,historyScope == library.historyScope else { return }
+            library.reverseCollection(episodeGuide.collectionID)
+            return
+        }
         guard let seasonKey else { return }
         if let index = reversedCollections.firstIndex(of:seasonKey) {
             reversedCollections.remove(at:index)
@@ -793,6 +801,7 @@ import Network
         suggestionTimer = nil
         jumpSuggestion = nil
     }
+    var tapPlaybackIntent:Bool { requestedPlay && !interruption.active && displacedIntent == nil }
     func doubleTapSeek(_ seconds:Int,custom:Bool) {
         guard ready,!live,!controlsLocked,!inPictureInPicture,storyPrompt == nil,!storySwitching else { return }
         seek(clock + Double(seconds))
@@ -1555,6 +1564,39 @@ import Network
         return data
     }
     private(set) var onlineRequested = false
+    @ObservationIgnored private var cachedAdvance:Task<Void,Never>?
+    func listeningPosition(_ target:Media) -> Int? {
+        guard let source,let library,ready,!busy,!live,!audioOnly,error == nil,
+              source.key == target.key,source.cid > 0,library.activeVideo === self,
+              historyScope == library.historyScope,owner == library.account?.id,
+              !offline || (!library.privacy.locked && library.stored.contains(where:{ $0.id == source.key })) else { return nil }
+        samplePosition()
+        return OfflineParts.listenPosition(from:source,to:target,seconds:clock,duration:duration)
+    }
+    private nonisolated static func checkedParts(_ item:Media,stored:[SavedVideo]) async -> [Media] {
+        OfflineParts.queue(item,stored:stored) { !Task.isCancelled && $0.playableFiles }
+    }
+    // OfflineVideoPlayerScreen rebuilds on completion as well as on entry.
+    // Keep file I/O out of rendering and reject stale scans after an account,
+    // episode, or cache index change.
+    private func playableParts(_ item:Media,library:Library) async throws -> [Media] {
+        let token = iteration
+        while true {
+            try Task.checkCancellation()
+            let revision = library.storedRevision
+            let rows = await Self.checkedParts(item,stored:library.stored)
+            try Task.checkCancellation()
+            guard iteration == token,source?.key == item.key,historyScope == library.historyScope,
+                  owner == library.account?.id else { throw CancellationError() }
+            guard !library.privacy.locked else { throw Failure("缓存已锁定，请解锁后再试") }
+            if revision == library.storedRevision { return rows }
+        }
+    }
+    private func installParts(_ rows:[Media],current:Media,library:Library) {
+        parts = OfflineParts.parts(rows)
+        episodeGuide = EpisodeGuide(Wire(),media:current,parts:parts)
+        if audioOnly { library.refreshOfflineQueue(rows,current:current) }
+    }
     var canLeaveCache:Bool {
         guard offline,!busy,!live,!audioOnly,!inPictureInPicture,!usingProjection,!storySwitching,
               !controlsLocked,let source,let library,!library.privacy.locked,
@@ -1748,11 +1790,11 @@ import Network
             if explicitPart { return PlayerRestart.position(Double(saved),duration:Double(resolved.duration)) ?? 0 }
             return saved
         }
-        if !onlineRequested,!library.privacy.locked,let copy = library.stored.first(where: { $0.id == input.key }) {
+        if !onlineRequested,!library.privacy.locked,library.stored.contains(where:{ $0.id == input.key }) {
             offline = true
             stage = "offline"
-            guard CacheJob.valid(copy.item),FileManager.default.isReadableFile(atPath:copy.video.path),
-                  copy.audio.map({ FileManager.default.isReadableFile(atPath:$0.path) }) ?? true else {
+            let rows = try await playableParts(input,library:library)
+            guard !rows.isEmpty,let copy = library.stored.first(where:{ $0.id == input.key && $0.playableFiles }) else {
                 throw Failure(CacheJob.canPlayOnline(input) ? "离线文件缺失，可保留缓存并改用在线播放" : "离线文件缺失，请检查缓存")
             }
             localCopy = copy
@@ -1761,8 +1803,7 @@ import Network
                 subtitles.begin(copy.item,library:library,scope:historyScope)
                 subtitles.prepare(copy.resources?.availableCaptions ?? [],preferred:"",saved:copy,muted:mutedByUser || volume == 0)
             }
-            parts = OfflineParts.group(copy.item,all:library.stored.map(\.item))
-            episodeGuide = EpisodeGuide(Wire(),media:copy.item,parts:parts)
+            installParts(rows,current:copy.item,library:library)
             source = copy.item
             duration = Double(copy.item.duration)
             loadSponsorSegments(copy.item)
@@ -1799,7 +1840,8 @@ import Network
             try Task.checkCancellation()
             parts = detail.parts
             episodeGuide = detail.guide
-            let selection = try detail.playbackSelection(input,requireExact:onlineRequested)
+            let exact = EpisodeGuide.exactPart(online:onlineRequested,portrait:portraitPager,explicit:explicitPart)
+            let selection = try detail.playbackSelection(input,requireExact:exact)
             let full = selection.item
             obsoleteQueuePart = selection.obsolete
             if remember && !watchLater && !explicitPart && jump == nil {
@@ -3402,7 +3444,7 @@ import Network
         else { return }
         let next = row.part ? original ?? source : row.item
         let cid = row.item.cid
-        start(next,library:library,part:cid > 0 ? cid : nil,continuing:true)
+        start(next,library:library,part:cid > 0 ? cid : nil,continuing:true,cacheOnly:offline)
     }
 
     func changeQuality(_ q: Int) {
@@ -3521,6 +3563,7 @@ import Network
         adjustVolume(0)
     }
     func play() {
+        cachedAdvance?.cancel(); cachedAdvance = nil
         guard displacedIntent == nil else { return }
         if audioOnly,let library {
             if let current = library.mini { library.closeMini(current) }
@@ -3552,6 +3595,7 @@ import Network
         updateNowPlaying()
     }
     func pause() {
+        cachedAdvance?.cancel(); cachedAdvance = nil
         if preheated == nil || duration-clock > 1 { cancelPreheat() }
         if storyPrompt != nil || storySwitching { storyPauseVersion &+= 1 }
         vibration.pause()
@@ -3840,6 +3884,7 @@ import Network
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool) {
+        cachedAdvance?.cancel(); cachedAdvance = nil
         guard !live, value.isFinite else { return }
         if preheated == nil || duration-value > 25 { cancelPreheat() }
         clearJumpSuggestion()
@@ -3943,10 +3988,30 @@ import Network
         }
         if usingProjection { return }
         guard !live,let library,let source,owner == library.account?.id else { return }
-        if audioOnly {
+        if audioOnly && !library.listeningOffline {
             if library.queue.count > 1 { library.next(1) }
             return
         }
+        if offline,!watchLater,!portraitPager {
+            guard !interacting,!library.privacy.locked else { return }
+            cachedAdvance?.cancel()
+            cachedAdvance = Task { [weak self,weak library] in
+                guard let self,let library,
+                      let rows = try? await self.playableParts(source,library:library),
+                      !Task.isCancelled,!rows.isEmpty,self.ready,!self.busy,!self.interacting,
+                      !self.requestedPlay,!self.playing,self.pendingSeek == nil,!self.usingProjection,
+                      self.error == nil,!self.interruption.active,self.displacedIntent == nil,
+                      (self.audioOnly ? library.listener === self && library.activeVideo == nil && library.listeningOffline
+                                      : library.activeVideo === self) else { return }
+                self.cachedAdvance = nil
+                self.installParts(rows,current:source,library:library)
+                self.continuePlayback(source,library:library)
+            }
+            return
+        }
+        continuePlayback(source,library:library)
+    }
+    private func continuePlayback(_ source:Media,library:Library) {
         let prefs = UserDefaults.standard
         let configured = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
         if portraitPager {
@@ -3971,7 +4036,13 @@ import Network
         switch next {
         case .stop: return
         case .repeatCurrent: consumedCuts = []; seek(0); play()
-        case .part(let cid): start(original ?? source,library:library,jump:0,part:cid,continuing:true)
+        case .part(let cid):
+            if audioOnly {
+                guard library.listeningOffline,let next = library.queue.first(where:{ $0.cid == cid && $0.bv == source.bv }) else { return }
+                library.listen(next,jump:0)
+            } else {
+                start(original ?? source,library:library,jump:0,part:cid,continuing:true,cacheOnly:offline)
+            }
         case .entry(let index):
             guard entries.indices.contains(index),playlist.isEmpty || !library.privacy.locked else { return }
             let nextItem = entries[index]
@@ -4000,6 +4071,7 @@ import Network
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false) {
+        cachedAdvance?.cancel(); cachedAdvance = nil
         cancelPreheat()
         clearSleepPrompt()
         vibration.clear()
@@ -4258,7 +4330,7 @@ import Network
         if audioOnly {
             let index = library.queue.firstIndex { $0.key == original?.key }
             return library.queue.count > 1 && WatchPlayback.index(current:index,count:library.queue.count,
-                direction:next ? 1 : -1,wrap:!library.listeningLater) != nil ? .listen : nil
+                direction:next ? 1 : -1,wrap:!library.temporaryListening) != nil ? .listen : nil
         }
         // A part precedes the playlist. Explicit remote actions can step even
         // with auto-advance disabled, but never play an unsolicited suggestion.
@@ -4295,9 +4367,9 @@ import Network
             switch target {
             case .listen: library.next(next ? 1 : -1)
             case .part(let cid):
-                start(original ?? source,library:library,jump:0,part:cid,continuing:true,forcedPlay:true)
+                start(original ?? source,library:library,jump:0,part:cid,continuing:true,forcedPlay:true,cacheOnly:offline)
             case .video(let media,let back):
-                start(media,library:library,jump:0,part:media.cid > 0 ? media.cid : nil,continuing:true,forcedPlay:true)
+                start(media,library:library,jump:0,part:media.cid > 0 ? media.cid : nil,continuing:true,forcedPlay:true,cacheOnly:offline)
                 if back { previousQueueKey = media.key }
             }
             return true

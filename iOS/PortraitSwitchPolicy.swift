@@ -1,4 +1,178 @@
 // GPL-3.0 · PortraitPagerSwitchPolicy.kt and PortraitVideoPager.kt.
+// The recommendation store de-duplicates entire BVs. Its persisted cursor
+// must never be populated with temporary pages from an expanded collection.
+struct PortraitSeries {
+    let source:Media
+    let parts:[EpisodeGuide.Row]
+    let season:EpisodeGuide
+    let episodes:[EpisodeGuide.Row]
+    var available:Bool { !parts.isEmpty || !episodes.isEmpty }
+    var identity:String { source.key }
+    init?(source:Media,guide:EpisodeGuide,inherited:EpisodeGuide? = nil) {
+        guard source.kind == .video,!source.bv.isEmpty,source.episode == 0,source.cid > 0,
+              source.interactive != true else { return nil }
+        self.source = source
+        var cids = Set<Int>()
+        let pages = (guide.groups.first { $0.id == -1 }?.rows ?? []).filter {
+            $0.item.bv == source.bv && $0.item.cid > 0 && cids.insert($0.item.cid).inserted
+        }
+        parts = pages.count > 1 && pages.contains(where:{ $0.item.cid == source.cid }) ? pages : []
+        let resolved:EpisodeGuide
+        if guide.published.isEmpty,let inherited,inherited.published.contains(where:{ $0.item.bv == source.bv }) {
+            resolved = inherited
+        } else { resolved = guide }
+        season = resolved
+        episodes = resolved.published.contains(where:{ $0.item.bv == source.bv }) ? resolved.published : []
+    }
+    func groups(_ query:String,reverse:Bool) -> [EpisodeGuide.Group] {
+        let filtered = parts.filter { $0.matches(query.trimmed) }
+        var groups:[EpisodeGuide.Group] = []
+        if !filtered.isEmpty { groups.append(.init(id:-1,name:"分 P",rows:filtered)) }
+        if !episodes.isEmpty { groups += season.visible(collection:true,query:query,reversed:reverse) }
+        return groups
+    }
+    func includes(_ item:Media) -> Bool {
+        guard item.kind == .video,item.episode == 0,!item.bv.isEmpty,item.interactive != true,
+              item.episodeRestriction == nil else { return false }
+        if item.key == source.key { return true }
+        if parts.contains(where:{ $0.item.key == item.key }) { return true }
+        guard !episodes.isEmpty else { return false }
+        return season.groups.contains { group in
+            group.id >= 0 && group.rows.contains { row in
+                row.item.bv == item.bv && (row.item.cid == item.cid || row.item.cid == 0)
+            }
+        }
+    }
+    func video(_ row:EpisodeGuide.Row) -> Media {
+        var item = row.item
+        item.title = row.part ? row.number + " · " + row.title : row.title
+        if !row.cover.isEmpty { item.cover = row.cover }
+        if item.name.isEmpty { item.name = source.name }
+        if item.cover.isEmpty && row.part { item.cover = source.cover }
+        return item
+    }
+    // PortraitCollectionPolicy.resolvePortraitCollectionNeighbors.
+    func neighbors(includeSeason:Bool,reverse:Bool) -> (before:[Media],after:[Media]) {
+        var before:[Media] = [],after:[Media] = []
+        if let i = parts.firstIndex(where:{ $0.item.cid == source.cid }) {
+            before = parts.prefix(i).map(video)
+            after = parts.dropFirst(i+1).map(video)
+        }
+        let order = reverse ? Array(episodes.reversed()) : episodes
+        if includeSeason,let i = order.firstIndex(where:{ $0.item.bv == source.bv }) {
+            before = order.prefix(i).map(video) + before
+            after += order.dropFirst(i+1).map(video)
+        }
+        return (before,after)
+    }
+    enum End:Equatable { case feed,stop,replay,target(Media) }
+    // NextWatchSuggestion.resolveCollectionNextWatch. Display reversal
+    // changes swipe neighbors only. Completion follows publication order.
+    func end(mode:CompletionChoice,autoParts:Bool,autoList:Bool) -> End {
+        if mode == .stop { return .stop }
+        if mode == .repeatOne { return .replay }
+        if let i = parts.firstIndex(where:{ $0.item.cid == source.cid }),i+1 < parts.count {
+            guard mode != .automatic || autoParts else { return .stop }
+            return .target(video(parts[i+1]))
+        }
+        guard let i = episodes.firstIndex(where:{ $0.item.bv == source.bv }) else {
+            // Automatic continuation never falls through to a recommendation.
+            return mode == .automatic ? .stop : .feed
+        }
+        guard mode != .automatic || autoList else { return .stop }
+        guard i+1 < episodes.count || mode == .loop else { return .stop }
+        let next = video(episodes[(i+1) % episodes.count])
+        return next.key != source.key ? .target(next) : .replay
+    }
+}
+
+struct PortraitDeck {
+    private(set) var rows:[Media] = []
+    private var resolved:[String:Int] = [:]
+    private var activated = Set<Int>()
+    private(set) var inherited:EpisodeGuide?
+    private var received = 0
+    // Subsequent feed responses are cumulative. A late response cannot
+    // remove expanded pages or introduce a second copy of the same BV.
+    mutating func append(_ recommendations:[Media]) {
+        guard received < recommendations.count else { return }
+        var existing = Set(rows.map(\.id))
+        for item in recommendations.dropFirst(received) where existing.insert(item.id).inserted {
+            rows.append(item)
+        }
+        if initialBV == nil { initialBV = rows.first?.bv }
+        received = recommendations.count
+    }
+    func cid(_ row:Media) -> Int? {
+        row.cid > 0 ? row.cid : resolved[row.key]
+    }
+    func owns(_ original:Media?,slot:Media) -> Bool {
+        guard let original else { return false }
+        return original.key == slot.key ||
+            (original.bv == slot.bv && original.cid > 0 && original.cid == cid(slot))
+    }
+    mutating func confirm(_ current:Media,slot:Media) {
+        if current.cid > 0,current.bv == slot.bv,slot.cid == 0 { resolved[slot.key] = current.cid }
+    }
+    private mutating func activate(_ series:PortraitSeries) {
+        guard !series.episodes.isEmpty else { return }
+        if series.season.collectionID > 0 { activated.insert(series.season.collectionID) }
+        inherited = series.season
+    }
+    // Resolve the original CID-less recommendation as an alias, keeping
+    // its existing scroll identity, AVKit host and saved snapshot intact.
+    @discardableResult mutating func expand(_ series:PortraitSeries,at slot:Media,enabled:Bool,reverse:Bool) -> Int {
+        guard let i = rows.firstIndex(where:{ $0.key == slot.key }),series.source.bv == slot.bv,
+              slot.cid == 0 || slot.cid == series.source.cid else { return 0 }
+        confirm(series.source,slot:slot)
+        guard enabled,series.available else { return 0 }
+        let include = slot.bv == initialBV || activated.contains(series.season.collectionID)
+        if include { activate(series) }
+        let plan = series.neighbors(includeSeason:include,reverse:reverse)
+        var keys = Set(rows.map(\.key))
+        var unknown = Set<String>()
+        for row in rows where row.cid <= 0 {
+            if let part = cid(row) { keys.insert(row.id + "#" + String(part)) }
+            else { unknown.insert(row.bv) }
+        }
+        var videos = Set(rows.map(\.bv))
+        func unique(_ video:Media) -> Bool {
+            guard video.kind == .video,video.episode == 0,video.interactive != true,
+                  !video.bv.isEmpty,video.episodeRestriction == nil,!unknown.contains(video.bv),
+                  video.cid > 0 || !videos.contains(video.bv),keys.insert(video.key).inserted else { return false }
+            videos.insert(video.bv)
+            if video.cid == 0 { unknown.insert(video.bv) }
+            return true
+        }
+        let before = plan.before.filter(unique)
+        let after = plan.after.filter(unique)
+        if !after.isEmpty { rows.insert(contentsOf:after,at:i+1) }
+        if !before.isEmpty { rows.insert(contentsOf:before,at:i) }
+        return before.count
+    }
+    private var initialBV:String?
+    // Tapping an episode activates that season even on a recommendation.
+    // Exact BV+CID takes priority. An unresolved slot can take a known CID,
+    // but a different known part of the same BV must not steal the tap.
+    mutating func select(_ target:Media,from key:String,series:PortraitSeries) -> String? {
+        guard let origin = rows.firstIndex(where:{ $0.key == key }),
+              rows[origin].bv == series.source.bv,cid(rows[origin]) == series.source.cid,
+              target.key != series.source.key,series.includes(target) else { return nil }
+        activate(series)
+        if target.cid > 0,let item = rows.first(where:{ $0.bv == target.bv && cid($0) == target.cid }) {
+            return item.key == key ? nil : item.key
+        }
+        if let item = rows.first(where:{ $0.bv == target.bv && (target.cid <= 0 || cid($0) == nil) }) {
+            guard item.key != key else { return nil }
+            confirm(target,slot:item)
+            return item.key
+        }
+        guard !rows.contains(where:{ $0.key == target.key }) else { return nil }
+        rows.insert(target,at:origin+1)
+        return target.key
+    }
+}
+
 // One value per feed session. Keys are Media.key (BV and CID), not array indices.
 struct PortraitSwitchPolicy {
     struct Snapshot:Equatable {
@@ -90,6 +264,14 @@ struct PortraitSwitchPolicy {
               let previous = Int(current[1]),previous >= 0,let cid = Int(target[1]),cid > 0 else { return false }
         return cid != previous
     }
+
+    mutating func handoff(from source:String,to next:String,keys:[String],completed:Bool) -> Bool {
+        guard committed == source,next != source,suspended == nil,advanceTarget == nil,
+              keys.contains(next) else { return false }
+        if completed { advanceTarget = next }
+        return true
+    }
+    mutating func cancelHandoff() { advanceTarget = nil }
 
     // PortraitPlaybackAdvancePolicy.kt and PlaybackCompletionPolicy.kt.
     // A page request does not transfer ownership until the scroll settles.

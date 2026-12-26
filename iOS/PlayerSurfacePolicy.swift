@@ -209,7 +209,7 @@ enum PlayerHeaderItem:String, CaseIterable, Sendable {
         let actions = priority.filter { item in
             guard available.contains(item),item.shown(full:true,simplified:false,visible:visible) else { return false }
             switch item {
-            case .audio: return !portrait && !offline && ugc
+            case .audio: return !portrait && ugc
             case .cast: return !portrait && !offline
             case .summary,.dislike: return !offline && ugc
             case .send,.like,.coin,.favorite,.handoff: return !offline

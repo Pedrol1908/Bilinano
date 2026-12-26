@@ -14,6 +14,17 @@ extension SavedVideo {
     var folder: URL { LibraryFiles.folder.appendingPathComponent(id) }
     var video: URL { folder.appendingPathComponent("video.mp4") }
     var audio: URL? { separateAudio ? folder.appendingPathComponent("audio.m4a") : nil }
+    var playableFiles:Bool {
+        func readable(_ file:URL) -> Bool {
+            let manager = FileManager.default
+            guard manager.isReadableFile(atPath:file.path),
+                  let attrs = try? manager.attributesOfItem(atPath:file.path),
+                  (attrs[.type] as? FileAttributeType) == .typeRegular,
+                  let bytes = attrs[.size] as? NSNumber else { return false }
+            return bytes.int64Value > 0
+        }
+        return CacheJob.valid(item) && readable(video) && (audio.map(readable) ?? true)
+    }
 }
 
 enum LibraryFiles {
@@ -33,6 +44,7 @@ private struct Shelf: Codable {
     var notes: [Memo] = []
     var queue: [Media] = []
     var lastListen:ListenBookmark?
+    var descendingSeasons:[Int]?
     var terms: [String] = []
 }
 
@@ -59,6 +71,20 @@ private struct Shelf: Codable {
     // actor serializes edits and atomic writes, including the final selection.
     private var savedVideoQueue = VideoUpNext()
     private var temporaryVideoQueue = VideoUpNext()
+    private var privateDescending:[Int] = []
+    func descending(_ id:Int) -> Bool {
+        guard id > 0,!privacy.locked else { return false }
+        return (queueIsPrivate ? privateDescending : shelf.descendingSeasons ?? []).contains(id)
+    }
+    func reverseCollection(_ id:Int) {
+        guard id > 0,!privacy.locked else { return }
+        if queueIsPrivate {
+            privateDescending = EpisodeGuide.toggling(id,in:privateDescending)
+        } else {
+            shelf.descendingSeasons = EpisodeGuide.toggling(id,in:shelf.descendingSeasons ?? [])
+            save()
+        }
+    }
     private var queueIsPrivate:Bool { UserDefaults.standard.bool(forKey:"privateMode") }
     private var queueFile:String {
         #if DEBUG && targetEnvironment(simulator)
@@ -72,6 +98,7 @@ private struct Shelf: Codable {
     }
     func resetTemporaryQueue() {
         temporaryVideoQueue = VideoUpNext()
+        privateDescending = []
         seasonPlayback = nil
     }
     func editVideoQueue(scope:HistoryScope,revision:UUID,_ change:(inout VideoUpNext)->Void) {
@@ -144,7 +171,10 @@ private struct Shelf: Codable {
     var notes: [Memo] { shelf.notes }
     private var watchQueue:[Media]?
     var listeningLater:Bool { watchQueue != nil }
-    var queue: [Media] { watchQueue ?? shelf.queue }
+    private var offlineQueue:[Media]?
+    var listeningOffline:Bool { offlineQueue != nil }
+    var temporaryListening:Bool { listeningOffline || listeningLater }
+    var queue: [Media] { offlineQueue ?? watchQueue ?? shelf.queue }
     var terms: [String] { shelf.terms }
     var tab = 0
     private(set) var homeReturn = UUID()
@@ -167,7 +197,10 @@ private struct Shelf: Codable {
         try? LibraryFiles.write(posted,name:"comments-\(me.id).json")
     }
     var message: String?
-    var stored = LibraryFiles.read([SavedVideo].self, name: "offline.json") ?? []
+    @ObservationIgnored private(set) var storedRevision = UUID()
+    var stored = LibraryFiles.read([SavedVideo].self, name: "offline.json") ?? [] {
+        didSet { storedRevision = UUID() }
+    }
     private(set) var cacheJobs:[CacheJob] = {
         let jobs = LibraryFiles.read([CacheJob].self,name:"cache-queue.json") ?? []
         var seen = Set<String>()
@@ -380,7 +413,7 @@ private struct Shelf: Codable {
         entries.removeAll { $0.key == row.key }
         entries.insert(row, at:0)
         history = Array(entries.prefix(400))
-        if let listenID,!listeningLater,let queued = shelf.queue.first(where:{ $0.key == listenID }),
+        if let listenID,!temporaryListening,let queued = shelf.queue.first(where:{ $0.key == listenID }),
            queued.bv == item.bv,queued.episode == item.episode {
             shelf.lastListen = ListenBookmark(scope:scope,queueID:listenID,itemID:item.key)
             if alternateShelf != nil { save() }
@@ -424,6 +457,7 @@ private struct Shelf: Codable {
         guard account != nil,!privacy.locked else { return }
         let items = displayed.filter { $0.kind == .video }.distinct()
         guard let first = items.first else { return }
+        if listeningOffline { endWatchQueue() }
         watchQueue = items
         openListenTab()
         listen(first)
@@ -431,18 +465,34 @@ private struct Shelf: Codable {
     func endWatchQueue() {
         listener.stop()
         watchQueue = nil
+        offlineQueue = nil
         listener.watchLater = false
     }
-    func enqueue(_ item: Media, play: Bool = false) {
+    // A cache handoff is transient. Never put the user's existing online
+    // queue, bookmarks or Watch Later entries into the offline rotation.
+    func listenFromCache(_ item:Media,jump:Int) {
+        guard !privacy.locked,stored.contains(where:{ $0.id == item.key }) else { return }
+        endWatchQueue()
+        offlineQueue = [item]
+        openListenTab()
+        listen(item,jump:jump)
+    }
+    func refreshOfflineQueue(_ rows:[Media],current:Media) {
+        guard listeningOffline,listener.source?.key == current.key,!privacy.locked,
+              rows.contains(where:{ $0.key == current.key }) else { return }
+        offlineQueue = rows
+    }
+    func enqueue(_ item: Media, play: Bool = false, jump:Int? = nil, online:Bool = false) {
         guard item.kind == .video else { return }
         if !shelf.queue.contains(where: { $0.key == item.key }) { shelf.queue.append(item); save() }
         if play {
-            if listeningLater { endWatchQueue() }
+            if temporaryListening { endWatchQueue() }
             openListenTab()
-            listen(item)
-        } else { message = listeningLater ? "已加入原听视频队列，结束稍后再看后可见" : "已加入听视频队列" }
+            listen(item,jump:jump,online:online)
+        } else { message = temporaryListening ? "已加入原听视频队列，结束临时播放后可见" : "已加入听视频队列" }
     }
     func removeQueued(_ item: Media) {
+        guard !listeningOffline else { return }
         if listener.original?.key == item.key { listener.stop() }
         if listeningLater {
             watchQueue?.removeAll { $0.key == item.key }
@@ -458,7 +508,7 @@ private struct Shelf: Codable {
         let prefs = UserDefaults.standard
         guard let (saved,position) = listenStartup.begin(
             enabled:prefs.bool(forKey:"listenVideoAutoResume"),
-            active:listeningLater || listener.original != nil || listener.busy || privacy.locked,
+            active:temporaryListening || listener.original != nil || listener.busy || privacy.locked,
             privateMode:prefs.bool(forKey:"privateMode"),
             remember:prefs.object(forKey:"remember") as? Bool != false,
             bookmark:shelf.lastListen,scope:historyScope,queue:shelf.queue,history:history),
@@ -466,14 +516,18 @@ private struct Shelf: Codable {
         listener.watchLater = false
         listener.start(entry,library:self,audioOnly:true,jump:position,part:saved.cid,forcedPlay:true)
     }
-    func listen(_ item: Media) {
-        guard !listeningLater || (!privacy.locked && queue.contains(where:{ $0.key == item.key })) else { return }
+    func listen(_ item: Media,jump:Int? = nil,online:Bool = false) {
+        guard !temporaryListening || (!privacy.locked && queue.contains(where:{ $0.key == item.key })) else { return }
+        if listeningOffline,!stored.contains(where:{ $0.id == item.key && $0.playableFiles }) {
+            message = "所选缓存已被移除或缺少音轨，请重新选集"
+            return
+        }
         listener.watchLater = listeningLater
-        listener.start(item, library: self, audioOnly: true)
+        listener.start(item,library:self,audioOnly:true,jump:jump,online:online,cacheOnly:listeningOffline)
     }
     func next(_ offset: Int) {
         let i = queue.firstIndex { $0.key == listener.original?.key }
-        if let index = WatchPlayback.index(current:i,count:queue.count,direction:offset,wrap:!listeningLater) {
+        if let index = WatchPlayback.index(current:i,count:queue.count,direction:offset,wrap:!temporaryListening) {
             listen(queue[index])
         }
     }
@@ -500,6 +554,10 @@ private struct Shelf: Codable {
         do {
             if FileManager.default.fileExists(atPath: entry.folder.path) { try FileManager.default.removeItem(at: entry.folder) }
             stored.removeAll { $0.id == entry.id }
+            if listeningOffline {
+                offlineQueue?.removeAll { $0.key == entry.id }
+                if listener.original?.key == entry.id || offlineQueue?.isEmpty == true { endWatchQueue() }
+            }
             try LibraryFiles.write(stored, name: "offline.json")
         } catch { message = error.localizedDescription }
     }

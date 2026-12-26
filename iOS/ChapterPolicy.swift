@@ -355,11 +355,21 @@ enum CompletionChoice:Int,CaseIterable {
 
 enum PlayerTap:Equatable {
     case seek(Int), toggle
-    static func action(x:Double,isPlaying:Bool,step:Int) -> Self {
-        guard isPlaying,x.isFinite else { return .toggle }
-        let seconds = min(60,max(5,step))
-        if x < 0.3 { return .seek(-seconds) }
-        if x > 0.7 { return .seek(seconds) }
+    // FullscreenDoubleTapPolicy: disabling side seeking must leave
+    // the ordinary double-tap play/pause action intact.
+    static let choices = [5,10,15,30,60]
+    static func seconds(_ selected:Int,legacy:Int) -> Int {
+        if choices.contains(selected) { return selected }
+        return (5...60).contains(legacy) ? legacy : 10
+    }
+    static func route(custom:Bool,full:Bool,seekEnabled:Bool) -> Bool {
+        custom || (full && seekEnabled)
+    }
+    static func action(x:Double,seekEnabled:Bool,intended:Bool,playing:Bool,buffering:Bool,
+                       backward:Int,forward:Int,legacy:Int) -> Self {
+        guard seekEnabled,intended,playing || buffering,x.isFinite else { return .toggle }
+        if x < 0.3 { return .seek(-seconds(backward,legacy:legacy)) }
+        if x > 0.7 { return .seek(seconds(forward,legacy:legacy)) }
         return .toggle
     }
 }

@@ -396,6 +396,55 @@ let offlineAsset = try JSONDecoder().decode([Subtitle].self,from:JSONEncoder().e
 check(offlineAsset == offlineRows,"offline cue roundtrip")
 let chaptersToCache = CacheJob.candidates(longClip,parts:[Part(id:4,title:"P11  附录",duration:100),Part(id:11,title:"P2  引言",duration:10)])
 check(OfflineParts.group(chaptersToCache[0],all:chaptersToCache).map(\.id) == [11,4],"offline picker keeps episode ordering")
+// 0.8.44 · OfflineEpisodeQueuePolicy and AudioLibraryPolicy
+do {
+    func stored(_ cid:Int,_ title:String,_ date:Double? = nil,dual:Bool = false) -> SavedVideo {
+        var item = longClip
+        item.cid = cid
+        item.title = title
+        return SavedVideo(item:item,separateAudio:dual,bytes:64,createdAt:date)
+    }
+    let first = stored(80,"课程 · 第1讲",3)
+    let second = stored(16,"课程 · EP 2",1,dual:true)
+    let third = stored(51,"课程 · p3 示例")
+    let fourth = stored(7,"第4集 · 选段")
+    let newer = stored(8,"EP 5",15)
+    let older = stored(8,"P12 旧版本",5)
+    let unknown = stored(42,"片尾",1)
+    let sameDate = stored(31,"花絮",1)
+    let later = stored(6,"幕后",3)
+    var other = longClip
+    other.cid = 1
+    other.bv = "BV1111111111"
+    var pgc = first.item
+    pgc.episode = 13
+    let episode = SavedVideo(item:pgc,separateAudio:false,bytes:1)
+    let rows = [fourth,third,older,later,second,unknown,first,newer,sameDate,episode,
+                SavedVideo(item:other,separateAudio:false,bytes:2),stored(0,"P0 无效")]
+    let all = OfflineParts.queue(first.item,stored:rows) { _ in true }
+    check(all.map(\.cid) == [80,16,51,7,8,31,42,6],"same BV, mixed legacy labels, creation date then CID")
+    check(all.first(where:{ $0.cid == newer.item.cid })?.title == newer.item.title,"latest duplicate beats stale label")
+    check(OfflineParts.parts(all).first?.title == "第1讲","offline picker renders the leaf")
+    check(OfflineParts.queue(pgc,stored:rows) { _ in true }.map(\.key) == [pgc.key],"PGC is not grouped with UGC sharing its BV and CID")
+    check(OfflineParts.queue(first.item,stored:rows) { $0.id != first.id }.isEmpty,"removed or broken current stops the queue")
+    check(OfflineParts.queue(first.item,stored:[second,third]) { _ in true }.isEmpty,"no implicit switch to the first survivor")
+    let checked = OfflineParts.queue(first.item,stored:rows) { !$0.separateAudio }
+    check(checked.prefix(2).map(\.cid) == [80,51],"skip unusable dual-track entries on rescan")
+    func next(_ mode:CompletionChoice,_ current:Int,automatic:Bool = true) -> CompletionChoice.Action {
+        mode.next(current:current,parts:checked.map(\.cid),index:nil,count:0,autoParts:automatic,autoList:false)
+    }
+    check(next(.automatic,80) == .part(51) && next(.automatic,80,automatic:false) == .stop,"automatic parts obey user preference")
+    check(next(.ordered,80,automatic:false) == .part(51) && next(.ordered,6) == .stop,"ordered playback stops at the tail")
+    check(next(.loop,6) == .part(80) && next(.repeatOne,80) == .repeatCurrent && next(.stop,80) == .stop,"loop, repeat and stop survive a cache refresh")
+    check(DownloadList.episodeIndex("P123abc") == Int.max && DownloadList.episodeIndex("movie2") == Int.max,"legacy labels require number boundaries")
+    func handoff(_ item:Media,_ seconds:Double) -> Int {
+        OfflineParts.listenPosition(from:first.item,to:item,seconds:seconds,duration:100)
+    }
+    check(handoff(first.item,18.85) == 18 && handoff(first.item,99.8) == 99,"exact current part wins even near the end")
+    check(handoff(second.item,18) == 0 && handoff(other,18) == 0,"no progress leakage across CID or BV")
+    check(handoff(first.item,0) == 0 && handoff(first.item,100) == 0,"an explicit zero or end never triggers history lookup")
+    check(handoff(first.item,.infinity) == 0 && handoff(first.item,.nan) == 0 && handoff(first.item,-1) == 0,"invalid handoff clocks fall back to zero")
+}
 let legacyQueue = try JSONDecoder().decode(CacheJob.self,from:JSONEncoder().encode(pendingCache[0]))
 check(legacyQueue.resources == nil && legacyQueue.id == pendingCache[0].id,"queue without optional assets remains readable")
 // 0.4.63 · automatic retry, progress gate and offline failure classification.
@@ -862,8 +911,31 @@ check(CompletionChoice.automatic.next(current:2,parts:[2,4],index:0,count:2,auto
 check(CompletionChoice.automatic.next(current:4,parts:[2,4],index:0,count:2,autoParts:true,autoList:false) == .stop,"respect disabled external continuation")
 check(CompletionChoice.loop.next(current:4,parts:[2,4],index:1,count:2,autoParts:false,autoList:false) == .entry(0),"playlist loop")
 check(CompletionChoice.repeatOne.next(current:4,parts:[2,4],index:nil,count:0,autoParts:true,autoList:true,interacting:true) == .stop,"do not interrupt comment editing")
-check(PlayerTap.action(x:0.29,isPlaying:true,step:10) == .seek(-10) && PlayerTap.action(x:0.71,isPlaying:true,step:10) == .seek(10),"two seek zones")
-check(PlayerTap.action(x:0.9,isPlaying:false,step:10) == .toggle,"resume from pause")
+// FullscreenDoubleTapPolicyTest and independent side intervals.
+do {
+    func hit(_ x:Double,_ enabled:Bool = true,_ intended:Bool = true,
+             _ playing:Bool = true,_ waiting:Bool = false) -> PlayerTap {
+        PlayerTap.action(x:x,seekEnabled:enabled,intended:intended,playing:playing,buffering:waiting,
+                         backward:5,forward:30,legacy:10)
+    }
+    check(hit(0.29) == .seek(-5) && hit(0.71) == .seek(30),"two independent seek zones")
+    check(hit(0.3) == .toggle && hit(0.7) == .toggle && hit(.nan) == .toggle,"inclusive center zone")
+    check(hit(0.1,false) == .toggle && hit(0.85,false) == .toggle,"disabled side seeks keep double-tap pause")
+    check(hit(0.9,true,false,false) == .toggle && hit(0.9,true,false,false,true) == .toggle,
+          "resume from pause, including stale buffering")
+    check(hit(0.1,true,true,false,true) == .seek(-5) && hit(0.9,true,true,false,false) == .toggle,
+          "only intended playback may seek while buffering")
+    check(PlayerTap.route(custom:true,full:false,seekEnabled:false) &&
+          !PlayerTap.route(custom:false,full:false,seekEnabled:true) &&
+          !PlayerTap.route(custom:false,full:true,seekEnabled:false),"keep native player gestures independent")
+    check(PlayerTap.seconds(0,legacy:25) == 25 && PlayerTap.seconds(999,legacy:0) == 10 &&
+          PlayerTap.seconds(15,legacy:60) == 15,"migrate old gamepad values until direction explicitly selected")
+    let data = Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"doubleTapForwardSeconds":30,"doubleTapBackwardSeconds":7}}}"#.utf8)
+    let restored = try ConfigProfile.inspect(data)
+    check(restored["doubleTapForwardSeconds"] as? Int == 30 && restored["doubleTapBackwardSeconds"] == nil,
+          "restore supported directions independently")
+}
+
 
 let videoPage = WebContext(URL(string:Endpoint.getVideoInfo.url + "?bvid=BV1234567890")!)
 check(videoPage.referer == "https://www.bilibili.com/video/BV1234567890" && videoPage.origin == "https://www.bilibili.com","video view context")
@@ -898,6 +970,17 @@ do {
     check(exact.item == valid.item && exact.obsolete == nil,"C04 exact online retry keeps the cached nondefault part")
     let stable = try metadata.playbackSelection(replaced.item,requireExact:false)
     check(stable.item.key == replaced.item.key && stable.obsolete == nil,"C04 authoritative CID does not reload")
+    let portraitExact = EpisodeGuide.exactPart(online:false,portrait:true,explicit:true)
+    check((try? metadata.playbackSelection(missingPart,requireExact:portraitExact)) == nil,
+          "a removed portrait picker target cannot silently play the first part")
+    check(!EpisodeGuide.exactPart(online:false,portrait:false,explicit:true) &&
+          !EpisodeGuide.exactPart(online:false,portrait:true,explicit:false) &&
+          EpisodeGuide.exactPart(online:true,portrait:false,explicit:false),
+          "preserve history repair and strict offline-to-online selection")
+    let order = EpisodeGuide.toggling(130,in:Array(1...128))
+    check(order.count == 128 && order.first == 2 && order.last == 130 &&
+          EpisodeGuide.toggling(0,in:order) == order && !EpisodeGuide.toggling(130,in:order).contains(130),
+          "only explicit collection ids can share bounded descending preferences")
     let unlisted = try noPages.playbackSelection(selectedPart,requireExact:false)
     check(unlisted.item.cid == 3 && unlisted.obsolete == selectedPart,"C04 playable detail without a page list")
     check((try? noPages.playbackSelection(selectedPart,requireExact:true)) == nil &&
@@ -1708,6 +1791,56 @@ let guideData = try Wire(data:Data(#"""
 {"title":"Two","episodes":[{"bvid":"BV0000000010","cid":2,"title":"Chapter","pages":[{"cid":2},{"cid":3,"part":"Wanted","first_frame":"frame","duration":42}]},
 {"bvid":"BV0000000011","cid":4,"aid":17,"arc":{"duration":100,"stat":{"view":58,"danmaku":0},"rights":{"pay":1}}},{"bvid":"bad"}]}]}}
 """#.utf8))
+// VideoHonorNavigationPolicyTest, VideoInfoDisplayPolicyTest and the actual view-response path.
+do {
+    func honor(_ fields:[String:Any]) -> VideoHonor? { VideoHonor(Wire(fields),aid:71) }
+    let weekly = "https://www.bilibili.com/v/popular/weekly?num=133"
+    let explicit = honor(["type":2,"weekly_recommend_num":88,"honor_url":weekly,"honor_name":"第 101 期每周必看"])
+    check(explicit?.text == "第101期每周必看" && explicit?.destination == .weekly(88),"explicit week before URL or text")
+    check(honor(["type":2,"honor_url":weekly,"desc":"第 96 期"])?.destination == .weekly(133),"website supplies the issue")
+    check(honor(["type":2,"honor_url":"bilibili://popular/weekly?number=9"])?.destination == .weekly(9),"app week route")
+    check(honor(["type":2,"desc":"第 107 期每周必看"])?.destination == .weekly(107),"recover week from caption")
+    check(honor(["type":2,"honor_url":"https://bilibili.com.example/v/popular/weekly?num=9"])?.destination == .weekly(nil),
+          "unknown week opens the native picker, never a lookalike host")
+    check(honor(["type":1])?.destination == .precious && honor(["type":4])?.destination == .popular,
+          "must-watch and popular use separate native pages")
+    check(honor(["type":3,"desc":5])?.text == "全站排行榜最高第5名" &&
+          honor(["type":3,"desc":"5"])?.destination == .ranking,"ranking accepts a JSON number or a string")
+    check(honor(["type":3,"honor_name":"全站最高第 7 名"])?.text == "全站最高第7名","normalize spacing supplied by the server")
+    check(honor(["type":9,"honor_name":"额外标签","honor_url":"file:///tmp/x"]) == nil &&
+          honor(["type":4,"aid":72]) == nil,"ignore unsafe or unrelated honors")
+
+    let stamp = 1_704_067_200
+    let utc = TimeZone(secondsFromGMT:0)!
+    func label(_ seconds:Int,area:String = "",title:String = "") -> VideoPublishTime? {
+        VideoPublishTime(stamp:stamp,partition:area,title:title,now:Date(timeIntervalSince1970:Double(stamp+seconds)),zone:utc)
+    }
+    check(label(7200)?.label == "2024-01-01 00:00" && label(7200)?.highlighted == false,"regular videos show precise local time")
+    check(label(7200,area:"环球资讯")?.label == "发布时间 2小时前  ·  2024-01-01 00:00","news retains relative duration")
+    check(label(86400,title:"记者会")?.label == "发布时间 昨天 00:00  ·  2024-01-01 00:00","title keywords use the local calendar")
+    check(label(345600,title:"新闻")?.label == "发布时间 2024-01-01 00:00","older news never duplicates a date")
+    check(VideoPublishTime(stamp:0,partition:"",title:"") == nil && VideoPublishTime(stamp:Int.max,partition:"",title:"") == nil,
+          "ignore absent and malformed publication times")
+    let detail = try VideoMetadata(Wire(data:Data(#"""
+    {"bvid":"BV1234567890","aid":71,"cid":18,"tid":202,"tname":"资讯","title":"测试","pubdate":1704067200,
+     "argue_info":{"argue_msg":"  虚构演绎  "},"rights":{"no_reprint":1,"is_stein_gate":1,"is_cooperation":1},
+     "honor_reply":{"honor":[{"type":1},{"type":1},{"type":2,"weekly_recommend_num":3},{"type":4,"aid":72}]}}
+    """#.utf8)),expected:"BV1234567890")
+    let info = detail.guide.publication(for:detail.media,online:true)
+    check(info?.area == 202 && info?.partition == "资讯" && info?.time?.highlighted == true,"use the confirmed view response")
+    check(info?.declarations == ["虚构演绎","未经作者授权，请勿转载"],"server declaration and rights notices remain separate")
+    check(info?.honors.map(\.text) == ["入站必刷收录","第3期每周必看"],"deduplicate in server order")
+    check(detail.guide.badges == ["互动视频","联合投稿"],"interactive and team badges may coexist")
+    var other = detail.media
+    other.cid += 1
+    check(detail.guide.publication(for:other,online:true)?.bv == detail.media.bv,"another part shares the publication")
+    other.bv = "BV0000000002"
+    check(detail.guide.publication(for:other,online:true) == nil && detail.guide.publication(for:detail.media,online:false) == nil,
+          "another video or an offline page cannot inherit this metadata")
+    let flags = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"video_argue_msg_shown":false}}}"#.utf8))
+    check(flags["video_argue_msg_shown"] as? Bool == false,"declaration visibility survives backup")
+}
+
 let guideMetadata = try VideoMetadata(guideData,expected:"BV0000000010")
 let menuGuide = guideMetadata.guide
 let guideCurrent = guideMetadata.media
@@ -1747,6 +1880,67 @@ private func checkFullscreenEpisodeSwipes() throws {
     let part1 = info.media
     var part2 = part1
     part2.cid = 202
+    // PortraitCollectionPolicyTest and PortraitPlaybackAdvancePolicyTest.
+    do {
+        guard let first = PortraitSeries(source:part1,guide:guide),
+              let second = PortraitSeries(source:part2,guide:guide) else { throw Failure("竖屏分 P 测试数据不可用") }
+        let direct = second.neighbors(includeSeason:true,reverse:false)
+        let reverse = second.neighbors(includeSeason:true,reverse:true)
+        check(direct.before.map(\.cid) == [100,201] && direct.after.map(\.cid) == [300,400,500],
+              "portrait previous season before previous P, current BV parts ahead of other episodes")
+        check(reverse.before.map(\.cid) == [500,400,300,201] && reverse.after.map(\.cid) == [100],
+              "reverse only the display order of portrait collection episodes")
+        guard case let .target(p2) = first.end(mode:.automatic,autoParts:true,autoList:true),
+              case let .target(next) = second.end(mode:.ordered,autoParts:false,autoList:false),
+              let tail = PortraitSeries(source:direct.after[2],guide:EpisodeGuide(),inherited:guide),
+              case let .target(wrapped) = tail.end(mode:.loop,autoParts:false,autoList:false)
+        else { throw Failure("竖屏合集续播策略异常") }
+        check(p2.key == part2.key && next.cid == 300 && wrapped.cid == 100 &&
+              tail.end(mode:.ordered,autoParts:true,autoList:true) == .stop,
+              "next part, chronological next episode, loop inside collection, stop before recommendations")
+        check(first.end(mode:.automatic,autoParts:false,autoList:true) == .stop &&
+              second.end(mode:.automatic,autoParts:true,autoList:false) == .stop &&
+              second.end(mode:.repeatOne,autoParts:false,autoList:false) == .replay,
+              "portrait part and season toggles are independent")
+        var seed = part2
+        seed.cid = 0
+        var deck = PortraitDeck()
+        deck.append([seed])
+        let inserted = deck.expand(second,at:seed,enabled:true,reverse:false)
+        let order = deck.rows.map(\.key)
+        check(inserted == 2 && deck.rows.map(\.cid) == [100,201,0,300,400,500] &&
+              deck.cid(seed) == 202 && deck.owns(part2,slot:seed),
+              "CID-less portrait seed keeps its scroll slot after part resolution")
+        let duplicates = deck.expand(second,at:seed,enabled:true,reverse:false)
+        deck.append([seed,next])
+        check(duplicates == 0 && deck.rows.map(\.key) == order,"metadata refresh and late recommendations never duplicate pages")
+        let tap = deck.select(part1,from:seed.key,series:second)
+        let back = deck.select(part2,from:part1.key,series:first)
+        check(tap == part1.key && back == seed.key && deck.rows.count == order.count,
+              "manual part selection and detail return reuse exact CID aliases")
+        var unknown = next
+        unknown.cid = 0
+        var later = PortraitDeck()
+        later.append([direct.before[0],seed,unknown])
+        let previous = later.expand(second,at:seed,enabled:true,reverse:false)
+        check(previous == 1 && later.rows.map(\.cid) == [100,201,0,0],"recommendations expand parts but do not inject unrelated seasons")
+        let chosen = later.select(next,from:seed.key,series:second)
+        check(chosen == unknown.key && later.cid(unknown) == next.cid,"explicit season tap binds a CID-less recommendation")
+        var invalid = next
+        invalid.cid = 999
+        check(later.select(invalid,from:seed.key,series:second) == nil,"mismatched positive CID never falls back to a different part")
+        var pager = PortraitSwitchPolicy()
+        _ = pager.seed(keys:[seed.key])
+        pager.remember(key:next.key,position:89,play:false)
+        check(pager.handoff(from:seed.key,to:next.key,keys:order,completed:true) &&
+              !pager.handoff(from:seed.key,to:next.key,keys:order,completed:true) && pager.committed == seed.key,
+              "one pending automatic transition, no early playback owner change")
+        check(pager.settle(candidate:next.key,keys:order,scrolling:false,offset:300,height:100) == next.key &&
+              pager.restore(key:next.key) == .init(position:0,play:true),"settled collection target restarts from zero")
+        check(pager.handoff(from:next.key,to:seed.key,keys:order,completed:true),"arm cancellable portrait transition")
+        pager.cancelHandoff()
+        check(pager.handoff(from:next.key,to:part1.key,keys:order,completed:false),"interrupted transition does not block a new selection")
+    }
     check(guide.collectionID == 701 && guide.canSwipe && guide.published.map(\.item.cid) == [100,201,300,400,500],
           "swipe collection uses stable publish order across sections and missing dates")
     let target = guide.swipeTarget(current:part1,forward:true,reverseSeason:false)
@@ -3606,6 +3800,7 @@ do {
     let offline = Item.layout(width:.nan,portrait:false,offline:true,ugc:true,available:all,visible:all)
     check(offline.row.isEmpty && !offline.clock && !offline.menu.contains(.like) && !offline.menu.contains(.send) &&
           !offline.menu.contains(.cast) && offline.menu.contains(.sponsor),"invalid width and offline sources retain only supported actions")
+    check(offline.menu.contains(.audio),"landscape handoff stays available on cached UGC")
     let limited = Item.layout(width:640,portrait:false,offline:false,ugc:false,available:[.audio,.dislike,.summary,.style],visible:all)
     check(limited.row == [.style] && limited.menu.isEmpty,"UGC and unavailable actions stay hidden")
     let input = Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"show_fs_top_comment":false,"show_fs_top_pip":true,"show_fs_top_home":"oops","show_fs_top_other":true}}}"#.utf8)

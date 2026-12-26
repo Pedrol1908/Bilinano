@@ -1,7 +1,7 @@
 // GPL-3.0 · DownloadAssetPolicy, DownloadQueuePolicy, DownloadResumePolicy and BatchDownloadSelectionPolicy
 import Foundation
 
-struct SavedVideo: Identifiable, Codable {
+struct SavedVideo: Identifiable, Codable, Sendable {
     let item: Media
     let separateAudio: Bool
     let bytes: Int64
@@ -176,18 +176,49 @@ struct CacheInventory: Codable,Sendable {
     }
 }
 
+// OfflineEpisodeQueuePolicy.kt. Legacy SavedVideo has no Android group key
+// or explicit sort index. Only UGC parts of the same BV can safely be grouped.
 enum OfflineParts {
-    static func position(_ value:String) -> Int {
-        let label = value.components(separatedBy:" · ").last ?? value
-        guard let start = label.range(of:"^\\s*[Pp][0-9]+\\b",options:.regularExpression) else { return Int.max }
-        return Int(label[start].filter(\.isNumber)) ?? Int.max
+    static func queue(_ current:Media,stored:[SavedVideo],playable:(SavedVideo) -> Bool) -> [Media] {
+        guard CacheJob.valid(current) else { return [] }
+        var selected:[String:SavedVideo] = [:]
+        for copy in stored {
+            let item = copy.item
+            guard (current.episode > 0 ? item.key == current.key : item.episode == 0 && item.bv == current.bv),
+                  CacheJob.valid(item),playable(copy) else { continue }
+            if let previous = selected[copy.id],
+               copy.id == current.key || (previous.createdAt ?? 0) >= (copy.createdAt ?? 0) { continue }
+            selected[copy.id] = copy
+        }
+        guard selected[current.key] != nil else { return [] }
+        let ranked = selected.values.map { copy in
+            let label = copy.item.title.components(separatedBy:" · ").last
+            let index = DownloadList.episodeIndex(label,title:copy.item.title)
+            let date = copy.createdAt ?? 0
+            return (media:copy.item,index:index,date:date.isFinite ? date : 0)
+        }
+        return ranked.sorted { left,right in
+            if left.index != right.index { return left.index < right.index }
+            if left.date != right.date { return left.date < right.date }
+            return left.media.cid < right.media.cid
+        }.map { $0.media }
+    }
+
+    static func parts(_ rows:[Media]) -> [Part] {
+        rows.filter { $0.episode == 0 }.map {
+            Part(id:$0.cid,title:$0.title.components(separatedBy:" · ").last ?? $0.title,duration:$0.duration)
+        }
     }
     static func group(_ current:Media,all:[Media]) -> [Part] {
-        guard current.episode == 0,!current.bv.isEmpty else { return [] }
-        var seen = Set<Int>()
-        return all.filter {
-            $0.episode == 0 && $0.bv == current.bv && $0.cid > 0 && seen.insert($0.cid).inserted
-        }.map { Part(id:$0.cid,title:$0.title.components(separatedBy:" · ").last ?? $0.title,duration:$0.duration) }
-        .sorted { (position($0.title),$0.id) < (position($1.title),$1.id) }
+        let rows = all.map { SavedVideo(item:$0,separateAudio:false,bytes:0) }
+        return parts(queue(current,stored:rows,playable:{ _ in true }))
+    }
+
+    // AudioLibraryPolicy.selectAudioLibraryRequest. Explicit zero is distinct
+    // from nil (look up history), including when private mode disables writes.
+    static func listenPosition(from:Media,to:Media,seconds:Double,duration:Double) -> Int {
+        guard from.key == to.key,from.bv == to.bv,from.cid > 0,seconds.isFinite,seconds > 0,
+              duration <= 0 || seconds < duration else { return 0 }
+        return Int(exactly:seconds.rounded(.down)) ?? 0
     }
 }
