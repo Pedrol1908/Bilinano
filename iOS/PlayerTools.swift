@@ -9,7 +9,11 @@ struct BulletPreferences: View {
     @AppStorage("dmScroll") private var scroll = false
     @AppStorage("dmColor") private var color = false
     @AppStorage("dmScale") private var scale = 1.0
-    @AppStorage("dmDuration") private var duration = 7.0
+    @AppStorage("dmDuration") private var duration = DanmakuFlow.defaultScroll
+    @AppStorage("dmStaticDuration") private var pinnedDuration = DanmakuFlow.defaultPinned
+    @AppStorage("dmSpeed") private var speedFactor = 1.0
+    @AppStorage("dmFixedVelocity") private var fixedVelocity = false
+    @AppStorage("dmStaticToScroll") private var staticToScroll = false
     @AppStorage("dmArea") private var area = 1.0
     @AppStorage("dmMerge") private var merge = true
     @AppStorage("dmWindow") private var window = 15
@@ -47,8 +51,8 @@ struct BulletPreferences: View {
                 control("不透明度",$opacity,0.2...1)
                 control("文字缩放",$scale,0.6...2)
                 control("显示区域",$area,0.2...1)
-                Stepper("滚动耗时 \(Int(duration)) 秒",value:$duration,in:3...14)
             }
+            timingControls
             Section("隐藏弹幕") {
                 Toggle("滚动",isOn:$scroll)
                 Toggle("顶部",isOn:$top)
@@ -59,9 +63,39 @@ struct BulletPreferences: View {
                 Text("关键词 \(counts.keyword.count) · 正则 \(counts.regex.count) · 用户 \(counts.userHash.count)")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Button("恢复默认样式") { scale = 1; duration = 7; area = 1; opacity = 0.9 }
+            Button("恢复默认样式") {
+                scale = 1
+                duration = DanmakuFlow.defaultScroll
+                pinnedDuration = DanmakuFlow.defaultPinned
+                speedFactor = 1
+                fixedVelocity = false
+                staticToScroll = false
+                area = 1
+                opacity = 0.9
+            }
         }.navigationTitle("弹幕设置")
             .sheet(isPresented:$importing) { DanmakuRuleImportSheet(words:$words) }
+    }
+    private var timingControls:some View {
+        Section {
+            VStack(alignment:.leading) {
+                LabeledContent("弹幕流速") {
+                    Text("\(DanmakuFlow.label(speedFactor)) · \(speedFactor,specifier:"%.2f")×").monospacedDigit()
+                }
+                Slider(value:$speedFactor,in:0.5...3,step:0.05)
+                    .accessibilityLabel("弹幕流速")
+                    .accessibilityValue(Text("\(speedFactor,specifier:"%.2f") 倍"))
+                    .accessibilityIdentifier("danmaku-speed")
+            }
+            Stepper("滚动时长 \(duration,specifier:"%.1f") 秒",value:$duration,in:1...50)
+            Toggle("固定滚动速度",isOn:$fixedVelocity)
+            Toggle("顶部和底部弹幕改为滚动",isOn:$staticToScroll)
+            if !staticToScroll {
+                Stepper("静态停留 \(pinnedDuration,specifier:"%.1f") 秒",value:$pinnedDuration,in:1...50)
+            }
+        } header: { Text("弹幕速度与时长") } footer: {
+            Text("流速越高，滚动越快。固定滚动速度会随屏幕宽度调整时长。视频倍速同时影响滚动和静态弹幕。")
+        }
     }
     private var counts: DanmakuRuleSections { DanmakuRules.partition(DanmakuRules.parse(words)) }
     private func control(_ title: String,_ value: Binding<Double>,_ range: ClosedRange<Double>) -> some View {

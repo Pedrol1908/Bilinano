@@ -24,6 +24,65 @@ struct StallWatch {
     }
 }
 
+// VideoPlaybackPolicies.mediaFileKey and VideoPlaybackViewModel.missingMediaFiles.
+// DASH audio and video have independent mirror lists on iOS. A failing
+// audio file must not evict the healthy picture on the very same host.
+struct MissingMediaFiles {
+    private var part:String?
+    private var session:UUID?
+    private var missing = Set<String>()
+
+    mutating func begin(part:String,session:UUID) {
+        if self.part != part || self.session != session { missing.removeAll() }
+        self.part = part
+        self.session = session
+    }
+
+    private static func key(_ url:URL) -> String? {
+        guard let parts = URLComponents(url:url,resolvingAgainstBaseURL:false),
+              let scheme = parts.scheme?.lowercased(),scheme == "https" || scheme == "http",
+              let host = parts.host?.lowercased(),!host.isEmpty,
+              parts.user == nil,parts.password == nil,!parts.percentEncodedPath.isEmpty else { return nil }
+        return host + parts.percentEncodedPath
+    }
+
+    struct Report:Sendable {
+        let code:Int
+        fileprivate let file:String?
+        init(code:Int,uri:String?) {
+            self.code = code
+            if code == 403 || code == 404 || code == 567,
+               let uri,let url = URL(string:uri) {
+                file = MissingMediaFiles.key(url)
+            } else { file = nil }
+        }
+    }
+
+    // An error without a matching request URI could concern a redirected
+    // resource or a different track. Keep its status for normal recovery.
+    mutating func record(main:Report?,separate:Report?,video:URL?,audio:URL?,listen:Bool) {
+        let primary = listen ? (audio ?? video) : video
+        if let file = main?.file,primary.flatMap(Self.key) == file { missing.insert(file) }
+        if !listen,let file = separate?.file,audio.flatMap(Self.key) == file { missing.insert(file) }
+    }
+
+    // Within a retry chain never loop through freshly signed aliases.
+    func alternatives(_ urls:[URL]) -> [URL] {
+        guard !missing.isEmpty else { return urls }
+        return urls.filter { url in
+            guard let file = Self.key(url) else { return true }
+            return !missing.contains(file)
+        }
+    }
+
+    // A fresh playurl may have no other mirror. Preserve the original order
+    // in that case and let SourceRecovery enforce its normal attempt limit.
+    func preferred(_ urls:[URL]) -> [URL] {
+        let candidates = alternatives(urls)
+        return candidates.isEmpty ? urls : candidates
+    }
+}
+
 struct SourceRecovery {
     enum Action:Equatable { case refresh,lower(Int),stop }
     enum Fault:Equatable { case network,denied,other }

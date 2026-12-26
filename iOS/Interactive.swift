@@ -144,7 +144,8 @@ struct StoryChoice: Identifiable, Sendable, Equatable {
 struct StoryQuestion: Identifiable, Sendable {
     let id = UUID()
     let title:String
-    let trigger:Double
+    // A negative start_time_r is an end event, never an offset of zero.
+    let trigger:Double?
     let countdown:Double?
     let pause:Bool
     let width,height:Int
@@ -157,13 +158,75 @@ struct StoryQuestion: Identifiable, Sendable {
         }
         guard !visible.isEmpty else { return nil }
         title = data["title"].text.trimmed.or("剧情分支")
-        trigger = start + Double(max(0,data["start_time_r"].int)) / 1000
+        let offset = data["start_time_r"].int
+        trigger = offset < 0 ? nil : max(0,(start * 1000).rounded() + Double(offset)) / 1000
         countdown = data["duration"].int > 0 ? Double(data["duration"].int) / 1000 : nil
         pause = data["pause_video"].yes
         width = dimension["width"].int
         height = dimension["height"].int
         coordinates = data["type"].int == 2 && width > 0 && height > 0 && visible.allSatisfy { $0.x > 0 && $0.y > 0 }
         choices = visible
+    }
+}
+
+// VideoPlaybackViewModel. Retain an actual end event if the graph
+// arrives late. Seeking near the end or pausing is not an end event.
+struct StoryPresentation:Sendable {
+    private(set) var ended = false
+    private var shown:UUID?
+    mutating func didShow(_ question:StoryQuestion) { shown = question.id }
+    mutating func didEnd(visible:UUID?) {
+        guard !ended else { return }
+        ended = true
+        // Dismissing a timed prompt does not discard the pending choice.
+        // At completion offer it once more, without restarting an open timer.
+        shown = visible
+    }
+    mutating func replay() {
+        if ended { self = Self() }
+    }
+    func allows(_ question:StoryQuestion,position:Double,automatic:Bool) -> Bool {
+        if automatic && shown == question.id { return false }
+        if ended { return true }
+        guard position.isFinite,let trigger = question.trigger else { return false }
+        return position >= trigger
+    }
+}
+
+// The SwiftUI host measures text at the current Dynamic Type size.
+// Apply the same 16-point column and 10-point row spacing as the upstream flow.
+struct StoryChoiceRows {
+    let size:CGSize
+    let frames:[CGRect]
+    init(_ sizes:[CGSize],width proposed:CGFloat?) {
+        let natural = sizes.reduce(CGFloat.zero) { $0 + $1.width } + CGFloat(max(0,sizes.count - 1)) * 16
+        let available = max(0,proposed ?? natural)
+        let width = available.isFinite ? available : natural
+        var result:[CGRect] = []
+        var y:CGFloat = 0
+        var first = 0
+        while first < sizes.count {
+            var end = first
+            var used:CGFloat = 0
+            var height:CGFloat = 0
+            while end < sizes.count {
+                let next = used + (end == first ? 0 : 16) + min(width,sizes[end].width)
+                if next > width && end > first { break }
+                used = next
+                height = max(height,sizes[end].height)
+                end += 1
+            }
+            var x = (width - used)/2
+            for i in first..<end {
+                let item = sizes[i]
+                result.append(CGRect(x:x,y:y+(height-item.height)/2,width:min(width,item.width),height:item.height))
+                x += min(width,item.width) + 16
+            }
+            y += height + (end == sizes.count ? 0 : 10)
+            first = end
+        }
+        frames = result
+        size = CGSize(width:width,height:y)
     }
 }
 
@@ -176,6 +239,12 @@ struct StoryGraph: Sendable {
     private(set) var question:StoryQuestion?
 
     init(version:Int) { self.version = version }
+
+    // Only same-file edges seek along the old timeline. A new CID
+    // starts its own media clock at zero even if the graph caches an offset.
+    func playbackPosition(from current:Int,to target:Int) -> Double {
+        current == target ? start : 0
+    }
 
     func params(bv:String,edge target:Int?) -> [String:String] {
         var query = ["bvid":bv,"graph_version":String(version)]

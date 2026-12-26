@@ -111,6 +111,8 @@ struct BulletOverlay: View {
     var renderProbe:DanmakuRenderProbe? = nil
     var playback:DanmakuPlaybackTime? = nil
     var specialTime:Double? = nil
+    var playbackRate:Double = 1
+    @Environment(\.displayScale) private var displayScale
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("dmWords") private var words = ""
     @AppStorage("dmTop") private var top = false
@@ -118,7 +120,11 @@ struct BulletOverlay: View {
     @AppStorage("dmScroll") private var scroll = false
     @AppStorage("dmColor") private var color = false
     @AppStorage("dmScale") private var scale = 1.0
-    @AppStorage("dmDuration") private var duration = 7.0
+    @AppStorage("dmDuration") private var duration = DanmakuFlow.defaultScroll
+    @AppStorage("dmStaticDuration") private var pinnedDuration = DanmakuFlow.defaultPinned
+    @AppStorage("dmSpeed") private var speedFactor = 1.0
+    @AppStorage("dmFixedVelocity") private var fixedVelocity = false
+    @AppStorage("dmStaticToScroll") private var staticToScroll = false
     @AppStorage("dmArea") private var area = 1.0
     @AppStorage("dmMerge") private var merge = true
     @AppStorage("dmWindow") private var window = 15
@@ -155,11 +161,17 @@ struct BulletOverlay: View {
         let clock = playback ?? DanmakuPlaybackTime(media:time)
         let media = specialTime ?? clock.media
         let special = timeline?.advanced.sample(at:media)
+        // Read the preferences during body evaluation. A slider change while
+        // paused can repaint without downloading or filtering the timeline.
+        let flow = DanmakuFlow(duration:duration,pinnedDuration:pinnedDuration,speedFactor:speedFactor,
+            fixedVelocity:fixedVelocity,staticToScroll:staticToScroll,displayScale:Double(displayScale),
+            playbackRate:playbackRate)
         // Capture this frame's order here, before Canvas schedules drawing.
         let issued = DispatchTime.now().uptimeNanoseconds
         Canvas { context,size in
             guard let timeline,let special,size.width > 0,size.height > 0 else { return }
-            draw(timeline,issued:issued,in:&context,size:size,clock:clock,special:special,owner:owner)
+            draw(timeline,issued:issued,in:&context,size:size,clock:clock,special:special,owner:owner,
+                 timing:flow.timing(width:Double(size.width)))
         }
         .overlay {
             if let special,!special.items.isEmpty {
@@ -189,13 +201,15 @@ struct BulletOverlay: View {
     }
 
     private func draw(_ timeline:BulletPresentation,issued:UInt64,in context:inout GraphicsContext,size:CGSize,
-                      clock:DanmakuPlaybackTime,special:TimedDanmakuWindow<Bullet>.Frame,owner:UUID?) {
+                      clock:DanmakuPlaybackTime,special:TimedDanmakuWindow<Bullet>.Frame,owner:UUID?,
+                      timing:DanmakuFlow.Timing) {
         var visibleCount = 0
-        let speed = max(3.0,min(duration,14.0))
+        let cursor = clock.ordinaryCursor
+        let viewport = Double(size.width)
         let fontScale = max(0.6,min(scale,2.0))
         let band = chrome.band(size.height)
         let lanes = max(1,min(10,Int(band.height * max(0.2,min(area,1.0)) / (25*fontScale)) - 1))
-        var occupied = Array(repeating:-1.0,count:lanes)
+        var occupied = Array(repeating:DanmakuLane(),count:lanes)
         var fixed = [4: -1.0,5: -1.0]
         var drawn:[BulletHitMap.Hit] = []
         var standard = context
@@ -205,25 +219,32 @@ struct BulletOverlay: View {
             Text(row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
                 weight:row.bold ? .heavy : .semibold)).foregroundColor(Color(pai:row.color))
         }
-        for row in timeline.active(at:time,duration:max(4,speed)) {
-            let elapsed = time - row.start
-            let pinned = row.mode == 4 || row.mode == 5
-            guard elapsed < (pinned ? 4 : speed) else { continue }
+        for row in timeline.active(at:cursor,duration:timing.lookback) {
+            let pinned = timing.isPinned(row.mode)
+            guard let progress = timing.progress(cursor - row.start,pinned:pinned) else { continue }
+            let backwards = row.mode == 6
+            if pinned {
+                guard (fixed[row.mode] ?? -1) <= row.start else { continue }
+            } else if !occupied.contains(where:{
+                $0.accepts(at:row.start,width:0,reverse:backwards,viewport:viewport,duration:timing.scroll)
+            }) { continue }
             let resolved = standard.resolve(styled(row))
             let metrics = resolved.measure(in:CGSize(width:6000,height:120))
             guard band.height >= metrics.height else { continue }
             let center:CGPoint
             if pinned {
-                guard (fixed[row.mode] ?? -1) <= row.start else { continue }
-                fixed[row.mode] = row.start + 4
+                fixed[row.mode] = row.start + timing.pinned
                 let wanted = row.mode == 4 ? band.bottom-32 : band.top+16
                 guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
                 center = CGPoint(x:size.width/2,y:y)
             } else {
-                guard let lane = occupied.firstIndex(where:{ $0 <= row.start }) else { continue }
+                let width = Double(metrics.width)
+                guard let lane = occupied.firstIndex(where:{
+                    $0.accepts(at:row.start,width:width,reverse:backwards,viewport:viewport,duration:timing.scroll)
+                }) else { continue }
+                occupied[lane] = DanmakuLane(start:row.start,width:width,reverse:backwards)
                 let distance = size.width + metrics.width
-                occupied[lane] = row.start + speed * (metrics.width + 24) / max(1,distance)
-                let x = size.width + metrics.width/2 - distance * elapsed / speed
+                let x = size.width + metrics.width/2 - distance * CGFloat(progress)
                 let wanted = band.top + Double(lane+1) * 23 * fontScale
                 guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
                 center = CGPoint(x:row.mode == 6 ? size.width-x : x,y:y)
@@ -252,6 +273,8 @@ struct TimerAction: View {
     let engine: Transport
     @AppStorage("sleepFade") private var fade = SleepTimer.defaultFade
     @AppStorage("sleepFadeOn") private var fadeOn = true
+    @State private var editingFade = false
+    @State private var fadeText = ""
     var body: some View {
         Menu {
             ForEach(Pai.timers, id: \.self) { minutes in
@@ -260,6 +283,12 @@ struct TimerAction: View {
             if !engine.live { Button("播完当前内容") { engine.setTimer(-1) } }
             Menu("结束时淡出") {
                 Toggle("启用淡出", isOn: $fadeOn)
+                if fadeOn {
+                    Button("自定义淡出时间（\(SleepTimer.normalizeFade(fade)) 秒）") {
+                        fadeText = String(SleepTimer.normalizeFade(fade))
+                        editingFade = true
+                    }
+                }
                 ForEach(SleepTimer.presets, id: \.self) { value in
                     Button {
                         fade = value
@@ -275,6 +304,15 @@ struct TimerAction: View {
                 Label(engine.afterCurrent ? "播完暂停" : "定时", systemImage: "moon.zzz")
             }
         }.accessibilityLabel("定时关闭")
+        .alert("淡出时间",isPresented:$editingFade) {
+            TextField("秒数",text:$fadeText).keyboardType(.numberPad)
+            Button("取消",role:.cancel) {}
+            Button("保存") {
+                if let seconds = SleepTimer.parseFade(fadeText) { fade = seconds }
+            }.disabled(SleepTimer.parseFade(fadeText) == nil)
+        } message: {
+            Text("输入 \(SleepTimer.minFade) 至 \(SleepTimer.maxFade) 之间的整数。定时结束前，声音会在这段时间内逐渐变小。")
+        }
     }
 }
 
@@ -1387,8 +1425,9 @@ struct DetailPlayer: View {
                             }
                         } else if entry.interactive == true, let question = engine.story?.question {
                             Button { engine.presentStory() } label: {
-                                Label(question.title,systemImage:"arrow.triangle.branch")
-                            }.disabled(engine.clock < question.trigger || engine.storyPrompt != nil)
+                                Label(question.trigger == nil && !engine.canPresentStory ? "播完后选择 · " + question.title : question.title,
+                                      systemImage:"arrow.triangle.branch")
+                            }.disabled(!engine.canPresentStory)
                         }
                         if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0).id(library.historyScope) }
                         if engine.offline { partList }

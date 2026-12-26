@@ -682,6 +682,32 @@ check(pickedOffline?.item.cid == 4242,"the cached video watched the furthest is 
 check(DownloadList.offlineResume([offlineOne]) { _ in 3_000 } == nil,"a position under five seconds is not offered")
 check(DownloadList.offlineResume([offlineOne]) { _ in 12_000 }?.item.cid == longClip.cid,"a single watched video is offered")
 // 0.4.78 · sleep timer fade: window, squared cosine curve and wind-down messages.
+do {
+    let one = Media(Wire(["bvid":"BV1234567890","cid":4]))!
+    let target = SleepTimer.Target(one)!
+    var other = one
+    other.cid = 0
+    check(target.keeps(other) && target != SleepTimer.Target(other),"an unresolved reload does not itself finish a sleep timer")
+    other.cid = 5
+    check(!target.keeps(other) && target == SleepTimer.Target(one),"switching parts cancels stop after current")
+    other.cid = 4
+    other.bv = "BV1234567891"
+    check(!target.keeps(other) && !target.keeps(nil),"another BV or a disposed player cannot inherit stop after current")
+    let session = UUID(),player = UUID()
+    func event(_ minutes:Int?,end:Bool = false) -> SleepTimer.Finished {
+        SleepTimer.Finished(player:player,session:session,item:one.key,listening:false,
+                            afterCurrent:end,minutes:minutes,lateNight:true)
+    }
+    let prior = event(45)
+    check(prior.repeatSetting == 45 && event(0).repeatSetting == 15 && event(nil).repeatSetting == 15,
+          "repeat the original timer, otherwise fall back to 15 minutes")
+    check(event(nil,end:true).repeatSetting == -1 && event(nil,end:true).message == "本集已播完，晚安好梦",
+          "repeat the part instead of the quick countdown")
+    check(prior.matches(player:player,session:session,item:one.key) && prior.id != event(45).id &&
+          !prior.matches(player:UUID(),session:session,item:one.key) &&
+          !prior.matches(player:player,session:UUID(),item:one.key) &&
+          !prior.matches(player:player,session:session,item:other.key),"ignore stale timer actions")
+}
 check(SleepTimer.normalizeFade(1) == 3 && SleepTimer.normalizeFade(500) == 120 && SleepTimer.normalizeFade(20) == 20,"fade duration is clamped to three and one hundred twenty seconds")
 check(SleepTimer.parseFade("12") == 12 && SleepTimer.parseFade("2") == nil && SleepTimer.parseFade("121") == nil && SleepTimer.parseFade("abc") == nil && SleepTimer.parseFade("  ") == nil,"only a whole number inside the range parses")
 check(SleepTimer.fadeWindow(remaining:60,enabled:true,configured:12) == 12 && SleepTimer.fadeWindow(remaining:5,enabled:true,configured:12) == 5,"the fade window never exceeds the remaining time")
@@ -966,6 +992,54 @@ check((try? storyEdge.reading(Wire(),cid:99,via:storyQuestion.preferred)) == nil
 let ending = try followingEdge.reading(Wire(["edge_id":120,"is_leaf":1]),cid:99,via:followingEdge.question?.preferred)
 check(ending.question == nil && ending.edge == 120,"leaf ends interaction")
 check(Media(Wire(["is_stein_gate":1,"bvid":"BV1234567890"]))?.interactive == true,"interactive detail flag")
+// InteractiveVideoChoicePolicyTest, VideoPlaybackViewModel and InteractiveChoiceOverlay.
+do {
+    check(Media(Wire(["rights":["is_stein_gate":1],"bvid":"BV1234567890"]))?.interactive == true,
+          "nested rights also identify interactive content")
+    check(Media(Wire(["rights":["is_stein_gate":0],"bvid":"BV1234567890"]))?.interactive != true,
+          "ordinary videos are not interactive")
+    func prompt(_ offset:Int) -> StoryQuestion {
+        let fields:[String:Any] = ["start_time_r":offset,"duration":5000,"pause_video":1,
+                                   "choices":[["id":1],["id":2,"is_default":1]]]
+        return StoryQuestion(Wire(fields),dimension:Wire(),start:2,current:10,variables:[:])!
+    }
+    let timed = prompt(3000)
+    let last = prompt(-1)
+    var state = StoryPresentation()
+    check(last.trigger == nil && prompt(-1500).trigger == nil && prompt(0).trigger == 2 && timed.trigger == 5,
+          "negative start_time_r waits for the end, zero stays edge-relative")
+    check(!state.allows(last,position:0,automatic:true) && !state.allows(last,position:99,automatic:false),
+          "neither the monitor nor the detail-page button may preempt the end event")
+    check(!state.allows(timed,position:4.999,automatic:true) && state.allows(timed,position:5,automatic:true) &&
+          !state.allows(timed,position:.nan,automatic:false),"inclusive timed trigger, rejecting unknown clocks")
+    state.didShow(timed)
+    check(!state.allows(timed,position:6,automatic:true) && state.allows(timed,position:6,automatic:false),
+          "a dismissed timed choice can be reopened without retriggering every tick")
+    state.didEnd(visible:nil)
+    check(state.allows(timed,position:6,automatic:true) && state.allows(prompt(99999),position:6,automatic:true),
+          "offer any pending question once at completion before repeat or auto-next")
+    check(state.allows(last,position:6,automatic:true) && last.countdown == 5 && last.preferred?.edge == 2,
+          "a graph arriving after playback ended still presents its timed default choice")
+    state.didShow(last)
+    state.didEnd(visible:nil)
+    check(!state.allows(last,position:6,automatic:true) && state.allows(last,position:6,automatic:false),
+          "duplicate finish events never reopen a dismissed end choice")
+    state.replay()
+    check(!state.ended && !state.allows(last,position:0,automatic:true) &&
+          state.allows(timed,position:5,automatic:true),"replay starts a new trigger cycle")
+    state.didShow(timed)
+    state.didEnd(visible:timed.id)
+    check(!state.allows(timed,position:6,automatic:true),"finishing with a visible prompt preserves its countdown")
+    check(followingEdge.playbackPosition(from:99,to:99) == 9 &&
+          followingEdge.playbackPosition(from:10,to:99) == 0,"seek within a CID but reset the clock on a new CID")
+    let row = StoryChoiceRows([CGSize(width:72,height:44),CGSize(width:72,height:54),CGSize(width:110,height:44)],width:180)
+    check(row.size == CGSize(width:180,height:108) && row.frames.count == 3 &&
+          row.frames[0].origin == CGPoint(x:10,y:5) && row.frames[1].minX == 98 && row.frames[2].origin == CGPoint(x:35,y:64),
+          "wrap centered buttons in order with spacing and independent row heights")
+    let narrow = StoryChoiceRows([CGSize(width:400,height:112)],width:120)
+    check(narrow.frames.first?.width == 120 && StoryChoiceRows([],width:nil).size == .zero,
+          "a long option or empty group cannot create an endless wrap")
+}
 
 let trackOptions = CaptionTrack.read([
     Wire(["lan":"ai-zh","lan_doc":"中文","id":3,"ai_type":1,"subtitle_url":"//aisubtitle.hdslb.com/bfs/subtitle/c.json?a=1"]),
@@ -1283,6 +1357,47 @@ check(SourceRecovery.classify(status:0,error:NSError(domain:"AVFoundationErrorDo
 check(SourceRecovery.classify(status:403,error:nil) == .network, "expired media gets new playurl once")
 for status in [401,412,429,451] {
     check(SourceRecovery.classify(status:status,error:wrappedMediaError) == .denied, "do not retry platform restriction \(status)")
+}
+// PlaybackCdnFallbackPolicyTest (697). No media requests or signed URL persistence.
+do {
+    let host = "https://upos-hz-mirrorakam.akamaized.net"
+    let path = "/upgcxcode/77/57/44484985777/44484985777-1-30032.m4s"
+    let video = URL(string:host + path + "?e=old")!
+    let signed = URL(string:host.uppercased() + path + "?e=new#t=5")!
+    let alternate = URL(string:"https://upos-sz-mirrorcosov.bilivideo.com" + path + "?e=new")!
+    let audio = URL(string:host + path.replacingOccurrences(of:"30032",with:"30232") + "?e=new")!
+    let part = "BV1bY4y1v7Mb#41"
+    let session = UUID()
+    var files = MissingMediaFiles()
+    files.begin(part:part,session:session)
+    func report(_ status:Int,_ url:URL?) -> MissingMediaFiles.Report {
+        .init(code:status,uri:url?.absoluteString)
+    }
+    for status in [0,401,412,429,451,500,503,NSURLErrorTimedOut] {
+        files.record(main:report(status,video),separate:nil,video:video,audio:audio,listen:false)
+    }
+    files.record(main:report(404,alternate),separate:report(567,nil),video:video,audio:audio,listen:false)
+    check(files.alternatives([signed,alternate,audio]) == [signed,alternate,audio],
+          "unrelated status, redirected URL and missing URI must not exclude a media file")
+    files.record(main:report(567,video),separate:nil,video:video,audio:audio,listen:false)
+    files.begin(part:part,session:session)
+    check(files.preferred([signed,alternate]) == [alternate] && files.alternatives([audio]) == [audio],
+          "a re-signed missing picture on one mirror leaves its sound and the other mirror available")
+    check(files.preferred([video,signed]) == [video,signed] && files.alternatives([video,signed]).isEmpty,
+          "keep an all-missing fresh list for finite recovery without cycling its failed aliases")
+    let encoded = URL(string:host + "/media/a%2Fb.m4s")!
+    let decoded = URL(string:host + "/media/a/b.m4s")!
+    files.record(main:nil,separate:report(404,encoded),video:alternate,audio:encoded,listen:false)
+    check(files.alternatives([encoded,decoded,alternate]) == [decoded,alternate],
+          "audio errors use the raw path and preserve the current video")
+    files.record(main:report(403,audio),separate:nil,video:alternate,audio:audio,listen:true)
+    check(files.alternatives([audio,alternate]) == [alternate],"listen mode maps the main item to its audio URL")
+    files.begin(part:"BV1bY4y1v7Mb#42",session:session)
+    check(files.alternatives([signed,audio,encoded]) == [signed,audio,encoded],"another part gets independent mirrors")
+    files.record(main:report(403,video),separate:report(404,audio),video:video,audio:audio,listen:false)
+    check(files.alternatives([signed,audio,alternate]) == [alternate],"simultaneous failed items use their own statuses")
+    files.begin(part:"BV1bY4y1v7Mb#42",session:UUID())
+    check(files.alternatives([signed,audio]) == [signed,audio],"account session changes clear missing media memory")
 }
 var mediaRetries = SourceRecovery()
 check(mediaRetries.next(.denied,quality:80,choices:[64],audioOnly:false) == .stop, "restriction stops recovery")
@@ -5647,6 +5762,87 @@ do {
     pulse.step(timestamp:1.035,media:5.001,jump:2,thermal:.critical,count:0)
     check(pulse.specialTime(moving:true,jump:2,media:5.001) == nil,"empty window releases thermal hold for the next row")
 }
+
+// b153a7191 DanmakuConfigPolicyTest and DanmakuPlaybackSyncPolicyTest.
+private func checkDanmakuFlow() throws {
+    let standard = DanmakuFlow().timing(width:1080)
+    check(standard.scrollMillis == 8000 && standard.pinnedMillis == 4000,
+          "default flow uses eight seconds and four seconds for pinned rows")
+    func duration(_ factor:Double) -> Int {
+        DanmakuFlow(duration:7,speedFactor:factor).timing(width:1080).scrollMillis
+    }
+    check(duration(0.5) == 14000 && duration(1) == 7000 &&
+          duration(2) == 3500 && duration(3) == 2333,
+          "larger scrolling speed factors shorten the crossing in whole milliseconds")
+    check(duration(0) == 14000 && duration(5) == 2333 && duration(.nan) == 7000,
+          "clamp out-of-range factors and fall back to normal for invalid data")
+    check(DanmakuFlow.label(0.7) == "慢" && DanmakuFlow.label(1) == "中" &&
+          DanmakuFlow.label(1.5) == "快","speed slider labels use the same direction as motion")
+    let fixed = DanmakuFlow(duration:7,pinnedDuration:18,fixedVelocity:true,displayScale:3)
+    check(fixed.timing(width:360).scrollMillis == 7000 && fixed.timing(width:720).scrollMillis == 14000 &&
+          fixed.timing(width:720).pinnedMillis == 18000,"use physical pixels only for fixed scrolling motion")
+    check(fixed.timing(width:0).scrollMillis == 7000 && fixed.timing(width:60).scrollMillis == 5250 &&
+          fixed.timing(width:1600).scrollMillis == 17500,"unknown width and both viewport scale limits")
+    let bounds = DanmakuFlow(duration:0.1,pinnedDuration:100).timing(width:1080)
+    let invalid = DanmakuFlow(duration:.infinity,pinnedDuration:.nan,playbackRate:.nan).timing(width:50)
+    check(bounds.scrollMillis == 1000 && bounds.pinnedMillis == 50000 &&
+          invalid.scrollMillis == 8000 && invalid.pinnedMillis == 4000,
+          "explicit timings accept one to fifty seconds, invalid timings use defaults")
+    let fast = DanmakuFlow(duration:7,playbackRate:2).timing(width:400)
+    let slow = DanmakuFlow(duration:7,playbackRate:0.25).timing(width:400)
+    check(fast.scrollMillis == 3500 && fast.pinnedMillis == 2000 &&
+          slow.scrollMillis == 28000 && slow.pinnedMillis == 16000,
+          "wall lifetimes follow video rate for scrolling and fixed rows")
+    check(fast.scroll == 7 && slow.scroll == 7 && fast.pinned == 4 && slow.pinned == 4 &&
+          fast.progress(3.5,pinned:false) == 0.5 && slow.progress(2,pinned:true) == 0.5,
+          "media time already includes the video rate and must not be accelerated twice")
+    let capped = DanmakuFlow(playbackRate:8).timing(width:400)
+    check(capped.scrollMillis == 2000 && capped.pinnedMillis == 1000 &&
+          capped.scroll == 16 && capped.pinned == 8,"render speed caps at 4x while AVPlayer can run at 8x")
+    let combined = DanmakuFlow(duration:7,speedFactor:3,playbackRate:2).timing(width:400)
+    check(combined.scrollMillis == 1167 && combined.pinnedMillis == 2000 &&
+          combined.lookback == 4 && combined.isPinned(4) && combined.isPinned(5) && !combined.isPinned(6),
+          "truncate the base duration before rounding wall time and preserve independent pinned rows")
+    check(combined.progress(0,pinned:false) == 0 && combined.progress(4,pinned:true) == nil &&
+          combined.progress(-1,pinned:false) == nil && combined.progress(.nan,pinned:true) == nil,
+          "rows are visible starting at their timestamp and expire at the exclusive end")
+    let converted = DanmakuFlow(duration:2,pinnedDuration:20,staticToScroll:true).timing(width:400)
+    check(!converted.isPinned(4) && !converted.isPinned(5) && converted.lookback == 2,
+          "converted top and bottom rows occupy rolling lanes and inherit their lifetime")
+    let delayed = DanmakuPlaybackTime(media:1,offset:3)
+    let first = DanmakuPlaybackTime(media:3,offset:3)
+    check(delayed.standard == 0 && delayed.ordinaryCursor == -2 && first.ordinaryCursor == 0 &&
+          standard.progress(delayed.ordinaryCursor,pinned:true) == nil &&
+          standard.progress(first.ordinaryCursor,pinned:true) == 0,
+          "a row at zero stays pending until its positive delay elapses")
+    let wake = delayed.next(ordinary:0,advanced:nil)
+    check(DanmakuRenderPolicy.delay(visible:0,time:delayed.media,next:wake,speed:2) == 920 &&
+          delayed.next(ordinary:0,advanced:2) == 2,
+          "idle wake uses the unmodified player rate and respects earlier mode 7 data")
+    let lane = DanmakuLane(start:1,width:76,reverse:false)
+    check(lane.accepts(at:2,width:50,reverse:false,viewport:924,duration:10) &&
+          !lane.accepts(at:2,width:180,reverse:false,viewport:924,duration:10),
+          "reserve extra clearance for faster trailing text before sharing the same lane")
+    check(!lane.accepts(at:9,width:64,reverse:true,viewport:924,duration:10) &&
+          lane.accepts(at:11,width:64,reverse:true,viewport:924,duration:10),
+          "opposite directions cannot collide in an occupied lane")
+    let restored = try ConfigProfile.inspect(Data(#"""
+    {"app":"BiliPai","schemaVersion":1,"sections":{"danmaku":{
+       "dmDuration":50,"dmStaticDuration":1,"dmSpeed":2.75,
+       "dmFixedVelocity":true,"dmStaticToScroll":false,"dmRefreshMode":2}}}
+    """#.utf8))
+    check(restored["dmDuration"] as? Double == 50 && restored["dmStaticDuration"] as? Double == 1 &&
+          restored["dmSpeed"] as? Double == 2.75 && restored["dmFixedVelocity"] as? Bool == true &&
+          restored["dmStaticToScroll"] as? Bool == false && restored["dmRefreshMode"] as? Int == 2,
+          "flow settings restore with fractional speed and independent switches")
+    let rejected = try ConfigProfile.inspect(Data(#"""
+    {"app":"BiliPai","schemaVersion":1,"sections":{"danmaku":{
+       "dmDuration":7,"dmStaticDuration":0,"dmSpeed":3.1,"dmRefreshMode":4}}}
+    """#.utf8))
+    check(rejected.count == 1 && rejected["dmDuration"] as? Double == 7,
+          "legacy seven-second preference survives invalid new fields")
+}
+try checkDanmakuFlow()
 
 // D04 · e44cced2a DanmakuClickCapture, DanmakuContextMenu, DanmakuReportParityPolicyTest
 do {

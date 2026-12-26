@@ -27,13 +27,14 @@ enum ConfigProfile {
         "playback":["storyDirectPortrait","storyOnlyVertical","storyVerticalRatio","quality","firstCodec","secondCodec","defaultAudio","autoplay","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","playerGlass","videoAmbient","videoAmbientStrength","videoAmbientSaving",OfficialVibration.master,OfficialVibration.enabled,"screenDrags","collectionSwipeSwitchEnabled","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"],
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea",
-            "dmMerge","dmWindow","dmCount","dmSuppress","dmAdvanced","dmOffset","dmTap"],
+            "dmMerge","dmWindow","dmCount","dmSuppress","dmAdvanced","dmOffset","dmTap",
+            "dmSpeed","dmStaticDuration","dmFixedVelocity","dmStaticToScroll","dmRefreshMode"],
         "comments":["commentPreviewVisible","commentPreviewLimit"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
     static let allowed = Set(sections.values.flatMap { $0 })
     private static let ranges: [String:ClosedRange<Double>] = ["storyVerticalRatio":0.8...1.5,"style":0...2,"coverRatio":0...2,"fullFrame":0...4,"completionChoice":0...4,"chapterPosition":0...2,"speedGesture":0...2,"holdSlide":0...2,"fixedSwipeSeconds":0...600,"jumpSeconds":5...60,"compactColumns":0...4,
         "captionAuto":0...4,"captionScale":0.5...2.5,"captionFullScale":0.5...2.5,"captionOpacity":0...1,"captionPadding":0...100,"captionBottom":0...200,"captionWeight":1...9,"captionStroke":0...5,
-        "wideColumns":0...7,"tallColumns":0...6,"opacity":0.2...1,"dmScale":0.6...2,"dmDuration":3...14,"dmArea":0.2...1,
+        "wideColumns":0...7,"tallColumns":0...6,"opacity":0.2...1,"dmScale":0.6...2,"dmDuration":1...50,"dmStaticDuration":1...50,"dmSpeed":0.5...3,"dmArea":0.2...1,
         "commentPreviewLimit":1...10,"dmWindow":1...15,"dmCount":2...10,"dmSuppress":0...20,"dmOffset":-60...60]
     static func make(_ defaults: UserDefaults = .standard) throws -> Data {
         var groups: [String:[String:Any]] = [:]
@@ -76,7 +77,7 @@ enum ConfigProfile {
                 } else if key == "defaultAudio" {
                     if Pai.audioQuality[raw.int] != nil || [Pai.autoAudio,Pai.followLastAudio].contains(raw.int) { values[key] = raw.int }
                 } else if let accepted = ["miniPlayerMode":[0,1,2,3],"phoneExpansion":[0,1,2,3],"nextVideoPrompt":[0,1,2],
-                            "videoAmbientStrength":[0,1,2],"playerControlsTimeout":[-1,0,8,15,30],"playerCollapseMode":Array(0...8)][key] {
+                            "videoAmbientStrength":[0,1,2],"dmRefreshMode":[0,1,2],"playerControlsTimeout":[-1,0,8,15,30],"playerCollapseMode":Array(0...8)][key] {
                     if let n = Int(raw.text),accepted.contains(n) { values[key] = n }
                 } else if key == "quality" {
                     if Pai.quality[raw.int] != nil { values[key] = raw.int }
@@ -84,7 +85,7 @@ enum ConfigProfile {
                     if [Pai.BiliPink,Pai.iOSSystemBlue,Pai.iOSPurple].contains(raw.int) { values[key] = raw.int }
                 } else if let range = ranges[key] {
                     guard let n = Double(raw.text),range.contains(n) else { continue }
-                    if ["storyVerticalRatio","opacity","dmScale","dmDuration","dmArea","dmOffset","captionScale","captionFullScale","captionOpacity","captionStroke"].contains(key) { values[key] = n }
+                    if ["storyVerticalRatio","opacity","dmScale","dmDuration","dmStaticDuration","dmSpeed","dmArea","dmOffset","captionScale","captionFullScale","captionOpacity","captionStroke"].contains(key) { values[key] = n }
                     else { values[key] = Int(n) }
                 } else if ["0","1","true","false"].contains(raw.text) { values[key] = raw.yes }
             }

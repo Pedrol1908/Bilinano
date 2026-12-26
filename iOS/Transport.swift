@@ -341,7 +341,8 @@ import MediaPlayer
                 let route = try await Service.shared.publicMP4(media,quality:originalQuality)
                 try Task.checkCancellation()
                 let track = route.select(originalQuality)
-                for url in track.urls {
+                let routes = self.missingMedia.preferred(track.urls)
+                for url in routes {
                     guard self.iteration == token,self.player.currentItem === from,self.owner == self.library?.account?.id else { return }
                     let item = self.asset(url)
                     do {
@@ -366,7 +367,7 @@ import MediaPlayer
                     self.audioHosts = []
                     self.audioHint = nil
                     self.backupVariants = []
-                    self.videoHosts = Array(track.urls.drop(while:{ $0 != url }))
+                    self.videoHosts = Array(routes.drop(while:{ $0 != url }))
                     self.quality = track.id
                     self.errorCode = 0
                     self.recoveryHint = nil
@@ -572,6 +573,8 @@ import MediaPlayer
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                if let sleepTarget,!sleepTarget.keeps(source) { self.sleepTarget = nil }
+                clearSleepPrompt()
                 vibration.clear()
                 vibrationFallback = nil
                 surfaceWatch = SurfaceWatch()
@@ -684,7 +687,9 @@ import MediaPlayer
     private(set) var heldRate = HeldRate()
     private(set) var volume:Float = 1
     private(set) var countdown: Date?
-    private(set) var afterCurrent = false
+    private var sleepMinutes:Int?
+    private var sleepTarget:SleepTimer.Target?
+    var afterCurrent:Bool { sleepTarget != nil }
     let subtitles = CaptionSession()
     private(set) var heat:ProgressHeat?
     private(set) var highlights:[Double] = []
@@ -813,7 +818,9 @@ import MediaPlayer
     private(set) var story:StoryGraph?
     @ObservationIgnored private var branchWork:Task<Void,Never>?
     @ObservationIgnored private var storyDeadline:TimeInterval?
-    @ObservationIgnored private var handledQuestion:UUID?
+    private var storyPresentation = StoryPresentation()
+    @ObservationIgnored private var storyPauseVersion:UInt = 0
+    @ObservationIgnored private var promptPauseVersion:UInt = 0
     @ObservationIgnored private var resumeAfterQuestion = false
     private var stage = "start"
     var detailConfirmed:Bool {
@@ -1126,6 +1133,9 @@ import MediaPlayer
             sponsorCursor.seek(position,rows:sponsorSegments)
             applySponsorMute()
         }
+        if storyPresentation.ended,player.rate > 0,position < duration - 0.2 {
+            storyPresentation.replay()
+        }
         clock = position
         requestedTime = position
     }
@@ -1278,6 +1288,7 @@ import MediaPlayer
     }
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
     @ObservationIgnored private var recovery = SourceRecovery()
+    @ObservationIgnored private var missingMedia = MissingMediaFiles()
     @ObservationIgnored private var timeoutRecovery = PlayerTimeoutRecovery()
     @ObservationIgnored private var seekDeadline = LocalSeekDeadline()
     @ObservationIgnored private var audioSeekDeadline = LocalSeekDeadline()
@@ -1380,8 +1391,11 @@ import MediaPlayer
         if let other = library.activeVideo,other !== self { other.giveWay() }
         if !audioOnly { library.listener.pause() }
         library.activeVideo = audioOnly ? nil : self
-        let deadline = countdown
-        let stopAtEnd = afterCurrent
+        let sameScope = historyScope == library.historyScope
+        let deadline = sameScope ? countdown : nil
+        let originalMinutes = sameScope ? sleepMinutes : nil
+        let stopAtEnd = sameScope ? sleepTarget : nil
+        library.sleepFinished = nil
         let partOrigin = continuing && part != nil && canShowDrawer && source?.bv == input.bv
             && source?.key == library.videoQueue.selected ? source?.key : nil
         let replace = error != nil || player.status == .failed || sound.status == .failed ||
@@ -1419,7 +1433,8 @@ import MediaPlayer
         errorCode = 0
         stage = "start"
         countdown = deadline
-        afterCurrent = stopAtEnd
+        sleepMinutes = originalMinutes
+        sleepTarget = stopAtEnd?.keeps(chosen) == true ? stopAtEnd : nil
         requestedPlay = PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
             continuing:continuing,audio:audioOnly,autoplay:UserDefaults.standard.object(forKey:"autoplay") as? Bool ?? true)
         // Pauses, another player taking over, and audio route notifications
@@ -1623,8 +1638,11 @@ import MediaPlayer
         // ConfirmedPlaybackData selects once. Warm the same AVAssets while
         // waiting for the history account, without playing from a stale CID.
         let warm = loadRemote && !result.needsSound(choice,listen:audioOnly)
-        let main = warm ? asset(audioOnly ? choice.sound?.track.url ?? track.url : track.url) : nil
-        let separate = warm && !audioOnly ? choice.sound.map { asset($0.track.url) } : nil
+        missingMedia.begin(part:item.key,session:scope.session)
+        let warmVideo = missingMedia.preferred(track.urls).first ?? track.url
+        let warmAudio = missingMedia.preferred(choice.sound?.track.urls ?? []).first
+        let main = warm ? asset(audioOnly ? (warmAudio ?? warmVideo) : warmVideo) : nil
+        let separate = warm && !audioOnly ? warmAudio.map(asset) : nil
         let preload = [main,separate].compactMap { $0 }.map { item in
             Task { _ = try? await item.asset.load(.isPlayable) }
         }
@@ -1692,11 +1710,12 @@ import MediaPlayer
         audioRecovery = AudioRecovery()
         quality = track.id
         backupVariants = codecs.alternatives(streams,after:track)
-        videoHosts = track.urls
+        if let source,let historyScope { missingMedia.begin(part:source.key,session:historyScope.session) }
+        videoHosts = missingMedia.preferred(track.urls)
         let choice = selection ?? streams.selection(audioRequest,rate:rate)
         audioHint = audioMessage(choice)
         currentAudio = choice.sound
-        audioHosts = choice.sound?.track.urls ?? []
+        audioHosts = missingMedia.preferred(choice.sound?.track.urls ?? [])
         if streams.needsSound(choice,listen:audioOnly) {
             monitor?.cancel()
             discardFailedPlayers()
@@ -1715,7 +1734,7 @@ import MediaPlayer
             }
             return
         }
-        install(video:track.url,audio:audioHosts.first,jump:jump,autoplay:autoplay,prepared:prepared,preparedAudio:preparedAudio)
+        install(video:videoHosts[0],audio:audioHosts.first,jump:jump,autoplay:autoplay,prepared:prepared,preparedAudio:preparedAudio)
     }
 
     private func audioMessage(_ choice:Streams.AudioChoice) -> String? {
@@ -1759,13 +1778,22 @@ import MediaPlayer
         reportedDenial = nil
     }
 
-    private static func mediaStatus(_ item:AVPlayerItem?) async -> Int {
-        guard let item else { return 0 }
+    private static func mediaStatus(_ item:AVPlayerItem?) async -> MissingMediaFiles.Report {
+        guard let item else { return .init(code:0,uri:nil) }
         return await withCheckedContinuation { result in
             item.fetchErrorLog { log in
-                result.resume(returning:log?.events.last?.errorStatusCode ?? 0)
+                let event = log?.events.last
+                result.resume(returning:.init(code:event?.errorStatusCode ?? 0,uri:event?.uri))
             }
         }
+    }
+
+    // Both callers check the current item pair and platform refusals after
+    // awaiting AVFoundation. Only the track that triggered this recovery counts.
+    private func rememberMissing(main:MissingMediaFiles.Report?,separate:MissingMediaFiles.Report?) {
+        guard !offline,!live,!usingProjection,!storySwitching,storyPrompt == nil,
+              let library,owner == library.account?.id,historyScope == library.historyScope else { return }
+        missingMedia.record(main:main,separate:separate,video:videoHosts.first,audio:audioHosts.first,listen:audioOnly)
     }
 
     private func stopForRefusal(videoStatus:Int,audioStatus:Int) -> Bool {
@@ -1797,12 +1825,16 @@ import MediaPlayer
         ready = false; busy = true; playing = false; buffering = false
         player.pause(); self.sound.pause()
         Task { @MainActor [weak self] in
-            let videoStatus = await Self.mediaStatus(main)
-            let audioStatus = await Self.mediaStatus(other)
+            let picture = await Self.mediaStatus(main)
+            let secondary = await Self.mediaStatus(other)
+            let videoStatus = picture.code,audioStatus = secondary.code
             guard let self,self.iteration == token,self.failurePair == pair,self.busy,!self.ready,
                   self.player.currentItem === main,self.sound.currentItem === other else { return }
             self.busy = false
             guard !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
+            if SourceRecovery.classify(status:0,error:error) != .denied {
+                self.rememberMissing(main:video ? picture : nil,separate:sound ? secondary : nil)
+            }
             self.clearFailureObservers()
             self.handleFailure(video:video,sound:sound,error:error,status:video ? videoStatus : audioStatus)
         }
@@ -1880,7 +1912,7 @@ import MediaPlayer
             if let rolled = audioSwitch.rollback(for:current),let streams,let track = currentVideo {
                 audioRequest = rolled.previous.request
                 currentAudio = rolled.previous.sound
-                audioHosts = rolled.previous.sound?.track.urls ?? []
+                audioHosts = missingMedia.preferred(rolled.previous.sound?.track.urls ?? [])
                 recoveryHint = nil
                 self.error = nil
                 if !video,!audioOnly,let url = audioHosts.first,let main = player.currentItem,
@@ -2143,8 +2175,9 @@ import MediaPlayer
         let pair = failurePair
         Task { @MainActor [weak self] in
             guard let item = video ? main : previousAudio else { return }
-            let videoStatus = await Self.mediaStatus(main)
-            let audioStatus = await Self.mediaStatus(previousAudio)
+            let picture = await Self.mediaStatus(main)
+            let secondary = await Self.mediaStatus(previousAudio)
+            let videoStatus = picture.code,audioStatus = secondary.code
             guard let self,self.iteration == token,self.ready,self.failurePair == pair,
                   self.player.currentItem === main,self.sound.currentItem === previousAudio,
                   !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
@@ -2155,7 +2188,9 @@ import MediaPlayer
             } else if (intended && !self.requestedPlay) || self.seekRevision != seek || self.interruption.active {
                 // A pause or a new seek during the log read supersedes this sample.
                 self.watchPlayback(main)
-            } else if !self.retryMedia(video:video,sound:!video) {
+            } else {
+                self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary)
+                guard !self.retryMedia(video:video,sound:!video) else { return }
                 // Losing output on a running timeline is not a URL timeout.
                 let fallback:NSError = outputMissing
                     ? Failure(video ? "视频没有显示画面，请重试" : "未能输出声音，请重试") as NSError
@@ -2191,22 +2226,29 @@ import MediaPlayer
         let nextAudio = sound || (mainIsAudio && video)
         let nextVideo = video && !mainIsAudio
         // Never consume a video URL when the second failed track cannot be recovered.
-        if nextVideo,videoHosts.count <= 1,backupVariants.isEmpty { return false }
+        let mirrors = missingMedia.alternatives(Array(videoHosts.dropFirst()))
+        let variant = nextVideo && mirrors.isEmpty ? backupVariants.firstIndex {
+            !missingMedia.alternatives($0.urls).isEmpty
+        } : nil
+        if nextVideo,mirrors.isEmpty,variant == nil { return false }
         if nextAudio {
-            if !skipAudioMirrors,audioHosts.count > 1 { audioHosts.removeFirst() }
-            else if let currentAudio,let ordinary = audioRecovery.next(after:currentAudio,options:audioOptions) {
+            let remaining = missingMedia.alternatives(Array(audioHosts.dropFirst()))
+            if !skipAudioMirrors,!remaining.isEmpty { audioHosts = remaining }
+            else {
+                let options = audioOptions.filter { !missingMedia.alternatives($0.track.urls).isEmpty }
+                guard let currentAudio,let ordinary = audioRecovery.next(after:currentAudio,options:options) else { return false }
                 self.currentAudio = ordinary
-                audioHosts = ordinary.track.urls
+                audioHosts = missingMedia.alternatives(ordinary.track.urls)
                 audioHint = "音轨加载失败，已切换到 " + ordinary.label
-            } else { return false }
+            }
         }
         if nextVideo {
-            if videoHosts.count > 1 { videoHosts.removeFirst() }
-            else if !backupVariants.isEmpty {
-                let candidate = backupVariants.removeFirst()
+            if let variant {
+                let candidate = backupVariants[variant]
+                backupVariants.removeFirst(variant + 1)
                 currentVideo = candidate
-                videoHosts = candidate.urls
-            } else { return false }
+                videoHosts = missingMedia.alternatives(candidate.urls)
+            } else { videoHosts = mirrors }
         }
         if nextAudio,!nextVideo,!audioOnly,let url = audioHosts.first,
            let main = player.currentItem,main.status != .failed,player.status != .failed {
@@ -2251,11 +2293,11 @@ import MediaPlayer
         guard let next = choice.sound, currentAudio != next else { return }
         let resume = player.rate > 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         currentAudio = next
-        audioHosts = next.track.urls
+        audioHosts = missingMedia.preferred(next.track.urls)
         if audioOnly || !ready {
-            install(video:video,audio:next.track.url,jump:clock,autoplay:resume)
-        } else if let main = player.currentItem {
-            replaceAudio(next.track.url,main:main)
+            install(video:video,audio:audioHosts.first,jump:clock,autoplay:resume)
+        } else if let main = player.currentItem,let url = audioHosts.first {
+            replaceAudio(url,main:main)
         }
     }
 
@@ -2592,9 +2634,13 @@ import MediaPlayer
         do {
             let data = try await Service.shared.request(.getInteractEdgeInfo,root.params(bv:item.bv,edge:nil))
             try Task.checkCancellation()
-            guard token == iteration, source?.key == item.key, owner == library?.account?.id else { return }
+            guard token == iteration,source?.key == item.key,owner == library?.account?.id,
+                  historyScope == library?.historyScope,library?.activeVideo === self,
+                  story == nil,ready,error == nil else { return }
             story = try root.reading(data,cid:item.cid)
-            updateStory()
+            if storyPresentation.ended,story?.question == nil {
+                completeAfterStory()
+            } else { updateStory() }
         } catch {
             if token == iteration && !Task.isCancelled { storyIssue = error.localizedDescription }
         }
@@ -2606,21 +2652,33 @@ import MediaPlayer
         }
     }
 
+    var canPresentStory:Bool {
+        guard ready,!storySwitching,storyPrompt == nil,error == nil,let question = story?.question else { return false }
+        return storyPresentation.allows(question,position:clock,automatic:false)
+    }
     func presentStory() {
-        guard ready, !storySwitching, let question = story?.question, storyPrompt == nil else { return }
-        handledQuestion = question.id
+        guard canPresentStory,let question = story?.question else { return }
+        storyPresentation.didShow(question)
         storyPrompt = question
         choiceFailure = nil
-        resumeAfterQuestion = requestedPlay || playing
-        if question.pause && resumeAfterQuestion { pause() }
+        resumeAfterQuestion = !storyPresentation.ended && question.pause && (requestedPlay || playing)
+        if resumeAfterQuestion { pause() }
+        promptPauseVersion = storyPauseVersion
         storyDeadline = question.countdown.map { ProcessInfo.processInfo.systemUptime + $0 }
         storySeconds = question.countdown.map { Int(ceil($0)) }
     }
 
     private func updateStory() {
         guard !storySwitching, let question = story?.question else { return }
-        if handledQuestion != question.id, clock >= question.trigger { presentStory() }
+        if storyPresentation.allows(question,position:clock,automatic:true) { presentStory() }
         guard storyPrompt?.id == question.id, let deadline = storyDeadline else { return }
+        // A later device pause, sleep timer or interruption cancels only
+        // automatic selection. The user can still choose a branch manually.
+        guard storyPauseVersion == promptPauseVersion else {
+            storyDeadline = nil
+            storySeconds = nil
+            return
+        }
         let remaining = max(0,deadline - ProcessInfo.processInfo.systemUptime)
         let seconds = Int(ceil(remaining))
         if storySeconds != seconds { storySeconds = seconds }
@@ -2629,7 +2687,8 @@ import MediaPlayer
 
     func dismissStory() {
         guard !storySwitching, storyPrompt != nil else { return }
-        let resume = resumeAfterQuestion && !playing
+        let resume = resumeAfterQuestion && !playing && !storyPresentation.ended &&
+            storyPauseVersion == promptPauseVersion && !interruption.active
         storyPrompt = nil; storyDeadline = nil; storySeconds = nil; resumeAfterQuestion = false; choiceFailure = nil
         if resume && (duration <= 0 || clock < duration - 0.2) { play() }
     }
@@ -2637,14 +2696,17 @@ import MediaPlayer
     func choose(_ choice:StoryChoice,question:UUID) {
         guard !storySwitching, let graph = story, let prompt = storyPrompt, prompt.id == question,
               prompt.choices.contains(choice), let current = source, current.interactive == true, ready,
-              !offline, let library, owner == library.account?.id else { return }
+              !offline,let library,owner == library.account?.id,library.activeVideo === self,
+              historyScope == library.historyScope,error == nil,!interruption.active else { return }
         let token = iteration
         let wanted = quality > 0 ? quality : 80
-        let resume = resumeAfterQuestion || playing || (duration > 0 && clock >= duration - 0.2)
+        let voice = language
+        let restoreOnFailure = (resumeAfterQuestion && storyPauseVersion == promptPauseVersion) || playing || requestedPlay
         choiceFailure = nil
         storySwitching = true
         storyDeadline = nil; storySeconds = nil
-        if playing { pause() }
+        if playing || requestedPlay { pause() }
+        let selectionVersion = storyPauseVersion
         branchWork?.cancel()
         branchWork = Task { [weak self] in
             defer { if let self, self.iteration == token { self.storySwitching = false } }
@@ -2664,16 +2726,39 @@ import MediaPlayer
                 #endif
                 let next = try graph.reading(data,cid:target.cid,via:choice)
                 try Task.checkCancellation()
-                let replacement:Streams? = target.cid == current.cid ? nil : try await Service.shared.streams(for:target,quality:wanted)
+                let replacement:Streams? = target.cid == current.cid ? nil :
+                    try await Service.shared.streams(for:target,quality:wanted,language:voice,discovering:true)
                 try Task.checkCancellation()
-                guard let self, self.iteration == token, self.source?.key == current.key, self.storyPrompt?.id == question,
-                      self.owner == library.account?.id else { return }
+                guard let self,self.iteration == token,self.source?.key == current.key,self.storyPrompt?.id == question,
+                      self.owner == library.account?.id,self.historyScope == library.historyScope,
+                      library.activeVideo === self,self.ready,self.error == nil else { return }
+                if let streams = replacement,streams.needsSound(streams.selection(self.audioRequest,rate:self.rate),listen:false) {
+                    throw Failure("所选分支暂时没有可播放的音轨")
+                }
+                // An explicit branch choice resumes an ended or paused video.
+                // A newer pause while the request was in flight still wins.
+                let resume = !self.expireSleepTimer() && self.storyPauseVersion == selectionVersion &&
+                    !self.interruption.active && (UIApplication.shared.applicationState != .background ||
+                        self.sessionExit(.read()).background)
+                let position = next.playbackPosition(from:current.cid,to:target.cid)
+                self.storyPresentation = StoryPresentation()
+                self.abLoop = AbLoop()
                 self.story = next
                 self.storyPrompt = nil
                 self.resumeAfterQuestion = false
                 self.storyIssue = nil
                 if let streams = replacement {
                     self.save()
+                    // No delayed track lookup or rollback may reattach the old CID.
+                    self.tierWork?.cancel(); self.tierWork = nil
+                    self.refreshWork?.cancel(); self.refreshWork = nil
+                    self.languageWork?.cancel(); self.languageWork = nil
+                    self.mp4Work?.cancel(); self.mp4Work = nil
+                    self.changingLanguage = false; self.checkingMP4 = false
+                    self.compatible = false; self.priorStreams = nil; self.priorQuality = 0
+                    self.timeoutRecovery.reset(); self.qualitySwitch.reset(); self.audioSwitch.reset()
+                    self.previousCodecs = nil; self.pendingCodec = nil
+                    self.preparedInfo = nil; self.consumedCuts = []
                     self.chapters = []
                     self.clearJumpSuggestion(); self.heat = nil; self.highlights = []
                     self.subtitles.reset(storingIn:library)
@@ -2690,14 +2775,17 @@ import MediaPlayer
                     self.languages = streams.languages
                     let track = self.codecs.select(streams,wanted)
                     self.quality = track.id
-                    self.install(track:track,streams:streams,jump:next.start,autoplay:resume)
+                    self.install(track:track,streams:streams,jump:position,autoplay:resume)
                 } else {
-                    self.seek(next.start)
+                    self.seek(position)
                     if resume { self.play() }
                 }
             } catch {
-                guard let self, self.iteration == token, !Task.isCancelled else { return }
-                self.resumeAfterQuestion = resume
+                guard let self,self.iteration == token,!Task.isCancelled,self.source?.key == current.key,
+                      self.storyPrompt?.id == question,self.historyScope == library.historyScope,
+                      library.activeVideo === self else { return }
+                self.promptPauseVersion = selectionVersion
+                self.resumeAfterQuestion = restoreOnFailure
                 self.choiceFailure = "互动分支切换失败，可重新选择。\(error.localizedDescription)"
             }
         }
@@ -3048,13 +3136,40 @@ import MediaPlayer
     private func expireSleepTimer() -> Bool {
         guard let countdown,countdown <= .now else { return false }
         pause()
-        setTimer(0)
-        notice = SleepTimer.windDownMessage(afterCurrent:afterCurrent,lateNight:SleepTimer.isLateNightNow())
+        finishSleepTimer(atEnd:false)
         return true
     }
+    private func clearSleepPrompt() {
+        if library?.sleepFinished?.player == iteration { library?.sleepFinished = nil }
+    }
+    private func finishSleepTimer(atEnd:Bool) {
+        let elapsed = sleepMinutes
+        setTimer(0)
+        guard let library,let source,let historyScope,historyScope == library.historyScope,
+              owner == library.account?.id,displacedIntent == nil,
+              (audioOnly ? (library.listener === self && library.activeVideo == nil) : library.activeVideo === self) else { return }
+        library.sleepFinished = SleepTimer.Finished(player:iteration,session:historyScope.session,
+            item:source.key,listening:audioOnly,afterCurrent:atEnd,minutes:elapsed,lateNight:SleepTimer.isLateNightNow())
+    }
+    func canRepeatSleepTimer(_ event:SleepTimer.Finished) -> Bool {
+        guard let library,library.sleepFinished?.id == event.id,!library.privacy.locked,
+              historyScope == library.historyScope,owner == library.account?.id,
+              event.matches(player:iteration,session:library.historyScope.session,item:source?.key),
+              event.listening == audioOnly,ready,!busy,error == nil,!playing,
+              displacedIntent == nil,!interruption.active,storyPrompt == nil,!storySwitching,
+              (audioOnly ? (library.listener === self && library.activeVideo == nil) : library.activeVideo === self) else { return false }
+        return true
+    }
+    func repeatSleepTimer(_ event:SleepTimer.Finished) {
+        guard canRepeatSleepTimer(event) else { return }
+        setTimer(event.repeatSetting)
+        play()
+    }
     func setTimer(_ minutes: Int) {
-        countdown = minutes > 0 ? Date.now.addingTimeInterval(Double(minutes * 60)) : nil
-        afterCurrent = minutes == -1
+        clearSleepPrompt()
+        countdown = minutes > 0 ? Date.now.addingTimeInterval(Double(minutes) * 60) : nil
+        sleepMinutes = minutes > 0 ? minutes : nil
+        sleepTarget = minutes == -1 ? SleepTimer.Target(source) : nil
         adjustVolume(0)
     }
     func adjustVolume(_ delta:Float) {
@@ -3089,6 +3204,7 @@ import MediaPlayer
             catch { notice = "音频正在被其他应用使用，请稍后重试"; return }
             interruption = PlaybackInterruption()
         }
+        clearSleepPrompt()
         if remoteSession == nil { configureRemote() }
         requestedPlay = true
         if !live && duration > 0 && clock >= duration - 0.2 { seek(0) }
@@ -3103,6 +3219,7 @@ import MediaPlayer
         updateNowPlaying()
     }
     func pause() {
+        if storyPrompt != nil || storySwitching { storyPauseVersion &+= 1 }
         vibration.pause()
         invalidateFoldPause()
         interruption.cancelResume()
@@ -3399,6 +3516,7 @@ import MediaPlayer
         mainDeadline.interrupt(); soundDeadline.interrupt()
         lastCorrection = ProcessInfo.processInfo.systemUptime
         clock = max(0, duration > 0 ? min(duration, value) : value)
+        if storyPresentation.ended,clock < duration { storyPresentation.replay() }
         requestedTime = clock
         if let ms = Int(exactly:(clock*1000).rounded(.down)) { vibration.seek(to:ms) }
         let position = CMTime(seconds: clock, preferredTimescale: 600)
@@ -3471,10 +3589,23 @@ import MediaPlayer
         if inlineProbe { inlineEnded = true }
         #endif
         clock = duration
-        if story != nil { updateStory() }
+        let waiting = source?.interactive == true && !audioOnly && !offline && !portraitPager
+        let keepCountdown = storyPrompt != nil && promptPauseVersion == storyPauseVersion
+        if waiting || story != nil { storyPresentation.didEnd(visible:storyPrompt?.id) }
         pause()
+        if keepCountdown { promptPauseVersion = storyPauseVersion }
+        if story != nil { updateStory() }
         if storyPrompt != nil || storySwitching { return }
-        if afterCurrent { setTimer(0); return }
+        // Player info may finish after a short video. Hold completion until
+        // we know whether there is a choice, including during a graph retry.
+        if waiting && story == nil { return }
+        completeAfterStory()
+    }
+    private func completeAfterStory() {
+        if let sleepTarget {
+            if sleepTarget == SleepTimer.Target(source) { finishSleepTimer(atEnd:true); return }
+            setTimer(0)
+        }
         if usingProjection { return }
         guard !live,let library,let source,owner == library.account?.id else { return }
         if audioOnly {
@@ -3513,6 +3644,7 @@ import MediaPlayer
         }
     }
     func stop() {
+        missingMedia = MissingMediaFiles()
         backgroundChoices.clear()
         reversedCollections = []
         if library?.activeVideo === self { library?.activeVideo = nil }
@@ -3533,6 +3665,7 @@ import MediaPlayer
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false) {
+        clearSleepPrompt()
         vibration.clear()
         vibrationFallback = nil
         fullscreenTools?.cancelEpisode()
@@ -3577,7 +3710,7 @@ import MediaPlayer
         currentVideo = nil; currentAudio = nil; languages = []; changingLanguage = false
         audioRequest = Pai.autoAudio; audioHint = nil; backupVariants = []; awaitingSound = false
         branchWork?.cancel(); branchWork = nil
-        story = nil; storyPrompt = nil; handledQuestion = nil
+        story = nil; storyPrompt = nil; storyPresentation = StoryPresentation()
         storyDeadline = nil; storySeconds = nil; storySwitching = false
         resumeAfterQuestion = false; storyIssue = nil; choiceFailure = nil
         resetBullets()
@@ -5438,6 +5571,9 @@ extension Transport {
     func beginBranchTest(_ library:Library) throws {
         guard BranchPreview.enabled else { throw Failure("未启用测试") }
         self.library = library
+        historyScope = library.historyScope
+        owner = library.account?.id
+        library.activeVideo = self
         var sample = SampleTransfer.sample
         sample.interactive = true
         source = sample; original = sample; duration = 30

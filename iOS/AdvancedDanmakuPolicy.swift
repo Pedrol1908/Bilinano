@@ -11,7 +11,10 @@ struct DanmakuPlaybackTime:Sendable {
         self.media = media.isFinite ? max(0,media) : 0
         self.offset = offset.isFinite ? max(-60,min(60,offset)) : 0
     }
-    var standard:Double { max(0,media-offset) }
+    // A positive delay must keep rows at timestamp zero pending.
+    // Segment selection and tap ownership still use nonnegative media time.
+    var ordinaryCursor:Double { media - offset }
+    var standard:Double { max(0,ordinaryCursor) }
     func next(ordinary:Double?,advanced:Double?) -> Double? {
         let shifted = ordinary.map { $0+offset }
         if let shifted,let advanced { return min(shifted,advanced) }

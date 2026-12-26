@@ -1,6 +1,80 @@
 // GPL-3.0 · DanmakuDensity, RenderClock, DanmakuController and DanmakuOverlayViewPolicy.
 import Foundation
 
+// DanmakuConfig / DanmakuPlaybackSyncPolicy / DanmakuManager.
+// The Android renderer animates in wall milliseconds. AVPlayer timestamps
+// already advance at the media rate, so convert each lifetime back to media
+// seconds exactly once. Ordinary speed never retimes the video or mode 7.
+struct DanmakuFlow:Sendable {
+    static let defaultScroll = 8.0
+    static let defaultPinned = 4.0
+    var duration = DanmakuFlow.defaultScroll
+    var pinnedDuration = DanmakuFlow.defaultPinned
+    var speedFactor = 1.0
+    var fixedVelocity = false
+    var staticToScroll = false
+    var displayScale = 1.0
+    var playbackRate = 1.0
+
+    static func factor(_ value:Double) -> Double {
+        value.isFinite ? min(3,max(0.5,value)) : 1
+    }
+    static func label(_ value:Double) -> String {
+        let speed = factor(value)
+        if speed <= 0.7 { return "慢" }
+        return speed >= 1.5 ? "快" : "中"
+    }
+    struct Timing:Sendable {
+        let scrollMillis,pinnedMillis:Int
+        let rate:Double
+        let staticToScroll:Bool
+        var scroll:Double { Double(scrollMillis) * rate / 1000 }
+        var pinned:Double { Double(pinnedMillis) * rate / 1000 }
+        var lookback:Double { staticToScroll ? scroll : max(scroll,pinned) }
+        func isPinned(_ mode:Int) -> Bool { !staticToScroll && (mode == 4 || mode == 5) }
+        func progress(_ elapsed:Double,pinned fixed:Bool) -> Double? {
+            let lifetime = fixed ? pinned : scroll
+            guard elapsed >= 0,elapsed < lifetime else { return nil }
+            return elapsed / lifetime
+        }
+    }
+    func timing(width:Double) -> Timing {
+        func milliseconds(_ value:Double,fallback:Double) -> Int {
+            let seconds = value.isFinite ? min(50,max(1,value)) : fallback
+            return Int(Float(seconds) * 1000)
+        }
+        let base = milliseconds(duration,fallback:Self.defaultScroll)
+        let fixed = milliseconds(pinnedDuration,fallback:Self.defaultPinned)
+        let pixels = (width * displayScale).rounded()
+        let ratio:Float = fixedVelocity && pixels.isFinite && pixels > 0
+            ? min(2.5,max(0.75,Float(pixels) / 1080)) : 1
+        // BiliPai b153a7191 truncates to milliseconds after applying the viewport.
+        let scroll = max(1,Int(Float(base) / Float(Self.factor(speedFactor)) * ratio))
+        let rate = playbackRate.isFinite && playbackRate > 0 ? min(8,max(0.1,playbackRate)) : 1
+        let engineRate = Float(min(4,rate))
+        func wall(_ ms:Int) -> Int {
+            max(1,Int((Float(ms) / engineRate).rounded()))
+        }
+        return Timing(scrollMillis:wall(scroll),pinnedMillis:wall(fixed),rate:rate,staticToScroll:staticToScroll)
+    }
+}
+
+// ScrollLine and ReverseScrollLayer. A wider trailing row crosses the
+// same viewport faster. Reserve its extra width before sharing a lane.
+struct DanmakuLane {
+    var start:Double?
+    var width = 0.0
+    var reverse = false
+    func accepts(at time:Double,width next:Double,reverse incoming:Bool,viewport:Double,duration:Double) -> Bool {
+        guard time.isFinite,duration.isFinite,duration > 0,viewport > 0,next >= 0 else { return false }
+        guard let start else { return true }
+        let elapsed = time - start
+        if elapsed >= duration { return true }
+        guard reverse == incoming,elapsed >= 0 else { return false }
+        return elapsed * (viewport + width) >= duration * (max(width,next) + 24)
+    }
+}
+
 struct DanmakuRenderPolicy {
     // Authored coordinates are relative to the video in the content overlay.
     // AVKit can finish fitting the video after the last paused SwiftUI update.

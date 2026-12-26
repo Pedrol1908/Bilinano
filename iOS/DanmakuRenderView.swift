@@ -36,7 +36,7 @@ final class DanmakuRenderProbe:@unchecked Sendable {
             var lo = 0,hi = rows.count
             while lo < hi {
                 let mid = lo + (hi - lo) / 2
-                if rows[mid].start <= clock.standard { lo = mid + 1 } else { hi = mid }
+                if rows[mid].start <= clock.ordinaryCursor { lo = mid + 1 } else { hi = mid }
             }
             next = clock.next(ordinary:lo < rows.count ? rows[lo].start : nil,advanced:special.next)
         }
@@ -216,7 +216,7 @@ private struct DanmakuCanvas:View {
         let media = pulse.specialTime(moving:state.motion,jump:state.jump,media:clock.media)
         BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.bulletChrome,
-            paint:!hidden,renderProbe:probe,playback:clock,specialTime:media)
+            paint:!hidden,renderProbe:probe,playback:clock,specialTime:media,playbackRate:state.rate)
             .background { DanmakuFrameHost(config:state,engine:engine,probe:probe,pulse:$pulse) }
     }
 }

@@ -39,6 +39,7 @@ private struct Shelf: Codable {
 @MainActor @Observable final class Library {
     let privacy = PrivacySession()
     @ObservationIgnored var pictureOwner:Transport.PictureSession?
+    var sleepFinished:SleepTimer.Finished?
     @ObservationIgnored weak var activeVideo:Transport?
     @ObservationIgnored weak var remoteOwner:Transport?
     var mini:MiniSession?

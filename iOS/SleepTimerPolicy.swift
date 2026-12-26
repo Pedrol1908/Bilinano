@@ -9,6 +9,45 @@ enum SleepTimer {
     static let step = 0.2
     static let quickExtendMinutes = 15
 
+    // PlaybackCompletionPolicy compares both identities. Keep a pending
+    // target during metadata resolution, but never stop a different part.
+    struct Target:Equatable,Sendable {
+        let video:String
+        let part:Int
+        init?(_ item:Media?) {
+            guard let item,item.kind == .video,!item.id.isEmpty else { return nil }
+            video = item.bv.isEmpty ? item.id : item.bv
+            part = item.cid
+        }
+        func keeps(_ next:Media?) -> Bool {
+            guard let target = Target(next) else { return false }
+            return video == target.video && (target.part <= 0 || target.part == part)
+        }
+    }
+
+    // SleepTimerFinishedEvent. Only one action on the original player and
+    // session may consume this event. A replay never starts implicitly.
+    struct Finished:Identifiable,Equatable,Sendable {
+        let id = UUID()
+        let player:UUID
+        let session:UUID
+        let item:String
+        let listening:Bool
+        let afterCurrent:Bool
+        let minutes:Int?
+        let lateNight:Bool
+        var message:String { SleepTimer.windDownMessage(afterCurrent:afterCurrent,lateNight:lateNight) }
+        var repeatSetting:Int {
+            if afterCurrent { return -1 }
+            if let minutes,minutes > 0 { return minutes }
+            return SleepTimer.quickExtendMinutes
+        }
+        var label:String { afterCurrent ? "再播一次当前内容" : "再播放 \(repeatSetting) 分钟" }
+        func matches(player:UUID,session:UUID,item:String?) -> Bool {
+            self.player == player && self.session == session && self.item == item
+        }
+    }
+
     // normalizeSleepTimerFadeDurationSec
     static func normalizeFade(_ seconds: Int) -> Int {
         min(maxFade, max(minFade, seconds))

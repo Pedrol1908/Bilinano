@@ -1,6 +1,28 @@
 // GPL-3.0 · InteractiveChoiceOverlay, adapted to AVPlayer's aspect-fit viewport.
 import SwiftUI
 
+// Center each row independently, keeping choice order and wider tap targets.
+private struct BranchRows:Layout {
+    private func rows(_ width:CGFloat?,_ subviews:Subviews) -> StoryChoiceRows {
+        let sizes = subviews.map { view in
+            let ideal = view.sizeThatFits(.unspecified)
+            guard let width,ideal.width > width else { return ideal }
+            return view.sizeThatFits(ProposedViewSize(width:width,height:nil))
+        }
+        return StoryChoiceRows(sizes,width:width)
+    }
+    func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) -> CGSize {
+        rows(proposal.width,subviews).size
+    }
+    func placeSubviews(in bounds:CGRect,proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) {
+        let layout = rows(bounds.width,subviews)
+        for (view,rect) in zip(subviews,layout.frames) {
+            view.place(at:CGPoint(x:bounds.minX + rect.midX,y:bounds.minY + rect.midY),
+                       anchor:.center,proposal:ProposedViewSize(rect.size))
+        }
+    }
+}
+
 struct BranchOverlay: View {
     let engine:Transport
     let question:StoryQuestion
@@ -11,36 +33,54 @@ struct BranchOverlay: View {
         GeometryReader { geo in
             let hotspots = question.coordinates && !type.isAccessibilitySize && geo.size.height >= 160 && geo.size.width >= 240
             ZStack {
-                Color.black.opacity(0.34)
                 if hotspots && !listMode {
+                    Color.black.opacity(0.24)
                     locations(geo.size)
+                    header(hotspots).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).padding(8)
                 } else {
-                    ScrollView {
-                        VStack(spacing:7) {
-                            ForEach(question.choices) { choice in option(choice) }
-                        }.padding(.horizontal,14)
-                    }.scrollBounceBehavior(.basedOnSize).padding(.top,58).padding(.bottom,8)
+                    ViewThatFits(in:.vertical) {
+                        options(hotspots).fixedSize(horizontal:false,vertical:true)
+                        ScrollView { options(hotspots) }.scrollBounceBehavior(.basedOnSize)
+                    }
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
+                    .padding(.horizontal,12).padding(.top,8)
+                    .padding(.bottom,geo.size.height >= 320 ? 56 : 8)
                 }
-                VStack {
-                    HStack(spacing:10) {
-                        Text(engine.choiceFailure ?? question.title).font(.subheadline.bold()).lineLimit(2)
-                        Spacer(minLength:2)
-                        if let value = engine.storySeconds {
-                            Text("\(value) 秒").monospacedDigit().font(.caption.bold())
-                        }
-                        if hotspots {
-                            Button { listMode.toggle() } label: {
-                                Image(systemName:listMode ? "scope":"list.bullet").frame(width:32,height:36)
-                            }.accessibilityLabel(listMode ? "按视频位置显示":"按列表显示")
-                        }
-                        Button("关闭") { engine.dismissStory() }.font(.subheadline).frame(minHeight:36)
-                    }.padding(.horizontal,12).background(.black.opacity(0.8),in:.rect(cornerRadius:12))
-                    Spacer(minLength:0)
-                }.padding(8)
             }
+            .contentShape(Rectangle())
             .foregroundStyle(.white)
             .disabled(engine.storySwitching)
             .overlay { if engine.storySwitching { ProgressView().tint(.white).padding(14).background(.black.opacity(0.75),in:Circle()) } }
+        }
+        .onChange(of:question.id) { listMode = false }
+    }
+
+    private func header(_ hotspots:Bool) -> some View {
+        HStack(spacing:8) {
+            Text(engine.choiceFailure ?? question.title).font(.subheadline.bold())
+                .lineLimit(type.isAccessibilitySize ? nil : (engine.choiceFailure == nil ? 1 : 2))
+            if let value = engine.storySeconds {
+                Text("\(value) 秒").monospacedDigit().font(.caption.bold()).fixedSize()
+            }
+            if hotspots {
+                Button { listMode.toggle() } label: {
+                    Image(systemName:listMode ? "scope":"list.bullet").frame(width:44,height:44)
+                }.accessibilityLabel(listMode ? "按视频位置显示":"按列表显示")
+            }
+            Button { engine.dismissStory() } label: {
+                Image(systemName:"xmark").frame(width:44,height:44)
+            }.accessibilityLabel("关闭剧情选项")
+        }
+        .buttonStyle(.plain)
+        .padding(.leading,12).background(.black.opacity(0.86),in:.rect(cornerRadius:12))
+    }
+
+    private func options(_ hotspots:Bool) -> some View {
+        VStack(spacing:10) {
+            header(hotspots)
+            BranchRows {
+                ForEach(question.choices) { choice in option(choice) }
+            }
         }
     }
 
@@ -49,9 +89,9 @@ struct BranchOverlay: View {
             Text(choice.title + (choice.isDefault ? "（默认）" : ""))
                 .font(.subheadline.bold())
                 .multilineTextAlignment(choice.alignment == 1 ? .leading : choice.alignment == 3 ? .trailing : .center)
-                .padding(.horizontal,8).padding(.vertical,6)
-                .frame(maxWidth:.infinity,minHeight:44)
-                .background(Color.accentColor.opacity(0.94),in:.rect(cornerRadius:12))
+                .padding(.horizontal,16).padding(.vertical,10)
+                .frame(minWidth:44,minHeight:44)
+                .background(Color.accentColor.opacity(0.88),in:.rect(cornerRadius:8))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }

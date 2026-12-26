@@ -64,6 +64,45 @@ struct SessionBackgroundControls:View {
     }
 }
 
+// SleepTimerFinishedDialogHost. Keep a single pending event while the
+// app is inactive. The resumed detail has a separate presentation window.
+private struct SleepFinishedPrompt:View {
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    var body:some View {
+        if let event = library.sleepFinished,event.session == library.historyScope.session,
+           phase == .active,!library.privacy.locked,!library.showLogin {
+            let player:Transport? = event.listening ? library.listener : library.activeVideo
+            ZStack {
+                Color.black.opacity(0.45).ignoresSafeArea().onTapGesture { dismiss(event) }
+                    .accessibilityHidden(true)
+                ViewThatFits(in:.vertical) {
+                    dialog(event,player:player)
+                    ScrollView { dialog(event,player:player) }
+                }
+                .frame(maxWidth:340).background(.regularMaterial,in:.rect(cornerRadius:24))
+                .padding(20).accessibilityElement(children:.contain)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape) { dismiss(event) }
+            }.id(event.id)
+        }
+    }
+    private func dismiss(_ event:SleepTimer.Finished) {
+        if library.sleepFinished?.id == event.id { library.sleepFinished = nil }
+    }
+    private func dialog(_ event:SleepTimer.Finished,player:Transport?) -> some View {
+        VStack(spacing:16) {
+            Image(systemName:"moon.zzz.fill").font(.largeTitle).foregroundStyle(.tint)
+            Text(event.message).font(.headline).multilineTextAlignment(.center)
+            Button { player?.repeatSleepTimer(event) } label: {
+                Text(event.label).frame(maxWidth:.infinity)
+            }.buttonStyle(.borderedProminent).disabled(player?.canRepeatSleepTimer(event) != true)
+                .accessibilityIdentifier("sleep-repeat")
+            Button("保持暂停",role:.cancel) { dismiss(event) }.accessibilityIdentifier("sleep-dismiss")
+        }.padding(22)
+    }
+}
+
 struct MiniPlayerHost:ViewModifier {
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
@@ -76,6 +115,7 @@ struct MiniPlayerHost:ViewModifier {
                     .id(mini.id)
             }
         }
+        .overlay { if library.resumedVideo == nil { SleepFinishedPrompt() } }
         .fullScreenCover(item:$model.resumedVideo) { destination in
             let session = destination.session
             NavigationStack {
@@ -85,7 +125,7 @@ struct MiniPlayerHost:ViewModifier {
                         if library.resumedVideo?.id == destination.id { library.resumedVideo = nil }
                     })
                 }
-            }
+            }.overlay { SleepFinishedPrompt() }
         }
         .onChange(of:library.privacy.locked) { if library.privacy.locked { invalidate() } }
         .onChange(of:library.historyScope) { invalidate() }
