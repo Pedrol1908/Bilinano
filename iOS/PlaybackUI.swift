@@ -3977,6 +3977,15 @@ struct DetailPlayer: View {
     private var returningVideo:Bool {
         returnMedia != nil || dragMotion.release != nil
     }
+    private var holdInlineReading:Bool {
+        InlineCommentRefreshPolicy.suspendInline(fullscreen:expanded || engine.inFullScreen,
+            preview:returnMedia != nil,restoring:dragMotion.release != nil,leaving:leavingDetail)
+    }
+    private var mayRefreshComments:Bool {
+        ownsEntry && allowsDetailInput && phase == .active && !holdInlineReading &&
+            !commentSuppressesReturn && !engine.requestingPicture && !engine.storySwitching &&
+            !engine.controlsLocked && !selectingEpisode && !drawerOpen && engine.detailConfirmed
+    }
     private var canEnterPortraitFeed:Bool {
         guard windowOptions.portrait,custom,!expanded,!returningVideo,phase == .active,allowsDetailInput,
               portraitReturn == nil,playlist.isEmpty,!watchLater,engine.seat.detail == token,
@@ -4375,7 +4384,8 @@ struct DetailPlayer: View {
         // A second mount cannot own the comment scroll lease. The full
         // recommendation list is the sole recipient of row return anchors.
         let tracker = DiscussionPosition(memory:nil,section:0,mediaKey:entry.key,
-            related:combined ? restoreScroll : nil,pane:pane,reading:combined ? readingHost : pinnedIntroHost)
+            related:combined ? restoreScroll : nil,pane:pane,reading:combined ? readingHost : pinnedIntroHost,
+            holdInline:holdInlineReading)
         return InlineScrollingContent(pane:pane,tracker:tracker) {
             VStack(alignment:.leading,spacing:14) {
                 detailIntroduction
@@ -4399,7 +4409,8 @@ struct DetailPlayer: View {
         let showFeed = area == 3 || (area == 0 && !mode.separateFeed)
         let tracker = DiscussionPosition(memory:currentDiscussion,section:showFeed ? 0 : (area == 0 ? 3 : area),
             mediaKey:entry.key,related:showFeed ? restoreScroll : nil,pane:pane,wide:mode.side,
-            reading:showFeed ? readingHost : (area == 0 ? pinnedIntroHost : nil))
+            reading:showFeed ? readingHost : (area == 0 ? pinnedIntroHost : nil),
+            holdInline:holdInlineReading,allowRefresh:area == 1 && mayRefreshComments)
         return VStack(spacing:0) {
             controlBar(covered:pane.folded,mode:mode,selected:area)
                 .onGeometryChange(for:CGFloat.self) { $0.frame(in:.global).maxY } action: { detailStartY = $0 }
@@ -4507,7 +4518,9 @@ struct DetailPlayer: View {
     }
     // RelatedVideoPublicationGate: a completed primary request (success or
     // failure) may fetch ahead. Keep those rows private until the final phase.
-    private var canPublishRelated:Bool { entryWork.relatedReady && ownsEntry }
+    // Keep existing recommendations and the live player in place through
+    // preview and cancellation. Filtering and tag prefetch resume on settle.
+    private var canPublishRelated:Bool { entryWork.relatedReady && ownsEntry && !returningVideo }
     private var relatedRequestKey:String {
         guard ownsEntry,!engine.busy else { return "" }
         return detailKey

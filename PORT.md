@@ -133,6 +133,8 @@
 
 - 按 `PlaybackLifecycleCoordinator` 和 `PlayerLifecyclePlaybackPolicy` 接入一次性前台恢复。要求同一窗口归属、登录域、媒体与音视频轨、音频输出及计时器状态。不会重载进度、改音量或覆盖用户暂停。直播、听视频和延时释放不在本批，未编译及设备实测。
 
+- 依照 `VideoCommentRefreshContainer` 和 `VideoDetailInlineScrollRecovery` 接入内联评论刷新，手势必须从列表顶部开始，使用 iOS 弹性滚动和 72 点释放阈值。排序、账号、页面布局变化或开始离开时撤销刷新，切换全屏时中断未完成的折叠滚动。无新增封面过渡，未编译或模拟验证。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

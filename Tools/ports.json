@@ -2606,5 +2606,18 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackLifecycleCoordinator.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackLifecycleCoordinatorTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt"
+  ],
+  "InlineCommentRefreshPolicy.swift Discussion.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/PortraitDetailPresentationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPhoneInlineLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoCommentRefreshContainer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineScrollRecovery.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailReturnLoadBudgetPolicy.kt",
+    "design-system/src/main/java/com/android/purebilibili/core/ui/AdaptivePullToRefreshPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/PortraitDetailPresentationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineScrollRecoveryTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailReturnLoadBudgetPolicyTest.kt",
+    "design-system/src/test/java/com/android/purebilibili/core/ui/AdaptivePullToRefreshPolicyTest.kt"
   ]
 }

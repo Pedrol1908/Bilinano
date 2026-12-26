@@ -382,6 +382,7 @@ ports["ChapterPolicy.swift ChapterControls.swift FullscreenTools.swift"] = "Gest
 ports["VideoCommentHeaderPolicy.swift VideoCommentVote.swift VideoCommentPolicy.swift Discussion.swift CommentActionView.swift Social.swift Network.swift PortraitComments.swift"] = "ResponseModels VideoCommentVoteCard DynamicVoteDialog DynamicVoteRepository DynamicVoteModels VideoContentSection VideoCommentSheetHost VideoCommentViewModel"
 ports["Recovery.swift PlaybackCDNDiagnostics.swift Transport.swift PlaybackInformation.swift"] = "CdnRegionPolicy CdnRegionPlugin CdnRangeRequest PlaybackCdnPlugin PlaybackCdnDiagnostics CdnTransferPanel PlaybackNetworkDiagnostics VideoPlaybackViewModel"
 ports["PlaybackLifetimePolicy.swift MiniPlayer.swift MiniPlayerPolicy.swift PlaybackUI.swift Transport.swift"] = "PlaybackLifecycleCoordinator PlayerLifecyclePlaybackPolicy VideoPlayerState"
+ports["InlineCommentRefreshPolicy.swift Discussion.swift PlaybackUI.swift"] = "VideoCommentRefreshContainer PortraitDetailPresentationPolicy VideoDetailPhoneInlineLayout VideoContentSection VideoDetailInlineScrollRecovery VideoDetailReturnLoadBudgetPolicy AdaptivePullToRefreshPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -389,6 +390,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "InlineCommentRefreshPolicy.swift Discussion.swift PlaybackUI.swift": ["PortraitDetailPresentationPolicyTest", "VideoDetailInlineScrollRecoveryTest", "VideoDetailReturnLoadBudgetPolicyTest", "AdaptivePullToRefreshPolicyTest"],
     "PlaybackLifetimePolicy.swift MiniPlayer.swift MiniPlayerPolicy.swift PlaybackUI.swift Transport.swift": ["PlaybackLifecycleCoordinatorTest", "PlayerLifecyclePlaybackPolicyTest"],
     "Recovery.swift PlaybackCDNDiagnostics.swift Transport.swift PlaybackInformation.swift": ["CdnRangeRequestTest", "CdnRegionPolicyTest", "PlaybackNetworkDiagnosticsTest"],
     "VideoCommentHeaderPolicy.swift VideoCommentVote.swift VideoCommentPolicy.swift Discussion.swift CommentActionView.swift Social.swift Network.swift PortraitComments.swift": ["DynamicVoteModelsTest"],

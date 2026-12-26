@@ -121,6 +121,30 @@ struct PictureStrip: View {
             return accept(result,for:page,reset:true)
         }
     }
+    // A cancelled return, fullscreen, sort or account change can retire a
+    // request before the service finishes. Do not even publish its count.
+    func refreshInline(stillCurrent:() -> Bool) async -> Bool? {
+        let cursor = selected
+        let origin = current
+        guard !Task.isCancelled,stillCurrent(),threadID == nil,!cursor.busy else { return nil }
+        var applied = false
+        await cursor.fetch(true) { fields in
+            do {
+                let response = try await Service.shared.commentPage(subject,root:nil,sort:origin.sort,cursor:fields)
+                guard !Task.isCancelled,stillCurrent(),current === origin,selected === cursor else { throw CancellationError() }
+                applied = true
+                return accept(response,for:cursor,reset:true)
+            } catch {
+                guard !Task.isCancelled,stillCurrent(),current === origin,selected === cursor else { throw CancellationError() }
+                throw error
+            }
+        }
+        guard !Task.isCancelled,stillCurrent(),current === origin,selected === cursor else { return nil }
+        guard cursor.error == nil else { return false }
+        guard applied else { return nil }
+        previewRevision &+= 1
+        return true
+    }
     func refreshPortrait() async {
         let cursor = selected
         let sort = current.sort
@@ -186,6 +210,8 @@ struct DiscussionPosition:ViewModifier {
     var pane:InlinePlayerPane? = nil
     var wide = false
     var reading:DetailReadingHost? = nil
+    var holdInline = false
+    var allowRefresh = false
     @State private var readingMount = DetailReadingMount()
     @State private var position = ScrollPosition(edge:.top)
     @State private var scrolling:Destination?
@@ -242,7 +268,92 @@ struct DiscussionPosition:ViewModifier {
         }
     }
     private struct ScrollSample:Equatable {
-        let y,width:Int
+        let signed,width:Int
+        var y:Int { max(0,signed) }
+    }
+    private struct RefreshRequest:Identifiable {
+        let id = UUID()
+        let lease:UUID
+        let destination:Destination
+    }
+    @State private var pull = InlineCommentRefreshPolicy()
+    @State private var refreshing:RefreshRequest?
+    @State private var refreshHint:String?
+    @State private var interruptedLease:UUID?
+
+    private var refreshEnabled:Bool {
+        allowRefresh && !holdInline && section == 1 && pane != nil && memory != nil
+    }
+    private var pullEnabled:Bool {
+        refreshEnabled && refreshing == nil && memory?.selected.busy == false &&
+            InlineCommentRefreshPolicy.expanded(pane?.progress ?? 1)
+    }
+    private func retireRefresh() {
+        pull.reset()
+        refreshing = nil
+        refreshHint = nil
+    }
+    private func requestRefresh(_ id:UUID?,destination:Destination) {
+        guard let id,owns(id),mounted == destination,pullEnabled else { return }
+        refreshHint = nil
+        refreshing = RefreshRequest(lease:id,destination:destination)
+    }
+    private func refresh(_ request:RefreshRequest?) async {
+        guard let request,let memory,let session = previousSession else { return }
+        func current() -> Bool {
+            refreshEnabled && refreshing?.id == request.id && owns(request.lease) &&
+                mounted == request.destination && memory.positions.session(wide:wide) === session
+        }
+        guard current(),!Task.isCancelled else { return }
+        let outcome = await memory.refreshInline(stillCurrent:current)
+        guard !Task.isCancelled,current() else { return }
+        refreshing = nil
+        if let outcome { refreshHint = outcome ? "刷新完成" : "评论刷新失败，请下拉重试" }
+    }
+    // Never swap out the scroll host or change its content inset for the
+    // indicator. The first rows and the composer retain their identities.
+    @ViewBuilder private var refreshIndicator:some View {
+        if refreshEnabled {
+            let label:String? = refreshing != nil ? "正在刷新评论…" :
+                (pull.hint == .release ? "松手刷新" : (pull.hint == .pull ? "下拉刷新…" : refreshHint))
+            if let label {
+                HStack(spacing:6) {
+                    if refreshing != nil,!steadyReturn,!reduceReturn { ProgressView().controlSize(.small) }
+                    Text(label).font(.footnote.weight(.medium))
+                }
+                .padding(.horizontal,14).padding(.vertical,8)
+                .background(.regularMaterial,in:Capsule())
+                .padding(.top,8+CGFloat(pane?.remaining ?? 0))
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("inline-comment-refresh")
+            }
+        }
+    }
+    private func refreshPhase(_ phase:ScrollPhase,offset:Double,lease id:UUID?,destination:Destination) {
+        guard refreshEnabled,mounted == destination else { return }
+        if phase == .tracking || phase == .interacting {
+            pull.begin(offset:offset,collapse:pane?.progress ?? 1,allowed:pullEnabled,tracking:phase == .tracking)
+            if phase == .interacting { pull.observe(offset:offset,allowed:pullEnabled) }
+        } else if phase == .decelerating || phase == .idle {
+            if pull.release(offset:offset,allowed:pullEnabled) { requestRefresh(id,destination:destination) }
+        } else { pull.reset() }
+    }
+    private func suspendMotion(_ id:UUID?,destination:Destination,session:CommentScrollMemory.Session?) {
+        guard let id,let pane,owns(id),mounted == destination else { return }
+        if holdInline {
+            // Invalidate a pending snap without issuing any play/pause intent.
+            // A retained split view may not disappear when the player expands.
+            pane.motion.holdForNavigation()
+            if scrolling == destination { interruptedLease = id }
+            scrolling = nil
+            token = nil
+        } else if interruptedLease == id {
+            interruptedLease = nil
+            // Restore only an interrupted list. Never wake an unopened tab,
+            // change selection, or let a retired host move a replacement.
+            let offset = session?.offset ?? pane.motion.offset(section)
+            position.scrollTo(y:CGFloat(offset+pane.travel))
+        }
     }
     private struct Destination:Equatable {
         let session:ObjectIdentifier?
@@ -281,6 +392,8 @@ struct DiscussionPosition:ViewModifier {
     private func restore(_ session:CommentScrollMemory.Session?,destination:Destination) async {
         guard !Task.isCancelled else { return }
         mounted = nil
+        retireRefresh()
+        interruptedLease = nil
         queuedRelated = related
         scrolling = nil
         token = nil
@@ -341,6 +454,8 @@ struct DiscussionPosition:ViewModifier {
             }
             .task(id:destination) { await restore(session,destination:destination) }
             .onDisappear {
+                retireRefresh()
+                interruptedLease = nil
                 previousSession?.layout.detach(commentOwner)
                 previousSession = nil
                 commentOwner = nil
@@ -370,10 +485,24 @@ struct DiscussionPosition:ViewModifier {
                       lease.canRestore(activeLease),scrolling == nil else { return }
                 readingMount.restore(reading,id:activeLease,pane:pane,position:$position)
             }
+            .scrollDisabled(holdInline)
+            .scrollBounceBehavior(allowRefresh ? .always : .automatic,axes:.vertical)
+            .onChange(of:holdInline) {
+                suspendMotion(activeLease,destination:destination,session:session)
+            }
+            .onChange(of:refreshEnabled) { if !refreshEnabled { retireRefresh() } }
+            .task(id:refreshing?.id) { await refresh(refreshing) }
+            .task(id:refreshHint) {
+                guard let hint = refreshHint else { return }
+                try? await Task.sleep(for:.seconds(2))
+                if !Task.isCancelled,refreshHint == hint { refreshHint = nil }
+            }
             .onScrollPhaseChange { _,phase,context in
-                guard owns(activeLease) else { return }
+                guard owns(activeLease),!holdInline else { return }
                 let geo = context.geometry
-                let y = max(0,Double(geo.contentOffset.y+geo.contentInsets.top))
+                let offset = Double(geo.contentOffset.y+geo.contentInsets.top)
+                refreshPhase(phase,offset:offset,lease:activeLease,destination:destination)
+                let y = max(0,offset)
                 if phase == .tracking || phase == .interacting {
                     lease.touch(activeLease)
                     readingMount.touch(activeLease)
@@ -401,12 +530,15 @@ struct DiscussionPosition:ViewModifier {
                 }
             }
             .onScrollGeometryChange(for:ScrollSample.self) { geometry in
-                ScrollSample(y:Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded()),
+                ScrollSample(signed:Int((geometry.contentOffset.y + geometry.contentInsets.top).rounded()),
                              width:Int(geometry.containerSize.width.rounded()))
             } action: { _,sample in
                 if pane == nil,session != nil,panelWidth != sample.width { panelWidth = sample.width }
                 let y = sample.y
-                guard owns(activeLease),mounted == destination else { return }
+                guard !holdInline,owns(activeLease),mounted == destination else { return }
+                if refreshEnabled,scrolling == destination {
+                    pull.observe(offset:Double(sample.signed),allowed:pullEnabled)
+                }
                 if scrolling == nil {
                     updateBack(max(0,Double(y)-(pane?.travel ?? 0)),session:session)
                 }
@@ -414,6 +546,12 @@ struct DiscussionPosition:ViewModifier {
                 if let pane,let token {
                     if let list = pane.motion.follow(token,y:Double(y)) { store(list,session:session) }
                 } else if pane == nil { store(Double(y),session:session) }
+            }
+            .overlay(alignment:.top) { refreshIndicator }
+            .accessibilityActions {
+                if pullEnabled,session?.offset == 0,scrolling == nil {
+                    Button("刷新评论") { requestRefresh(activeLease,destination:destination) }
+                }
             }
             .overlay(alignment:.bottomTrailing) { backButton(destination,activeLease,session) }
     }
