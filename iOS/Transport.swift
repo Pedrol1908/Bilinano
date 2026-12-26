@@ -1160,7 +1160,13 @@ private final class StereoTap {
     @ObservationIgnored private var audioHosts = [URL]()
     // Repaint a paused overlay on both seek request and completion. Some
     // same-item seeks complete without a separate AVKit time-jump event.
-    private var pendingSeek:UUID?
+    private var pendingSeek:UUID? {
+        didSet {
+            if pendingSeek != oldValue { onlineSeek = nil; seekWaiting = false }
+        }
+    }
+    @ObservationIgnored private var onlineSeek:PlaybackSeekPolicy?
+    private(set) var seekWaiting = false
     var captionSeekPending:Bool { pendingSeek != nil }
     @ObservationIgnored private var requestedTime:Double = 0
     @ObservationIgnored private var requestedPlay = false {
@@ -4005,6 +4011,29 @@ private final class StereoTap {
         } else { trackWatch = AudioTrackWatch() }
         return false
     }
+    private func observeOnlineSeek(_ main:AVPlayerItem) {
+        guard let id = pendingSeek,var window = onlineSeek,id == window.ticket else { return }
+        let active = !usingProjection && !interruption.active && !inPictureInPicture &&
+            !player.isExternalPlaybackActive && UIApplication.shared.applicationState == .active
+        let readyNow = ready && main.status == .readyToPlay && error == nil
+        let status = player.timeControlStatus
+        let result = window.observe(ticket:id,seconds:main.currentTime().seconds,
+            now:ProcessInfo.processInfo.systemUptime,eligible:active && readyNow,
+            running:readyNow && status == .playing && player.rate > 0,
+            waiting:status == .waitingToPlayAtSpecifiedRate,wantsPlay:requestedPlay)
+        switch result {
+        case .expired,.reached:
+            // Release our presentation lock only. AVFoundation still owns its
+            // pending work. An old callback cannot clear a newer seek ticket.
+            pendingSeek = nil
+            samplePosition()
+            if let source = activeBulletSource,bulletWindow.source == source { updateBulletWindow(source) }
+            updateNowPlaying()
+        case .hold,.waiting:
+            onlineSeek = window
+            if seekWaiting != (result == .waiting) { seekWaiting = result == .waiting }
+        }
+    }
     private func inspectLocalSeek(_ main:AVPlayerItem,now:TimeInterval) -> Bool {
         let foreground = offline && !usingProjection && !interruption.active && !player.isExternalPlaybackActive &&
             UIApplication.shared.applicationState == .active
@@ -4507,6 +4536,7 @@ private final class StereoTap {
             recover(video:failedVideo,sound:failedAudio,error:failure)
             return false
         }
+        if onlineSeek != nil { observeOnlineSeek(main) }
         if offline,pendingSeek != nil || audioSeek != nil,
            inspectLocalSeek(main,now:ProcessInfo.processInfo.systemUptime) { return false }
         if inFullScreen || zoomScale > 1.01 || requestedFlip.enabled || displayedFlip.enabled { applyFrame() }
@@ -5578,6 +5608,7 @@ private final class StereoTap {
         videoWatch.interrupt(); audioWatch.interrupt()
         mainDeadline.interrupt(); soundDeadline.interrupt()
         requestedPlay = false
+        seekWaiting = false
         player.pause()
         sound.pause()
         cancelBluetoothResume()
@@ -5875,6 +5906,7 @@ private final class StereoTap {
         videoWatch.interrupt(); audioWatch.interrupt()
         mainDeadline.interrupt(); soundDeadline.interrupt()
         lastCorrection = ProcessInfo.processInfo.systemUptime
+        let previousPosition = player.currentTime().seconds
         clock = max(0, duration > 0 ? min(duration, value) : value)
         if storyPresentation.ended,clock < duration { storyPresentation.replay() }
         requestedTime = clock
@@ -5885,12 +5917,25 @@ private final class StereoTap {
         suspendWeakPlayback(seek:true)
         seekRevision &+= 1
         pendingSeek = ticket
+        // Keep cold starts, source replacement, local AVURLAssets and casting
+        // on their own readiness / recovery paths.
+        if !offline,!automatic,!audioOnly,!usingProjection,!player.isExternalPlaybackActive,
+           !inPictureInPicture,ready,firstFrame,!busy,player.currentItem?.status == .readyToPlay,
+           previousPosition.isFinite,previousPosition >= 0 {
+            onlineSeek = PlaybackSeekPolicy(ticket:ticket,origin:previousPosition,target:clock,
+                playing:requestedPlay || player.rate > 0,now:ProcessInfo.processInfo.systemUptime)
+        }
         if let identity = activeBulletSource,bulletWindow.source == identity {
             updateBulletWindow(identity)
         }
-        player.seek(to:position,toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] _ in
+        player.seek(to:position,toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] finished in
             Task { @MainActor in
                 guard let self,self.pendingSeek == ticket else { return }
+                if finished,let window = self.onlineSeek,window.ticket == ticket,
+                   !window.arrived(self.player.currentTime().seconds) {
+                    if let item = self.player.currentItem { self.observeOnlineSeek(item) }
+                    return
+                }
                 self.pendingSeek = nil
                 self.samplePosition()
             }
@@ -5945,6 +5990,7 @@ private final class StereoTap {
         lastSaved = Int(clock)
     }
     private func ended() {
+        if onlineSeek != nil { pendingSeek = nil }
         vibration.pause()
         #if DEBUG && targetEnvironment(simulator)
         if inlineProbe { inlineEnded = true }

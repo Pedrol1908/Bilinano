@@ -4132,7 +4132,7 @@ struct DetailPlayer: View {
                     .padding(.horizontal,14).padding(.vertical,10)
                     .background(.black.opacity(0.48),in:.rect(cornerRadius:12)).allowsHitTesting(false)
             } else if !custom && (engine.requestingPicture || engine.busy || engine.buffering) {
-                PlayerLoadingIndicator(engine:engine,label:engine.requestingPicture ? "正在开启画中画" : (engine.buffering ? "缓冲中" : "加载中"))
+                PlayerLoadingIndicator(engine:engine,label:engine.requestingPicture ? "正在开启画中画" : (engine.seekWaiting ? "正在定位播放位置" : (engine.buffering ? "缓冲中" : "加载中")))
             }
             if !covered,phase == .active,acceptsInput,!returningVideo,engine.seat.detail == token {
                 WeakPlaybackBanner(engine:engine)

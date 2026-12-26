@@ -2661,5 +2661,11 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitDetailVideoListPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionContextPolicyTest.kt"
+  ],
+  "PlaybackSeekPolicy.swift PlayerSurface.swift Transport.swift ChapterControls.swift ShortVideo.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekController.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekControllerTest.kt"
   ]
 }

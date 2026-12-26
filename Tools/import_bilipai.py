@@ -387,6 +387,7 @@ ports["VideoTripleHoldPolicy.swift VideoTripleSheet.swift PlaybackUI.swift Portr
 ports["CaptionClockPolicy.swift CaptionPlaybackClock.swift SubtitleUI.swift SubtitlePolicy.swift Transport.swift ChapterControls.swift"] = "PlaybackPositionTimeline PlaybackPositionState PlaybackWindowVisibility SubtitlePositionTimeline VideoPlayerSection PortraitSubtitleOverlay PiliSubtitleTools BiliSubtitlePolicy"
 ports["PlayerSurfacePolicy.swift PlayerSurface.swift"] = "VideoPlayerOverlayVisualPolicy VideoPlayerOverlay TopControlBar OnlineCountPolling LandscapeUpInfo CenterPlaybackControl"
 ports["PortraitDetailPolicy.swift PortraitDetailSheet.swift PortraitSwitchPolicy.swift PortraitChrome.swift ShortVideo.swift"] = "PortraitDetailSheet PortraitDetailVideoListPolicy PortraitVideoPager PortraitCollectionPolicy VideoOwnerLiveBadge"
+ports["PlaybackSeekPolicy.swift PlayerSurface.swift Transport.swift ChapterControls.swift ShortVideo.swift PlaybackUI.swift"] = "PlaybackSeekController VideoPlayerSection PortraitVideoPager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -394,6 +395,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackSeekPolicy.swift PlayerSurface.swift Transport.swift ChapterControls.swift ShortVideo.swift PlaybackUI.swift": ["PlaybackSeekControllerTest"],
     "PortraitDetailPolicy.swift PortraitDetailSheet.swift PortraitSwitchPolicy.swift PortraitChrome.swift ShortVideo.swift": ["PortraitDetailVideoListPolicyTest", "PortraitCollectionPolicyTest", "PortraitCollectionContextPolicyTest"],
     "PlayerSurfacePolicy.swift PlayerSurface.swift": ["VideoPlayerOverlayChromeModePolicyTest", "TopControlBarLayoutPolicyTest", "OnlineCountPollingTest"],
     "CaptionClockPolicy.swift CaptionPlaybackClock.swift SubtitleUI.swift SubtitlePolicy.swift Transport.swift ChapterControls.swift": ["PlaybackPositionTimelineTest", "SubtitlePositionTimelineTest"],

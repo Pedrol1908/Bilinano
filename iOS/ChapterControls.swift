@@ -805,6 +805,7 @@ struct PlayerFeedbackLayer:View {
 extension Transport {
     var customLoadingMessage:String? {
         guard error == nil else { return nil }
+        if seekWaiting && !requestingPicture && !checkingMP4 { return "正在定位播放位置" }
         return PlayerSurfacePolicy.loadingMessage(recovery:recoveryHint,busy:busy,buffering:buffering,
             requestingPicture:requestingPicture,checkingMP4:checkingMP4,waitingForFrame:waitingForFrame,playing:playing)
     }

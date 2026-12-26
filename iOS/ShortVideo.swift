@@ -891,7 +891,7 @@ struct StoryFeed: View {
                 Cover(row.cover).allowsHitTesting(false)
             }
             if current && (player.busy || player.buffering || player.waitingForFrame) {
-                PlayerLoadingIndicator(engine:player,label:player.buffering ? "缓冲中" : "加载中")
+                PlayerLoadingIndicator(engine:player,label:player.seekWaiting ? "正在定位播放位置" : (player.buffering ? "缓冲中" : "加载中"))
                     .frame(maxWidth:.infinity,maxHeight:.infinity).allowsHitTesting(false)
             }
             if current {

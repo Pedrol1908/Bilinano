@@ -113,6 +113,7 @@ private struct PlayerTimeline: View {
     @GestureState private var dragging = false
     @State private var targetKey: String?
     @State private var targetSession:UUID?
+    @State private var movedAt:TimeInterval = 0
     private var remote:Bool { engine.dlna.active }
     private var canAdjust:Bool {
         PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.surfaceSeekable,duration:engine.surfaceDuration)
@@ -207,6 +208,7 @@ private struct PlayerTimeline: View {
                                             duration:engine.surfaceDuration,relative:relative)
                     }
                     guard targetKey == key,targetSession == session else { return }
+                    movedAt = ProcessInfo.processInfo.systemUptime
                     drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap && !remote,chapters:chapters,peaks:remote ? [] : engine.highlights)
                     if fine, let current = drag, !current.fine, current.chapter == nil { onFineGuide() }
                 }
@@ -227,6 +229,16 @@ private struct PlayerTimeline: View {
         }
         .onChange(of:dragging) {
             if !dragging { drag = nil; targetKey = nil; targetSession = nil }
+        }
+        .onChange(of:drag == nil ? nil : engine.surfaceClock) { _,actual in
+            guard !remote,let actual,let preview = drag,targetKey == key,
+                  PlaybackSeekPolicy.staleDrag(last:movedAt,now:ProcessInfo.processInfo.systemUptime,
+                      actual:actual,slider:preview.time,playing:engine.surfacePlaying && !engine.surfaceBuffering)
+            else { return }
+            // Keep targetKey latched until lift. A stale finger cannot issue
+            // a new seek by moving a little after its cancelled preview.
+            drag = nil
+            hover = nil
         }
         // Invalidate the preview, but keep the initial target until lift.
         // A finger still down during disconnect must never seek the phone.

@@ -13481,5 +13481,31 @@ private func checkPortraitDetailSheet() {
 }
 checkPortraitDetailSheet()
 
+
+
+func checkOnlineSeekWindow() {
+    typealias Lock = PlaybackSeekPolicy
+    let token = UUID()
+    var hold = Lock(ticket:token,origin:2,target:60,playing:true,now:10)
+    check(hold.arrived(59.5) && !hold.arrived(59.49) && hold.arrived(61),"forward seek arrival and overshoot")
+    check(hold.observe(ticket:token,seconds:2,now:10.46,eligible:true,running:false,waiting:true,wantsPlay:true) == .waiting,
+          "show a delay only for a still requested play")
+    check(hold.observe(ticket:token,seconds:2,now:11.1,eligible:true,running:false,waiting:true,wantsPlay:false) == .hold,
+          "pause cancels the recovery UI")
+    check(hold.observe(ticket:token,seconds:2,now:12,eligible:true,running:false,waiting:true,wantsPlay:false) == .expired,
+          "two seconds release the old display position")
+    var rewind = Lock(ticket:token,origin:80,target:30,playing:false,now:1)
+    check(rewind.arrived(29) && !rewind.arrived(48),"reverse seek direction")
+    check(rewind.observe(ticket:UUID(),seconds:30,now:1.2,eligible:true,running:true,waiting:false,wantsPlay:true) == .hold,
+          "stale callback cannot acknowledge a new seek")
+    check(rewind.observe(ticket:token,seconds:65,now:32,eligible:true,running:false,waiting:true,wantsPlay:true) == .hold,
+          "suspension is not a timeout")
+    check(rewind.observe(ticket:token,seconds:29,now:32.2,eligible:true,running:true,waiting:false,wantsPlay:true) == .reached,
+          "resume clock after crossing target")
+    check(Lock.staleDrag(last:5,now:10,actual:22,slider:25,playing:true) &&
+          !Lock.staleDrag(last:5,now:10,actual:22,slider:25,playing:false),"discard only a moving stale slider")
+}
+checkOnlineSeekWindow()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
