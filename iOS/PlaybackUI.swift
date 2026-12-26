@@ -4084,6 +4084,10 @@ struct DetailPlayer: View {
             }
             if !covered,!engine.inPictureInPicture,!engine.controlsLocked,engine.storyPrompt == nil {
                 commandOverlay
+                if phase == .active,allowsDetailInput,!returningVideo,!showingBas,!drawerOpen,
+                   !commentsOpen,inlineDM == nil,engine.seat.detail == token,portraitPending == nil {
+                    PlaybackResumeFeedback(engine:engine)
+                }
             }
             WindowSwipeOverlay(feedback:windowFeedback)
                 .onChange(of:windowGesture(landscape:landscape,covered:covered)) { windowFeedback.hint = nil }

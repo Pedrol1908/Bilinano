@@ -233,6 +233,7 @@ struct SettingsPage: View {
     @AppStorage("searchHints") private var hints = true
     @AppStorage("syncHistory") private var syncHistory = false
     @AppStorage("cloudResume") private var cloudResume = true
+    @AppStorage(PlaybackResumeNoticePolicy.key) private var showPreviousPart = true
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage("compactColumns") private var compact = 0
     @AppStorage("wideColumns") private var wide = 0
@@ -288,6 +289,8 @@ struct SettingsPage: View {
                     Toggle("自动播放", isOn: $autoplay)
                     Toggle("自动跳过番剧片头和片尾",isOn:$skipOpEd)
                     Toggle("记忆播放进度", isOn: $remember)
+                    Toggle("提示上次看到的分 P",isOn:$showPreviousPart)
+                        .disabled(!remember || privateMode || !cloudResume)
                     Toggle(isOn:$rememberListenOrder) {
                         Text("记住听视频的播放顺序")
                         Text("关闭后，新的随机和循环选择仅用于当前队列。下次打开时沿用之前保存的模式。")

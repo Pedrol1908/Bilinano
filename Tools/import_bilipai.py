@@ -374,6 +374,7 @@ ports["DanmakuPackPolicy.swift DanmakuPackView.swift Danmaku.swift PlayerTools.s
 ports["NextWatchPolicy.swift VideoQueuePolicy.swift Transport.swift PlaybackUI.swift PlayerSurface.swift"] = "NextWatchOverlay VideoPlayerSection VideoPlaybackViewModel NextWatchSuggestion EndScreenNextPromptPolicy"
 ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift FullscreenTools.swift PlayerViewport.swift ShortVideo.swift Preferences.swift"] = "PiliSubtitleTools BiliSubtitlePolicy SubtitleControlModel PortraitSubtitleOverlay VideoPlayerSectionPolicy VideoPlayerSection SettingsManager"
 ports["TabletContentPolicy.swift TabletContentPane.swift PlaybackUI.swift"] = "TabletVideoLayout TabletVideoLayoutPolicy TabletOwnerUploadsPane TabletOwnerUploadsViewModel SpaceVideoPagingSource ForwardPagingSource ForwardPagingSession SpaceLoadPolicy UserContentRepository"
+ports["PlaybackResumeNoticePolicy.swift PlaybackResumeFeedback.swift Transport.swift PlaybackUI.swift Account.swift Preferences.swift"] = "PlaybackResumeNoticePolicy PlaybackResumeFeedback PartResumeNoticeChip VideoPlaybackViewModel VideoPlayerSection SettingsManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -381,6 +382,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackResumeNoticePolicy.swift PlaybackResumeFeedback.swift Transport.swift PlaybackUI.swift Account.swift Preferences.swift": ["PlaybackResumeNoticePolicyTest"],
     "TabletContentPolicy.swift TabletContentPane.swift PlaybackUI.swift": ["TabletSecondaryPanePolicyTest", "SpaceVideoPagingSourceTest", "SpaceLoadPolicyTest"],
     "CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift FullscreenTools.swift PlayerViewport.swift ShortVideo.swift Preferences.swift": ["BiliSubtitlePolicyTest", "VideoPlayerSectionPolicyTest", "PortraitSubtitleOverlayPolicyTest"],
     "NextWatchPolicy.swift VideoQueuePolicy.swift Transport.swift PlaybackUI.swift PlayerSurface.swift": ["NextWatchSuggestionTest", "EndScreenNextPromptPolicyTest", "NextWatchPollDelayPolicyTest"],

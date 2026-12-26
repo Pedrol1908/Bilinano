@@ -1383,6 +1383,49 @@ private final class StereoTap {
         if selectedBullet != nil { selectedBullet = nil }
         else { bulletHits = BulletHitMap() }
     }
+    private(set) var resumeNotices = PlaybackResumeNoticePolicy()
+    private var resumeOrigin:PlaybackResumeNoticePolicy.Origin? {
+        guard let library,!library.privacy.locked,let scope = historyScope,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),let source,
+              source.kind == .video,source.episode == 0,source.cid > 0,source.interactive != true,
+              !portraitPager,!offline,!audioOnly,!watchLater else { return nil }
+        return .init(token:iteration,scope:scope,bv:source.bv,cid:source.cid)
+    }
+    var canShowResumeNotice:Bool {
+        guard let current = resumeOrigin,current == resumeNotices.origin,
+              library?.activeVideo === self,seat.ownsDetail,ready,firstFrame,!busy,error == nil,
+              !inPictureInPicture,!requestingPicture,!controlsLocked,!storySwitching,storyPrompt == nil,
+              !usingProjection,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive,
+              !UserDefaults.standard.bool(forKey:"privateMode"),
+              UserDefaults.standard.object(forKey:"remember") as? Bool != false else { return false }
+        return true
+    }
+    private func readLastPart(_ info:Wire,history:Bool) {
+        let defaults = UserDefaults.standard
+        guard let origin = resumeOrigin,origin.scope.primary > 0,history || !origin.scope.separate,
+              !defaults.bool(forKey:"privateMode"),defaults.object(forKey:"remember") as? Bool != false,
+              defaults.object(forKey:"cloudResume") as? Bool != false,
+              defaults.object(forKey:PlaybackResumeNoticePolicy.key) as? Bool != false,
+              let cid = info["last_play_cid"].actionCount.intValue,cid > 0 else { return }
+        resumeNotices.metadata(cid,parts:parts.map(\.id),for:origin)
+    }
+    func resumePartDelay(_ notice:PlaybackResumeNoticePolicy.PartNotice,voiceOver:Bool) -> Double {
+        resumeNotices.remaining(notice,now:ProcessInfo.processInfo.systemUptime,voiceOver:voiceOver)
+    }
+    func resumeWelcomeDelay(_ notice:PlaybackResumeNoticePolicy.Welcome) -> Double {
+        resumeNotices.remaining(notice,now:ProcessInfo.processInfo.systemUptime)
+    }
+    func dismissResumePart(_ notice:PlaybackResumeNoticePolicy.PartNotice) { resumeNotices.dismiss(notice) }
+    func clearResumeWelcome(_ notice:PlaybackResumeNoticePolicy.Welcome) { resumeNotices.clear(notice) }
+    func openResumePart(_ notice:PlaybackResumeNoticePolicy.PartNotice) {
+        guard canShowResumeNotice,let library,resumeOrigin == notice.origin,resumeNotices.part == notice,
+              UserDefaults.standard.object(forKey:PlaybackResumeNoticePolicy.key) as? Bool != false,
+              UserDefaults.standard.object(forKey:"cloudResume") as? Bool != false,
+              parts.indices.contains(notice.number-1),parts[notice.number-1].id == notice.cid,
+              let source,source.bv == notice.origin.bv,notice.cid != source.cid else { return }
+        resumeNotices.dismiss(notice)
+        start(source,library:library,part:notice.cid,continuing:true,selectedEpisode:true)
+    }
     private(set) var resumeSuggestion: ResumeSuggestion?
     var suggestion: (cid: Int, position: Int)? {
         resumeSuggestion.map { (cid: $0.cid, position: $0.positionMs / 1000) }
@@ -3158,7 +3201,15 @@ private final class StereoTap {
                 vibrationFallback = OfficialVibration.Source.supplemental(response,bv:item.bv,cid:item.cid) ?? vibrationFallback
             }
         }
-        let at = HistoryScope.initialPosition(local:startPosition(item),remote:remote,duration:duration)
+        let local = startPosition(item)
+        let at = HistoryScope.initialPosition(local:local,remote:remote,duration:duration)
+        if let origin = resumeOrigin {
+            let allowed = jump == nil && remember && !defaults.bool(forKey:"privateMode") &&
+                defaults.object(forKey:"remember") as? Bool != false
+            resumeNotices.begin(origin,saved:remote ?? local,start:at,requested:input.cid,
+                maySuggestPart:loadRemote && !continuing,enabled:allowed)
+            if let response { readLastPart(response,history:true) }
+        }
         if let video = confirmedNext?.video,main?.asset === video { warmPicture = main }
         if let audio = confirmedNext?.audio,separate?.asset === audio { warmSound = separate }
         install(track:track,streams:result,jump:Double(at),autoplay:requestedPlay,selection:choice,prepared:main,preparedAudio:separate)
@@ -4273,6 +4324,18 @@ private final class StereoTap {
             if player.rate != 0 || sound.rate != 0 { pause() }
             return true
         }
+        if resumeNotices.origin != nil {
+            let preferences = UserDefaults.standard
+            if resumeOrigin != resumeNotices.origin || preferences.bool(forKey:"privateMode") ||
+               preferences.object(forKey:"remember") as? Bool == false {
+                resumeNotices = PlaybackResumeNoticePolicy()
+            } else if let origin = resumeOrigin,resumeNotices.target != nil,
+                      pendingSeek == nil,audioSeek == nil,ready,firstFrame,!busy,
+                      main.status == .readyToPlay,player.status != .failed,
+                      sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
+                resumeNotices.observe(main.currentTime().seconds,ready:true,for:origin)
+            }
+        }
         let failedVideo = main.status == .failed || player.status == .failed
         let failedAudio = sound.currentItem != nil && (sound.currentItem?.status == .failed || sound.status == .failed)
         if failedVideo || failedAudio {
@@ -5153,6 +5216,7 @@ private final class StereoTap {
             let target = OfficialMask.Target(session:iteration,key:key,cid:source.cid)
             maskMetadata = (target,OfficialMask.Source(info,target:target))
         }
+        readLastPart(info,history:false)
         officialChapters = Chapter.normalized(info["view_points"].list,duration:duration)
         chapters = extensionResult?.chapters(official:officialChapters,duration:duration) ?? officialChapters
         refreshHighlights()
@@ -5632,6 +5696,7 @@ private final class StereoTap {
     private func movePlayhead(_ value:Double,automatic:Bool) {
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard !live, value.isFinite else { return }
+        if resumeNotices.origin != nil { resumeNotices = PlaybackResumeNoticePolicy() }
         if preheated == nil || duration-value > 25 { cancelPreheat() }
         clearJumpSuggestion()
         if !automatic { dismissSponsorSkip(); sponsorCursor.seek(value,rows:sponsorSegments) }
@@ -5919,6 +5984,7 @@ private final class StereoTap {
         dragPreview = nil
         showFeedback(nil)
         obsoleteQueuePart = nil
+        resumeNotices = PlaybackResumeNoticePolicy()
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
         liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
         liveProbes = [:]; probingLive = false

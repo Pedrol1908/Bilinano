@@ -12989,5 +12989,45 @@ private func checkTabletExtraPanes() {
 }
 checkTabletExtraPanes()
 
+
+
+private func checkResumeMessages() {
+    typealias P = PlaybackResumeNoticePolicy
+    let origin = P.Origin(token:UUID(),scope:HistoryScope(primary:4),bv:"BV1test",cid:11)
+    let later = P.Origin(token:UUID(),scope:origin.scope,bv:origin.bv,cid:11)
+    var state = P()
+    state.begin(origin,saved:24,start:24,requested:0,maySuggestPart:true,enabled:true)
+    check(!P.reached(22.99,target:24,ready:true) && P.reached(23,target:24,ready:true) &&
+          P.reached(29,target:24,ready:true) && !P.reached(29.01,target:24,ready:true) &&
+          !P.reached(24,target:24,ready:false) && !P.reached(.nan,target:24,ready:true),
+          "ready and within the upstream -1s/+5s resume interval")
+    state.observe(24,ready:true,for:later)
+    check(state.welcome == nil,"no welcome from an obsolete player load")
+    state.observe(24,ready:true,for:origin)
+    guard let welcome = state.welcome else { check(false,"saved position welcome"); return }
+    let first = state.remaining(welcome,now:20)
+    let afterResize = state.remaining(welcome,now:21)
+    check(first == 2 && afterResize == 1,"presentation timer survives host replacement")
+    state.clear(welcome)
+    state.observe(24,ready:true,for:origin)
+    check(state.welcome == nil,"only announce once per request")
+    state.metadata(99,parts:[11,22],for:origin)
+    check(state.part == nil,"removed part is never a target")
+    state.metadata(22,parts:[11,22],for:origin)
+    guard let part = state.part else { check(false,"part prompt"); return }
+    let duration = state.remaining(part,now:0,voiceOver:false)
+    check(part.number == 2 && duration == 5,"part number and default timeout")
+    state.dismiss(part)
+    state.metadata(22,parts:[11,22],for:origin)
+    check(state.part == nil,"late metadata cannot reopen a dismissed chip")
+    state.begin(later,saved:10,start:0,requested:33,maySuggestPart:true,enabled:true)
+    state.metadata(22,parts:[11,22],for:later)
+    check(state.part == nil && state.target == nil,"explicit selection and reset progress suppress notices")
+    state.begin(later,saved:10,start:10,requested:11,maySuggestPart:true,enabled:false)
+    state.metadata(22,parts:[11,22],for:later)
+    check(state.origin == nil && state.part == nil && state.target == nil,"disabled resume remains silent")
+}
+checkResumeMessages()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

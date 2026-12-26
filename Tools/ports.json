@@ -2524,5 +2524,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletSecondaryPanePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/space/SpaceVideoPagingSourceTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/space/SpaceLoadPolicyTest.kt"
+  ],
+  "PlaybackResumeNoticePolicy.swift PlaybackResumeFeedback.swift Transport.swift PlaybackUI.swift Account.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackResumeNoticePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/PlaybackResumeFeedback.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/PartResumeNoticeChip.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackResumeNoticePolicyTest.kt"
   ]
 }

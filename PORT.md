@@ -117,6 +117,8 @@
 
 - 按 `TabletVideoLayout.rememberSecondaryTabs` 接入队列、合集和 UP 投稿。固定三栏只追加队列标签，其他分栏按视频内容提供合集与投稿。`TabletOwnerUploadsViewModel` 与 `SpaceVideoPagingSource` 对应按 UP 和账号分开的发布顺序分页、去重、末页判断与重试。仅在打开标签时取稿件，未实际请求账号内容或实测宽屏滚动。
 
+- 按 `PlaybackResumeNoticePolicy`、`PlaybackResumeFeedback` 与 `PartResumeNoticeChip` 实现保存位置到达提示和上次观看分 P。仅在视频可播放且主轨实际时间接近恢复目标时提示，默认 2 秒。跨分 P 提示默认 5 秒，按播放令牌、账号、BV 与 CID 限制，关闭后迟到的元数据不能覆盖。云端历史账号分离时不从主账号读取分 P 提示。同步、辅助功能、遮挡与跳转待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
