@@ -12952,5 +12952,42 @@ private func checkCaptionPlacementPolicy() {
 }
 checkCaptionPlacementPolicy()
 
+
+
+private func checkTabletExtraPanes() {
+    typealias P = TabletContentPolicy
+    check(P.tabs(mode:.phone,queue:true,collection:true,mid:3).isEmpty &&
+          P.tabs(mode:.three,queue:true,collection:true,mid:3) == [.queue] &&
+          P.tabs(mode:.landscape,queue:true,collection:true,mid:3) == [.queue,.collection,.uploads],
+          "tablet media tabs follow actual room, current collection and fixed pane ownership")
+    let first = P.Owner(mid:3,scope:HistoryScope(primary:4))
+    let other = P.Owner(mid:5,scope:first.scope)
+    var posts = P.Uploads()
+    func page(_ number:Int,_ mid:Int,_ ids:[Int]) -> Wire {
+        let rows:[[String:Any]] = ids.map { id in
+            ["bvid":CardVideoID("av\(id)")?.bvid ?? "","aid":id,"mid":mid,"title":"投稿\(id)"]
+        }
+        return Wire(["list":["vlist":rows],"page":["count":61,"pn":number]] as [String:Any])
+    }
+    guard let initial = posts.start(first) else { check(false,"start uploads"); return }
+    check(initial.fields["ps"] == "30" && posts.start(first) == nil,"one in-flight request")
+    posts.receive(page(1,3,[31,31,32]),request:initial)
+    check(posts.rows.map(\.aid) == [31,32] && posts.next == 2,"page count is independent of deduplication")
+    guard let second = posts.start(first) else { check(false,"second uploads"); return }
+    posts.receive(nil,request:second)
+    check(posts.failed && posts.rows.count == 2 && posts.next == 2 && posts.start(first) == nil,
+          "keep visible uploads and retry the exact page on demand")
+    guard let retry = posts.start(first,retry:true),let onward = posts.start(other) else {
+        check(false,"owner replacement"); return
+    }
+    posts.receive(page(2,3,[33]),request:retry)
+    check(posts.pending == onward && posts.rows.isEmpty,"a new creator cannot receive a prior page")
+    posts.receive(page(1,5,[52]),request:onward)
+    guard let repeated = posts.start(other) else { check(false,"repeat request"); return }
+    posts.receive(page(2,5,[52]),request:repeated)
+    check(posts.next == nil && posts.rows.map(\.aid) == [52],"no paging loop on repeated server content")
+}
+checkTabletExtraPanes()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

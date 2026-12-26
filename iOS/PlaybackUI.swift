@@ -2500,8 +2500,17 @@ struct DetailPlayer: View {
         get { detailSection(detailLayout(playerHostSize).mode) }
         nonmutating set { requestedDetailArea = newValue }
     }
+    @State private var tabletUploads = TabletContentPolicy.Uploads()
+    private func tabletTabs(_ mode:LargeScreenDetailPolicy.Mode) -> [TabletContentPolicy.Tab] {
+        guard mode.side,entry.episode == 0,entry.aid > 0,!engine.offline,!engine.live,
+              engine.detailConfirmed,!library.privacy.locked,engine.source?.key == entry.key else { return [] }
+        return TabletContentPolicy.tabs(mode:mode,queue:!engine.playlist.isEmpty || !engine.upcoming.items.isEmpty,
+                                        collection:engine.episodeGuide.hasCollection,mid:entry.mid)
+    }
     private func detailSection(_ mode:LargeScreenDetailPolicy.Mode) -> Int {
-        mode.section(requestedDetailArea,commentsFirst:tabletCommentsFirst,
+        if let requestedDetailArea,let tab = TabletContentPolicy.Tab(rawValue:requestedDetailArea),
+           tabletTabs(mode).contains(tab) { return tab.rawValue }
+        return mode.section(requestedDetailArea,commentsFirst:tabletCommentsFirst,
                      comments:!engine.offline && !engine.live && entry.aid > 0)
     }
     private func detailLayout(_ size:CGSize) -> LargeScreenDetailPolicy {
@@ -3797,6 +3806,10 @@ struct DetailPlayer: View {
     private var playbackSheets:some View {
         @Bindable var model = engine
         return headerPanels.problem($model.notice)
+        .onChange(of:library.historyScope) { tabletUploads = .init() }
+        .onChange(of:library.privacy.locked) {
+            if library.privacy.locked { tabletUploads = .init() }
+        }
         .background { basRouteHost }
         .navigationDestination(item:$relatedRoute) { video in Detail(item:video) }
         .navigationDestination(item:$descriptionRoute) { destination in
@@ -4391,6 +4404,19 @@ struct DetailPlayer: View {
                         }
                     }
                     else if area == 2 { noteList }
+                    else if let tab = TabletContentPolicy.Tab(rawValue:area) {
+                        TabletContentPane(tab:tab,engine:engine,current:entry,seat:token,
+                            scope:library.historyScope,enabled:ownsEntry && allowsDetailInput &&
+                                phase == .active && !returningVideo && !engine.storySwitching,
+                            uploads:$tabletUploads,open:{ video in
+                                guard ownsEntry,allowsDetailInput,phase == .active,!returningVideo,
+                                      video.mid == entry.mid,!engine.inPictureInPicture,
+                                      !engine.requestingPicture,!engine.storySwitching else { return }
+                                pinnedMotion.holdForNavigation()
+                                inlinePlayer.holdForNavigation()
+                                descriptionRoute = .video(video,nil)
+                            })
+                    }
                     else {
                         VStack(alignment:.leading,spacing:14) {
                             if area != 3 { detailIntroduction }
@@ -4727,6 +4753,9 @@ struct DetailPlayer: View {
                             selected:selected,reserve:mode.side && showCommentTotal)
                 }
                 if mode.separateFeed && tabletCommentsFirst { pageTab("推荐",3,selected:selected) }
+                ForEach(tabletTabs(mode)) { tab in
+                    pageTab(tab.title,tab.rawValue,selected:selected)
+                }
                 pageTab("笔记",2,selected:selected)
             }
         }.fixedSize(horizontal:true,vertical:false)

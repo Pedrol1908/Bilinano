@@ -115,6 +115,8 @@
 
 - 按 `SubtitleControlModel`、`PiliSubtitleTools` 和 `PortraitSubtitleOverlay` 接入字幕位置锁、上下拖动、重置与控制栏避让。普通和竖屏偏移独立，幅度限制在画面高度的 ±30%。切换视频、账号与窗口时撤销旧手势。AVKit 层级、拖动与滚动手势冲突仍需设备验证。
 
+- 按 `TabletVideoLayout.rememberSecondaryTabs` 接入队列、合集和 UP 投稿。固定三栏只追加队列标签，其他分栏按视频内容提供合集与投稿。`TabletOwnerUploadsViewModel` 与 `SpaceVideoPagingSource` 对应按 UP 和账号分开的发布顺序分页、去重、末页判断与重试。仅在打开标签时取稿件，未实际请求账号内容或实测宽屏滚动。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
