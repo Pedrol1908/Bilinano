@@ -2122,5 +2122,22 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/VideoHdrPresentationPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/VideoHdrPresentationPolicyTest.kt"
+  ],
+  "UPPreviewPolicy.swift UPPreview.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitCommentPresentationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/UpPreviewSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/UpPreviewSheetPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/UpPreviewSheetPolicyTest.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/ui/components/UpPreviewPredictiveBackUiTest.kt"
+  ],
+  "PortraitCommentPolicy.swift PortraitChrome.swift PortraitSwitchPolicy.swift ShortVideo.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitCommentPresentationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/UpPreviewSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/UpPreviewSheetPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCommentPresentationPolicyTest.kt"
   ]
 }

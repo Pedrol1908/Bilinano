@@ -99,7 +99,7 @@ safeCenterGetInfo safeCenterPreCapture safeCenterSendSms safeCenterVerifySms oau
 getLikeDetail deleteSystemNotice updateSystemNoticeCursor deleteFeedItem setFeedNotice removeSession searchMessageContacts
 getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs sendMsg updateAck getFeedUnread getUnreadCount getUserCard getSessionDetail getAccountLoginRecords getAccountCoinLedger getAccountExperienceLedger
 getReplyReply addReply uploadCommentImage uploadPrivateMessageImage likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
-getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getSpaceAggregate getUpowerRank getMemberGuard getSpaceMedalWall getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi updateBangumiFollowStatus updateBangumiFollowStatusBatch getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
+getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getUpStat getSpaceAggregate getUpowerRank getMemberGuard getSpaceMedalWall getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi updateBangumiFollowStatus updateBangumiFollowStatusBatch getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList favoriteSeason unfavoriteSeason
 reportHeartbeat reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo coinVideoApp getAiConclusion sendDanmaku recallDanmaku likeDanmaku gradeDanmaku getDanmakuThumbupStats reportDanmaku addDanmakuFilterRule getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
 searchArticle searchTopic searchMentionUsers searchDynamicPublishTopics getEmotes getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
@@ -337,6 +337,8 @@ ports["FramePostcardPolicy.swift PlayerFramePostcardView.swift"] = "VideoPostcar
 ports["HotDanmakuPolicy.swift HotDanmakuBar.swift"] = "HotDanmakuPolicy HotDanmakuBar DanmakuConfig DanmakuManager VideoPlayerSectionHosts DanmakuSettingsPanel SettingsManager"
 ports["Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Transport.swift PlaybackUI.swift ChapterControls.swift PlayerTools.swift Preferences.swift"] = "HotDanmakuPolicy HotDanmakuBar DanmakuConfig DanmakuManager VideoPlayerSectionHosts DanmakuSettingsPanel SettingsManager"
 ports["VideoHDRPolicy.swift PlayerHDRHost.swift ChapterControls.swift"] = "VideoHdrPresentationPolicy VideoPlayerSection"
+ports["UPPreviewPolicy.swift UPPreview.swift"] = "UpPreviewSheet UpPreviewSheetPolicy PortraitVideoPager PortraitCommentPresentationPolicy ApiClient"
+ports["PortraitCommentPolicy.swift PortraitChrome.swift PortraitSwitchPolicy.swift ShortVideo.swift"] = "UpPreviewSheet UpPreviewSheetPolicy PortraitVideoPager PortraitCommentPresentationPolicy ApiClient"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -344,6 +346,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PortraitCommentPolicy.swift PortraitChrome.swift PortraitSwitchPolicy.swift ShortVideo.swift": ["PortraitCommentPresentationPolicyTest"],
+    "UPPreviewPolicy.swift UPPreview.swift": ["UpPreviewSheetPolicyTest", "UpPreviewPredictiveBackUiTest"],
     "VideoHDRPolicy.swift PlayerHDRHost.swift ChapterControls.swift": ["VideoHdrPresentationPolicyTest"],
     "HotDanmakuPolicy.swift HotDanmakuBar.swift": ["HotDanmakuPolicyTest"],
     "FramePostcardPolicy.swift PlayerFramePostcardView.swift": ["VideoPostcardPolicyTest"],

@@ -11183,5 +11183,41 @@ do {
     check(text.headroom == 2.5 && text.brightness == 0.78 && clean == plain,"HDR releases headroom in cinema mode")
 }
 
+
+// UpPreviewSheetPolicyTest, PortraitCommentPresentationPolicyTest and
+// PortraitVideoPager's seed selection and committed-page handoff.
+func checkUPPreview() {
+    typealias P = UPPreviewPolicy
+    check(P.count("-1") == nil && P.count("") == nil && P.count("0") == 0,"UP preview unknown count remains distinct from zero")
+    check(!P.dismiss(offset:0,velocity:2000) && !P.dismiss(offset:95.5,velocity:1199) &&
+          P.dismiss(offset:96,velocity:0) && P.dismiss(offset:1,velocity:1200),"UP preview pull and downward fling thresholds")
+    let shown = PortraitCommentPolicy(width:1080,height:2000,aspect:0.5,drag:0,author:true)
+    check(shown.height == 1280 && abs(shown.scale - 0.3312) < 0.001,"UP preview uses the remaining upper band")
+    let half = PortraitCommentPolicy(width:1080,height:2000,aspect:0.5,drag:640,author:true)
+    check(half.progress == 0.5 && abs(half.scale - 0.6656) < 0.001,"UP preview follows drag without changing comments")
+    let comments = PortraitCommentPolicy(width:1080,height:2000,aspect:0.5,drag:0)
+    check(comments.height == 1200 && abs(comments.scale - 0.58) < 0.001,"portrait comments retain their existing scale")
+    check(P.relative(1,now:86401) == "昨天" && P.relative(1,now:86400 * 30 + 1) == "1 个月前","UP preview relative milestones")
+    guard let author = Media.author(105,"作者"),
+          let current = Media(Wire(["bvid":"BV1xx411c7mD","mid":105])),
+          let other = Media(Wire(["bvid":"BV17x411w7KC","mid":105])) else {
+        check(false,"UP preview media construction")
+        return
+    }
+    var stranger = other
+    stranger.mid = 99
+    let selected = P.videos([stranger,current,other,other],author:author,excluding:current.bv)
+    check(selected.count == 1 && selected.first?.key == other.key,"UP preview only seeds unique other uploads from this creator")
+    var deck = PortraitDeck()
+    deck.append([current])
+    check(deck.selectUpload(stranger,from:current.key,owner:author.mid) == nil,"wrong owner cannot navigate")
+    check(deck.selectUpload(other,from:current.key,owner:author.mid) == other.key,"UP preview inserts selected upload")
+    deck.append([current,other])
+    check(deck.rows.count == 2 && deck.selectUpload(other,from:current.key,owner:author.mid) == other.key,
+          "UP preview and recommendation pages share a single slot")
+}
+checkUPPreview()
+
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

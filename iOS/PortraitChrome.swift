@@ -46,6 +46,7 @@ struct PortraitChrome:View {
     let episodes:() -> Void
     let details:() -> Void
     let enhance:() -> Void
+    let previewAuthor:() -> Void
     let follow:AnyView
     let dislike:AnyView
 
@@ -155,7 +156,11 @@ struct PortraitChrome:View {
     @ViewBuilder private var metadata:some View {
         HStack(spacing:8) {
             if !name.isEmpty {
-                if let author = Media.author(profile.mid > 0 ? profile.mid : item.mid,name,face) {
+                if profile.mid > 0,engine.detailConfirmed,!engine.offline {
+                    Button { if accessible { previewAuthor() } } label: { authorLine }
+                        .accessibilityLabel("预览 UP 主 " + name)
+                        .accessibilityIdentifier("portrait-author")
+                } else if let author = Media.author(profile.mid > 0 ? profile.mid : item.mid,name,face) {
                     NavigationLink(value:author) { authorLine }
                         .accessibilityLabel("查看 UP 主 " + name)
                 } else { authorLine }

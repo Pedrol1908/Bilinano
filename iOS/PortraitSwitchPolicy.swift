@@ -150,6 +150,23 @@ struct PortraitDeck {
         if !before.isEmpty { rows.insert(contentsOf:before,at:i) }
         return before.count
     }
+    // A preview is not a recommendation page. Do not advance the feed
+    // cursor or append a duplicate of a slot already expanded from a series.
+    mutating func selectUpload(_ target:Media,from slot:String,owner:Int) -> String? {
+        guard owner > 0,target.kind == .video,target.episode == 0,target.mid == owner,
+              !target.bv.isEmpty,target.episodeRestriction == nil,target.interactive != true,
+              let origin = rows.firstIndex(where:{ $0.key == slot }),rows[origin].bv != target.bv else { return nil }
+        if let existing = rows.first(where:{ $0.bv == target.bv && (target.cid == 0 || cid($0) == target.cid) }) {
+            return existing.key
+        }
+        if let unresolved = rows.first(where:{ $0.bv == target.bv && cid($0) == nil }) {
+            confirm(target,slot:unresolved)
+            return unresolved.key
+        }
+        guard !rows.contains(where:{ $0.key == target.key }) else { return nil }
+        rows.insert(target,at:origin+1)
+        return target.key
+    }
     private var initialBV:String?
     // Tapping an episode activates that season even on a recommendation.
     // Exact BV+CID takes priority. An unresolved slot can take a known CID,

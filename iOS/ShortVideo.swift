@@ -81,6 +81,7 @@ struct StoryFeed: View {
     @State private var chromeModal = false
     @State private var engagementModal = false
     @State private var comments:PortraitCommentVisit?
+    @State private var authorPreview:UPPreviewVisit?
     @State private var sharing:PortraitShareVisit?
     @State private var loginAfterShare:PortraitShareVisit?
     @State private var showEnhancement = false
@@ -400,7 +401,7 @@ struct StoryFeed: View {
         activate(early:true)
     }
     private var portraitBlocked:Bool {
-        choosing || showEnhancement || chromeModal || engagementModal || comments != nil ||
+        choosing || showEnhancement || chromeModal || engagementModal || comments != nil || authorPreview != nil ||
             sharing != nil || loginAfterShare != nil || player.selectedBullet != nil ||
             library.privacy.locked || library.showLogin || player.inPictureInPicture || player.requestingPicture
     }
@@ -416,6 +417,7 @@ struct StoryFeed: View {
         scrubbing = false
         showEnhancement = false
         comments = nil
+        authorPreview = nil
         sharing = nil
         loginAfterShare = nil
         player.portraitClean = false
@@ -431,7 +433,7 @@ struct StoryFeed: View {
         } else { chromeVisible.toggle() }
     }
     @ViewBuilder private var portraitProgress:some View {
-        if let row = currentSlot,active,comments == nil,!player.portraitClean,!player.inFullScreen {
+        if let row = currentSlot,active,comments == nil,authorPreview == nil,!player.portraitClean,!player.inFullScreen {
             PortraitProgressBar(engine:player,row:row,
                 enabled:acceptsPortrait && !manipulating && deck.owns(player.original,slot:row),
                 scrubbing:$scrubbing)
@@ -485,7 +487,7 @@ struct StoryFeed: View {
     }
     private func portraitButtons(_ row:Media) -> some View {
         let eligible = acceptsPortrait && !scrubbing && !manipulating
-        let visible = showChrome && !scrubbing && !manipulating && comments == nil
+        let visible = showChrome && !scrubbing && !manipulating && comments == nil && authorPreview == nil
         return PortraitEngagement(engine:player,item:row,enabled:eligible && visible,
             modal:$engagementModal,comment:{
                 guard acceptsPortrait,pager.committed == row.key,deck.owns(player.original,slot:row),
@@ -511,6 +513,11 @@ struct StoryFeed: View {
                 },enhance:{
                     guard acceptsPortrait,pager.committed == row.key,player.ownsVideoEnhancement else { return }
                     showEnhancement = true
+                },previewAuthor:{
+                    guard acceptsPortrait,pager.committed == row.key,deck.owns(player.original,slot:row),
+                          let preview = UPPreviewVisit(engine:player,slot:row.key,rows:deck.rows,scope:library.historyScope),
+                          preview.valid(player,library:library) else { return }
+                    authorPreview = preview
                 },follow:follow,dislike:dislike)
         }
         .opacity(visible ? 1 : 0)
@@ -530,6 +537,7 @@ struct StoryFeed: View {
         }
         .overlay { portraitProgress }
         .modifier(PortraitComments(engine:player,visit:$comments))
+        .modifier(UPPreviewHost(engine:player,visit:$authorPreview,choose:chooseFromPreview))
         .sheet(item:$sharing,onDismiss:finishShare) { visit in
             PortraitSharePanel(visit:visit,engine:player,requestLogin:{
                 guard active,sharing?.id == visit.id,library.account == nil,pager.committed == visit.slot,
@@ -569,7 +577,7 @@ struct StoryFeed: View {
                     WeakPlaybackBanner(engine:player)
                 }
                 portraitButtons(row)
-                if comments == nil { portraitStatus(row) }
+                if comments == nil,authorPreview == nil { portraitStatus(row) }
                 PlayerFeedbackLayer(engine:player).frame(maxWidth:.infinity,maxHeight:.infinity)
                     .allowsHitTesting(false)
             } else {
@@ -764,6 +772,24 @@ struct StoryFeed: View {
         case .stop,.part:break
         }
     }
+    private func chooseFromPreview(_ preview:UPPreviewVisit,_ destination:Media) {
+        guard active,!scrolling,focus == nil,authorPreview?.id == preview.id,preview.valid(player,library:library),
+              pager.committed == preview.slot,owns(preview.slot),destination.mid == preview.author.mid else { return }
+        authorPreview = nil
+        remember(preview.slot)
+        if destination.kind == .user {
+            let route = Destination(item:preview.author,position:nil,play:false,scope:preview.scope)
+            pendingDetail = route.id
+            player.stop()
+            detail = route
+            return
+        }
+        var nextDeck = deck
+        guard let key = nextDeck.selectUpload(destination,from:preview.slot,owner:preview.author.mid),
+              pager.handoff(from:preview.slot,to:key,keys:nextDeck.rows.map(\.key),completed:false) else { return }
+        deck = nextDeck
+        focus = Focus(key:key,manual:true)
+    }
     private func open(_ row:Media) {
         guard active,!scrolling,focus == nil,let scope,owns(row.key) else { return }
         detailSeries = series
@@ -778,6 +804,9 @@ struct StoryFeed: View {
     @ViewBuilder private func destination(_ route:Destination) -> some View {
         if route.scope == library.historyScope {
             PrivacyGate(required:library.stored.contains(where:{ $0.id == route.item.key })) {
+                if route.item.kind == .user {
+                    CatalogPage(parent:route.item)
+                } else {
                 DetailPlayer(item:route.item,jump:route.position,firstPlay:route.play,portraitReturn:{ item,time,play in
                     guard pendingDetail == route.id,scope == route.scope,library.historyScope == route.scope,
                           let key = pager.committed else { return }
@@ -789,6 +818,7 @@ struct StoryFeed: View {
                         returnedKey = destination
                     }
                 })
+                }
             }
             .onAppear { shownDetail = route.id }
             .onDisappear {
