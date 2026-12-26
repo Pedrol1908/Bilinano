@@ -31,6 +31,7 @@ struct BulletPreferences: View {
     @AppStorage("dmHotBar") private var hotBar = true
     @AppStorage("dmRefreshMode") private var refreshMode = 0
     @State private var importing = false
+    @State private var showPacks = false
     var body: some View {
         Form {
             Section("播放") {
@@ -110,6 +111,8 @@ struct BulletPreferences: View {
                 }
                 TextField("屏蔽关键词，用逗号或换行分隔",text:$words,axis:.vertical).lineLimit(2...6)
                 Button("导入屏蔽规则") { importing = true }
+                Button("弹幕文件与词包",systemImage:"doc.badge.arrow.up") { showPacks = true }
+                    .accessibilityIdentifier("danmaku-pack-files")
                 Text("关键词 \(counts.keyword.count) · 正则 \(counts.regex.count) · 用户 \(counts.userHash.count)")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -127,6 +130,7 @@ struct BulletPreferences: View {
             }
         }.navigationTitle("弹幕设置")
             .sheet(isPresented:$importing) { DanmakuRuleImportSheet(words:$words) }
+            .sheet(isPresented:$showPacks) { DanmakuPackView(engine:engine,words:$words) }
     }
     private var timingControls:some View {
         Section {

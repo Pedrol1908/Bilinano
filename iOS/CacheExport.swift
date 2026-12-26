@@ -142,7 +142,26 @@ struct CachedExport:Identifiable,Sendable {
     }
 }
 
-private struct FileDestination:UIViewControllerRepresentable {
+extension CachedExport {
+    static func danmaku(_ document:DanmakuPackPolicy.Document) throws -> Self {
+        let id = UUID()
+        let dir = folder(id)
+        let target = dir.appendingPathComponent(document.name)
+        guard target.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path else {
+            throw Failure("导出文件名无效")
+        }
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        let result = Self(id:id,files:[target],errors:[])
+        do {
+            try Task.checkCancellation()
+            try document.contents.write(to:target,options:.atomic)
+            try Task.checkCancellation()
+            return result
+        } catch { result.discard(); throw error }
+    }
+}
+
+struct FileDestination:UIViewControllerRepresentable {
     let export:CachedExport
     let done:(Int) -> Void
     func makeCoordinator() -> Delegate { Delegate(done:done) }

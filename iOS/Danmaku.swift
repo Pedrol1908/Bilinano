@@ -30,6 +30,7 @@ struct Bullet: Sendable, Equatable {
     // This is transient. Cached protobuf/XML carries no local account ID.
     var localMID:Int?
     var vipGradient = false
+    var exportPool = 0
     var special:Bool { advanced != nil || bas != nil }
     var rawText:String { originalText ?? text }
     func mine(_ mid:Int) -> Bool {
@@ -127,6 +128,7 @@ private struct Reader {
             case 6: b.userID = String(decoding:f.bytes.prefix(64),as:UTF8.self)
             case 7: content = f.bytes
             case 9: if weighted { b.weight = max(0,Int(Int32(truncatingIfNeeded:f.value))) }
+            case 11: if (0...2).contains(f.value) { b.exportPool = f.value }
             case 12: if f.bytes.count <= 20 { stringID = Bullet.validID(String(decoding:f.bytes,as:UTF8.self)) }
             case 15: b.likes = max(0,f.value)
             case 24: b.vipGradient = f.value == DanmakuColorPolicy.gradientCode
@@ -716,6 +718,7 @@ private final class BulletXML:NSObject,XMLParserDelegate {
         guard values.count >= 4,let time = Double(values[0]),let mode = Int(values[1]) else { return }
         var row = Bullet(start:time,mode:mode,size:min(36,max(12,Int(values[2]) ?? 25)),
             color:(Int(values[3]) ?? 0xffffff) & 0xffffff)
+        if values.count > 5,let pool = Int(values[5]),(0...2).contains(pool) { row.exportPool = pool }
         if values.count > 6 { row.userID = String(values[6].prefix(64)) }
         if values.count > 7 { row.id = Bullet.validID(values[7]) }
         if row.mode == 9 && !budget.admit(text.utf8.count) { return }

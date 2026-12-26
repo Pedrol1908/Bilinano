@@ -4712,6 +4712,16 @@ private final class StereoTap {
         return DanmakuActionTarget(row:selection.row,source:identity,scope:historyScope)
     }
     private(set) var hotVoteRevision:UInt = 0
+    var danmakuExportSource:BulletWindow.Source? {
+        guard let identity = activeBulletSource,let library,library.activeVideo === self,
+              !library.privacy.locked,!storySwitching,!bulletWindow.stopped,
+              identity == bulletWindow.source,identity.scope == library.historyScope else { return nil }
+        return identity
+    }
+    func danmakuExportSnapshot() -> DanmakuPackPolicy.Snapshot? {
+        guard let identity = danmakuExportSource,let item = source,item.cid == identity.cid else { return nil }
+        return .init(source:identity,title:item.title,bv:item.bv,rows:bulletWindow.rows)
+    }
     var hotDanmakuVotes:[String:DanmakuVote] {
         guard let identity = activeBulletSource,identity == bulletWindow.source,!identity.offline else { return [:] }
         return bulletWindow.votes

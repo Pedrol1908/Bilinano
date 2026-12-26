@@ -12806,5 +12806,42 @@ func checkBasSiteLinks() {
 }
 checkBasSiteLinks()
 
+
+
+func danmakuPack905() {
+    typealias Policy = DanmakuPackPolicy
+    let source = BulletWindow.Source(session:UUID(),key:"video",cid:37,offline:false,aid:18)
+    let reverse = Bullet(start:1.125,mode:6,size:25,color:0x112233,text:"<a> & {b}",userID:"12ab",id:"77",exportPool:2)
+    let pinned = Bullet(start:2,mode:5,text:"folded",id:"23",originalText:"original")
+    let own = Bullet(start:2,text:"private",id:"local-44",isSelf:true,localMID:44)
+    let input = Policy.Snapshot(source:source,title:"a/b\nc",bv:"BV1234567890",rows:[pinned,own,reverse])
+    do {
+        let xml = try Policy.encode(input,as:.xml)
+        let text = String(decoding:xml.contents,as:UTF8.self)
+        check(xml.count == 2 && !xml.name.contains("/") && text.contains("<chatid>37</chatid>") &&
+              text.contains("1.125,6,25,1122867,0,2,12ab,77") && text.contains("&lt;a&gt; &amp;") &&
+              !text.contains("private") && !text.contains("folded"),"905 XML source rows and safe filename")
+        let parsed = try Danmaku.parseXML(xml.contents)
+        check(parsed.first?.exportPool == 2 && parsed.first?.text == reverse.text && parsed.last?.text == "original",
+              "905 exported pool and raw text round trip")
+        let ass = try Policy.encode(input,as:.ass)
+        let sub = String(decoding:ass.contents,as:UTF8.self)
+        check(sub.contains("0:00:01.12,0:00:09.12") && sub.contains("\\c&H332211&") &&
+              sub.contains("\\move(-") && sub.contains("\\an8\\pos(960,24)") &&
+              sub.contains("\\{b\\}"),"905 ASS centiseconds reverse movement and BGR")
+        let doc = try Policy.exportRules("needle\nregex:a[bc]+\nhash:0123")
+        let packs = try Policy.read(doc.contents)
+        check(packs.first?.result.rules == ["needle","regex:a[bc]+","hash:0123"] &&
+              packs.first?.merged("needle").added == 2,"905 local rule bundle round trip and dedup")
+        let data = Data(#"{"data":{"_id":"fixture1","name":"one","filters":[{"type":"0","filter":"a"},{"type":1,"filter":"(.*)*"},{"type":0,"filter":"re:literal"},{"type":2,"filter":"abcd"}]}}"#.utf8)
+        let pack = try Policy.read(data).first
+        check(pack?.result.rules == ["a","uid:abcd"] && pack?.result.invalid.count == 2,
+              "905 no nested quantifier or accidental keyword-to-regex conversion")
+        check(Policy.risky("((a+)b){2,10}") && !Policy.risky("[+*]a+") &&
+              Policy.risky(String(repeating:"a",count:241)),"905 regex length and nested repeats")
+    } catch { check(false,"905 codec fixture failed") }
+}
+danmakuPack905()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

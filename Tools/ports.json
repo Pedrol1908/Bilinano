@@ -2477,5 +2477,16 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BasDanmakuOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasScriptParserTest.kt"
+  ],
+  "DanmakuPackPolicy.swift DanmakuPackView.swift Danmaku.swift PlayerTools.swift Transport.swift CacheExport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSettingsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuProto.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuCloudRuleSyncPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionSuccessOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuExportCodec.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/CommunityDanmakuPackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommunityDanmakuPackDialog.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/CommunityDanmakuPackPolicyTest.kt"
   ]
 }
