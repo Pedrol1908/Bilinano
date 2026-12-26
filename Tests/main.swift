@@ -11558,5 +11558,79 @@ func checkMiniRotation880() {
 }
 checkMiniRotation880()
 
+
+func checkVideoSummaryPolicy() {
+    typealias Summary = VideoSummaryPolicy
+    func status(_ code:Int,_ stid:String = "") -> Summary.State {
+        Summary.response(Wire(["code":code,"stid":stid] as [String:Any]))
+    }
+    check(status(1," 0 ") == .queued && status(1," ") == .noSpeech && status(1,"9") == .empty,
+          "summary distinguishes server queue, missing speech and no content")
+    check(status(-1) == .unsupported && status(0) == .empty && status(7) == .empty,
+          "unsupported or missing summary does not poll")
+    let part:[String:Any] = ["timestamp":88,"content":" 重点 "]
+    let group:[String:Any] = ["timestamp":-1,"title":" 第一章 ","part_outline":[part]]
+    let model:[String:Any] = ["summary":"  ","outline":[group]]
+    let data = Wire(["code":0,"model_result":model] as [String:Any])
+    let outline = VideoNoteOutline(seconds:0,title:"第一章",parts:[VideoNoteOutlinePart(seconds:88,content:"重点")])
+    check(Summary.response(data) == .available(.init(summary:"",outline:[outline])),
+          "a summary can be outline-only and keeps chapter and child seconds")
+    check(Summary.response(Wire(["model_result":["summary":" 正文 "]])) == .available(.init(summary:"正文",outline:[])),
+          "summary text works without an outline")
+    check(Summary.failure(Failure("login",-101)) == .unauthorized &&
+          Summary.failure(Failure("verification",-412)) == .apiError &&
+          Summary.failure(Failure("business",429)) == .apiError,
+          "business errors must not be classified as HTTP throttling")
+    check([408,412,425,429,500,503,599].allSatisfy { Summary.failure(Summary.HTTPFailure(status:$0)) == .retryable },
+          "summary retries transient HTTP statuses")
+    check([400,403,404,600].allSatisfy { Summary.failure(Summary.HTTPFailure(status:$0)) == .failure },
+          "other HTTP failures never poll")
+    check(Summary.failure(URLError(.timedOut)) == .retryable &&
+          Summary.failure(URLError(.cancelled)) == nil && Summary.failure(CancellationError()) == nil,
+          "cancellation is not a request failure")
+    var retries = Summary.Retry()
+    let queued = (0..<7).compactMap { _ in retries.schedule(.queued,background:false) }
+    check(queued == [3,8,15,30,60,120] && retries.queued == 6,"finite summary queue schedule")
+    let failures = (0..<3).compactMap { _ in retries.schedule(.retryable,background:false) }
+    check(failures == [3,8] && retries.requests == 2,"request retry budget is separate from the queue")
+    var background = Summary.Retry()
+    check((0..<4).compactMap { _ in background.schedule(.queued,background:true) } == [15,15,15,30],
+          "summary requests back off in background")
+    check(background.schedule(.unauthorized,background:false) == nil &&
+          background.schedule(.empty,background:false) == nil && background.schedule(.apiError,background:false) == nil,
+          "terminal summary statuses do not schedule retries")
+    check(Summary.prompt(.queued,next:8)?.action == nil && Summary.prompt(.queued,next:nil)?.action == "重新获取" &&
+          Summary.prompt(.retryable,next:nil)?.action == "重试" && Summary.prompt(.noSpeech,next:nil)?.action == nil,
+          "manual refresh only after the automatic retry or queue budget ends")
+    check(Summary.timestamp(-3) == "00:00" && Summary.timestamp(1) == "00:01" &&
+          Summary.timestamp(88) == "01:28" && Summary.timestamp(3661) == "61:01",
+          "AI timestamps use zero-padded total minutes and seconds")
+    check(Summary.target(88,duration:100) == 88 && Summary.target(-1,duration:100) == nil &&
+          Summary.target(100,duration:100) == nil && Summary.target(1,duration:.nan) == nil,
+          "summary seeks are in seconds within the current media")
+    let stamp = Summary.Part(22,in:[11,22,33])
+    check(stamp.index == 1 && stamp.count == 3 && Summary.Part(22,in:[]).count == 1,
+          "AI note stamps retain zero-based page index and page count")
+    let scope = HistoryScope(primary:7), seat = UUID()
+    let row:[String:Any] = ["bvid":"BV1xx411c7mD","cid":22,"aid":21]
+    guard var media = Media(Wire(row)),let visit = Summary.Visit(media,scope:scope,seat:seat) else {
+        check(false,"summary visit should accept a resolved ordinary video")
+        return
+    }
+    check(visit.fields["up_mid"] == nil && visit.fields["cid"] == "22" &&
+          visit.owns(media,seat:seat,scope:scope,loggedIn:7),"summary omits an unavailable author ID")
+    check(!visit.owns(media,seat:UUID(),scope:scope,loggedIn:7) &&
+          !visit.owns(media,seat:seat,scope:HistoryScope(primary:7),loggedIn:7),
+          "opening the same video again or logging in again invalidates old requests")
+    media.mid = 12
+    media.cid = 23
+    check(!visit.owns(media,seat:seat,scope:scope,loggedIn:7) &&
+          Summary.Visit(media,scope:scope,seat:seat)?.fields["up_mid"] == "12",
+          "a new part rejects stale taps and includes its known author")
+    media.episode = 9
+    check(Summary.Visit(media,scope:scope,seat:seat) == nil,"episodes never use the ordinary video summary endpoint")
+}
+checkVideoSummaryPolicy()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

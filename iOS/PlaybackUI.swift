@@ -2817,7 +2817,21 @@ struct DetailPlayer: View {
         guard !Task.isCancelled,request == activeMusicRequest else { return }
         music.finish(data?["list"].isList == true ? data?["list"].list : nil,for:request)
     }
-    @State private var showingSummary = false
+    @State private var summaryVisit:VideoSummaryPolicy.Visit?
+    private var showingSummary:Bool { summaryVisit != nil }
+    private var canPresentSummary:Bool {
+        guard engine.seat.detail == token,library.activeVideo === engine,!library.privacy.locked,
+              !engine.offline,!engine.live,engine.detailConfirmed,let current = engine.source else { return false }
+        return current.kind == .video && current.episode == 0 && current.cid > 0 && !current.bv.isEmpty
+    }
+    private func presentVideoSummary() {
+        guard !showingSummary,phase == .active,canPresentSummary,let source = engine.source,
+              let visit = VideoSummaryPolicy.Visit(source,scope:library.historyScope,seat:token) else {
+            if !showingSummary { engine.showFeedback(.message("请等待视频信息加载完成","info.circle")) }
+            return
+        }
+        summaryVisit = visit
+    }
     @State private var videoNotes = false
     @State private var sponsorCompose = false
     @AppStorage("paiSurface") private var useSurface = true
@@ -3564,7 +3578,7 @@ struct DetailPlayer: View {
         case .cast: if !engine.offline { projectionPanel = true }
         case .sponsor: sponsorCompose = true
         case .pip: if engine.supportsMini { requestWindow() }
-        case .summary: if !engine.offline,entry.episode == 0 { showingSummary = true }
+        case .summary: presentVideoSummary()
         case .send:
             guard !engine.offline,entry.aid > 0,entry.cid > 0,entry.episodeHidesBullets != true else { return }
             if library.account == nil { library.showLogin = true } else { sendingDM = true }
@@ -3676,7 +3690,9 @@ struct DetailPlayer: View {
         .sheet(isPresented:$tools) {
             NavigationStack { BulletPreferences(engine:engine).toolbar { Button("完成") { tools = false } } }
         }
-        .sheet(isPresented:$showingSummary) { VideoSummary(item:entry, engine:engine) }
+        .sheet(item:$summaryVisit) { visit in
+            VideoSummary(visit:visit,engine:engine).id(visit.id)
+        }
         .sheet(isPresented:$videoNotes) { VideoNoteSheet(item:entry,time:Int(engine.surfaceClock)) }
         .sheet(isPresented:$sendingDM) { SendBullet(item:entry,engine:engine) }
         .sheet(item:Binding(get:{ engine.selectedBullet },set:{ engine.selectedBullet = $0 })) { selection in
@@ -4311,7 +4327,7 @@ struct DetailPlayer: View {
                         }
                         Button("选择缓存分集") { pickingCache = true }
                         Button("视频配乐") { openMusic(nil) }
-                        if entry.episode == 0 { Button("AI 视频总结") { showingSummary = true } }
+                        if entry.episode == 0 { Button("AI 视频总结",action:presentVideoSummary).disabled(!canPresentSummary) }
                     }
                     Button("弹幕样式与屏蔽") { tools = true }
                     Button { showingCaptions = true } label: { Label("字幕与语言",systemImage:"captions.bubble") }.disabled(!engine.ready)
@@ -4399,7 +4415,22 @@ struct DetailPlayer: View {
                 .accessibilityIdentifier(observedDragCancel ? "video-detail-after-cancel" : "video-detail-title")
                 #endif
             let publication = engine.episodeGuide.publication(for:entry,online:engine.detailConfirmed && !engine.offline)
-            PlaybackCounts(item:entry,engine:engine,publication:publication)
+            HStack(alignment:.top,spacing:4) {
+                PlaybackCounts(item:entry,engine:engine,publication:publication)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                if canPresentSummary {
+                    Button(action:presentVideoSummary) {
+                        Label("AI 视频总结",systemImage:"sparkles")
+                            .labelStyle(.iconOnly).frame(width:44,height:44).contentShape(Rectangle())
+                    }.buttonStyle(.borderless).accessibilityIdentifier("detail-ai-summary")
+                    if entry.aid > 0 {
+                        Button { videoNotes = true } label: {
+                            Label("视频笔记",systemImage:"note.text")
+                                .labelStyle(.iconOnly).frame(width:44,height:44).contentShape(Rectangle())
+                        }.buttonStyle(.borderless).accessibilityIdentifier("detail-video-notes")
+                    }
+                }
+            }
             if !engine.sponsorSegments.isEmpty {
                 Button { sponsorCompose = true } label: {
                     Label("空降助手 · \(engine.sponsorSegments.count) 个片段",systemImage:"forward.end")

@@ -6,6 +6,7 @@ struct VideoNoteSheet: View {
     var time: Int = 0
     var aiSummary: String? = nil
     var aiOutline:[VideoNoteOutline] = []
+    var summaryPart:VideoSummaryPolicy.Part? = nil
     var frameDraft:FrameNotePolicy.Draft? = nil
     var frameValid:() -> Bool = { true }
     @Environment(\.scenePhase) private var phase
@@ -193,7 +194,8 @@ struct VideoNoteSheet: View {
     private func insertStamp() {
         if let frameDraft { editor.blocks.append(.stamp(frameDraft.stamp)); return }
         let seconds = max(0, time)
-        editor.blocks.append(.stamp(VideoNoteStamp(seconds: seconds, cid: item.cid, index: 1, cidCount: 1,
+        editor.blocks.append(.stamp(VideoNoteStamp(seconds:seconds,cid:item.cid,index:summaryPart?.index ?? 1,
+                                                  cidCount:summaryPart?.count ?? 1,
                                                    label: VideoNote.stamp(seconds))))
     }
 
@@ -275,7 +277,8 @@ struct VideoNoteSheet: View {
     private func applyDraft() {
         if let aiSummary {
             editor = VideoNoteEditor.draft(title: item.title, summary: aiSummary, outline: aiOutline,
-                                           cid: item.cid, pageIndex: 1, cidCount: 1, existing: saved)
+                                           cid:item.cid,pageIndex:summaryPart?.index ?? 0,
+                                           cidCount:summaryPart?.count ?? 1,existing:saved)
             fromSummary = true
             issue = VideoNoteEditor.conflictMessage(hasExisting: saved != nil)
             return

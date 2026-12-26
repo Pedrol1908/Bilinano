@@ -2213,5 +2213,21 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlayPolicyTest.kt"
+  ],
+  "VideoSummaryPolicy.swift PlayerTools.swift Network.swift VideoNoteSheet.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/AiSummaryFetchPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryRetryPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryUiPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/AiSummarySection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoSupplementSection.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/AiSummaryResponse.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/AiSummaryFetchPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/AiSummaryTimestampLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryRetryPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryUiPolicyTest.kt"
   ]
 }

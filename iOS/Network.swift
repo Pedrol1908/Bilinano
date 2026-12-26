@@ -1025,6 +1025,9 @@ actor Service {
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse, response.url?.host == host else { throw URLError(.badServerResponse) }
+        if api.url == Endpoint.getAiConclusion.url,!(200..<300).contains(response.statusCode) {
+            throw VideoSummaryPolicy.HTTPFailure(status:response.statusCode)
+        }
         if response.statusCode == 412 { throw Failure("哔哩哔哩暂时限制了请求（HTTP 412），请稍后再试或在官方页面验证",412) }
         guard (200..<300).contains(response.statusCode) else { throw Failure("请求失败，HTTP \(response.statusCode)", response.statusCode) }
         return (data, response)

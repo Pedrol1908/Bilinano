@@ -367,59 +367,160 @@ struct SendBullet: View {
         }
     }
 }
-struct VideoSummary: View {
-    let item: Media
-    let engine: Transport
+struct VideoSummary:View {
+    typealias Policy = VideoSummaryPolicy
+    let visit:Policy.Visit
+    let engine:Transport
+    @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
-    @State private var summaryText = ""
-    @State private var outline:[VideoNoteOutline] = []
-    @State private var savingNote = false
-    var body: some View {
+    @Environment(\.scenePhase) private var phase
+    @State private var ticket = UUID()
+    @State private var result:Policy.State = .loading
+    @State private var next:Int?
+    @State private var issue:String?
+    @State private var draft:Draft?
+    private struct Draft:Identifiable {
+        let id = UUID()
+        let content:Policy.Content
+        let time:Int
+        let part:Policy.Part
+    }
+    private var current:Bool {
+        !library.privacy.locked && library.activeVideo === engine && !engine.offline && !engine.live &&
+            visit.owns(engine.source,seat:engine.seat.detail,scope:library.historyScope,loggedIn:library.account?.id)
+    }
+    var body:some View {
         NavigationStack {
-            RemoteBlock(api:.getAiConclusion,params:["bvid":item.bv,"cid":String(item.cid),"up_mid":String(item.mid)],signed:true,onData:{ data in
-                let result = data["model_result"]
-                summaryText = result["summary"].text
-                outline = result["outline"].list.map { row in
-                    VideoNoteOutline(seconds:row["timestamp"].int,title:row["title"].text,
-                        parts:row["part_outline"].list.map { VideoNoteOutlinePart(seconds:$0["timestamp"].int,content:$0["content"].text) })
-                }
-            }) { data in
-                let result = data["model_result"]
-                List {
-                    if result["summary"].text.isEmpty { Empty("哔哩哔哩暂未提供本视频的总结") }
-                    else {
-                        Section {
-                            Text(result["summary"].text).textSelection(.enabled)
-                        } footer: { Text("由哔哩哔哩 AI 生成，内容仅供参考。") }
-                    }
-                    ForEach(Array(result["outline"].list.enumerated()),id:\.offset) { _, row in
-                        Section {
-                            jump(row["title"].text,row["timestamp"].int)
-                            ForEach(Array(row["part_outline"].list.enumerated()), id:\.offset) { _, part in
-                                jump(part["content"].text,part["timestamp"].int)
-                            }
-                        }
+            List {
+                if current {
+                    if case .available(let content) = result {
+                        summary(content)
+                    } else if let prompt = Policy.prompt(result,next:next) {
+                        status(prompt)
                     }
                 }
-            }.navigationTitle("AI 视频总结").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement:.cancellationAction) { Button("关闭") { close() } }
-                    ToolbarItem(placement:.confirmationAction) {
-                        Button("存为笔记") { savingNote = true }
-                            .disabled(summaryText.trimmed.isEmpty && outline.isEmpty)
-                    }
+            }
+            .navigationTitle("AI 视频总结").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("关闭") { close() } }
+            }
+            .sheet(item:$draft) { note in
+                VideoNoteSheet(item:visit.item,time:note.time,aiSummary:note.content.summary,
+                               aiOutline:note.content.outline,summaryPart:note.part,
+                               frameValid:{ current && draft?.id == note.id })
+            }
+            .alert("AI 视频总结",isPresented:Binding(get:{ issue != nil },set:{ if !$0 { issue = nil } })) {
+                Button("知道了") { issue = nil }
+            } message: { Text(issue ?? "") }
+        }
+        .presentationDetents([.medium,.large])
+        .presentationDragIndicator(.visible)
+        .onChange(of:current,initial:true) {
+            if !current { draft = nil; close() }
+        }
+        .task(id:ticket) { [ticket] in await load(ticket) }
+    }
+    @ViewBuilder private func status(_ prompt:Policy.Prompt) -> some View {
+        Section {
+            HStack(alignment:.top,spacing:12) {
+                if prompt.tone == .info { ProgressView().accessibilityHidden(true) }
+                else {
+                    Image(systemName:prompt.tone == .warning ? "exclamationmark.circle" : "info.circle")
+                        .foregroundStyle(prompt.tone == .warning ? Color.orange : Color.secondary)
                 }
-                .sheet(isPresented:$savingNote) {
-                    VideoNoteSheet(item:item,time:Int(engine.clock),aiSummary:summaryText,aiOutline:outline)
+                VStack(alignment:.leading,spacing:7) {
+                    Text(prompt.title).font(.headline)
+                    Text(prompt.message).font(.subheadline).foregroundStyle(.secondary)
                 }
+            }.accessibilityElement(children:.combine)
+            if let action = prompt.action {
+                Button(action) {
+                    guard current,phase == .active,next == nil,result != .loading else { return }
+                    result = .loading
+                    ticket = UUID()
+                }.accessibilityIdentifier("summary-retry")
+            }
         }
     }
-    private func jump(_ text: String,_ second: Int) -> some View {
-        Button { engine.seek(Double(second)); close() } label: {
-            HStack(alignment:.top) {
-                Text(Format.clock(second)).font(.caption.monospacedDigit())
-                Text(text).font(.subheadline).foregroundStyle(.primary)
+    @ViewBuilder private func summary(_ content:Policy.Content) -> some View {
+        if !content.summary.isEmpty {
+            Section { Text(content.summary).lineSpacing(3).textSelection(.enabled) }
+        }
+        ForEach(Array(content.outline.enumerated()),id:\.offset) { _,group in
+            Section {
+                if group.parts.isEmpty {
+                    line(group.title,seconds:group.seconds,section:true)
+                } else {
+                    if !group.title.isEmpty {
+                        Text(group.title).font(.headline).textSelection(.enabled)
+                    }
+                    ForEach(Array(group.parts.enumerated()),id:\.offset) { _,part in
+                        line(part.content,seconds:part.seconds,section:false)
+                    }
+                }
             }
+        }
+        Section {
+            Button {
+                guard current,phase == .active,case .available(let loaded) = result,loaded == content else { return }
+                guard library.account != nil else { issue = "请先登录，再生成私有笔记草稿。"; return }
+                guard visit.item.aid > 0 else { issue = "视频信息不完整，请重新打开视频后再试。"; return }
+                let clock = engine.surfaceClock
+                let seconds = clock.isFinite && clock > 0 && clock < Double(Int.max) ? Int(clock) : 0
+                draft = Draft(content:loaded,time:seconds,part:Policy.Part(visit.item.cid,in:engine.parts.map(\.id)))
+            } label: {
+                Label("生成笔记草稿",systemImage:"square.and.pencil")
+            }.accessibilityIdentifier("summary-create-draft")
+        } footer: {
+            Text("由哔哩哔哩 AI 生成，内容仅供参考。草稿可编辑，确认保存后才会写入私有笔记。")
+        }
+    }
+    private func line(_ text:String,seconds:Int,section:Bool) -> some View {
+        HStack(alignment:.top,spacing:8) {
+            Button { [session = engine.dlna.sessionID] in
+                guard current,phase == .active,draft == nil,case .available = result else { return }
+                guard session == engine.dlna.sessionID,engine.surfaceSeekable,
+                      !engine.storySwitching,!engine.controlsLocked,engine.storyPrompt == nil,
+                      let time = Policy.target(seconds,duration:engine.surfaceDuration) else {
+                    issue = "当前无法跳转到这个时间点，请检查视频时长和播放状态。"
+                    return
+                }
+                engine.surfaceSeek(time,session:session)
+                close()
+            } label: {
+                HStack(spacing:3) {
+                    Image(systemName:"clock").accessibilityHidden(true)
+                    Text(Policy.timestamp(seconds)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                }.font(.caption).frame(width:76).frame(minHeight:26)
+                    .background(Color.accentColor.opacity(0.10),in:Capsule())
+                    .frame(minHeight:44).contentShape(Rectangle())
+            }.buttonStyle(.borderless)
+                .accessibilityLabel("跳转到 " + Policy.timestamp(seconds))
+                .accessibilityHint(text)
+                .accessibilityIdentifier("summary-seek-\(seconds)")
+            Text(text).font(section ? .headline : .body).textSelection(.enabled)
+                .padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
+        }
+    }
+    @MainActor private func load(_ id:UUID) async {
+        guard result == .loading else { return }
+        var budget = Policy.Retry()
+        while !Task.isCancelled,ticket == id,current {
+            let state:Policy.State
+            do {
+                let data = try await Service.shared.scopedRequest(.getAiConclusion,visit.fields,scope:visit.scope,signed:true)
+                guard !Task.isCancelled,ticket == id,current else { return }
+                state = Policy.response(data)
+            } catch {
+                guard !Task.isCancelled,ticket == id,current else { return }
+                guard let diagnosis = Policy.failure(error) else { close(); return }
+                state = diagnosis
+            }
+            let delay = budget.schedule(state,background:phase != .active)
+            result = state
+            next = delay
+            guard let delay else { return }
+            do { try await Task.sleep(for:.seconds(delay)) } catch { return }
         }
     }
 }

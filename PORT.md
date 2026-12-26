@@ -65,6 +65,8 @@
 
 - 跟进 700 的 `FullscreenPlayerOverlay.rememberFullscreenRotationWait`。iPhone 小窗展开时如需转横屏，保留原输出至布局就绪、请求被拒或 450 毫秒超时。iPad、多窗口和无需旋转的场景不额外等待。只交接原有播放会话，避免重复请求方向。iOS 无折叠屏桌面模式对应路径。实际旋转锁、超时回调、退出恢复与画面连续性待测。
 
+- 按 `AiSummaryFetchPolicy`、`AiSummaryRetryPolicy`、`AiSummaryUiPolicy` 和 `AiSummarySection` 区分服务端排队、传输重试、登录、无语音及不支持。排队和普通请求分别限制重试次数，没有正文但有大纲时保留内容。本地与电视跳转前核对账号、分 P、当前页面和播放控制权，交接到私有笔记时保留实际分 P 序号。异步返回、接口限流和真实草稿保存待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
