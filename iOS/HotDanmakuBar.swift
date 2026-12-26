@@ -10,11 +10,13 @@ enum HotDanmakuBar {
         let votes:[String:DanmakuVote]
         let revision:UInt
         let canSend:Bool
+        var counts:HotDanmakuCountBoard? = nil
     }
     struct Frame {
         let slot:Double
         let layout:Policy.Layout
         let hits:[Policy.Hit]
+        var labels:[Policy.Counter] = []
     }
     private static func title(_ row:Bullet) -> Text {
         Text(verbatim:row.text).font(.system(size:16,weight:.medium)).foregroundColor(.white)
@@ -47,6 +49,7 @@ enum HotDanmakuBar {
         var x = 1+gap
         let y = band.top+slot/2
         var hits:[Policy.Hit] = []
+        var labels:[Policy.Counter] = []
         for entry in layout.entries {
             let row = entry.row
             let vote = settings.votes[row.id]
@@ -55,7 +58,11 @@ enum HotDanmakuBar {
             var left = x+1
             canvas.draw(title(row),at:CGPoint(x:left,y:y),anchor:.leading)
             left += entry.width.label
-            canvas.draw(counter(String(count)),at:CGPoint(x:left+entry.width.count/2,y:y))
+            if settings.counts != nil {
+                labels.append(.init(id:row.id,target:count,left:left,centerY:y,width:entry.width.count))
+            } else {
+                canvas.draw(counter(String(count)),at:CGPoint(x:left+1,y:y),anchor:.leading)
+            }
             left += entry.width.count
             let icon = Image(systemName:liked ? "heart.fill" : "heart")
             var heart = canvas.resolve(icon)
@@ -73,6 +80,6 @@ enum HotDanmakuBar {
             }
             x += entry.width.total+gap
         }
-        return Frame(slot:slot,layout:layout,hits:hits)
+        return Frame(slot:slot,layout:layout,hits:hits,labels:labels)
     }
 }

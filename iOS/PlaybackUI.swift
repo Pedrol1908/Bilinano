@@ -1476,6 +1476,9 @@ struct BulletOverlay: View {
     var hotVoteRevision:UInt = 0
     var hotCanSend = false
     @AppStorage("dmHotBar") private var hotBar = true
+    @Environment(\.accessibilityReduceMotion) private var hotReduceMotion
+    @AppStorage("reduceMotion") private var hotQuiet = false
+    @State private var hotCounts = HotDanmakuCountBoard()
     var paint = true
     var renderProbe:DanmakuRenderProbe? = nil
     var playback:DanmakuPlaybackTime? = nil
@@ -1526,6 +1529,7 @@ struct BulletOverlay: View {
         let options = BulletOptions(words:words,top:top,bottom:bottom,scroll:scroll,color:color,
             merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced,weight:weight)
         let showHot = hotBar && hotVotes != nil && opacity > 0
+        let animateCounts = paint && showHot && !hotReduceMotion && !hotQuiet
         let key = Key(revision:snapshot.revision,options:options,paint:paint,hot:showHot,
                       hitMap:(tap || showHot) ? hits.map { ObjectIdentifier($0) } : nil)
         // Capture a value in this frame. Reading @State from a late Canvas
@@ -1534,7 +1538,7 @@ struct BulletOverlay: View {
         let budget = (prepared?.standard.count ?? 0) + (prepared?.advanced.count ?? 0)
         let owner = tap && DanmakuInteractionPolicy.shouldPerformHitTest(budget) ? currentOwner : nil
         let hot = showHot ? HotDanmakuBar.Settings(owner:currentOwner,votes:hotVotes ?? [:],
-            revision:hotVoteRevision,canSend:hotCanSend) : nil
+            revision:hotVoteRevision,canSend:hotCanSend,counts:animateCounts ? hotCounts : nil) : nil
         let timeline = paint && time.isFinite && prepared?.revision == key.revision &&
             prepared?.options == options ? prepared : nil
         let clock = playback ?? DanmakuPlaybackTime(media:time)
@@ -1554,6 +1558,12 @@ struct BulletOverlay: View {
             draw(timeline,hot:hot,issued:issued,in:&context,size:size,clock:clock,special:special,owner:owner,
                  flow:flow,face:face,portraitMode:portraitMode)
         }
+        .overlay {
+            if animateCounts,let timeline {
+                HotDanmakuCountView(board:hotCounts,revision:timeline.revision)
+            }
+        }
+        .onChange(of:animateCounts) { if !animateCounts { hotCounts.clear() } }
         .overlay {
             if let special,!special.items.isEmpty || (owner != nil && (timeline?.advanced.count ?? 0) > 0) {
                 AdvancedBulletCanvas(rows:special.items,revision:key.revision,options:options,
@@ -1579,7 +1589,7 @@ struct BulletOverlay: View {
                 hitWindow = (hits,token)
             }
         }
-        .onDisappear { releaseHits(); releaseTimeline() }
+        .onDisappear { hotCounts.clear(); releaseHits(); releaseTimeline() }
         .opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
 
@@ -1598,6 +1608,9 @@ struct BulletOverlay: View {
         let timing = flow.timing(width:viewport)
         let bar = HotDanmakuBar.draw(hot,index:timeline.hot,time:clock.media,band:available,
                                      width:Double(size.width),line:25*fontScale,context:context)
+        // Empty layouts retire exited numbers and their animation tasks.
+        // The two hit targets retain the original fixed-width geometry.
+        hot?.counts?.publish(.init(revision:timeline.revision,size:size,labels:bar.labels),issued:issued)
         if let hotOwner = hot?.owner ?? owner {
             hits?.publishHot(bar.hits,at:clock.media,revision:timeline.revision,size:size,owner:hotOwner,issued:issued)
         }

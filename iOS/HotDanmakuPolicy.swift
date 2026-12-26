@@ -5,6 +5,73 @@ enum HotDanmakuPolicy {
     static let preference = "dmHotBar"
     enum Action:Equatable,Sendable { case like,repeatText }
 
+    struct Counter:Identifiable,Equatable,Sendable {
+        let id:String
+        let target:Int
+        let left,centerY,width:Double
+    }
+    struct CountMotion:Equatable,Sendable {
+        struct Pose:Equatable,Sendable {
+            let count:Int
+            var scale = 1.0
+            var blur = 0.0
+        }
+        let start:Pose
+        let target:Int
+        let began:Double
+        let reveal:Bool
+        var lifetime:Double { reveal ? 0.9 : 0.68 }
+        init(target:Int,now:Double,previous:Self? = nil) {
+            self.target = max(0,target)
+            began = now.isFinite ? now : 0
+            start = previous?.pose(now) ?? Pose(count:0)
+            // A vote racing the initial roll continues the reveal from the
+            // visible integer. Only a completed reveal unlocks the short pulse.
+            if let previous {
+                reveal = previous.reveal && began < previous.began + 0.9
+            } else { reveal = true }
+        }
+        private static func curve(_ x:Double,_ x1:Double,_ y1:Double,_ x2:Double,_ y2:Double) -> Double {
+            guard x > 0 else { return 0 }
+            guard x < 1 else { return 1 }
+            func cubic(_ t:Double,_ a:Double,_ b:Double) -> Double {
+                let v = 1-t
+                return 3*v*v*t*a + 3*v*t*t*b + t*t*t
+            }
+            var low = 0.0,high = 1.0
+            for _ in 0..<14 {
+                let t = (low+high)/2
+                if cubic(t,x1,x2) < x { low = t } else { high = t }
+            }
+            return cubic((low+high)/2,y1,y2)
+        }
+        func pose(_ time:Double) -> Pose {
+            guard time.isFinite,time < began+lifetime else { return Pose(count:target) }
+            let elapsed = max(0,time-began)
+            if elapsed == 0 { return start }
+            let fraction = reveal ? min(1,elapsed/0.9) : Self.curve(elapsed/0.18,0.22,1,0.36,1)
+            let lower = min(start.count,target),upper = max(start.count,target)
+            let raw = Double(start.count) + (Double(target)-Double(start.count))*fraction
+            let value = fraction >= 1 ? target : min(upper,max(lower,Int(exactly:raw.rounded()) ?? upper))
+            guard !reveal else { return Pose(count:value) }
+            let scale,blur:Double
+            if elapsed < 0.08 {
+                let rise = Self.curve(elapsed/0.08,0.4,0,0.2,1)
+                scale = start.scale+(1.15-start.scale)*rise
+                blur = start.blur+(1.5-start.blur)*rise
+            } else {
+                // Medium-bouncy return with unit mass, stiffness 400 and
+                // damping ratio 0.5. The available width includes 1.15x.
+                let t = elapsed-0.08
+                let omega = sqrt(300.0)
+                scale = 1+0.15*exp(-10*t)*(cos(omega*t)+10/omega*sin(omega*t))
+                blur = 1.5*(1-Self.curve(t/0.18,0.22,1,0.36,1))
+            }
+            let radius = blur <= 0.03 ? 0 : Double(min(6,max(1,Int(blur*4))))*0.25
+            return Pose(count:value,scale:scale,blur:radius)
+        }
+    }
+
     struct Hit:Equatable,Sendable {
         let rect:CGRect
         let row:Bullet

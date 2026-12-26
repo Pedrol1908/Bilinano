@@ -12697,5 +12697,30 @@ func checkListenOrder901() {
 }
 checkListenOrder901()
 
+
+
+func hotCounterMotion902() {
+    typealias Motion = HotDanmakuPolicy.CountMotion
+    let reveal = Motion(target:100,now:0)
+    check(reveal.pose(0).count == 0 && reveal.pose(0.45).count == 50 &&
+          reveal.pose(0.9) == Motion.Pose(count:100),"902 hot count begins at zero and rolls linearly for 900ms")
+    let early = Motion(target:101,now:0.45,previous:reveal)
+    check(early.reveal && early.start.count == 50 && early.pose(0.53).scale == 1 &&
+          early.pose(1.36).count == 101,"902 interrupted initial reveal resumes from visible number without pulse")
+    let liked = Motion(target:101,now:1,previous:reveal)
+    check(!liked.reveal && liked.start.count == 100 && abs(liked.pose(1.08).scale-1.15) < 0.001 &&
+          liked.pose(1.08).blur > 1,"902 a confirmed new count pulses and blurs on the reserved width")
+    check(liked.pose(1.19).count == 101 && liked.pose(1.27).blur == 0 &&
+          liked.pose(1.70) == Motion.Pose(count:101),"902 180ms retarget and spring settling")
+    let undo = Motion(target:100,now:1.09,previous:liked)
+    check(undo.start == liked.pose(1.09) && undo.pose(1.9) == Motion.Pose(count:100),
+          "902 re-target while rebounding uses visible value and scale")
+    let high = Motion(target:Int.max,now:0)
+    check(high.pose(0.89).count > 0 && high.pose(1).count == Int.max &&
+          high.pose(.nan).count == Int.max && Motion(target:-5,now:0).pose(1).count == 0,
+          "902 out-of-range counter conversion cannot trap")
+}
+hotCounterMotion902()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

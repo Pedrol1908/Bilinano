@@ -2,6 +2,7 @@
   "commit": "0343aa5041362953f77d499b42593b95996095f8",
   "sha256": {
     "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "app/src/androidTest/java/com/Android/purebilibili/core/ui/components/AnimatedCountTextUiTest.kt": "6b3d1e5329b5a6064484bee15443f8727964063e447c1090e0d19890c73ce1f8",
     "app/src/androidTest/java/com/Android/purebilibili/feature/home/HomeCoverDecodeCacheTest.kt": "d48710fac92eac198dd2b2146eed0cc911a85bf2ffbd42d7f91896eed038029a",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/BottomControlBarUiRegressionTest.kt": "ba1f0516707d66cdd418fc5c3ae3ada2d60eabb6ce274b289fbb0114de16684e",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/CommandDanmakuActionTouchUiRegressionTest.kt": "eccbe3b4ad5c86529285f09dc9edacff70b820cfcccd8319c82fde43a2d9b26b",
@@ -90,6 +91,7 @@
     "app/src/main/java/com/android/purebilibili/core/ui/VideoCardCoverRatio.kt": "1b0d2f366d399bdeabd7685b492fd48d522fb6915e1c3ffd20d0ccb13596f019",
     "app/src/main/java/com/android/purebilibili/core/ui/adaptive/CustomShortcutPolicy.kt": "2936c4ed3f42581a355f42b81865e6698dc70f04b0bdb669ce3eac7c92fd252d",
     "app/src/main/java/com/android/purebilibili/core/ui/adaptive/ExternalDragSourcePolicy.kt": "2616938c142af3dbf1b5c39f441870289373bf298894f6664f33cb0c3fabb881",
+    "app/src/main/java/com/android/purebilibili/core/ui/components/AnimatedCountText.kt": "93b546d81b5082809bf927cd683a84740fee9ddb78b9a3fe12b3d47219c55eb4",
     "app/src/main/java/com/android/purebilibili/core/ui/components/FollowActionConfirmation.kt": "7be0f869d70baba5ae85e436491efd1be09e916383a6e20536ce9425caf0a414",
     "app/src/main/java/com/android/purebilibili/core/ui/components/PlaybackSpeedPreferenceControl.kt": "1f5090582d110b21edf6fad938dec24dd0e6649170cb244e9037789b49022f5d",
     "app/src/main/java/com/android/purebilibili/core/ui/components/UpBadgeNamePolicy.kt": "dcdc4eab9a52792f84c6887ca3c7290410980b838457633842197aa4c93d3476",

@@ -367,6 +367,7 @@ ports["AdvancedDanmakuPolicy.swift Models.swift"] = "BasScriptParser BasLexer Ba
 ports["DanmakuRenderPolicy.swift DanmakuRenderView.swift AdvancedDanmakuView.swift"] = "SpecialDanmakuThermalPolicy AdvancedDanmakuOverlay BasDanmakuOverlay DeviceThermalBudgetPolicy"
 ports["ListenQueuePolicy.swift ListenQueueSection.swift PlaybackUI.swift Library.swift Transport.swift Design.swift"] = "PlaylistManager AudioModeMusicPlayer MusicPlayerContent ListenVideoScreen ListenVideoViewModel"
 ports["ListenOrderPolicy.swift ListenOrderControls.swift PlaybackUI.swift Library.swift Transport.swift Account.swift Preferences.swift"] = "PlaylistManager PlaylistTransportPreferences VideoPlaybackViewModel MusicPlayerVisualPolicy MusicPlayerContent"
+ports["HotDanmakuBar.swift HotDanmakuPolicy.swift HotDanmakuCountView.swift PlaybackUI.swift"] = "HotDanmakuBar HotDanmakuPolicy AnimatedCountText AppMotionEasing VideoPlayerSectionHosts"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -374,6 +375,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "HotDanmakuBar.swift HotDanmakuPolicy.swift HotDanmakuCountView.swift PlaybackUI.swift": ["HotDanmakuPolicyTest", "AnimatedCountTextUiTest"],
     "ListenOrderPolicy.swift ListenOrderControls.swift PlaybackUI.swift Library.swift Transport.swift Account.swift Preferences.swift": ["PlaylistManagerShufflePolicyTest", "MusicPlayerVisualPolicyTest", "PlaybackCompletionPolicyTest"],
     "ListenQueuePolicy.swift ListenQueueSection.swift PlaybackUI.swift Library.swift Transport.swift Design.swift": ["ListenVideoLibraryPolicyTest", "ListenVideoLayoutPolicyTest"],
     "DanmakuRenderPolicy.swift DanmakuRenderView.swift AdvancedDanmakuView.swift": ["SpecialDanmakuThermalPolicyTest", "DeviceThermalBudgetPolicyTest"],

@@ -2452,5 +2452,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistManagerShufflePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/screen/MusicPlayerVisualPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicyTest.kt"
+  ],
+  "HotDanmakuBar.swift HotDanmakuPolicy.swift HotDanmakuCountView.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/HotDanmakuBar.kt",
+    "design-tokens/src/main/java/com/android/purebilibili/core/ui/motion/AppMotionEasing.kt",
+    "app/src/main/java/com/android/purebilibili/core/ui/components/AnimatedCountText.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicyTest.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/core/ui/components/AnimatedCountTextUiTest.kt"
   ]
 }
