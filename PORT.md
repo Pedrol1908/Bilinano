@@ -121,6 +121,8 @@
 
 - 按 `CommentSearchLoader`、`CommentSearchWorkGate` 和 `CommentSearchSheet` 补视频评论搜索。沿用 iOS 的账号隔离 REST 页码，保留置顶、热评和内嵌回复，按屏蔽规则过滤。离开前台或查看结果时取消补拉，返回续读未完成页；关闭搜索释放结果。重复页、请求失败、计数不足和上限显示部分结果。上游 gRPC 游标、全部过滤折叠语义和动态变化中的评论总量仍有差异。未编译或实测。
 
+- 对照 `ReplyCommentImageSaver` 和 `ShareImagePreviewSheet` 接入评论图片导出。按服务端分享许可显示操作，包含原文、作者、时间、投票摘要与配图，分页最多 10 页、48 MiB。只请求添加照片权限，番剧、动态与搜索列表不直接提供此入口。未编译及实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

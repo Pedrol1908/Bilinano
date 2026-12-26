@@ -13054,5 +13054,50 @@ func checkVideoCommentSearch() {
 }
 checkVideoCommentSearch()
 
+
+private func checkReplyShare() {
+    typealias Share = ReplySharePolicy
+    let video = Subject(id:"100",type:1)
+    let top = Remark(Wire(["rpid":777,"ctime":1700000000,"like":12,
+                           "member":["uname":"花花"],"content":["message":"  开始  "]]))!
+    let child = Remark(Wire(["rpid":888,"root":777,"reply_control":["support_share":false]]))!
+    let inferred = Remark(Wire(["rpid":889]))!
+    let rootLink = Share.address(subject:video,item:top,root:nil,source:nil)!
+    let path = "https://www.bilibili.com/video/av100?comment_on=1&comment_root_id=777"
+    check(rootLink.absoluteString == path,"reply card public AV fallback")
+    check(Share.plain(top,address:rootLink) == "花花: 开始\n"+path,"reply plain text trims body and keeps author")
+    check(Share.address(subject:video,item:child,root:"777",source:nil)?.absoluteString == path+"&comment_secondary_id=888","reply secondary ID")
+    check(Share.address(subject:video,item:inferred,root:"777",source:nil)?.absoluteString == path+"&comment_secondary_id=889","reply secondary ID from current thread")
+    check(Share.address(subject:video,item:child,root:"666",source:nil) == nil,"reply wrong thread")
+    check(Share.address(subject:Subject(id:"100&x=1",type:1),item:top,root:nil,source:nil) == nil,"reply invalid aid")
+    check(Share.address(subject:Subject(id:"100",type:17),item:top,root:nil,source:nil) == nil,"video reply export only")
+    check(Share.address(subject:video,item:top,root:"777#fragment",source:nil) == nil,"reply unsafe root")
+    check(top.shareExtras.allowed && !child.shareExtras.allowed,"reply support_share defaults on and respects explicit off")
+    let card = Share.document(top,address:rootLink,source:nil)
+    check(card.metadata.hasSuffix(":20 · 12赞") && card.message == "开始","reply card full timestamp even when precise dates are disabled")
+    let blank = Share.document(child,address:Share.address(subject:video,item:child,root:nil,source:nil)!,source:nil)
+    check(blank.author == "未知用户" && blank.message == "（空评论）" && blank.metadata.isEmpty,"reply card missing author, time, votes and message")
+    let media = Media(Wire(["aid":100,"bvid":"BV1234567890","cid":40,"title":"视频"]))!
+    let source = Share.Source(media,parts:[Part(id:40,title:"第四",duration:10,number:4)])!
+    check(Share.address(subject:video,item:child,root:nil,source:source)?.absoluteString ==
+          "https://www.bilibili.com/video/BV1234567890?p=4&comment_on=1&comment_root_id=777&comment_secondary_id=888","reply card source part, no playback time")
+    check(Share.address(subject:Subject(id:"101",type:1),item:top,root:nil,source:source) == nil,"reply card stale video")
+    let body = Array(repeating:"第一行[微笑]",count:100).joined(separator:"\n")
+    let content:[String:Any] = [
+        "message":body,"emote":["[微笑]":["url":"//i0.hdslb.com/a.png"],"[其他]":["url":"unused"]],
+        "pictures":[["img_src":"//i0.hdslb.com/1.png"],["img_src":"//i0.hdslb.com/2.png"]],
+        "rich_text":["note":["summary":"笔记","images":["//i0.hdslb.com/3.png"]]] as [String:Any],
+        "vote":["title":"你选哪个"]
+    ]
+    let rich = Remark(Wire(["rpid":777,"content":content]))!
+    let full = Share.document(rich,address:rootLink,source:nil)
+    check(full.message == body && full.detail.emotes == ["[微笑]":"//i0.hdslb.com/a.png"],"reply keeps long body and used emotes")
+    check(full.detail.pictures == ["//i0.hdslb.com/1.png","//i0.hdslb.com/2.png"] &&
+          full.detail.noteImages == ["//i0.hdslb.com/3.png"] && full.detail.note == "笔记" && full.detail.vote == "你选哪个","reply retains photos, note and poll")
+    let duplicate = Share.Extras(Wire(["content":["message":"同文","rich_text":["note":["summary":"同文"]]] as [String:Any]]))
+    check(duplicate.note.isEmpty,"reply card suppresses duplicate note")
+}
+checkReplyShare()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

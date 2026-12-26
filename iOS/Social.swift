@@ -78,6 +78,7 @@ enum ReplyPrimaryTap:Equatable {
 struct Remark: Identifiable {
     let id, name, face, text, date: String
     var threadParent,threadRoot,threadDialog:String
+    let shareExtras:ReplySharePolicy.Extras
     let translationAvailable:Bool
     let createdAt:Int
     let charged:Bool
@@ -103,6 +104,7 @@ struct Remark: Identifiable {
         threadParent = raw.first("parent_str","parent").trimmed
         threadRoot = raw.first("root_str","root").trimmed
         threadDialog = raw.first("dialog_str","dialog").trimmed
+        shareExtras = ReplySharePolicy.Extras(raw)
         guard !id.isEmpty, id != "0" else { return nil }
         let user = raw["member"]
         name = user["uname"].text.or("用户")

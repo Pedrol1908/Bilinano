@@ -591,6 +591,16 @@ struct Discussion: View {
     var dialogCurrent:(() -> Bool)? = nil
     var dialogChange:((VideoConversationPolicy.Change) -> Void)? = nil
     @State private var conversation:VideoConversationPolicy.Visit?
+    @Environment(\.videoReplySource) private var replySource
+    @State private var replyExport:ExportVisit?
+    private struct ExportVisit:Identifiable {
+        let key:ListKey
+        let document:ReplySharePolicy.Document
+        var id:UUID { document.id }
+    }
+    private var canExportReply:Bool {
+        videoActions && canAct && !picture && !working && !library.privacy.locked && !privateComments
+    }
     @State private var dialogFallback:[Remark] = []
     @State private var dialogOffsets = VideoConversationPolicy.Offsets()
     @State private var dialogTotal:Int?
@@ -765,7 +775,7 @@ struct Discussion: View {
     @FocusState private var editing: Bool
     private var blocksDetailReturn:Bool {
         editing || replyEditing || working || pictures.loading || !pictures.photos.isEmpty || !draft.trimmed.isEmpty ||
-            searchingComments || openedThread != nil || conversation != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
+            searchingComments || openedThread != nil || conversation != nil || replyExport != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
     }
     var body: some View {
         let filter = LocalCommentFilter(LocalCommentRules.read(commentRules))
@@ -920,6 +930,16 @@ struct Discussion: View {
         .onChange(of:listKey) { searchingComments = false }
         .onChange(of:picture || !canAct || privateComments) { if picture || !canAct || privateComments { searchingComments = false } }
         .sheet(item:$conversation) { visit in conversationSheet(visit) }
+        .sheet(item:$replyExport) { export in
+            ReplySharePreview(document:export.document,scope:export.key.scope,current:{
+                canExportReply && export.key == listKey && replyExport?.id == export.id &&
+                export.document.source == replySource
+            }).id(export.id)
+        }
+        .onChange(of:replySource) { replyExport = nil }
+        .onChange(of:listKey) { replyExport = nil }
+        .onChange(of:commentRules) { replyExport = nil }
+        .onChange(of:canExportReply) { if !canExportReply { replyExport = nil } }
         .interactiveDismissDisabled(dialogVisit != nil && working)
         .onChange(of:privateComments) { conversation = nil }
         .onChange(of:canAct) { if !canAct { conversation = nil } }
@@ -1081,6 +1101,30 @@ struct Discussion: View {
         commentRules = bytes
         undo = edit
     }
+    @ViewBuilder private func replyExports(_ item:Remark,compact:Bool) -> some View {
+        if canExportReply,
+           let link = ReplySharePolicy.address(subject:subject,item:item,root:root?.id,source:replySource) {
+            let key = listKey
+            if compact {
+                Button("复制用户名",systemImage:"person.crop.rectangle") {
+                    guard canExportReply,key == listKey else { return }
+                    UIPasteboard.general.string = item.shareExtras.author
+                }
+            } else if item.shareExtras.allowed {
+                ShareLink(item:ReplySharePolicy.plain(item,address:link)) {
+                    Label("分享评论",systemImage:"square.and.arrow.up")
+                }
+            }
+            Button("保存评论图片",systemImage:"photo") {
+                guard canExportReply,replyExport == nil,key == listKey,
+                      ReplySharePolicy.address(subject:subject,item:item,root:root?.id,source:replySource) == link,
+                      !LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(item.content) else { return }
+                editing = false
+                replyExport = ExportVisit(key:key,document:ReplySharePolicy.document(item,address:link,source:replySource))
+            }.accessibilityIdentifier("comment-save-card-"+item.id)
+            Divider()
+        }
+    }
     @ViewBuilder private func blockActions(_ item:Remark) -> some View {
         if item.mid > 0 { Button("屏蔽该 UID") { add(.author,String(item.mid) + " " + item.name) } }
         if !item.content.name.trimmed.isEmpty {
@@ -1107,9 +1151,12 @@ struct Discussion: View {
                 HStack {
                     Text(item.name).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                     Spacer()
-                    Menu { blockActions(item) } label: {
+                    Menu {
+                        replyExports(item,compact:false)
+                        blockActions(item)
+                    } label: {
                         Image(systemName:"ellipsis").frame(width:30,height:24)
-                    }.accessibilityLabel("评论屏蔽操作")
+                    }.accessibilityLabel("评论操作")
                 }
                 if let replyTo {
                     Text(verbatim:"回复 @"+replyTo).lineLimit(1).font(.caption).foregroundStyle(.secondary)
@@ -1159,6 +1206,7 @@ struct Discussion: View {
                 Button("回复",systemImage:"arrowshape.turn.up.left") { beginReply(item) }
             }
             Button("复制正文",systemImage:"doc.on.doc") { UIPasteboard.general.string = item.text }
+            replyExports(item,compact:true)
             blockActions(item)
         }
     }

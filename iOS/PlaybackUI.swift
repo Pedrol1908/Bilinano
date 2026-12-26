@@ -3122,6 +3122,7 @@ struct DetailPlayer: View {
                 }
             }
             .animation(reduceReturnMotion || steadyPlayer ? nil : .easeInOut(duration:0.22),value:selectingEpisode)
+            .environment(\.videoReplySource,ReplySharePolicy.Source(entry,parts:engine.parts))
             .modifier(DetailDragTransform(motion:dragMotion))
             .task(id:dragMotion.release) {
                 guard let ticket = dragMotion.release else { return }

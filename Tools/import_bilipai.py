@@ -376,6 +376,7 @@ ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift Fulls
 ports["TabletContentPolicy.swift TabletContentPane.swift PlaybackUI.swift"] = "TabletVideoLayout TabletVideoLayoutPolicy TabletOwnerUploadsPane TabletOwnerUploadsViewModel SpaceVideoPagingSource ForwardPagingSource ForwardPagingSession SpaceLoadPolicy UserContentRepository"
 ports["PlaybackResumeNoticePolicy.swift PlaybackResumeFeedback.swift Transport.swift PlaybackUI.swift Account.swift Preferences.swift"] = "PlaybackResumeNoticePolicy PlaybackResumeFeedback PartResumeNoticeChip VideoPlaybackViewModel VideoPlayerSection SettingsManager"
 ports["VideoCommentSearchPolicy.swift VideoCommentSearch.swift Social.swift Discussion.swift PlaybackUI.swift PortraitComments.swift LandscapeComments.swift"] = "CommentSearchLoader CommentSearchWorkGate CommentSearchSheet VideoCommentViewModel ReplyComponents ResponseModels"
+ports["ReplySharePolicy.swift ReplyShareImage.swift Social.swift Discussion.swift PlaybackUI.swift"] = "ReplyCommentImageSaver ReplyComponents ShareImageDocument ShareImagePreviewSheet ShareImageRenderer ReplyShareContext"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -383,6 +384,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "ReplySharePolicy.swift ReplyShareImage.swift Social.swift Discussion.swift PlaybackUI.swift": ["ReplyComponentsPolicyTest", "ContentSharePolicyTest", "ReplyMenuConsistencyTest"],
     "VideoCommentSearchPolicy.swift VideoCommentSearch.swift Social.swift Discussion.swift PlaybackUI.swift PortraitComments.swift LandscapeComments.swift": ["CommentSearchLoaderTest", "CommentSearchWorkGateTest"],
     "PlaybackResumeNoticePolicy.swift PlaybackResumeFeedback.swift Transport.swift PlaybackUI.swift Account.swift Preferences.swift": ["PlaybackResumeNoticePolicyTest"],
     "TabletContentPolicy.swift TabletContentPane.swift PlaybackUI.swift": ["TabletSecondaryPanePolicyTest", "SpaceVideoPagingSourceTest", "SpaceLoadPolicyTest"],
