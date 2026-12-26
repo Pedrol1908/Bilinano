@@ -395,10 +395,65 @@ private struct CaptionColorEditor:View {
     }
 }
 
+// The AVKit content view stays passive. Its painted label publishes a
+// local rectangle to this viewport's coordinator. No screen-wide drag layer.
+@MainActor @Observable final class CaptionPlacementTouch {
+    typealias Policy = CaptionPlacementPolicy
+    @ObservationIgnored private(set) var hit:Policy.Hit?
+    @ObservationIgnored private var down:Policy.Drag?
+    private var preview:Double?
+    var dragging:Bool { preview != nil }
+    func measure(_ sample:Policy.Hit) {
+        if sample.owner != hit?.owner || sample.box.isEmpty { cancel() }
+        hit = !sample.owner.locked && !sample.box.isEmpty ? sample : nil
+    }
+    func detach(_ mount:UUID) {
+        guard hit?.owner.mount == mount else { return }
+        hit = nil
+        cancel()
+    }
+    func offset(owner:Policy.Owner,saved:Double) -> Double {
+        if let preview,down?.owner == owner { return preview }
+        return Policy.normalized(saved)
+    }
+    func arm(_ owner:Policy.Owner) {
+        cancel()
+        let value = UserDefaults.standard.double(forKey:Policy.preference(portrait:owner.portrait))
+        down = .init(owner:owner,initial:Policy.normalized(value))
+    }
+    func ready(_ owner:Policy.Owner?) -> Bool {
+        guard let owner,let down else { return false }
+        return owner == down.owner && hit?.owner == owner && !Policy.locked()
+    }
+    func move(_ y:CGFloat,owner:Policy.Owner?,commit:Bool) {
+        guard ready(owner),let down,let value = down.fraction(translation:y,active:owner) else {
+            cancel()
+            return
+        }
+        if commit {
+            let key = Policy.preference(portrait:down.owner.portrait)
+            UserDefaults.standard.set(value,forKey:key)
+            cancel()
+        } else { preview = value }
+    }
+    func cancel() {
+        down = nil
+        if preview != nil { preview = nil }
+    }
+}
+
 struct CaptionOverlay: View {
     let session:CaptionSession
     let clock:Double
     let landscape:Bool
+    let placement:CaptionPlacementTouch
+    let fullScreen,portrait,portraitControls,portraitComments:Bool
+    let chrome:BulletChrome
+    @State private var mounted = UUID()
+    @State private var textHeight:CGFloat = 0
+    @AppStorage(CaptionPlacementPolicy.lockKey) private var locked = true
+    @AppStorage(CaptionPlacementPolicy.normalKey) private var ordinaryOffset = 0.0
+    @AppStorage(CaptionPlacementPolicy.portraitKey) private var portraitOffset = 0.0
     @AppStorage("captionBig") private var big = false
     @AppStorage("captionScale") private var scale = 1.0
     @AppStorage("captionFullScale") private var full = 1.5
@@ -416,14 +471,36 @@ struct CaptionOverlay: View {
     private var palette:CaptionPalette { CaptionPalette(text:textColor,stroke:strokeColor,yellow:yellow) }
     var body:some View {
         GeometryReader { geo in
+            let viewport = geo.size
+            let owner = CaptionPlacementPolicy.Owner(mount:mounted,session:session.identity,size:viewport,
+                portrait:portrait,full:fullScreen,top:top,locked:locked,mode:session.mode.rawValue,
+                primary:session.primary?.id,secondary:session.secondary?.id)
+            let bottomBase = portrait
+                ? CaptionPlacementPolicy.portraitBottom(controls:portraitControls,locked:locked,comments:portraitComments)
+                : CaptionPlacementPolicy.bottom(full:fullScreen,controls:chrome.top > 0 || chrome.bottom > 0,
+                      locked:locked,safe:geo.safeAreaInsets.bottom,bar:CGFloat(chrome.bottom))
+            let offset = placement.offset(owner:owner,saved:portrait ? portraitOffset : ordinaryOffset)
+            let edge = CaptionPlacementPolicy.edge(top:top,margin:bottom,
+                base:top ? geo.safeAreaInsets.top : bottomBase,offset:offset,height:viewport.height,lines:textHeight)
             VStack(spacing:3) {
-                if session.mode.first { line(session.primary,first:true,width:geo.size.width) }
-                if session.mode.second { line(session.secondary,first:false,width:geo.size.width) }
+                if session.mode.first { line(session.primary,first:true,width:viewport.width) }
+                if session.mode.second { line(session.secondary,first:false,width:viewport.width) }
             }
-            .padding(.horizontal,min(CGFloat(max(0,padding)),geo.size.width/3))
-            .padding(top ? .top : .bottom,min(CGFloat(max(0,bottom)),geo.size.height*0.55))
+            .fixedSize(horizontal:false,vertical:true)
+            .onGeometryChange(for:CaptionPlacementPolicy.Hit.self) { proxy in
+                CaptionPlacementPolicy.Hit(owner:owner,box:proxy.frame(in:.named("caption-viewport")))
+            } action: { sample in
+                if textHeight != sample.box.height { textHeight = sample.box.height }
+                placement.measure(sample)
+            }
+            .padding(.horizontal,min(CGFloat(max(0,padding)),viewport.width/3))
+            .padding(top ? .top : .bottom,edge)
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:top ? .top : .bottom)
-        }.allowsHitTesting(false)
+            .coordinateSpace(name:"caption-viewport")
+            .clipped()
+        }
+        .allowsHitTesting(false)
+        .onDisappear { placement.detach(mounted) }
     }
     @ViewBuilder private func line(_ track:CaptionTrack?,first:Bool,width:CGFloat) -> some View {
         if let cue = CaptionDocument.row(session.rows(track),at:clock,delay:session.offset) {
@@ -439,6 +516,36 @@ struct CaptionOverlay: View {
     private func activeWord(_ cue:Subtitle) -> NSRange? {
         guard words else { return nil }
         return CaptionPalette.activeWord(cue,at:clock-session.offset)
+    }
+}
+
+private struct CaptionPositionSettings:View {
+    var portrait:Bool? = nil
+    @AppStorage(CaptionPlacementPolicy.lockKey) private var locked = true
+    @AppStorage(CaptionPlacementPolicy.normalKey) private var ordinary = 0.0
+    @AppStorage(CaptionPlacementPolicy.portraitKey) private var vertical = 0.0
+    private func adjustment(_ title:String,_ offset:Binding<Double>) -> some View {
+        VStack(alignment:.leading,spacing:4) {
+            LabeledContent(title,value:String(format:"%+.0f%%",100*offset.wrappedValue))
+            Slider(value:offset,in:-0.3...0.3,step:0.01)
+                .accessibilityLabel(title)
+                .accessibilityValue(String(format:"%+.0f%%",100*offset.wrappedValue))
+        }
+    }
+    var body:some View {
+        Section {
+            Toggle("锁定字幕位置",isOn:$locked).accessibilityIdentifier("caption-position-lock")
+            if !locked {
+                if portrait != true { adjustment("普通播放位置",$ordinary) }
+                if portrait != false { adjustment("竖屏短视频位置",$vertical) }
+            }
+            Button("恢复默认位置") {
+                if portrait != true { ordinary = 0 }
+                if portrait != false { vertical = 0 }
+            }
+        } footer: {
+            Text("解锁后可在画面上按住字幕上下拖动。普通播放和竖屏短视频分别记住位置，向上为负，向下为正。")
+        }
     }
 }
 
@@ -494,6 +601,7 @@ struct CaptionAppearance: View {
                 tone(.stroke)
                 Toggle("放在视频顶部",isOn:$top)
             } footer: { Text("自动开启方式从下一个分集生效。逐字高亮需要字幕提供时间信息。") }
+            CaptionPositionSettings()
             Section("样式") {
                 slider("竖屏字号",value:$scale,range:0.5...2.5)
                 slider("全屏字号",value:$full,range:0.5...2.5)
@@ -506,6 +614,9 @@ struct CaptionAppearance: View {
                     scale = 1; full = 1.5; opacity = 0.67; bottom = 24; padding = 24
                     textColor = "#FFFFFF"; strokeColor = "#000000"
                     stroke = 2; weight = 6; big = false; yellow = false; top = false; words = true
+                    UserDefaults.standard.set(true,forKey:CaptionPlacementPolicy.lockKey)
+                    UserDefaults.standard.set(0.0,forKey:CaptionPlacementPolicy.normalKey)
+                    UserDefaults.standard.set(0.0,forKey:CaptionPlacementPolicy.portraitKey)
                 }
             }
             Section {
@@ -595,6 +706,7 @@ struct CaptionPanel:View {
                         Button("重新加载所选字幕") { session.retry() }
                     }
                 }
+                CaptionPositionSettings(portrait:engine.portraitPager)
                 Section {
                     Stepper(String(format:"时间偏移 %+.3f 秒",session.offset),value:$state.offset,in:-60...60,step:0.1)
                     Slider(value:$state.offset,in:-60...60,step:0.001)

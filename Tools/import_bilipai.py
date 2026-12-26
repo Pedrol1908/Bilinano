@@ -372,6 +372,7 @@ ports["LargeScreenDetailPolicy.swift PlaybackUI.swift ChapterControls.swift Pref
 ports["AdvancedDanmakuPolicy.swift PlaybackUI.swift ShortVideo.swift Reading.swift"] = "BasDanmakuOverlay BasModels BasScriptParser VideoPlayerSectionHosts"
 ports["DanmakuPackPolicy.swift DanmakuPackView.swift Danmaku.swift PlayerTools.swift Transport.swift CacheExport.swift"] = "DanmakuExportCodec CommunityDanmakuPackPolicy CommunityDanmakuPackDialog DanmakuSettingsPanel DanmakuManager VideoPlayerSectionSuccessOverlay DanmakuCloudRuleSyncPolicy DanmakuProto"
 ports["NextWatchPolicy.swift VideoQueuePolicy.swift Transport.swift PlaybackUI.swift PlayerSurface.swift"] = "NextWatchOverlay VideoPlayerSection VideoPlaybackViewModel NextWatchSuggestion EndScreenNextPromptPolicy"
+ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift FullscreenTools.swift PlayerViewport.swift ShortVideo.swift Preferences.swift"] = "PiliSubtitleTools BiliSubtitlePolicy SubtitleControlModel PortraitSubtitleOverlay VideoPlayerSectionPolicy VideoPlayerSection SettingsManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -379,6 +380,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift FullscreenTools.swift PlayerViewport.swift ShortVideo.swift Preferences.swift": ["BiliSubtitlePolicyTest", "VideoPlayerSectionPolicyTest", "PortraitSubtitleOverlayPolicyTest"],
     "NextWatchPolicy.swift VideoQueuePolicy.swift Transport.swift PlaybackUI.swift PlayerSurface.swift": ["NextWatchSuggestionTest", "EndScreenNextPromptPolicyTest", "NextWatchPollDelayPolicyTest"],
     "DanmakuPackPolicy.swift DanmakuPackView.swift Danmaku.swift PlayerTools.swift Transport.swift CacheExport.swift": ["CommunityDanmakuPackPolicyTest"],
     "AdvancedDanmakuPolicy.swift PlaybackUI.swift ShortVideo.swift Reading.swift": ["BasScriptParserTest"],

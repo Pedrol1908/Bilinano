@@ -857,7 +857,7 @@ struct StoryFeed: View {
             if current {
                 NativePlayer(engine:player,landscape:false,custom:true,
                     basInput:!basWaiting && basOrigin != nil,portraitInput:acceptsPortrait && !scrubbing && ownsSlot(row),
-                    portraitControls:showChrome,portraitClean:player.portraitClean,
+                    portraitControls:showChrome,portraitClean:player.portraitClean,portraitComments:comments != nil,
                     portraitManipulating:{ inUse in
                         guard pager.committed == row.key else { return }
                         manipulating = inUse

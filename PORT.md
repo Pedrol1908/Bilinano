@@ -113,6 +113,8 @@
 
 - `NextWatchOverlay` 和 `NextWatchSuggestion` 对应的顶部提示在显示时固定候选，实际点击前重新核对。覆盖下一 P、合集、外部播单、待播队列和只点按打开的推荐。合集续播及预热按发布时间取下一集，浏览排序保留。暂停、切源、队列变化、实际完播时序仍待测。
 
+- 按 `SubtitleControlModel`、`PiliSubtitleTools` 和 `PortraitSubtitleOverlay` 接入字幕位置锁、上下拖动、重置与控制栏避让。普通和竖屏偏移独立，幅度限制在画面高度的 ±30%。切换视频、账号与窗口时撤销旧手势。AVKit 层级、拖动与滚动手势冲突仍需设备验证。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

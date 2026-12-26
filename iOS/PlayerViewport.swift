@@ -138,6 +138,7 @@ extension View {
 
     private var swipe:ViewportSwipe?
     var singleKey:(() -> String?)?
+    var captionHit:((UITouch) -> Bool)?
     var switchEpisodes:(() -> Bool)?
     var windowContext:(() -> PlayerWindowSwipe?)?
     var onWindowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)?
@@ -194,7 +195,8 @@ extension View {
         lastTime = event.timestamp
         if fingers.count == 1 {
             let context = windowContext?()
-            guard !multiple,let view,let first = fingers.first,let key = singleKey?() ?? context?.key else { return }
+            guard !multiple,let view,let first = fingers.first,captionHit?(first) != true,
+                  let key = singleKey?() ?? context?.key else { return }
             let start = first.location(in:view)
             swipe = ViewportSwipe(key:key,x:start.x,y:start.y,width:view.bounds.width,height:view.bounds.height,
                                   switchEpisodes:switchEpisodes?() == true,window:context)

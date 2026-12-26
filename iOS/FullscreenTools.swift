@@ -7,6 +7,7 @@ import SwiftUI
 // controller. Leave AVKit's transport, dismissal and accessibility views intact.
 @MainActor final class FullscreenTools:NSObject,UIGestureRecognizerDelegate {
     private let engine:Transport
+    var captionHit:((UITouch) -> Bool)?
     private let track = UIPanGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
     private let reveal = UITapGestureRecognizer()
@@ -199,9 +200,17 @@ import SwiftUI
         let subtitles = engine.subtitles
         if subtitles.primary != nil || subtitles.secondary != nil {
             let modes = CaptionMode.allCases.filter { (!$0.first || subtitles.primary != nil) && (!$0.second || subtitles.secondary != nil) }
-            result.append(UIMenu(title:"字幕",children:modes.map { mode in
+            var options:[UIMenuElement] = modes.map { mode in
                 action(mode.label,checked:subtitles.mode == mode) { $0.subtitles.display(mode) }
-            }))
+            }
+            let locked = CaptionPlacementPolicy.locked()
+            options.append(action("锁定字幕位置",checked:locked) { _ in
+                UserDefaults.standard.set(!locked,forKey:CaptionPlacementPolicy.lockKey)
+            })
+            options.append(action("恢复字幕位置") { owner in
+                UserDefaults.standard.set(0.0,forKey:CaptionPlacementPolicy.preference(portrait:owner.portraitPager))
+            })
+            result.append(UIMenu(title:"字幕",children:options))
         }
         let bullets = UserDefaults.standard.object(forKey:"danmaku") as? Bool ?? true
         result.append(action(bullets ? "关闭弹幕" : "开启弹幕") { _ in UserDefaults.standard.set(!bullets,forKey:"danmaku") })
@@ -239,6 +248,9 @@ import SwiftUI
         return UIMenu(title:title,children:ranges)
     }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+        if gestureRecognizer === track || gestureRecognizer === hold {
+            if captionHit?(touch) == true { return false }
+        }
         var node = touch.view
         while let view = node {
             if view is UIControl { return false }

@@ -786,6 +786,8 @@ extension Transport {
 
 private struct PlaybackLayers:View {
     let engine:Transport
+    let placement:CaptionPlacementTouch
+    let captionControls,captionComments:Bool
     let nativeFeedback:Bool
     let landscape:Bool
     let host:BulletHostState
@@ -855,7 +857,9 @@ private struct PlaybackLayers:View {
                 #endif
             }
             if engine.subtitles.mode != .off {
-                CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape || engine.inFullScreen)
+                CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape || engine.inFullScreen,
+                    placement:placement,fullScreen:engine.inFullScreen,portrait:engine.portraitPager,
+                    portraitControls:captionControls,portraitComments:captionComments,chrome:engine.bulletChrome)
             }
             if nativeFeedback { PlayerFeedbackLayer(engine:engine) }
         }
@@ -1081,6 +1085,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let inlineSpeed:Bool?
     private let portraitInput:Bool
     private let portraitControls:Bool
+    private let portraitComments:Bool
     private let portraitClean:Bool
     private let portraitManipulating:((Bool) -> Void)?
     private let windowSwipe:PlayerWindowSwipe?
@@ -1089,10 +1094,12 @@ struct NativePlayer: UIViewControllerRepresentable {
     init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false,
          bulletHost:BulletHostState = BulletHostState(),windowSwipe:PlayerWindowSwipe? = nil,
          windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil,inlineSpeed:Bool? = nil,basInput:Bool = false,
-         portraitInput:Bool = true,portraitControls:Bool = true,portraitClean:Bool = false,portraitManipulating:((Bool) -> Void)? = nil,
+         portraitInput:Bool = true,portraitControls:Bool = true,portraitClean:Bool = false,portraitComments:Bool = false,
+         portraitManipulating:((Bool) -> Void)? = nil,
          askBas:((BasNavigation) -> Void)? = nil) {
         self.portraitInput = portraitInput
         self.portraitControls = portraitControls
+        self.portraitComments = portraitComments
         self.portraitClean = portraitClean
         self.portraitManipulating = portraitManipulating
         self.askBas = askBas
@@ -1146,7 +1153,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             (container as? PlayerViewport)?.refreshPlacement()
         }
         (container as? PlayerViewport)?.enhancementHost.update(controller,engine:engine)
-        context.coordinator.updateLayers(landscape:landscape,host:bulletHost)
+        context.coordinator.updateLayers(landscape:landscape,host:bulletHost,
+            controls:pager && portraitControls && !portraitClean,comments:pager && portraitComments)
         let chrome = engine.bulletChrome
         let controls = pager ? portraitControls && !portraitClean : custom && (chrome.top > 0 || chrome.bottom > 0)
         let overlays = hdrBullets && !engine.bullets.isEmpty && !portraitClean && !engine.portraitClean
@@ -1177,8 +1185,15 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var landscape = false
         let hdr = PlayerHDRHost()
         private var bulletHost = BulletHostState()
-        func updateLayers(landscape:Bool,host:BulletHostState) {
-            guard self.landscape != landscape || bulletHost != host else { return }
+        private var captionControls = false
+        private var captionComments = false
+        private let placement = CaptionPlacementTouch()
+        private let captionPan = UIPanGestureRecognizer()
+        func updateLayers(landscape:Bool,host:BulletHostState,controls:Bool,comments:Bool) {
+            guard self.landscape != landscape || bulletHost != host ||
+                  captionControls != controls || captionComments != comments else { return }
+            captionControls = controls
+            captionComments = comments
             self.landscape = landscape
             bulletHost = host
             layers?.configuration = layerConfiguration()
@@ -1194,7 +1209,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             let native = tap.view == nil
             let state = bulletHost
             let presentation = hdr
-            return UIHostingConfiguration { PlaybackLayers(engine:playback,nativeFeedback:native,landscape:wide,host:state,hdr:presentation) }
+            let placement = self.placement,controls = captionControls,comments = captionComments
+            return UIHostingConfiguration {
+                PlaybackLayers(engine:playback,placement:placement,captionControls:controls,captionComments:comments,
+                    nativeFeedback:native,landscape:wide,host:state,hdr:presentation)
+            }
                 .margins(.all,0)
         }
         private var surface:BranchSurface?
@@ -1221,6 +1240,41 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var portraitTick:TimeInterval = 0
         private let ticks = UISelectionFeedbackGenerator()
 
+        // Native video, custom playback and the pager share this recognizer.
+        // Revalidate the screen, subtitle owner and player on every movement.
+        private var captionOwner:CaptionPlacementPolicy.Owner? {
+            guard !CaptionPlacementPolicy.locked(),!UIAccessibility.isVoiceOverRunning,
+                  let layer = layers,let owner = placement.hit?.owner,
+                  layer.window?.windowScene?.activationState == .foregroundActive,
+                  !bulletHost.covered,!bulletHost.background,!bulletHost.returning,
+                  engine.ownsDisplay(controller),controller?.player === engine.player,engine.source != nil,
+                  engine.ready,!engine.busy,!engine.live,!engine.audioOnly,engine.error == nil,
+                  !engine.usingProjection,!engine.player.isExternalPlaybackActive,
+                  !engine.inPictureInPicture,!engine.requestingPicture,!engine.controlsLocked,
+                  !engine.dlna.active,!engine.dlna.busy,!engine.storySwitching,engine.storyPrompt == nil,
+                  engine.selectedBullet == nil,engine.dragPreview == nil,!engine.heldRate.pressing,
+                  pair == nil,inlinePress == nil,portraitAnchor == nil,!contacts.multiple,
+                  !engine.portraitPager || canTouchPortrait else { return nil }
+            let subtitles = engine.subtitles
+            guard owner.accepts(session:subtitles.identity,size:layer.bounds.size,
+                portrait:engine.portraitPager,full:engine.inFullScreen,mode:subtitles.mode.rawValue,
+                primary:subtitles.primary?.id,secondary:subtitles.secondary?.id) else { return nil }
+            return owner
+        }
+        private func captionAt(_ touch:UITouch) -> CaptionPlacementPolicy.Owner? {
+            guard let layer = layers,touch.window === layer.window,let owner = captionOwner,
+                  placement.hit?.contains(touch.location(in:layer)) == true else { return nil }
+            return owner
+        }
+        @objc private func moveCaption(_ gesture:UIPanGestureRecognizer) {
+            defer { portraitActivity() }
+            guard let layer = layers,gesture.numberOfTouches <= 1,
+                  gesture.state == .began || gesture.state == .changed || gesture.state == .ended else {
+                placement.cancel()
+                return
+            }
+            placement.move(gesture.translation(in:layer).y,owner:captionOwner,commit:gesture.state == .ended)
+        }
         private var canTouchPortrait:Bool {
             guard engine.portraitPager,portraitInput,engine.ready,!engine.busy,engine.error == nil,
                   !engine.live,!engine.audioOnly,!engine.storySwitching,engine.storyPrompt == nil,
@@ -1233,7 +1287,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         private func portraitActivity() {
             guard engine.portraitPager else { return }
-            let busy = portraitInput && (portraitAnchor != nil || inlinePress != nil || pair != nil)
+            let busy = portraitInput && (portraitAnchor != nil || inlinePress != nil || pair != nil || placement.dragging)
             guard portraitReporting != busy else { return }
             portraitReporting = busy
             portraitManipulating?(busy)
@@ -1248,6 +1302,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             portraitManipulating = activity
             portraitKey = key
             if reset {
+                placement.cancel()
                 portraitTapVisit = nil
                 portraitDown = nil
                 endPortraitPan()
@@ -1447,6 +1502,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             contacts.cancelsTouchesInView = false
             contacts.delegate = self
             contacts.singleKey = { [weak self] in self?.tools?.swipeKey }
+            contacts.captionHit = { [weak self] touch in self?.captionAt(touch) != nil }
             contacts.windowContext = { [weak self] in self?.currentWindow }
             contacts.onWindowMove = { [weak self] hint,finished in
                 guard let self else { return }
@@ -1529,10 +1585,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             seekChapter(visit:visit,x:fraction,at:time)
         }
         private var inputGestures:[UIGestureRecognizer] {
-            if viewport != nil { return [twice,contacts,wheel,hotTap] }
-            return [twice,chapters,pan,wheel,hotTap]
+            if viewport != nil { return [twice,contacts,wheel,hotTap,captionPan] }
+            return [twice,chapters,pan,wheel,hotTap,captionPan]
         }
         private func moveGestures(to host:UIView) {
+            placement.cancel()
             chapterTaps = ChapterTap()
             for item in inputGestures where item.view !== host {
                 item.view?.removeGestureRecognizer(item)
@@ -1659,6 +1716,12 @@ struct NativePlayer: UIViewControllerRepresentable {
         func install(_ view:AVPlayerViewController,viewport:PlayerViewport?,inline:Bool = false) {
             self.viewport = viewport
             let host:UIView = viewport?.view ?? view.view
+            captionPan.minimumNumberOfTouches = 1
+            captionPan.maximumNumberOfTouches = 1
+            captionPan.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+            captionPan.cancelsTouchesInView = false
+            captionPan.delegate = self
+            captionPan.addTarget(self,action:#selector(moveCaption(_:)))
             hotTap.delegate = self
             hotTap.addTarget(self,action:#selector(hotTapped))
             hotTap.cancelsTouchesInView = false
@@ -1739,6 +1802,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             box.engine = engine
             box.autoresizingMask = [.flexibleWidth,.flexibleHeight]
             let controls = FullscreenTools(engine:engine)
+            controls.captionHit = { [weak self] touch in self?.captionAt(touch) != nil }
             controls.mount(parent.view,overlay:viewport?.view ?? controller?.contentOverlayView)
             tools = controls
             engine.fullscreenTools = controls
@@ -1833,6 +1897,19 @@ struct NativePlayer: UIViewControllerRepresentable {
                     view.accessibilityTraits.contains(.adjustable) { return false }
                 node = view.superview
             }
+            if gestureRecognizer === captionPan {
+                if gestureRecognizer.numberOfTouches > 0 {
+                    placement.cancel()
+                    portraitActivity()
+                    return true
+                }
+                guard let owner = captionAt(touch) else { return false }
+                placement.arm(owner)
+                return true
+            }
+            if gestureRecognizer === inlineHold || gestureRecognizer === portraitPan {
+                if captionAt(touch) != nil { return false }
+            }
             if engine.portraitPager {
                 guard canTouchPortrait,let view = gestureRecognizer.view else { return false }
                 let start = touch.location(in:view)
@@ -1872,6 +1949,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             return true
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === captionPan {
+                guard let layer = layers,captionPan.numberOfTouches == 1,placement.ready(captionOwner) else { return false }
+                let delta = captionPan.translation(in:layer)
+                return abs(delta.y) > 0 && abs(delta.y) >= abs(delta.x)
+            }
             if engine.portraitPager {
                 guard canTouchPortrait else { return false }
                 if gestureRecognizer === portraitPan {
@@ -1920,10 +2002,12 @@ struct NativePlayer: UIViewControllerRepresentable {
                                shouldBeRequiredToFailBy otherGestureRecognizer:UIGestureRecognizer) -> Bool {
             // Let the horizontal recognizer choose at UIKit's pan threshold.
             // It fails immediately for a vertical drag, leaving paging free.
-            engine.portraitPager && gestureRecognizer === portraitPan && isParentScroll(otherGestureRecognizer)
+            engine.portraitPager && (gestureRecognizer === portraitPan || gestureRecognizer === captionPan) &&
+                isParentScroll(otherGestureRecognizer)
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === captionPan || otherGestureRecognizer === captionPan { return false }
             if engine.portraitPager {
                 if isParentScroll(otherGestureRecognizer) { return false }
                 if gestureRecognizer === portraitPan && otherGestureRecognizer === inlineHold ||

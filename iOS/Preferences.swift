@@ -25,7 +25,7 @@ enum ConfigProfile {
     static let sections = [
         "appearance":["glass","coverRatio","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
         "playback":["storyDirectPortrait","storyOnlyVertical","storyVerticalRatio","quality","firstCodec","secondCodec","defaultAudio","autoplay",BluetoothPlaybackResume.key,MediaButtonMode.key,PlayerRouteAudioPolicy.key,StereoPCM.Mode.monoKey,StereoPCM.Mode.normalizeKey,PlaybackSoundPreset.key,PlayerEnhancement.key,PlayerEnhancement.pluginKey,"weakPlaybackPrompt","listenVideoAutoResume",ListenOrderPolicy.rememberKey,"skipOpEd","completionChoice","continueParts","continueList","prefetchVideo","showOnlineCount","videoDetailShowOwnerFollow",VideoPreviewDrag.key,"videoInfoDefaultExpanded","videoDetailBGM","video_argue_msg_shown","playerGlass","videoAmbient","videoAmbientStrength","videoAmbientSaving",OfficialVibration.master,OfficialVibration.enabled,"screenDrags","collectionSwipeSwitchEnabled","centerSwipeToFullscreenEnabled","portraitSwipeToFullscreenEnabled","portraitSwipeDownMinimizeEnabled","fullscreenGestureReverse","videoPageStoryEnabled","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","doubleTapForwardSeconds","doubleTapBackwardSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","tabletCommentPanelWidth","tabletCommentsFirst","videoFreeDragReturn","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","landscapeBackShowsComments",FullscreenMenu.key,"hideCenterPlayback","bottomProgressBehavior","playerControlsTimeout","playerCollapseMode","pauseOnPlayerCollapse","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"] + PlayerHeaderItem.allCases.map(\.rawValue),
-        "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords",CaptionPalette.textKey,CaptionPalette.strokeKey],
+        "subtitles":[CaptionPlacementPolicy.lockKey,CaptionPlacementPolicy.normalKey,CaptionPlacementPolicy.portraitKey,"captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords",CaptionPalette.textKey,CaptionPalette.strokeKey],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmFontWeight","dmDuration","dmArea",
             "dmMerge","dmWindow","dmCount","dmSuppress","dmWeight","dmAdvanced","dmInteractiveCommands","dmOffset","dmTap","dmHotBar",
             "dmSpeed","dmStaticDuration","dmFixedVelocity","dmStaticToScroll","dmRefreshMode","dmPortraitArea","dmOfficialMask"],
@@ -63,6 +63,10 @@ enum ConfigProfile {
                 if key == PlayerKeyMap.preference {
                     if let stored = group.valueMap?[key] as? String,let binding = PlayerKeyMap(stored) {
                         values[key] = binding.encoded
+                    }
+                } else if key == CaptionPlacementPolicy.normalKey || key == CaptionPlacementPolicy.portraitKey {
+                    if let offset = Double(raw.text),offset.isFinite,(-0.30...0.30).contains(offset) {
+                        values[key] = offset
                     }
                 } else if key == CaptionPalette.textKey || key == CaptionPalette.strokeKey {
                     if let text = group.valueMap?[key] as? String,let rgb = CaptionPalette.parse(text) {

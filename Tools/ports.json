@@ -2498,5 +2498,17 @@
     "app/src/test/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestionTest.kt",
     "app/src/test/java/com/android/purebilibili/core/store/EndScreenNextPromptPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/NextWatchPollDelayPolicyTest.kt"
+  ],
+  "CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift FullscreenTools.swift PlayerViewport.swift ShortVideo.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitSubtitleOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/SubtitleControlModel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PortraitSubtitleOverlayPolicyTest.kt"
   ]
 }

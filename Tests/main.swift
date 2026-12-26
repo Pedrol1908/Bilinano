@@ -12908,5 +12908,49 @@ func checkNextWatch906() {
 }
 checkNextWatch906()
 
+
+private func checkCaptionPlacementPolicy() {
+    typealias Policy = CaptionPlacementPolicy
+    check(Policy.normalized(0.8) == 0.30 && Policy.normalized(-0.8) == -0.30 &&
+          Policy.normalized(0.12) == 0.12 && Policy.normalized(.nan) == 0,
+          "BiliSubtitlePolicy bounds ordinary and portrait subtitle offsets")
+    check(Policy.bottom(full:true,controls:false,locked:false,safe:0,bar:60) == 24 &&
+          Policy.bottom(full:true,controls:true,locked:false,safe:8,bar:44) == 60 &&
+          Policy.bottom(full:false,controls:true,locked:false,safe:32,bar:60) == 68 &&
+          Policy.bottom(full:false,controls:false,locked:false,safe:0,bar:0,persistent:40) == 48,
+          "VideoPlayerSectionPolicy reserves the visible control bar and safe inset exactly once")
+    check(Policy.bottom(full:false,controls:true,locked:true,safe:20,bar:65) == 32 &&
+          Policy.bottom(full:true,controls:true,locked:true,safe:34,bar:72) == 50,
+          "locked positions remain stable while player controls appear")
+    check(Policy.portraitBottom(controls:true,locked:false,comments:false) == 88 &&
+          Policy.portraitBottom(controls:true,locked:true,comments:false) == 40 &&
+          Policy.portraitBottom(controls:true,locked:false,comments:true) == 36 &&
+          Policy.preference(portrait:true) != Policy.preference(portrait:false),
+          "portrait controls and comments have their own clearance and offset")
+    check(Policy.edge(top:true,margin:24,base:0,offset:0.1,height:400,lines:44) == 64 &&
+          Policy.edge(top:false,margin:24,base:32,offset:0.1,height:400,lines:44) == 16 &&
+          Policy.edge(top:false,margin:24,base:32,offset:0.3,height:400,lines:44) == 0 &&
+          Policy.edge(top:true,margin:200,base:0,offset:0.3,height:120,lines:60) == 60,
+          "downward drag works for both anchors and keeps the measured pair inside the video")
+    let mount = UUID(),session = UUID(),size = CGSize(width:600,height:300)
+    let owner = Policy.Owner(mount:mount,session:session,size:size,portrait:false,full:false,
+                             top:false,locked:false,mode:3,primary:"zh",secondary:"en")
+    let hit = Policy.Hit(owner:owner,box:CGRect(x:180,y:150,width:240,height:50))
+    check(hit.contains(CGPoint(x:200,y:170)) && !hit.contains(CGPoint(x:179,y:170)) &&
+          !Policy.Hit(owner:owner,box:.zero).contains(.zero),"only painted caption lines can start a drag")
+    check(owner.accepts(session:session,size:size,portrait:false,full:false,mode:3,primary:"zh",secondary:"en") &&
+          !owner.accepts(session:UUID(),size:size,portrait:false,full:false,mode:3,primary:"zh",secondary:"en") &&
+          !owner.accepts(session:session,size:size,portrait:true,full:false,mode:3,primary:"zh",secondary:"en") &&
+          !owner.accepts(session:session,size:size,portrait:false,full:false,mode:3,primary:"en",secondary:"zh") &&
+          !owner.accepts(session:session,size:CGSize(width:300,height:600),portrait:false,full:false,mode:3,primary:"zh",secondary:"en"),
+          "reject an old caption after a part change, rotation, track swap or pager handoff")
+    let drag = Policy.Drag(owner:owner,initial:0)
+    check(drag.fraction(translation:60,active:owner) == 0.2 &&
+          drag.fraction(translation:-500,active:owner) == -0.3 &&
+          drag.fraction(translation:60,active:nil) == nil && drag.fraction(translation:.nan,active:owner) == nil,
+          "measure pan from its initial point and discard cancelled input")
+}
+checkCaptionPlacementPolicy()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
