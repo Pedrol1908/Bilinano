@@ -2154,5 +2154,19 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentCountPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentPaginationPolicyTest.kt"
+  ],
+  "FrameNotePolicy.swift FrameNoteSession.swift FrameAnnotation.swift PlayerFrameOCRView.swift PlayerFramePostcardView.swift VideoNoteSheet.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoNoteRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/annotation/VideoFrameAnnotationSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ocr/VideoFrameOcrSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardSheet.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoNoteResponse.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/postcard/VideoPostcardPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodecTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteVisibilityPolicyTest.kt"
   ]
 }

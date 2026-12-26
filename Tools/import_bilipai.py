@@ -340,6 +340,7 @@ ports["VideoHDRPolicy.swift PlayerHDRHost.swift ChapterControls.swift"] = "Video
 ports["UPPreviewPolicy.swift UPPreview.swift"] = "UpPreviewSheet UpPreviewSheetPolicy PortraitVideoPager PortraitCommentPresentationPolicy ApiClient"
 ports["PortraitCommentPolicy.swift PortraitChrome.swift PortraitSwitchPolicy.swift ShortVideo.swift"] = "UpPreviewSheet UpPreviewSheetPolicy PortraitVideoPager PortraitCommentPresentationPolicy ApiClient"
 ports["VideoCommentPolicy.swift Discussion.swift Social.swift PlaybackUI.swift PortraitComments.swift CommentBlockSettings.swift Preferences.swift"] = "VideoCommentBackToTopPolicy VideoContentSection VideoCommentCountPolicy SubReplySortPolicy VideoCommentViewModel CommentPaginationPolicy ResponseModels BackToTopSettingsStore SettingsManager"
+ports["FrameNotePolicy.swift FrameNoteSession.swift FrameAnnotation.swift PlayerFrameOCRView.swift PlayerFramePostcardView.swift VideoNoteSheet.swift"] = "VideoPostcardModels VideoPlaybackViewModel VideoPlayerSection VideoFrameOcrSheet VideoFrameAnnotationSheet VideoPostcardSheet VideoNoteRepository VideoNoteResponse"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -347,6 +348,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "FrameNotePolicy.swift FrameNoteSession.swift FrameAnnotation.swift PlayerFrameOCRView.swift PlayerFramePostcardView.swift VideoNoteSheet.swift": ["VideoPostcardPolicyTest", "VideoNoteContentCodecTest", "VideoNoteEditorStatePolicyTest", "VideoNoteVisibilityPolicyTest"],
     "VideoCommentPolicy.swift Discussion.swift Social.swift PlaybackUI.swift PortraitComments.swift CommentBlockSettings.swift Preferences.swift": ["VideoCommentBackToTopPolicyTest", "VideoCommentCountPolicyTest", "SubReplySortPolicyTest", "CommentPaginationPolicyTest"],
     "PortraitCommentPolicy.swift PortraitChrome.swift PortraitSwitchPolicy.swift ShortVideo.swift": ["PortraitCommentPresentationPolicyTest"],
     "UPPreviewPolicy.swift UPPreview.swift": ["UpPreviewSheetPolicyTest", "UpPreviewPredictiveBackUiTest"],

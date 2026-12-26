@@ -123,7 +123,7 @@ private struct FramePostcardPrint:View {
 struct PlayerFramePostcardView:View {
     let capture:PlayerFramePreview
     let valid:() -> Bool
-    let addNote:(String) -> Void
+    let addNote:(String,String) -> Void
     @State private var draft:FramePostcardPolicy.Design
     @State private var rendered:FramePostcardPolicy.Design?
     @State private var preview:UIImage?
@@ -132,7 +132,7 @@ struct PlayerFramePostcardView:View {
     @State private var retry = 0
     @State private var visible = false
     @State private var saving:Task<Void,Never>?
-    init(capture:PlayerFramePreview,valid:@escaping () -> Bool,addNote:@escaping (String) -> Void) {
+    init(capture:PlayerFramePreview,valid:@escaping () -> Bool,addNote:@escaping (String,String) -> Void) {
         self.capture = capture
         self.valid = valid
         self.addNote = addNote
@@ -232,7 +232,7 @@ struct PlayerFramePostcardView:View {
                 Toggle("显示视频、UP 主、时间和日期",isOn:$draft.details)
                 Button("添加到笔记") {
                     guard !busy,valid(),!note.isEmpty else { return }
-                    addNote(note)
+                    addNote(draft.quote,draft.mood)
                 }.disabled(note.isEmpty)
             }
         }

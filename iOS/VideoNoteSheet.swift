@@ -6,6 +6,41 @@ struct VideoNoteSheet: View {
     var time: Int = 0
     var aiSummary: String? = nil
     var aiOutline:[VideoNoteOutline] = []
+    var frameDraft:FrameNotePolicy.Draft? = nil
+    var frameValid:() -> Bool = { true }
+    @Environment(\.scenePhase) private var phase
+    @State private var lease:FrameNotePolicy.Key?
+    @State private var owner = UUID()
+    @State private var baseline:FrameNotePolicy.Baseline?
+    @State private var initial:VideoNoteDocument?
+    @State private var lastFrame:FrameNotePolicy.Draft?
+    @State private var conflict = false
+    @State private var discard = false
+    @State private var confirmRemoval = false
+    @State private var retry = 0
+    private var registry:FrameNoteSession { FrameNoteSession.shared }
+    private var dirty:Bool { initial != nil && editor != initial }
+    private var current:Bool {
+        guard let lease else { return false }
+        return registry.edits.owns(lease,owner:owner) && frameValid() && lease.aid == item.aid &&
+            lease.scope.accepts(library.historyScope,loggedIn:library.account?.id) && !library.privacy.locked
+    }
+    private func finishEdit(keep:Bool = true) {
+        guard let lease else { return }
+        var retained = registry.edits.draft(lease)
+        if !keep { retained = nil }
+        else if let baseline,initial != nil {
+            retained = dirty ? FrameNotePolicy.Pending(baseline:baseline,editor:editor,
+                last:lastFrame,fromSummary:fromSummary) : nil
+        }
+        registry.edits.finish(lease,owner:owner,draft:retained)
+        self.lease = nil
+    }
+    private func stopEditing() {
+        finishEdit()
+        close()
+    }
+
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var loading = true
@@ -33,21 +68,37 @@ struct VideoNoteSheet: View {
                     Section {
                         Text(VideoNoteEditor.emptyMessage(isLoggedIn: loggedIn, forbid: forbid)).font(.footnote)
                     }
+                } else if baseline == nil {
+                    Section {
+                        Text(issue ?? "暂时无法读取私有笔记")
+                        Button("重试") { retry += 1 }
+                    }
                 } else {
                     Section {
                         TextField("标题", text: titleBinding)
                         ForEach(editor.blocks.indices, id: \.self) { index in blockRow(index) }
                         Button("插入当前时间点") { insertStamp() }
                     } footer: {
-                        Text("笔记按上游的 Quill delta 结构保存，时间点写进 tags。当前时间点取自播放器。")
+                        Text("只保存为私有笔记。关闭时未保存的草稿会暂存在当前账号的本次会话中。")
                     }
                     if let issue {
                         Section { Text(issue).font(.footnote).foregroundStyle(.secondary) }
                     }
-                    if noteID != nil {
+                    if dirty || conflict {
                         Section {
-                            Button("删除这条笔记", role: .destructive) { Task { await remove() } }
-                                .disabled(saving || removing)
+                            Button("放弃当前草稿",role:.destructive) { discard = true }
+                                .confirmationDialog("放弃未保存的修改？",isPresented:$discard,titleVisibility:.visible) {
+                                    Button("放弃草稿并关闭",role:.destructive) { finishEdit(keep:false); close() }
+                                    Button("取消",role:.cancel) {}
+                                }
+                        }
+                    } else if noteID != nil && frameDraft == nil {
+                        Section {
+                            Button("删除这条笔记",role:.destructive) { confirmRemoval = true }
+                                .confirmationDialog("确定删除云端私有笔记？",isPresented:$confirmRemoval,titleVisibility:.visible) {
+                                    Button("删除",role:.destructive) { Task { await remove() } }
+                                    Button("取消",role:.cancel) {}
+                                }
                         }
                     }
                     if !publicNotes.isEmpty || !publicEnded {
@@ -77,16 +128,30 @@ struct VideoNoteSheet: View {
                     }
                 }
             }
-            .navigationTitle("视频笔记").navigationBarTitleDisplayMode(.inline)
+            .disabled(saving || removing)
+            .navigationTitle(frameDraft == nil ? "视频笔记" : "私有笔记草稿").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { close() } }
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button("关闭") { stopEditing() }.disabled(saving || removing)
+                }
+                ToolbarItem(placement:.confirmationAction) {
                     Button(saving ? "保存中" : "保存") { Task { await save() } }
-                        .disabled(!loggedIn || forbid || saving || !VideoNoteEditor.hasBody(editor))
+                        .disabled(!current || loading || forbid || saving || removing || conflict ||
+                                  !dirty || !VideoNoteEditor.hasBody(editor))
                 }
             }
-            .task { await load() }
+            .task(id:retry) { await load() }
             .sheet(item:$noteDetail) { note in PublicNoteDetail(note:note) }
+        }
+        .interactiveDismissDisabled(saving || removing)
+        .onDisappear { finishEdit() }
+        .onChange(of:library.historyScope) { old,_ in
+            registry.edits.invalidate(old)
+            close()
+        }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { stopEditing() } }
+        .onChange(of:frameValid()) {
+            if !frameValid() { stopEditing() }
         }
     }
 
@@ -126,6 +191,7 @@ struct VideoNoteSheet: View {
     }
 
     private func insertStamp() {
+        if let frameDraft { editor.blocks.append(.stamp(frameDraft.stamp)); return }
         let seconds = max(0, time)
         editor.blocks.append(.stamp(VideoNoteStamp(seconds: seconds, cid: item.cid, index: 1, cidCount: 1,
                                                    label: VideoNote.stamp(seconds))))
@@ -136,33 +202,53 @@ struct VideoNoteSheet: View {
     }
 
     private func load() async {
+        guard baseline == nil else { return }
         loading = true
         defer { loading = false }
-        guard loggedIn else {
-            editor = blank()
+        issue = nil
+        guard loggedIn,let key = FrameNotePolicy.Key(scope:library.historyScope,aid:item.aid),
+              key.scope.accepts(library.historyScope,loggedIn:library.account?.id),frameValid(),
+              !library.privacy.locked else { return }
+        if let frameDraft,frameDraft.key != key || frameDraft.stamp.cid != item.cid {
+            issue = "截图与当前账号或分 P 不符"
             return
         }
+        guard registry.edits.acquire(key,owner:owner) else {
+            issue = "这个视频已有笔记正在编辑，请先关闭原编辑器。"
+            return
+        }
+        lease = key
         do {
-            let csrf = await Service.shared.csrf
-            forbid = (try? await Service.shared.videoNoteForbid(aid: item.aid)) ?? false
-            guard !forbid else { return }
-            let archive = try await Service.shared.videoNoteArchive(aid: item.aid, csrf: csrf)
-            let node = archive["data"]
-            let list = node["note_ids"].exists ? node["note_ids"].list : node["noteIds"].list
-            if let id = VideoNote.firstNoteID(list.map(\.text)) {
-                noteID = id
-                let info = try await Service.shared.videoNoteInfo(aid: item.aid, noteID: id)
-                let data = info["data"]
-                let document = VideoNoteCodec.decode(title: data["title"].text, content: data["content"].text)
-                saved = document
-                editor = document
-            }
-            applyDraft()
+            let remote = try await Service.shared.privateNoteSnapshot(key)
+            guard current,!Task.isCancelled,lease == key else { return }
+            let unsaved = registry.edits.draft(key)
+            baseline = unsaved?.baseline ?? remote
+            saved = baseline?.saved
+            noteID = baseline?.id
+            let original = saved ?? blank()
+            initial = original
+            editor = unsaved?.editor ?? original
+            fromSummary = unsaved?.fromSummary ?? false
+            lastFrame = unsaved?.last
+            if let unsaved,unsaved.baseline != remote {
+                conflict = true
+                issue = "云端笔记已变化。这里保留了旧草稿，可复制内容或放弃草稿后重新打开。"
+            } else if let frameDraft {
+                if frameDraft != lastFrame {
+                    editor = frameDraft.appending(to:editor,saved:saved,title:item.title)
+                    lastFrame = frameDraft
+                }
+                fromSummary = false
+                issue = "时间点和摘录已加入私有笔记草稿。确认保存后才会写入云端。"
+            } else if unsaved != nil {
+                issue = aiSummary == nil ? "已恢复未保存的草稿" : "已有未保存的草稿，本次未添加 AI 总结。"
+            } else { applyDraft() }
             Task { await loadPublic() }
         } catch {
+            guard !Task.isCancelled,lease == key else { return }
+            if (error as? VideoNoteError) == .forbidden { forbid = true }
             issue = error.localizedDescription
-            editor = blank()
-            applyDraft()
+            finishEdit()
         }
     }
 
@@ -200,37 +286,59 @@ struct VideoNoteSheet: View {
         if editor.title.trimmed.isEmpty { editor.title = item.title }
     }
 
+    private func unchanged(_ key:FrameNotePolicy.Key) async throws -> Bool {
+        let latest = try await Service.shared.privateNoteSnapshot(key)
+        guard current,phase == .active,!Task.isCancelled,lease == key else { return false }
+        guard latest == baseline else {
+            conflict = true
+            issue = "云端笔记已变化，已停止操作。草稿仍在本机，请复制需要的内容后再处理。"
+            return false
+        }
+        return true
+    }
     private func save() async {
+        guard current,let key = lease,let baseline,!loading,!forbid,!saving,!removing,!conflict,
+              phase == .active,VideoNoteEditor.hasBody(editor) else { return }
         saving = true
         defer { saving = false }
         do {
-            let encoded = VideoNoteCodec.encode(editor)
-            guard encoded.contentLength > 0 else { issue = "笔记正文为空"; return }
-            let payload = VideoNotePayload(aid: item.aid, noteID: noteID,
-                                           title: editor.title.trimmed.isEmpty ? item.title : editor.title,
-                                           summary: encoded.summary, content: encoded.content,
-                                           tags: encoded.tags, contentLength: encoded.contentLength)
-            let id = try await Service.shared.saveVideoNote(payload, csrf: await Service.shared.csrf)
-            if !id.isEmpty { noteID = id }
-            saved = editor
-            issue = VideoNoteEditor.saveFeedback(fromSummary: fromSummary)
+            var document = editor
+            if document.title.trimmed.isEmpty { document.title = item.title }
+            let encoded = try baseline.encode(document)
+            let payload = VideoNotePayload(aid:key.aid,noteID:baseline.id,title:document.title,
+                summary:encoded.summary,content:encoded.content,tags:encoded.tags,
+                contentLength:encoded.contentLength,publish:false)
+            guard try await unchanged(key) else { return }
+            let id = try await Service.shared.commitPrivateNote(payload,key:key)
+            guard current,lease == key else { return }
+            noteID = id
+            saved = document
+            editor = document
+            initial = document
+            self.baseline = .init(id:id,saved:document,raw:encoded.content)
+            issue = VideoNoteEditor.saveFeedback(fromSummary:fromSummary)
         } catch {
-            issue = error.localizedDescription
+            if current { issue = error.localizedDescription }
         }
     }
 
     private func remove() async {
-        guard let noteID else { return }
+        guard current,let key = lease,let noteID,!loading,!forbid,!saving,!removing,!conflict,
+              phase == .active,!dirty,frameDraft == nil else { return }
         removing = true
         defer { removing = false }
         do {
-            try await Service.shared.deleteVideoNote(aid: item.aid, noteID: noteID, csrf: await Service.shared.csrf)
+            guard try await unchanged(key) else { return }
+            try await Service.shared.removePrivateNote(noteID,key:key)
+            guard current,lease == key else { return }
             self.noteID = nil
             saved = nil
             editor = blank()
+            initial = editor
+            baseline = .empty
             issue = "笔记已删除"
         } catch {
-            issue = error.localizedDescription
+            if current { issue = error.localizedDescription }
         }
     }
 }

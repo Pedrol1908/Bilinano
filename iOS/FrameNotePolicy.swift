@@ -1,0 +1,155 @@
+// GPL-3.0 · VideoPostcardModels, VideoPlaybackViewModel, VideoNoteRepository.
+// Data passed to the editor contains neither image bytes nor an image URL.
+import Foundation
+
+enum FrameNotePolicy {
+    struct Key:Hashable,Sendable {
+        let scope:HistoryScope
+        let aid:Int
+        init?(scope:HistoryScope,aid:Int) {
+            guard scope.primary > 0,aid > 0 else { return nil }
+            self.scope = scope
+            self.aid = aid
+        }
+    }
+
+    // Sanitize the two fields independently. Kotlin's limit counts UTF-16
+    // units. Never split a surrogate or a grapheme when truncating.
+    static func clean(_ text:String) -> String {
+        let line = FrameAnnotationPolicy.line(text,limit:Int.max)
+        guard line.utf16.count > 160 else { return line }
+        var prefix = ""
+        var length = 0
+        for character in line {
+            length += String(character).utf16.count
+            if length > 159 { break }
+            prefix.append(character)
+        }
+        return prefix.trimmed + "…"
+    }
+
+    struct Draft:Identifiable,Equatable,Sendable {
+        let id:UUID
+        let key:Key
+        let stamp:VideoNoteStamp
+        let quote,mood:String
+        let shortened:Bool
+
+        init?(id:UUID,scope:HistoryScope,aid:Int,cid:Int,positionMS:Int,parts:[Int],quote:String,mood:String) {
+            guard let key = Key(scope:scope,aid:aid),cid > 0 else { return nil }
+            self.id = id
+            self.key = key
+            let seconds = max(0,positionMS/1000)
+            stamp = VideoNoteStamp(seconds:seconds,cid:cid,index:parts.firstIndex(of:cid) ?? 0,
+                                   cidCount:max(1,parts.count),label:VideoNote.stamp(seconds))
+            self.quote = FrameNotePolicy.clean(quote)
+            self.mood = FrameNotePolicy.clean(mood)
+            shortened = FrameAnnotationPolicy.line(quote,limit:Int.max).utf16.count > 160 ||
+                FrameAnnotationPolicy.line(mood,limit:Int.max).utf16.count > 160
+        }
+
+        var blocks:[VideoNoteBlock] {
+            var result:[VideoNoteBlock] = [.stamp(stamp)]
+            if !quote.isEmpty { result.append(.quote(VideoNoteQuote(text:quote))) }
+            if !mood.isEmpty { result.append(.text(VideoNoteText(text:mood))) }
+            return result
+        }
+        func appending(to current:VideoNoteDocument,saved:VideoNoteDocument?,title:String) -> VideoNoteDocument {
+            var base = current.blocks.isEmpty
+                ? VideoNoteEditor.editableDocument(editor:current,saved:saved,defaultTitle:title) : current
+            if !current.title.trimmed.isEmpty { base.title = current.title }
+            base.blocks += blocks
+            return base
+        }
+    }
+
+    struct Baseline:Equatable,Sendable {
+        let id:String?
+        let saved:VideoNoteDocument?
+        let raw:String?
+        static let empty = Baseline(id:nil,saved:nil,raw:nil)
+
+        // Service.request already unwraps data. Also tolerate an unstripped
+        // envelope, but never infer an empty archive from a failed parse.
+        static func archive(_ wire:Wire) throws -> String? {
+            let root = wire.payload
+            let list = root["noteIds"].exists ? root["noteIds"] : root["note_ids"]
+            guard list.isList else { throw Failure("无法读取私有笔记目录，请重试") }
+            guard !list.list.isEmpty else { return nil }
+            guard let id = VideoNote.firstNoteID(list.list.map(\.text))?.trimmed,
+                  let value = Int64(id),value > 0,String(value) == id else { throw Failure("私有笔记编号无效") }
+            return id
+        }
+
+        static func read(_ wire:Wire,id:String,aid:Int) throws -> Baseline {
+            let data = wire.payload
+            if VideoNote.forbid(data) { throw VideoNoteError.forbidden }
+            guard !data["arc"]["oid"].exists || data["arc"]["oid"].int == aid,
+                  !data["note_id"].exists || data["note_id"].text == id else {
+                throw Failure("返回的笔记与当前视频不符")
+            }
+            let content = data["content"].text
+            let document = VideoNoteCodec.decode(title:data["title"].text,content:content)
+            guard let rows = try? JSONSerialization.jsonObject(with:Data(content.utf8)) as? [[String:Any]],
+                  rows.count == document.blocks.count else {
+                throw Failure("原笔记包含暂不支持的内容。为保留原文，本次没有打开编辑。")
+            }
+            return Baseline(id:id,saved:document,raw:content)
+        }
+
+        // This editor appends blocks and changes text, without rearranging
+        // existing ones. Preserve the original Quill attributes and embeds.
+        func encode(_ editor:VideoNoteDocument) throws -> VideoNoteEncoded {
+            let generated = VideoNoteCodec.encode(editor)
+            guard let saved,let raw else { return generated }
+            guard var result = try JSONSerialization.jsonObject(with:Data(generated.content.utf8)) as? [[String:Any]],
+                  let original = try JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [[String:Any]],
+                  original.count == saved.blocks.count,original.count <= editor.blocks.count,
+                  result.count == editor.blocks.count else { throw Failure("原笔记内容已变化，请重新打开") }
+            for index in original.indices {
+                if saved.blocks[index] == editor.blocks[index] { result[index] = original[index] }
+                else {
+                    guard original[index]["insert"] is String,let text = result[index]["insert"] as? String else {
+                        throw Failure("原笔记结构已变化，请重新打开")
+                    }
+                    result[index] = original[index]
+                    result[index]["insert"] = text
+                }
+            }
+            let encoded = try JSONSerialization.data(withJSONObject:result,options:[.sortedKeys])
+            return VideoNoteEncoded(content:String(decoding:encoded,as:UTF8.self),tags:generated.tags,
+                                    summary:generated.summary,contentLength:generated.contentLength)
+        }
+    }
+
+    struct Pending:Sendable {
+        let baseline:Baseline
+        let editor:VideoNoteDocument
+        let last:Draft?
+        let fromSummary:Bool
+    }
+
+    // One editor per signed-in session and AV. Different parts share the
+    // private note, while each timestamp still remembers its own CID.
+    struct Sessions {
+        private var active:[Key:UUID] = [:]
+        private var pending:[Key:Pending] = [:]
+        mutating func acquire(_ key:Key,owner:UUID) -> Bool {
+            pending = pending.filter { $0.key.scope == key.scope }
+            guard active[key] == nil || active[key] == owner else { return false }
+            active[key] = owner
+            return true
+        }
+        func owns(_ key:Key,owner:UUID) -> Bool { active[key] == owner }
+        func draft(_ key:Key) -> Pending? { pending[key] }
+        mutating func finish(_ key:Key,owner:UUID,draft:Pending?) {
+            guard owns(key,owner:owner) else { return }
+            active[key] = nil
+            pending[key] = draft
+        }
+        mutating func invalidate(_ scope:HistoryScope) {
+            active = active.filter { $0.key.scope != scope }
+            pending = pending.filter { $0.key.scope != scope }
+        }
+    }
+}

@@ -15,6 +15,8 @@ struct PlayerFramePreview:Identifiable {
     let item:Media
     let scope:HistoryScope
     let positionMS:Int
+    let partIDs:[Int]
+    let offline:Bool
     let quote:String
     let nearbyDanmaku:[String]
     let output:ObjectIdentifier
@@ -25,6 +27,8 @@ struct PlayerFramePreview:Identifiable {
         self.item = item
         self.scope = scope
         self.positionMS = max(0,positionMS)
+        self.partIDs = engine.parts.map(\.id)
+        self.offline = engine.offline
         self.output = ObjectIdentifier(output)
         let time = Double(positionMS) / 1000
         let subtitles = engine.subtitles
@@ -223,7 +227,7 @@ private struct FrameAnnotationEditor:View {
     typealias Policy = FrameAnnotationPolicy
     let capture:PlayerFramePreview
     let valid:() -> Bool
-    let addNote:(String) -> Void
+    let addNote:(String,String) -> Void
     @Environment(\.scenePhase) private var phase
     @State private var strokes:[Policy.Stroke] = []
     @State private var tip = Policy.Tip.medium
@@ -310,7 +314,7 @@ private struct FrameAnnotationEditor:View {
                 guard valid(),!busy,phase == .active else { return }
                 let title = capture.quote.or("画面批注记录（" + Format.clock(capture.second) + "）")
                 let status = saved == nil ? "批注画面" : "已保存批注画面"
-                addNote(title + "\n" + status + "（共 \(strokes.count) 笔标注）")
+                addNote(title,status + "（共 \(strokes.count) 笔标注）")
             } label: { Label("记入笔记",systemImage:"note.text.badge.plus") }
             .buttonStyle(.borderedProminent)
             .accessibilityHint("记录时间点、摘录与笔数，图片请单独存入相册")
@@ -373,32 +377,56 @@ struct PlayerFrameSheet:View {
     @Environment(Library.self) private var library
     @State private var path:[Route] = []
     @State private var note = ""
+    @State private var moodNote = ""
+    @State private var cloud:FrameNotePolicy.Draft?
     @State private var finished = false
     private enum Route:Hashable { case ink,ocr,postcard,note }
-    private func addNote(_ text:String) {
+    private func addNote(_ quote:String,_ mood:String) {
         guard valid(),phase == .active,!finished,path.last != .note else { return }
-        note = text
+        note = quote
+        moodNote = mood
         path.append(.note)
+    }
+    private var localNote:String {
+        [note.trimmed,moodNote.trimmed].filter { !$0.isEmpty }.joined(separator:"\n\n")
+    }
+    private var insertion:FrameNotePolicy.Draft? {
+        guard !capture.offline,valid(),capture.scope.accepts(library.historyScope,loggedIn:library.account?.id)
+        else { return nil }
+        return FrameNotePolicy.Draft(id:capture.id,scope:capture.scope,aid:capture.item.aid,
+            cid:capture.item.cid,positionMS:capture.positionMS,parts:capture.partIDs,quote:note,mood:moodNote)
     }
     private var confirmNote:some View {
         Form {
             Section {
-                TextField("记录此刻的想法",text:$note,axis:.vertical).lineLimit(4...14)
+                TextField("台词或摘录",text:$note,axis:.vertical).lineLimit(3...12)
+                TextField("心情或批注",text:$moodNote,axis:.vertical).lineLimit(2...6)
             } header: {
                 Text(Format.clock(capture.second) + " · " + capture.title)
             } footer: {
-                Text("本机笔记仅保存文字和视频时间点。")
+                Text("只带入文字和截图时的播放位置，不上传图片。")
+            }
+            Section {
+                Button("保存到本机笔记",systemImage:"iphone") {
+                    guard valid(),phase == .active,!localNote.isEmpty,!finished else { return }
+                    finished = true
+                    commit(localNote)
+                }.disabled(localNote.isEmpty || finished)
+                Button("加入私有笔记草稿",systemImage:"note.text.badge.plus") {
+                    guard valid(),phase == .active,!finished,cloud == nil,let insertion else { return }
+                    cloud = insertion
+                }.disabled(insertion == nil || finished)
+            } footer: {
+                if capture.offline { Text("离线播放时可保存到本机。") }
+                else if library.account == nil { Text("登录后可编辑云端私有笔记。") }
+                else if insertion?.shortened == true {
+                    Text("云端引用和心情各保留最多 160 个字符，超长部分会截短。本机笔记保留完整文字。")
+                } else { Text("私有笔记会先打开编辑器，点保存后才写入云端。") }
             }
         }
-        .navigationTitle("本机笔记").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement:.confirmationAction) {
-                Button("保存") {
-                    guard valid(),phase == .active,!note.trimmed.isEmpty,!finished else { return }
-                    finished = true
-                    commit(note.trimmed)
-                }.disabled(note.trimmed.isEmpty || finished)
-            }
+        .navigationTitle("记录这一刻").navigationBarTitleDisplayMode(.inline)
+        .sheet(item:$cloud) { draft in
+            VideoNoteSheet(item:capture.item,time:capture.second,frameDraft:draft,frameValid:valid)
         }
     }
     private var entry:some View {
@@ -410,6 +438,9 @@ struct PlayerFrameSheet:View {
                         .accessibilityLabel("视频截图")
                     Text(capture.title).font(.subheadline).lineLimit(2)
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:132),spacing:10)],spacing:10) {
+                        Button { addNote(capture.quote,"") } label: {
+                            Label("记笔记",systemImage:"note.text.badge.plus")
+                        }
                         NavigationLink(value:Route.ink) { Label("画面批注",systemImage:"pencil.tip.crop.circle") }
                         NavigationLink(value:Route.ocr) { Label("提取文字",systemImage:"text.viewfinder") }
                         NavigationLink(value:Route.postcard) { Label("明信片",systemImage:"photo.on.rectangle") }

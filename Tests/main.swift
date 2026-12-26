@@ -11262,5 +11262,76 @@ func checkVideoCommentPolicy() {
 }
 checkVideoCommentPolicy()
 
+
+// VideoPostcardModels.buildPostcardNoteBlocks and the private editor handoff.
+func checkFrameNoteHandoff() {
+    typealias Policy = FrameNotePolicy
+    let scope = HistoryScope(primary:17)
+    let captureID = UUID()
+    guard let draft = Policy.Draft(id:captureID,scope:scope,aid:44,cid:11,positionMS:61099,
+        parts:[10,11,12],quote:" 台词 \r\n  第二行  ",mood:" 心情\t 短注 "),
+        let ocr = Policy.Draft(id:captureID,scope:scope,aid:44,cid:11,positionMS:-3,
+            parts:[],quote:" OCR 摘录 ",mood:""),
+        let moment = Policy.Draft(id:captureID,scope:scope,aid:44,cid:11,positionMS:7000,
+            parts:[10,11],quote:"",mood:" ") else {
+        check(false,"private capture draft fixtures")
+        return
+    }
+    check(draft.stamp == VideoNoteStamp(seconds:61,cid:11,index:1,cidCount:3,label:"01:01") &&
+          draft.blocks == [.stamp(draft.stamp),.quote(.init(text:"台词\n第二行")),.text(.init(text:"心情 短注"))],
+          "postcard handoff keeps original time, zero-based part, quote and mood in separate blocks")
+    check(ocr.stamp.seconds == 0 && ocr.stamp.index == 0 && ocr.stamp.cidCount == 1 &&
+          ocr.blocks == [.stamp(ocr.stamp),.quote(.init(text:"OCR 摘录"))] &&
+          moment.blocks == [.stamp(moment.stamp)],"OCR has no mood and a bare screenshot can preserve a timestamp")
+    let long = Policy.clean(String(repeating:"😀",count:95))
+    check(long.hasSuffix("…") && long.utf16.count <= 160 && !long.contains("�"),
+          "postcard quotes respect the Kotlin limit without broken surrogate pairs")
+    check(Policy.Key(scope:HistoryScope(),aid:44) == nil && Policy.Key(scope:scope,aid:0) == nil &&
+          Policy.Key(scope:HistoryScope(primary:17),aid:44) != draft.key,
+          "cloud drafts require a signed-in owner, AV and original login session")
+    let saved = VideoNoteDocument(title:"旧笔记",blocks:[.text(.init(text:"原有正文"))])
+    let open = VideoNoteDocument(title:"正在编辑",blocks:[.text(.init(text:"未保存内容"))])
+    let merged = draft.appending(to:open,saved:saved,title:"默认标题")
+    check(merged.title == open.title && merged.blocks == open.blocks + draft.blocks,
+          "private capture appends after the unsaved editor instead of overwriting it")
+    let encoded = VideoNoteCodec.encode(merged)
+    let payload = VideoNotePayload(aid:44,noteID:"21",title:merged.title,summary:encoded.summary,
+        content:encoded.content,tags:encoded.tags,contentLength:encoded.contentLength,publish:false)
+    let fields = Dictionary(uniqueKeysWithValues:payload.fields(csrf:"fixture"))
+    check(fields["publish"] == "0" && fields["note_id"] == "21" &&
+          VideoNoteCodec.decode(title:merged.title,content:encoded.content) == merged,
+          "manual save stays private and the timestamp and quotation round-trip")
+    do {
+        let a = try Policy.Baseline.archive(Wire(["noteIds":["21"]]))
+        let b = try Policy.Baseline.archive(Wire(["data":["note_ids":["21"]]]))
+        let blank = try Policy.Baseline.archive(Wire(["noteIds":[String]()]))
+        check(a == "21" && b == "21" && blank == nil,
+              "private note lookup reads both unwrapped and enveloped archive responses")
+        let raw = #"[{"insert":"正文","attributes":{"color":"red"}}]"#
+        let baseline = try Policy.Baseline.read(Wire(["title":"已有标题","content":raw]),id:"21",aid:44)
+        guard let previous = baseline.saved else { check(false,"read private note fixture");return }
+        let update = draft.appending(to:previous,saved:previous,title:"标题")
+        let result = try baseline.encode(update)
+        let wire = try Wire(data:Data(result.content.utf8))
+        check(wire.list.first?["attributes"]["color"].text == "red" && update.title == previous.title,
+              "appending a timestamp preserves existing rich text attributes")
+        let unknown = Wire(["content":#"[{"insert":{"image":"unsupported"}}]"#])
+        check((try? Policy.Baseline.read(unknown,id:"21",aid:44)) == nil,
+              "an unknown note embed cannot silently become a blank document")
+        var edits = Policy.Sessions()
+        let first = UUID(),other = UUID()
+        let obtained = edits.acquire(draft.key,owner:first)
+        let concurrent = edits.acquire(ocr.key,owner:other)
+        check(obtained && !concurrent,"one editor controls each account and AV across capture sources")
+        edits.finish(draft.key,owner:first,draft:.init(baseline:baseline,editor:update,last:draft,fromSummary:false))
+        edits.finish(draft.key,owner:other,draft:nil)
+        check(edits.draft(draft.key)?.editor == update && edits.draft(draft.key)?.last == draft,
+              "a stale editor cannot erase a retained private draft")
+        edits.invalidate(scope)
+        check(edits.draft(draft.key) == nil,"retired sessions cannot resume a private note")
+    } catch { check(false,"private capture note parsing") }
+}
+checkFrameNoteHandoff()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

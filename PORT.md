@@ -39,7 +39,7 @@
 - 按 `CommandDanmakuPolicy`、`CommandDanmakuOverlayState`、`VideoPlayerSectionHosts` 和 `DanmakuManager` 解析分段弹幕元数据内的指令，按原播放时间显示卡片。接入关联视频、UP、文本、关注、点赞、投币、收藏、投票和评分入口，沿用当前视频和账号约束。`gradeDanmaku` 由上游 `ApiClient` 生成。应用自定义全屏和详情页接入，独立竖屏信息流和 AVKit 原生独立全屏暂未接入。未执行真实投票、评分或其他账号写操作。
 
 - 按 `VideoPlayerFrameCaptureHost`、`VideoFrameAnnotationSheet` 和 `VideoProgressBar` 接入截图工具与进度悬停预览。沿用原截图限制，标注支持手指、笔压、笔宽、颜色、撤销、清空、保存与分享。截图固定账号、稿件、分 P 和截帧时间。
-- `OnDeviceFrameOcrEngine` 在 iOS 使用 Apple Vision，结果按块选择、按顺序合并，可复制选中内容或带入本地笔记。不会上传截图。`VideoPostcardModels` 与 `VideoPostcardRenderer` 对应电影胶片、相纸与流光三种 1200 像素宽卡片。使用当前双语字幕、附近弹幕、短注与可选资料。通过本地笔记编辑器保留时间点，尚未对齐上游直接写入云端私有笔记的格式。PNG 导出、权限、笔压、触控、文本识别与排版均待测。
+- `OnDeviceFrameOcrEngine` 在 iOS 使用 Apple Vision，结果按块选择、按顺序合并，可复制选中内容或带入本地笔记。不会上传截图。`VideoPostcardModels` 与 `VideoPostcardRenderer` 对应电影胶片、相纸与流光三种 1200 像素宽卡片。使用当前双语字幕、附近弹幕、短注与可选资料。可将时间点及文字带入本机或云端私有笔记草稿。PNG 导出、权限、笔压、触控、文本识别与排版均待测。
 
 - 对照 `HotDanmakuPolicy`、`HotDanmakuBar` 和 `VideoPlayerSectionHosts`，按当前分 P 已过滤的普通弹幕构建索引。取包含边界的最近 15 秒内至少 10 赞的候选，按点赞、弹幕 ID 与原顺序排列，按 ID 和正文去重，最多显示三条。显示期间隐藏普通层重复项，点赞与跟发需要确认。默认开启，可在设置中关闭。触控与手势冲突、长文本、自定义全屏与账号反馈待测。
 
@@ -48,6 +48,8 @@
 - `UpPreviewSheet`、`UpPreviewSheetPolicy`、`PortraitVideoPager` 对应竖屏作者预览抽屉。接入用户资料、投稿、粉丝、获赞和关注操作。`getUpStat` 通过上游 `ApiClient` 生成。打开抽屉时保留当前页，收起后恢复交互。普通播放页仍沿用直接进入空间。作者信息缺失、弱网、关闭手势和关注结果待测。
 
 - 对照 `VideoCommentBackToTopPolicy`、`VideoCommentCountPolicy`、`CommentPaginationPolicy` 和 `SubReplySortPolicy` 补回顶入口、评论计数、楼中楼稀疏页继续请求和已发回复的尾部暂存与去重。当前账号和稿件的服务端评论数可以覆盖旧值，包括 0。保留 iOS 现有 REST 排序参数，未等价接入上游 gRPC 游标和完整对话筛选。实际回帖和长列表定位待测。
+
+- `VideoPostcardModels.buildPostcardNoteBlocks`、`VideoPlaybackViewModel` 和 `VideoNoteRepository` 对应截帧笔记交接。保留 CID、分 P 序号和总数。OCR 选择文字作为引用，批注和明信片区分引用与短注。云端只交接草稿，手动确认才私有保存，禁用公开发布。修正笔记数据重复解包，保留同一会话中的草稿，保存前重新读取云端比对。服务端无原子版本条件，其他设备在最后读取后写入仍可能产生冲突。没有实际读取或保存用户的笔记。
 
 ## 0.8.54（183）联合投稿创作团队
 

@@ -31,7 +31,7 @@ private enum PlayerFrameRecognition {
 struct PlayerFrameOCRView:View {
     let capture:PlayerFramePreview
     let valid:() -> Bool
-    let addNote:(String) -> Void
+    let addNote:(String,String) -> Void
     @State private var ticket = UUID()
     @State private var busy = true
     @State private var blocks:[FrameOCRPolicy.Block] = []
@@ -102,7 +102,7 @@ struct PlayerFrameOCRView:View {
                     }.buttonStyle(.bordered)
                     Button("添加到笔记") {
                         guard valid(),!text.isEmpty else { return }
-                        addNote(text)
+                        addNote(text,"")
                     }.buttonStyle(.borderedProminent)
                 }.disabled(selected.isEmpty || !valid()).padding()
                     .frame(maxWidth:.infinity).background(.bar)
