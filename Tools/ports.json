@@ -2640,5 +2640,16 @@
     "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimeline.kt",
     "app/src/test/java/com/android/purebilibili/core/player/PlaybackPositionTimelineTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimelineTest.kt"
+  ],
+  "PlayerSurfacePolicy.swift PlayerSurface.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/OnlineCountPolling.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayVisualPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/LandscapeUpInfo.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CenterPlaybackControl.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayChromeModePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBarLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/OnlineCountPollingTest.kt"
   ]
 }

@@ -425,6 +425,44 @@ enum FullscreenBulletPool {
     }
 }
 
+// VideoPlayerOverlayVisualPolicy: dimensions are logical points on iOS.
+// Use the actual video viewport after a side panel takes its share of the width.
+struct PlayerOverlayMetrics:Equatable,Sendable {
+    let top,bottom,diameter:Double
+    let landscape:Bool
+    init(width:Double,height:Double,full:Bool,compact:Bool,videoPortrait:Bool) {
+        let w = width.isFinite ? max(0,width) : 0
+        let h = height.isFinite ? max(0,height) : 0
+        let isWide = w > h
+        landscape = isWide
+        let bars:(Double,Double)
+        switch w {
+        case 1600...: bars = compact ? (150,210) : (200,280)
+        case 840...: bars = compact ? (126,180) : (168,240)
+        case 600...: bars = compact ? (114,165) : (152,220)
+        default: bars = compact ? (105,150) : (140,200)
+        }
+        let portrait = full && !isWide && videoPortrait && h >= 600
+        // Shrink both gradients on short embeds instead of covering the whole picture.
+        top = min(bars.0,h*0.54)
+        bottom = min(portrait ? 360 : bars.1,h*0.60)
+        diameter = h < 214 ? 50 : full ? 72 : 56
+    }
+    static func authorY(width:Double,height:Double,topTimeline:Bool,blocked:Bool) -> Double? {
+        guard !blocked,width.isFinite,height.isFinite,width > height,width >= 480,
+              height >= (topTimeline ? 280 : 240) else { return nil }
+        return topTimeline ? 80 : 48
+    }
+    static func titleTravel(elapsed:Double,textWidth:Double) -> Double {
+        guard elapsed.isFinite,elapsed > 0,textWidth.isFinite,textWidth > 0 else { return 0 }
+        // basicMarquee: 30 points of separation, 30 points per second.
+        let distance = textWidth + 30
+        let cycle = distance/30 + 1.2
+        let time = elapsed.truncatingRemainder(dividingBy:cycle)
+        return min(distance,max(0,time-1.2)*30)
+    }
+}
+
 enum PlayerSurfacePolicy {
     // A single placement owns the transport button. Leave loading feedback
     // in the middle and keep the bottom row usable during rebuffering.

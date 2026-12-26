@@ -13397,5 +13397,35 @@ func checkCaptionClock919() {
 }
 checkCaptionClock919()
 
+
+
+func playerOverlay920() {
+    typealias Layout = PlayerOverlayMetrics
+    let widths:[Double] = [599,600,840,1600]
+    let full = widths.map { Layout(width:$0,height:720,full:true,compact:false,videoPortrait:false) }
+    let compact = widths.map { Layout(width:$0,height:720,full:false,compact:true,videoPortrait:false) }
+    check(full.map(\.top) == [140,152,168,200] && full.map(\.bottom) == [200,220,240,280],
+          "920 fullscreen scrim thresholds follow the viewport")
+    check(compact.map(\.top) == [105,114,126,150] && compact.map(\.bottom) == [150,165,180,210],
+          "920 compact scrim dimensions")
+    let portrait = Layout(width:390,height:812,full:true,compact:false,videoPortrait:true)
+    let short = Layout(width:390,height:190,full:false,compact:true,videoPortrait:false)
+    check(!portrait.landscape && portrait.bottom == 360 && short.bottom == 114 && short.top < 105,
+          "920 tall portrait bottom and short embedding cap")
+    check(full.last?.diameter == 72 && compact.last?.diameter == 56 && short.diameter == 50,
+          "920 keep compact transport reachable")
+    check(Layout.authorY(width:670,height:300,topTimeline:true,blocked:false) == 80 &&
+          Layout.authorY(width:670,height:300,topTimeline:false,blocked:false) == 48 &&
+          Layout.authorY(width:670,height:300,topTimeline:false,blocked:true) == nil &&
+          Layout.authorY(width:370,height:840,topTimeline:false,blocked:false) == nil &&
+          Layout.authorY(width:500,height:260,topTimeline:true,blocked:false) == nil,
+          "920 owner badge avoids timeline, portrait and occluded video")
+    check(Layout.titleTravel(elapsed:0.8,textWidth:300) == 0 &&
+          abs(Layout.titleTravel(elapsed:2.2,textWidth:300)-30) < 0.001 &&
+          Layout.titleTravel(elapsed:12.3,textWidth:300) == 0 &&
+          Layout.titleTravel(elapsed:.nan,textWidth:300) == 0,"920 title dwell, speed, repeat and finite input")
+}
+playerOverlay920()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

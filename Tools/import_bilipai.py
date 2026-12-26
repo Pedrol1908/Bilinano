@@ -385,6 +385,7 @@ ports["PlaybackLifetimePolicy.swift MiniPlayer.swift MiniPlayerPolicy.swift Play
 ports["InlineCommentRefreshPolicy.swift Discussion.swift PlaybackUI.swift"] = "VideoCommentRefreshContainer PortraitDetailPresentationPolicy VideoDetailPhoneInlineLayout VideoContentSection VideoDetailInlineScrollRecovery VideoDetailReturnLoadBudgetPolicy AdaptivePullToRefreshPolicy"
 ports["VideoTripleHoldPolicy.swift VideoTripleSheet.swift PlaybackUI.swift PortraitEngagement.swift"] = "VideoTriplePressState TriplePressHapticPolicy VideoActionSection TripleActionMotionSpec"
 ports["CaptionClockPolicy.swift CaptionPlaybackClock.swift SubtitleUI.swift SubtitlePolicy.swift Transport.swift ChapterControls.swift"] = "PlaybackPositionTimeline PlaybackPositionState PlaybackWindowVisibility SubtitlePositionTimeline VideoPlayerSection PortraitSubtitleOverlay PiliSubtitleTools BiliSubtitlePolicy"
+ports["PlayerSurfacePolicy.swift PlayerSurface.swift"] = "VideoPlayerOverlayVisualPolicy VideoPlayerOverlay TopControlBar OnlineCountPolling LandscapeUpInfo CenterPlaybackControl"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -392,6 +393,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlayerSurfacePolicy.swift PlayerSurface.swift": ["VideoPlayerOverlayChromeModePolicyTest", "TopControlBarLayoutPolicyTest", "OnlineCountPollingTest"],
     "CaptionClockPolicy.swift CaptionPlaybackClock.swift SubtitleUI.swift SubtitlePolicy.swift Transport.swift ChapterControls.swift": ["PlaybackPositionTimelineTest", "SubtitlePositionTimelineTest"],
     "VideoTripleHoldPolicy.swift VideoTripleSheet.swift PlaybackUI.swift PortraitEngagement.swift": ["VideoTriplePressStateTest", "TriplePressHapticPolicyTest", "VideoTriplePressPolicyTest"],
     "InlineCommentRefreshPolicy.swift Discussion.swift PlaybackUI.swift": ["PortraitDetailPresentationPolicyTest", "VideoDetailInlineScrollRecoveryTest", "VideoDetailReturnLoadBudgetPolicyTest", "AdaptivePullToRefreshPolicyTest"],

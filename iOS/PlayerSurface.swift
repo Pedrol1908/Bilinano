@@ -343,11 +343,192 @@ private struct SurfaceQualityMenu:View {
     }
 }
 
+// VideoPlayerOverlay paints the scrims independently of the measured
+// hit targets. They must not enlarge the subtitle or danmaku exclusion zone.
+private struct PlayerOverlayFades:View {
+    let metrics:PlayerOverlayMetrics
+    let full:Bool
+    private var upper:Gradient {
+        if full { return Gradient(colors:[.black.opacity(0.75),.black.opacity(0.10),.clear]) }
+        return Gradient(stops:[.init(color:.clear,location:0),
+                               .init(color:.black.opacity(0.52),location:0.20),
+                               .init(color:.clear,location:1)])
+    }
+    var body:some View {
+        ZStack {
+            LinearGradient(gradient:upper,startPoint:.top,endPoint:.bottom)
+                .frame(height:CGFloat(metrics.top)).frame(maxHeight:.infinity,alignment:.top)
+            LinearGradient(colors:[.clear,.black.opacity(0.10),.black.opacity(0.90)],
+                           startPoint:.top,endPoint:.bottom)
+                .frame(height:CGFloat(metrics.bottom)).frame(maxHeight:.infinity,alignment:.bottom)
+        }
+        .clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+// TopControlBar. Only a visible overflowing line owns a moving timeline.
+private struct FullPlayerTitleLine:View {
+    let title:String
+    let visible:Bool
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.accessibilityVoiceOverEnabled) private var voice
+    @Environment(\.layoutDirection) private var direction
+    @AppStorage("reduceMotion") private var steady = false
+    @State private var natural:CGFloat = 0
+    @State private var available:CGFloat = 0
+    private var moving:Bool {
+        visible && !reduce && !steady && !voice && direction == .leftToRight &&
+            available > 36 && natural > available+1 && natural < 16384 && title.utf8.count <= 2048
+    }
+    var body:some View {
+        Text(title).lineLimit(1).truncationMode(.tail)
+            .frame(maxWidth:.infinity,alignment:.leading)
+            .opacity(moving ? 0 : 1)
+            .onGeometryChange(for:CGFloat.self) { $0.size.width } action: { available = $0 }
+            .background(alignment:.leading) {
+                if visible,!steady,!reduce,!voice,title.utf8.count <= 2048 {
+                    Text(title).lineLimit(1).fixedSize().hidden().accessibilityHidden(true)
+                        .onGeometryChange(for:CGFloat.self) { $0.size.width } action: { natural = $0 }
+                }
+            }
+            .overlay(alignment:.leading) {
+                if moving {
+                    ScrollingPlayerTitle(title:title,width:natural)
+                        .id(natural).accessibilityHidden(true)
+                }
+            }
+            .clipped().font(.subheadline.weight(.medium))
+            .accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
+            .allowsHitTesting(false)
+    }
+}
+
+private struct ScrollingPlayerTitle:View {
+    let title:String
+    let width:CGFloat
+    @State private var began = Date.now
+    var body:some View {
+        TimelineView(.animation(minimumInterval:1.0/30.0)) { tick in
+            let dx = PlayerOverlayMetrics.titleTravel(elapsed:tick.date.timeIntervalSince(began),textWidth:Double(width))
+            HStack(spacing:30) {
+                Text(title)
+                Text(title)
+            }.lineLimit(1).fixedSize().offset(x:-CGFloat(dx))
+        }.fixedSize()
+    }
+}
+
+// Match the media key and account generation on both sides of every await.
+// The inline counter is already suspended during fullscreen (PlaybackCounts).
+private struct FullPlayerHeading:View {
+    let engine:Transport
+    let item:Media
+    let active,landscape:Bool
+    @Environment(Library.self) private var library
+    @Environment(\.dynamicTypeSize) private var type
+    @AppStorage("showOnlineCount") private var enabled = false
+    private struct Visit:Equatable {
+        let media:WatchingNow
+        let scope:HistoryScope
+    }
+    @State private var previous:Visit?
+    @State private var text = ""
+    @State private var lastUpdate:TimeInterval?
+    @State private var refused = false
+    private var request:Visit? {
+        guard active,landscape,!type.isAccessibilitySize,!library.privacy.locked,library.activeVideo === engine,
+              engine.inFullScreen,engine.source?.key == item.key,!engine.sponsorMuted,!engine.inPictureInPicture,
+              let media = WatchingNow(item,enabled:enabled,active:true,ready:engine.ready,offline:engine.offline)
+        else { return nil }
+        return Visit(media:media,scope:library.historyScope)
+    }
+    private func refresh() async {
+        guard let visit = request else { return }
+        if previous != visit {
+            previous = visit
+            text = ""
+            lastUpdate = nil
+            refused = false
+        }
+        while !Task.isCancelled,request == visit,!refused {
+            if let lastUpdate {
+                let left = 30-(ProcessInfo.processInfo.systemUptime-lastUpdate)
+                if left > 0 {
+                    do { try await Task.sleep(for:.seconds(min(30,left))) } catch { return }
+                }
+            }
+            guard !Task.isCancelled,request == visit,previous == visit else { return }
+            do {
+                let params = ["bvid":visit.media.bv,"cid":String(visit.media.cid)]
+                let result = try await Service.shared.request(.getOnlineCount,params)
+                guard !Task.isCancelled,request == visit,previous == visit else { return }
+                if let label = WatchingNow.label(result) { text = label }
+            } catch is CancellationError { return }
+            catch let error as Failure where [401,412,429,451,-352,-412].contains(error.code) {
+                guard !Task.isCancelled,request == visit,previous == visit else { return }
+                refused = true
+                text = ""
+                return
+            } catch { /* Keep the same part's last good count on a transient error. */ }
+            guard !Task.isCancelled,request == visit,previous == visit else { return }
+            lastUpdate = ProcessInfo.processInfo.systemUptime
+        }
+    }
+    var body:some View {
+        let name = engine.sponsorMuted ? "片段静音" : item.title
+        VStack(alignment:.leading,spacing:1) {
+            FullPlayerTitleLine(title:name,visible:active && !library.privacy.locked)
+                .id(name)
+            if let visit = request,visit == previous,!text.isEmpty {
+                Label(text,systemImage:"eye").font(.caption2.monospacedDigit())
+                    .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(.white.opacity(0.92))
+                    .accessibilityIdentifier("pai-full-viewers")
+            }
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .frame(height:40)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .task(id:request) { await refresh() }
+        .allowsHitTesting(false)
+    }
+}
+
+// LandscapeUpInfo is informational only. The badge never intercepts an
+// adjustment gesture and the original offline player never loads a remote image.
+private struct FullPlayerAuthor:View {
+    let item:Media
+    let engine:Transport
+    @Environment(Library.self) private var library
+    var body:some View {
+        let name = item.name.trimmed
+        if item.kind == .video,item.episode == 0,!name.isEmpty,!library.privacy.locked,
+           library.activeVideo === engine,engine.source?.key == item.key {
+            HStack(spacing:8) {
+                if !engine.offline,let face = CreatorAppearance.image(item.avatar) {
+                    Cover(face.absoluteString,symbol:"person.fill")
+                        .frame(width:28,height:28).clipShape(.circle)
+                } else {
+                    Image(systemName:"person.crop.circle.fill").font(.system(size:24))
+                        .frame(width:28,height:28)
+                }
+                Text(name).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth:120,alignment:.leading)
+            }
+            .fixedSize(horizontal:true,vertical:false)
+            .padding(.horizontal,8).padding(.vertical,6)
+            .background(.black.opacity(0.50),in:Capsule())
+            .accessibilityElement(children:.ignore).accessibilityLabel(Text("UP 主 "+name))
+            .accessibilityIdentifier("pai-landscape-owner")
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 private struct FullPlayerHeader:View {
     let engine:Transport
     let item:Media
     let size:CGSize
-    let hasPanel,mini,preferPicture,showing:Bool
+    let hasPanel,mini,preferPicture,showing,metadataVisible:Bool
     let ordered:FullscreenMenu.Layout
     let actions:PlayerHeaderActions
     let backLabel:String
@@ -377,7 +558,10 @@ private struct FullPlayerHeader:View {
         if engine.dlna.active {
             items.subtract([.audio,.sponsor,.pip,.send,.bullets,.style,.related])
         }
-        return PlayerHeaderItem.layout(width:Double(size.width),portrait:size.height >= size.width,
+        // Preserve room for the title and count. Existing overflow actions
+        // stay accessible from the same More menu.
+        let reserve:CGFloat = size.width > size.height && size.width >= 520 && !engine.dlna.active ? 80 : 0
+        return PlayerHeaderItem.layout(width:Double(size.width-reserve),portrait:size.height >= size.width,
             offline:engine.offline,ugc:item.episode == 0,available:items,visible:options.visible,
             preferred:ordered.preferred)
     }
@@ -527,9 +711,8 @@ private struct FullPlayerHeader:View {
                     CastSurfaceStatus(engine:engine)
                 }.accessibilityHint("打开电视遥控")
             } else {
-                Text(engine.sponsorMuted ? "片段静音" : item.title)
-                    .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth:.infinity,alignment:.leading)
+                FullPlayerHeading(engine:engine,item:item,active:showing && metadataVisible && phase == .active,
+                                  landscape:size.width > size.height)
             }
             Spacer(minLength:4)
             ForEach(layout.row,id:\.self) { slot in
@@ -704,20 +887,25 @@ struct PlayerSurface: View {
                 .accessibilityLabel("更多播放操作")
         }.padding(.horizontal,5)
     }
-    private func playButton(centered:Bool) -> some View {
+    private func playButton(centered:Bool,diameter:CGFloat = 50) -> some View {
         let pause = engine.surfaceWillPause
         let session = engine.dlna.sessionID
         let key = engine.source?.key
-        let side:CGFloat = centered ? 50 : 44
+        let side:CGFloat = centered ? diameter : 44
         return Button {
             guard phase == .active,key == engine.source?.key else { return }
             engine.surfaceToggle(session:session)
             reveal()
         } label: {
             Image(systemName:pause ? "pause.fill" : "play.fill")
-                .font(centered ? .title2 : .headline)
+                .font(centered ? .system(size:side*0.48,weight:.semibold) : .headline)
                 .frame(width:side,height:side)
-                .background(.black.opacity(centered ? 0.5 : 0),in:.circle)
+                .background {
+                    if centered {
+                        Circle().fill(.black.opacity(0.38))
+                            .overlay { Circle().stroke(.white.opacity(0.18),lineWidth:1) }
+                    }
+                }
                 .contentShape(Rectangle())
         }.accessibilityLabel(pause ? "暂停" : "播放").accessibilityIdentifier("pai-play")
             .disabled(remote && engine.dlna.busy)
@@ -736,11 +924,11 @@ struct PlayerSurface: View {
             Label(title,systemImage:forward ? "goforward" : "gobackward")
         }.accessibilityLabel(title).disabled(!engine.surfaceSeekable)
     }
-    private func transportRow(centered:Bool) -> some View {
+    private func transportRow(centered:Bool,diameter:CGFloat = 50) -> some View {
         HStack(spacing:centered ? 32 : 0) {
             skipButton(forward:false).frame(width:40,height:40).contentShape(Rectangle())
                 .background(.black.opacity(centered ? 0.36 : 0),in:.circle)
-            playButton(centered:centered)
+            playButton(centered:centered,diameter:diameter)
             skipButton(forward:true).frame(width:40,height:40).contentShape(Rectangle())
                 .background(.black.opacity(centered ? 0.36 : 0),in:.circle)
         }.labelStyle(.iconOnly).font(.system(size:17,weight:.semibold))
@@ -923,7 +1111,7 @@ struct PlayerSurface: View {
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
                 engine.bulletChrome.top = height
-            }.background(LinearGradient(colors:[.black.opacity(0.66),.clear],startPoint:.top,endPoint:.bottom))
+            }
             Spacer(minLength:0)
             VStack(spacing:-6) {
                 if position != 2 { timeline(true,width:width) }
@@ -931,10 +1119,24 @@ struct PlayerSurface: View {
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
                 engine.bulletChrome.bottom = height
-            }.background(LinearGradient(colors:[.clear,.black.opacity(0.76)],startPoint:.top,endPoint:.bottom))
+            }
+        }
+    }
+    @ViewBuilder private func landscapeAuthor(_ size:CGSize,card:Bool) -> some View {
+        let blocked = !expanded || !showing || phase != .active || !engine.inFullScreen || remote ||
+            !engine.ready || engine.controlsLocked || engine.inPictureInPicture || loading || card ||
+            watchCovered || drawerOpen || preview != nil || controlType.isAccessibilitySize ||
+            engine.storyPrompt != nil || engine.feedback != nil || PlayerZoom.zoomed(engine.zoomScale)
+        if let y = PlayerOverlayMetrics.authorY(width:Double(size.width),height:Double(size.height),
+            topTimeline:position == 2,blocked:blocked) {
+            FullPlayerAuthor(item:item,engine:engine)
+                .padding(.top,CGFloat(y)).padding(.leading,14)
+                .allowsHitTesting(false)
         }
     }
     private func display(_ size:CGSize) -> some View {
+        let metrics = PlayerOverlayMetrics(width:Double(size.width),height:Double(size.height),full:expanded,
+            compact:!expanded || size.height < 320,videoPortrait:engine.verticalVideo)
         let sample = engine.watchSample(style:prompt,allowed:canShowWatch(size))
         let card = engine.nextWatch.visible(sample)
         let placement = PlayerSurfacePolicy.playButton(ready:remote || engine.ready,
@@ -943,10 +1145,12 @@ struct PlayerSurface: View {
             width:Double(size.width),height:Double(size.height),nextCard:card != nil,largeType:controlType.isAccessibilitySize)
         return ZStack {
             if showing {
+                PlayerOverlayFades(metrics:metrics,full:expanded)
                 chrome(placement,width:size.width).onDisappear { engine.bulletChrome = BulletChrome() }
                 if let preview { bubble(preview,size:size).offset(y:position == 2 ? 12 : -12) }
                 else if placement == .center {
-                    transportRow(centered:true).offset(y:position == 2 ? 10 : -10)
+                    transportRow(centered:true,diameter:CGFloat(metrics.diameter))
+                        .offset(y:position == 2 ? 10 : -10)
                 }
             } else if PlayerSurfacePolicy.BottomProgress.visible(bottomProgress,expanded:expanded,controls:showing) {
                 VStack(spacing:0) {
@@ -957,6 +1161,9 @@ struct PlayerSurface: View {
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
         .onChange(of:sample,initial:true) { engine.observeWatch(sample) }
+        .overlay(alignment:.topLeading) {
+            if metrics.landscape { landscapeAuthor(size,card:card != nil) }
+        }
         .overlay(alignment:prompt == 1 ? .topTrailing : .bottomTrailing) {
             if let card,let left = sample.seconds {
                 nextCard(card,left:left,size:size).transition(.opacity)
@@ -1026,7 +1233,9 @@ struct PlayerSurface: View {
             .overlay(alignment:.top) {
                 if expanded {
                     FullPlayerHeader(engine:engine,item:item,size:geo.size,hasPanel:hasPanel,
-                        mini:mini != nil,preferPicture:preferPicture,showing:showing,ordered:fullEntries(geo.size),actions:fullActions,
+                        mini:mini != nil,preferPicture:preferPicture,showing:showing,
+                        metadataVisible:!watchCovered && !drawerOpen && preview == nil,
+                        ordered:fullEntries(geo.size),actions:fullActions,
                         backLabel:backLabel,exit:exit,reveal:reveal,captions:captions)
                         .opacity(showing ? 1 : 0).allowsHitTesting(showing).accessibilityHidden(!showing)
                 }

@@ -139,6 +139,8 @@
 
 - 按 `PlaybackPositionTimeline` 和 `SubtitlePositionTimeline` 补可见字幕时钟。结合 280ms 句尾保留、逐词或主副字幕变化安排下一次更新，播放中按 1～100ms 换算，暂停时等待事件。换播放器、切轨和拖动后重新取时，不改变播放器主监视器。未编译或实测。
 
+- 按 `TopControlBar`、`LandscapeUpInfo` 和 `VideoPlayerOverlayVisualPolicy` 补全屏标题、在线人数、横屏作者信息及适应窗口的渐变与中心播放按钮。在线人数沿用设置和 30 秒间隔，切换视频、分 P 或账号隔离读取。只改自绘播放器，AVKit 系统控件维持原样。未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
