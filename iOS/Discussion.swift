@@ -484,6 +484,100 @@ struct Discussion: View {
     @State private var hiddenIDs = Set<String>()
     @State private var expanded = false
     @Environment(Library.self) private var library
+    @AppStorage("subReplyThreadedEnabled") private var threadedPreference = false
+    @AppStorage("reduceMotion") private var steadyReplies = false
+    @Environment(\.accessibilityReduceMotion) private var reduceReplies
+    @Environment(\.accessibilityReduceTransparency) private var clearReplies
+    @Environment(\.displayScale) private var replyScale
+    @State private var indentLimit = 2
+    @State private var foldedBranches = Set<String>()
+    @State private var departingStyle:Bool?
+    @State private var requestedStyle:Bool?
+    @State private var focusProgress = 0.0
+    @State private var focusExit = false
+    @State private var focusToken:UUID?
+    @State private var focusBlur = false
+    @State private var styleFeedback:UInt = 0
+    private var canStyleReplies:Bool { floor != nil && highlighted == nil }
+    private var threading:Bool { canStyleReplies && (departingStyle ?? threadedPreference) }
+    private var reduceStyle:Bool { reduceReplies || steadyReplies }
+    private func finishStyle() {
+        var transaction = Transaction(animation:nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            focusToken = nil
+            requestedStyle = nil
+            departingStyle = nil
+            focusExit = false
+            focusProgress = 0
+        }
+    }
+    private func switchStyle() {
+        guard canStyleReplies,!page.busy,!working,canAct else { return }
+        let old = departingStyle ?? threadedPreference
+        let next = !threadedPreference
+        finishStyle()
+        foldedBranches.removeAll()
+        styleFeedback &+= 1
+        if !reduceStyle,old != next {
+            departingStyle = old
+            requestedStyle = next
+            focusExit = true
+            let device = ProcessInfo.processInfo
+            focusBlur = !device.isLowPowerModeEnabled && device.thermalState != .serious && device.thermalState != .critical
+            focusToken = UUID()
+        }
+        threadedPreference = next
+    }
+    private func animateStyle(_ token:UUID?) async {
+        guard let token,token == focusToken,requestedStyle == threadedPreference else { return }
+        withAnimation(.timingCurve(0.32,0,0.67,0,duration:0.085)) { focusProgress = 1 }
+        do { try await Task.sleep(for:.milliseconds(85)) } catch { return }
+        guard !Task.isCancelled,token == focusToken,!reduceStyle else { return }
+        departingStyle = nil
+        focusExit = false
+        // Allow the newly ordered list to lay out before springing into focus.
+        do { try await Task.sleep(for:.milliseconds(16)) } catch { return }
+        guard !Task.isCancelled,token == focusToken,!reduceStyle else { return }
+        let spring = Animation.interpolatingSpring(mass:1,stiffness:360,
+            damping:2*0.92*sqrt(360.0),initialVelocity:0)
+        withAnimation(spring) { focusProgress = 0 }
+        do { try await Task.sleep(for:.milliseconds(560)) } catch { return }
+        if !Task.isCancelled,token == focusToken { finishStyle() }
+    }
+    private var styleButton:some View {
+        Button(action:switchStyle) {
+            HStack(spacing:5) {
+                Image(systemName:threadedPreference ? "list.bullet.indent" : "list.bullet")
+                    .contentTransition(.symbolEffect(.replace))
+                Text(threadedPreference ? "树状" : "经典").lineLimit(1)
+            }
+            .font(.subheadline.weight(.medium)).frame(minWidth:48,minHeight:48)
+            .contentShape(.rect)
+        }
+        .disabled(page.busy || working || !canAct)
+        .animation(reduceStyle ? nil : .easeOut(duration:0.16),value:threadedPreference)
+        .accessibilityLabel("切换楼中楼评论样式")
+        .accessibilityValue(threadedPreference ? "YouTube 树状" : "B 站经典")
+        .accessibilityIdentifier("subreply_detail_style_toggle")
+        .sensoryFeedback(.selection,trigger:styleFeedback)
+    }
+    private func nestedReply(_ node:ReplyThreadPolicy.Row,index:Int,shown:[Remark],filter:LocalCommentFilter) -> some View {
+        let item = shown[node.source]
+        let parent = node.parent.map { shown[$0].name }
+        let annotation = parent.flatMap { name in
+            node.depth > indentLimit && !ReplyThreadPolicy.alreadyMentions(item.text,name:name) ? name : nil
+        }
+        return ReplyThreadBranch(row:node,limit:indentLimit,collapsed:foldedBranches.contains(node.id),toggle:{
+            if !foldedBranches.insert(node.id).inserted { foldedBranches.remove(node.id) }
+        }) {
+            measuredComment(item,index:index,filter:filter,replyTo:annotation,tree:node.depth > 0)
+        }
+        .modifier(ReplyRowFocus(index:index,tree:requestedStyle ?? threadedPreference,exiting:focusExit,
+                              blur:focusBlur && !clearReplies && !reduceStyle,scale:Double(replyScale),
+                              animatableData:focusProgress))
+        .accessibilityIdentifier("subreply_detail_item_"+node.id)
+    }
     @State private var sentReplies = VideoCommentPolicy.Sent()
     var parentComments:VideoCommentPage? = nil
     private var floor:VideoCommentPolicy.Floor? {
@@ -544,9 +638,10 @@ struct Discussion: View {
     @State private var working = false
     @State private var failure: String?
     @State private var removing: Remark?
-    private func measuredComment(_ item:Remark,index:Int,filter:LocalCommentFilter) -> some View {
+    private func measuredComment(_ item:Remark,index:Int,filter:LocalCommentFilter,
+                                 replyTo:String? = nil,tree:Bool = false) -> some View {
         VStack(alignment:.leading,spacing:16) {
-            row(item,filter:filter)
+            row(item,filter:filter,replyTo:replyTo,tree:tree)
             Divider()
         }
         .background {
@@ -572,6 +667,9 @@ struct Discussion: View {
         let ids = rep && root == nil ? visible.map(\.id) : []
         let hidden = combined.count - visible.count
         let shown = visible.filter { $0.id != highlighted?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }
+        let branches = canStyleReplies ? ReplyThreadPolicy.build(
+            shown.map { .init(id:$0.id,parent:$0.threadParent) },root:root?.id ?? "",
+            threaded:threading,collapsed:foldedBranches) : []
         LazyVStack(alignment: .leading, spacing: 16) {
             if let root {
                 if filter.blocks(root.content,root:true) {
@@ -589,10 +687,11 @@ struct Discussion: View {
                 Button { showRules = true } label: {
                     Image(systemName:"line.3.horizontal.decrease.circle").frame(width:34,height:34)
                 }.accessibilityLabel("评论屏蔽")
+                if canStyleReplies { styleButton }
                 Picker("排序", selection:sortBinding) {
                     Text("最热").tag(1); Text("最新").tag(0)
                     if root == nil { Text("回复最多").tag(2) }
-                }.pickerStyle(.menu).disabled(working).accessibilityIdentifier("comment-sort")
+                }.pickerStyle(.menu).disabled(working || (canStyleReplies && page.busy)).accessibilityIdentifier("comment-sort")
             }
             if hidden > 0 {
                 Button("本页隐藏了 \(hidden) 条评论，管理规则") { showRules = true }
@@ -620,8 +719,14 @@ struct Discussion: View {
             if rep && enhancedIDs == ids && !hiddenIDs.isEmpty {
                 Button(expanded ? "收起抽奖评论" : "展开 \(hiddenIDs.count) 条折叠评论") { expanded.toggle() }.font(.caption)
             }
-            ForEach(Array(shown.enumerated()),id:\.element.id) { index,item in
-                measuredComment(item,index:index,filter:filter).id(item.id)
+            if canStyleReplies {
+                ForEach(Array(branches.enumerated()),id:\.element.id) { index,node in
+                    nestedReply(node,index:index,shown:shown,filter:filter).id(node.id)
+                }
+            } else {
+                ForEach(Array(shown.enumerated()),id:\.element.id) { index,item in
+                    measuredComment(item,index:index,filter:filter).id(item.id)
+                }
             }
             if !page.items.isEmpty || combined.isEmpty || page.more != nil || page.error != nil || page.busy {
                 CursorFooter(page: page, empty: "暂无评论", load: load)
@@ -632,13 +737,27 @@ struct Discussion: View {
         .background {
             if videoPage != nil,let commentOwner {
                 Color.clear.preference(key:CommentRowBounds.self,
-                    value:.init(owner:commentOwner,shown:Set(shown.map(\.id))))
+                    value:.init(owner:commentOwner,shown:Set(canStyleReplies ? branches.map(\.id) : shown.map(\.id))))
                     .allowsHitTesting(false)
             }
         }
         .padding(14)
         .coordinateSpace(name:CommentSpace.content)
+        .onGeometryChange(for:Int.self) { proxy in
+            ReplyThreadPolicy.depthLimit(Double(proxy.size.width))
+        } action: { limit in
+            if canStyleReplies { indentLimit = limit }
+        }
+        .task(id:focusToken) { await animateStyle(focusToken) }
+        .onChange(of:reduceStyle) { if reduceStyle { finishStyle() } }
+        .onChange(of:threadedPreference) { _,next in
+            foldedBranches.removeAll()
+            if next != requestedStyle { finishStyle() }
+        }
+        .onDisappear { if focusToken != nil { finishStyle() } }
         .task(id:listKey) {
+            foldedBranches.removeAll()
+            if focusToken != nil { finishStyle() }
             previews.removeAll()
             if let videoPage {
                 let selected = videoPage.selected
@@ -682,6 +801,8 @@ struct Discussion: View {
                 }.destinations()
             }
             .presentationDetents([.medium,.large])
+            // A solid sheet keeps the video free of any composited blur.
+            .presentationBackground(Color.paper)
         }
         .sheet(isPresented:$showRules) {
             NavigationStack {
@@ -804,7 +925,7 @@ struct Discussion: View {
         Button("屏蔽正文关键词…") { keyword = String(item.text.prefix(160)); showKeyword = true }
         Button("管理屏蔽规则") { showRules = true }
     }
-    private func row(_ item:Remark,filter:LocalCommentFilter) -> some View {
+    private func row(_ item:Remark,filter:LocalCommentFilter,replyTo:String? = nil,tree:Bool = false) -> some View {
         let key = previewKey(item)
         let available = previews[key] ?? item.previews
         let snippets = available.map(\.content).filter { !filter.blocks($0) }.prefix(previewVisible ? key.count : 0)
@@ -813,6 +934,9 @@ struct Discussion: View {
                 NavigationLink(value: profile) {
                     Cover(item.face, symbol: "person.fill").frame(width: 36, height: 36).clipShape(Circle())
                 }
+            } else if tree {
+                Image(systemName:"person.crop.circle.fill")
+                    .resizable().frame(width:36,height:36).foregroundStyle(.secondary).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -821,6 +945,9 @@ struct Discussion: View {
                     Menu { blockActions(item) } label: {
                         Image(systemName:"ellipsis").frame(width:30,height:24)
                     }.accessibilityLabel("评论屏蔽操作")
+                }
+                if let replyTo {
+                    Text(verbatim:"回复 @"+replyTo).lineLimit(1).font(.caption).foregroundStyle(.secondary)
                 }
                 ReplyMessage(content:item.text,duration:duration,seek:seek,reply:{ beginReply(item) }).font(.body)
                 PictureStrip(images:item.pictures,replyAspect:item.singleAspect)
@@ -927,7 +1054,10 @@ struct Discussion: View {
                 if draft == message { draft = "" }
                 editing = false
             } else { target = nil }
-            if let fresh = Remark(data["reply"]) {
+            if var fresh = Remark(data["reply"]) {
+                // The reply service sometimes omits parent. The confirmed
+                // composer target is authoritative for this local echo.
+                if let root { fresh.threadParent = child?.id ?? root.id }
                 if fresh.mid == library.account?.id && UserDefaults.standard.bool(forKey:"logComments") {
                     library.saveReceipt(PostReceipt(id:fresh.id,oid:subject.id,type:subject.type,root:thread?.id ?? fresh.id,
                                                     text:fresh.text,when:Int(Date.now.timeIntervalSince1970)))

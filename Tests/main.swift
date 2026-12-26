@@ -11419,5 +11419,51 @@ func checkTVReceiver876() {
 }
 checkTVReceiver876()
 
+
+func checkReplyThreadPolicy() {
+    typealias Tree = ReplyThreadPolicy
+    let links = [Tree.Link(id:"4",parent:"3"),.init(id:"2",parent:"1"),
+                 .init(id:"6",parent:"1"),.init(id:"3",parent:"2"),.init(id:"5",parent:"2")]
+    let tree = Tree.build(links,root:"1",threaded:true,collapsed:[])
+    let flat = Tree.build(links,root:"1",threaded:false,collapsed:["2"])
+    check(flat.map(\.id) == links.map(\.id) && flat.allSatisfy { $0.depth == 0 },
+          "classic mode keeps the original page order without folding")
+    check(tree.map(\.id) == ["2","3","4","5","6"] && tree.map(\.depth) == [1,2,3,2,1] &&
+          tree.map(\.descendants) == [3,1,0,0,0],
+          "threaded replies resolve an out-of-order parent and preserve sibling order")
+    let narrow = Tree.build(links,root:"1",threaded:true,collapsed:["2","3"])
+    let expanded = Tree.build(links,root:"1",threaded:true,collapsed:["3"])
+    check(narrow.map(\.id) == ["2","6"] && expanded.map(\.id) == ["2","3","5","6"],
+          "an outer branch can be reopened without losing a nested fold")
+    let deep = tree.first { $0.id == "4" }
+    check(deep?.parent == 3 && deep?.continues(0) == true && deep?.continues(1) == true &&
+          deep?.continues(30) == false,"deep rails preserve actual parent source and avoid unsafe shifts")
+    let detached = Tree.build([.init(id:"8",parent:"7"),.init(id:"9",parent:"9"),
+                               .init(id:"10",parent:"11"),.init(id:"11",parent:"10"),.init(id:"8",parent:"1")],
+                              root:"1",threaded:true,collapsed:[])
+    check(detached.map(\.id) == ["8","9","10","11"] && detached.first?.detached == true &&
+          detached.first?.parent == nil,"hidden, cyclic and self parents stay detached and usable")
+    let chain = (1...1800).map { Tree.Link(id:String($0),parent:String($0-1)) }
+    let long = Tree.build(chain,root:"0",threaded:true,collapsed:[])
+    check(long.last?.depth == 1800 && long.first?.descendants == 1799,
+          "building a deep thread never relies on recursive calls")
+    check([519.0,520,680,840].map { Tree.depthLimit($0) } == [2,3,4,5] &&
+          Tree.alreadyMentions(" 回复 @甲 ：你好",name:"甲") &&
+          Tree.alreadyMentions("回覆@甲:你好",name:"甲") && !Tree.alreadyMentions("回复 @甲乙:你好",name:"甲"),
+          "pane thresholds and reply prefixes match the threaded row contract")
+    let exit = Tree.phase(1,index:2,tree:true,exiting:true,blur:true,scale:2)
+    let enter = Tree.phase(1,index:0,tree:false,exiting:false,blur:false,scale:3)
+    let still = Tree.phase(0,index:0,tree:true,exiting:false,blur:true,scale:3)
+    check(exit.x == -4 && exit.y == 0 && exit.blur == 7.5 && abs(exit.opacity-0.76)<0.00001 &&
+          enter.x == 7 && enter.y == 2.5 && enter.blur == 0 && still.blur == 0 && still.opacity == 1,
+          "only reply rows use the two-stage focus effect; a low blur budget preserves translation")
+    let item = Remark(Wire(["rpid_str":"77","parent_str":"55","parent":33] as [String:Any]))
+    check(item?.threadParent == "55","preserve the server's full parent identifier")
+    check([0,9,10,120].allSatisfy { VideoCommentPolicy.count(authoritative:$0,detail:9,sameSubject:true) == $0 } &&
+          VideoCommentPolicy.count(authoritative:120,detail:nil,sameSubject:false) == nil,
+          "updated comment totals do not leak across subjects or turn an unknown value into zero")
+}
+checkReplyThreadPolicy()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

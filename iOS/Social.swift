@@ -77,6 +77,7 @@ enum ReplyPrimaryTap:Equatable {
 
 struct Remark: Identifiable {
     let id, name, face, text, date: String
+    var threadParent:String
     let mid:Int
     var replies:Int
     let pictures: [String]
@@ -94,6 +95,7 @@ struct Remark: Identifiable {
     }
     init?(_ raw: Wire) {
         id = raw.first("rpid_str","rpid")
+        threadParent = raw.first("parent_str","parent").trimmed
         guard !id.isEmpty, id != "0" else { return nil }
         let user = raw["member"]
         name = user["uname"].text.or("用户")

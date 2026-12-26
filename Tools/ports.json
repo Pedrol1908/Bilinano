@@ -2180,5 +2180,18 @@
     "app/src/test/java/com/android/purebilibili/feature/cast/SsdpCastClientTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/cast/LocalProxyServerPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
+  ],
+  "ReplyThreadPolicy.swift ReplyThreadView.swift Discussion.swift Social.swift CommentBlockSettings.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRows.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplySheet.kt",
+    "design-tokens/src/main/java/com/android/purebilibili/core/ui/motion/AppMotionEasing.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentCountPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplySheetPolicyTest.kt"
   ]
 }

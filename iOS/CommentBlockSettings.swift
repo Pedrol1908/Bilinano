@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CommentBlockSettings: View {
     @AppStorage("commentPreviewVisible") private var previewVisible = true
+    @AppStorage("subReplyThreadedEnabled") private var replyTree = false
     @AppStorage("showVideoDetailCommentCount") private var showCommentTotal = true
     @AppStorage("videoBackToTop") private var backEnabled = true
     @AppStorage("commentPreviewLimit") private var previewLimit = 3
@@ -32,6 +33,7 @@ struct CommentBlockSettings: View {
                 Toggle("显示回到顶部按钮",isOn:$backEnabled)
             }
             Section("楼中楼") {
+                Toggle("树状显示回复",isOn:$replyTree)
                 Toggle("显示回复预览",isOn:$previewVisible)
                 if previewVisible {
                     Stepper("最多显示 \(previewLimit) 条",value:$previewLimit,in:1...10)

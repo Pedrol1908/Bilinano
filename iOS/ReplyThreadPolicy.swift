@@ -1,0 +1,137 @@
+// GPL-3.0 · SubReplyThreadRows.kt, SubReplyDetailComponents.kt and AppMotionEasing.kt.
+import Foundation
+
+enum ReplyThreadPolicy {
+    struct Link:Equatable,Sendable {
+        let id:String
+        let parent:String
+    }
+    struct Row:Identifiable,Equatable,Sendable {
+        let id:String
+        let source:Int
+        let depth:Int
+        let rails:UInt32
+        let next:Bool
+        let detached:Bool
+        let parent:Int?
+        var descendants = 0
+
+        func continues(_ level:Int) -> Bool {
+            guard (0..<30).contains(level) else { return false }
+            return (rails & (UInt32(1) << level)) != 0
+        }
+        func deepContinuation(_ limit:Int) -> Bool {
+            guard depth > limit else { return false }
+            if next { return true }
+            let first = max(0,limit),end = min(30,depth-1)
+            return first < end && (first..<end).contains { continues($0) }
+        }
+    }
+    static func depthLimit(_ width:Double) -> Int {
+        if width >= 840 { return 5 }
+        if width >= 680 { return 4 }
+        if width >= 520 { return 3 }
+        return 2
+    }
+    static func alreadyMentions(_ message:String,name:String) -> Bool {
+        let raw = message.trimmed
+        guard !name.isEmpty,raw.hasPrefix("回复") || raw.hasPrefix("回覆") else { return false }
+        let remaining = String(raw.dropFirst(2)).trimmed
+        guard remaining.hasPrefix("@"+name) else { return false }
+        let colon = String(remaining.dropFirst(name.count+1)).trimmed.first
+        return colon == ":" || colon == "："
+    }
+    private enum Visit {
+        case enter(Int,parent:Int?,depth:Int,rails:UInt32,next:Bool)
+        case finish(Int)
+    }
+    // Group only the already visible rows. A filtered parent must not leak
+    // its author, text or id into a child. Preserve sibling order from the API.
+    static func build(_ links:[Link],root:String,threaded:Bool,collapsed:Set<String>) -> [Row] {
+        var unique = Set<String>()
+        let indices = links.indices.filter { links[$0].id != root && unique.insert(links[$0].id).inserted }
+        if !threaded {
+            return indices.map { Row(id:links[$0].id,source:$0,depth:0,rails:0,next:false,detached:false,parent:nil) }
+        }
+        var top:[Int] = [],children:[String:[Int]] = [:],lastRoot = -1
+        for i in indices {
+            let parent = links[i].parent
+            if parent.isEmpty || parent == "0" || parent == root {
+                lastRoot = i
+                top.append(i)
+            } else if parent == links[i].id || !unique.contains(parent) {
+                top.append(i)
+            } else {
+                children[parent,default:[]].append(i)
+            }
+        }
+        var rows:[Row] = []
+        var seen = Set<Int>()
+        var visits:[Visit] = []
+        func walk(_ first:Int,next:Bool) {
+            visits.append(.enter(first,parent:nil,depth:1,rails:0,next:next))
+            while let step = visits.popLast() {
+                switch step {
+                case .finish(let index):
+                    let count = rows.count-index-1
+                    rows[index].descendants = count
+                case .enter(let i,let parent,let depth,let rails,let sibling):
+                    guard seen.insert(i).inserted else { continue }
+                    let link = links[i]
+                    let detached = parent == nil && !link.parent.isEmpty && link.parent != "0" && link.parent != root
+                    let index = rows.count
+                    rows.append(Row(id:link.id,source:i,depth:depth,rails:rails,next:sibling,detached:detached,parent:parent))
+                    guard let branch = children[link.id],!branch.isEmpty else { continue }
+                    let mask = sibling && depth <= 30 ? rails | (UInt32(1) << (depth-1)) : rails
+                    visits.append(.finish(index))
+                    for k in branch.indices.reversed() {
+                        visits.append(.enter(branch[k],parent:i,depth:depth+1,rails:mask,next:k+1 < branch.count))
+                    }
+                }
+            }
+        }
+        for i in top { walk(i,next:i < lastRoot) }
+        // A malformed cycle has no natural top. Detach its first visible
+        // member, and keep each reply usable exactly once without recursion.
+        if rows.count < indices.count {
+            for i in indices where !seen.contains(i) { walk(i,next:false) }
+        }
+        if collapsed.isEmpty { return rows }
+        var visible:[Row] = []
+        var i = 0
+        while i < rows.count {
+            let row = rows[i]
+            visible.append(row)
+            i += collapsed.contains(row.id) ? row.descendants+1 : 1
+        }
+        return visible
+    }
+
+    struct Phase:Equatable {
+        let x,y,opacity,blur:Double
+    }
+    // Invert the time coordinate of the SoftClear cubic (0.40,0,0.55,0.30).
+    private static func softClear(_ progress:Double) -> Double {
+        if progress <= 0 || progress >= 1 { return progress }
+        var lo = 0.0,hi = 1.0
+        for _ in 0..<12 {
+            let t = (lo+hi)/2,s = 1-t
+            let x = 1.2*s*s*t + 1.65*s*t*t + t*t*t
+            if x < progress { lo = t } else { hi = t }
+        }
+        let t = (lo+hi)/2
+        return 0.9*(1-t)*t*t + t*t*t
+    }
+    static func phase(_ progress:Double,index:Int,tree:Bool,exiting:Bool,blur:Bool,scale:Double) -> Phase {
+        let raw = progress.isFinite ? min(1,max(0,progress)) : 0
+        guard raw > 0.001 else { return Phase(x:0,y:0,opacity:1,blur:0) }
+        let delay = 0.055*Double(min(5,max(0,index)))
+        let p = exiting ? raw : min(1,max(0,(raw+delay*raw)/(1+delay)))
+        let direction = tree ? 1.0 : -1.0
+        let alpha = 1-0.24*min(1,max(0,(p-0.12)/0.88))
+        let density = scale.isFinite && scale > 0 ? scale : 1
+        let pixels = blur ? 7.5*density*softClear(p) : 0
+        let radius = pixels > 0.1 ? max(0.5,(pixels*2).rounded()/2)/density : 0
+        return Phase(x:-direction*(exiting ? 4 : 7)*p,y:exiting ? 0 : 2.5*p,opacity:alpha,blur:radius)
+    }
+}
