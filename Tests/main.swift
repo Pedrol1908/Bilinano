@@ -13099,5 +13099,49 @@ private func checkReplyShare() {
 }
 checkReplyShare()
 
+
+
+func checkAudioBarReturn912() {
+    typealias Policy = AudioBarPolicy
+    func offer(enabled:Bool = true,valid:Bool = true,live:Bool = false,window:Bool = false,
+               navigating:Bool = false,mini:Bool = false,stop:Bool = true) -> Bool {
+        Policy.activate(enabled:enabled,valid:valid,live:live,miniOrPicture:window,navigating:navigating,
+                        inAppMini:mini,stop:stop)
+    }
+    check(offer() && offer(mini:true,stop:true) && !offer(mini:true,stop:false),
+          "audio bar preserves a paused stop entry and yields to in-app mini playback")
+    check(!offer(enabled:false) && !offer(valid:false) && !offer(live:true) &&
+          !offer(window:true) && !offer(navigating:true),"audio bar exit excludes unowned and non-video sessions")
+    func shown(listen:Bool = false,window:Bool = false,other:Bool = false,wide:Bool = false,
+               tablet:Bool = false,conflict:Bool = false) -> Bool {
+        Policy.visible(enabled:true,active:true,listenerPage:listen,window:window,otherPlayer:other,
+                       landscape:wide,tablet:tablet,conflict:conflict)
+    }
+    check(shown() && !shown(listen:true) && !shown(window:true) && !shown(other:true) &&
+          !shown(wide:true) && shown(wide:true,tablet:true) && !shown(conflict:true),
+          "audio bar respects tab, window, handoff, form and tablet visibility")
+    guard let item = Media(Wire(["bvid":"BV1234567890","cid":38,"title":"Part 3"])),
+          let point = Policy.Moment(item,clock:45.8,duration:125,online:true,playing:false) else {
+        check(false,"audio bar snapshot fixture"); return
+    }
+    check(point.position == 45 && point.item.cid == 38 && point.online && !point.playing,
+          "audio bar paused entry preserves exact part and explicit online choice")
+    var missing = item
+    missing.cid = 0
+    check(Policy.Moment(missing,clock:12,duration:125,online:true,playing:true) == nil &&
+          Policy.Moment(item,clock:.nan,duration:125,online:false,playing:false) == nil &&
+          Policy.Moment(item,clock:125,duration:125,online:false,playing:false)?.position == 0,
+          "audio bar rejects unresolved clocks and restarts completed items at zero")
+    let scope = HistoryScope(primary:18)
+    let entry = Policy.Session(id:UUID(),scope:scope,bookmark:point)
+    check(entry.accepts(id:entry.id,scope:scope,user:18,locked:false) &&
+          !entry.accepts(id:UUID(),scope:scope,user:18,locked:false) &&
+          !entry.accepts(id:entry.id,scope:HistoryScope(primary:18),user:18,locked:false) &&
+          !entry.accepts(id:entry.id,scope:scope,user:19,locked:false) &&
+          !entry.accepts(id:entry.id,scope:scope,user:18,locked:true),
+          "audio bar actions bind one session, account and privacy state")
+}
+checkAudioBarReturn912()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

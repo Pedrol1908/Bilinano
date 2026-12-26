@@ -73,7 +73,9 @@ struct MiniPlaybackSettings:View {
                     Text(option.title).tag(option)
                 }
             }.accessibilityIdentifier("player-exit-behavior")
+            AudioBarSettings()
         } footer: {
+            Text("启用底部听视频条后，点返回退出普通视频可保留暂停的进度。点播放才会开始收听。隐私模式下不显示。")
             Text(exitSelection.value.detail + " 手动暂停不会因切换模式而恢复。系统画中画需设备支持并允许使用。")
         }
     }

@@ -2807,6 +2807,40 @@ private final class StereoTap {
     }
     private(set) var onlineRequested = false
     @ObservationIgnored private var cachedAdvance:Task<Void,Never>?
+    var audioBarID:UUID? {
+        guard audioOnly,library?.listener === self,original != nil else { return nil }
+        return iteration
+    }
+    var audioBarPoint:AudioBarPolicy.Moment? {
+        guard audioBarID != nil,let source,let library,historyScope == library.historyScope,
+              owner == library.account?.id,ready,error == nil,!busy,!offline,!live,!usingProjection,
+              !inPictureInPicture,!requestingPicture,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive
+        else { return nil }
+        return .init(source,clock:clock,duration:duration,online:onlineRequested,playing:toggleWillPause)
+    }
+    func audioBarOnExit(seat token:UUID,navigating:Bool) -> AudioBarPolicy.Session? {
+        guard let library,let source,let scope = historyScope,seat.detail == token,
+              supportedAudioBarExit,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              library.activeVideo === self,!library.temporaryListening,!library.privacy.locked,
+              UIApplication.shared.applicationState == .active,
+              !UserDefaults.standard.bool(forKey:"privateMode") else { return nil }
+        let behavior = sessionExit(.read())
+        let mode = behavior.miniMode
+        guard AudioBarPolicy.activate(
+            enabled:UserDefaults.standard.object(forKey:AudioBarPolicy.enabledKey) as? Bool != false,
+            valid:VideoUpNext.eligible(source) && source.cid > 0,live:live,
+            miniOrPicture:library.mini != nil || library.pictureOwner != nil || inPictureInPicture || requestingPicture,
+            navigating:navigating,inAppMini:mode == .inApp || mode == .both,stop:behavior == .stop)
+        else { return nil }
+        samplePosition()
+        guard let moment = AudioBarPolicy.Moment(source,clock:clock,duration:duration,
+                                                online:onlineRequested,playing:false) else { return nil }
+        return .init(id:UUID(),scope:scope,bookmark:moment)
+    }
+    private var supportedAudioBarExit:Bool {
+        supportsMini && firstFrame && !offline && !portraitPager && !dlna.active && !dlna.busy &&
+            displacedIntent == nil && !interruption.active && !storySwitching && !watchLater
+    }
     func listeningPosition(_ target:Media) -> Int? {
         guard let source,let library,ready,!busy,!live,!audioOnly,error == nil,
               source.key == target.key,source.cid > 0,library.activeVideo === self,
@@ -2943,6 +2977,7 @@ private final class StereoTap {
         var chosen = input
         if let part { chosen.cid = part; chosen.progress = 0; chosen.viewedAt = 0 }
         source = chosen
+        library.startAudioBar(listenerID:audioOnly && library.listener === self ? iteration : nil)
         busy = true
         error = nil
         errorCode = 0
@@ -5863,7 +5898,10 @@ private final class StereoTap {
         }
     }
     func stop() {
-        if audioOnly,let library,library.listener === self { library.resetListenOrder() }
+        if audioOnly,let library,library.listener === self {
+            if library.audioBarSession?.id == iteration { library.clearAudioBar() }
+            library.resetListenOrder()
+        }
         if portraitLoan != nil { portraitLoan = nil; portraitPager = false }
         stopPortraitWindow()
         missingMedia = MissingMediaFiles()

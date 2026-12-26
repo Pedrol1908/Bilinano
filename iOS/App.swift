@@ -149,6 +149,7 @@ private struct Root: View {
         .id(library.account?.id ?? 0)
         .modifier(FeedBadges())
         .tabBarMinimizeBehavior(shrink ? .onScrollDown : .never)
+        .modifier(AudioBarHost())
         .onChange(of: activity) { if !activity && library.tab == 1 { library.tab = 0 } }
         .onChange(of: history) { if !history && library.tab == 2 { library.tab = 0 } }
         .onChange(of: listen) { if !listen && library.tab == 3 { library.tab = 0 } }

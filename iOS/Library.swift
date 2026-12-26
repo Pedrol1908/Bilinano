@@ -61,6 +61,51 @@ private struct Shelf: Codable {
     @ObservationIgnored weak var remoteOwner:Transport?
     var mini:MiniSession?
     var resumedVideo:MiniResume?
+    private(set) var audioBarSession:AudioBarPolicy.Session?
+    private var audioBarAllowed:Bool {
+        ready && !privacy.locked && !temporaryListening &&
+            !UserDefaults.standard.bool(forKey:"privateMode") &&
+            UserDefaults.standard.object(forKey:AudioBarPolicy.enabledKey) as? Bool != false
+    }
+    func clearAudioBar() { audioBarSession = nil }
+    func startAudioBar(listenerID:UUID?) {
+        clearAudioBar()
+        guard let listenerID,audioBarAllowed else { return }
+        audioBarSession = .init(id:listenerID,scope:historyScope,bookmark:nil)
+    }
+    func retainAudioBar(_ entry:AudioBarPolicy.Session) {
+        guard audioBarAllowed,let bookmark = entry.bookmark,!bookmark.playing,
+              entry.scope.accepts(historyScope,loggedIn:account?.id),activeVideo == nil,
+              mini == nil,pictureOwner == nil else { return }
+        audioBarSession = entry
+    }
+    func canUseAudioBar(_ entry:AudioBarPolicy.Session) -> Bool {
+        guard audioBarAllowed,!showLogin,activeVideo == nil,mini == nil,pictureOwner == nil,
+              resumedVideo == nil,sleepFinished == nil,let current = audioBarSession,
+              current.accepts(id:entry.id,scope:historyScope,user:account?.id,locked:privacy.locked)
+        else { return false }
+        return current.bookmark != nil || (listener.audioBarID == current.id && listener.audioBarPoint != nil)
+    }
+    func dismissAudioBar(_ entry:AudioBarPolicy.Session) {
+        guard canUseAudioBar(entry) else { return }
+        if entry.bookmark == nil { listener.pause() }
+        clearAudioBar()
+    }
+    func enterAudioBar(_ entry:AudioBarPolicy.Session,play:Bool) {
+        guard canUseAudioBar(entry) else { return }
+        if let point = entry.bookmark {
+            // Adopt on explicit activation. Leaving a video must not write
+            // every watched BV into the persistent listening queue.
+            if !shelf.queue.contains(where:{ $0.key == point.item.key }) {
+                shelf.queue.append(point.item)
+                save()
+            }
+            listener.watchLater = false
+            listener.start(point.item,library:self,audioOnly:true,jump:point.position,part:point.item.cid,
+                           forcedPlay:play,online:point.online,selectedEpisode:true)
+        }
+        openListenTab()
+    }
     func closeMini(_ session:MiniSession) {
         guard mini?.id == session.id,session.engine.seat.take(session.id,detail:nil) else { return }
         mini = nil
@@ -253,6 +298,7 @@ private struct Shelf: Codable {
     }
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
         if scope != historyScope {
+            clearAudioBar()
             if let active = activeVideo,active.inPictureInPicture || active.requestingPicture { active.stop() }
             if let mini { closeMini(mini) }
             captionShelf.switchTo(nil)
@@ -486,6 +532,7 @@ private struct Shelf: Codable {
         select(account)
     }
     func select(_ user: Account?) {
+        clearAudioBar()
         if let mini { closeMini(mini) }
         if account?.id != user?.id {
             pictureOwner?.delegate.engine.stop()
@@ -727,6 +774,10 @@ private struct Shelf: Codable {
     }
     func resumeListenerOnEntry() {
         guard ready,tab == 3 else { return }
+        if let pending = audioBarSession,pending.bookmark != nil,canUseAudioBar(pending) {
+            enterAudioBar(pending,play:false)
+            return
+        }
         let prefs = UserDefaults.standard
         guard let (saved,position) = listenStartup.begin(
             enabled:prefs.bool(forKey:"listenVideoAutoResume"),

@@ -3472,11 +3472,19 @@ struct DetailPlayer: View {
             fullScreen:!expanded && engine.inFullScreen,
             pictureInPicture:engine.inPictureInPicture,
             handedOff:library.pictureOwner?.delegate.engine === engine)
+        // Commit only on the detail's own explicit back action. Temporary
+        // disappearances, cancelled pushes and other window owners never
+        // replace the bar. Capture before disconnection changes the route.
+        let shouldOffer = handoff == .stop && phase == .active && leavingDetail &&
+            miniRequest == false && portraitReturn == nil && portraitPending == nil
+        let pending = shouldOffer ? engine.audioBarOnExit(seat:token,
+            navigating:relatedRoute != nil || descriptionRoute != nil) : nil
         if handoff == .stop { engine.dlna.disconnect() }
         guard handoff == .stop,!handOffToMini(),engine.seat.leave(token,to:nil) else { return }
         rememberDeparture()
         departure.cancel()
         engine.stop()
+        if let pending { library.retainAudioBar(pending) }
     }
 
     private var playbackBindings:some View {
