@@ -7730,10 +7730,10 @@ private func checkOfficialMasks() throws {
     let reflected = window.drawing(at:0.3)?.placed(in:rect,flip:horizontal)
     check(reflected?.allows(CGPoint(x:108,y:50)) == false && reflected?.allows(CGPoint(x:80,y:50)) == true &&
           reflected?.allows(CGPoint(x:108,y:8)) == true,"the official matte reflects with the video and retains letterboxes")
-    let edge = CGRect(x:0.125,y:0.25,width:0.25,height:0.125)
+    let sampleEdge = CGRect(x:0.125,y:0.25,width:0.25,height:0.125)
     let both = VideoFlip(horizontal:true,vertical:true)
-    check(horizontal.sample(edge).minX == 0.625 && horizontal.sample(edge).minY == 0.25 &&
-          both.sample(edge).minY == 0.625 && both.sample(both.sample(edge)) == edge,"glow samples the reflected source edges")
+    check(horizontal.sample(sampleEdge).minX == 0.625 && horizontal.sample(sampleEdge).minY == 0.25 &&
+          both.sample(sampleEdge).minY == 0.625 && both.sample(both.sample(sampleEdge)) == sampleEdge,"glow samples the reflected source edges")
     check(both.enabled && both.x == -1 && both.y == -1 && !VideoFlip().enabled,"axes are independent and reset together")
     func permit(_ custom:Bool = true,_ ordinary:Bool = true,_ remote:Bool = false,_ picture:Bool = false,_ q:Int = 80) -> Bool {
         VideoFlip.available(custom:custom,ordinary:ordinary,remote:remote,picture:picture,quality:q)
