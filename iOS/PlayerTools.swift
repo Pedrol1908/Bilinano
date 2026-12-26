@@ -18,6 +18,7 @@ struct BulletPreferences: View {
     @AppStorage("dmFixedVelocity") private var fixedVelocity = false
     @AppStorage("dmStaticToScroll") private var staticToScroll = false
     @AppStorage("dmArea") private var area = 1.0
+    @AppStorage("dmPortraitArea") private var portraitArea = PortraitDanmakuFrame.Mode.above.rawValue
     @AppStorage("dmMerge") private var merge = true
     @AppStorage("dmWindow") private var window = 15
     @AppStorage("dmCount") private var count = 2
@@ -79,6 +80,16 @@ struct BulletPreferences: View {
                 }
                 .accessibilityIdentifier("danmaku-font-weight")
                 control("显示区域",$area,0.2...1)
+                Picker("竖屏连播弹幕区域",selection:$portraitArea) {
+                    Text("视频画面").tag(PortraitDanmakuFrame.Mode.video.rawValue)
+                    Text("视频上方").tag(PortraitDanmakuFrame.Mode.above.rawValue)
+                    Text("全屏").tag(PortraitDanmakuFrame.Mode.full.rawValue)
+                }
+                .accessibilityIdentifier("danmaku-portrait-area")
+                if portraitArea == PortraitDanmakuFrame.Mode.above.rawValue {
+                    Text("横屏视频优先铺满画面上方的空白，空间不足时回到视频画面。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             timingControls
             Section("隐藏弹幕") {
@@ -111,6 +122,7 @@ struct BulletPreferences: View {
                 fixedVelocity = false
                 staticToScroll = false
                 area = 1
+                portraitArea = PortraitDanmakuFrame.Mode.above.rawValue
                 opacity = 0.9
             }
         }.navigationTitle("弹幕设置")
@@ -303,6 +315,25 @@ struct SendBullet: View {
     @Environment(\.dismiss) private var close
     @State private var text = ""
     @State private var color = 0xFFFFFF
+    @State private var vipTarget:BulletWindow.Source?
+    @AppStorage("privateMode") private var privateMode = false
+    private var paletteTarget:BulletWindow.Source? {
+        guard !privateMode,!library.privacy.locked,validRepeat,let id = library.account?.id,id == owner,
+              let target,target == engine.postingTarget(for:item,user:id),
+              target.scope?.accepts(library.historyScope,loggedIn:id) == true else { return nil }
+        return target
+    }
+    private var vip:Bool { vipTarget != nil && vipTarget == paletteTarget }
+    private var paint:DanmakuColorPolicy.Post? { DanmakuColorPolicy.Post(color,vip:vip) }
+    private func loadPalette(_ source:BulletWindow.Source?) async {
+        guard !Task.isCancelled else { return }
+        vipTarget = nil
+        guard let source,let scope = source.scope,source == paletteTarget,
+              let nav = try? await Service.shared.scopedRequest(.getNavInfo,[:],scope:scope),
+              !Task.isCancelled,source == paletteTarget,DanmakuColorPolicy.vip(nav,owner:scope.primary)
+        else { return }
+        vipTarget = source
+    }
     @State private var size = 25
     @State private var mode = 1
     @State private var sending = false
@@ -311,15 +342,13 @@ struct SendBullet: View {
         NavigationStack {
             Form {
                 Section("视频时间 " + Format.clock(Int(time))) {
-                    TextField("发一条弹幕",text:$text,axis:.vertical).lineLimit(1...3)
+                    TextField(library.account == nil ? "登录后发送弹幕" : "发个友善的弹幕见证当下",
+                              text:$text,axis:.vertical).lineLimit(1...3)
                     Picker("位置",selection:$mode) {
                         Text("滚动").tag(1); Text("顶部").tag(5); Text("底部").tag(4)
                     }
                     Picker("字号",selection:$size) { Text("小").tag(18); Text("标准").tag(25) }
-                    Picker("颜色",selection:$color) {
-                        Text("白色").tag(0xFFFFFF); Text("红色").tag(0xFF0000); Text("蓝色").tag(0x00A1D6)
-                        Text("橙色").tag(0xFF9900); Text("粉色").tag(0xFF6699)
-                    }
+                    DanmakuColorView(selection:$color,vip:vip)
                 }
                 if let restriction = engine.bulletSendingRestriction { Text(restriction).foregroundStyle(.red) }
                 else if let message { Text(message).foregroundStyle(.red) }
@@ -328,7 +357,8 @@ struct SendBullet: View {
                     ToolbarItem(placement:.cancellationAction) { Button("取消") { close() }.disabled(sending) }
                     ToolbarItem(placement:.confirmationAction) {
                         Button(repeatSelection == nil ? "发送" : "确认跟发") { Task { await send() } }
-                            .disabled(!validRepeat || sending || text.trimmed.isEmpty || engine.bulletSendingRestriction != nil)
+                            .disabled(!validRepeat || sending || paint == nil || text.trimmed.isEmpty ||
+                                      library.account == nil || engine.bulletSendingRestriction != nil)
                     }
                 }
         }.interactiveDismissDisabled(sending).presentationDetents([.medium,.large])
@@ -339,6 +369,7 @@ struct SendBullet: View {
             target = engine.postingTarget(for:item,user:me.id)
             time = engine.clock
         }
+        .task(id:paletteTarget) { [source = paletteTarget] in await loadPalette(source) }
     }
     private func send() async {
         guard !sending else { return }
@@ -349,16 +380,20 @@ struct SendBullet: View {
             return
         }
         sending = true; defer { sending = false }
-        let params = ["oid":String(item.cid),"aid":String(item.aid),"type":"1","msg":text.trimmed,"progress":String(progress),
-                      "color":String(color),"fontsize":String(size),"mode":String(mode),"pool":"0","plat":"1"]
+        guard let paint,!text.trimmed.isEmpty else { message = "请检查弹幕文字和颜色"; return }
+        var params = ["oid":String(item.cid),"aid":String(item.aid),"type":"1","msg":text.trimmed,"progress":String(progress),
+                      "fontsize":String(size),"mode":String(mode),"pool":"0","plat":"1"]
+        for (key,value) in paint.fields { params[key] = value }
         do {
             let data = try await Service.shared.scopedRequest(.sendDanmaku,params,scope:scope)
             guard !Task.isCancelled,library.account?.id == me.id,target == engine.postingTarget(for:item,user:me.id) else {
                 close()
                 return
             }
-            engine.echoBullet(.confirmed(data,text:text.trimmed,time:Double(progress)/1000,mode:mode,
-                size:size,color:color,uid:me.id),target:target)
+            var echo = Bullet.confirmed(data,text:text.trimmed,time:Double(progress)/1000,mode:mode,
+                size:size,color:paint.rgb,uid:me.id)
+            echo.vipGradient = paint.gradient
+            engine.echoBullet(echo,target:target)
             close()
         } catch {
             guard !Task.isCancelled,target == engine.postingTarget(for:item,user:me.id) else { return }

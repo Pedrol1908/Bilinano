@@ -4608,6 +4608,18 @@ private final class StereoTap {
         // existing playback monitor also catches AVKit's delayed layout pass.
         bulletPlacement = next
     }
+    var portraitBulletFrame:PortraitDanmakuFrame? {
+        guard portraitPager,!inPictureInPicture,let display,let overlay = display.contentOverlayView,
+              let viewport = display.parent as? PlayerViewport,let host = viewport.viewIfLoaded,
+              let window = host.window,overlay.window === window else { return nil }
+        // Track these changes while paused too. convert applies pan and zoom
+        // once, including the player's own fit/crop transform.
+        _ = (zoomScale,zoomPanX,zoomPanY,frameMode)
+        let rect = host.convert(bulletBounds,from:overlay)
+        let inset = host.convert(CGPoint(x:0,y:window.safeAreaInsets.top),from:window).y
+        return PortraitDanmakuFrame(video:rect,landscape:(videoPresentationAspect ?? 0) > 1,
+                                     safeTop:max(host.safeAreaInsets.top,inset))
+    }
     var bulletBounds:CGRect {
         guard let display,let overlay = display.contentOverlayView else { return .zero }
         // Read the observed placement while paused. Use live bounds on the

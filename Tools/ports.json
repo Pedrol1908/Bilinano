@@ -2265,5 +2265,24 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoActionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoCardLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoItemPolicyTest.kt"
+  ],
+  "DanmakuColorPolicy.swift DanmakuColorView.swift Danmaku.swift Watch.swift PlaybackUI.swift PlayerTools.swift Transport.swift Preferences.swift DanmakuRenderView.swift": [
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuParser.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuProto.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuTypeFilterPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuViewportPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuColorOptions.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSendDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/DanmakuViewportHost.kt",
+    "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/render/draw/text/TextDrawItem.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuTypeFilterPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuViewportPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicyTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/DanmakuProtoPolicyTest.kt"
   ]
 }

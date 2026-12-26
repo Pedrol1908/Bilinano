@@ -277,6 +277,7 @@ private struct DanmakuCanvas:View {
         let media = pulse.specialTime(moving:state.motion,jump:state.jump,media:clock.media)
         BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.bulletChrome,
+            portraitFrame:engine.portraitBulletFrame,
             hotVotes:engine.portraitPager || state.release ? nil : engine.hotDanmakuVotes,
             hotVoteRevision:engine.hotVoteRevision,
             hotCanSend:!engine.offline && engine.bulletSendingRestriction == nil && !engine.inPictureInPicture,

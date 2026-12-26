@@ -29,6 +29,7 @@ struct Bullet: Sendable, Equatable {
     // Only PlayerTools' scoped send acknowledgement creates a local echo.
     // This is transient. Cached protobuf/XML carries no local account ID.
     var localMID:Int?
+    var vipGradient = false
     var special:Bool { advanced != nil || bas != nil }
     var rawText:String { originalText ?? text }
     func mine(_ mid:Int) -> Bool {
@@ -128,6 +129,7 @@ private struct Reader {
             case 9: if weighted { b.weight = max(0,Int(Int32(truncatingIfNeeded:f.value))) }
             case 12: if f.bytes.count <= 20 { stringID = Bullet.validID(String(decoding:f.bytes,as:UTF8.self)) }
             case 15: b.likes = max(0,f.value)
+            case 24: b.vipGradient = f.value == DanmakuColorPolicy.gradientCode
             case 28: b.duplicateCount = max(1,f.value)
             case 29:
                 // An invalid or repeated self marker cannot authorize recall.
@@ -140,6 +142,7 @@ private struct Reader {
         if b.mode == 9 && !bas.admit(content.count) { return nil }
         guard content.count <= 65_536,let value = String(data:content,encoding:.utf8),
               b.decodeContent(value) else { return nil }
+        if b.special { b.vipGradient = false }
         return b
     }
 }

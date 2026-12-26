@@ -11747,5 +11747,55 @@ func checkRelatedVideoCards884() {
 }
 checkRelatedVideoCards884()
 
+
+func danmakuFilters885() {
+    typealias Palette = DanmakuColorPolicy
+    check(Palette.colors.count == 14 && Set(Palette.colors.map(\.id)).count == 14 &&
+          Palette.colors[1].id == 0xFE0302 && Palette.colors[9].id == 0x4266BE,"885 sender palette")
+    check(Palette.parse("  #abcDeF  ") == 0xABCDEF && Palette.parse("000000") == 0 &&
+          Palette.parse("#fff") == nil && Palette.parse("#FF000000") == nil &&
+          Palette.parse("++1234") == nil,"885 custom RGB accepts six hex digits only")
+    let member = Wire(["isLogin":true,"mid":87,"vip":["status":1]] as [String:Any])
+    check(Palette.vip(member,owner:87) && !Palette.vip(member,owner:88) &&
+          !Palette.vip(Wire(["isLogin":true,"mid":87,"vip":["status":0]] as [String:Any]),owner:87),
+          "885 membership must match the posting user")
+    check(Palette.Post(-1,vip:false) == nil && Palette.Post(-2,vip:true) == nil &&
+          Palette.Post(0x1000000,vip:true) == nil,"885 reject unauthorized or invalid color")
+    check(Palette.Post(-1,vip:true)?.fields == ["color":"16777215","colorful":"60001"] &&
+          Palette.Post(0xFFFFFF,vip:true)?.fields == ["color":"16777215"] &&
+          Palette.Post(0,vip:false)?.fields == ["color":"0"],"885 never post the sentinel")
+    func parse(_ mode:UInt8,_ text:String,first:UInt8 = 0xE1) -> Bullet? {
+        let body = [UInt8(24),mode,58,UInt8(text.utf8.count)] + Array(text.utf8)
+        let flags:[UInt8] = [0xC0,1,first,0xD4,3]
+        let bytes = Data([UInt8(10),UInt8(body.count+flags.count)] + body + flags)
+        return (try? Danmaku.parse(bytes))?.first
+    }
+    guard let rainbow = parse(1,"text"),let plain = parse(1,"text",first:0xE0),
+          let authored = parse(7,"[1,1,\"\",3,\"ok\"]") else {
+        check(false,"885 protobuf field 24"); return
+    }
+    check(rainbow.vipGradient && rainbow.color == 0xFFFFFF && !plain.vipGradient &&
+          !authored.vipGradient,"885 gradual color belongs to ordinary text")
+    let hidden = BulletOptions(color:true,merge:false).visible([rainbow,plain,authored])
+    check(hidden == [plain,authored] && BulletOptions(advanced:false).visible([authored]).isEmpty,
+          "885 white gradient filtered independently of advanced text")
+    check(BulletOptions(scroll:true,merge:false).visible([rainbow,authored]) == [authored] &&
+          BulletOptions(color:true).visible([rainbow,plain]) == [plain],"885 filter before merge")
+    let frame = PortraitDanmakuFrame(video:CGRect(x:0,y:290.8,width:400,height:225),landscape:true,safeTop:44)
+    let size = CGSize(width:400,height:820)
+    let above = frame.area(mode:1,size:size,top:24,bottom:760,line:25)
+    check(above?.rect == CGRect(x:0,y:44,width:400,height:246) && above?.fill == true,
+          "885 upper band respects notch and uses the whole available height")
+    check(frame.area(mode:0,size:size,top:0,bottom:820,line:25)?.rect == frame.video &&
+          frame.area(mode:2,size:size,top:64,bottom:760,line:25)?.rect == CGRect(x:0,y:64,width:400,height:696),
+          "885 viewport and full-screen stay distinct")
+    let zoom = PortraitDanmakuFrame(video:CGRect(x:-200,y:58,width:800,height:450),landscape:true,safeTop:44)
+    let fallback = zoom.area(mode:1,size:size,top:0,bottom:800,line:25)
+    check(fallback?.rect == CGRect(x:0,y:58,width:400,height:450) && fallback?.fill == false &&
+          zoom.area(mode:1,size:CGSize(width:800,height:400),top:0,bottom:400,line:25) == nil,
+          "885 insufficient letterbox falls back to clipped video only on portrait pager")
+}
+danmakuFilters885()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

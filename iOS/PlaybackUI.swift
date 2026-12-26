@@ -1470,6 +1470,8 @@ struct BulletOverlay: View {
     var videoBounds:CGRect = .zero
     var hits:BulletHitMap? = nil
     var chrome = BulletChrome()
+    var portraitFrame:PortraitDanmakuFrame? = nil
+    @AppStorage("dmPortraitArea") private var portraitArea = PortraitDanmakuFrame.Mode.above.rawValue
     var hotVotes:[String:DanmakuVote]? = nil
     var hotVoteRevision:UInt = 0
     var hotCanSend = false
@@ -1545,11 +1547,12 @@ struct BulletOverlay: View {
             fixedVelocity:fixedVelocity,staticToScroll:staticToScroll,displayScale:Double(displayScale),
             playbackRate:playbackRate)
         // Capture this frame's order here, before Canvas schedules drawing.
+        let portraitMode = portraitArea
         let issued = DispatchTime.now().uptimeNanoseconds
         Canvas { context,size in
             guard let timeline,let special,size.width > 0,size.height > 0 else { return }
             draw(timeline,hot:hot,issued:issued,in:&context,size:size,clock:clock,special:special,owner:owner,
-                 timing:flow.timing(width:Double(size.width)),face:face)
+                 flow:flow,face:face,portraitMode:portraitMode)
         }
         .overlay {
             if let special,!special.items.isEmpty || (owner != nil && (timeline?.advanced.count ?? 0) > 0) {
@@ -1582,12 +1585,17 @@ struct BulletOverlay: View {
 
     private func draw(_ timeline:BulletPresentation,hot:HotDanmakuBar.Settings?,issued:UInt64,in context:inout GraphicsContext,size:CGSize,
                       clock:DanmakuPlaybackTime,special:TimedDanmakuWindow<Bullet>.Frame,owner:UUID?,
-                      timing:DanmakuFlow.Timing,face:Int) {
+                      flow:DanmakuFlow,face:Int,portraitMode:Int) {
         var visibleCount = 0
         let cursor = clock.ordinaryCursor
-        let viewport = Double(size.width)
         let fontScale = max(0.6,min(scale,2.0))
-        let available = chrome.band(size.height)
+        let original = chrome.band(size.height)
+        let region = portraitFrame?.area(mode:portraitMode,size:size,top:original.top,
+            bottom:original.bottom,line:25*fontScale)
+        let available = region.map { BulletChrome.Band(top:$0.rect.minY,bottom:$0.rect.maxY) } ?? original
+        let bounds = region?.rect ?? CGRect(origin:.zero,size:size)
+        let viewport = Double(bounds.width)
+        let timing = flow.timing(width:viewport)
         let bar = HotDanmakuBar.draw(hot,index:timeline.hot,time:clock.media,band:available,
                                      width:Double(size.width),line:25*fontScale,context:context)
         if let hotOwner = hot?.owner ?? owner {
@@ -1595,12 +1603,14 @@ struct BulletOverlay: View {
         }
         visibleCount += bar.layout.entries.count
         let band = BulletChrome.Band(top:available.top+bar.slot,bottom:available.bottom)
-        let lanes = max(1,min(10,Int(band.height * max(0.2,min(area,1.0)) / (25*fontScale)) - 1))
+        let share = region?.fill == true ? 1.0 : max(0.2,min(area,1.0))
+        let lanes = max(1,min(10,Int(band.height * share / (25*fontScale)) - 1))
         var occupied = Array(repeating:DanmakuLane(),count:lanes)
         var fixed = [4: -1.0,5: -1.0]
         var drawn:[BulletHitMap.Hit] = []
         var standard = context
-        let placement = officialMask?.placed(in:videoBounds,flip:videoFlip)
+        if let region { standard.clip(to:Path(region.rect)) }
+        let placement = officialMask?.placed(in:portraitFrame?.video ?? videoBounds,flip:videoFlip)
         if let mask = placement {
             // The SVG is a visibility matte. Letterboxes stay untouched.
             standard.clipToLayer { layer in
@@ -1620,8 +1630,19 @@ struct BulletOverlay: View {
         let normal = DanmakuTypeface.weight(face)
         let emphasized = DanmakuTypeface.weight(max(8,face)) // preserve plugin emphasis
         func styled(_ row:Bullet) -> Text {
-            Text(row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
-                weight:row.bold ? emphasized : normal)).foregroundColor(Color(pai:row.color))
+            let label = Text(row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
+                weight:row.bold ? emphasized : normal))
+            return row.vipGradient ? label : label.foregroundColor(Color(pai:row.color))
+        }
+        func paintText(_ row:Bullet,_ text:GraphicsContext.ResolvedText,at center:CGPoint,width:CGFloat) {
+            var label = text
+            if row.vipGradient,width > 0 {
+                // Anchor the gradient to the moving glyphs, including when frozen.
+                label.shading = .linearGradient(Gradient(colors:DanmakuColorPolicy.stops.map { Color(pai:$0) }),
+                    startPoint:CGPoint(x:center.x-width/2,y:center.y),
+                    endPoint:CGPoint(x:center.x+width/2,y:center.y))
+            }
+            standard.draw(label,at:center)
         }
         for row in timeline.active(at:cursor,duration:timing.lookback) {
             if bar.layout.hides(row) { continue }
@@ -1641,30 +1662,33 @@ struct BulletOverlay: View {
                 fixed[row.mode] = row.start + timing.pinned
                 let wanted = row.mode == 4 ? band.bottom-32 : band.top+16
                 guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
-                center = CGPoint(x:size.width/2,y:y)
+                center = CGPoint(x:bounds.midX,y:y)
             } else {
                 let width = Double(metrics.width)
                 guard let lane = occupied.firstIndex(where:{
                     $0.accepts(at:row.start,width:width,reverse:backwards,viewport:viewport,duration:timing.scroll)
                 }) else { continue }
                 occupied[lane] = DanmakuLane(start:row.start,width:width,reverse:backwards)
-                let distance = size.width + metrics.width
-                let x = size.width + metrics.width/2 - distance * CGFloat(progress)
+                let distance = bounds.width + metrics.width
+                let x = bounds.width + metrics.width/2 - distance * CGFloat(progress)
                 let wanted = band.top + Double(lane+1) * 23 * fontScale
                 guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
-                center = CGPoint(x:row.mode == 6 ? size.width-x : x,y:y)
+                center = CGPoint(x:row.mode == 6 ? bounds.maxX-x : bounds.minX+x,y:y)
             }
             if let frozen,row == frozen.row { continue }
-            standard.draw(resolved,at:center)
+            paintText(row,resolved,at:center,width:metrics.width)
             visibleCount += 1
             if owner != nil {
                 let rect = CGRect(x:center.x-metrics.width/2,y:center.y-metrics.height/2,width:metrics.width,height:metrics.height)
-                drawn.append(.init(rect:rect.insetBy(dx:-2,dy:-3),row:row))
+                let hit = rect.insetBy(dx:-2,dy:-3)
+                let clipped = region.map { hit.intersection($0.rect) } ?? hit
+                if !clipped.isEmpty { drawn.append(.init(rect:clipped,row:row)) }
             }
         }
         if let frozen {
             let center = CGPoint(x:frozen.rect.midX,y:frozen.rect.midY)
-            standard.draw(styled(frozen.row),at:center)
+            let label = standard.resolve(styled(frozen.row))
+            paintText(frozen.row,label,at:center,width:label.measure(in:CGSize(width:6000,height:120)).width)
             // The player may stay paused after dismissal without another frame.
             drawn.append(frozen)
             visibleCount += 1

@@ -28,7 +28,7 @@ enum ConfigProfile {
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords",CaptionPalette.textKey,CaptionPalette.strokeKey],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmFontWeight","dmDuration","dmArea",
             "dmMerge","dmWindow","dmCount","dmSuppress","dmWeight","dmAdvanced","dmInteractiveCommands","dmOffset","dmTap","dmHotBar",
-            "dmSpeed","dmStaticDuration","dmFixedVelocity","dmStaticToScroll","dmRefreshMode","dmOfficialMask"],
+            "dmSpeed","dmStaticDuration","dmFixedVelocity","dmStaticToScroll","dmRefreshMode","dmPortraitArea","dmOfficialMask"],
         "comments":["commentPreviewVisible","commentPreviewLimit","subReplyThreadedEnabled","showVideoDetailCommentCount","videoBackToTop"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
     static let allowed = Set(sections.values.flatMap { $0 })
@@ -97,7 +97,7 @@ enum ConfigProfile {
                 } else if key == "doubleTapForwardSeconds" || key == "doubleTapBackwardSeconds" {
                     if let n = Int(raw.text),n == 0 || PlayerTap.choices.contains(n) { values[key] = n }
                 } else if let accepted = ["miniPlayerMode":[0,1,2,3],"phoneExpansion":[0,1,2,3],"nextVideoPrompt":[0,1,2],
-                            "videoAmbientStrength":[0,1,2],"dmRefreshMode":[0,1,2],"dmFontWeight":Array(1...9),"playerControlsTimeout":[-1,0,8,15,30],"playerCollapseMode":Array(0...8)][key] {
+                            "videoAmbientStrength":[0,1,2],"dmRefreshMode":[0,1,2],"dmPortraitArea":[0,1,2],"dmFontWeight":Array(1...9),"playerControlsTimeout":[-1,0,8,15,30],"playerCollapseMode":Array(0...8)][key] {
                     if let n = Int(raw.text),accepted.contains(n) { values[key] = n }
                 } else if key == "quality" {
                     if Pai.quality[raw.int] != nil { values[key] = raw.int }
