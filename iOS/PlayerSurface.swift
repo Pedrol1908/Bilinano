@@ -1,6 +1,9 @@
 // GPL-3.0 · BiliPai portrait / expanded controls, chapter progress and Videoshot.
 import SwiftUI
 import AVKit
+import UIKit
+import CoreText
+import CoreImage.CIFilterBuiltins
 
 private extension PlayerShots.Frame {
     func crop(_ image:CGImage,aspect:Double?) -> CGImage? {
@@ -239,6 +242,7 @@ private struct PlayerHeaderStatus:View {
 struct PlayerHeaderActions {
     let reactions:VideoResponseState?
     let logged,busy,comments:Bool
+    let share:(() -> Void)?
     let perform:(PlayerHeaderItem) -> Void
     let openChapters:() -> Void
     let choose:(FullscreenMenu.Item) -> Void
@@ -359,7 +363,11 @@ private struct FullPlayerHeader:View {
     }
     @ViewBuilder private func control(_ slot:PlayerHeaderItem) -> some View {
         let (title,icon) = label(slot)
-        if slot == .share || slot == .handoff {
+        if slot == .share,let share = actions.share {
+            Button { reveal(); share() } label: { Label(title,systemImage:icon) }
+                .accessibilityLabel(title)
+                .accessibilityIdentifier("pai-fullscreen-share")
+        } else if slot == .share || slot == .handoff {
             if let url = (slot == .share ? item.link : positionURL) {
                 ShareLink(item:url) { Label(title,systemImage:icon) }.accessibilityLabel(title)
             }
@@ -558,7 +566,9 @@ struct PlayerSurface: View {
                 button(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                        engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
                 button("captions.bubble", "字幕与语言",captions)
-                if let url = item.link {
+                if let share = fullActions.share {
+                    button("square.and.arrow.up","分享视频",share)
+                } else if let url = item.link {
                     ShareLink(item:url) { Image(systemName:"square.and.arrow.up").frame(width:40,height:40) }
                         .accessibilityLabel("分享视频")
                 }
@@ -567,7 +577,9 @@ struct PlayerSurface: View {
                 if compact {
                     Button(engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
                     Button("字幕与语言",action:captions)
-                    if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
+                    if let share = fullActions.share {
+                        Button("分享视频",systemImage:"square.and.arrow.up",action:share)
+                    } else if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
                 }
                 MirrorMenu(engine:engine)
                 PlayerChromeSettings()
@@ -1026,5 +1038,143 @@ struct PlayerChapters: View {
                 ProgressView(value:chapter.fraction(engine.clock)).padding(.horizontal,9).accessibilityHidden(true)
             }
         }
+    }
+}
+
+// VideoShareCardService.renderVideoShareCardBitmap. All coordinates are pixels,
+// independent of the current screen, appearance, dynamic type or display scale.
+@MainActor enum PlayerShareCard {
+    private static let qrContext = CIContext(options:[.cacheIntermediates:false])
+    private static let textWidth:Double = 804 // 1080 - 2*56 - 136 - 28
+
+    static func render(title:String,meta:String,cover:UIImage,url:URL) throws -> Data {
+        guard title.utf8.count <= 4096,meta.utf8.count <= 4608,!title.utf8.contains(0),!meta.utf8.contains(0),
+              cover.size.width.isFinite,cover.size.height.isFinite,cover.size.width > 0,cover.size.height > 0,
+              let pixels = cover.cgImage,pixels.width > 0,pixels.height > 0,
+              pixels.width <= 16384,pixels.height <= 16384,pixels.width*pixels.height <= 32_000_000
+        else { throw Failure("分享卡片的文字或封面无效") }
+        let code = try qr(url)
+        let rows = try titleLines(title)
+        let detail = meta.components(separatedBy:.newlines).joined(separator:" ").trimmingCharacters(in:.whitespaces)
+        let metaLine:CTLine? = detail.isEmpty ? nil : shortened(detail,attributes:attributes(size:36,white:122))
+        let titleBlock = rows.count * 64
+        let header = titleBlock + (metaLine == nil ? 0 : 18 + 52)
+        let coverTop = 56 + 48 + header + (metaLine == nil ? 36 : 28)
+        let bounds = CGRect(x:0,y:0,width:1080,height:CGFloat(coverTop+544+56))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        format.preferredRange = .standard
+        let card = UIGraphicsImageRenderer(size:bounds.size,format:format).image { output in
+            let context = output.cgContext
+            UIColor.white.setFill()
+            context.fill(bounds)
+            for (index,line) in rows.enumerated() {
+                draw(line,in:context,baseline:104 + index*64)
+            }
+            if let metaLine { draw(metaLine,in:context,baseline:104 + titleBlock + 18) }
+
+            // drawRoundedBitmap maps the complete source to this 16:9 box.
+            // UIImage.draw also applies the original orientation before scaling.
+            context.saveGState()
+            let box = CGRect(x:56,y:CGFloat(coverTop),width:968,height:544)
+            UIBezierPath(roundedRect:box,cornerRadius:28).addClip()
+            context.interpolationQuality = .high
+            cover.draw(in:box)
+            context.restoreGState()
+
+            context.saveGState()
+            let top = 56 + max(0,(header-136)/2)
+            let plate = CGRect(x:888,y:CGFloat(top),width:136,height:136)
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect:plate,cornerRadius:18).fill()
+            context.interpolationQuality = .none
+            context.setShouldAntialias(false)
+            let inset = (136-code.side)/2
+            let target = CGRect(x:CGFloat(888+inset),y:CGFloat(top+inset),
+                                width:CGFloat(code.side),height:CGFloat(code.side))
+            UIImage(cgImage:code.image).draw(in:target)
+            context.restoreGState()
+        }
+        guard let data = card.jpegData(compressionQuality:0.92),!data.isEmpty else {
+            throw Failure("未能生成分享卡片")
+        }
+        return data
+    }
+
+    private static func attributes(size:CGFloat,white:CGFloat) -> [NSAttributedString.Key:Any] {
+        [.font:UIFont.systemFont(ofSize:size,weight:size == 52 ? .bold : .regular),
+         .foregroundColor:UIColor(white:white/255,alpha:1)]
+    }
+    private static func shortened(_ text:String,attributes:[NSAttributedString.Key:Any]) -> CTLine {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:attributes) as CFAttributedString)
+        let dots = CTLineCreateWithAttributedString(NSAttributedString(string:"…",attributes:attributes) as CFAttributedString)
+        return CTLineCreateTruncatedLine(line,textWidth,.end,dots) ?? dots
+    }
+    private static func titleLines(_ raw:String) throws -> [CTLine] {
+        let style = attributes(size:52,white:31)
+        let clean = raw.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:"\r\n",with:"\n")
+        let source = NSAttributedString(string:clean.isEmpty ? " " : clean,attributes:style)
+        let typesetter = CTTypesetterCreateWithAttributedString(source as CFAttributedString)
+        var rows:[CTLine] = []
+        var start = 0
+        while start < source.length && rows.count < 3 {
+            let count = CTTypesetterSuggestLineBreak(typesetter,start,textWidth)
+            guard count > 0,count <= source.length-start else { throw Failure("无法排版视频标题") }
+            if rows.count == 2 && start+count < source.length {
+                let rest = (source.string as NSString).substring(from:start)
+                let pieces = rest.components(separatedBy:.newlines)
+                let last = pieces.count > 1 ? pieces[0] + "…" : rest
+                rows.append(shortened(last,attributes:style))
+                break
+            }
+            rows.append(CTTypesetterCreateLine(typesetter,CFRange(location:start,length:count)))
+            start += count
+        }
+        return rows
+    }
+    private static func draw(_ line:CTLine,in context:CGContext,baseline:Int) {
+        context.saveGState()
+        context.clip(to:CGRect(x:56,y:CGFloat(baseline-52),width:CGFloat(textWidth),height:68))
+        context.translateBy(x:56,y:CGFloat(baseline))
+        context.scaleBy(x:1,y:-1)
+        context.textMatrix = .identity
+        context.textPosition = .zero
+        CTLineDraw(line,context)
+        context.restoreGState()
+    }
+
+    private static func qr(_ url:URL) throws -> (image:CGImage,side:Int) {
+        let address = url.absoluteString
+        // QR contains only the canonical public video link. Never encode a
+        // playback resource, signed cover address, user info or other fields.
+        let pattern = #"^https://www\.bilibili\.com/video/BV[A-Za-z0-9]{10}(?:\?(?:p=[1-9][0-9]{0,18}(?:&t=[0-9]{1,8}(?:\.[0-9]{1,3})?)?|t=[0-9]{1,8}(?:\.[0-9]{1,3})?))?$"#
+        guard address.utf8.count <= 84,address.range(of:pattern,options:.regularExpression) != nil,
+              let components = URLComponents(url:url,resolvingAgainstBaseURL:false)
+        else { throw Failure("分享地址不适用于视频卡片") }
+        for field in components.queryItems ?? [] {
+            if field.name == "t" {
+                guard let seconds = Double(field.value ?? ""),(0...31_536_000).contains(seconds)
+                else { throw Failure("分享时间无效") }
+            } else {
+                guard field.name == "p",let page = Int(field.value ?? ""),page > 0 else { throw Failure("分享分 P 无效") }
+            }
+        }
+        let generator = CIFilter.qrCodeGenerator()
+        generator.message = Data(address.utf8)
+        generator.correctionLevel = "M"
+        guard let output = generator.outputImage,
+              let image = qrContext.createCGImage(output,from:output.extent),
+              image.width == image.height,(21...39).contains(image.width) else {
+            throw Failure("无法为视频生成清晰的二维码")
+        }
+        // QR v1...v5 has 21,25,...,37 modules. Core Image can include a
+        // one-module border. Reserve at least four white modules per side
+        // and never interpolate the matrix to a fractional pixel scale.
+        let modules = image.width
+        let nativeBorder = modules % 4 == 3 ? 1 : 0
+        let factor = min(120/modules,136/(modules+8-2*nativeBorder))
+        guard (modules-2*nativeBorder)%4 == 1,factor >= 3 else { throw Failure("二维码内容过长") }
+        return (image,modules*factor)
     }
 }

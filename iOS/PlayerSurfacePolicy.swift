@@ -660,3 +660,102 @@ struct TimelineDrag {
         }
     }
 }
+
+// VideoSharePolicy and ContentSharePayload.buildPositionShareUrl. Snapshot
+// the playing part and time once, keeping the QR, link and text in agreement.
+// The separate playback handoff uses PlayerHeaderItem.positionURL unchanged.
+struct VideoShareDraft:Hashable,Sendable {
+    let key,bv,title,owner,views:String
+    let cover:URL?
+    let page:Int
+    let milliseconds:Int64
+    private let base:URL
+    private let positioned:URL?
+
+    init?(_ media:Media,parts:[Part],second:Double) {
+        let code = media.bv.trimmed
+        guard media.kind == .video,media.episode == 0,CacheJob.validBV(code) else { return nil }
+        let current:Int
+        if let index = parts.firstIndex(where:{ $0.id == media.cid && media.cid > 0 }) {
+            let page = parts[index].number > 0 ? parts[index].number : index+1
+            guard !parts.indices.contains(where:{ other in
+                other != index && (parts[other].id == media.cid ||
+                    (parts[other].number > 0 ? parts[other].number : other+1) == page)
+            }) else { return nil }
+            current = page
+        } else {
+            // Never attribute a later part's timestamp to the first part.
+            guard parts.count <= 1,parts.isEmpty || media.cid <= 0 else { return nil }
+            current = 1
+        }
+        let path = "https://www.bilibili.com/video/" + code + (current > 1 ? "?p=\(current)" : "")
+        guard let link = URL(string:path) else { return nil }
+        key = media.key
+        bv = code
+        page = current
+        base = link
+        title = Self.singleLine(media.title).or(code)
+        owner = Self.singleLine(media.name)
+        views = media.views > 0 ? Format.count(media.views) : ""
+        cover = CreatorAppearance.image(media.cover)
+        if !parts.isEmpty,media.cid > 0,media.interactive != true,second.isFinite,(0...31_536_000).contains(second),
+           let ms = PlayerClipRange.milliseconds(second),ms > 0 {
+            milliseconds = ms
+            let fraction = ms % 1000
+            var value = String(ms / 1000)
+            if fraction > 0 {
+                var digits = String(1000 + fraction).dropFirst()
+                while digits.last == "0" { digits = digits.dropLast() }
+                value += "." + String(digits)
+            }
+            positioned = URL(string:path + (current > 1 ? "&t=" : "?t=") + value)
+        } else {
+            milliseconds = 0
+            positioned = nil
+        }
+    }
+    var canTime:Bool { positioned != nil }
+    var stamp:String {
+        let seconds = milliseconds / 1000
+        return String(format:"%lld:%02lld",seconds/60,seconds%60)
+    }
+    func url(precise:Bool) -> URL { precise ? (positioned ?? base) : base }
+    func text(precise:Bool) -> String { "【\(title)】\n" + url(precise:precise).absoluteString }
+    var meta:String {
+        var fields = [String]()
+        if !owner.isEmpty { fields.append("UP主：" + owner) }
+        if !views.isEmpty { fields.append("播放：" + views) }
+        return fields.joined(separator:"  ·  ")
+    }
+    private static func singleLine(_ input:String) -> String {
+        var result = ""
+        for scalar in input.unicodeScalars.prefix(1024) {
+            if scalar.properties.isBidiControl { continue }
+            if scalar.properties.generalCategory == .control || CharacterSet.newlines.contains(scalar) {
+                result.append(" ")
+            } else { result.unicodeScalars.append(scalar) }
+        }
+        return result.trimmed
+    }
+    // resolveVideoShareCardFileName. Match the Android 40 UTF-16 unit
+    // limit without splitting graphemes. Never use any URL as a filename.
+    var filename:String {
+        let allowed = CharacterSet.letters.union(.decimalDigits)
+            .union(CharacterSet(charactersIn:"._- 《》【】（）()、，。！？"))
+        var safe = ""
+        var left = 40
+        var spaced = false
+        for character in title {
+            if character == " " && spaced { continue }
+            spaced = character == " "
+            let keep = !spaced && character.unicodeScalars.allSatisfy { allowed.contains($0) }
+            let next = keep ? String(character) : "_"
+            let cost = next.utf16.count
+            guard left >= cost else { break }
+            safe += next
+            left -= cost
+        }
+        let stem = safe.trimmingCharacters(in:CharacterSet(charactersIn:"_")).or(bv)
+        return "BiliPai_share_card_" + stem + ".jpg"
+    }
+}

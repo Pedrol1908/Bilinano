@@ -23,6 +23,227 @@ private struct FullscreenTool:Identifiable {
     }
 }
 
+// VideoShareSheet. Freeze the part and progress at presentation. No files,
+// cookies, playback URLs or account state are handed off to share extensions.
+private struct VideoSharePanel:View {
+    let draft:VideoShareDraft
+    let valid:()->Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var cardMode = false
+    @State private var precise = false
+    @State private var retry = 0
+    @State private var card:Card?
+    @State private var failed:Request?
+    @State private var save = Save.idle
+    @State private var saved:Set<URL> = []
+    @State private var handoff:Delivery?
+    @State private var message = ""
+    @State private var foreground = false
+    @State private var expired = false
+
+    private enum Save { case idle,authorizing,ready,writing }
+    private struct Request:Equatable {
+        let url:URL
+        let retry:Int
+    }
+    private struct Card {
+        let request:Request
+        let jpeg:Data
+        let preview:UIImage
+    }
+    private struct Delivery:Identifiable {
+        let id = UUID()
+        enum Payload { case text(String),card(Data,String,URL) }
+        let payload:Payload
+    }
+    private var address:URL { draft.url(precise:precise) }
+    private var request:Request { Request(url:address,retry:retry) }
+    private var currentCard:Card? { cardMode && card?.request == request ? card : nil }
+    private var active:Bool { !expired && foreground && valid() }
+    private var available:Bool { active && save == .idle && handoff == nil }
+
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("分享方式",selection:$cardMode) {
+                        Text("链接").tag(false)
+                        Text("卡片").tag(true)
+                    }.pickerStyle(.segmented).accessibilityIdentifier("video.share.mode")
+                    if draft.canTime {
+                        Toggle("从 \(draft.stamp) 开始",isOn:$precise)
+                            .accessibilityIdentifier("video.share.time")
+                    }
+                    if cardMode {
+                        cardPreview
+                    } else {
+                        Text(draft.title).font(.headline).lineLimit(4)
+                        if !draft.meta.isEmpty { Text(draft.meta).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                    if draft.page > 1 { Text("第 \(draft.page) 分 P").font(.subheadline) }
+                    Text(verbatim:address.absoluteString).font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("video.share.url")
+                }
+                Section {
+                    if let card = currentCard {
+                        Button("分享卡片和链接",systemImage:"square.and.arrow.up") {
+                            guard available,currentCard?.request == card.request else { return }
+                            handoff = Delivery(payload:.card(card.jpeg,draft.filename,card.request.url))
+                        }.accessibilityIdentifier("video.share.image")
+                        Button(saved.contains(address) ? "已保存到相册" : "保存卡片到相册",systemImage:"photo.badge.plus") {
+                            guard available,currentCard?.request == card.request,!saved.contains(address) else { return }
+                            message = ""
+                            save = .authorizing
+                        }.disabled(saved.contains(address)).accessibilityIdentifier("video.share.save")
+                    } else if !cardMode || failed == request {
+                        Button("分享链接",systemImage:"square.and.arrow.up") {
+                            guard available else { return }
+                            handoff = Delivery(payload:.text(draft.text(precise:precise)))
+                        }.accessibilityIdentifier("video.share.text")
+                    }
+                    Button("复制链接",systemImage:"link") {
+                        guard available else { return }
+                        UIPasteboard.general.string = address.absoluteString
+                        message = "已复制链接"
+                    }.accessibilityIdentifier("video.share.copyURL")
+                    Button("复制 BV 号",systemImage:"doc.on.doc") {
+                        guard available else { return }
+                        UIPasteboard.general.string = draft.bv
+                        message = "已复制 BV 号"
+                    }.accessibilityIdentifier("video.share.copyBV")
+                    Button("在外部打开",systemImage:"arrow.up.forward.app") {
+                        guard available else { return }
+                        let target = address
+                        message = ""
+                        UIApplication.shared.open(target,options:[:]) { opened in
+                            if !opened,available,address == target { message = "无法打开该视频，请复制链接后重试。" }
+                        }
+                    }.accessibilityIdentifier("video.share.open")
+                }
+                if save != .idle { ProgressView("正在保存卡片…") }
+                if !message.isEmpty { Text(message).font(.footnote).accessibilityIdentifier("video.share.status") }
+            }
+            .disabled(!available)
+            .navigationTitle("分享视频").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() }.disabled(save != .idle) }
+        }
+        .interactiveDismissDisabled(save != .idle)
+        .onChange(of:phase,initial:true) { _,next in
+            foreground = next == .active
+            if next == .background || !valid() { invalidate() }
+            else if foreground,save == .ready { save = .writing }
+        }
+        .onChange(of:valid(),initial:true) { _,current in if !current { invalidate() } }
+        .onChange(of:cardMode) { _,enabled in
+            message = ""
+            if !enabled { card = nil; failed = nil }
+        }
+        .onChange(of:precise) { _,_ in message = "" }
+        .task(id:active && cardMode ? request : nil) {
+            guard active,cardMode,currentCard == nil,failed != request else { return }
+            let input = request
+            card = nil
+            failed = nil
+            guard let url = draft.cover else { failed = input; return }
+            let cover = await CardImages.shared.image(url,pixels:1280,creator:true)
+            guard !Task.isCancelled,active,cardMode,request == input else { return }
+            guard let cover,let bytes = try? PlayerShareCard.render(title:draft.title,meta:draft.meta,cover:cover,url:input.url),
+                  let preview = UIImage(data:bytes) else { failed = input; return }
+            card = Card(request:input,jpeg:bytes,preview:preview)
+        }
+        .task(id:save) { await saveCard() }
+        .sheet(item:$handoff) { item in
+            if !expired,valid(),handoff?.id == item.id {
+                Destination(item:item) { failed in
+                    guard handoff?.id == item.id else { return }
+                    handoff = nil
+                    if failed,active { message = "分享未完成，请重试。" }
+                }
+            }
+        }
+    }
+    @ViewBuilder private var cardPreview:some View {
+        if let card = currentCard {
+            Image(uiImage:card.preview).resizable().scaledToFit().accessibilityLabel("分享卡片，\(draft.title)")
+                .accessibilityIdentifier("video.share.preview")
+        } else if failed == request {
+            Text("无法生成卡片，可重试或分享链接。").foregroundStyle(.secondary)
+            if draft.cover != nil {
+                Button("重试生成卡片") { retry += 1 }.accessibilityIdentifier("video.share.retry")
+            }
+        } else { ProgressView("正在生成卡片…") }
+    }
+    private func invalidate() {
+        guard !expired else { return }
+        expired = true
+        handoff = nil
+        card = nil
+        save = .idle
+        dismiss()
+    }
+    private func saveCard() async {
+        guard save == .authorizing || save == .writing else { return }
+        guard !Task.isCancelled,active,let card = currentCard,!saved.contains(address) else {
+            save = .idle
+            return
+        }
+        if save == .authorizing {
+            let status = await PHPhotoLibrary.requestAuthorization(for:.addOnly)
+            guard !Task.isCancelled,!expired,valid(),currentCard?.request == card.request else { return }
+            guard status == .authorized || status == .limited else {
+                message = "请在系统设置中允许添加照片后重试。"
+                save = .idle
+                return
+            }
+            // The permission prompt can temporarily make this scene inactive.
+            save = foreground ? .writing : .ready
+            return
+        }
+        let jpeg = card.jpeg,filename = draft.filename
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = filename
+                PHAssetCreationRequest.forAsset().addResource(with:.photo,data:jpeg,options:options)
+            }
+            guard !Task.isCancelled,!expired,valid(),currentCard?.request == card.request else { return }
+            saved.insert(card.request.url)
+            message = "已保存到相册"
+        } catch {
+            guard !Task.isCancelled,!expired,valid() else { return }
+            message = "卡片保存失败，请检查相册权限或可用空间。"
+        }
+        save = .idle
+    }
+    private struct Destination:UIViewControllerRepresentable {
+        let item:Delivery
+        let done:@MainActor (Bool) -> Void
+        func makeUIViewController(context:Context) -> UIActivityViewController {
+            let controller:UIActivityViewController
+            switch item.payload {
+            case .text(let text):
+                controller = UIActivityViewController(activityItems:[text],applicationActivities:nil)
+            case .card(let jpeg,let name,let url):
+                let image = NSItemProvider()
+                image.suggestedName = name
+                image.registerDataRepresentation(forTypeIdentifier:"public.jpeg",visibility:.all) { complete in
+                    complete(jpeg,nil)
+                    return nil
+                }
+                let items = UIActivityItemsConfiguration(itemProviders:[image,NSItemProvider(object:url as NSURL)])
+                controller = UIActivityViewController(activityItemsConfiguration:items)
+            }
+            controller.completionWithItemsHandler = { _,_,_,error in
+                let failed = error != nil
+                Task { @MainActor in done(failed) }
+            }
+            return controller
+        }
+        func updateUIViewController(_ controller:UIActivityViewController,context:Context) {}
+    }
+}
+
 private struct FullscreenCover:View {
     let tool:FullscreenTool
     let engine:Transport
@@ -671,6 +892,7 @@ struct VideoActionBar: View {
     let laterEnabled: Bool
     let cacheEnabled: Bool
     let shareURL: URL?
+    var onShare:(() -> Void)? = nil
     let onLike: () -> Void
     let onTriple: () -> Void
     let onDislike: () -> Void
@@ -736,7 +958,14 @@ struct VideoActionBar: View {
                 item("pai-action-dislike","点踩",disliked == true ? "已踩" : "点踩",
                      disliked == true ? "hand.thumbsdown.fill" : "hand.thumbsdown",
                      active:disliked == true,selected:disliked == true,enabled:enabled && dislikeEnabled,action:onDislike)
-                if let shareURL {
+                if let onShare {
+                    Button(action:onShare) { face(shareText,"square.and.arrow.up",false) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("pai-action-share")
+                        .accessibilityLabel("分享")
+                        .accessibilityValue(shareText)
+                        .accessibilityHint("打开链接和卡片分享")
+                } else if let shareURL {
                     ShareLink(item:shareURL) { face(shareText,"square.and.arrow.up",false) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("pai-action-share")
@@ -1528,7 +1757,7 @@ struct DetailPlayer: View {
     private var editing:Bool { (area == 1 && !expanded) || detailModal }
     private var detailModal:Bool {
         drawerOpen || commentsOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
-            coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel || fullscreenTool != nil
+            coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel || fullscreenTool != nil || sharingVideo != nil
     }
     private func portraitWindow(_ size:CGSize,inline:CGFloat) -> PortraitWindowMotion? {
         guard custom,!returningVideo,!leavingDetail,phase == .active else { return nil }
@@ -1698,6 +1927,41 @@ struct DetailPlayer: View {
             engine.sessionExit(exitSelection.value).allowsMini(active:engine.supportsMini,
                 navigating:relatedRoute != nil || descriptionRoute != nil,explicit:false)
     }
+    private struct ShareVisit:Identifiable {
+        let id = UUID()
+        let seat:UUID
+        let scope:HistoryScope
+        let draft:VideoShareDraft
+    }
+    @State private var sharingVideo:ShareVisit?
+    private func stillSharing(_ visit:ShareVisit) -> Bool {
+        guard sharingVideo?.id == visit.id,visit.seat == token,engine.seat.detail == token,
+              library.activeVideo === engine,!library.privacy.locked,!library.showLogin,
+              visit.scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !leavingDetail,!engine.inPictureInPicture,!engine.requestingPicture,!engine.controlsLocked,
+              relatedRoute == nil,descriptionRoute == nil,engine.detailConfirmed,
+              let source = engine.source,source.key == visit.draft.key,
+              let current = VideoShareDraft(source,parts:engine.parts,second:0) else { return false }
+        return current.bv == visit.draft.bv && current.page == visit.draft.page
+    }
+    private var videoShareAction:(() -> Void)? {
+        // Do not infer a part number from a partial offline cache, or replace
+        // native sharing for live rooms and season links.
+        guard !engine.offline,entry.kind == .video,entry.episode == 0,CacheJob.validBV(entry.bv),
+              entry.link != nil else { return nil }
+        let key = entry.key,scope = library.historyScope,seat = token
+        return {
+            guard phase == .active,allowsDetailInput,!engine.requestingPicture,!engine.controlsLocked,
+                  ownsEntry,seat == token,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                  let current = engine.source,current.key == key else { return }
+            guard engine.detailConfirmed,let draft = VideoShareDraft(current,parts:engine.parts,
+                    second:engine.ready ? engine.clock : 0) else {
+                engine.notice = "暂时无法确认当前分 P，请稍后再试"
+                return
+            }
+            sharingVideo = ShareVisit(seat:seat,scope:scope,draft:draft)
+        }
+    }
     private var playbackNavigation:some View {
         playbackLayout.navigationBarBackButtonHidden(routesMiniBack).toolbar {
             if !custom,finishRestore != nil || routesMiniBack {
@@ -1707,7 +1971,11 @@ struct DetailPlayer: View {
                 }
             }
             if let url = entry.link {
-                ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if let share = videoShareAction {
+                        Button("分享视频",systemImage:"square.and.arrow.up",action:share)
+                    } else { ShareLink(item:url) }
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { sponsorCompose = true } label: { Image(systemName:"plus.rectangle.on.rectangle") }
@@ -1980,6 +2248,12 @@ struct DetailPlayer: View {
     }
     private var headerPanels:some View {
         playbackData
+            .sheet(item:$sharingVideo) { visit in
+                VideoSharePanel(draft:visit.draft,valid:{ stillSharing(visit) })
+            }
+            .onChange(of:sharingVideo.map { stillSharing($0) }) { _,current in
+                if current == false { sharingVideo = nil }
+            }
             .sheet(item:$fullscreenTool,onDismiss:{
                 guard let pending = poolLogin else { return }
                 poolLogin = nil
@@ -2045,7 +2319,7 @@ struct DetailPlayer: View {
         let key = entry.key, session = library.historyScope.session
         // A system menu can outlive the frame, the current part or the login.
         return PlayerHeaderActions(reactions:reactions,logged:library.account != nil,busy:actionBusy,
-            comments:fullscreenCommentPage != nil,perform:{ item in
+            comments:fullscreenCommentPage != nil,share:videoShareAction,perform:{ item in
                 guard key == engine.source?.key,session == library.historyScope.session,
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
                       phase == .active,engine.seat.detail == token else { return }
@@ -2879,7 +3153,7 @@ struct DetailPlayer: View {
             favoriteEnabled: !engine.offline && !actionBusy,
             laterEnabled: !library.changing.contains(entry.id),
             cacheEnabled: !((fetching || saved) && engine.parts.count < 2),
-            shareURL: entry.link,
+            shareURL: entry.link,onShare:videoShareAction,
             onLike: {
                 guard let request = target else { library.showLogin = true; return }
                 Task { await change(request,follow:nil) }

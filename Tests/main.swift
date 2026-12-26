@@ -9645,5 +9645,85 @@ private func checkPlayerClipRange() {
 }
 checkPlayerClipRange()
 
+// VideoSharePolicyTest and ContentSharePolicyTest.preciseShareKeepsCurrentPartAndUsesOnlyRequestedPosition.
+private func checkVideoShareDraft() {
+    typealias Draft = VideoShareDraft
+    let bv = "BV1aRG46aEnz"
+    let base = "https://www.bilibili.com/video/" + bv
+    var media = Media(Wire(["bvid":bv,"cid":22]))!
+    media.name = " 鹿乃ちゃん "
+    media.title = " Uzi回应送老婆贵价项链 "
+    media.views = 363_000
+    media.cover = " //i0.hdslb.com/bfs/archive/test.jpg "
+    let first = Part(id:11,title:"第一节",duration:180)
+    let third = Part(id:22,title:"第三节",duration:300,number:3)
+    let parts = [first,third]
+    guard let draft = Draft(media,parts:parts,second:125.600) else {
+        check(false,"share payload is available for ordinary video"); return
+    }
+    check(draft.title == "Uzi回应送老婆贵价项链" && draft.owner == "鹿乃ちゃん" &&
+          draft.views == "36.3万" && draft.meta == "UP主：鹿乃ちゃん  ·  播放：36.3万",
+          "trim and join the visible metadata from the current video")
+    check(draft.cover?.absoluteString == "https://i0.hdslb.com/bfs/archive/test.jpg" &&
+          draft.filename == "BiliPai_share_card_Uzi回应送老婆贵价项链.jpg","trusted cover and sanitized image display name")
+    check(draft.page == 3 && draft.key == media.key && draft.bv == bv && draft.canTime &&
+          draft.milliseconds == 125600 && draft.stamp == "2:05","preserve original part numbers even when an intervening part was omitted")
+    check(draft.url(precise:false).absoluteString == base + "?p=3" &&
+          draft.url(precise:true).absoluteString == base + "?p=3&t=125.6" &&
+          draft.text(precise:true) == "【Uzi回应送老婆贵价项链】\n" + base + "?p=3&t=125.6",
+          "the default omits the timestamp and optional precise sharing keeps the current part")
+    media.cid = 11
+    media.views = 0
+    media.title = "鹿乃 翻唱《 我、和我们 》"
+    media.cover = "https://i0.hdslb.com.invalid/private"
+    let start = Draft(media,parts:parts,second:0)
+    check(start?.url(precise:true).absoluteString == base && start?.canTime == false &&
+          start?.filename == "BiliPai_share_card_鹿乃_翻唱《_我、和我们_》.jpg" &&
+          start?.meta == "UP主：鹿乃ちゃん" && start?.cover == nil,"omit page one, absent views and untrusted image hosts")
+    check(draft.key != media.key && draft.url(precise:true).absoluteString == base + "?p=3&t=125.6",
+          "a part change cannot mutate a prepared handoff")
+    for (seconds,suffix) in [(0.001,"0.001"),(0.01,"0.01"),(36.101,"36.101"),(90.0,"90")] {
+        let precise = Draft(media,parts:parts,second:seconds)
+        check(precise?.url(precise:true).absoluteString == base + "?t=" + suffix &&
+              precise?.url(precise:false).absoluteString == base,"timestamp has no padding beyond millisecond precision")
+    }
+    media.name = ""
+    media.title = " \n "
+    let unconfirmed = Draft(media,parts:[],second:125)
+    check(unconfirmed?.canTime == false && unconfirmed?.url(precise:true).absoluteString == base,
+          "missing part metadata never grants a timestamp on page one")
+    check(Draft(media,parts:[first,first],second:2) == nil &&
+          Draft(media,parts:[first,Part(id:23,title:"编号冲突",duration:52,number:1)],second:2) == nil,
+          "ambiguous CID and duplicated page numbers cannot point into other parts")
+    let plain = Draft(media,parts:[],second:.nan)
+    check(plain?.title == bv && plain?.meta == "" && plain?.text(precise:true) == "【" + bv + "】\n" + base &&
+          plain?.canTime == false,"blank titles fall back to BV, empty metadata and invalid time are omitted")
+    media.title = "标题\r\n第二行／测试: \\|*?"
+    let safe = Draft(media,parts:parts,second:-1)
+    check(safe?.text(precise:false).split(separator:"\n").count == 2 &&
+          safe?.filename.contains("/") == false && safe?.filename.contains("\\") == false &&
+          safe?.filename.contains(":") == false && safe?.milliseconds == 0,"shared text and filename contain no injected lines or path separators")
+    media.title = String(repeating:"文",count:60)
+    check(Draft(media,parts:parts,second:5)?.filename == "BiliPai_share_card_" + String(repeating:"文",count:40) + ".jpg",
+          "cap the display name like VideoSharePolicy")
+    media.interactive = true
+    check(Draft(media,parts:parts,second:5)?.canTime == false,"do not imply a timestamp can select an interactive node")
+    media.interactive = false
+    media.cid = 22
+    let ordered = [first,Part(id:22,title:"第二节",duration:300)]
+    check(Draft(media,parts:ordered,second:5)?.page == 2,"use the matched row index when page metadata is absent")
+    media.cid = 33
+    check(Draft(media,parts:parts,second:15) == nil,"never identify a changed CID as the first page")
+    media.episode = 42
+    check(Draft(media,parts:[],second:15) == nil,"the regular video composer does not replace episode sharing")
+    media.episode = 0
+    media.kind = .live
+    check(Draft(media,parts:[],second:15) == nil,"the regular video composer does not replace live sharing")
+    media.kind = .video
+    media.bv = "BV12345678?x"
+    check(Draft(media,parts:[],second:15) == nil,"reject query injection in a BV identifier")
+}
+checkVideoShareDraft()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
