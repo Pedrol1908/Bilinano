@@ -11465,5 +11465,59 @@ func checkReplyThreadPolicy() {
 }
 checkReplyThreadPolicy()
 
+
+func checkPortraitPagerLockAndLoading() {
+    typealias Lock = PortraitPagerLockPolicy
+    let owner = Lock.Owner(bv:"BV1",cid:42)
+    check(owner != nil && Lock.Owner(bv:"BV1",cid:0) == nil && Lock.Owner(bv:"",cid:42) == nil,
+          "portrait lock only targets a resolved video part")
+    check(Lock.retained(owner,current:nil,inPip:false) == owner && !Lock.locked(owner,current:nil,inPip:false),
+          "temporary missing page retains ownership without blocking an unknown surface")
+    check(Lock.retained(owner,current:owner,inPip:false) == owner && Lock.locked(owner,current:owner,inPip:false),
+          "same part remains locked after pager reconstruction")
+    check(Lock.retained(owner,current:Lock.Owner(bv:"BV1",cid:43),inPip:false) == nil,
+          "advancing to a different part clears a portrait lock")
+    check(Lock.retained(owner,current:Lock.Owner(bv:"BV2",cid:42),inPip:false) == nil,
+          "a different video does not inherit the lock")
+    check(Lock.retained(owner,current:owner,inPip:true) == nil && !Lock.locked(owner,current:owner,inPip:true),
+          "picture in picture cancels even a matching lock")
+    check(!Lock.locked(nil,current:nil,inPip:false) && Lock.retained(nil,current:owner,inPip:false) == nil,
+          "an empty lock and an empty page do not lock the pager")
+    check(Lock.userScroll(blocked:false,manipulating:false,scrubbing:false,locked:false)
+          && !Lock.userScroll(blocked:false,manipulating:false,scrubbing:false,locked:true),
+          "portrait screen lock prevents manual paging")
+    check(!Lock.userScroll(blocked:true,manipulating:false,scrubbing:false,locked:false)
+          && !Lock.userScroll(blocked:false,manipulating:true,scrubbing:false,locked:false)
+          && !Lock.userScroll(blocked:false,manipulating:false,scrubbing:true,locked:false),
+          "unlocking never overrides an overlay, gesture or seek")
+    typealias Speed = PlaybackNetworkSpeedPolicy
+    func sample(_ bytes:Int64,_ time:Double,_ count:Int = 1,_ start:Double = 7,_ bitrate:Double = 8192) -> Speed.Sample {
+        Speed.Sample(eventCount:count,started:Date(timeIntervalSince1970:start),
+                     bytes:bytes,time:time,observedBitrate:bitrate)
+    }
+    let base = sample(5000,1)
+    check(Speed.reading(base,after:nil) == Speed.Reading(bytesPerSecond:1024,estimated:true),
+          "first network reading explicitly estimates throughput from observed bits")
+    check(Speed.reading(sample(6024,1.5),after:base) == Speed.Reading(bytesPerSecond:2048,estimated:false),
+          "continuous bytes divided by monotonic seconds override the estimate")
+    check(Speed.reading(sample(5000,2),after:base) == nil && Speed.reading(sample(100,2),after:base) == nil,
+          "stalls and counter resets cannot reuse a stale bitrate")
+    check(Speed.reading(sample(6000,2,2),after:base) == nil && Speed.reading(sample(6000,2,1,8),after:base) == nil,
+          "new log events cannot leak byte deltas from the previous session")
+    check(Speed.reading(sample(6000,1),after:base) == nil && Speed.reading(sample(6000,10),after:base) == nil,
+          "reject nonadvancing clocks or discontinuous readings after suspension")
+    check(Speed.reading(sample(-1,1,1,7,.infinity),after:nil) == nil
+          && Speed.reading(sample(-1,1,1,7,.nan),after:nil) == nil,
+          "invalid bitrate never enters an integer conversion")
+    check(Speed.format(1536) == "1.5 KB/s" && Speed.format(10240) == "10 KB/s"
+          && Speed.format(1572864) == "1.5 MB/s" && Speed.format(0) == nil,
+          "playback throughput uses the upstream KB and MB thresholds")
+    check(Speed.loadingText(" 加载中… ",bytesPerSecond:nil) == "加载中… 0.00 KB/s"
+          && Speed.loadingText("缓冲中",bytesPerSecond:1024,estimated:true) == "缓冲中... 约 1.0 KB/s"
+          && Speed.loadingText("加载中...",bytesPerSecond:1024) == "加载中... 1.0 KB/s",
+          "one ellipsis, explicit estimate and no-data fallback")
+}
+checkPortraitPagerLockAndLoading()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

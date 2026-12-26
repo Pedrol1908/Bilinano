@@ -810,7 +810,7 @@ private struct PlaybackLayers:View {
                     }
                     if nativeFeedback,!engine.busy,!engine.buffering,engine.playing,
                        engine.recoveryHint == nil,!engine.checkingMP4,!engine.requestingPicture {
-                        ProgressView().tint(.white).accessibilityLabel("正在等待首帧")
+                        PlayerLoadingIndicator(engine:engine,label:"正在等待首帧")
                     }
                 }
                 .transition(.opacity)

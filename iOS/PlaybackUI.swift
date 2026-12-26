@@ -3793,9 +3793,11 @@ struct DetailPlayer: View {
                 }.padding().background(.black.opacity(0.75),in:.rect(cornerRadius:12)).allowsHitTesting(false)
                     .accessibilityElement(children:.ignore).accessibilityLabel(hint)
             } else if custom,let message = engine.customLoadingMessage {
-                ProgressView().tint(.white).allowsHitTesting(false).accessibilityLabel(message)
+                PlayerLoadingIndicator(engine:engine,label:message)
+                    .padding(.horizontal,14).padding(.vertical,10)
+                    .background(.black.opacity(0.48),in:.rect(cornerRadius:12)).allowsHitTesting(false)
             } else if !custom && (engine.requestingPicture || engine.busy || engine.buffering) {
-                ProgressView().tint(.white).allowsHitTesting(false)
+                PlayerLoadingIndicator(engine:engine,label:engine.requestingPicture ? "正在开启画中画" : (engine.buffering ? "缓冲中" : "加载中"))
             }
             if !covered,phase == .active,acceptsInput,!returningVideo,engine.seat.detail == token {
                 WeakPlaybackBanner(engine:engine)

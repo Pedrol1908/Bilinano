@@ -2193,5 +2193,19 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentCountPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplySheetPolicyTest.kt"
+  ],
+  "PortraitPagerLockPolicy.swift ShortVideo.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoCoverLayer.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicyTest.kt"
+  ],
+  "PlaybackNetworkSpeedPolicy.swift PlayerLoadingIndicator.swift ShortVideo.swift PlaybackUI.swift ChapterControls.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoCoverLayer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BiliTvBufferingIndicator.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionSuccessOverlay.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackNetworkSpeedFormatPolicyTest.kt"
   ]
 }

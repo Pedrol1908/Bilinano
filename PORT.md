@@ -59,6 +59,8 @@
 
 - 跟进 700 的 `SubReplyThreadRows`、`SubReplySheet` 和 `SubReplyDetailComponents`。楼中楼支持经典和树状模式，按父回复建立层级，孤立项独立显示，依可用宽度限制缩进，允许折叠分支。模式切换只对回复行短暂柔焦并恢复，低电量、热状态和减少动态效果时简化过渡。视频未加背景模糊。评论分页、父楼缺失与连续切换待测。
 
+- 700 的 `PortraitPagerSwitchPolicy` 与 `PortraitVideoPager` 对应竖屏锁定。按 BV 和 CID 区分，屏蔽手动翻页和误触，允许已启用的自动完播切换。换分 P 和画中画时清理旧锁。`BiliTvBufferingIndicator` 与 `PortraitVideoCoverLayer` 使用原生进度指示器及当前主轨的 AVPlayer 访问日志，依据同一事件的字节增量和单调时钟计算，不包含独立音轨。仅在缓冲提示可见时采样，估计值标注“约”。未复刻 Android 动画资源，真实吞吐与触控待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

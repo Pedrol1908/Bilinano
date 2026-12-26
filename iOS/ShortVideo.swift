@@ -59,6 +59,36 @@ private struct PortraitEpisodePicker:View {
     }
 }
 
+private struct PortraitUnlockLayer:View {
+    let pulse:Int
+    let persistent:Bool
+    let reveal:()->Void
+    let unlock:()->Void
+    @State private var visible = true
+    @AppStorage("playerControlsTimeout") private var timeout = 0
+    var body:some View {
+        ZStack(alignment:.leading) {
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform:reveal)
+                .accessibilityHidden(true)
+            if visible || persistent {
+                Button(action:unlock) {
+                    Label("解锁",systemImage:"lock.fill").font(.callout.weight(.semibold))
+                        .foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:44)
+                        .background(.black.opacity(0.75),in:Capsule())
+                }.buttonStyle(.plain).padding(.leading,24)
+                    .accessibilityIdentifier("portrait-unlock")
+            }
+        }
+        .accessibilityAction(.escape) { reveal() }
+        .task(id:pulse) {
+            visible = true
+            guard let delay = PlayerSurfacePolicy.controlDelay(timeout,defaultSeconds:3) else { return }
+            do { try await Task.sleep(for:.seconds(delay)) } catch { return }
+            if !Task.isCancelled { visible = false }
+        }
+    }
+}
+
 struct StoryFeed: View {
     var seed:Media?
     @Environment(Library.self) private var library
@@ -71,6 +101,10 @@ struct StoryFeed: View {
     @State private var pager = PortraitSwitchPolicy()
     @State private var selected:String?
     @State private var scrolling = false
+    // Pager state follows the settled video, never the lifetime or index of a lazy cell.
+    @State private var lockedPortrait:PortraitPagerLockPolicy.Owner?
+    @State private var portraitLockPulse = 0
+    @State private var portraitLockHaptic = 0
     @State private var window:PortraitPreloadPolicy.Position?
     @AppStorage("prefetchVideo") private var prefetchVideo = false
     @AppStorage("portraitMobileMetadata") private var mobileMetadata = false
@@ -191,7 +225,7 @@ struct StoryFeed: View {
         }
         .scrollPosition(id:$selected,anchor:.center)
         .scrollTargetBehavior(.paging)
-        .scrollDisabled(portraitBlocked || manipulating || scrubbing)
+        .scrollDisabled(!portraitUserScroll)
         .onScrollGeometryChange(for:PagePosition.self) { PagePosition($0) } action: { _,position in
             if scrolling { slideWindow(position) }
             // A programmatic page change may complete without a phase transition.
@@ -251,8 +285,22 @@ struct StoryFeed: View {
         .navigationTitle("竖屏视频")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden,for:.tabBar)
+        .navigationBarBackButtonHidden(portraitLocked)
         .toolbar {
-            ToolbarItem(placement:.topBarTrailing) { options }
+            if portraitLocked {
+                ToolbarItem(placement:.topBarLeading) {
+                    Button(action:revealPortraitLock) {
+                        Label("提示屏幕已锁定",systemImage:"chevron.backward")
+                    }.keyboardShortcut(.escape,modifiers:[])
+                }
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button(action:unlockPortrait) {
+                        Label("解锁屏幕",systemImage:"lock.open.fill")
+                    }.accessibilityIdentifier("portrait-toolbar-unlock")
+                }
+            } else {
+                ToolbarItem(placement:.topBarTrailing) { options }
+            }
         }
         .overlay {
             if deck.rows.isEmpty {
@@ -328,6 +376,22 @@ struct StoryFeed: View {
     }
     private var options:some View {
         Menu {
+            let owner = portraitLockOwner
+            Button {
+                guard let owner,owner == portraitLockOwner,canLockPortrait else { return }
+                if let source = player.source,let slot = currentSlot {
+                    deck.confirm(source,slot:slot)
+                }
+                player.releaseSpeed(force:true)
+                player.dragPreview = nil
+                player.invalidateBulletTouch()
+                window = nil
+                lockedPortrait = owner
+                portraitLockHaptic &+= 1
+                revealPortraitLock()
+            } label: {
+                Label("锁定屏幕",systemImage:"lock.fill")
+            }.disabled(!canLockPortrait).accessibilityIdentifier("portrait-lock")
             Button(player.portraitClean ? "退出清屏" : "清屏播放") {
                 guard acceptsPortrait,!scrubbing,!manipulating else { return }
                 player.portraitClean.toggle()
@@ -387,7 +451,7 @@ struct StoryFeed: View {
         player.warmPortrait(rows:resolved,position:intent.position)
     }
     private func slideWindow(_ geometry:PagePosition) {
-        guard active,!portraitBlocked,!manipulating,!scrubbing,focus == nil,
+        guard active,portraitUserScroll,focus == nil,
               let key = pager.committed,let index = keys.firstIndex(of:key),
               let next = PortraitPreloadPolicy.position(offset:geometry.offset,
                   pageHeight:geometry.height/Double(deck.rows.count),count:deck.rows.count,
@@ -405,11 +469,57 @@ struct StoryFeed: View {
             sharing != nil || loginAfterShare != nil || player.selectedBullet != nil ||
             library.privacy.locked || library.showLogin || player.inPictureInPicture || player.requestingPicture
     }
-    private var acceptsPortrait:Bool {
+    private var portraitLockOwner:PortraitPagerLockPolicy.Owner? {
+        guard let slot = currentSlot else { return nil }
+        let source = player.source
+        // CID-less feed rows gain their real identity after the player resolves the part.
+        if deck.owns(player.original,slot:slot),let source,source.bv == slot.bv,
+           source.cid > 0,slot.cid == 0 || slot.cid == source.cid {
+            return .init(bv:source.bv,cid:source.cid)
+        }
+        return .init(bv:slot.bv,cid:deck.cid(slot))
+    }
+    private var portraitLocked:Bool {
+        PortraitPagerLockPolicy.locked(lockedPortrait,current:portraitLockOwner,inPip:player.inPictureInPicture)
+    }
+    private var portraitUserScroll:Bool {
+        PortraitPagerLockPolicy.userScroll(blocked:portraitBlocked,manipulating:manipulating,
+            scrubbing:scrubbing,locked:portraitLocked)
+    }
+    private var canLockPortrait:Bool {
+        guard acceptsPortrait,portraitUserScroll,player.ready,player.error == nil,!player.inFullScreen,
+              library.activeVideo === player,let slot = currentSlot,deck.owns(player.original,slot:slot),
+              let source = player.source,source.bv == slot.bv,source.cid > 0 else { return false }
+        return portraitLockOwner == PortraitPagerLockPolicy.Owner(bv:source.bv,cid:source.cid)
+    }
+    private func reconcilePortraitLock() {
+        guard let owner = lockedPortrait else { return }
+        if let bv = currentSlot?.bv,!bv.isEmpty,owner.bv != bv {
+            lockedPortrait = nil
+            return
+        }
+        lockedPortrait = PortraitPagerLockPolicy.retained(owner,current:portraitLockOwner,inPip:player.inPictureInPicture)
+    }
+    private func revealPortraitLock() {
+        guard portraitLocked else { return }
+        portraitLockPulse &+= 1
+        player.showFeedback(.message("屏幕已锁定","lock.fill"))
+    }
+    private func unlockPortrait() {
+        guard portraitLocked else { return }
+        portraitLockHaptic &+= 1
+        lockedPortrait = nil
+        chromeVisible = true
+        player.showFeedback(.message("屏幕已解锁","lock.open.fill"))
+    }
+    // The lock blocks manual input only. The completion policy may still
+    // advance the pager or replay this part without an unlock gesture.
+    private var canAdvancePortrait:Bool {
         active && !scrolling && !portraitBlocked && focus == nil && pendingDetail == nil
     }
+    private var acceptsPortrait:Bool { canAdvancePortrait && !portraitLocked }
     private var showChrome:Bool {
-        !player.portraitClean && (chromeVisible || voiceOver || player.error != nil)
+        !portraitLocked && !player.portraitClean && (chromeVisible || voiceOver || player.error != nil)
     }
     private func resetPortraitInput() {
         chromeVisible = true
@@ -484,6 +594,7 @@ struct StoryFeed: View {
         .padding(.horizontal,12).padding(.top,12)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
         .allowsHitTesting(acceptsPortrait && !scrubbing && !manipulating)
+        .opacity(portraitLocked ? 0 : 1)
     }
     private func portraitButtons(_ row:Media) -> some View {
         let eligible = acceptsPortrait && !scrubbing && !manipulating
@@ -535,7 +646,18 @@ struct StoryFeed: View {
         ScrollViewReader { reader in
             scrollingPages.task(id:focus?.id) { await align(reader) }
         }
-        .overlay { portraitProgress }
+        .accessibilityHidden(portraitLocked)
+        .overlay {
+            if portraitLocked {
+                PortraitUnlockLayer(pulse:portraitLockPulse,
+                    persistent:voiceOver || !player.surfacePlaying || player.surfaceBuffering || player.error != nil,
+                    reveal:revealPortraitLock,unlock:unlockPortrait)
+            } else { portraitProgress }
+        }
+        .sensoryFeedback(.impact(weight:.light),trigger:portraitLockHaptic)
+        .onChange(of:portraitLockOwner) { reconcilePortraitLock() }
+        .onChange(of:currentSlot?.bv) { reconcilePortraitLock() }
+        .onChange(of:player.inPictureInPicture) { reconcilePortraitLock() }
         .modifier(PortraitComments(engine:player,visit:$comments))
         .modifier(UPPreviewHost(engine:player,visit:$authorPreview,choose:chooseFromPreview))
         .sheet(item:$sharing,onDismiss:finishShare) { visit in
@@ -569,8 +691,8 @@ struct StoryFeed: View {
                 Cover(row.cover).allowsHitTesting(false)
             }
             if current && (player.busy || player.buffering || player.waitingForFrame) {
-                ProgressView().tint(.white).frame(maxWidth:.infinity,maxHeight:.infinity)
-                    .allowsHitTesting(false)
+                PlayerLoadingIndicator(engine:player,label:player.buffering ? "缓冲中" : "加载中")
+                    .frame(maxWidth:.infinity,maxHeight:.infinity).allowsHitTesting(false)
             }
             if current {
                 if acceptsPortrait,!scrubbing,deck.owns(player.original,slot:row) {
@@ -602,6 +724,7 @@ struct StoryFeed: View {
         return "\(Int(player.clock)) 秒"
     }
     private func prepare() {
+        lockedPortrait = nil
         player.stop()
         player.portraitPager = true
         resetPortraitInput()
@@ -692,6 +815,7 @@ struct StoryFeed: View {
     private func leave() {
         player.stopPortraitWindow()
         guard !player.inFullScreen else { return }
+        lockedPortrait = nil
         visible = false
         scrolling = false
         request = nil
@@ -756,7 +880,7 @@ struct StoryFeed: View {
     }
     private func finish() {
         guard let key = pager.committed,owns(key),!player.inFullScreen,!player.inPictureInPicture,
-              !player.requestingPicture,acceptsPortrait,!manipulating,!scrubbing,library.activeVideo === player else { return }
+              !player.requestingPicture,canAdvancePortrait,!manipulating,!scrubbing,library.activeVideo === player else { return }
         let mode = CompletionChoice(rawValue:completion) ?? .automatic
         if let current = series,current.available {
             switch current.end(mode:mode,autoParts:continueParts,autoList:continueList) {
