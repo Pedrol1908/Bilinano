@@ -12531,5 +12531,44 @@ private func checkBasAggregateBindings() {
 }
 checkBasAggregateBindings()
 
+
+
+func thermalLayers899() {
+    typealias Schedule = SpecialDanmakuSchedule
+    typealias Tier = DanmakuRenderPolicy.Thermal
+    let key = UUID()
+    var pulse = Schedule()
+    func tick(_ t:Double,_ media:Double,_ tier:Tier,_ text:Int,_ bas:Int,_ jump:UInt = 0) -> Schedule.Times {
+        pulse.step(timestamp:t,media:media,jump:jump,revision:key,thermal:tier,counts:.init(advanced:text,bas:bas))
+        return pulse.times(playing:true,jump:jump,revision:key,thermal:tier,media:media)
+    }
+    let first = tick(1,10,.elevated,12,12)
+    let next = tick(1.016,10.016,.elevated,12,12)
+    check(first.advanced == 10 && first.bas == 10 && next.advanced == 10.016 && next.bas == 10.016,
+          "899 two light layers do not cross the heavy threshold by addition")
+    let heavyBAS = tick(1.032,10.032,.elevated,12,13)
+    check(heavyBAS.advanced == 10.032 && heavyBAS.bas == 10.016,
+          "899 only BAS holds when its own active count exceeds 12")
+    let heavyText = tick(1.048,10.048,.elevated,13,12)
+    check(heavyText.advanced == 10.032 && heavyText.bas == 10.048,
+          "899 light BAS advances while mode 7 holds")
+    let critical = tick(1.055,10.055,.critical,1,1)
+    check(critical.advanced == 10.055 && tick(1.071,10.071,.critical,1,1) == critical,
+          "899 entering critical tier resets the old phase and holds both")
+    check(pulse.times(playing:false,jump:0,revision:key,thermal:.critical,media:10.071) == Schedule.Times() &&
+          pulse.times(playing:true,jump:0,revision:UUID(),thermal:.critical,media:10.071) == Schedule.Times() &&
+          pulse.times(playing:true,jump:1,revision:key,thermal:.critical,media:10.071) == Schedule.Times(),
+          "899 no held clocks on pause, changed timeline or seek")
+    let jumped = tick(1.073,7,.critical,1,1,1)
+    check(jumped.bas == 7 && jumped.advanced == 7,"899 backward seek renders immediately")
+    let empty = tick(1.075,7.002,.critical,0,1,1)
+    check(empty.bas == 7 && empty.advanced == nil && tick(1.077,7.004,.critical,1,1,1).advanced == 7.004,
+          "899 empty layer independently re-arms on entry")
+    check(pulse.times(playing:true,jump:1,revision:key,thermal:.normal,media:7.005) == Schedule.Times() &&
+          tick(1.08,7.007,.normal,30,30,1) == Schedule.Times(),
+          "899 cooling restores the real media clock without waiting out the previous interval")
+}
+thermalLayers899()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

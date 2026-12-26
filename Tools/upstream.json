@@ -892,6 +892,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackNetworkSpeedFormatPolicyTest.kt": "fec333eacd765f68c5c92f5471bed16159911cd746f63950144268fc69c9de45",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PortraitProgressBarLayoutPolicyTest.kt": "87f96abab27f679d1894d4292a1a12e7bcdf7cf16e2b42fc94224da4a3fc38dc",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/SoftwareDecodeOverloadBannerPolicyTest.kt": "ac28986654145e422671bf225442ec253ae81d12e08a24b3df0b051496ad8077",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/SpecialDanmakuThermalPolicyTest.kt": "e9641b5c21c9c0bac6285ba3bfa583763e43ac011d53bdf4ad52eb70b80f735d",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBarLayoutPolicyTest.kt": "1e6ba90c21f55df1c15de850ffa7a1e7889b48096eb9fbf75b908aa02bea6d0a",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBarPolicyTest.kt": "0e3cb84a03a17cb5c6494c67d24f7bec86108347c38b568876847e69a8f80ac1",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt": "b4dc4aad7ae95e67fe0e2b899ae51a634164e97b49fc4406bc07bb2a9864dcbd",

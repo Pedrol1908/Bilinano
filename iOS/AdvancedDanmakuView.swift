@@ -153,7 +153,18 @@ private extension BasScene {
     }
 }
 
+private struct SpecialDanmakuTimesKey:EnvironmentKey {
+    static let defaultValue = SpecialDanmakuSchedule.Times()
+}
+extension EnvironmentValues {
+    var specialDanmakuTimes:SpecialDanmakuSchedule.Times {
+        get { self[SpecialDanmakuTimesKey.self] }
+        set { self[SpecialDanmakuTimesKey.self] = newValue }
+    }
+}
+
 struct AdvancedBulletCanvas:View,Equatable {
+    @Environment(\.specialDanmakuTimes) private var times
     let rows:[Bullet]
     let revision:UUID
     let options:BulletOptions
@@ -166,22 +177,51 @@ struct AdvancedBulletCanvas:View,Equatable {
     let scale:Double
     let typeWeight:Int
 
-    // The same frozen time in the same prepared window has identical rows.
-    // Avoid traversing the path arrays or repainting on ordinary-only pulses.
-    nonisolated static func == (lhs:Self,rhs:Self) -> Bool {
+    private nonisolated static func sameWindow(_ lhs:Self,_ rhs:Self) -> Bool {
         lhs.hits === rhs.hits && lhs.owner == rhs.owner && lhs.showButtons == rhs.showButtons &&
-        lhs.revision == rhs.revision && lhs.options == rhs.options && lhs.media == rhs.media &&
-            lhs.videoBounds == rhs.videoBounds && lhs.scale == rhs.scale && lhs.typeWeight == rhs.typeWeight
+            lhs.revision == rhs.revision && lhs.options == rhs.options && lhs.videoBounds == rhs.videoBounds &&
+            lhs.scale == rhs.scale && lhs.typeWeight == rhs.typeWeight
+    }
+    nonisolated static func == (lhs:Self,rhs:Self) -> Bool {
+        sameWindow(lhs,rhs) && lhs.media == rhs.media
+    }
+    private struct Layer:View,Equatable {
+        let source:AdvancedBulletCanvas
+        let bas:Bool
+        let time:Double
+        let count:Int
+        nonisolated static func == (lhs:Self,rhs:Self) -> Bool {
+            lhs.bas == rhs.bas && lhs.time == rhs.time && lhs.count == rhs.count &&
+                AdvancedBulletCanvas.sameWindow(lhs.source,rhs.source)
+        }
+        var body:some View { source.paint(bas:bas,media:time) }
     }
     var body:some View {
+        let count = SpecialDanmakuSchedule.Counts(rows)
+        ZStack {
+            // Keep the BAS publisher alive long enough to clear old button
+            // targets. Only the BAS canvas may publish the hit-test surface.
+            if count.bas > 0 || owner != nil {
+                Layer(source:self,bas:true,time:count.bas == 0 ? 0 : (times.bas ?? media),
+                      count:count.bas).equatable()
+            }
+            if count.advanced > 0 {
+                Layer(source:self,bas:false,time:times.advanced ?? media,count:count.advanced).equatable()
+            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+    private func paint(bas:Bool,media:Double) -> some View {
         Canvas { context,size in
             guard size.width > 0,size.height > 0 else { return }
             let valid = !videoBounds.isEmpty && !videoBounds.isInfinite &&
                 videoBounds.minX.isFinite && videoBounds.minY.isFinite &&
                 videoBounds.width.isFinite && videoBounds.height.isFinite
             let bounds = valid ? videoBounds : CGRect(origin:.zero,size:size)
-            let font = DanmakuTypeface.font(size:AdvancedDanmaku.fontSize(scale:scale),level:typeWeight)
             context.clip(to:Path(bounds))
+            if !bas {
+                paintAdvanced(in:context,bounds:bounds,media:media)
+                return
+            }
             var buttons:[BulletHitMap.Button] = []
             var remaining = 48,visits = 192
             for row in rows where row.bas != nil {
@@ -199,17 +239,20 @@ struct AdvancedBulletCanvas:View,Equatable {
                 hits?.publishButtons(showButtons ? buttons : [],media:media,issued:issued,
                                      revision:revision,size:size,owner:owner)
             }
-            for row in rows {
-                guard let spec = row.advanced else { continue }
-                let text = context.resolve(Text(spec.content).font(font).foregroundColor(Color(pai:row.color)))
-                let metrics = text.measure(in:bounds.size)
-                guard let pose = spec.placement(media:media,bounds:bounds,text:metrics) else { continue }
-                var layer = context
-                layer.translateBy(x:pose.center.x,y:pose.center.y)
-                layer.opacity = pose.alpha
-                layer.rotate(by:.degrees(pose.degrees))
-                layer.draw(text,in:CGRect(x:-metrics.width/2,y:-metrics.height/2,width:metrics.width,height:metrics.height))
-            }
+        }
+    }
+    private func paintAdvanced(in context:GraphicsContext,bounds:CGRect,media:Double) {
+        let font = DanmakuTypeface.font(size:AdvancedDanmaku.fontSize(scale:scale),level:typeWeight)
+        for row in rows {
+            guard let spec = row.advanced else { continue }
+            let text = context.resolve(Text(spec.content).font(font).foregroundColor(Color(pai:row.color)))
+            let metrics = text.measure(in:bounds.size)
+            guard let pose = spec.placement(media:media,bounds:bounds,text:metrics) else { continue }
+            var layer = context
+            layer.translateBy(x:pose.center.x,y:pose.center.y)
+            layer.opacity = pose.alpha
+            layer.rotate(by:.degrees(pose.degrees))
+            layer.draw(text,in:CGRect(x:-metrics.width/2,y:-metrics.height/2,width:metrics.width,height:metrics.height))
         }
     }
 }

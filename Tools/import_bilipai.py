@@ -364,6 +364,7 @@ ports["BluetoothCalibratorPolicy.swift BluetoothCalibrator.swift PlaybackInforma
 ports["PortraitChrome.swift PlayerTools.swift DanmakuComposerPolicy.swift"] = "PortraitVideoPager DanmakuComposerPolicy DanmakuSendDialog DanmakuRepository"
 ports["AdvancedDanmakuPolicy.swift Models.swift Network.swift PortraitMainPlayerSyncPolicy.swift PlaybackUI.swift ShortVideo.swift"] = "BasModels BasDanmakuOverlay BasScriptParser VideoPlayerSectionHosts PortraitMainPlayerSyncPolicy PortraitVideoPager"
 ports["AdvancedDanmakuPolicy.swift Models.swift"] = "BasScriptParser BasLexer BasModels BasDanmakuOverlay"
+ports["DanmakuRenderPolicy.swift DanmakuRenderView.swift AdvancedDanmakuView.swift"] = "SpecialDanmakuThermalPolicy AdvancedDanmakuOverlay BasDanmakuOverlay DeviceThermalBudgetPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -371,6 +372,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "DanmakuRenderPolicy.swift DanmakuRenderView.swift AdvancedDanmakuView.swift": ["SpecialDanmakuThermalPolicyTest", "DeviceThermalBudgetPolicyTest"],
     "AdvancedDanmakuPolicy.swift Models.swift": ["BasScriptParserTest", "BasLexerTest"],
     "AdvancedDanmakuPolicy.swift Models.swift Network.swift PortraitMainPlayerSyncPolicy.swift PlaybackUI.swift ShortVideo.swift": ["BasScriptParserTest", "PortraitMainPlayerSyncPolicyTest"],
     "PortraitChrome.swift PlayerTools.swift DanmakuComposerPolicy.swift": ["DanmakuComposerPolicyTest"],

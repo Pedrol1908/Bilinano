@@ -584,6 +584,58 @@ struct DanmakuLane {
     }
 }
 
+// SpecialDanmakuThermalPolicy, AdvancedDanmakuOverlay, BasDanmakuOverlay.
+// Both use the same wall-clock tolerance, but count their own visible rows.
+// Never sum the counts for the 12-object threshold.
+struct SpecialDanmakuSchedule {
+    typealias Tier = DanmakuRenderPolicy.Thermal
+    struct Counts:Equatable,Sendable {
+        let advanced,bas:Int
+        var total:Int { advanced+bas }
+        init(advanced:Int = 0,bas:Int = 0) {
+            self.advanced = min(13,max(0,advanced))
+            self.bas = min(13,max(0,bas))
+        }
+        init(_ rows:[Bullet]) {
+            var moving = 0,scenes = 0
+            for row in rows {
+                if row.bas != nil { scenes += 1 }
+                else if row.advanced != nil { moving += 1 }
+                if scenes >= 13,moving >= 13 { break }
+            }
+            self.init(advanced:moving,bas:scenes)
+        }
+    }
+    struct Times:Equatable,Sendable {
+        var advanced:Double?
+        var bas:Double?
+    }
+    private var moving = DanmakuFramePulse()
+    private var scenes = DanmakuFramePulse()
+    private var revision:UUID?
+    private var thermal:Tier?
+    private var last = Counts()
+
+    mutating func step(timestamp:Double,media:Double,jump:UInt,revision:UUID,thermal:Tier,counts:Counts) {
+        if self.revision != revision || self.thermal != thermal {
+            moving = DanmakuFramePulse()
+            scenes = DanmakuFramePulse()
+        }
+        self.revision = revision
+        self.thermal = thermal
+        last = counts
+        // Both calls advance the ordinary canvas pulse, including at normal
+        // temperature and with no active authored rows. No extra timer.
+        moving.step(timestamp:timestamp,media:media,jump:jump,thermal:thermal,count:counts.advanced)
+        scenes.step(timestamp:timestamp,media:media,jump:jump,thermal:thermal,count:counts.bas)
+    }
+    func times(playing:Bool,jump:UInt,revision:UUID,thermal:Tier,media:Double) -> Times {
+        guard playing,thermal != .normal,self.thermal == thermal,self.revision == revision else { return Times() }
+        return Times(advanced:moving.specialTime(moving:last.advanced > 0,jump:jump,media:media),
+                     bas:scenes.specialTime(moving:last.bas > 0,jump:jump,media:media))
+    }
+}
+
 struct DanmakuRenderPolicy {
     // Authored coordinates are relative to the video in the content overlay.
     // AVKit can finish fitting the video after the last paused SwiftUI update.

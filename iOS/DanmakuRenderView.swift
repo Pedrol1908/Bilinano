@@ -10,7 +10,8 @@ import QuartzCore
 final class DanmakuRenderProbe:@unchecked Sendable {
     fileprivate struct Sample:Equatable {
         let revision:UUID
-        let visible,specialCount:Int
+        let visible:Int
+        let counts:SpecialDanmakuSchedule.Counts
         let next:Double?
     }
     private let lock = NSLock()
@@ -29,7 +30,8 @@ final class DanmakuRenderProbe:@unchecked Sendable {
     }
     func publish(issued:UInt64,visible:Int,clock:DanmakuPlaybackTime,timeline:BulletPresentation,
                  special:TimedDanmakuWindow<Bullet>.Frame,hotActive:Bool = false) {
-        let count = min(13,special.items.count)
+        let counts = SpecialDanmakuSchedule.Counts(special.items)
+        let count = counts.total
         var next:Double?
         if visible == 0 && count == 0 {
             let rows = timeline.standard
@@ -41,7 +43,7 @@ final class DanmakuRenderProbe:@unchecked Sendable {
             next = clock.next(ordinary:lo < rows.count ? rows[lo].start : nil,advanced:special.next)
             if hotActive,let due = timeline.hot.next(after:clock.media) { next = min(next ?? due,due) }
         }
-        let sample = Sample(revision:timeline.revision,visible:min(6,visible+count),specialCount:count,next:next)
+        let sample = Sample(revision:timeline.revision,visible:min(6,visible+count),counts:counts,next:next)
         let notify = lock.withLock {
             // Even an unchanged count must retire all earlier callbacks.
             guard order.accept(issued),last != sample else { return false }
@@ -77,10 +79,10 @@ private struct DanmakuDisplayState:Equatable {
     private var config:DanmakuDisplayState?
     private weak var engine:Transport?
     private var probe:DanmakuRenderProbe?
-    private var pulse:Binding<DanmakuFramePulse>?
+    private var pulse:Binding<SpecialDanmakuSchedule>?
     private var now:Double { ProcessInfo.processInfo.systemUptime * 1000 }
 
-    func configure(_ state:DanmakuDisplayState,engine:Transport,probe:DanmakuRenderProbe,pulse:Binding<DanmakuFramePulse>) {
+    func configure(_ state:DanmakuDisplayState,engine:Transport,probe:DanmakuRenderProbe,pulse:Binding<SpecialDanmakuSchedule>) {
         self.pulse = pulse
         guard config != state || self.engine !== engine || self.probe !== probe else { return }
         if config?.item != state.item || self.engine !== engine {
@@ -180,10 +182,10 @@ private struct DanmakuDisplayState:Equatable {
             if meter.load != before { refresh() }
         }
         if let pulse,let engine {
-            let count = sample?.specialCount ?? 0
-            let media = count > 0 && config.thermal != .normal ? engine.bulletMediaTime : 0
+            let counts = sample?.counts ?? SpecialDanmakuSchedule.Counts()
+            let media = counts.total > 0 && config.thermal != .normal ? engine.bulletMediaTime : 0
             pulse.wrappedValue.step(timestamp:driver.timestamp,media:media,jump:config.jump,
-                                    thermal:config.thermal,count:count)
+                                    revision:config.revision,thermal:config.thermal,counts:counts)
         }
     }
 }
@@ -192,7 +194,7 @@ private struct DanmakuFrameHost:UIViewRepresentable {
     let config:DanmakuDisplayState
     let engine:Transport
     let probe:DanmakuRenderProbe
-    @Binding var pulse:DanmakuFramePulse
+    @Binding var pulse:SpecialDanmakuSchedule
     func makeUIView(context:Context) -> DanmakuFrameView {
         let view = DanmakuFrameView(frame:.zero)
         view.isUserInteractionEnabled = false
@@ -259,7 +261,8 @@ private struct DanmakuCanvas:View {
     let state:DanmakuDisplayState
     let hidden:Bool
     let probe:DanmakuRenderProbe
-    @State private var pulse = DanmakuFramePulse()
+    @State private var pulse = SpecialDanmakuSchedule()
+    @AppStorage("dmAdvanced") private var showAdvanced = true
     @AppStorage("dmOfficialMask") private var enabled = false
     @AppStorage("danmaku") private var showBullets = true
     @State private var visibleMask:OfficialMask.Window?
@@ -274,14 +277,21 @@ private struct DanmakuCanvas:View {
         let target = requested == trimmedTarget ? nil : requested
         let clock = engine.bulletClock
         let drawing = target != nil && visibleMask?.target == target ? visibleMask?.drawing(at:clock.media) : nil
-        let media = pulse.specialTime(moving:state.motion,jump:state.jump,media:clock.media)
+        // Sample membership on the live clock, holding only each painter.
+        // This lets new rows wake a sleeping layer even when the other is busy.
+        let times = pulse.times(playing:state.motion && showAdvanced,jump:state.jump,
+                                revision:state.revision,thermal:state.thermal,media:clock.media)
         BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.bulletChrome,
             portraitFrame:engine.portraitBulletFrame,
             hotVotes:engine.portraitPager || state.release ? nil : engine.hotDanmakuVotes,
             hotVoteRevision:engine.hotVoteRevision,
             hotCanSend:!engine.offline && engine.bulletSendingRestriction == nil && !engine.inPictureInPicture,
-            paint:!hidden,renderProbe:probe,playback:clock,specialTime:media,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip)
+            paint:!hidden,renderProbe:probe,playback:clock,specialTime:nil,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip)
+            .environment(\.specialDanmakuTimes,times)
+            .onChange(of:state.motion) { pulse = SpecialDanmakuSchedule() }
+            .onChange(of:state.release) { pulse = SpecialDanmakuSchedule() }
+            .onChange(of:showAdvanced) { pulse = SpecialDanmakuSchedule() }
             .background { MaskLoader(engine:engine,target:target,window:$visibleMask) }
             .onChange(of:enabled) { if !enabled { resetMask() } }
             .onChange(of:showBullets) { if !showBullets { resetMask() } }
@@ -366,6 +376,10 @@ struct DanmakuRenderView:View {
             mode:DanmakuRenderPolicy.Preference(rawValue:mode) ?? .automatic,thermal:thermal)
         DanmakuCanvas(engine:engine,state:state,hidden:hidden,probe:probe)
             .onReceive(playerUpdates) { item in observe(item) }
+            .onChange(of:phase,initial:true) {
+                // Power/temperature events may have been coalesced while suspended.
+                if phase == .active { thermal = Self.budget() }
+            }
             .onChange(of:shift) { resetProbe() }
             .onReceive(NotificationCenter.default.publisher(for:AVPlayerItem.timeJumpedNotification)
                 .receive(on:RunLoop.main)) { event in
