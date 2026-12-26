@@ -178,6 +178,9 @@ struct StoryFeed: View {
     @State private var choosing = false
     @State private var choice:Choice?
     @State private var detailSeries:PortraitSeries?
+    @State private var introVisit:PortraitDetailVisit?
+    @State private var showIntroduction = false
+    @State private var introRoute:PortraitDetailVisit.Route?
     @State private var returnedKey:String?
     @AppStorage("collectionSwipeSwitchEnabled") private var expandCollections = true
     @AppStorage("continueParts") private var continueParts = false
@@ -327,6 +330,20 @@ struct StoryFeed: View {
         .onChange(of:library.privacy.locked) {
             if library.privacy.locked { choosing = false; choice = nil; cancelFocus(); resetPortraitInput() }
             else { enrich() }
+        }
+        .sheet(isPresented:$showIntroduction,onDismiss:finishIntroduction) {
+            if let visit = introVisit {
+                PortraitDetailSheet(visit:visit,engine:player,current:{
+                    introVisit?.id == visit.id && pager.committed == visit.slot && owns(visit.slot) &&
+                        visible && !scrolling && detail == nil && shownDetail == nil && pendingDetail == nil &&
+                        scope == visit.scope && focus == nil
+                },choose:{ route in
+                    guard showIntroduction,active,introVisit?.id == visit.id,introRoute == nil,
+                          pager.committed == visit.slot,owns(visit.slot),visit.matches(player,library:library) else { return }
+                    introRoute = route
+                    showIntroduction = false
+                }).id(visit.id)
+            } else { Button("返回播放") { showIntroduction = false } }
         }
         .sheet(isPresented:$choosing,onDismiss:chooseEpisode) {
             if let current = series {
@@ -640,7 +657,7 @@ struct StoryFeed: View {
     }
     private var portraitBlocked:Bool { portraitOverlayBusy || basWaiting }
     private var portraitOverlayBusy:Bool {
-        choosing || showEnhancement || chromeModal || engagementModal || comments != nil || authorPreview != nil ||
+        introVisit != nil || choosing || showEnhancement || chromeModal || engagementModal || comments != nil || authorPreview != nil ||
             sharing != nil || loginAfterShare != nil || player.selectedBullet != nil ||
             library.privacy.locked || library.showLogin || player.inPictureInPicture || player.requestingPicture
     }
@@ -795,6 +812,13 @@ struct StoryFeed: View {
                     guard acceptsPortrait,pager.committed == row.key,series?.available == true else { return }
                     choice = nil
                     choosing = true
+                },introduction:{
+                    guard acceptsPortrait,pager.committed == row.key,ownsSlot(row),
+                          let visit = PortraitDetailVisit(slot:row.key,engine:player,scope:library.historyScope,
+                              series:series,feed:feed.rows),visit.matches(player,library:library) else { return }
+                    introRoute = nil
+                    introVisit = visit
+                    showIntroduction = true
                 },details:{
                     if acceptsPortrait,pager.committed == row.key { open(row) }
                 },enhance:{
@@ -1064,6 +1088,35 @@ struct StoryFeed: View {
             // Reject old geometry until the same BV/CID is centered again.
             settled = nil
             focus = Focus(key:slot.key)
+        }
+    }
+    private func finishIntroduction() {
+        // Retain the modal input gate until UIKit finishes its dismissal.
+        // The same slot must still own playback at the actual handoff.
+        let old = introVisit
+        let route = introRoute
+        introVisit = nil
+        introRoute = nil
+        guard let old,let route,acceptsPortrait,let slot = currentSlot,slot.key == old.slot,
+              ownsSlot(slot),old.matches(player,library:library),!scrubbing,!manipulating else { return }
+        switch route {
+        case .full: open(slot)
+        case .author(let rows):
+            let seeds = privateMode ? [] : rows
+            guard let preview = UPPreviewVisit(engine:player,slot:slot.key,rows:seeds,scope:old.scope),
+                  preview.valid(player,library:library) else { return }
+            authorPreview = preview
+        case .episode(let target):
+            guard let current = series,current.identity == old.source.key,current.includes(target) else { return }
+            navigate(target,series:current,completed:false)
+        case .video(let item,let fromLater):
+            guard !fromLater || (!privateMode && old.scope.primary > 0) else { return }
+            var candidate = deck
+            candidate.confirm(old.source,slot:slot)
+            guard let key = candidate.selectDetail(item,from:old.slot),
+                  pager.handoff(from:old.slot,to:key,keys:candidate.rows.map(\.key),completed:false) else { return }
+            deck = candidate
+            focus = Focus(key:key,manual:true)
         }
     }
     private func chooseEpisode() {

@@ -167,6 +167,22 @@ struct PortraitDeck {
         rows.insert(target,at:origin+1)
         return target.key
     }
+    // PortraitDetailVideoListPolicy: the server can omit the MID in a
+    // watch-later row. Unlike an UP preview, it is not scoped to one owner.
+    // Never advance the feed cursor or steal a different known part's slot.
+    mutating func selectDetail(_ target:Media,from slot:String) -> String? {
+        guard PortraitDetailPolicy.playable(target),
+              let origin = rows.firstIndex(where:{ $0.key == slot }),rows[origin].bv != target.bv else { return nil }
+        let matches = rows.filter { $0.bv == target.bv && PortraitDetailPolicy.playable($0) }
+        if let exact = matches.first(where:{ target.cid == 0 || cid($0) == target.cid }) { return exact.key }
+        if let unknown = matches.first(where:{ cid($0) == nil }) {
+            confirm(target,slot:unknown)
+            return unknown.key
+        }
+        guard !rows.contains(where:{ $0.key == target.key }) else { return nil }
+        rows.insert(target,at:origin+1)
+        return target.key
+    }
     private var initialBV:String?
     // Tapping an episode activates that season even on a recommendation.
     // Exact BV+CID takes priority. An unresolved slot can take a known CID,

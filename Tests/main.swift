@@ -13427,5 +13427,59 @@ func playerOverlay920() {
 }
 playerOverlay920()
 
+
+private func checkPortraitDetailSheet() {
+    typealias Policy = PortraitDetailPolicy
+    func row(_ id:Int,_ part:Int = 0) -> Media {
+        Media(Wire(["bvid":String(format:"BV%010d",id),"aid":id,"cid":part,
+                    "mid":id*10,"title":"视频\(id)"] as [String:Any]))!
+    }
+    let first = row(101,1),otherPart = row(101,2),watch = row(102),suggestion = row(103)
+    let later = Policy.list(current:first.bv,later:[first,otherPart,watch,watch],feed:[suggestion])
+    check(later.fromLater && later.title == "稍后再看" && later.items == [watch],"portrait detail watch-later priority with BV exclusion")
+    let backup = Policy.list(current:first.bv,later:[otherPart],feed:[first,suggestion,suggestion])
+    check(!backup.fromLater && backup.title == "推荐视频" && backup.items == [suggestion],"portrait detail fallback when only the current video was saved")
+    let blocked = Policy.list(current:first.bv,later:[watch],feed:[suggestion],authors:String(watch.mid))
+    check(!blocked.fromLater && blocked.items == [suggestion],"portrait detail filters locally hidden authors before fallback")
+    let many = (1...24).map { row($0) }
+    check(Policy.list(current:first.bv,later:[],feed:many).items == Array(many.prefix(12)),"portrait sheet preserves recommendation order and caps at twelve")
+    var restricted = watch
+    restricted.episodeRestriction = "地区受限"
+    var interactive = row(106)
+    interactive.interactive = true
+    check(Policy.list(current:first.bv,later:[restricted,interactive],feed:[]).items.isEmpty,"portrait sheet excludes unroutable items")
+    let raw:[[String:Any]] = [
+        ["bvid":"  "+watch.bv+" ","owner":["mid":120,"name":"UP"],"stat":["view":42],"title":"待看"],
+        ["bvid":watch.bv],["bvid":" "],["aid":5]
+    ]
+    let converted = Policy.watchLater(Wire(["list":raw]))
+    check(converted?.count == 1 && converted?.first?.name == "UP" && converted?.first?.views == 42,"watch-later parser keeps display metadata and deduplicates BV")
+    check(Policy.watchLater(Wire()) == nil && Policy.watchLater(Wire(["list":[Any]()])) == [],"empty watch list differs from malformed response")
+    check(Policy.tags([Wire(["tag_name":" 游戏 "]),Wire(["tag_name":"游戏"]),Wire(["tag_name":""]),Wire(["tag_name":"生活"])]) == ["游戏","生活"],"portrait tags discard duplicates and blanks")
+    check(Policy.selected(row(101),current:first) && !Policy.selected(otherPart,current:first) &&
+          !Policy.selected(row(102,1),current:first),"selected collection row uses both BV and CID")
+    check(Policy.authors("1,5",mid:3,blocked:true) == "1,3,5" && Policy.authors("1,3,5",mid:3,blocked:false) == "1,5","portrait local UP block and unblock preserve other authors")
+    var deck = PortraitDeck()
+    deck.append([first,watch,suggestion])
+    let assigned = row(102,7)
+    let resolved = deck.selectDetail(assigned,from:first.key)
+    check(resolved == watch.key && deck.cid(watch) == 7 && deck.rows.count == 3,"portrait detail assigns CID without replacing the original slot")
+    let second = row(102,8)
+    let inserted = deck.selectDetail(second,from:first.key)
+    check(inserted == second.key && deck.rows[1].key == second.key && deck.cid(watch) == 7,"portrait detail does not steal a different resolved part")
+    let exact = deck.selectDetail(assigned,from:first.key)
+    check(exact == watch.key && deck.rows.count == 4,"portrait detail reuses exact resolved part")
+    let same = deck.selectDetail(otherPart,from:first.key)
+    check(same == nil,"portrait recommendations cannot change parts of the current BV")
+    let stale = deck.selectDetail(row(120),from:"retired")
+    check(stale == nil && deck.rows.count == 4,"portrait detail stale source cannot append rows")
+    let missing = row(107,9)
+    _ = deck.selectDetail(missing,from:first.key)
+    let tail = row(108)
+    deck.append([first,watch,suggestion,missing,tail])
+    check(deck.rows.last?.key == tail.key && deck.rows.filter { $0.bv == missing.bv }.count == 1,"portrait detail insertion leaves recommendation cursor untouched")
+}
+checkPortraitDetailSheet()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

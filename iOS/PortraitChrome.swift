@@ -44,6 +44,7 @@ struct PortraitChrome:View {
     let playbackValue:String
     let toggle:() -> Void
     let episodes:() -> Void
+    let introduction:() -> Void
     let details:() -> Void
     let enhance:() -> Void
     let previewAuthor:() -> Void
@@ -306,6 +307,12 @@ struct PortraitChrome:View {
         let key = source?.key
         let session = engine.subtitles.identity
         return Menu {
+            if let item = source,engine.detailConfirmed,item.episode == 0,item.aid > 0,item.cid > 0,!engine.offline {
+                Button("视频简介",systemImage:"text.alignleft") {
+                    guard interactive,key == source?.key,session == engine.subtitles.identity else { return }
+                    introduction()
+                }.disabled(!interactive).accessibilityIdentifier("portrait-introduction")
+            }
             if source != nil {
                 if engine.compatible {
                     Button("恢复原线路") {

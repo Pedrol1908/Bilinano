@@ -2651,5 +2651,15 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayChromeModePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBarLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/OnlineCountPollingTest.kt"
+  ],
+  "PortraitDetailPolicy.swift PortraitDetailSheet.swift PortraitSwitchPolicy.swift PortraitChrome.swift ShortVideo.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitDetailSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoOwnerLiveBadge.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitDetailVideoListPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitDetailVideoListPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionContextPolicyTest.kt"
   ]
 }

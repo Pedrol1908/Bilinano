@@ -141,6 +141,8 @@
 
 - 按 `TopControlBar`、`LandscapeUpInfo` 和 `VideoPlayerOverlayVisualPolicy` 补全屏标题、在线人数、横屏作者信息及适应窗口的渐变与中心播放按钮。在线人数沿用设置和 30 秒间隔，切换视频、分 P 或账号隔离读取。只改自绘播放器，AVKit 系统控件维持原样。未编译或实测。
 
+- 依照 `PortraitDetailSheet`、`PortraitDetailVideoListPolicy` 接入 75% 高度简介、作者预览、直播标记、标签与选集。优先稍后再看和推荐，列表最多 12 条，点击后接续当前队列。直播标记用 HTTPS 房间链接打开，不批量改写普通滑动队列。未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
