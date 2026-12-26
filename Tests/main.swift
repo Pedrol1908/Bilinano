@@ -13368,5 +13368,34 @@ func checkTripleCadence918() {
 }
 checkTripleCadence918()
 
+
+
+func checkCaptionClock919() {
+    let line = CaptionClockPolicy([3000,1000,2000,1000])
+    check(line.next(after:0) == 1000 && line.next(after:1000) == 2000 &&
+          line.next(after:2900) == 3000 && line.next(after:500) == 1000 &&
+          line.next(after:3000) == nil,"caption timeline binary search survives backwards and forwards scrubs")
+    check(line.delay(position:960,speed:1) == 40 && line.delay(position:960,speed:2) == 20 &&
+          line.delay(position:960,speed:0.5) == 80 && line.delay(position:999,speed:4) == 1 &&
+          line.delay(position:0,speed:1) == 100,"caption wake uses media milliseconds converted to wall time")
+    check(line.delay(position:3000,speed:1) == 100 && line.delay(position:990,speed:0) == 100 &&
+          line.delay(position:990,speed:.nan) == 100 && CaptionClockPolicy([]).delay(position:0,speed:1) == 100 &&
+          line.delay(seconds:.infinity,offset:0,speed:1) == 100,"caption fallback avoids invalid or unbounded delays")
+    let first = Subtitle(start:1,end:2,text:"词",words:[.init(text:"词",start:1.125,end:1.25)])
+    let second = Subtitle(start:1.5,end:2.5,text:"word")
+    let dual = CaptionClockPolicy(primary:[first],secondary:[second],words:true)
+    check(dual.next(after:1000) == 1125 && dual.next(after:1125) == 1250 &&
+          dual.next(after:1250) == 1500 && dual.next(after:2280) == 2281 &&
+          dual.next(after:2281) == 2781,"caption clock merges bilingual cues, words and inclusive 280 ms holds")
+    check(dual.delay(seconds:1.46875,offset:0.5,speed:1) == 32 &&
+          dual.delay(seconds:0.46875,offset:-0.5,speed:2) == 16,
+          "caption positive and negative offsets shift the query without scaling the cue timestamps")
+    let plain = CaptionClockPolicy(primary:[first],secondary:[],words:false)
+    check(plain.next(after:1000) == 2281 &&
+          CaptionDocument.row([first],at:2.279) == first &&
+          CaptionDocument.row([first],at:2.281) == nil,"caption word highlight disabled and gap-hold exit agree")
+}
+checkCaptionClock919()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

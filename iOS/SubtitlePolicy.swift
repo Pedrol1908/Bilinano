@@ -147,7 +147,7 @@ enum CaptionDocument {
             let mid = (lo + hi) / 2
             if cues[mid].start <= time { lo = mid + 1 } else { hi = mid }
         }
-        guard lo > 0, time <= cues[lo-1].end + 0.280 else { return nil }
+        guard lo > 0, time <= cues[lo-1].end + Double(CaptionClockPolicy.holdMS)/1000 else { return nil }
         return cues[lo-1]
     }
 

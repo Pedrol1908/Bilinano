@@ -1161,6 +1161,7 @@ private final class StereoTap {
     // Repaint a paused overlay on both seek request and completion. Some
     // same-item seeks complete without a separate AVKit time-jump event.
     private var pendingSeek:UUID?
+    var captionSeekPending:Bool { pendingSeek != nil }
     @ObservationIgnored private var requestedTime:Double = 0
     @ObservationIgnored private var requestedPlay = false {
         didSet { if requestedPlay != oldValue { invalidateFoldPause() } }

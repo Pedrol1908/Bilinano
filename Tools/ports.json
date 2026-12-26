@@ -2628,5 +2628,17 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/feedback/VideoTriplePressStateTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/feedback/TriplePressHapticPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoTriplePressPolicyTest.kt"
+  ],
+  "CaptionClockPolicy.swift CaptionPlaybackClock.swift SubtitleUI.swift SubtitlePolicy.swift Transport.swift ChapterControls.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitSubtitleOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackPositionTimeline.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackPositionState.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackWindowVisibility.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimeline.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/PlaybackPositionTimelineTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimelineTest.kt"
   ]
 }

@@ -101,7 +101,10 @@ enum SubtitleFontRegistry {
     @ObservationIgnored private var explicitSelection = false
     private(set) var busy = false
     private(set) var initialized = false
-    private var lines:[String:[Subtitle]] = [:]
+    private(set) var timingRevision = UUID()
+    private var lines:[String:[Subtitle]] = [:] {
+        didSet { timingRevision = UUID() }
+    }
     private var copy:SavedVideo?
     @ObservationIgnored private var work:Task<Void,Never>?
     private var selection = UUID()

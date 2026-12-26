@@ -882,10 +882,13 @@ private struct PlaybackLayers:View {
                 .onChange(of:traceLine(work),initial:true) { _,line in record(line) }
                 #endif
             }
-            if engine.subtitles.mode != .off {
-                CaptionOverlay(session:engine.subtitles,clock:engine.clock,landscape:landscape || engine.inFullScreen,
-                    placement:placement,fullScreen:engine.inFullScreen,portrait:engine.portraitPager,
-                    portraitControls:captionControls,portraitComments:captionComments,chrome:engine.bulletChrome)
+            if engine.subtitles.mode != .off,hasBounds,!host.covered,!host.background,!host.removing,
+               !engine.audioOnly,!engine.inPictureInPicture,!engine.dlna.active {
+                CaptionPlaybackClock(engine:engine) { seconds in
+                    CaptionOverlay(session:engine.subtitles,clock:seconds,landscape:landscape || engine.inFullScreen,
+                        placement:placement,fullScreen:engine.inFullScreen,portrait:engine.portraitPager,
+                        portraitControls:captionControls,portraitComments:captionComments,chrome:engine.bulletChrome)
+                }
             }
             if nativeFeedback { PlayerFeedbackLayer(engine:engine) }
         }
