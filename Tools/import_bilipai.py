@@ -345,6 +345,7 @@ ports["PlayerDLNAMonitorPolicy.swift PlayerDLNAController.swift PlayerCastRelayP
 ports["ReplyThreadPolicy.swift ReplyThreadView.swift Discussion.swift Social.swift CommentBlockSettings.swift Preferences.swift"] = "SubReplyThreadRows SubReplyThreadRowContent SubReplyDetailComponents SubReplySheet VideoDetailScreenStateHolder SettingsManager SubReplySortPolicy AppMotionEasing"
 ports["PortraitPagerLockPolicy.swift ShortVideo.swift"] = "PortraitPagerSwitchPolicy PortraitVideoPager PortraitVideoCoverLayer"
 ports["PlaybackNetworkSpeedPolicy.swift PlayerLoadingIndicator.swift ShortVideo.swift PlaybackUI.swift ChapterControls.swift"] = "BiliTvBufferingIndicator PortraitVideoCoverLayer VideoPlayerOverlay VideoPlayerSection VideoPlayerSectionSuccessOverlay"
+ports["MiniFullscreenRotationPolicy.swift MiniPlayer.swift ChapterControls.swift Transport.swift"] = "FullscreenPlayerOverlay MiniPlayerManager VideoPlayerOverlay"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -352,6 +353,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "MiniFullscreenRotationPolicy.swift MiniPlayer.swift ChapterControls.swift Transport.swift": ["FullscreenPlayerOverlayPolicyTest"],
     "PlaybackNetworkSpeedPolicy.swift PlayerLoadingIndicator.swift ShortVideo.swift PlaybackUI.swift ChapterControls.swift": ["PlaybackNetworkSpeedFormatPolicyTest"],
     "PortraitPagerLockPolicy.swift ShortVideo.swift": ["PortraitPagerSwitchPolicyTest"],
     "ReplyThreadPolicy.swift ReplyThreadView.swift Discussion.swift Social.swift CommentBlockSettings.swift Preferences.swift": ["SubReplyThreadRowsTest", "VideoCommentCountPolicyTest", "SubReplySheetPolicyTest"],

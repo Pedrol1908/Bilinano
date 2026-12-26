@@ -155,6 +155,15 @@ private final class StereoTap {
         let delegate:NativePlayer.Coordinator
     }
     @ObservationIgnored var seat = VideoSeat()
+    var miniPlaybackScene:UIWindowScene? {
+        guard seat.floating != nil,let display,display.player === player else { return nil }
+        return display.viewIfLoaded?.window?.windowScene
+    }
+    var miniResumeRotation:MiniFullscreenRotation? {
+        guard let resume = library?.resumedVideo,resume.expanded,resume.id == seat.detail,
+              resume.session.engine === self,resume.session.scope == historyScope else { return nil }
+        return resume.rotation
+    }
     @ObservationIgnored private var detachedPicture = false
     @ObservationIgnored private var pictureDriver:SystemPicture?
     @ObservationIgnored private var pictureRestore:Task<Void,Never>?

@@ -830,6 +830,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayPolicyTest.kt": "d2f7292c14025ba7a0377db62f992818e098bc208c44c3e814f7a0ed96c94ff4",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayStateTest.kt": "affcb2ce0dec65e48bbb75969ab2902f8d84c21157c810a975a02a1b0a8bfb72",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenDoubleTapPolicyTest.kt": "72d25ec879fa0cc74b523602d9e2e98da284eb416906c41799d651aaf874a6d2",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlayPolicyTest.kt": "796732ce979e81117205d0f362b80e042c00e01d8108460691604b902c08fcd8",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/ImmersiveStatusBarBackdropPolicyTest.kt": "6f604e73335a3c7e8b5aa40ed8009b5f96fa77470058e22d139f1843ad5e882d",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/LandscapeEndDrawerLayoutPolicyTest.kt": "708a7a80a6b87755cb35e3e2411cd52b6efcb04fa6a8391dcd0698a525a64157",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayChromePolicyTest.kt": "6ce8f2bfa58dc90b5ecae903185441fea2dc320f54a1bf832241b4c14898df7a",

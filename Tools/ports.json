@@ -2207,5 +2207,11 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BiliTvBufferingIndicator.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionSuccessOverlay.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackNetworkSpeedFormatPolicyTest.kt"
+  ],
+  "MiniFullscreenRotationPolicy.swift MiniPlayer.swift ChapterControls.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlayPolicyTest.kt"
   ]
 }

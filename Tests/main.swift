@@ -11531,5 +11531,32 @@ do {
           "background audio and ongoing manual PiP transitions retain playback")
 }
 
+
+// FullscreenPlayerOverlayPolicyTest: the mini output bridges the request
+// only when an iPhone scene is actually expected to rotate.
+func checkMiniRotation880() {
+    typealias P = MiniFullscreenRotationPolicy
+    let phone = CGSize(width:411,height:890)
+    let large = CGSize(width:600,height:1024)
+    let wide = CGSize(width:890,height:411)
+    let auto = PhoneExpansion.request(0,phone:true,portraitAction:false)
+    check(P.timeoutMS == 450,"mini expansion reaches the fallback after 450 ms")
+    check(P.shouldWait(expanding:true,request:auto,portrait:true,window:phone,screen:phone),"mini expansion waits for phone landscape")
+    check(!P.shouldWait(expanding:false,request:auto,portrait:true,window:phone,screen:phone),"mini detail or native surface skips wait")
+    check(!P.shouldWait(expanding:true,request:auto,portrait:false,window:wide,screen:wide),"mini landscape is ready")
+    check(!P.shouldWait(expanding:true,request:auto,portrait:true,window:wide,screen:phone),"mini wide layout is ready before orientation callback")
+    check(!P.shouldWait(expanding:true,request:auto,portrait:true,window:large,screen:large),"mini large scene skips orientation wait at 600 points")
+    check(!P.shouldWait(expanding:true,request:auto,portrait:true,window:phone,screen:large),"mini tablet split window skips wait")
+    check(!P.shouldWait(expanding:true,request:auto,portrait:true,window:CGSize(width:320,height:800),screen:phone),"mini smaller scene skips wait")
+    check(!P.shouldWait(expanding:true,request:auto,portrait:true,window:phone,screen:phone,timedOut:true),"mini timed-out request cannot block handoff")
+    for request in [PhoneExpansion.request(1,phone:true,portraitAction:false),
+                    PhoneExpansion.request(2,phone:true,portraitAction:false),
+                    PhoneExpansion.request(3,phone:false,portraitAction:false)] {
+        check(!P.shouldWait(expanding:true,request:request,portrait:true,window:phone,screen:phone),
+              "mini unchanged, portrait or iPad window never awaits rotation")
+    }
+}
+checkMiniRotation880()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

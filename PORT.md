@@ -63,6 +63,8 @@
 
 - 按上游 700 `MiniPlayerManager.shouldPausePlaybackOnEnterBackground` 补齐「停止播放」下的独立听视频队列。进入后台、锁屏、后台切换全局设置或切换队列时，禁止被暂停的播放自动重新起播。保留当前会话的后台选择、手动画中画过渡和用户主动暂停。后台缓冲、蓝牙耳机恢复、锁屏操作与直播待测。
 
+- 跟进 700 的 `FullscreenPlayerOverlay.rememberFullscreenRotationWait`。iPhone 小窗展开时如需转横屏，保留原输出至布局就绪、请求被拒或 450 毫秒超时。iPad、多窗口和无需旋转的场景不额外等待。只交接原有播放会话，避免重复请求方向。iOS 无折叠屏桌面模式对应路径。实际旋转锁、超时回调、退出恢复与画面连续性待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

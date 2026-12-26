@@ -18,6 +18,40 @@ struct MiniResume:Identifiable {
     let session:MiniSession
     let media:Media
     let expanded:Bool
+    var rotation:MiniFullscreenRotation? = nil
+}
+
+// The mini output keeps displaying the same AVPlayer until layout catches
+// up. Pass the original orientation to the first expanded host only.
+@MainActor final class MiniFullscreenRotation {
+    let id = UUID()
+    let session:UUID
+    let key:String
+    weak var scene:UIWindowScene?
+    weak var player:AVPlayer?
+    weak var item:AVPlayerItem?
+    private(set) var restore:UIInterfaceOrientationMask?
+    private var consumed = false
+
+    init(_ mini:MiniSession,key:String,scene:UIWindowScene,item:AVPlayerItem) {
+        session = mini.id
+        self.key = key
+        self.scene = scene
+        self.player = mini.engine.player
+        self.item = item
+        restore = scene.effectiveGeometry.interfaceOrientation == .portraitUpsideDown ? .portraitUpsideDown : .portrait
+    }
+    func take(for current:UIWindowScene?) -> UIWindowScene? {
+        guard !consumed,let scene,current == nil || current === scene else { return nil }
+        consumed = true
+        return scene
+    }
+    func denied() { restore = nil }
+    func cancel() {
+        guard !consumed,let scene,let restore,scene.activationState == .foregroundActive else { return }
+        consumed = true
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations:restore)) { _ in }
+    }
 }
 
 // Optional keys distinguish a new installation from an old, partial profile.
@@ -104,6 +138,9 @@ private struct SleepFinishedPrompt:View {
 }
 
 struct MiniPlayerHost:ViewModifier {
+    @State private var rotation:MiniFullscreenRotation?
+    @AppStorage("phoneExpansion") private var phoneDirection = 0
+    @AppStorage("paiSurface") private var customSurface = true
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     private var exitSelection = PlaybackExitSelection()
@@ -113,8 +150,23 @@ struct MiniPlayerHost:ViewModifier {
             if let mini = library.mini,mini.current(library),!library.privacy.enabled || phase == .active {
                 MiniOverlay(session:mini) { full in returnToVideo(mini,full:full) }
                     .id(mini.id)
+                    .onGeometryChange(for:CGSize.self) { $0.size } action: { size in
+                        guard let rotation,rotation.session == mini.id,let scene = rotation.scene else { return }
+                        if size.width > size.height || !waitForLandscape(scene) { finishRotation(rotation) }
+                    }
             }
         }
+        .task(id:rotation?.id) {
+            guard let rotation else { return }
+            do { try await Task.sleep(for:.milliseconds(MiniFullscreenRotationPolicy.timeoutMS)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            finishRotation(rotation)
+        }
+        .onChange(of:library.mini?.id) {
+            if let rotation,rotation.session != library.mini?.id { cancelRotation() }
+        }
+        .onDisappear { cancelRotation() }
         .overlay { if library.resumedVideo == nil { SleepFinishedPrompt() } }
         .fullScreenCover(item:$model.resumedVideo) { destination in
             let session = destination.session
@@ -144,11 +196,59 @@ struct MiniPlayerHost:ViewModifier {
             }
         }
     }
+    private func waitForLandscape(_ scene:UIWindowScene) -> Bool {
+        let direction = PhoneExpansion.request(phoneDirection,
+            phone:scene.traitCollection.userInterfaceIdiom == .phone,portraitAction:false)
+        return MiniFullscreenRotationPolicy.shouldWait(expanding:customSurface,request:direction,
+            portrait:scene.effectiveGeometry.interfaceOrientation.isPortrait,
+            window:scene.coordinateSpace.bounds.size,screen:scene.screen.bounds.size)
+    }
+    private func cancelRotation() {
+        let pending = rotation
+        rotation = nil
+        pending?.cancel()
+    }
     private func returnToVideo(_ mini:MiniSession,full:Bool) {
         guard library.resumedVideo == nil,mini.current(library),!mini.engine.inPictureInPicture,
-              let item = mini.engine.source else { return }
-        let destination = MiniResume(session:mini,media:item,expanded:full)
-        guard mini.engine.seat.take(mini.id,detail:destination.id) else { return }
+              !mini.engine.requestingPicture,let item = mini.engine.source else { return }
+        if let rotation {
+            if full,rotation.session == mini.id { return }
+            cancelRotation()
+        }
+        guard full,phase == .active,let scene = mini.engine.miniPlaybackScene,
+              scene.activationState == .foregroundActive,waitForLandscape(scene),
+              let asset = mini.engine.player.currentItem else {
+            presentVideo(mini,media:item,full:full,rotation:nil)
+            return
+        }
+        let pending = MiniFullscreenRotation(mini,key:item.key,scene:scene,item:asset)
+        rotation = pending
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations:.landscape)) { [weak pending] _ in
+            guard let pending else { return }
+            pending.denied()
+            finishRotation(pending)
+        }
+    }
+    private func finishRotation(_ pending:MiniFullscreenRotation) {
+        guard rotation === pending else { return }
+        guard phase == .active,library.resumedVideo == nil,let mini = library.mini,
+              mini.id == pending.session,mini.current(library),let scene = pending.scene,
+              scene.activationState == .foregroundActive,scene === mini.engine.miniPlaybackScene,
+              !mini.engine.inPictureInPicture,!mini.engine.requestingPicture,
+              mini.engine.player === pending.player,let asset = pending.item,
+              mini.engine.player.currentItem === asset,let media = mini.engine.source,
+              media.key == pending.key else { cancelRotation(); return }
+        rotation = nil
+        guard customSurface,PhoneExpansion.request(phoneDirection,phone:true,portraitAction:false) == .horizontal else {
+            pending.cancel()
+            presentVideo(mini,media:media,full:true,rotation:nil)
+            return
+        }
+        presentVideo(mini,media:media,full:true,rotation:pending)
+    }
+    private func presentVideo(_ mini:MiniSession,media:Media,full:Bool,rotation:MiniFullscreenRotation?) {
+        let destination = MiniResume(session:mini,media:media,expanded:full,rotation:rotation)
+        guard mini.engine.seat.take(mini.id,detail:destination.id) else { rotation?.cancel(); return }
         library.mini = nil
         library.resumedVideo = destination
     }

@@ -1529,6 +1529,14 @@ struct NativePlayer: UIViewControllerRepresentable {
         private weak var expandedScene:UIWindowScene?
         private var restoreMask:UIInterfaceOrientationMask?
         private func orient(_ controller:AVPlayerViewController,direction:Int,portrait:Bool) {
+            // The mini overlay has already requested this rotation. A denied
+            // or timed-out request must not trigger another wait on entry.
+            if let handoff = engine.miniResumeRotation,
+               let scene = handoff.take(for:controller.view.window?.windowScene) {
+                restoreMask = handoff.restore
+                expandedScene = restoreMask == nil ? nil : scene
+                return
+            }
             guard let scene = controller.view.window?.windowScene,
                   let request = PhoneExpansion.request(direction,phone:scene.traitCollection.userInterfaceIdiom == .phone,
                                                       portraitAction:portrait) else { return }
