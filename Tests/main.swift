@@ -10908,5 +10908,67 @@ func checkDanmakuTypeface() {
 }
 checkDanmakuTypeface()
 
+
+// VideoInfoSection / BgmInfo / ViewGrpcRepository. No network in these fixtures.
+func checkDetailMusic() {
+    typealias Music = DetailMusicPolicy
+    let account = HistoryScope(primary:41,history:9)
+    guard let video = Media(Wire(["bvid":"BV1234567890","aid":12,"cid":34] as [String:Any])),
+          let key = Music.Key(video,scope:account,online:true) else {
+        check(false,"detail music fixtures")
+        return
+    }
+    var part = video
+    part.cid = 35
+    guard let second = Music.Key(part,scope:account,online:true),
+          let replacement = Music.Key(video,scope:HistoryScope(primary:41,history:9),online:true) else {
+        check(false,"detail music part and account")
+        return
+    }
+    var episode = video
+    episode.episode = 2
+    check(key.fields == ["aid":"12","cid":"34"] && Music.Key(video,scope:account,online:false) == nil &&
+          Music.Key(episode,scope:account,online:true) == nil,
+          "detail music targets confirmed online UGC parts only")
+    let tags = DetailTag.parse([
+        Wire(["tag_name":"音乐"]),
+        Wire(["tag_type":"bgm","tag_name":"发现主题曲","cover":"//i0.hdslb.com/tag.png",
+              "jump_url":"https://music.bilibili.com/h5/music-detail?music_id=71"]),
+        Wire(["tag_type":"bgm","tag_name":"发现插曲","jump_url":"bilibili://music?music_id=72"]),
+        Wire(["tag_type":"bgm","tag_name":"无效","jump_url":"https://example.com/music-detail?music_id=73"])
+    ])
+    check(tags.map(\.music) == ["","71","72"] && Music.musicID(in:"https://www.bilibili.com/?music_id=9").isEmpty,
+          "detail music reads trusted music-detail URLs and app links without treating arbitrary query values as IDs")
+    var model = Music()
+    model.playerInfo(Wire(["bgm_info":["music_title":"发现单曲","music_id":"70","actor":"歌手"]]),for:key)
+    check(model.songs(for:key,tags:tags).isEmpty,"detail music waits for the multi-track result")
+    model.finish([],for:key)
+    let one = model.songs(for:key,tags:tags)
+    check(one.count == 1 && one.first?.music == "70" && Music.heading(one) == "发现音乐《单曲》 · 歌手",
+          "detail music keeps the player song before falling back to tags")
+    model.finish([Wire(["music_title":"发现第一首","music_id":"1","actor":"演唱者",
+                        "cover_url":" ","cover":"//i0.hdslb.com/cover.png","mv_cover":"//i0.hdslb.com/mv.png"]),
+                  Wire(["music_id":"2"]),Wire(["music_title":"发现","music_id":"2"]),Wire(["actor":"无效"])],for:key)
+    let songs = model.songs(for:key,tags:tags)
+    check(songs.map(\.music) == ["1","2","2"] && Music.heading(songs) == "发现音乐《第一首》等3首音乐" &&
+          songs.last?.title == "未知音乐","detail music preserves API order and repeats and omits unusable rows")
+    check(songs.first?.cover == "https://i0.hdslb.com/cover.png" && Music.missingCovers(songs) == ["2"],
+          "detail music resolves cover_url, cover and mv_cover before requesting each missing cover once")
+    check(songs.first?.link?.host == "music.bilibili.com" &&
+          songs.first?.link?.query?.contains("music_id=1&cid=34&aid=12&na_close_hide=1&isMulti=1") == true,
+          "detail music builds part-specific links when the server omits jump_url")
+    check(model.songs(for:second,tags:[]).isEmpty && model.songs(for:replacement,tags:[]).isEmpty,
+          "detail music rejects stale part and login responses")
+    model.finish(nil,for:second)
+    let fallback = model.songs(for:second,tags:tags)
+    check(model.failed && fallback.map(\.music) == ["71","72"] &&
+          fallback.first?.cover == "https://i0.hdslb.com/tag.png",
+          "detail music falls back to the current part's tags after an unavailable endpoint")
+    model.retry()
+    check(model.loaded == nil && !model.failed && model.songs(for:second,tags:tags).isEmpty,
+          "detail music retries never flash old content")
+}
+checkDetailMusic()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -295,7 +295,7 @@ struct SettingsPage: View {
                     Toggle("播放页显示主 UP 关注按钮",isOn:$showOwnerFollow)
                     Toggle("允许拖动视频分享预览到其他 App",isOn:$sharePreviewDrag)
                     Toggle("默认展开视频简介和标签",isOn:$expandInfo)
-                    Toggle("在视频标签中显示配乐",isOn:$showDetailBGM)
+                    Toggle("在视频简介和标签中显示配乐",isOn:$showDetailBGM)
                     Toggle("显示视频声明与禁止转载提示",isOn:$showDeclarations)
                     Toggle("显示弹幕", isOn: $danmaku)
                     NavigationLink("音质与视频编码") { TrackSettings() }

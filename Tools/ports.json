@@ -2030,5 +2030,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSettingsPanel.kt",
     "app/src/test/java/com/android/purebilibili/core/store/DanmakuSettingsMappingPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuSettingsPanelPolicyTest.kt"
+  ],
+  "DetailMusicPolicy.swift DetailMusic.swift ContinuationPolicy.swift PlaybackUI.swift Account.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
+    "app/src/main/java/com/android/purebilibili/core/util/BilibiliNavigationTargetParser.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/ViewGrpcRepository.kt",
+    "app/src/main/java/com/android/purebilibili/navigation/AppNavigation.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoInfoDisplayPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/bgm/BgmDetailPolicyTest.kt"
   ]
 }

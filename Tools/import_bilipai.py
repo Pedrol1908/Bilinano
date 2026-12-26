@@ -328,6 +328,7 @@ ports["GoogleCastPolicy.swift PlayerGoogleCast.swift"] = "CastOptionsProvider Go
 ports["PlayerDLNAProtocolPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift"] = "CastOptionsProvider GoogleCastRouteManager GoogleCastRoutePolicy GoogleCastPlugin Media3CastPlaybackController CastPluginApi VideoPlayerOverlay"
 ports["InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift ChapterControls.swift Transport.swift Preferences.swift"] = "PortraitDetailPresentationPolicy LargeScreenVideoLayoutPolicy TabletVideoLayoutPolicy VideoDetailPhoneInlineLayout VideoDetailInlineCollapseState VideoDetailInlineCollapseMotion PlayerCollapseAutoPausePolicy PlayerCollapsePlaybackEffect VideoDetailTransitionPolicy CollapsedPlayerControls VideoDetailScreenStateHolder"
 ports["PlaybackUI.swift PlayerTools.swift Preferences.swift AdvancedDanmakuView.swift"] = "DanmakuSettingsPolicy DanmakuConfig DanmakuSettingsPanel AdvancedDanmakuOverlay BasDanmakuOverlay BasScenePainter BasScriptParser"
+ports["DetailMusicPolicy.swift DetailMusic.swift ContinuationPolicy.swift PlaybackUI.swift Account.swift"] = "VideoInfoSection VideoPlaybackViewModel ViewGrpcRepository PlayerInfoResponse BilibiliNavigationTargetParser AppNavigation"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -335,6 +336,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "DetailMusicPolicy.swift DetailMusic.swift ContinuationPolicy.swift PlaybackUI.swift Account.swift": ["VideoInfoDisplayPolicyTest", "BgmDetailPolicyTest"],
     "PlaybackUI.swift PlayerTools.swift Preferences.swift AdvancedDanmakuView.swift": ["DanmakuSettingsMappingPolicyTest", "DanmakuSettingsPanelPolicyTest"],
     "InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift ChapterControls.swift Transport.swift Preferences.swift": ["PortraitDetailPresentationPolicyTest", "LargeScreenVideoLayoutPolicyTest", "TabletVideoLayoutPolicyTest", "VideoDetailInlineCollapseStateTest", "VideoDetailInlineCollapseMotionTest", "PlayerCollapseAutoPausePolicyTest"],
     "PlayerDLNAProtocolPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift": ["VideoPlayerOverlayCastPolicyTest"],

@@ -34,6 +34,8 @@
 
 - 按 `DanmakuSettingsPolicy`、`DanmakuConfig`、`AdvancedDanmakuOverlay`、`BasScenePainter` 和 `BasScriptParser` 补弹幕字重及备份恢复。普通弹幕、模式 7、BAS 文字与按钮使用字重设置。BAS 文字支持指定字体族与加粗，未知名称回退系统字体，按钮点击区域按文字实测尺寸取整。云屏蔽等级和显示字重相互独立。设备字体差异、暂停中刷新和命中区域待测。
 
+- 按 `VideoInfoSection`、`VideoPlaybackViewModel` 和 `ViewGrpcRepository` 接入普通稿件的配乐区。优先展示分 P 多曲接口的结果，按播放器单曲信息及配乐标签兜底，按 ID 补封面。单曲可直达详情，多首显示选曲列表。账号、稿件或分 P 改变后忽略过期结果。网络响应、封面和播放切换尚待验证。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

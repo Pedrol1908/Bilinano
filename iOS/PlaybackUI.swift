@@ -1878,13 +1878,16 @@ struct VideoIntroduction:View {
     @Binding var tagBounds:CGRect
     @Binding var route:DescriptionDestination?
     var videoCode:String? = nil
+    var openSong:((DetailTag) -> Void)? = nil
     @State private var copiedCode:String?
     @State private var measuredIntro:IntroTextLayout?
     @AppStorage("videoInfoDefaultExpanded") private var expandByDefault = false
     private func chip(_ tag:DetailTag) -> some View {
         HStack(spacing:4) {
             if tag.isBGM { Image(systemName:"music.note") }
-            Text((tag.isBGM ? "" : "#") + tag.title)
+            if tag.isBGM,tag.title.hasPrefix("发现") {
+                Text("BGM：" + String(tag.title.dropFirst(2)).trimmed)
+            } else { Text((tag.isBGM ? "" : "#") + tag.title) }
         }.lineLimit(1).font(.footnote).padding(.horizontal,10).padding(.vertical,6)
             .background(.quaternary,in:Capsule()).frame(minHeight:44)
     }
@@ -1948,6 +1951,8 @@ struct VideoIntroduction:View {
                                 ForEach(tags) { tag in
                                     if !tag.isBGM {
                                         NavigationLink { TagVideos(tag:tag.title) } label: { chip(tag) }
+                                    } else if !tag.music.isEmpty,let openSong {
+                                        Button { openSong(tag) } label: { chip(tag) }
                                     } else if !tag.music.isEmpty {
                                         NavigationLink { SongDetail(track:tag.track,item:item) } label: { chip(tag) }
                                     } else if let url = tag.link {
@@ -2694,7 +2699,44 @@ struct DetailPlayer: View {
     @State private var selectingEpisode = false
     @State private var showCollection = false
     @State private var tools = false
-    @State private var soundtrack = false
+    @State private var music = DetailMusicPolicy()
+    private struct MusicVisit:Identifiable {
+        let id = UUID()
+        let item:Media
+        let request:DetailMusicPolicy.Key?
+        let direct:DetailMusicPolicy.Song?
+    }
+    private struct MusicLoad:Equatable {
+        let key:DetailMusicPolicy.Key?
+        let retry:Int
+    }
+    @State private var musicRetry = 0
+    @State private var musicVisit:MusicVisit?
+    private var soundtrack:Bool { musicVisit != nil }
+    private var musicRequest:DetailMusicPolicy.Key? {
+        DetailMusicPolicy.Key(entry,scope:library.historyScope,
+            online:engine.ready && engine.detailConfirmed && !engine.offline && !engine.live &&
+                !library.privacy.locked && engine.source?.key == entry.key)
+    }
+    private var activeMusicRequest:DetailMusicPolicy.Key? {
+        guard showDetailBGM || (soundtrack && musicVisit?.direct == nil) else { return nil }
+        return musicRequest
+    }
+    private func detailSongs(_ key:DetailMusicPolicy.Key) -> [DetailMusicPolicy.Song] {
+        let source = DetailTag.visible(loadedTags,loaded:loadedTagRequest,current:tagRequest,showBGM:true)
+        return music.songs(for:key,tags:source)
+    }
+    private func openMusic(_ song:DetailMusicPolicy.Song?) {
+        guard !library.privacy.locked,!engine.offline,!engine.live,musicVisit == nil else { return }
+        if song != nil && musicRequest == nil { return }
+        musicVisit = MusicVisit(item:entry,request:musicRequest,direct:song)
+    }
+    private func loadMusic(_ request:DetailMusicPolicy.Key?) async {
+        guard let request,request == activeMusicRequest,music.loaded != request else { return }
+        let data = try? await Service.shared.scopedRequest(.getBgmMultipleMusic,request.fields,scope:request.scope)
+        guard !Task.isCancelled,request == activeMusicRequest else { return }
+        music.finish(data?["list"].isList == true ? data?["list"].list : nil,for:request)
+    }
     @State private var showingSummary = false
     @State private var videoNotes = false
     @State private var sponsorCompose = false
@@ -3231,8 +3273,10 @@ struct DetailPlayer: View {
         .task(id: engine.ready ? "\(entry.key)-\(storyRetry)" : "") {
             guard engine.ready, !engine.live, !engine.offline, !entry.bv.isEmpty,entry.cid > 0 else { return }
             let key = entry.key
+            let musicKey = musicRequest
             if let data = try? await engine.playerInfo(for:entry),
                !Task.isCancelled, entry.key == key {
+                if let musicKey,musicRequest == musicKey { music.playerInfo(data,for:musicKey) }
                 engine.setPlayerDetails(data,for:key)
                 await engine.loadStory(data["interaction"],for:entry)
             } else if !Task.isCancelled {
@@ -3495,8 +3539,27 @@ struct DetailPlayer: View {
             }
         }
     }
+    private var musicPresentation:some View {
+        interactionSheets
+            .task(id:MusicLoad(key:activeMusicRequest,retry:musicRetry)) { await loadMusic(activeMusicRequest) }
+            .onChange(of:musicRequest) { if musicVisit?.request != musicRequest { musicVisit = nil } }
+            .onChange(of:library.historyScope) { musicVisit = nil }
+            .onChange(of:entry.key) { musicVisit = nil }
+            .sheet(item:$musicVisit) { visit in
+                if let key = visit.request {
+                    DetailMusicSheet(engine:engine,item:visit.item,request:key,direct:visit.direct,
+                                     songs:detailSongs(key),loading:music.loaded != key,failed:music.failed) {
+                        guard key == activeMusicRequest,musicVisit?.id == visit.id else { return }
+                        music.retry()
+                        musicRetry += 1
+                    }
+                } else {
+                    Soundtracks(item:visit.item)
+                }
+            }
+    }
     var body:some View {
-        interactionSheets.sheet(isPresented:$soundtrack) { Soundtracks(item:entry) }
+        musicPresentation
         .sheet(isPresented:$tools) {
             NavigationStack { BulletPreferences(engine:engine).toolbar { Button("完成") { tools = false } } }
         }
@@ -4126,7 +4189,7 @@ struct DetailPlayer: View {
                             if library.account == nil { library.showLogin = true } else { sendingDM = true }
                         }
                         Button("选择缓存分集") { pickingCache = true }
-                        Button("视频配乐") { soundtrack = true }
+                        Button("视频配乐") { openMusic(nil) }
                         if entry.episode == 0 { Button("AI 视频总结") { showingSummary = true } }
                     }
                     Button("弹幕样式与屏蔽") { tools = true }
@@ -4249,9 +4312,16 @@ struct DetailPlayer: View {
             }
             .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { chapterBounds = $0 }
             .onDisappear { chapterBounds = .zero }
+            if showDetailBGM,let request = musicRequest {
+                DetailMusicRow(songs:detailSongs(request),select:openMusic)
+            }
             let rich = engine.episodeGuide.descriptionText
             VideoIntroduction(item:entry,text:rich.characters.isEmpty ? VideoInfoPolicy.linkedDescription(entry.details) : rich,
-                              tags:tags,choice:expandIntro,tagBounds:$tagBounds,route:$descriptionRoute,videoCode:publication?.bv)
+                              tags:tags,choice:expandIntro,tagBounds:$tagBounds,route:$descriptionRoute,videoCode:publication?.bv,
+                              openSong:{ tag in
+                guard let request = musicRequest,let song = DetailMusicPolicy.Song(tag.track,key:request) else { return }
+                openMusic(song)
+            })
         }
     }
     private var actionBar: some View {

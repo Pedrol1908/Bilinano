@@ -784,8 +784,9 @@ struct DetailTag:Identifiable,Equatable,Sendable {
     let music:String
     let link:URL?
     let isBGM:Bool
+    var cover:String = ""
     var id:String { isBGM ? "bgm:" + music.or(link?.absoluteString ?? title) : "tag:" + title }
-    var track:Wire { Wire(["music_title":title,"music_id":music,"jump_url":link?.absoluteString ?? ""]) }
+    var track:Wire { Wire(["music_title":title,"music_id":music,"jump_url":link?.absoluteString ?? "","cover":cover]) }
 
     static func parse(_ rows:[Wire]) -> [DetailTag] {
         var seen = Set<String>()
@@ -793,8 +794,10 @@ struct DetailTag:Identifiable,Equatable,Sendable {
             let title = row["tag_name"].text.trimmed
             guard !title.isEmpty else { return nil }
             let bgm = row["tag_type"].text == "bgm"
-            let tag = DetailTag(title:title,music:bgm ? row["music_id"].text.trimmed : "",
-                                link:bgm ? row["jump_url"].text.biliLink : nil,isBGM:bgm)
+            let address = row["jump_url"].text.trimmed
+            let song = bgm ? row["music_id"].text.trimmed.or(DetailMusicPolicy.musicID(in:address)) : ""
+            let tag = DetailTag(title:title,music:song,link:bgm ? address.biliLink : nil,isBGM:bgm,
+                                cover:bgm ? row["cover"].text.trimmed : "")
             guard !bgm || !tag.music.isEmpty || tag.link != nil,seen.insert(tag.id).inserted else { return nil }
             return tag
         }
