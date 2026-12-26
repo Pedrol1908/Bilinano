@@ -46,6 +46,51 @@ struct Chapter: Identifiable, Equatable, Codable, Sendable {
 }
 
 // Two short, same-side two-finger taps on a single part, with a centre dead zone.
+enum ChapterBar {
+    static func buttonWidth(width:CGFloat,choice:Int,hasChapters:Bool,large:Bool) -> CGFloat {
+        guard width.isFinite,width >= 232,hasChapters,choice == 1 || choice == 2 else { return 0 }
+        return width < 450 || large ? 40 : min(156,width * 0.22)
+    }
+    static func current(at seconds:Double,chapters:[Chapter]) -> Chapter? {
+        guard seconds.isFinite,seconds >= 0,let chapter = Chapter.at(seconds,in:chapters),
+              seconds < chapter.end else { return nil }
+        return chapter
+    }
+}
+
+// The seek filmstrip and the main timeline have different coordinate spaces.
+// Clip only the span. An off-screen endpoint must not turn into a false tick.
+struct LoopTrack:Equatable,Sendable {
+    var a:Double?
+    var b:Double?
+    var span:ClosedRange<Double>?
+    init(_ loop:AbLoop,duration:Double,window:ClosedRange<Double>? = nil) {
+        guard loop.hasAnyPoint,duration.isFinite,duration > 0,
+              let ms = Int(exactly:(duration * 1000).rounded()),ms > 0 else { return }
+        let range = window ?? 0...duration
+        let length = range.upperBound - range.lowerBound
+        guard length.isFinite,length > 0 else { return }
+        let marks = AbLoopPolicy.progress(loop,durationMs:ms)
+        func position(_ value:Double) -> Double { (value * duration - range.lowerBound) / length }
+        let start = marks.start.map(position),end = marks.end.map(position)
+        if let start,(0...1).contains(start) { a = start }
+        if let end,(0...1).contains(end) { b = end }
+        if let start,let end,max(start,0) < min(end,1) { span = max(start,0)...min(end,1) }
+    }
+    static func filmstrip(_ loop:AbLoop,duration:Double,target:Double,step:Double,unit:Double,width:Double) -> Self {
+        guard target.isFinite,step.isFinite,unit.isFinite,width.isFinite,step > 0,unit > 0,width > 0 else {
+            return Self(AbLoop(),duration:0)
+        }
+        let delta = width / (2 * unit) * step
+        let centre = min(duration,max(0,target))
+        guard centre.isFinite,delta.isFinite,delta > 0 else { return Self(AbLoop(),duration:0) }
+        return Self(loop,duration:duration,window:(centre-delta)...(centre+delta))
+    }
+    static func voice(_ loop:AbLoop) -> String {
+        loop.hasAnyPoint ? "，AB 循环，" + AbLoopPolicy.summary(loop) : ""
+    }
+}
+
 struct ChapterTap {
     private var last:(key:String,forward:Bool,time:Double)?
     mutating func take(key:String,x:Double,at now:Double) -> Bool? {

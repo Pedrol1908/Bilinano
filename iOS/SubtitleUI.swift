@@ -254,6 +254,125 @@ enum SubtitleFontRegistry {
     }
 }
 
+private struct OutlinedCaption:UIViewRepresentable,Equatable {
+    let text:String
+    let palette:CaptionPalette
+    let stroke:Double
+    let size:CGFloat
+    let family:String
+    let weight:Int
+    var active:NSRange? = nil
+    func makeUIView(context:Context) -> UILabel {
+        let label = UILabel()
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.backgroundColor = .clear
+        label.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        return label
+    }
+    func updateUIView(_ label:UILabel,context:Context) {
+        let weights:[UIFont.Weight] = [.ultraLight,.thin,.light,.regular,.medium,.semibold,.bold,.heavy,.black]
+        let strength = weights[max(1,min(weight,weights.count))-1]
+        let face: UIFont
+        if !family.isEmpty,let custom = UIFont(name:family,size:size) {
+            let descriptor = custom.fontDescriptor.addingAttributes([.traits:[UIFontDescriptor.TraitKey.weight:strength.rawValue]])
+            face = UIFont(descriptor:descriptor,size:size)
+        } else { face = UIFont.systemFont(ofSize:size,weight:strength) }
+        let rendered = NSMutableAttributedString(string:text,attributes:[
+            .font:face, .foregroundColor:UIColor(Color(pai:palette.foreground)),
+            .strokeColor:UIColor(Color(pai:palette.outline)),
+            .strokeWidth:CaptionPalette.strokePercent(stroke,size:Double(size))
+        ])
+        if let active,active.location != NSNotFound,NSMaxRange(active) <= rendered.length {
+            rendered.addAttribute(.foregroundColor,value:UIColor(Color(pai:palette.highlight)),range:active)
+        }
+        label.attributedText = rendered
+        label.textAlignment = .center
+        label.accessibilityLabel = text
+    }
+    func sizeThatFits(_ proposal:ProposedViewSize,uiView:UILabel,context:Context) -> CGSize? {
+        guard let width = proposal.width,width.isFinite,width > 0 else { return nil }
+        let measured = uiView.sizeThatFits(CGSize(width:width,height:.greatestFiniteMagnitude))
+        return CGSize(width:min(width,ceil(measured.width)),height:ceil(measured.height))
+    }
+}
+
+private struct CaptionColorEditor:View {
+    enum Field:String,Identifiable {
+        case text = "文字颜色",stroke = "描边颜色"
+        var id:String { rawValue }
+    }
+    let field:Field
+    let original:CaptionPalette
+    let width:Double
+    let save:(Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft:String
+    init(field:Field,original:CaptionPalette,width:Double,save:@escaping (Int) -> Void) {
+        self.field = field
+        self.original = original
+        self.width = width
+        self.save = save
+        _draft = State(initialValue:CaptionPalette.hex(field == .text ? original.foreground : original.outline))
+    }
+    private var parsed:Int? { CaptionPalette.parse(draft) }
+    private var palette:CaptionPalette {
+        var value = original
+        if let parsed {
+            if field == .text { value.foreground = parsed } else { value.outline = parsed }
+        }
+        return value
+    }
+    private var chosen:Int { field == .text ? palette.foreground : palette.outline }
+    private func pick(_ color:Color) {
+        var red:CGFloat = 0,green:CGFloat = 0,blue:CGFloat = 0,alpha:CGFloat = 0
+        guard UIColor(color).getRed(&red,green:&green,blue:&blue,alpha:&alpha) else { return }
+        func byte(_ channel:CGFloat) -> Int { Int((255 * min(1,max(0,channel))).rounded()) }
+        draft = CaptionPalette.hex(byte(red) * 65536 + byte(green) * 256 + byte(blue))
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    OutlinedCaption(text:"BiliPai · 字幕预览",palette:palette,stroke:width,size:24,family:"",weight:6)
+                        .padding().frame(maxWidth:.infinity).background(Color(white:0.23),in:.rect(cornerRadius:10))
+                    ColorPicker(field.rawValue,selection:Binding(get:{ Color(pai:chosen) },set:pick),supportsOpacity:false)
+                    TextField("#RRGGBB",text:$draft)
+                        .font(.body.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.characters)
+                        .accessibilityLabel("六位十六进制颜色值")
+                    if parsed == nil { Text("请输入六位十六进制颜色值，例如 #FB7299。").font(.footnote) }
+                    else if palette.foreground == palette.outline {
+                        Text("文字和描边同色，浅色画面下可能难以辨认。").font(.footnote)
+                    }
+                }
+                Section("预设") {
+                    ForEach(CaptionPalette.presets.indices,id:\.self) { index in
+                        let preset = CaptionPalette.presets[index]
+                        Button {
+                            draft = CaptionPalette.hex(preset.color)
+                        } label: {
+                            HStack {
+                                Circle().fill(Color(pai:preset.color)).overlay { Circle().stroke(.secondary) }
+                                    .frame(width:24,height:24).accessibilityHidden(true)
+                                Text(preset.label)
+                                Spacer()
+                                if parsed == preset.color { Image(systemName:"checkmark") }
+                            }
+                        }.accessibilityAddTraits(parsed == preset.color ? .isSelected : [])
+                    }
+                }
+            }.navigationTitle(field.rawValue).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("保存") { if let parsed { save(parsed); dismiss() } }.disabled(parsed == nil)
+                }
+            }
+        }
+    }
+}
+
 struct CaptionOverlay: View {
     let session:CaptionSession
     let clock:Double
@@ -270,10 +389,9 @@ struct CaptionOverlay: View {
     @AppStorage("captionYellow") private var yellow = false
     @AppStorage("captionWords") private var words = true
     @AppStorage("captionFont") private var font = ""
-    private var fontWeight:Font.Weight {
-        let weights:[Font.Weight] = [.ultraLight,.thin,.light,.regular,.medium,.semibold,.bold,.heavy,.black]
-        return weights[max(1,min(weight,weights.count))-1]
-    }
+    @AppStorage(CaptionPalette.textKey) private var textColor = ""
+    @AppStorage(CaptionPalette.strokeKey) private var strokeColor = ""
+    private var palette:CaptionPalette { CaptionPalette(text:textColor,stroke:strokeColor,yellow:yellow) }
     var body:some View {
         GeometryReader { geo in
             VStack(spacing:3) {
@@ -289,37 +407,37 @@ struct CaptionOverlay: View {
         if let cue = CaptionDocument.row(session.rows(track),at:clock,delay:session.offset) {
             let base:CGFloat = width >= 840 ? (big ? 26:22) : width >= 600 ? (big ? 24:20) : (big ? 18:16)
             let size = (base - (first ? 0 : (big && width >= 600 ? 3:2))) * CGFloat(min(2.5,max(0.5,landscape ? full:scale)))
-            Text(styled(cue)).font(captionFont(size))
-                .multilineTextAlignment(.center).foregroundStyle(yellow ? Color.yellow:Color.white)
-                .shadow(color:stroke > 0 ? .black:.clear,radius:stroke)
-                .padding(.vertical,2).padding(.horizontal,6)
+            OutlinedCaption(text:cue.text,palette:palette,stroke:stroke,size:size,
+                            family:font,weight:weight,active:activeWord(cue))
+                .equatable()
+                .padding(.vertical,max(2,stroke/2)).padding(.horizontal,6)
                 .background(.black.opacity(min(1,max(0,opacity))),in:.rect(cornerRadius:4))
         }
     }
-    // An imported font keeps the size and weight sliders; an unknown PostScript
-    // name falls back to the system face instead of an invisible caption.
-    private func captionFont(_ size:CGFloat) -> Font {
-        font.isEmpty ? .system(size:size,weight:fontWeight) : .custom(font,size:size).weight(fontWeight)
-    }
-    private func styled(_ cue:Subtitle) -> AttributedString {
-        var text = AttributedString(cue.text)
-        let time = clock - session.offset
-        if words,let spans = cue.words {
-            var start = text.startIndex
-            for word in spans {
-                guard let range = text[start...].range(of:word.text) else { continue }
-                if word.start <= time, time < word.end {
-                    text[range].foregroundColor = yellow ? .white : .yellow
-                    break
-                }
-                start = range.upperBound
-            }
-        }
-        return text
+    private func activeWord(_ cue:Subtitle) -> NSRange? {
+        guard words else { return nil }
+        return CaptionPalette.activeWord(cue,at:clock-session.offset)
     }
 }
 
 struct CaptionAppearance: View {
+    @AppStorage(CaptionPalette.textKey) private var textColor = ""
+    @AppStorage(CaptionPalette.strokeKey) private var strokeColor = ""
+    private var palette:CaptionPalette { CaptionPalette(text:textColor,stroke:strokeColor,yellow:yellow) }
+    @State private var editing:CaptionColorEditor.Field?
+    private func tone(_ field:CaptionColorEditor.Field) -> some View {
+        let rgb = field == .text ? palette.foreground : palette.outline
+        return Button { editing = field } label: {
+            HStack {
+                Text(field.rawValue)
+                Spacer()
+                Text(CaptionPalette.hex(rgb)).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Circle().fill(Color(pai:rgb)).overlay { Circle().stroke(.secondary) }
+                    .frame(width:24,height:24).accessibilityHidden(true)
+            }
+        }.accessibilityLabel(Text(field.rawValue)).accessibilityValue(Text(CaptionPalette.hex(rgb)))
+            .accessibilityIdentifier(field == .text ? "pai-caption-color" : "pai-caption-outline")
+    }
     @State private var fonts = SubtitleFontStore()
     @State private var importing = false
     @AppStorage("captionFont") private var font = ""
@@ -341,27 +459,30 @@ struct CaptionAppearance: View {
             Section {
                 ZStack {
                     Color.black.opacity(0.85)
-                    Text("BiliPai · 字幕预览").font(.system(size:(big ? 18:16)*scale,weight:.semibold))
-                        .foregroundStyle(yellow ? .yellow:.white).padding(5).background(.black.opacity(opacity))
+                    OutlinedCaption(text:"BiliPai · 字幕预览",palette:palette,stroke:stroke,
+                                    size:CGFloat((big ? 18.0 : 16.0)*scale),family:font,weight:weight)
+                        .padding(5).background(.black.opacity(opacity))
                 }.frame(height:100).clipShape(.rect(cornerRadius:12))
                 Picker("自动开启",selection:$auto) {
                     ForEach(CaptionAuto.allCases,id:\.rawValue) { Text($0.label).tag($0.rawValue) }
                 }
                 Toggle("逐字高亮",isOn:$words)
                 Toggle("大号字幕",isOn:$big)
-                Toggle("黄色文字",isOn:$yellow)
+                tone(.text)
+                tone(.stroke)
                 Toggle("放在视频顶部",isOn:$top)
             } footer: { Text("自动开启方式从下一个分集生效。逐字高亮需要字幕提供时间信息。") }
             Section("样式") {
                 slider("竖屏字号",value:$scale,range:0.5...2.5)
                 slider("全屏字号",value:$full,range:0.5...2.5)
                 slider("背景不透明度",value:$opacity,range:0...1)
-                slider("阴影半径",value:$stroke,range:0...5)
+                slider("描边宽度",value:$stroke,range:0...5)
                 Stepper("字重 \(weight)",value:$weight,in:1...9)
                 Stepper("左右边距 \(padding)",value:$padding,in:0...100,step:2)
                 Stepper("上下边距 \(bottom)",value:$bottom,in:0...200,step:2)
                 Button("恢复默认样式") {
                     scale = 1; full = 1.5; opacity = 0.67; bottom = 24; padding = 24
+                    textColor = "#FFFFFF"; strokeColor = "#000000"
                     stroke = 2; weight = 6; big = false; yellow = false; top = false; words = true
                 }
             }
@@ -390,6 +511,14 @@ struct CaptionAppearance: View {
                 if case .success(let url) = result { fonts.importFont(from:url) }
             }
         }.navigationTitle("字幕偏好与样式")
+        .sheet(item:$editing) { field in
+            CaptionColorEditor(field:field,original:palette,width:stroke) { color in
+                if field == .text {
+                    textColor = CaptionPalette.hex(color)
+                    yellow = color == 0xFFFF00 || color == 0xFFEB3B
+                } else { strokeColor = CaptionPalette.hex(color) }
+            }
+        }
     }
 
     private func slider(_ name:String,value:Binding<Double>,range:ClosedRange<Double>) -> some View {

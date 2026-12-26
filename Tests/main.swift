@@ -590,6 +590,72 @@ check(VideoNotePublic.ended(loaded:10,total:12,received:0) && !VideoNotePublic.e
 check(VideoNotePublic.safeWebURL("https://www.bilibili.com/x") != nil && VideoNotePublic.safeWebURL("http://a.example.org/x") != nil,"http and https note links are accepted")
 check(VideoNotePublic.safeWebURL("javascript:alert(1)") == nil && VideoNotePublic.safeWebURL("") == nil && VideoNotePublic.safeWebURL("https://") == nil,"other or empty note links are rejected")
 // 0.4.69 · A/B loop points: 500 ms minimum span, swap and clamp rules.
+private func checkChapterBarAndCaptions(_ chapters:[Chapter]) throws {
+    check(ChapterBar.current(at:15,chapters:chapters)?.seek == 12 &&
+          ChapterBar.current(at:52,chapters:chapters) == nil &&
+          ChapterBar.current(at:110,chapters:chapters) == nil,"chapter button respects cropped overlap, gaps and final boundary")
+    for choice in [1,2] {
+        check(ChapterBar.buttonWidth(width:320,choice:choice,hasChapters:true,large:false) == 40 &&
+              ChapterBar.buttonWidth(width:844,choice:choice,hasChapters:true,large:false) == 156 &&
+              ChapterBar.buttonWidth(width:844,choice:choice,hasChapters:true,large:true) == 40,
+              "chapter title collapses to a labeled icon on narrow screens and large accessibility sizes")
+    }
+    check(ChapterBar.buttonWidth(width:720,choice:0,hasChapters:true,large:false) == 0 &&
+          ChapterBar.buttonWidth(width:520,choice:2,hasChapters:false,large:false) == 0 &&
+          ChapterBar.buttonWidth(width:.nan,choice:1,hasChapters:true,large:false) == 0,
+          "no phantom chapter slot when hidden, unavailable or in a transient rotated frame")
+    let points = AbLoop(aMs:25_000,bMs:75_000)
+    let track = LoopTrack(points,duration:100)
+    check(track.a == 0.25 && track.b == 0.75 && track.span == (0.25...0.75),"AB timeline endpoints and span")
+    let lone = LoopTrack(AbLoop(aMs:5_000),duration:10)
+    check(lone.a == 0.5 && lone.b == nil && lone.span == nil && LoopTrack.voice(AbLoop()).isEmpty,
+          "single A shows a tick without a fabricated loop span")
+    let slide = LoopTrack.filmstrip(points,duration:100,target:25,step:2,unit:60,width:300)
+    check(slide.a == 0.5 && slide.b == nil && slide.span == (0.5...1),"filmstrip clips the interval without inventing a visible B")
+    let middle = LoopTrack.filmstrip(points,duration:100,target:50,step:2,unit:60,width:300)
+    check(middle.a == nil && middle.b == nil && middle.span == (0.0...1),"entire strip between loop endpoints")
+    check(LoopTrack(points,duration:.infinity).a == nil && LoopTrack(points,duration:0).span == nil &&
+          LoopTrack.filmstrip(points,duration:100,target:.nan,step:2,unit:60,width:300).span == nil,
+          "unresolved duration and invalid scrub target cannot trap or draw stale marks")
+    check(FullscreenMenu.read("speed,volume|bottom|more")?.order.contains(.loop) == true,
+          "AB control added even to existing customized menus")
+    typealias Palette = CaptionPalette
+    check(Palette.parse("#fb7299") == 0xFB7299 && Palette.parse("80DEEA") == 0x80DEEA &&
+          Palette.hex(0x42) == "#000042","opaque hex colors round trip without losing leading zeros")
+    for malformed in ["", "#123", "#01234567", "red", "00 000", "##aabbcc", "ABCDEF\n", "+12abc", "0x1234", "９９９９９９"] {
+        check(Palette.parse(malformed) == nil,"reject malformed caption colors")
+    }
+    let old = Palette(text:"",stroke:"",yellow:true)
+    let pink = Palette(text:"#fb7299",stroke:"#80deea",yellow:true)
+    check(old.foreground == 0xFFFF00 && old.highlight == 0xFFFFFF && old.outline == 0 &&
+          pink.foreground == 0xFB7299 && pink.outline == 0x80DEEA && pink.highlight == 0xFFFF00,
+          "honor legacy yellow only until explicit palette chosen")
+    check(Palette.strokePercent(2,size:20) == -10 && Palette.strokePercent(7,size:25) == -20 &&
+          Palette.strokePercent(.nan,size:18) == 0 && Palette.strokePercent(2,size:0) == 0,
+          "real glyph outline width respects scale and preserves fill")
+    let phrase = Subtitle(start:0,end:2,text:"你🎬你",words:[.init(text:"你",start:0,end:1),.init(text:"你",start:1,end:2)])
+    check(Palette.activeWord(phrase,at:1) == NSRange(location:3,length:1) && Palette.activeWord(phrase,at:2) == nil,
+          "Karaoke uses UTF16 ranges after emoji and repeated words")
+    let legacy = Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"subtitles":{"captionYellow":true}}}"#.utf8)
+    let migrated = try ConfigProfile.inspect(legacy)
+    check(migrated[Palette.textKey] as? String == "#FFFF00" && migrated[Palette.strokeKey] as? String == "#000000",
+          "an older yellow profile overrides newer custom colors on import")
+    let suite = "bilipai.palette." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName:suite) else { throw Failure("无法创建字幕偏好测试") }
+    defer { defaults.removePersistentDomain(forName:suite) }
+    defaults.set("#FB7299",forKey:Palette.textKey)
+    defaults.set("00bbaa",forKey:Palette.strokeKey)
+    defaults.set(2,forKey:"chapterPosition")
+    let saved = try ConfigProfile.inspect(ConfigProfile.make(defaults))
+    check(saved[Palette.textKey] as? String == "#FB7299" && saved[Palette.strokeKey] as? String == "#00BBAA" &&
+          saved["chapterPosition"] as? Int == 2,"palette and chapter placement exported through the normal profile path")
+    defaults.set(123456,forKey:Palette.textKey)
+    defaults.set("#FF",forKey:Palette.strokeKey)
+    let bad = try ConfigProfile.inspect(ConfigProfile.make(defaults))
+    check(bad[Palette.textKey] == nil && bad[Palette.strokeKey] == nil,"reject non-string and truncated colors on import")
+}
+try checkChapterBarAndCaptions(chapterSegments)
+
 check(!AbLoop().isActive && !AbLoop().hasAnyPoint,"an empty AB loop is inactive")
 let pointA = AbLoopPolicy.setA(AbLoop(),positionMs:12_000,durationMs:100_000)
 check(pointA.aMs == 12_000 && pointA.bMs == nil && pointA.hasAnyPoint && !pointA.isActive,"A alone is not active")
@@ -2068,6 +2134,18 @@ private func checkCollectionSubscriptions(_ guideCurrent:Media) throws {
     }
     check(readRelation(0) == true && readRelation(false) == nil && readRelation("error") == nil &&
           readRelation(1.2) == nil && readRelation(-101) == nil,"malformed or denied relation responses cannot authorize a subscription")
+    let subscribed = Wire(["season_fav":true])
+    let removed = Wire(["season_fav":false])
+    check((try? CollectionSubscription.confirm(subscribed,previous:false)) == true &&
+          (try? CollectionSubscription.confirm(removed,previous:true)) == false,
+          "a completed subscription change requires matching readback")
+    check((try? CollectionSubscription.confirm(subscribed,previous:true)) == nil &&
+          (try? CollectionSubscription.confirm(removed,previous:false)) == nil &&
+          (try? CollectionSubscription.confirm(Wire(["favorite":1]),previous:nil)) == nil,
+          "missing or stale readback requires query, never a second mutation")
+    check((try? CollectionSubscription.confirm(removed,previous:nil)) == false &&
+          (try? CollectionSubscription.confirm(subscribed,previous:nil)) == true,
+          "manual refresh accepts either explicit server state")
     var book = CollectionSubscription()
     check(book.begin(target,expected:true) == nil && book.begin(target,expected:false) == nil,
           "unknown subscription cannot trigger a mutation")
@@ -4442,6 +4520,63 @@ private func checkFullscreenMenu() throws {
 }
 try checkFullscreenMenu()
 
+// DanmakuCloudRuleSyncPolicyTest, DanmakuClickPolicyTest and
+// DanmakuPoolSheet: deterministic input only. No service or login.
+private func checkPoolActions() throws {
+    typealias Pool = FullscreenBulletPool
+    let scope = HistoryScope(primary:123456789)
+    let owner = Pool.ownerHash(scope.primary)
+    let other = Bullet(start:4,text:"same",userID:"cbf43926",id:"11",likes:2)
+    let duplicate = Bullet(start:5,text:"same",userID:"userB",id:"12",likes:3)
+    let mine = Bullet(start:6,text:"own",userID:"123456789",id:"13",likes:5)
+    let old = Bullet(start:361,text:"previous window",id:"14",likes:150)
+    let snapshot = BulletSnapshot(rows:[other,duplicate,mine,old])
+    let source = BulletWindow.Source(session:UUID(),key:"BV1234567890#7",cid:7,offline:false,scope:scope)
+    let page = Pool.Page(source:source,generation:UUID(),revision:snapshot.revision,segments:[1])
+    check(owner == "cbf43926" && Pool.ownerHash(0) == nil && Pool.ownerHash(-5) == nil,
+          "bind only a positive owner using the standard CRC32 wire tag")
+    check(Pool.isCreator(other,hash:owner) && !Pool.isCreator(mine,hash:owner) &&
+          !Pool.isCreator(Bullet(),hash:nil),"creator badge requires the exact sender label")
+    check(!other.mine(scope.primary) && mine.mine(scope.primary),
+          "a creator badge is not evidence that this is my own message")
+    guard let target = DanmakuActionTarget(row:other,source:source,scope:scope),
+          let selfTarget = DanmakuActionTarget(row:mine,source:source,scope:scope) else {
+        throw Failure("无法构造弹幕列表身份")
+    }
+    check(!target.mine && selfTarget.mine && (try? DanmakuAction.recall.request(target)) == nil,
+          "no recall for a sender that matches only the creator badge")
+    let rows = Pool.rows(snapshot,options:BulletOptions(merge:false),query:"",hot:true,
+                         page:page,votes:["11":DanmakuVote(count:9,liked:true)])
+    check(rows.map(\.id) == ["11","13","12"] && rows.first?.likes == 9,
+          "confirmed count includes our vote exactly once and old segments are excluded")
+    check(page.contains(other,in:snapshot) && !page.contains(old,in:snapshot) &&
+          !page.contains(other,in:BulletSnapshot(rows:[other])),"outside and superseded snapshots cannot be acted on")
+    var fake = other
+    fake.isSelf = true
+    check(!page.contains(fake,in:snapshot),"cannot change the representative's self bit")
+    fake = other
+    fake.userID = mine.userID
+    check(!page.contains(fake,in:snapshot),"cannot substitute the representative's sender")
+    fake = other
+    fake.originalText = other.text
+    fake.text = "same ×2"
+    fake.duplicateCount = 2
+    check(page.contains(fake,in:snapshot),"a folded representative retains the original text and identity")
+    let stale = Pool.Page(source:source,generation:page.generation,revision:UUID(),segments:[1])
+    check(Pool.rows(snapshot,options:BulletOptions(),query:"",hot:false,page:stale).isEmpty,
+          "a worker cannot publish another window's snapshot")
+    var changed = source
+    changed.scope = HistoryScope(primary:scope.primary)
+    check(page != Pool.Page(source:changed,generation:page.generation,revision:page.revision,segments:[1]) &&
+          page != Pool.Page(source:source,generation:UUID(),revision:page.revision,segments:[1]),
+          "relogin or leaving and returning to a segment invalidates the old row")
+    var offline = source
+    offline.offline = true
+    check(DanmakuActionTarget(row:other,source:offline,scope:scope) == nil,
+          "offline rows can be read but cannot acquire an online action target")
+}
+try checkPoolActions()
+
 private func checkMenuShortcuts() {
     typealias Item = FullscreenMenu.Item
     let wide = PlayerSurfacePolicy.BottomBar(.bottom,width:844,largeType:false)
@@ -6006,7 +6141,7 @@ do {
             "def text T(a=b b=a){x=a} let a=T()", "def text T(x=1){x=x} let a=T(x)",
             "def text T(x=1){x=x} let a=T(2s)", "def text T(t=1s){duration=t} let a=T(1)",
             "def text T(x=1){x=x} let a=T(-0xff)", "def text t {} set (t) {} 1s",
-            "def text t {} apply t(x=1)", "def text t {} clone t", "def button T(){target=av{av=42}} let a=T()",
+            "def text t {} apply t(x=1)", "def text t {} clone t", "def button T(){target=av{av=0}} let a=T()",
             "def text T(){target=seek {time=1s}} let a=T()", "def text T(){} set T {} 1s",
             "def text T(){} let a=T() run()"
         ]
@@ -6048,8 +6183,8 @@ do {
               "empty seek object points to the start")
         check(BasScene.parse("def button b {}")?.elements.first?.destinationMS == nil,"untargeted buttons do not activate")
         let invalid = [
-            #"def button b {target=url {time=2s}}"#,#"def button b {target=av {av=1}}"#,
-            #"def button b {target=bangumi {episodeId=2}}"#,#"def button b {target="https://example.invalid"}"#,
+            #"def button b {target=url {time=2s}}"#,#"def button b {target=av {page=1}}"#,
+            #"def button b {target=bangumi {episodeId=0}}"#,#"def button b {target="https://example.invalid"}"#,
             #"def button b {target=seek {time=1s url="ignored"}}"#,#"def button b {target=seek {time=-1s}}"#,
             #"def button b {target=seek {time=25h}}"#,#"def button b {target=seek {time=1s} target=seek {}}"#,
             #"def button b {target=seek {time=1s}} set b {target=seek{time=2s}} 1s"#,
@@ -6103,7 +6238,9 @@ do {
         publish([low,high],2)
         guard let held = map.captureButton(point,at:2,revision:revision,size:size) else { throw Failure("未命中 BAS 按钮") }
         func confirm(_ end:CGPoint,now:Double = 2,duration:Double = 60) -> Double? {
-            map.confirmButton(held,point:end,at:now,revision:revision,size:size,duration:duration)
+            guard case .seek(let value)? = map.confirmButton(held,point:end,at:now,revision:revision,
+                                                               size:size,duration:duration) else { return nil }
+            return value
         }
         check(confirm(point) == 21.25,"the topmost painted button wins")
         check(confirm(CGPoint(x:69,y:55)) == nil && !held.accepts(CGPoint(x:60,y:64)),"drag slop cancels a tap even inside the rect")
@@ -7870,6 +8007,95 @@ do {
 }
 
 // b153a7191 DanmakuConfigPolicyTest and DanmakuPlaybackSyncPolicyTest.
+// BasScriptParserTest and BasDanmakuOverlay: entirely synthetic, no network.
+private func checkBasNavigation() throws {
+    typealias Link = BasNavigation
+    func parsed(_ target:String) -> Link? {
+        BasScene.parse("def button b {text=\"打开\" target=\(target)}")?.elements.first?.attributes["target"]?.link
+    }
+    let aid = 1700012345
+    guard let video = parsed("av {page=2; av=1700012345 time=1m30s}"),
+          let episode = parsed("bangumi {seasonId=1699 episodeId=80041 time=250ms}"),
+          let season = parsed("bangumi {seasonId=1699}"),
+          let bv = CardVideoID("av\(aid)")?.bvid else { throw Failure("BAS 站内按钮解析失败") }
+    check(video.destination == .video(aid,2) && video.seconds == 90 && video.prompt.contains("av1700012345"),
+          "ID tokens do not use the smaller color limit")
+    check(episode.destination == .bangumi(1699,80041) && episode.milliseconds == 250 && episode.seconds == 0,
+          "keep the precise BAS time until the integer Detail navigation boundary")
+    check(parsed("av {av=1}")?.destination == .video(1,1) &&
+          parsed("bangumi {episodeId=2}")?.destination == .bangumi(nil,2),"numeric route defaults")
+    check(parsed("av {av=2251799813685247 time=24h}")?.milliseconds == 86_400_000,
+          "AV upper bound excludes the BV marker bit")
+    for target in ["av {}", "av {av=0}", "av {av=01}", "av {av=+1}", "av {av=-1}",
+                   "av {av=1.0}", "av {av=1e3}", "av {av=1%}", "av {av=0x10}", "av {av=１}",
+                   "av {av=2251799813685248}", "av {av=9223372036854775808}", "av {av=2 page=0}",
+                   "av {av=2 page=2147483648}", "av {av=2 time=25h}", "av {av=2 time=10}",
+                   "av {av=1 av=2}", "av {av=2 time=0s time=1s}", "av {av=2 episodeId=1}",
+                   "av {bvid=\"BV1234567890\"}", "av {av=2 bvid=\"BV1234567890\"}",
+                   "av {av=2 url=\"https://example.invalid\"}", "av {av=1} run()",
+                   "bangumi {}", "bangumi {seasonId=0}", "bangumi {episodeId=\"42\"}",
+                   "bangumi {seasonId=1699 page=1}", "url {url=\"javascript:alert(1)\"}"] {
+        check(BasScene.parse("def button b {target=\(target)}") == nil,"reject malformed or executable BAS navigation")
+    }
+    let pages = [["cid":11,"page":1,"duration":29],["cid":22,"page":2,"duration":91]]
+    func metadata(_ rows:[[String:Int]]) throws -> VideoMetadata {
+        try VideoMetadata(Wire(["aid":aid,"bvid":bv,"cid":11,"pages":rows]),expected:bv)
+    }
+    let detail = try metadata(pages),short = try metadata([["cid":22,"page":2,"duration":90]])
+    check(video.video(detail)?.cid == 22 && video.video(short) == nil && parsed("av {av=1}")?.video(detail) == nil,
+          "honor the requested page and reject another AV or out-of-range timestamps")
+    check(parsed("av {av=1700012345 page=3}")?.video(detail) == nil,"no fallback to a different part")
+    let refreshed = try metadata([pages[0]])
+    guard let exact = video.video(detail) else { throw Failure("缺少选定分 P") }
+    let strict = EpisodeGuide.exactPart(online:false,portrait:false,explicit:true,selected:true)
+    let deleted = try? refreshed.playbackSelection(exact,requireExact:strict)
+    check(deleted == nil,"BAS must not play the main part if the confirmed part was deleted")
+    let entries = [["id":80040,"cid":20,"duration":20000],["id":80041,"cid":21,"duration":31000]]
+    let info = Wire(["season_id":1699,"episodes":entries])
+    check(season.bangumi(info)?.episode == 80040 && episode.bangumi(info)?.cid == 21,
+          "season starts on main episode one, explicit episodes use their own CID")
+    check(episode.bangumi(Wire(["season_id":1700,"episodes":entries])) == nil &&
+          episode.bangumi(Wire(["season_id":1699,"episodes":[entries[0]]])) == nil &&
+          episode.bangumi(Wire(["season_id":1699,"episodes":entries,"rights":["area_limit":1]])) == nil,
+          "no season, episode or restricted playback substitution")
+    let map = BulletHitMap(),scene = UUID(),revision = UUID(),size = CGSize(width:300,height:180)
+    let rect = CGRect(x:20,y:20,width:100,height:48),point = CGPoint(x:42,y:40)
+    guard let owner = map.replaceWindow(visibleItemCount:1) else { throw Failure("没有 BAS 窗口") }
+    func publish(_ link:Link,_ frame:UInt64) {
+        let row = BulletHitMap.Button(scene:scene,node:1,rect:rect,start:0,end:3,milliseconds:nil,label:rect,link:link)
+        map.publishButtons([row],media:1,issued:frame,revision:revision,size:size,owner:owner)
+    }
+    publish(video,1)
+    guard let held = map.captureButton(point,at:1,revision:revision,size:size) else { throw Failure("BAS 站内按钮未命中") }
+    func release() -> BulletHitMap.Action? {
+        map.confirmButton(held,point:point,at:1,revision:revision,size:size,duration:10)
+    }
+    check(release() == .ask(video),"the first click can only request confirmation, never seek the current item")
+    publish(episode,2)
+    check(release() == nil,"changing the target during a press cancels the click")
+    let scope = HistoryScope()
+    let origin = Link.Origin(media:"a#1",scope:scope,revision:revision,seek:1)
+    let moved = Link.Origin(media:"a#1",scope:scope,revision:revision,seek:2)
+    var gate = Link.Gate()
+    gate.offer(video,from:origin)
+    guard let first = gate.pending else { throw Failure("确认框缺少播放目标") }
+    check(gate.approved == nil && !gate.consume(first,current:origin),"unconfirmed targets cannot navigate")
+    gate = Link.Gate()
+    gate.accept(first,current:origin)
+    check(gate.approved == nil,"dismissal invalidates a delayed confirmation")
+    gate.offer(episode,from:origin)
+    guard let second = gate.pending else { throw Failure("确认框已失效") }
+    gate.accept(first,current:origin)
+    check(gate.approved == nil && gate.pending == second,"a stale alert cannot approve a new request")
+    gate.accept(second,current:origin)
+    check(gate.approved == second && !gate.consume(second,current:moved),"a seek while loading invalidates the result")
+    gate.offer(episode,from:origin)
+    guard let last = gate.pending else { throw Failure("站内确认不可用") }
+    gate.accept(last,current:origin)
+    check(gate.consume(last,current:origin) && !gate.consume(last,current:origin),"one confirmation allows only one navigation")
+}
+try checkBasNavigation()
+
 private func checkDanmakuFlow() throws {
     let standard = DanmakuFlow().timing(width:1080)
     check(standard.scrollMillis == 8000 && standard.pinnedMillis == 4000,

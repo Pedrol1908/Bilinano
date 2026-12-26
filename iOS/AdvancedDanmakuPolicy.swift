@@ -181,8 +181,112 @@ private struct BasPathData {
     }
 }
 
+// BasTarget.Video and BasTarget.Bangumi. The button label is never a URL,
+// identifier or prompt. Resolve only the typed numbers after explicit consent.
+struct BasNavigation:Equatable,Sendable {
+    enum Destination:Equatable,Sendable {
+        case video(Int,Int)
+        case bangumi(Int?,Int?)
+    }
+    let destination:Destination
+    let milliseconds:Int
+    init?(_ kind:String,fields:[String:Int],milliseconds:Int) {
+        guard (0...86_400_000).contains(milliseconds),
+              fields.values.allSatisfy({ $0 > 0 && $0 < (1 << 51) }) else { return nil }
+        self.milliseconds = milliseconds
+        switch kind {
+        case "av":
+            guard let aid = fields["av"],fields.keys.allSatisfy({ $0 == "av" || $0 == "page" }) else { return nil }
+            let page = fields["page"] ?? 1
+            guard page <= Int(Int32.max) else { return nil }
+            destination = .video(aid,page)
+        case "bangumi":
+            guard !fields.isEmpty,fields.keys.allSatisfy({ $0 == "seasonId" || $0 == "episodeId" }) else { return nil }
+            destination = .bangumi(fields["seasonId"],fields["episodeId"])
+        default: return nil
+        }
+    }
+
+    // Detail accepts whole seconds. Explicit zero must not resume old history.
+    var seconds:Int { milliseconds / 1000 }
+    var prompt:String {
+        let label:String
+        switch destination {
+        case .video(let id,let page): label = "稿件 av\(id) 第 \(page) P"
+        case .bangumi(let season,let episode):
+            label = "番剧" + (season.map { " ss\($0)" } ?? "") + (episode.map { " ep\($0)" } ?? " 首集")
+        }
+        return "\(label)，从第 \(seconds) 秒开始。确认后会联网查询并打开站内播放页。"
+    }
+    private func playable(_ item:Media) -> Bool {
+        item.kind == .video && item.cid > 0 && item.episodeRestriction == nil &&
+            (milliseconds == 0 || seconds < item.duration)
+    }
+    func video(_ detail:VideoMetadata) -> Media? {
+        guard case .video(let aid,let page) = destination,detail.media.aid == aid,
+              detail.media.bv == CardVideoID("av\(aid)")?.bvid,detail.media.episode == 0 else { return nil }
+        var media = detail.media
+        if detail.parts.isEmpty {
+            guard page == 1 else { return nil }
+        } else {
+            let selected = detail.parts.filter { $0.number == page }
+            guard selected.count == 1,let part = selected.first else { return nil }
+            media.cid = part.id
+            media.duration = part.duration
+        }
+        return playable(media) ? media : nil
+    }
+    func bangumi(_ data:Wire) -> Media? {
+        guard case .bangumi(let season,let episode) = destination,
+              let id = data["season_id"].actionCount.intValue,id > 0,id < (1 << 51),
+              season == nil || season == id,let parent = Media(data,kind:.season) else { return nil }
+        let catalog = SeasonCatalog(parent:parent,detail:data)
+        let selected:Media?
+        if let episode {
+            let matches = catalog.sections.flatMap(\.items).filter { $0.episode == episode }
+            guard matches.count == 1 else { return nil }
+            selected = matches.first
+        } else {
+            // Never fall through to a trailer, the account's last episode or
+            // the next playable episode if the requested main one is blocked.
+            selected = catalog.sections.first(where:{ $0.id == 0 })?.items.first
+        }
+        guard let selected,selected.episode > 0,selected.season == id,playable(selected) else { return nil }
+        return selected
+    }
+    struct Origin:Equatable,Sendable {
+        let media:String
+        let scope:HistoryScope
+        let revision:UUID
+        let seek:UInt
+    }
+    struct Request:Identifiable,Equatable,Sendable {
+        let id = UUID()
+        let target:BasNavigation
+        let origin:Origin
+    }
+    struct Gate {
+        private(set) var pending:Request?
+        private(set) var approved:Request?
+        mutating func offer(_ link:BasNavigation,from origin:Origin) {
+            approved = nil
+            pending = Request(target:link,origin:origin)
+        }
+        mutating func accept(_ request:Request,current:Origin?) {
+            guard request == pending else { return }
+            pending = nil
+            if current == request.origin { approved = request }
+        }
+        mutating func consume(_ request:Request,current:Origin?) -> Bool {
+            guard approved == request else { return false }
+            approved = nil
+            return request.origin == current
+        }
+    }
+}
+
 // BiliPai 697 · BasModels / BasLexer / BasScriptParser / BasTimeline.
-// Only retained text, paths and local seek buttons enter this subset. Unknown commands,
+// Accept retained text, paths and buttons with typed targets. Unknown commands,
 // targets and unsupported transforms fail the whole row. Templates bind typed data.
 struct BasScene:Sendable,Equatable {
     struct Budget {
@@ -200,6 +304,7 @@ struct BasScene:Sendable,Equatable {
         var percent = false
         var text:String?
         var ease:Ease?
+        var link:BasNavigation?
         func resolve(_ span:Double) -> Double { percent ? number * span / 100 : number }
     }
     enum Ease:Sendable {
@@ -347,7 +452,7 @@ struct BasScene:Sendable,Equatable {
         var button = false
         var content:String { attributes[button ? "text" : "content"]?.text ?? "请输入内容" }
         var destinationMS:Int? {
-            guard button,let time = attributes["target"] else { return nil }
+            guard button,let time = attributes["target"],time.link == nil else { return nil }
             return Int(exactly:time.number)
         }
         // A plugin tint replaces the label, never the fixed button background.
@@ -369,6 +474,7 @@ struct BasScene:Sendable,Equatable {
             let visible:CGRect
             let label:CGRect
             let destination:Int?
+            let link:BasNavigation?
         }
         func buttonLayout(_ frame:Frame,glyphs:CGSize,stage:CGRect,tint:Int? = nil) -> ButtonLayout? {
             guard button,frame.scale.isFinite,frame.scale > 0,frame.scale <= 16,
@@ -386,7 +492,10 @@ struct BasScene:Sendable,Equatable {
             let sameFill = number("fillAlpha",1) >= 1 && ink == Int(number("fillColor",16777215))
             let readable = !sameFill && !frame.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
                 number("textAlpha",1) >= 1.0/255 && !label.intersection(stage).isEmpty && !visible.isEmpty
-            return ButtonLayout(rect:rect,visible:visible,label:label,destination:readable ? destinationMS : nil)
+            let navigable = readable && attributes["text"]?.text != nil && number("textAlpha",1) >= 0.5 &&
+                label.intersection(stage).width >= 8 && label.intersection(stage).height >= 8
+            return ButtonLayout(rect:rect,visible:visible,label:label,destination:readable ? destinationMS : nil,
+                                link:navigable ? attributes["target"]?.link : nil)
         }
         struct Frame {
             var x,y,scale,alpha,rotateX,rotateY,degrees,font:Double
@@ -536,7 +645,7 @@ struct BasScene:Sendable,Equatable {
     }
     private enum Invalid:Error { case script }
     private enum Token:Equatable {
-        case word(String),string(String),number(Double),hex(Double),time(Int),symbol(UInt8),end
+        case word(String),string(String),number(Double),hex(Double),time(Int),symbol(UInt8),identifier(Int),end
     }
     private final class Lexer {
         let data:[UInt8]
@@ -617,13 +726,21 @@ struct BasScene:Sendable,Equatable {
             }
             throw Invalid.script
         }
-        func next() throws -> Token {
+        func next(identifier:Bool = false) throws -> Token {
             while i < data.count {
                 if [9,10,12,13,32].contains(current) { i += 1;continue }
                 if take(47) {
                     guard take(47) else { throw Invalid.script }
                     while i < data.count && current != 10 && current != 13 { i += 1 }
                     continue
+                }
+                if identifier {
+                    let first = i
+                    guard digit,current != 48 else { throw Invalid.script }
+                    while digit { i += 1 }
+                    guard i-first <= 16,[9,10,12,13,32,47,59,125].contains(current),
+                          let id = Int(String(decoding:data[first..<i],as:UTF8.self)) else { throw Invalid.script }
+                    return .identifier(id)
                 }
                 if take(34) { return .string(try string()) }
                 if Self.letter(current) {
@@ -650,7 +767,7 @@ struct BasScene:Sendable,Equatable {
         // Keep source order independently of a dictionary. Replacing an
         // object keeps its slot; turning it into a template removes that slot.
         enum Argument {
-            case number(Double,Bool),time(Int),string(String),reference(String)
+            case number(Double,Bool),time(Int),string(String),reference(String),link(BasNavigation)
         }
         struct Definition {
             let vector:Bool
@@ -722,6 +839,7 @@ struct BasScene:Sendable,Equatable {
         // Validate after binding. A caption containing BAS syntax is always
         // one literal, and numeric, percent and duration units stay distinct.
         func checked(_ input:Argument,key:String) throws -> Value {
+            if key == "target",case let .link(link) = input { return Value(number:0,link:link) }
             if key == "duration" || key == "target" {
                 guard case let .time(ms) = input,ms >= 0,
                       ms <= (key == "target" ? 86_400_000 : 300_000) else { throw Invalid.script }
@@ -792,6 +910,11 @@ struct BasScene:Sendable,Equatable {
                 }
                 if key == "target",keys != nil {
                     guard values[key] == nil else { throw Invalid.script }
+                    if token != .word("seek") {
+                        values[key] = try buttonLink()
+                        _ = try take(.symbol(59))
+                        continue
+                    }
                     try expect(.word("seek"))
                     try expect(.symbol(123))
                     if try take(.symbol(125)) { values[key] = .time(0) }
@@ -806,6 +929,30 @@ struct BasScene:Sendable,Equatable {
                 _ = try take(.symbol(59))
             }
             return (ordered,values)
+        }
+        func buttonLink() throws -> Argument {
+            let kind = try name()
+            guard kind == "av" || kind == "bangumi" else { throw Invalid.script }
+            try expect(.symbol(123))
+            var identifiers:[String:Int] = [:]
+            var time:Int?
+            while try !take(.symbol(125)) {
+                let key = try name()
+                if key == "time" {
+                    guard time == nil else { throw Invalid.script }
+                    try expect(.symbol(61))
+                    time = try duration()
+                } else {
+                    guard ["av","page","seasonId","episodeId"].contains(key),identifiers[key] == nil,
+                          token == .symbol(61),case let .identifier(id) = try lexer.next(identifier:true)
+                    else { throw Invalid.script }
+                    identifiers[key] = id
+                    try advance()
+                }
+                _ = try take(.symbol(59))
+            }
+            guard let link = BasNavigation(kind,fields:identifiers,milliseconds:time ?? 0) else { throw Invalid.script }
+            return .link(link)
         }
         func body(vector:Bool,button:Bool) throws -> Definition {
             try expect(.symbol(123))

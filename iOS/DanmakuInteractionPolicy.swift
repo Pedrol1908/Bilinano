@@ -17,6 +17,7 @@ final class BulletHitMap:@unchecked Sendable {
         let start,end:Double
         let milliseconds:Int?
         var label:CGRect? = nil
+        var link:BasNavigation? = nil
         func contains(_ point:CGPoint,at time:Double) -> Bool {
             time >= start && time < end && rect.contains(point)
         }
@@ -53,7 +54,7 @@ final class BulletHitMap:@unchecked Sendable {
         // A non-navigating button can cover a seek button. Find the top
         // painted surface first, then check whether the label is visible.
         guard let hit = frame.rows.last(where:{ $0.contains(point,at:media) }),
-              hit.milliseconds != nil else { return nil }
+              (hit.milliseconds != nil) != (hit.link != nil) else { return nil }
         if let label = hit.label,label.intersection(hit.rect).intersection(CGRect(origin:.zero,size:size)).isEmpty {
             return nil
         }
@@ -65,15 +66,21 @@ final class BulletHitMap:@unchecked Sendable {
             return Press(origin:point,target:hit,owner:owner,revision:revision,size:size)
         }
     }
-    func confirmButton(_ press:Press,point:CGPoint,at media:Double,revision:UUID,size:CGSize,duration:Double) -> Double? {
+    enum Action:Equatable,Sendable {
+        case seek(Double)
+        case ask(BasNavigation)
+    }
+    func confirmButton(_ press:Press,point:CGPoint,at media:Double,revision:UUID,size:CGSize,duration:Double) -> Action? {
         lock.withLock {
             guard press.owner == owner,press.revision == revision,press.size == size,press.accepts(point),
                   let hit = buttonLocked(point,at:media,revision:revision,size:size),
                   hit.scene == press.target.scene,hit.node == press.target.node,hit.start == press.target.start,
-                  let ms = hit.milliseconds,ms == press.target.milliseconds,(0...86_400_000).contains(ms),
+                  hit.link == press.target.link,hit.milliseconds == press.target.milliseconds,
                   duration.isFinite,duration > 0 else { return nil }
+            if let link = hit.link { return .ask(link) }
+            guard let ms = hit.milliseconds,(0...86_400_000).contains(ms) else { return nil }
             let seconds = Double(ms)/1000
-            return seconds < duration ? seconds : nil
+            return seconds < duration ? .seek(seconds) : nil
         }
     }
     func currentButton(_ press:Press,revision:UUID,size:CGSize) -> Bool {

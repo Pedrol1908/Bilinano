@@ -246,6 +246,7 @@ struct FullscreenMenu:Equatable,Sendable {
     static let key = "fullscreen_more_menu"
     enum Item:String,CaseIterable,Sendable {
         case overflow,chapters,volume,captions = "subtitle_settings",info = "playback_info"
+        case loop = "ab_loop"
         case pool = "danmaku_list",download,cover = "save_cover"
         case timer = "sleep_timer",transform,chrome = "center_playback",header = "top_bar_items"
         case quality,speed
@@ -255,6 +256,7 @@ struct FullscreenMenu:Equatable,Sendable {
             case .chapters:return "章节和待播队列"
             case .volume:return "静音开关"
             case .captions:return "字幕与语言"
+            case .loop:return "AB 区间循环"
             case .pool:return "弹幕列表"
             case .download:return "离线缓存"
             case .cover:return "保存封面"
@@ -363,12 +365,56 @@ struct FullscreenMenu:Equatable,Sendable {
 }
 
 enum FullscreenBulletPool {
-    static func rows(_ snapshot:BulletSnapshot,options:BulletOptions,query:String,hot:Bool) -> [Bullet] {
-        let term = query.trimmed
-        let visible = options.visible(snapshot.rows).filter { row in
-            !Task.isCancelled && row.start.isFinite && row.start >= 0 && row.start <= Double(Int32.max) &&
-                !row.text.isEmpty && (term.isEmpty || row.text.localizedCaseInsensitiveContains(term))
+    // DanmakuManager.bindUpOwnerMid. Only compare the public creator's MID
+    // with a wire label. This display badge never grants a recall or block.
+    static func ownerHash(_ mid:Int) -> String? {
+        guard mid > 0 else { return nil }
+        return String(DownloadArchive.crc(0,Data(String(mid).utf8)),radix:16)
+    }
+    static func isCreator(_ row:Bullet,hash:String?) -> Bool {
+        guard let hash,!hash.isEmpty else { return false }
+        return row.userID == hash
+    }
+    // A displayed snapshot can intentionally lag while an adjacent segment
+    // loads. Bind pool interactions to BOTH the real window and publication.
+    struct Page:Equatable,Sendable {
+        let source:BulletWindow.Source
+        let generation:UUID
+        let revision:UUID
+        let segments:[Int]
+        func contains(_ row:Bullet,in snapshot:BulletSnapshot) -> Bool {
+            guard snapshot.revision == revision,Self.includes(row,segments:segments) else { return false }
+            // Merges can change the label and aggregate votes but never the
+            // representative's sender, dmid, original content or timestamp.
+            return snapshot.rows.contains {
+                $0.id == row.id && $0.start == row.start && $0.rawText == row.rawText &&
+                $0.userID == row.userID && $0.isSelf == row.isSelf
+            }
         }
+        static func includes(_ row:Bullet,segments:[Int]?) -> Bool {
+            guard row.start.isFinite,row.start >= 0,row.start <= Double(Int32.max),!row.text.isEmpty else { return false }
+            guard let segments else { return true }
+            return segments.contains(DanmakuSegmentWindow.index(positionMs:(row.start*1000).rounded()))
+        }
+    }
+    static func rows(_ snapshot:BulletSnapshot,options:BulletOptions,query:String,hot:Bool,
+                     page:Page? = nil,votes:[String:DanmakuVote] = [:]) -> [Bullet] {
+        guard page == nil || page?.revision == snapshot.revision else { return [] }
+        var rows:[Bullet] = []
+        rows.reserveCapacity(snapshot.rows.count)
+        for var row in snapshot.rows {
+            if Task.isCancelled { return [] }
+            guard Page.includes(row,segments:page?.segments) else { continue }
+            // Confirmed totals already include our vote. Apply them to the
+            // original rows before filtering and folding duplicate messages.
+            if !row.id.isEmpty,let vote = votes[row.id] { row.likes = vote.count }
+            rows.append(row)
+        }
+        let term = query.trimmed
+        let visible = options.visible(rows).filter { row in
+            !Task.isCancelled && (term.isEmpty || row.text.localizedCaseInsensitiveContains(term))
+        }
+        guard !Task.isCancelled else { return [] }
         return visible.sorted { lhs,rhs in
             if hot && lhs.likes != rhs.likes { return lhs.likes > rhs.likes }
             return lhs.start < rhs.start

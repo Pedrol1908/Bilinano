@@ -25,7 +25,7 @@ enum ConfigProfile {
     static let sections = [
         "appearance":["glass","coverRatio","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
         "playback":["storyDirectPortrait","storyOnlyVertical","storyVerticalRatio","quality","firstCodec","secondCodec","defaultAudio","autoplay",BluetoothPlaybackResume.key,MediaButtonMode.key,StereoPCM.Mode.monoKey,StereoPCM.Mode.normalizeKey,PlaybackSoundPreset.key,"weakPlaybackPrompt","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","prefetchVideo","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","video_argue_msg_shown","playerGlass","videoAmbient","videoAmbientStrength","videoAmbientSaving",OfficialVibration.master,OfficialVibration.enabled,"screenDrags","collectionSwipeSwitchEnabled","centerSwipeToFullscreenEnabled","portraitSwipeToFullscreenEnabled","portraitSwipeDownMinimizeEnabled","fullscreenGestureReverse","videoPageStoryEnabled","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","doubleTapForwardSeconds","doubleTapBackwardSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","videoFreeDragReturn","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion",FullscreenMenu.key,"hideCenterPlayback","bottomProgressBehavior","playerControlsTimeout","playerCollapseMode","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"] + PlayerHeaderItem.allCases.map(\.rawValue),
-        "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
+        "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords",CaptionPalette.textKey,CaptionPalette.strokeKey],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea",
             "dmMerge","dmWindow","dmCount","dmSuppress","dmWeight","dmAdvanced","dmOffset","dmTap",
             "dmSpeed","dmStaticDuration","dmFixedVelocity","dmStaticToScroll","dmRefreshMode","dmOfficialMask"],
@@ -63,6 +63,10 @@ enum ConfigProfile {
                 if key == PlayerKeyMap.preference {
                     if let stored = group.valueMap?[key] as? String,let binding = PlayerKeyMap(stored) {
                         values[key] = binding.encoded
+                    }
+                } else if key == CaptionPalette.textKey || key == CaptionPalette.strokeKey {
+                    if let text = group.valueMap?[key] as? String,let rgb = CaptionPalette.parse(text) {
+                        values[key] = CaptionPalette.hex(rgb)
                     }
                 } else if key == "channels" {
                     values[key] = HomeSection.resolve(raw.text).map(\.rawValue).joined(separator:",")
@@ -104,6 +108,15 @@ enum ConfigProfile {
         }
         if let first = values["firstCodec"] as? String, first == values["secondCodec"] as? String {
             values["secondCodec"] = first == VideoCodec.avc.rawValue ? VideoCodec.hevc.rawValue : VideoCodec.avc.rawValue
+        }
+        if let yellow = values["captionYellow"] as? Bool {
+            let subtitles = root["sections"]["subtitles"]
+            // Importing a pre-color backup over an already customized phone
+            // should restore the previous white/yellow on black appearance.
+            if !subtitles[CaptionPalette.textKey].exists {
+                values[CaptionPalette.textKey] = CaptionPalette.hex(yellow ? 0xFFFF00 : 0xFFFFFF)
+            }
+            if !subtitles[CaptionPalette.strokeKey].exists { values[CaptionPalette.strokeKey] = "#000000" }
         }
         PlaybackExitBehavior.completeProfile(&values)
         guard !values.isEmpty else { throw Failure("没有可导入的 iOS 配置项") }

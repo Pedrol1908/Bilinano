@@ -3,6 +3,48 @@ import SwiftUI
 import AVKit
 import UIKit.UIGestureRecognizerSubclass
 
+extension LoopTrack {
+    func paint(_ context:inout GraphicsContext,width:CGFloat,mid:CGFloat,thickness:CGFloat,thin:Bool = false) {
+        let tint = Color(pai:0x4FC3F7)
+        if let span {
+            let rect = CGRect(x:width * span.lowerBound,y:mid-thickness/2,
+                              width:width * (span.upperBound-span.lowerBound),height:thickness)
+            context.fill(Path(rect),with:.color(tint.opacity(0.85)))
+        }
+        for (fraction,first) in [(a,true),(b,false)] {
+            guard let fraction else { continue }
+            let x = min(max(1,width * fraction),max(1,width-1))
+            let h:CGFloat = thin ? thickness : 17
+            let tick = CGRect(x:x-1,y:mid-h/2,width:2,height:h)
+            context.fill(Path(tick.insetBy(dx:-0.65,dy:0)),with:.color(.black.opacity(0.8)))
+            context.fill(Path(tick),with:.color(tint))
+            if !thin {
+                let y = first ? tick.minY : tick.maxY
+                context.fill(Path(ellipseIn:CGRect(x:x-2.5,y:y-2.5,width:5,height:5)),with:.color(tint))
+            }
+        }
+    }
+}
+
+struct ChapterPlacementMenu:View {
+    @AppStorage("chapterPosition") private var position = 1
+    var body:some View {
+        Menu {
+            Picker("章节进度条",selection:$position) {
+                Text("顶部").tag(2)
+                Text("底部").tag(1)
+                Text("隐藏章节标记").tag(0)
+            }
+        } label: {
+            Label("章节进度条",systemImage:"rectangle.arrowtriangle.2.outward")
+                .labelStyle(.iconOnly).frame(width:40,height:40).contentShape(Rectangle())
+        }
+        .accessibilityLabel("章节进度条位置")
+        .accessibilityValue(Text(position == 2 ? "顶部" : position == 1 ? "底部" : "隐藏章节标记"))
+        .accessibilityIdentifier("pai-chapter-placement")
+    }
+}
+
 struct ChapterRibbon: View {
     let engine: Transport
     let segments:[Chapter]
@@ -41,17 +83,19 @@ struct ChapterRibbon: View {
                     let rect = CGRect(x:x,y:9,width:length,height:5)
                     context.fill(Path(roundedRect:rect,cornerRadius:2),with:.color(sponsorColor(sponsor.category)))
                 }
+                LoopTrack(engine.abLoop,duration:engine.duration).paint(&context,width:width,mid:11.5,thickness:5)
                 let cx = min(width-5,max(5,width*position/total))
                 context.fill(Path(ellipseIn:CGRect(x:cx-5,y:6.5,width:10,height:10)),with:.color(highlight))
             }.contentShape(Rectangle())
                 .onTapGesture { point in
-                    if let chapter = Chapter.at(point.x/width*total,in:segments) { engine.jumpChapter(chapter) }
+                    if let chapter = ChapterBar.current(at:point.x/width*total,chapters:segments) { engine.jumpChapter(chapter) }
                     else if segments.isEmpty { engine.seek(point.x/width*total) }
                 }
         }.frame(height:23).padding(.horizontal,14)
             .accessibilityElement()
             .accessibilityLabel(segments.isEmpty ? "播放进度" : "章节进度")
-            .accessibilityValue(segments.isEmpty ? Format.clock(Int(position)) : (Chapter.at(position,in:segments)?.text ?? "章节间隙"))
+            .accessibilityValue(Text((segments.isEmpty ? Format.clock(Int(position)) :
+                (ChapterBar.current(at:position,chapters:segments)?.text ?? "章节间隙")) + LoopTrack.voice(engine.abLoop)))
             .accessibilityAdjustableAction { direction in
                 if segments.isEmpty {
                     engine.seek(position + (direction == .increment ? 10 : -10))
@@ -77,12 +121,12 @@ struct ChapterList: View {
                             Text(Format.clock(Int(part.seek))).monospacedDigit()
                             Text(part.text).foregroundStyle(.primary).lineLimit(2)
                             Spacer()
-                            if Chapter.at(engine.clock,in:segments)?.id == part.id { Image(systemName:"waveform") }
+                            if ChapterBar.current(at:engine.clock,chapters:segments)?.id == part.id { Image(systemName:"waveform") }
                         }.font(.subheadline).padding(.vertical,3)
                     }
                 }
             } label: {
-                Label("章节 · " + (Chapter.at(engine.clock,in:segments)?.text ?? "\(segments.count) 节"),systemImage:"list.bullet.rectangle")
+                Label("章节 · " + (ChapterBar.current(at:engine.clock,chapters:segments)?.text ?? "\(segments.count) 节"),systemImage:"list.bullet.rectangle")
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
             }
         }
@@ -860,7 +904,7 @@ private struct FullScreenChoices:View {
     private var pressed:BulletHitMap.Press?
     private var buttonKey:String?
     private var buttonSeek:UInt = 0
-    private var releasedTime:Double?
+    private var releasedAction:BulletHitMap.Action?
     func capture(_ touch:UITouch,layer:UIView,engine:Transport,allowButton:Bool) {
         cancelCapture()
         hits = engine.bulletHits
@@ -885,17 +929,18 @@ private struct FullScreenChoices:View {
     override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
         if let pressed,let layer = buttonLayer,let engine = buttonPlayer,let touch = touches.first {
             let point = touch.location(in:layer)
-            releasedTime = hits?.confirmButton(pressed,point:point,at:engine.bulletMediaTime,revision:engine.bullets.revision,
+            releasedAction = hits?.confirmButton(pressed,point:point,at:engine.bulletMediaTime,revision:engine.bullets.revision,
                                                 size:layer.bounds.size,duration:engine.duration)
         }
         super.touchesEnded(touches,with:event)
     }
-    func buttonDestination(layer:UIView,engine:Transport) -> Double? {
-        guard let pressed,let releasedTime,let hits,hits === engine.bulletHits,
+    func buttonDestination(layer:UIView,engine:Transport) -> BulletHitMap.Action? {
+        guard let pressed,let releasedAction,let hits,hits === engine.bulletHits,
               layer === buttonLayer,engine === buttonPlayer,buttonKey != nil,buttonKey == engine.source?.key,
-              buttonSeek == engine.seekRevision,engine.duration.isFinite,releasedTime < engine.duration,
+              buttonSeek == engine.seekRevision,engine.duration.isFinite,engine.duration > 0,
               hits.currentButton(pressed,revision:engine.bullets.revision,size:layer.bounds.size) else { return nil }
-        return releasedTime
+        if case .seek(let seconds) = releasedAction,seconds >= engine.duration { return nil }
+        return releasedAction
     }
     func confirm(layer:UIView,engine:Transport) -> BulletSelection? {
         guard let id = pending,let hits,hits === engine.bulletHits,
@@ -908,7 +953,7 @@ private struct FullScreenChoices:View {
         buttonPlayer = nil
         buttonKey = nil
         pressed = nil
-        releasedTime = nil
+        releasedAction = nil
         if let pending { hits?.release(pending) }
         pending = nil
     }
@@ -932,6 +977,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let expanded: Bool
     private let portraitAction:Bool
     private let bulletHost:BulletHostState
+    private let askBas:((BasNavigation) -> Void)?
     private let basInput:Bool
     private let inlineSpeed:Bool?
     private let windowSwipe:PlayerWindowSwipe?
@@ -939,7 +985,9 @@ struct NativePlayer: UIViewControllerRepresentable {
     @AppStorage("phoneExpansion") private var direction = 0
     init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false,
          bulletHost:BulletHostState = BulletHostState(),windowSwipe:PlayerWindowSwipe? = nil,
-         windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil,inlineSpeed:Bool? = nil,basInput:Bool = false) {
+         windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil,inlineSpeed:Bool? = nil,basInput:Bool = false,
+         askBas:((BasNavigation) -> Void)? = nil) {
+        self.askBas = askBas
         self.basInput = basInput
         self.inlineSpeed = inlineSpeed
         self.windowSwipe = windowSwipe
@@ -974,6 +1022,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ container:UIViewController,context:Context) {
         guard let controller = Self.native(container) else { return }
+        context.coordinator.askBas = askBas
         context.coordinator.basInput = basInput
         context.coordinator.updateInlineSpeed(inlineSpeed == true)
         guard engine.ownsDisplay(controller) else { return }
@@ -1241,6 +1290,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 }
             }
         }
+        var askBas:((BasNavigation) -> Void)?
         var basInput = false {
             didSet { if oldValue && !basInput { tap.cancelCapture() } }
         }
@@ -1263,8 +1313,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             guard !engine.controlsLocked,engine.storyPrompt == nil else { return }
             if canSelectBullet,canSeekButton,let layer = layers,
                layer.window?.windowScene?.activationState == .foregroundActive,
-               let seconds = tap.buttonDestination(layer:layer,engine:engine) {
-                engine.seek(seconds)
+               let action = tap.buttonDestination(layer:layer,engine:engine) {
+                switch action {
+                case .seek(let seconds): engine.seek(seconds)
+                case .ask(let target): askBas?(target)
+                }
                 return
             }
             if canSelectBullet,let layer = layers,layer.window != nil,
@@ -1366,6 +1419,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         func uninstall() {
             stopInlineHold()
             inlineHold.view?.removeGestureRecognizer(inlineHold)
+            askBas = nil
             windowMove = nil
             windowSwipe = nil
             tap.cancelCapture()

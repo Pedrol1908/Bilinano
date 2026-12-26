@@ -13,6 +13,7 @@ private struct ShotFilmstrip: View {
     let shots: PlayerShots
     let target,width: Double
     let aspect:Double?
+    let loop:AbLoop
     @State private var sheets: [URL:UIImage] = [:]
 
     var body:some View {
@@ -40,6 +41,13 @@ private struct ShotFilmstrip: View {
             }
             LinearGradient(colors:[.black.opacity(0.55),.clear,.clear,.black.opacity(0.55)],
                            startPoint:.leading,endPoint:.trailing)
+            if loop.hasAnyPoint {
+                Canvas { context,_ in
+                    LoopTrack.filmstrip(loop,duration:shots.duration,target:target,step:shots.sampleStep,
+                                        unit:dimensions.width,width:width)
+                        .paint(&context,width:width,mid:h/2,thickness:4)
+                }
+            }
             Capsule().fill(.white).frame(width:2.5,height:h).offset(x:width/2-1.25)
         }
         .frame(width:width,height:h)
@@ -154,6 +162,7 @@ private struct PlayerTimeline: View {
                     let a = x(segment.start)
                     line(a,min(width,max(a + 2,x(segment.end))),color)
                 }
+                LoopTrack(engine.abLoop,duration:engine.duration).paint(&context,width:width,mid:mid,thickness:bar,thin:!visible)
                 if visible {
                     let r = dragging ? 8.0 : 5.0
                     let knob = CGRect(x:x(time)-r,y:mid-r,width:2*r,height:2*r)
@@ -195,7 +204,7 @@ private struct PlayerTimeline: View {
         .disabled(!adjustable)
         .accessibilityElement()
         .accessibilityLabel("播放进度")
-        .accessibilityValue(Format.clock(Int(time)) + " / " + Format.clock(Int(total)))
+        .accessibilityValue(Text(Format.clock(Int(time)) + " / " + Format.clock(Int(total)) + LoopTrack.voice(engine.abLoop)))
         .accessibilityAdjustableAction { direction in
             guard PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.ready,duration:engine.duration) else { return }
             engine.seek(time + (direction == .increment ? 10 : -10))
@@ -231,6 +240,7 @@ struct PlayerHeaderActions {
     let reactions:VideoResponseState?
     let logged,busy,comments:Bool
     let perform:(PlayerHeaderItem) -> Void
+    let openChapters:() -> Void
     let choose:(FullscreenMenu.Item) -> Void
     let configure:(Bool) -> Void
 }
@@ -377,6 +387,25 @@ private struct FullPlayerHeader:View {
             .accessibilityLabel(Text(entry.title))
             .accessibilityIdentifier("pai-quick-" + entry.rawValue)
     }
+    @ViewBuilder private var loopMenu:some View {
+        if engine.ready,!engine.live,let key = engine.source?.key {
+            let value = engine.abLoop
+            let valid:() -> Bool = {
+                engine.source?.key == key && engine.abLoop == value && engine.inFullScreen && engine.ready &&
+                !engine.live && !engine.controlsLocked && engine.storyPrompt == nil && phase == .active &&
+                engine.duration.isFinite && engine.clock.isFinite
+            }
+            Menu {
+                Button("设置 A 点") { if valid() { engine.setLoopA() } }
+                Button("设置 B 点") { if valid() { engine.setLoopB() } }
+                if value.hasAnyPoint {
+                    Button("关闭 AB 循环") { if valid() { engine.clearLoop() } }
+                }
+            } label: {
+                Label("AB 区间循环 · " + AbLoopPolicy.summary(value),systemImage:"repeat")
+            }.accessibilityIdentifier("pai-loop-menu")
+        }
+    }
     @ViewBuilder private func moreItem(_ entry:FullscreenMenu.Item,_ layout:PlayerHeaderItem.Layout) -> some View {
         switch entry {
         case .overflow:
@@ -391,6 +420,7 @@ private struct FullPlayerHeader:View {
                 Label(engine.userMuted ? "取消静音" : "静音",systemImage:engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
             }
         case .captions: Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
+        case .loop: loopMenu
         case .info,.pool,.download,.cover: quickButton(entry)
         case .timer: TimerAction(engine:engine)
         case .transform: MirrorMenu(engine:engine)
@@ -640,11 +670,11 @@ struct PlayerSurface: View {
     }
     private func bubble(_ target: Double, size: CGSize) -> some View {
         let delta = Int((target - engine.clock).rounded())
-        let chapter = Chapter.at(target,in:engine.chapters)
+        let chapter = ChapterBar.current(at:target,chapters:engine.chapters)
         return VStack(spacing:4) {
             if showShots,!engine.offline,filmstrip,size.height >= 206,let shots {
                 ShotFilmstrip(shots:shots,target:target,width:min(860,max(1,size.width - 48)),
-                              aspect:engine.videoPresentationAspect)
+                              aspect:engine.videoPresentationAspect,loop:engine.abLoop)
             } else if showShots, !engine.offline, size.height >= 260, let image = shots?.frame(at:target) {
                 ShotTile(frame:image,aspect:engine.videoPresentationAspect,available:size)
             }
@@ -702,9 +732,28 @@ struct PlayerSurface: View {
         .padding(.top,prompt == 1 ? top : 0)
         .padding(.bottom,prompt == 2 ? (showing ? bottom : 12) : 0)
     }
-    private func timeline(_ active:Bool) -> some View {
-        PlayerTimeline(engine:engine,drag:$drag,offerFine:$offerFine,visible:active,finished:reveal,onFineGuide:beginFineGuide)
-            .padding(.horizontal,active ? 13 : 0)
+    private func timeline(_ active:Bool,width:CGFloat = 0) -> some View {
+        let slot = ChapterBar.buttonWidth(width:width,choice:position,hasChapters:!engine.chapters.isEmpty,
+                                          large:controlType >= .xxLarge)
+        return HStack(spacing:6) {
+            if active,slot > 0 {
+                let title = ChapterBar.current(at:preview ?? engine.clock,chapters:engine.chapters)?.text ?? "章节"
+                Button {
+                    reveal()
+                    fullActions.openChapters()
+                } label: {
+                    HStack(spacing:4) {
+                        Image(systemName:"list.bullet.rectangle")
+                        if slot > 40 { Text(title).font(.caption).lineLimit(1) }
+                    }.frame(width:slot,height:32).contentShape(Rectangle())
+                }
+                .disabled(!engine.ready || preview != nil || drawerOpen)
+                .accessibilityLabel("打开章节列表").accessibilityValue(Text(title))
+                .accessibilityIdentifier("pai-timeline-chapters")
+            }
+            PlayerTimeline(engine:engine,drag:$drag,offerFine:$offerFine,visible:active,
+                           finished:reveal,onFineGuide:beginFineGuide)
+        }.padding(.horizontal,active ? 13 : 0)
     }
     private func beginFineGuide() {
         guard fine,!fineGuideVisible,FineScrubGuide.claim() else { return }
@@ -715,14 +764,14 @@ struct PlayerSurface: View {
             VStack(spacing:-6) {
                 if expanded { Color.clear.frame(height:40).allowsHitTesting(false) }
                 else { header(width:width) }
-                if position == 2 { timeline(true) }
+                if position == 2 { timeline(true,width:width) }
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
                 engine.bulletChrome.top = height
             }.background(LinearGradient(colors:[.black.opacity(0.66),.clear],startPoint:.top,endPoint:.bottom))
             Spacer(minLength:0)
             VStack(spacing:-6) {
-                if position != 2 { timeline(true) }
+                if position != 2 { timeline(true,width:width) }
                 bottom(placement,width:width).padding(.leading,placement == .bottom ? 3 : 13).padding(.trailing,3)
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
@@ -909,13 +958,14 @@ struct PlayerChapters: View {
     @ScaledMetric(relativeTo:.subheadline) private var stripHeight:CGFloat = 64
     let engine: Transport
     let chapters: [Chapter]
-    private var active: Double? { Chapter.at(engine.clock,in:chapters)?.id }
+    private var active: Double? { ChapterBar.current(at:engine.clock,chapters:chapters)?.id }
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
             HStack {
                 Label("视频章节",systemImage:"list.bullet.rectangle").font(.subheadline.weight(.semibold))
                 Text("\(chapters.count)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                ChapterPlacementMenu()
                 step(false)
                 step(true)
             }

@@ -127,6 +127,7 @@ struct DanmakuActionRows:View {
     let engine:Transport
     let selection:BulletSelection
     @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
     @State private var reason = 0
     @State private var explanation = ""
     @State private var block = false
@@ -190,6 +191,7 @@ struct DanmakuActionRows:View {
         .disabled(session.writing)
         .confirmationDialog("确认弹幕操作",isPresented:$confirming,titleVisibility:.visible,presenting:proposal) { pending in
             Button(pending.title,role:pending.destructive ? .destructive : nil) {
+                guard phase == .active,engine.recognizesBullet(selection) else { return }
                 session.submit(pending.action,alsoBlock:pending.block,selection:selection,engine:engine)
             }
             Button("取消",role:.cancel) {}

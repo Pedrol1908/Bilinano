@@ -42,6 +42,7 @@ struct DrawerActions:View {
 struct PlayerDrawer:View {
     let engine:Transport
     @Binding var open:Bool
+    var chaptersFirst = false
     @State private var selected = 0
     private var related:[Media] {
         guard engine.canShowDrawer,let source = engine.source else { return [] }
@@ -72,6 +73,7 @@ struct PlayerDrawer:View {
                                     }
                             }.accessibilityAddTraits(tab == current ? .isSelected : [])
                         }
+                        if current == 2 { ChapterPlacementMenu() }
                         Spacer(minLength:0)
                         Button { open = false } label: {
                             Image(systemName:"xmark.circle.fill").font(.title3).frame(width:36,height:44)
@@ -89,10 +91,12 @@ struct PlayerDrawer:View {
                 .accessibilityAddTraits(.isModal)
                 .accessibilityAction(.escape) { open = false }
             }
-        }.onAppear { selected = !related.isEmpty ? 0 : !queue.isEmpty ? 1 : (tabs.last ?? 0) }
+        }.onAppear {
+            selected = chaptersFirst && tabs.contains(2) ? 2 : !related.isEmpty ? 0 : !queue.isEmpty ? 1 : (tabs.last ?? 0)
+        }
     }
     private var chapterList:some View {
-        let active = Chapter.at(engine.clock,in:engine.chapters)?.id
+        let active = ChapterBar.current(at:engine.clock,chapters:engine.chapters)?.id
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing:6) {

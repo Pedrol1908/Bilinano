@@ -765,12 +765,12 @@ actor Service {
             let (data,_) = try await exchange(api,fields,videoAction:true)
             try verify()
             guard VideoMutation.responseCode(try Wire(data:data)) == 0 else { throw Failure("合集订阅操作未确认") }
-            return !previous
+            // Read back the authoritative state exactly once. If the server
+            // still reports the previous state, never re-send the write.
         }
         let data = try await owned(.getVideoRelation,target.relationFields,user:target.scope.primary)
         try verify()
-        guard let value = CollectionSubscription.flag(data) else { throw Failure("缺少合集订阅状态") }
-        return value
+        return try CollectionSubscription.confirm(data,previous:token.expected)
     }
 
     func owned(_ api: Endpoint, _ fields: [String:String], user: Int) async throws -> Wire {

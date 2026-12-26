@@ -1601,5 +1601,34 @@
     "app/src/test/java/com/android/purebilibili/core/ui/components/UpBadgeNamePolicyTest.kt",
     "design-system/src/test/java/com/android/purebilibili/core/ui/components/UserVipBadgePolicyTest.kt",
     "design-system/src/test/java/com/android/purebilibili/core/ui/OfficialVerifyBadgePolicyTest.kt"
+  ],
+  "PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift DanmakuActions.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenu.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PiliDanmakuReportActions.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuPoolSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuCloudRuleSyncPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuPoolSheetLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuClickPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuCloudRuleSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuReportParityPolicyTest.kt"
+  ],
+  "PlayerSurface.swift ChapterControls.swift ChapterPolicy.swift PlayerDrawer.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/VideoAbLoopPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewFilmstrip.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerProgressContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ChapterListPanel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBarPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBarLayoutPolicyTest.kt"
+  ],
+  "SubtitlePolicy.swift SubtitleUI.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitleToolsStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerSubtitleSettingsPanel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitleWordTimingTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt"
   ]
 }

@@ -3766,6 +3766,8 @@ private final class StereoTap {
     private func resetBullets(keeping hidden:BulletWindow.Source? = nil) {
         comments?.cancel()
         comments = nil
+        poolGeneration = UUID()
+        poolFocus = nil
         bulletWindow.reset(keeping:hidden)
         bulletWeightStatus = ""
         bulletDurationGate = BulletDurationGate()
@@ -3835,6 +3837,36 @@ private final class StereoTap {
         }
         return incoming
     }
+    private var poolGeneration = UUID()
+    @ObservationIgnored private weak var poolFocus:BulletSelection?
+    var poolPage:FullscreenBulletPool.Page? {
+        guard poolAvailable,let identity = activeBulletSource,let library,library.activeVideo === self,
+              let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              ready,inFullScreen,!inPictureInPicture,!requestingPicture,!controlsLocked,!library.privacy.locked,
+              error == nil,!storySwitching,storyPrompt == nil else { return nil }
+        return .init(source:identity,generation:poolGeneration,revision:bullets.revision,segments:bulletWindow.segments)
+    }
+    func poolVotes(for page:FullscreenBulletPool.Page) -> [String:DanmakuVote] {
+        guard page == poolPage,!page.source.offline else { return [:] }
+        return bulletWindow.votes
+    }
+    func focusPoolRow(_ row:Bullet,page:FullscreenBulletPool.Page) -> BulletSelection? {
+        guard page == poolPage,selectedBullet == nil,poolFocus == nil,
+              page.contains(row,in:bullets),!bulletWindow.recalled.contains(row.id) else { return nil }
+        let focus = BulletSelection(id:UUID(),row:row,pool:page)
+        poolFocus = focus
+        return focus
+    }
+    func recognizesBullet(_ selection:BulletSelection) -> Bool {
+        if let page = selection.pool {
+            return poolFocus === selection && selectedBullet == nil && page == poolPage &&
+                !bulletWindow.recalled.contains(selection.row.id)
+        }
+        return selectedBullet === selection
+    }
+    func clearPoolFocus(_ selection:BulletSelection) {
+        if poolFocus === selection { poolFocus = nil }
+    }
     var poolAvailable:Bool {
         // The window is not observed directly, but replacing the published
         // snapshot must reconsider the menu even when the playhead is paused.
@@ -3867,7 +3899,7 @@ private final class StereoTap {
     }
 
     func danmakuTarget(_ selection:BulletSelection) -> DanmakuActionTarget? {
-        guard selectedBullet === selection,let library,library.activeVideo === self,!library.privacy.locked,
+        guard recognizesBullet(selection),let library,library.activeVideo === self,!library.privacy.locked,
               let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
               let identity = activeBulletSource,identity == bulletWindow.source,!bulletWindow.stopped,
               !bulletWindow.recalled.contains(selection.row.id),ready,error == nil,!storySwitching,
@@ -3881,6 +3913,7 @@ private final class StereoTap {
     func applyDanmaku(_ result:DanmakuAction.Result,to selection:BulletSelection,target:DanmakuActionTarget) -> Bool {
         guard danmakuTarget(selection) == target,
               bulletWindow.remember(result,for:target,fallbackCount:selection.row.targetLikes) else { return false }
+        if selection.pool != nil,case .recalled = result { clearPoolFocus(selection) }
         if case .recalled(let feedback) = result {
             selectedBullet = nil
             bulletHits.clear()
@@ -3906,7 +3939,12 @@ private final class StereoTap {
         let changed = bulletWindow.move(to:identity,time:bulletTime,duration:bulletDuration,
                                         requireWeights:wantsCloudWeights)
         if previous != bulletWindow.pending || metadata != bulletWindow.metadata { comments?.cancel(); comments = nil }
-        if changed { selectedBullet = nil; publishBullets() }
+        if changed {
+            poolGeneration = UUID()
+            poolFocus = nil
+            selectedBullet = nil
+            publishBullets()
+        }
     }
     private func publishBullets(echo:Bool = false) {
         updateWeightStatus()

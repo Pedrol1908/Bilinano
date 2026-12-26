@@ -63,7 +63,7 @@ private extension BasScene {
                 button.fill(Path(roundedRect:CGRect(origin:.zero,size:box),cornerRadius:3),with:.color(fill))
                 button.draw(resolved,in:CGRect(origin:CGPoint(x:20,y:10),size:glyphs))
                 buttons.append(.init(scene:hitIdentity,node:index,rect:layout.visible,start:start,
-                                     end:start+Double(node.duration)/1000,milliseconds:layout.destination,label:layout.label))
+                                     end:start+Double(node.duration)/1000,milliseconds:layout.destination,label:layout.label,link:layout.link))
             }
             let basis = parent.placing(frame,box:box,anchorX:0,anchorY:0)
             for child in node.children {

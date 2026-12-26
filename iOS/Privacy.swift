@@ -95,10 +95,11 @@ struct Detail: View {
     var jump:Int? = nil
     var playlist:[Media] = []
     var watchLater = false
+    var exactEntry = false
     @Environment(Library.self) private var library
     var body:some View {
         PrivacyGate(required:!playlist.isEmpty || library.stored.contains(where:{ $0.id == item.key })) {
-            DetailPlayer(item:item,jump:jump,playlist:playlist,watchLater:watchLater)
+            DetailPlayer(item:item,jump:jump,playlist:playlist,watchLater:watchLater,exactEntry:exactEntry)
         }
     }
 }

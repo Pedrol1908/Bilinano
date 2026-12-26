@@ -87,14 +87,24 @@ private struct FullscreenPoolView:View {
     @State private var query = ""
     @State private var hot = false
     @State private var refresh = 0
+    let requestLogin:() -> Void
     @AppStorage("danmaku") private var poolEnabled = true
-    @State private var snapshot:BulletSnapshot?
+    @State private var selection:BulletSelection?
     @State private var rows:[Bullet] = []
-    @State private var busy = true
+    @State private var votes:[String:DanmakuVote] = [:]
+    @State private var completed:Search?
     private struct Search:Equatable,Sendable {
         let query,words:String
         let hot:Bool
         let refresh:Int
+        let page:FullscreenBulletPool.Page?
+    }
+    private var search:Search {
+        Search(query:query,words:words,hot:hot,refresh:refresh,page:engine.poolPage)
+    }
+    private func current(_ result:Search) -> Bool {
+        phase == .active && poolEnabled && selection == nil && result == completed &&
+            result == search && result.page != nil && tool.current(engine,library)
     }
     private func filters(_ words:String) -> BulletOptions {
         let defaults = UserDefaults.standard
@@ -105,79 +115,125 @@ private struct FullscreenPoolView:View {
             suppress:defaults.integer(forKey:"dmSuppress"),advanced:defaults.object(forKey:"dmAdvanced") as? Bool ?? true,
             weight:defaults.integer(forKey:"dmWeight"))
     }
-    private func row(_ bullet:Bullet) -> some View {
+    private func open(_ bullet:Bullet,_ result:Search) {
+        guard current(result),let page = result.page else { return }
+        selection = engine.focusPoolRow(bullet,page:page)
+    }
+    private func row(_ bullet:Bullet,_ result:Search,ownerHash:String?) -> some View {
         let stamp = Format.clock(Int(bullet.start))
-        return Button {
-            guard phase == .active,tool.current(engine,library),bullet.start < engine.duration else { return }
-            engine.seek(bullet.start)
-            dismiss()
-        } label: {
-            HStack(alignment:.firstTextBaseline) {
-                Text(stamp).monospacedDigit().font(.caption)
-                Text(bullet.text).foregroundStyle(.primary).multilineTextAlignment(.leading)
-                Spacer()
-                if bullet.likes > 0 {
-                    Label(Format.count(bullet.likes),systemImage:"hand.thumbsup").font(.caption)
-                }
+        let liked = votes[bullet.id]?.liked == true
+        let mine = !engine.offline && library.account != nil && bullet.mine(library.account?.id ?? 0)
+        return HStack(spacing:8) {
+            Button {
+                guard current(result),bullet.start < engine.duration else { return }
+                engine.seek(bullet.start)
+                dismiss()
+            } label: {
+                HStack(alignment:.firstTextBaseline,spacing:6) {
+                    Text(stamp).monospacedDigit().font(.caption)
+                    if FullscreenBulletPool.isCreator(bullet,hash:ownerHash) {
+                        Text("UP").font(.caption2.bold()).foregroundStyle(.pink)
+                            .padding(.horizontal,4).padding(.vertical,2)
+                            .background(.pink.opacity(0.14),in:.rect(cornerRadius:4))
+                            .accessibilityLabel("UP 主弹幕")
+                    }
+                    if mine { Text("我").font(.caption2.bold()).foregroundStyle(.tint) }
+                    Text(bullet.text).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                    Spacer(minLength:0)
+                }.frame(minHeight:44).contentShape(Rectangle())
             }
+            .accessibilityHint(Text("跳转至 \(stamp)"))
+            .accessibilityAction(named:Text("弹幕详情与互动")) { open(bullet,result) }
+            Button { open(bullet,result) } label: {
+                HStack(spacing:4) {
+                    Image(systemName:liked ? "hand.thumbsup.fill" : "ellipsis.circle")
+                    if bullet.likes > 0 { Text(Format.count(bullet.likes)).font(.caption) }
+                }.frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("弹幕详情与互动")
+            .accessibilityValue(Text((liked ? "已点赞，" : "") + "\(bullet.likes) 赞"))
+            .accessibilityHint("可查看、复制或选择互动，提交操作前会再次确认。")
         }
-        .accessibilityHint(Text("跳转至 \(stamp)"))
+        .buttonStyle(.borderless)
         .contextMenu {
+            Button("弹幕详情与互动",systemImage:"text.bubble") { open(bullet,result) }
             Button("复制弹幕",systemImage:"doc.on.doc") {
-                guard phase == .active,tool.current(engine,library) else { return }
+                guard current(result) else { return }
                 UIPasteboard.general.string = bullet.rawText
             }
             if let rule = DanmakuInteractionPolicy.sender(bullet,mid:library.account?.id ?? 0) {
                 Button("屏蔽该用户的弹幕",role:.destructive) {
-                    guard phase == .active,tool.current(engine,library) else { return }
+                    guard current(result) else { return }
                     words = DanmakuRules.append(words,rule:rule)
                 }
             }
         }
     }
     var body:some View {
-        let search = Search(query:query,words:words,hot:hot,refresh:refresh)
-        let resultRows = poolEnabled && tool.current(engine,library) ? rows : []
+        let result = search
+        let allowed = poolEnabled && tool.current(engine,library) && result.page != nil
+        let busy = completed != result
+        let resultRows = allowed && !busy ? rows : []
+        let hash = FullscreenBulletPool.ownerHash((engine.detailConfirmed || engine.offline) ? (engine.source?.mid ?? 0) : 0)
         NavigationStack {
             List {
                 Picker("排序",selection:$hot) {
                     Text("时间").tag(false)
                     Text("热度").tag(true)
                 }.pickerStyle(.segmented)
+                if library.account == nil,!engine.offline {
+                    Button("登录后参与弹幕互动",systemImage:"person.crop.circle") {
+                        guard allowed,phase == .active,selection == nil else { return }
+                        requestLogin()
+                    }
+                }
                 Section {
                     if busy { ProgressView("正在整理弹幕") }
-                    else if rows.isEmpty { Text(query.trimmed.isEmpty ? "当前片段暂无可显示的弹幕" : "没有匹配的弹幕") }
-                    else { ForEach(resultRows.indices,id:\.self) { row(resultRows[$0]) } }
-                } header: { Text("已加载片段 · \(rows.count) 条") } footer: { Text("点按跳转，长按查看更多操作。刷新可读取新加载的片段。") }
+                    else if resultRows.isEmpty {
+                        Text(query.trimmed.isEmpty ? "当前片段暂无可显示的弹幕" : "没有匹配的弹幕")
+                    } else {
+                        ForEach(resultRows.indices,id:\.self) { row(resultRows[$0],result,ownerHash:hash) }
+                    }
+                } header: { Text("已加载片段 · \(resultRows.count) 条") } footer: {
+                    Text("点按弹幕跳转。点右侧按钮查看详情、点赞、举报或撤回自己的弹幕。")
+                }
             }
             .navigationTitle("弹幕列表").navigationBarTitleDisplayMode(.inline)
             .searchable(text:$query,prompt:"搜索已加载的弹幕")
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("完成") { dismiss() } }
-                ToolbarItem(placement:.confirmationAction) {
-                    Button("刷新") { snapshot = nil; refresh += 1 }
-                }
+                ToolbarItem(placement:.confirmationAction) { Button("刷新") { refresh += 1 } }
             }
         }
-        .onChange(of:poolEnabled && tool.current(engine,library),initial:true) { _,allowed in
-            if !allowed { snapshot = nil; rows = []; dismiss() }
+        .sheet(item:$selection,onDismiss:{ refresh += 1 }) { focus in
+            BulletMenu(selection:focus,engine:engine)
         }
-        .task(id:search) {
-            guard poolEnabled,tool.current(engine,library) else { return }
-            busy = true
-            if snapshot == nil { snapshot = engine.bullets }
-            guard let snapshot else { return }
-            if !search.query.isEmpty { try? await Task.sleep(for:.milliseconds(160)) }
-            guard !Task.isCancelled else { return }
-            let options = filters(search.words)
+        .onChange(of:allowed,initial:true) { _,valid in
+            if !valid { invalidate(); rows = []; votes = [:]; dismiss() }
+        }
+        .onChange(of:result.page) { _,next in
+            if selection?.pool != next { invalidate() }
+        }
+        .task(id:result) {
+            guard allowed,let page = result.page,page == engine.poolPage else { return }
+            let snapshot = engine.bullets
+            let known = engine.poolVotes(for:page)
+            if !result.query.isEmpty { try? await Task.sleep(for:.milliseconds(160)) }
+            guard !Task.isCancelled,page == engine.poolPage else { return }
+            let options = filters(result.words)
             let worker = Task.detached(priority:.userInitiated) {
-                FullscreenBulletPool.rows(snapshot,options:options,query:search.query,hot:search.hot)
+                FullscreenBulletPool.rows(snapshot,options:options,query:result.query,hot:result.hot,page:page,votes:known)
             }
-            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            guard !Task.isCancelled,tool.current(engine,library) else { return }
-            rows = result
-            busy = false
+            let filtered = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled,poolEnabled,tool.current(engine,library),result == search else { return }
+            rows = filtered
+            votes = known
+            completed = result
         }
+    }
+    private func invalidate() {
+        if let selection { engine.clearPoolFocus(selection) }
+        selection = nil
     }
 }
 
@@ -208,13 +264,15 @@ private struct PlayerFrameSheet:View {
 final class BulletSelection:Identifiable {
     let id:UUID
     let row:Bullet
-    private let hits:BulletHitMap
-    init(id:UUID,row:Bullet,hits:BulletHitMap) {
+    let pool:FullscreenBulletPool.Page?
+    private let hits:BulletHitMap?
+    init(id:UUID,row:Bullet,hits:BulletHitMap? = nil,pool:FullscreenBulletPool.Page? = nil) {
         self.id = id
         self.row = row
         self.hits = hits
+        self.pool = pool
     }
-    deinit { hits.release(id) }
+    deinit { hits?.release(id) }
 }
 
 struct BulletMenu:View {
@@ -227,7 +285,7 @@ struct BulletMenu:View {
     @Environment(\.scenePhase) private var phase
     private var row:Bullet { selection.row }
     private func block(_ rule:String) {
-        guard engine.selectedBullet?.id == selection.id else { return }
+        guard phase == .active,engine.recognizesBullet(selection) else { return }
         words = DanmakuRules.append(words,rule:rule)
         dismiss()
     }
@@ -240,13 +298,14 @@ struct BulletMenu:View {
                 DanmakuActionRows(session:session,engine:engine,selection:selection)
                 Section {
                     Button("复制弹幕",systemImage:"doc.on.doc") {
+                        guard phase == .active,engine.recognizesBullet(selection) else { return }
                         UIPasteboard.general.string = row.rawText
                         dismiss()
                     }
                     if !engine.live,engine.ready,
                        let seconds = DanmakuInteractionPolicy.jumpSeconds(row.rawText,duration:engine.duration) {
                         Button("跳转到 \(Format.clock(seconds))",systemImage:"play.circle") {
-                            guard engine.selectedBullet?.id == selection.id,engine.ready,!engine.live,
+                            guard phase == .active,engine.recognizesBullet(selection),engine.ready,!engine.live,
                                   Double(seconds) < engine.duration else { return }
                             engine.seek(Double(seconds))
                             dismiss()
@@ -266,8 +325,17 @@ struct BulletMenu:View {
             .toolbar { Button("完成") { dismiss() }.disabled(session.writing) }
         }.presentationDetents([.medium,.large])
         .interactiveDismissDisabled(session.writing)
-        .onAppear { session.open(selection,engine:engine) }
-        .onDisappear { session.close() }
+        .onAppear {
+            guard engine.recognizesBullet(selection) else { invalidate(); return }
+            session.open(selection,engine:engine)
+        }
+        .onDisappear {
+            session.close()
+            if selection.pool != nil { engine.clearPoolFocus(selection) }
+        }
+        .onChange(of:engine.recognizesBullet(selection)) { _,valid in
+            if selection.pool != nil,!valid { invalidate() }
+        }
         .onChange(of:engine.danmakuTarget(selection)) { _,current in
             if current != session.target { invalidate() }
         }
@@ -276,6 +344,11 @@ struct BulletMenu:View {
     }
     private func invalidate() {
         session.close()
+        if selection.pool != nil {
+            engine.clearPoolFocus(selection)
+            dismiss()
+            return
+        }
         if engine.selectedBullet === selection { engine.selectedBullet = nil }
     }
 }
@@ -1105,11 +1178,13 @@ struct DetailPlayer: View {
         if preferPicture { engine.requestPicture() }
         else { leaveVideo(mini:true) }
     }
+    private let exactEntry:Bool
     private let finishRestore:(() -> Void)?
     var portraitReturn:((Media,Double,Bool) -> Void)?
     init(item:Media,jump:Int? = nil,playlist:[Media] = [],watchLater:Bool = false,
-         firstPlay:Bool? = nil,resume:MiniResume? = nil,portraitReturn:((Media,Double,Bool) -> Void)? = nil,
+         exactEntry:Bool = false,firstPlay:Bool? = nil,resume:MiniResume? = nil,portraitReturn:((Media,Double,Bool) -> Void)? = nil,
          finishRestore:(() -> Void)? = nil) {
+        self.exactEntry = exactEntry
         self.portraitReturn = portraitReturn
         self.item = item
         self.jump = jump
@@ -1131,6 +1206,7 @@ struct DetailPlayer: View {
         guard entryWork.relatedReady,engine.detailConfirmed,!engine.offline,!relatedKey.isEmpty,relatedKey == detailKey,relatedError == nil else { return [] }
         return engine.recommendations
     }
+    @State private var chapterDrawer = false
     @State private var drawerOpen = false
     @State private var commentsOpen = false
     @State private var commentsLeft = false
@@ -1226,6 +1302,72 @@ struct DetailPlayer: View {
             failed:engine.error != nil,size:readingSize)
         return DetailReadingHost(session:readingSession,content:content)
     }
+    @State private var basGate = BasNavigation.Gate()
+    @State private var showingBas = false
+    private var basOrigin:BasNavigation.Origin? {
+        guard ownsEntry,phase == .active,custom,allowsDetailInput,!returningVideo,!engine.busy,
+              engine.ready,engine.error == nil,!engine.controlsLocked,!engine.requestingPicture,
+              !engine.usingProjection,!engine.player.isExternalPlaybackActive,!engine.storySwitching,
+              engine.story == nil,let source = engine.source,source.interactive != true,
+              source.cid > 0,library.historyScope.primary == (library.account?.id ?? 0),
+              UserDefaults.standard.object(forKey:"dmAdvanced") as? Bool != false,
+              UserDefaults.standard.object(forKey:"dmTap") as? Bool != false,
+              UserDefaults.standard.object(forKey:"danmaku") as? Bool != false else { return nil }
+        return .init(media:source.key,scope:library.historyScope,revision:engine.bullets.revision,seek:engine.seekRevision)
+    }
+    private func askBas(_ target:BasNavigation) {
+        guard !showingBas,let origin = basOrigin else { return }
+        basGate.offer(target,from:origin)
+        showingBas = true
+    }
+    private func clearBas() {
+        showingBas = false
+        basGate = BasNavigation.Gate()
+    }
+    private var basRouteHost:some View {
+        Color.clear.frame(width:0,height:0).allowsHitTesting(false)
+            .alert("打开弹幕指向的站内视频？",isPresented:$showingBas,presenting:basGate.pending) { request in
+                Button("取消",role:.cancel) { clearBas() }
+                Button("确认打开") { basGate.accept(request,current:basOrigin) }
+            } message: { request in Text(verbatim:request.target.prompt) }
+            .onChange(of:basOrigin) { _,current in
+                if let request = basGate.pending ?? basGate.approved,request.origin != current { clearBas() }
+            }
+            .onDisappear { clearBas() }
+            .task(id:basGate.approved?.id) {
+                if let request = basGate.approved { await resolveBas(request) }
+            }
+    }
+    private func resolveBas(_ request:BasNavigation.Request) async {
+        guard !Task.isCancelled,basGate.approved == request,basOrigin == request.origin else { return }
+        let target = request.target
+        do {
+            let selected:Media?
+            switch target.destination {
+            case .video(let aid,_):
+                guard let id = CardVideoID("av\(aid)") else { throw Failure("无效稿件编号") }
+                let info = try await Service.shared.videoDetail(id.bvid)
+                selected = target.video(info)
+            case .bangumi(let season,let episode):
+                let fields:[String:String]
+                if let episode { fields = ["ep_id":String(episode)] }
+                else if let season { fields = ["season_id":String(season)] }
+                else { throw Failure("无效番剧编号") }
+                let info = try await Service.shared.seasonRequest(.getSeasonDetail,fields,scope:request.origin.scope)
+                selected = target.bangumi(info)
+            }
+            guard !Task.isCancelled,basGate.consume(request,current:basOrigin) else { return }
+            guard let selected else {
+                engine.notice = "无法核实弹幕中的视频、分集或时间，已保留当前播放"
+                return
+            }
+            expanded = false
+            descriptionRoute = .video(selected,target.seconds)
+        } catch {
+            guard !Task.isCancelled,basGate.consume(request,current:basOrigin),!(error is CancellationError) else { return }
+            engine.notice = "无法载入弹幕中的站内视频，已保留当前播放"
+        }
+    }
     @State private var descriptionRoute:DescriptionDestination?
     @State private var confirmation:ActionConfirmation?
     @AppStorage("privateMode") private var privateOwnerMode = false
@@ -1318,6 +1460,7 @@ struct DetailPlayer: View {
     @State private var tripleTarget:ActionTarget?
     @State private var pickingCache = false
     @State private var portraitDiscussion = false
+    @State private var poolLogin:FullscreenTool?
     @State private var fullscreenTool:FullscreenTool?
     @State private var editingMoreMenu = false
     @State private var headerSettings = false
@@ -1407,7 +1550,7 @@ struct DetailPlayer: View {
                     let preferred = theater ? max(standard,min(CGFloat(wide.height),geo.size.height*0.68)) : standard
                     let pane = inlinePane(geo.size,expandedHeight:preferred,portrait:!landscape)
                     let height = expanded || split ? geo.size.height : preferred - CGFloat(pane.travel)
-                    let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty)
+                    let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty || engine.abLoop.hasAnyPoint)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
                     screen(landscape,covered:pane.folded)
                         .portraitWindowStage(pane.progress > 0 || split ? nil : portraitWindow(geo.size,inline:preferred),
@@ -1450,7 +1593,7 @@ struct DetailPlayer: View {
         .accessibilityHidden(drawerOpen || commentsOpen)
         .overlay {
             if drawerOpen {
-                PlayerDrawer(engine:engine,open:$drawerOpen)
+                PlayerDrawer(engine:engine,open:$drawerOpen,chaptersFirst:chapterDrawer)
                     .transition(.move(edge:.trailing).combined(with:.opacity))
             } else if commentsOpen,let page = landscapePage {
                 LandscapeComments(engine:engine,page:page,mediaKey:entry.key,count:entry.commentCount,
@@ -1462,7 +1605,9 @@ struct DetailPlayer: View {
         }
         .animation(reduceReturnMotion || steadyPlayer ? nil : .easeOut(duration:0.18),value:commentsOpen)
         .onChange(of:landscapePage != nil) { if landscapePage == nil { commentsOpen = false } }
-        .onChange(of:drawerOpen) { if drawerOpen { commentsOpen = false } }
+        .onChange(of:drawerOpen) {
+            if drawerOpen { commentsOpen = false } else { chapterDrawer = false }
+        }
         .overlay {
             if let confirmation,confirmation.target == target?.id {
                 ActionFeedback(confirmation:confirmation,expanded:expanded)
@@ -1832,10 +1977,26 @@ struct DetailPlayer: View {
     }
     private var headerPanels:some View {
         playbackData
-            .sheet(item:$fullscreenTool) { tool in
+            .sheet(item:$fullscreenTool,onDismiss:{
+                guard let pending = poolLogin else { return }
+                poolLogin = nil
+                guard phase == .active,library.account == nil,pending.current(engine,library),
+                      engine.seat.detail == token,fullscreenTool == nil else { return }
+                // Open the normal app login only after the list is dismissed.
+                // No interaction, report text or sender is carried into a login.
+                library.showLogin = true
+            }) { tool in
                 if tool.current(engine,library) {
                     switch tool.action {
-                    case .pool: PrivacyGate { FullscreenPoolView(tool:tool,engine:engine) }
+                    case .pool:
+                        PrivacyGate {
+                            FullscreenPoolView(tool:tool,engine:engine) {
+                                guard fullscreenTool?.id == tool.id,phase == .active,library.account == nil,
+                                      !engine.offline,tool.current(engine,library) else { return }
+                                poolLogin = tool
+                                fullscreenTool = nil
+                            }
+                        }
                     case .cover: FullscreenCover(tool:tool,engine:engine)
                     case .download: PrivacyGate { CachePicker(item:entry,parts:engine.parts) }
                     default: EmptyView()
@@ -1882,6 +2043,12 @@ struct DetailPlayer: View {
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
                       phase == .active,engine.seat.detail == token else { return }
                 headerAction(item)
+            },openChapters:{
+                guard key == engine.source?.key,session == library.historyScope.session,
+                      custom,allowsDetailInput,!drawerUnavailable,!engine.requestingPicture,
+                      engine.ready,!engine.chapters.isEmpty,phase == .active,engine.seat.detail == token else { return }
+                chapterDrawer = true
+                drawerOpen = true
             },choose:{ action in
                 guard key == engine.source?.key,session == library.historyScope.session,
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
@@ -1949,11 +2116,12 @@ struct DetailPlayer: View {
     private var playbackSheets:some View {
         @Bindable var model = engine
         return headerPanels.problem($model.notice)
+        .background { basRouteHost }
         .navigationDestination(item:$relatedRoute) { video in Detail(item:video) }
         .navigationDestination(item:$descriptionRoute) { destination in
             switch destination {
             case .profile(let author): CatalogPage(parent:author)
-            case .video(let media,let at): Detail(item:media,jump:at)
+            case .video(let media,let at): Detail(item:media,jump:at,exactEntry:media.cid > 0 && at != nil)
             case .topic(let key): TagVideos(tag:key)
             case .users(let name): TagVideos(tag:name,people:true)
             }
@@ -2075,9 +2243,9 @@ struct DetailPlayer: View {
                          inlineSpeed:allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
                             !covered && !expanded && !returningVideo && phase == .active &&
                             library.activeVideo === engine && engine.seat.detail == token,
-                         basInput:custom && allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
+                         basInput:custom && !showingBas && allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
                             !covered && !returningVideo && phase == .active && !drawerOpen &&
-                            library.activeVideo === engine && engine.seat.detail == token)
+                            library.activeVideo === engine && engine.seat.detail == token,askBas:askBas)
                 .id(custom)
                 .onGeometryChange(for:Bool.self) { $0.size.width > 1 && $0.size.height > 1 } action: {
                     if $0 { entryPlayerPlaced = true }
@@ -2516,7 +2684,10 @@ struct DetailPlayer: View {
             engine.start(snapshot.parent,library:library,jump:snapshot.position,continuing:true,
                          forcedPlay:snapshot.play,online:true)
         } else {
-            engine.start(item,library:library,jump:jump,forcedPlay:firstPlay)
+            // BAS confirmed an exact CID. A later metadata refresh must never
+            // repair a deleted part by silently playing the main one.
+            let part = exactEntry && item.episode == 0 && item.cid > 0 ? item.cid : nil
+            engine.start(item,library:library,jump:jump,part:part,forcedPlay:firstPlay,selectedEpisode:part != nil)
         }
     }
     private func pageTab(_ title:String,_ id:Int) -> some View {

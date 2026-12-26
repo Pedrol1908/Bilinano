@@ -1,6 +1,52 @@
 // GPL-3.0 · BiliSubtitlePolicy, SubtitleDocumentCodec and DownloadSubtitleAssetService
 import Foundation
 
+// SubtitleToolsStore stores opaque RGB colors. Empty iOS preferences still
+// honor the old white/yellow switch until a specific color has been chosen.
+struct CaptionPalette:Equatable,Sendable {
+    static let textKey = "subtitle_tools_text_color"
+    static let strokeKey = "subtitle_tools_stroke_color"
+    static let presets:[(label:String,color:Int)] = [
+        ("白色",0xFFFFFF),("黑色",0),("黄色",0xFFEB3B),("青色",0x80DEEA),("粉色",0xFB7299)
+    ]
+    var foreground:Int
+    var outline:Int
+    init(text:String,stroke:String,yellow:Bool) {
+        foreground = Self.parse(text) ?? (yellow ? 0xFFFF00 : 0xFFFFFF)
+        outline = Self.parse(stroke) ?? 0
+    }
+    static func parse(_ raw:String) -> Int? {
+        let digits = raw.dropFirst(raw.hasPrefix("#") ? 1 : 0)
+        guard digits.utf8.count == 6,digits.utf8.allSatisfy({
+            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+        }) else { return nil }
+        return Int(digits,radix:16)
+    }
+    static func hex(_ rgb:Int) -> String { String(format:"#%06X",rgb & 0xFFFFFF) }
+    // Keep the active word distinct on both the old and preset yellow.
+    var highlight:Int {
+        let r = foreground >> 16,g = (foreground >> 8) & 255,b = foreground & 255
+        return r > 185 && g > 165 && b < 145 ? 0xFFFFFF : 0xFFFF00
+    }
+    static func activeWord(_ cue:Subtitle,at seconds:Double) -> NSRange? {
+        guard seconds.isFinite,let words = cue.words else { return nil }
+        let text = cue.text
+        var next = text.startIndex
+        for word in words {
+            guard let range = text.range(of:word.text,range:next..<text.endIndex) else { continue }
+            if word.start <= seconds,seconds < word.end { return NSRange(range,in:text) }
+            next = range.upperBound
+        }
+        return nil
+    }
+    static func strokePercent(_ points:Double,size:Double) -> Double {
+        guard points.isFinite,points > 0,size.isFinite,size > 0 else { return 0 }
+        // NSAttributedString specifies a percent of point size. Negative
+        // stroke widths keep the fill (including highlighted words).
+        return -100 * min(5,points)/size
+    }
+}
+
 enum CaptionMode: Int, CaseIterable {
     case off, primary, secondary, bilingual
     var label:String { ["关闭","主字幕","副字幕","双语"][rawValue] }

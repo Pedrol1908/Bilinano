@@ -40,6 +40,10 @@ struct CollectionSubscription:Sendable {
         guard root["data"].valueMap != nil else { throw Failure("互动状态不完整") }
         return root["data"]
     }
+    static func confirm(_ relation:Wire,previous:Bool?) throws -> Bool {
+        guard let value = flag(relation),previous != value else { throw Failure("无法核对最新合集订阅状态") }
+        return value
+    }
     static func flag(_ relation:Wire) -> Bool? {
         switch relation["season_fav"].text {
         case "1","true": return true

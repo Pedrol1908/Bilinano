@@ -306,6 +306,9 @@ ports = {
 ports["ContinuationPolicy.swift Network.swift PlaybackUI.swift"] = "VideoOwnerLiveBadge VideoCatalogRepository SpaceModels ApiClient BilibiliNavigationTargetParser CollectionSubscriptionButton ActionRepository ListModels"
 ports["ChapterPolicy.swift ChapterControls.swift PlaybackUI.swift ShortVideo.swift FullscreenTools.swift Transport.swift"] = "QualityMenu WeakNetworkQualityDegradeBanner WeakNetworkPromptLearningPolicy SoftwareDecodeOverloadBanner VideoPlayerOverlay PortraitVideoPager"
 ports["ContinuationPolicy.swift EpisodeGuide.swift PlaybackUI.swift CardPosters.swift"] = "OwnerDecoratedAvatar VideoInfoSection UserAvatarCornerMark UpBadgeNamePolicy UserVipBadge OfficialVerifyBadgePolicy CreatorCardStats VideoCatalogRepository UserModels NavModels VideoDetailResponse"
+ports["PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift DanmakuActions.swift"] = "DanmakuPoolSheet DanmakuManager DanmakuCloudRuleSyncPolicy FullscreenPlayerOverlay DanmakuContextMenu PiliDanmakuReportActions VideoPlayerSection"
+ports["PlayerSurface.swift ChapterControls.swift ChapterPolicy.swift PlayerDrawer.swift PlaybackUI.swift"] = "VideoAbLoopPolicy VideoPlayerProgressContent VideoProgressBar ChapterListPanel SeekPreviewFilmstrip"
+ports["SubtitlePolicy.swift SubtitleUI.swift Preferences.swift"] = "PlayerSubtitleSettingsPanel SubtitleToolsStore PiliSubtitleSession"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -317,7 +320,10 @@ for target, cases in {
     "ContinuationPolicy.swift Network.swift PlaybackUI.swift": ["SpaceAggregateRequestPolicyTest", "CollectionSubscriptionPolicyTest"],
     "ChapterPolicy.swift ChapterControls.swift PlaybackUI.swift ShortVideo.swift FullscreenTools.swift Transport.swift": ["SpeedSelectionMenuOptionsTest", "SoftwareDecodeOverloadBannerPolicyTest"],
     "ContinuationPolicy.swift EpisodeGuide.swift PlaybackUI.swift CardPosters.swift": ["UserAvatarCornerMarkTest", "UpBadgeNamePolicyTest", "UserVipBadgePolicyTest", "OfficialVerifyBadgePolicyTest"],
+    "PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift DanmakuActions.swift": ["DanmakuPoolSheetLayoutPolicyTest", "DanmakuClickPolicyTest", "DanmakuCloudRuleSyncPolicyTest", "DanmakuReportParityPolicyTest"],
     "Watch.swift PlayerTools.swift ShelfBrowser.swift": ["BasDanmakuFilterPolicyTest"],
+    "PlayerSurface.swift ChapterControls.swift ChapterPolicy.swift PlayerDrawer.swift PlaybackUI.swift": ["VideoProgressBarPolicyTest", "VideoProgressBarLayoutPolicyTest"],
+    "SubtitlePolicy.swift SubtitleUI.swift Preferences.swift": ["SubtitleWordTimingTest", "PiliSubtitleSessionTest"],
     "CachePolicy.swift CacheTransfer.swift CacheViews.swift": ["OfflineEpisodeQueuePolicyTest"],
     "Library.swift": ["AudioLibraryPolicyTest"],
     "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift": ["BasDurationTest", "BasLexerTest", "BasPathFrameTest", "BasScriptParserTest", "BasTimelineTest", "BasDanmakuFilterPolicyTest"],
