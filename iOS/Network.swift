@@ -1646,11 +1646,21 @@ actor Service {
               data.count <= 2_000_000 else { return nil }
         return try ProgressHeat(data:Wire(data:data),duration:duration)
     }
-    func danmakuMetadata(cid:Int,aid:Int,scope:HistoryScope) async throws -> Danmaku.Metadata {
+    func offlineSpecial(_ url:URL,job:CacheJob,slot:Int,room:Int64,wifi:Bool,scope:HistoryScope) async throws
+        -> SpecialDanmakuPolicy.Asset {
+        guard scope.primary == job.owner else { throw CancellationError() }
+        let version = generation
+        let privacy = UserDefaults.standard.bool(forKey:"privateMode")
+        try checkSegmentSession(scope,version:version,privateMode:privacy)
+        let asset = try await OfflineSpecialDanmaku.download(url,job:job,slot:slot,room:room,wifi:wifi)
+        try checkSegmentSession(scope,version:version,privateMode:privacy)
+        return asset
+    }
+    func danmakuMetadata(cid:Int,aid:Int,scope:HistoryScope,wifi:Bool = false) async throws -> Danmaku.Metadata {
         guard cid > 0,aid > 0 else { return .init() }
         let version = generation
         try validateSession(scope,version:version)
-        let data = try await exchange(.getDanmakuView,["type":"1","oid":String(cid),"pid":String(aid)]).0
+        let data = try await exchange(.getDanmakuView,["type":"1","oid":String(cid),"pid":String(aid)],wifi:wifi).0
         try validateSession(scope,version:version)
         return try Danmaku.metadata(data)
     }

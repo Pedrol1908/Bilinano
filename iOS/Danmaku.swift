@@ -390,7 +390,7 @@ struct BulletWindow {
     private var local:[Bullet] = []
     private var supplemental:[Bullet] = []
     mutating func supplement(_ incoming:[Bullet],for identity:Source) -> Bool {
-        guard source == identity,!identity.offline,!stopped,incoming != supplemental else { return false }
+        guard source == identity,!stopped,incoming != supplemental else { return false }
         supplemental = incoming
         return true
     }
@@ -457,7 +457,8 @@ struct BulletWindow {
         self = empty
     }
 
-    @discardableResult mutating func move(to source:Source,time:Double,duration:Double,requireWeights requested:Bool = false) -> Bool {
+    @discardableResult mutating func move(to source:Source,time:Double,duration:Double,requireWeights requested:Bool = false,
+                                         cachedSegments:Int? = nil) -> Bool {
         let changed = source != self.source
         if changed {
             if retainedSource != source { self = BulletWindow() }
@@ -467,7 +468,8 @@ struct BulletWindow {
         let switched = changeWeights(requested)
         let current = DanmakuSegmentWindow.index(positionMs:time * 1000)
         let estimated = duration.isFinite && duration > 0 ? (Int(exactly:ceil(duration / 360)) ?? Int.max) : max(3,current)
-        let total = metadataTotal ?? max(1,estimated)
+        let stored = cachedSegments.flatMap { source.offline && (1...240).contains($0) ? $0 : nil }
+        let total = metadataTotal ?? stored ?? max(1,estimated)
         let previous = anchor
         anchor = min(current,total)
         let window = DanmakuSegmentWindow.window(positionMs:time * 1000,totalSegments:total)

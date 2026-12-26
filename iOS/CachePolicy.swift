@@ -147,6 +147,8 @@ struct CacheInventory: Codable,Sendable {
     }
     var segments = Set<Int>()
     var cloudSegments:Set<Int>?
+    var specialDanmaku:[SpecialDanmakuPolicy.Asset]?
+    var expectedSpecial:Int?
     var expected = 0
     var size:Int64 = 0
     var summary:String {
@@ -160,6 +162,9 @@ struct CacheInventory: Codable,Sendable {
         if requested.danmaku {
             label += " · 弹幕 \(segments.count)/\(expected) 段"
             if let cloudSegments,!cloudSegments.isEmpty { label += " · 云权重 \(cloudSegments.count) 段" }
+            if let expectedSpecial,expectedSpecial > 0 {
+                label += " · 高级弹幕 \(specialDanmaku?.count ?? 0)/\(expectedSpecial) 份"
+            }
         }
         return label
     }

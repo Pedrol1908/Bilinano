@@ -83,7 +83,7 @@
 
 - 按 `EpisodeSelectionSheet`、`PlayerEpisodeMenu` 和 `CollectionSheet` 接入选集面板高度、侧栏、分区、定位与分享。通过 `CollectionEpisodeAccessPolicy` 对照可见行稿件，缺失的充电角标最多并行查询三个，同稿件不同分 P 共用，标记不改变播放权限。尚未运行界面。
 
-- 按 `SpecialDanmakuSource` 和 `SpecialDanmakuIndexReader` 接入独立高级弹幕源。按当前播放窗口取数，限制来源、文件大小和服务器不支持范围请求时的回退读取，和普通分段去重合并。该入口仅用于线上播放，尚未验证 CDN 范围响应、实际弹幕时间和设备开销。
+- 按 `SpecialDanmakuSource` 和 `SpecialDanmakuIndexReader` 接入独立高级弹幕源。按当前播放窗口取数，限制来源、文件大小和服务器不支持范围请求时的回退读取，和普通分段去重合并。`DownloadDanmakuAssetService` 对应的新下载可选保存独立高级弹幕，缓存清单区分普通分段和独立文件，离线只读本机。原有缓存不自动补档。尚未验证 CDN 范围响应、实际弹幕时间、设备开销与下载中断。
 
 ## 0.8.54（183）联合投稿创作团队
 

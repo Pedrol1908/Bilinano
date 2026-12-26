@@ -5,11 +5,26 @@ struct SpecialDanmakuSource:Sendable {
     typealias Policy = SpecialDanmakuPolicy
     let source:BulletWindow.Source
     let urls:[URL]
+    private let saved:[Policy.Asset]
     var loaded:DanmakuPlaybackTime?
     private var files:[File]?
     init(source:BulletWindow.Source,urls:[URL]) {
         self.source = source
-        self.urls = Array(urls.prefix(Policy.sourceLimit))
+        self.urls = source.offline ? [] : Array(urls.filter { !$0.isFileURL }.prefix(Policy.sourceLimit))
+        self.saved = []
+    }
+    init?(source:BulletWindow.Source,copy:SavedVideo) {
+        let available = Policy.saved(copy,for:source)
+        guard !available.isEmpty else { return nil }
+        self.source = source
+        self.saved = available
+        self.urls = []
+    }
+    func unloaded() -> Self {
+        var result = self
+        result.files = nil
+        result.loaded = nil
+        return result
     }
     private struct Page:Sendable {
         let start,total:Int
@@ -74,6 +89,11 @@ struct SpecialDanmakuSource:Sendable {
         var current:[Int:Bullet] = [:]
         var failures = 0
         var nextTry = 0.0
+        static func open(_ local:Policy.Asset) async throws -> File {
+            let url = OfflineSpecialDanmaku.local(local)
+            let entries = try await OfflineSpecialDanmaku.index(url,total:local.bytes)
+            return File(url:url,total:local.bytes,entries:entries)
+        }
         static func open(_ url:URL) async throws -> File {
             let prefix = try await SpecialDanmakuSource.fetch(url,0,Policy.page,nil)
             var reader = Policy.Indexer(total:prefix.total,prefix:prefix.data) { offset,count in
@@ -103,7 +123,12 @@ struct SpecialDanmakuSource:Sendable {
                     loads += 1
                     let count = min(total-entry.offset,max(entry.length,Policy.page))
                     do {
-                        page = try await SpecialDanmakuSource.fetch(url,entry.offset,count,total)
+                        if url.isFileURL {
+                            let bytes = try OfflineSpecialDanmaku.read(url,total:total,offset:entry.offset,count:count)
+                            page = Page(start:entry.offset,total:total,data:bytes)
+                        } else {
+                            page = try await SpecialDanmakuSource.fetch(url,entry.offset,count,total)
+                        }
                         failures = 0
                     } catch {
                         try Task.checkCancellation()
@@ -138,7 +163,13 @@ struct SpecialDanmakuSource:Sendable {
         if let existing = self.files { files = existing }
         else {
             files = await withTaskGroup(of:File?.self,returning:[File].self) { group in
-                for url in urls { group.addTask { try? await File.open(url) } }
+                // File identity comes from the installed inventory only.
+                // An absent, corrupted or evicted offline asset stays absent.
+                if source.offline {
+                    for asset in saved { group.addTask { try? await File.open(asset) } }
+                } else {
+                    for url in urls { group.addTask { try? await File.open(url) } }
+                }
                 var opened:[File] = []
                 for await result in group { if let result { opened.append(result) } }
                 return opened.sorted { $0.url.absoluteString < $1.url.absoluteString }

@@ -4461,7 +4461,7 @@ private final class StereoTap {
         guard canReadSpecialFiles else {
             if specialReader != nil || snapshot.loaded != nil {
                 resetSpecialFiles()
-                specialFiles = SpecialDanmakuSource(source:identity,urls:snapshot.urls)
+                specialFiles = snapshot.unloaded()
                 if bulletWindow.supplement([],for:identity) { publishBullets() }
             }
             return
@@ -4670,8 +4670,16 @@ private final class StereoTap {
         let previous = bulletWindow.pending
         let metadata = bulletWindow.metadata
         if let old = commandCards.source,old != identity { commandCards = CommandDanmakuSession() }
+        var cachedCount:Int?
+        if identity.offline,let copy = localCopy,copy.id == identity.key,copy.item.cid == identity.cid {
+            if copy.resources?.requested.danmaku == true { cachedCount = copy.resources?.expected }
+            if bulletWindow.source != identity {
+                resetSpecialFiles()
+                specialFiles = SpecialDanmakuSource(source:identity,copy:copy)
+            }
+        }
         let changed = bulletWindow.move(to:identity,time:bulletTime,duration:bulletDuration,
-                                        requireWeights:wantsCloudWeights)
+                                        requireWeights:wantsCloudWeights,cachedSegments:cachedCount)
         if previous != bulletWindow.pending || metadata != bulletWindow.metadata { comments?.cancel(); comments = nil }
         refreshSpecialFiles(identity)
         if changed {

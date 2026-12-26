@@ -357,6 +357,7 @@ ports["DanmakuComposerPolicy.swift LandscapeDanmakuComposer.swift PlayerTools.sw
 ports["EpisodeSheetPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift Network.swift"] = "EpisodeSheetLayoutPolicy PlayerEpisodeMenuPolicy EpisodeSelectionSheet PlayerEpisodeMenu CollectionSheet CollectionEpisodeAccessPolicy SharedContentRepository EpisodeListNavigationActions"
 ports["SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift Danmaku.swift Transport.swift"] = "SpecialDanmakuSource SpecialDanmakuIndexReader SpecialDanmakuWindow DanmakuProto DanmakuManager"
 ports["PortraitMainPlayerSyncPolicy.swift Transport.swift ShortVideo.swift PlaybackUI.swift"] = "PortraitDetailPresentationPolicy VideoDetailScreenStateHolder PortraitMainPlayerSyncPolicy PortraitVideoPager"
+ports["OfflineSpecialDanmaku.swift SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift CachePolicy.swift CacheTransfer.swift Network.swift Danmaku.swift Transport.swift"] = "DownloadDanmakuAssetService DanmakuRepository DanmakuContentRepository SpecialDanmakuSource SpecialDanmakuIndexReader SpecialDanmakuWindow DanmakuManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -364,6 +365,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "OfflineSpecialDanmaku.swift SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift CachePolicy.swift CacheTransfer.swift Network.swift Danmaku.swift Transport.swift": ["SpecialDanmakuIndexReaderTest", "SpecialDanmakuWindowTest", "DanmakuRepositoryPolicyTest"],
     "PortraitMainPlayerSyncPolicy.swift Transport.swift ShortVideo.swift PlaybackUI.swift": ["PortraitDetailPresentationPolicyTest", "PortraitMainPlayerSyncPolicyTest"],
     "SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift Danmaku.swift Transport.swift": ["SpecialDanmakuIndexReaderTest", "SpecialDanmakuWindowTest"],
     "EpisodeSheetPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift Network.swift": ["EpisodeSheetLayoutPolicyTest", "PlayerEpisodeMenuPolicyTest", "PlayerEpisodeMenuUiTest"],

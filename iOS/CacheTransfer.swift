@@ -129,9 +129,24 @@ enum CacheTransfer {
         }
         if options.danmaku {
             guard job.owner == scope.primary else { throw Failure("账号变化，任务已暂停") }
-            output.expected = CacheInventory.count(duration:duration > 0 ? duration : job.item.duration)
+            var metadata:Danmaku.Metadata?
+            var blocked = false
+            if job.item.aid > 0 {
+                await update("弹幕目录",0,0)
+                do {
+                    metadata = try await Service.shared.danmakuMetadata(cid:job.item.cid,aid:job.item.aid,scope:scope,wifi:wifi)
+                } catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError { throw error }
+                    blocked = Danmaku.stopRequests(error)
+                }
+            }
+            let urls = metadata?.special ?? []
+            output.expectedSpecial = urls.count
+            output.expected = SpecialDanmakuPolicy.standardCount(metadata?.count,duration:length)
             var failures = 0
             for n in 1...output.expected {
+                if blocked { break }
                 try Task.checkCancellation()
                 if failures >= 3 || output.size >= 256 * 1024 * 1024 { break }
                 await update("弹幕 \(n)/\(output.expected)",0,0)
@@ -147,10 +162,30 @@ enum CacheTransfer {
                     failures = 0
                 } catch {
                     try Task.checkCancellation()
-                    if Danmaku.stopRequests(error) { break }
+                    if error is CancellationError { throw error }
+                    if Danmaku.stopRequests(error) { blocked = true; break }
                     failures += 1
                 }
             }
+            var special:[SpecialDanmakuPolicy.Asset] = []
+            for (index,url) in urls.enumerated() {
+                try Task.checkCancellation()
+                let room = Int64(256*1024*1024)-output.size
+                guard !blocked,room > 0 else { break }
+                await update("高级弹幕 \(index+1)/\(urls.count)",0,0)
+                do {
+                    let asset = try await Service.shared.offlineSpecial(url,job:job,slot:index+1,
+                        room:room,wifi:wifi,scope:scope)
+                    special.append(asset)
+                    output.size += Int64(asset.bytes)
+                } catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError { throw error }
+                    if Danmaku.stopRequests(error) { break }
+                    // A missing optional attachment must not discard other files.
+                }
+            }
+            if !special.isEmpty { output.specialDanmaku = special }
         }
         try Task.checkCancellation()
         let config = SponsorBlock.config()

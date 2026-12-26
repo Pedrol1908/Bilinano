@@ -2356,5 +2356,17 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PortraitDetailPresentationPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicyTest.kt"
+  ],
+  "OfflineSpecialDanmaku.swift SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift CachePolicy.swift CacheTransfer.swift Network.swift Danmaku.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadDanmakuAssetService.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/DanmakuContentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/SpecialDanmakuSource.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuIndexReader.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuWindow.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuIndexReaderTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuWindowTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/DanmakuRepositoryPolicyTest.kt"
   ]
 }

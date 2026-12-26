@@ -12203,5 +12203,56 @@ func checkPortraitHandoff891() {
 }
 checkPortraitHandoff891()
 
+
+func testOfflineSpecial892() {
+    typealias Policy = SpecialDanmakuPolicy
+    guard var item = Media(Wire(["bvid":"BV1234567890","title":"local"])) else {
+        check(false,"892 local video fixture")
+        return
+    }
+    item.aid = 123
+    item.cid = 456
+    guard let slot1 = Policy.Asset(item:item,slot:1,bytes:1024),
+          let slot3 = Policy.Asset(item:item,slot:3,bytes:33) else {
+        check(false,"892 local asset fixture")
+        return
+    }
+    check(slot1.name == "dm_special_1.pb" && slot1.name != CacheInventory.file(1) &&
+          slot1.name != CacheInventory.file(1,weighted:true),"892 distinguish standard weighted and special files")
+    check(Policy.Asset(item:item,slot:0,bytes:1) == nil &&
+          Policy.Asset(item:item,slot:1,bytes:Policy.fileLimit+1) == nil &&
+          Policy.Asset(item:item,slot:1,bytes:0) == nil,"892 reject unowned or empty offline assets")
+    let offline = BulletWindow.Source(session:UUID(),key:item.key,cid:item.cid,offline:true,aid:item.aid)
+    var catalog = CacheInventory(requested:CacheOptions(danmaku:true))
+    let legacy = try? JSONEncoder().encode(catalog)
+    let decoded = legacy.flatMap { try? JSONDecoder().decode(CacheInventory.self,from:$0) }
+    check(decoded != nil && decoded?.specialDanmaku == nil,"892 an older manifest needs no new fields")
+    catalog.expected = 2
+    catalog.expectedSpecial = 3
+    catalog.specialDanmaku = [slot3,slot1,slot1]
+    var copy = SavedVideo(item:item,separateAudio:false,bytes:2048,resources:catalog)
+    let assets = Policy.saved(copy,for:offline)
+    check(assets == [slot1,slot3],"892 partial manifest keeps real slots and discards duplicates")
+    let online = BulletWindow.Source(session:offline.session,key:item.key,cid:item.cid,offline:false,aid:item.aid)
+    check(Policy.saved(copy,for:online).isEmpty,"892 online visit never takes a local attachment")
+    var next = offline
+    next.aid += 1
+    check(Policy.saved(copy,for:next).isEmpty,"892 no cross-video attachment even with same key")
+    copy.resources = CacheInventory(requested:CacheOptions(danmaku:false))
+    check(Policy.saved(copy,for:offline).isEmpty,"892 no fallback when danmaku was not requested")
+    check(Policy.standardCount(2,duration:1200) == 2 && Policy.standardCount(nil,duration:361) == 2,
+          "892 metadata count wins over a stale player duration")
+    var window = BulletWindow()
+    window.move(to:offline,time:361,duration:10,cachedSegments:2)
+    let example = Bullet(start:362,text:"local",id:"85")
+    check(window.segments.contains(2) && window.beginMetadata() == nil &&
+          window.supplement([example],for:offline) && window.rows == [example],
+          "892 local segments and special files share a timeline without web/view")
+    window.move(to:online,time:0,duration:10)
+    check(window.rows.isEmpty && !window.supplement([example],for:offline),
+          "892 offline task completion cannot repaint a new online visit")
+}
+testOfflineSpecial892()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

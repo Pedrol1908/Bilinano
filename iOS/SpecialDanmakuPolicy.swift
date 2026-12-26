@@ -1,6 +1,39 @@
 // GPL-3.0 · DanmakuProto, SpecialDanmakuIndexReader and SpecialDanmakuWindow.
 import Foundation
 
+
+// Do not persist a remote URL or take an absolute path from a manifest.
+extension SpecialDanmakuPolicy {
+    struct Asset:Codable,Equatable,Sendable {
+        let key:String
+        let aid,cid,slot,bytes:Int
+        init?(item:Media,slot:Int,bytes:Int) {
+            guard CacheJob.valid(item),item.aid > 0,item.episodeHidesBullets != true,
+                  (1...SpecialDanmakuPolicy.sourceLimit).contains(slot),
+                  (1...SpecialDanmakuPolicy.fileLimit).contains(bytes) else { return nil }
+            key = item.key
+            aid = item.aid
+            cid = item.cid
+            self.slot = slot
+            self.bytes = bytes
+        }
+        var name:String { "dm_special_\(slot).pb" }
+        func matches(_ item:Media) -> Bool { Asset(item:item,slot:slot,bytes:bytes) == self }
+    }
+    static func saved(_ copy:SavedVideo,for source:BulletWindow.Source) -> [Asset] {
+        guard source.offline,let inventory = copy.resources,inventory.requested.danmaku,
+              source.key == copy.item.key,source.aid == copy.item.aid,source.cid == copy.item.cid,
+              let list = inventory.specialDanmaku,list.count <= sourceLimit else { return [] }
+        var slots = Set<Int>()
+        return list.filter { $0.matches(copy.item) && slots.insert($0.slot).inserted }.sorted { $0.slot < $1.slot }
+    }
+    static func standardCount(_ metadata:Int?,duration:Int) -> Int {
+        let maximum = CacheInventory.count(duration:86400)
+        if let metadata,metadata > 0 { return min(metadata,maximum) }
+        return CacheInventory.count(duration:duration)
+    }
+}
+
 enum SpecialDanmakuPolicy {
     static let sourceLimit = 4
     static let fileLimit = 16*1024*1024
