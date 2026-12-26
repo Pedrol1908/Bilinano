@@ -2883,6 +2883,9 @@ struct DetailPlayer: View {
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @State private var expanded = false
     @State private var portraitAction = false
+    @State private var portraitCover:PortraitMainPlayerSyncPolicy.Visit?
+    @State private var portraitPending:PortraitMainPlayerSyncPolicy.Visit?
+    @State private var portraitSubject:Media?
     private var windowOptions = WindowGestureOptions()
     @State private var windowFeedback = WindowSwipeFeedback()
     @State private var theater = false
@@ -2925,7 +2928,7 @@ struct DetailPlayer: View {
         leavingDetail = true
         close()
     }
-    private var entry: Media { engine.source ?? item }
+    private var entry: Media { engine.source ?? portraitSubject ?? item }
     private var target:ActionTarget? {
         guard engine.ready,!engine.offline,!engine.live else { return nil }
         return ActionTarget(entry,owner:library.account?.id,limit:engine.episodeGuide.coinLimit,session:library.historyScope.session)
@@ -3311,7 +3314,7 @@ struct DetailPlayer: View {
     }
     private var acceptsInput:Bool { !editing && allowsDetailInput }
     private var allowsDetailInput:Bool {
-        !detailModal && !showEnhancement && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
+        portraitPending == nil && !detailModal && !showEnhancement && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
         !sponsorCompose && !videoNotes && shot == nil && engine.selectedBullet == nil && !library.privacy.locked &&
         relatedRoute == nil && descriptionRoute == nil && !library.showLogin && !leavingDetail && !engine.inPictureInPicture &&
         engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary
@@ -3732,8 +3735,35 @@ struct DetailPlayer: View {
                 }
             }
     }
-    var body:some View {
+    private var portraitPresentation:some View {
         musicPresentation
+            .fullScreenCover(item:$portraitCover,onDismiss:portraitDidDismiss) { visit in
+                NavigationStack {
+                    PrivacyGate {
+                        StoryFeed(seed:visit.snapshot.item,mainVisit:visit,finishMainVisit:{
+                            guard portraitCover?.id == visit.id else { return }
+                            portraitCover = nil
+                        }).id(visit.id)
+                    }.toolbar {
+                        if library.privacy.locked {
+                            ToolbarItem(placement:.topBarLeading) {
+                                Button("返回播放页") {
+                                    if portraitCover?.id == visit.id { portraitCover = nil }
+                                }
+                            }
+                        }
+                    }
+                }.interactiveDismissDisabled()
+            }
+            .onChange(of:library.privacy.locked) {
+                if !library.privacy.locked,portraitPending != nil { enterPlayback() }
+            }
+            .onChange(of:phase) {
+                if phase == .active,portraitPending != nil { enterPlayback() }
+            }
+    }
+    var body:some View {
+        portraitPresentation
         .sheet(isPresented:$tools) {
             NavigationStack { BulletPreferences(engine:engine).toolbar { Button("完成") { tools = false } } }
         }
@@ -3783,6 +3813,44 @@ struct DetailPlayer: View {
     private var returningVideo:Bool {
         returnMedia != nil || dragMotion.release != nil
     }
+    private var canEnterPortraitFeed:Bool {
+        guard windowOptions.portrait,custom,!expanded,!returningVideo,phase == .active,allowsDetailInput,
+              portraitReturn == nil,playlist.isEmpty,!watchLater,engine.seat.detail == token,
+              library.activeVideo === engine,engine.ready,engine.detailConfirmed,!engine.busy,
+              engine.error == nil,!engine.live,!engine.offline,!engine.audioOnly,!engine.controlsLocked,
+              !engine.storySwitching,!engine.requestingPicture,!engine.inFullScreen,
+              !engine.dlna.active,!engine.dlna.busy,!engine.usingProjection,!engine.player.isExternalPlaybackActive,
+              engine.countdown == nil,!engine.afterCurrent,let source = engine.source else { return false }
+        return source.kind == .video && source.episode == 0 && !source.bv.isEmpty &&
+            source.interactive != true && source.cid > 0
+    }
+    @discardableResult private func enterPortraitFeed() -> Bool {
+        guard canEnterPortraitFeed,let current = engine.source,
+              let visit = PortraitMainPlayerSyncPolicy.Visit(current,position:engine.clock,
+                  play:engine.relatedPlaybackIntent,scope:library.historyScope,seat:token),
+              engine.seat.leave(token,to:nil) else { return false }
+        // Preserve the user's play/pause intent before relinquishing both tracks.
+        // Do not let the disappearing detail host route itself into a mini player.
+        portraitSubject = current
+        portraitPending = visit
+        engine.stop()
+        portraitCover = visit
+        return true
+    }
+    private func portraitDidDismiss() {
+        guard let visit = portraitPending,portraitCover == nil else { return }
+        visit.dismiss()
+        guard visit.accepts(library.historyScope,user:library.account?.id,seat:token) else {
+            portraitPending = nil
+            portraitSubject = nil
+            return
+        }
+        // The old navigation item remains the entry point only. Keep the
+        // new BV, cover, CID and cursor as a unit even on a later re-entry.
+        portraitSubject = visit.snapshot.item
+        area = 0
+        enterPlayback()
+    }
     private func windowGesture(landscape:Bool,covered:Bool) -> PlayerWindowSwipe? {
         guard custom,!covered,acceptsInput,!returningVideo,phase == .active,
               !engine.controlsLocked,!engine.storySwitching,engine.ready,!engine.busy,
@@ -3810,6 +3878,7 @@ struct DetailPlayer: View {
             expanded = false
         case .portrait,.enter:
             guard !expanded else { return }
+            if hint.action == .portrait,enterPortraitFeed() { break }
             portraitAction = hint.action == .portrait
             expanded = true
         }
@@ -3840,7 +3909,7 @@ struct DetailPlayer: View {
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
                         sponsor:{ sponsorCompose = true },info:{ showInformation = true },
-                        fullActions:headerActions)
+                        fullActions:headerActions,openPortraitFeed:canEnterPortraitFeed ? { _ = enterPortraitFeed() } : nil)
                         .id(entry.key)
                 }
             }
@@ -4293,6 +4362,38 @@ struct DetailPlayer: View {
     }
     private func enterPlayback() {
         guard entryCanPrepare else { return }
+        if let visit = portraitPending {
+            guard portraitCover == nil,visit.dismissed,phase == .active,!library.privacy.locked,
+                  !library.showLogin,descriptionRoute == nil else { return }
+            guard visit.accepts(library.historyScope,user:library.account?.id,seat:token) else {
+                portraitPending = nil
+                portraitSubject = nil
+                close()
+                return
+            }
+            // A profile is pushed from the original detail host. Do not play
+            // behind it or race a profile's own mini player on the way back.
+            if let author = visit.takeAuthor() {
+                descriptionRoute = .profile(author)
+                return
+            }
+            guard visit.canRestore(visible:entryShown,active:phase == .active,
+                                   external:descriptionRoute != nil,locked:library.privacy.locked) else { return }
+            guard library.mini == nil,library.pictureOwner == nil,engine.seat.floating == nil,
+                  engine.seat.detail == nil,engine.original == nil else {
+                portraitPending = nil
+                close()
+                return
+            }
+            let selected = visit.snapshot
+            portraitPending = nil
+            portraitSubject = selected.item
+            miniRequest = nil
+            engine.seat.enter(token)
+            engine.start(selected.item,library:library,jump:selected.jump,part:selected.part,
+                         forcedPlay:selected.play,selectedEpisode:selected.part != nil)
+            return
+        }
         miniRequest = nil
         if restoring {
             guard engine.seat.detail == token,engine.original != nil,library.activeVideo === engine else { close(); return }
@@ -4309,6 +4410,9 @@ struct DetailPlayer: View {
             awaitingAnchor = snapshot.anchor
             engine.start(snapshot.parent,library:library,jump:snapshot.position,continuing:true,
                          forcedPlay:snapshot.play,online:true)
+        } else if let subject = portraitSubject {
+            let part = subject.cid > 0 ? subject.cid : nil
+            engine.start(subject,library:library,part:part,selectedEpisode:part != nil)
         } else {
             // BAS confirmed an exact CID. A later metadata refresh must never
             // repair a deleted part by silently playing the main one.

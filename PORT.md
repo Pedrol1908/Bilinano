@@ -75,6 +75,8 @@
 
 - 按 `DanmakuTypeFilterPolicy`、`DanmakuComposerPolicy`、`DanmakuColorOptions` 和 `DanmakuViewportPolicy`，将渐变标记接入解码、显示、彩色过滤、发送面板和本地回显。新增竖屏弹幕区域选择。实际会员资格、渐变渲染、缩放后区域及真实发送均待测。
 
+- 对应 `PortraitMainPlayerSyncPolicy`、`PortraitProgressSyncPolicy` 和 `PortraitDetailSheet`，普通详情与竖屏流之间传递当前 BV、CID、秒级进度和播放意图。进出先释放当前双轨，再交给另一播放页。进度按切页、暂停和退出更新，账号改变时丢弃旧响应。采用独立播放实例，切换仍需重新加载。未实现共用 AVPlayer 的无缝接力，返回路径、画面和声音连续性待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
@@ -479,7 +481,7 @@ iOS 0.8.1（130）接入播放页自绘控件、竖屏和全屏共用的分章�
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及图片评论回复，一级评论可手动同步到动态，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |
 | ArticleDetail | 部分 | 正文、图片、文集、作者、赞、收藏和评论。复杂富文本可打开官方排版 | Reading.swift |
-| Story | 部分 | 0.8.55 源码加入竖屏手势、控制栏、拖动缩略图、画质增强、互动侧栏、评论抽屉、UP 主预览、分享、中点切页和 Wi-Fi 预载。0.8.44 支持竖屏普通视频选集和同 BV 分 P。分区与发现中上下翻页播放短视频，可选音质与 AI 配音，与详情页共用首帧、全屏菜单、播放重试和兼容 MP4，未涵盖全部手势 | ShortVideo.swift |
+| Story | 部分 | 0.8.55 源码加入竖屏手势、控制栏、拖动缩略图、画质增强、互动侧栏、评论抽屉、UP 主预览、分享、中点切页、锁定、Wi-Fi 预载及普通详情与竖屏连播之间的进度交接。0.8.44 支持竖屏普通视频选集和同 BV 分 P。分区与发现中上下翻页播放短视频，可选音质与 AI 配音，与详情页共用首帧、全屏菜单、播放重试和兼容 MP4，未涵盖全部手势 | ShortVideo.swift |
 | OpenSourceLicenses | 有实现 | 设置中查看 GPLv3 和原作者声明 | Account.swift |
 | AppearanceSettings | 部分 | 跟随系统、浅色、深色、主题色和液态玻璃，未覆盖 Android 皮肤 | Account.swift |
 | HomeSettings | 部分 | 首页频道排序、列数与缩放，可选三种全局视频卡片封面比例及首页相邻图片预加载，设置页可查看并清空首页不感兴趣的本机视频/UP/分区列表，缺少全部推荐过滤选项 | Account.swift |

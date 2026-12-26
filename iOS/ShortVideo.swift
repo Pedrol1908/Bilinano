@@ -89,8 +89,32 @@ private struct PortraitUnlockLayer:View {
     }
 }
 
+private struct PortraitDetailProgress:View {
+    let visit:PortraitMainPlayerSyncPolicy.Visit
+    let player:Transport
+    let current:Bool
+    private struct Tick:Equatable {
+        let key:String
+        let position:Double
+        let play:Bool
+    }
+    private var tick:Tick? {
+        guard current,player.ready,!player.busy,player.error == nil,let source = player.source else { return nil }
+        return Tick(key:source.key,position:player.clock,play:player.relatedPlaybackIntent)
+    }
+    var body:some View {
+        Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+            .onChange(of:tick,initial:true) { _,value in
+                guard let value,let source = player.source,source.key == value.key else { return }
+                visit.observe(source,position:value.position,play:value.play)
+            }
+    }
+}
+
 struct StoryFeed: View {
     var seed:Media?
+    var mainVisit:PortraitMainPlayerSyncPolicy.Visit? = nil
+    var finishMainVisit:(() -> Void)? = nil
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @AppStorage("storyOnlyVertical") private var onlyVertical = false
@@ -255,6 +279,13 @@ struct StoryFeed: View {
     }
     var body:some View {
         portraitPages
+        .background {
+            if let mainVisit {
+                PortraitDetailProgress(visit:mainVisit,player:player,
+                    current:active && !library.privacy.locked && library.activeVideo === player &&
+                        mainVisit.scope == library.historyScope && pager.committed.map(owns) == true)
+            }
+        }
         .onChange(of:windowIntent,initial:true) { refreshPortraitWindow() }
         .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)) { _ in refreshPortraitWindow() }
         .onChange(of:player.portraitTap) { togglePortraitControls() }
@@ -299,6 +330,14 @@ struct StoryFeed: View {
                     }.accessibilityIdentifier("portrait-toolbar-unlock")
                 }
             } else {
+                if mainVisit != nil {
+                    ToolbarItem(placement:.topBarLeading) {
+                        Button { finishInDetail() } label: {
+                            Label("返回播放页",systemImage:"chevron.backward")
+                        }.keyboardShortcut(.escape,modifiers:[])
+                            .accessibilityIdentifier("portrait-return-detail")
+                    }
+                }
                 ToolbarItem(placement:.topBarTrailing) { options }
             }
         }
@@ -723,7 +762,31 @@ struct StoryFeed: View {
         #endif
         return "\(Int(player.clock)) 秒"
     }
+    private func finishInDetail(author:Media? = nil) {
+        guard !portraitLocked,let mainVisit,!mainVisit.finished,let finishMainVisit else { return }
+        captureForDetail()
+        mainVisit.finish(author:author)
+        leave()
+        finishMainVisit()
+    }
+    private func captureForDetail() {
+        guard let mainVisit,!mainVisit.finished,scope == mainVisit.scope,library.historyScope == mainVisit.scope,
+              phase == .active,!library.privacy.locked,library.activeVideo === player,
+              let key = pager.committed,owns(key),player.ready,!player.busy,player.error == nil,
+              let source = player.source else { return }
+        mainVisit.observe(source,position:player.clock,play:player.relatedPlaybackIntent,final:true)
+    }
     private func prepare() {
+        if let mainVisit {
+            guard !mainVisit.finished,mainVisit.scope == library.historyScope else {
+                mainVisit.finish()
+                player.stop()
+                finishMainVisit?()
+                return
+            }
+            // A feed filter change re-seeds the selected video, not the entry route.
+            captureForDetail()
+        }
         lockedPortrait = nil
         player.stop()
         player.portraitPager = true
@@ -745,9 +808,13 @@ struct StoryFeed: View {
             return
         }
         scope = library.historyScope
-        feed.start(scope:library.historyScope,seed:seed,onlyVertical:onlyVertical,minRatio:ratio,fixture:fixture)
+        let initial = mainVisit?.snapshot
+        feed.start(scope:library.historyScope,seed:initial?.item ?? seed,onlyVertical:onlyVertical,minRatio:ratio,fixture:fixture)
         deck.append(feed.rows)
         if let first = pager.seed(keys:keys) {
+            if let initial,initial.item.key == first,let seconds = initial.seconds {
+                pager.remember(key:first,position:seconds,play:initial.play)
+            }
             selected = first
             activate()
         } else { request = UUID() }
@@ -766,6 +833,9 @@ struct StoryFeed: View {
             let part = deck.cid(row)
             player.start(row,library:library,jump:saved?.position,part:part,
                          forcedPlay:explicit ? true : saved?.play)
+            if let mainVisit,mainVisit.scope == library.historyScope {
+                mainVisit.select(row,part:part,position:saved?.position,play:player.relatedPlaybackIntent)
+            }
             #if DEBUG && targetEnvironment(simulator)
             loads += 1
             #endif
@@ -801,6 +871,12 @@ struct StoryFeed: View {
         pager.remember(key:key,position:player.clock,play:play)
     }
     private func suspend() {
+        if let mainVisit,!mainVisit.finished,scope == mainVisit.scope,library.historyScope == mainVisit.scope,
+           library.activeVideo === player,let key = pager.committed,owns(key),player.ready,
+           !player.busy,player.error == nil,let source = player.source {
+            // Keep the pre-suspension intent across repeated inactive/background events.
+            mainVisit.observe(source,position:player.clock,play:mainVisit.snapshot.play,final:true)
+        }
         player.stopPortraitWindow()
         window = nil
         manipulating = false
@@ -813,6 +889,7 @@ struct StoryFeed: View {
         player.pause()
     }
     private func leave() {
+        captureForDetail()
         player.stopPortraitWindow()
         guard !player.inFullScreen else { return }
         lockedPortrait = nil
@@ -902,6 +979,10 @@ struct StoryFeed: View {
         authorPreview = nil
         remember(preview.slot)
         if destination.kind == .user {
+            if mainVisit != nil {
+                finishInDetail(author:preview.author)
+                return
+            }
             let route = Destination(item:preview.author,position:nil,play:false,scope:preview.scope)
             pendingDetail = route.id
             player.stop()
@@ -916,6 +997,10 @@ struct StoryFeed: View {
     }
     private func open(_ row:Media) {
         guard active,!scrolling,focus == nil,let scope,owns(row.key) else { return }
+        if mainVisit != nil {
+            finishInDetail()
+            return
+        }
         detailSeries = series
         let video = player.source ?? row
         let route = Destination(item:video,position:player.ready ? Int(max(0,player.clock)) : nil,
@@ -931,7 +1016,8 @@ struct StoryFeed: View {
                 if route.item.kind == .user {
                     CatalogPage(parent:route.item)
                 } else {
-                DetailPlayer(item:route.item,jump:route.position,firstPlay:route.play,portraitReturn:{ item,time,play in
+                DetailPlayer(item:route.item,jump:route.position,exactEntry:route.item.cid > 0,
+                             firstPlay:route.play,portraitReturn:{ item,time,play in
                     guard pendingDetail == route.id,scope == route.scope,library.historyScope == route.scope,
                           let key = pager.committed else { return }
                     if item.key == route.item.key {

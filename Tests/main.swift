@@ -11797,5 +11797,76 @@ func danmakuFilters885() {
 }
 danmakuFilters885()
 
+
+func checkPortraitMainPlayerHandoff() {
+    typealias Policy = PortraitMainPlayerSyncPolicy
+    let seat = UUID(),scope = HistoryScope(primary:12)
+    guard var first = Media(Wire(["bvid":"BV1xx411c7mD","cid":22,"aid":4] as [String:Any])),
+          let visit = Policy.Visit(first,position:37.8,play:false,scope:scope,seat:seat) else {
+        check(false,"ordinary video can enter an independent portrait session")
+        return
+    }
+    check(visit.snapshot.jump == 37 && visit.snapshot.part == 22 && !visit.snapshot.play,
+          "portrait seed preserves the resolved part and a paused position")
+    check(visit.accepts(scope,user:12,seat:seat) && !visit.accepts(scope,user:12,seat:UUID()) &&
+          !visit.accepts(HistoryScope(primary:12),user:12,seat:seat),
+          "old video seats and a new login of the same account cannot claim a snapshot")
+    visit.observe(first,position:38.2,play:false)
+    check(visit.snapshot.seconds == 37.8,"portrait detail snapshot ignores sub-second polling noise")
+    visit.observe(first,position:39,play:false)
+    check(visit.snapshot.seconds == 39,"one second of movement commits a snapshot")
+    visit.observe(first,position:39.1,play:true)
+    check(visit.snapshot.play && visit.snapshot.seconds == 39.1,"play intent changes commit immediately")
+    visit.observe(first,position:39.9,play:true,final:true)
+    check(visit.snapshot.seconds == 39.9,"exit bypasses periodic progress throttling")
+    var second = first
+    second.cid = 24
+    second.cover = "new-part"
+    visit.select(second,part:24,position:11,play:false)
+    visit.observe(first,position:40,play:true,final:true)
+    check(visit.snapshot.part == 24 && visit.snapshot.jump == 11 && !visit.snapshot.play,
+          "an old callback cannot attach its cursor to another part")
+    var other = second
+    other.bv = "BV17x411w7KC"
+    other.cid = 0
+    other.cover = "new-video"
+    visit.select(other,part:nil,position:42,play:true)
+    check(visit.snapshot.part == nil && visit.snapshot.jump == nil && visit.snapshot.item.cover == "new-video",
+          "unresolved early selection never borrows the last video's CID or cursor")
+    visit.observe(second,position:55,play:false,final:true)
+    check(visit.snapshot.item.bv == other.bv && visit.snapshot.part == nil,
+          "old BV cannot overwrite the selected video's unresolved identity")
+    other.cid = 31
+    visit.observe(other,position:0,play:false)
+    check(visit.snapshot.part == 31 && visit.snapshot.jump == 0,"newly resolved part commits immediately")
+    visit.observe(other,position:.nan,play:true,final:true)
+    check(!visit.snapshot.play && visit.snapshot.jump == 0,"reject non-finite AVPlayer positions")
+    let author = Media(Wire(["mid":81]),kind:.user)
+    visit.finish(author:author)
+    visit.select(first,part:22,position:4,play:true)
+    visit.observe(other,position:99,play:true,final:true)
+    check(visit.snapshot.part == 31 && !visit.snapshot.play,"a frozen exit is immune to late teardown callbacks")
+    check(visit.takeAuthor() == nil && !visit.canRestore(visible:true,active:true,external:false,locked:false),
+          "wait for the portrait host to disappear before navigation or playback")
+    visit.dismiss()
+    check(!visit.canRestore(visible:true,active:true,external:false,locked:false) &&
+          visit.takeAuthor()?.mid == 81 && visit.takeAuthor() == nil,
+          "defer author navigation until dismissal and consume it once")
+    check(!visit.canRestore(visible:false,active:true,external:false,locked:false) &&
+          !visit.canRestore(visible:true,active:true,external:true,locked:false) &&
+          !visit.canRestore(visible:true,active:false,external:false,locked:false) &&
+          !visit.canRestore(visible:true,active:true,external:false,locked:true) &&
+          visit.canRestore(visible:true,active:true,external:false,locked:false),
+          "restore only on the visible, unlocked foreground detail page")
+    first.cid = 0
+    check(Policy.Visit(first,position:1,play:true,scope:scope,seat:seat) == nil,
+          "cannot launch an exact-position handoff from an unresolved detail part")
+    first.cid = 22
+    first.interactive = true
+    check(Policy.Visit(first,position:1,play:true,scope:scope,seat:seat) == nil,
+          "interactive playback retains its existing detail session")
+}
+checkPortraitMainPlayerHandoff()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -585,6 +585,7 @@ struct PlayerSurface: View {
     let sponsor: () -> Void
     let info: () -> Void
     let fullActions:PlayerHeaderActions
+    var openPortraitFeed:(() -> Void)? = nil
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.dynamicTypeSize) private var controlType
     @Environment(\.scenePhase) private var phase
@@ -689,6 +690,11 @@ struct PlayerSurface: View {
                 PlayerChromeSettings()
                 Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
                 if !expanded {
+                    if let openPortraitFeed {
+                        Button(action:openPortraitFeed) {
+                            Label("竖屏连播",systemImage:"rectangle.portrait.on.rectangle.portrait")
+                        }.accessibilityIdentifier("pai-open-portrait-feed")
+                    }
                     Button { portraitAction = true; expanded = true } label: { Label("竖屏全屏",systemImage:"iphone") }
                     Button("使用系统播放控件") { UserDefaults.standard.set(false,forKey:"paiSurface") }
                         .disabled(engine.inPictureInPicture || remote)
