@@ -12722,5 +12722,60 @@ func hotCounterMotion902() {
 }
 hotCounterMotion902()
 
+
+private func checkLargeScreenDetailPolicy() {
+    typealias Layout = LargeScreenDetailPolicy
+    func resolve(_ w:CGFloat,_ h:CGFloat,vertical:Bool = false,preset:Layout.Width = .standard) -> Layout {
+        Layout.resolve(CGSize(width:w,height:h),enabled:true,vertical:vertical,preset:preset)
+    }
+    check(resolve(393,851).mode == .phone && resolve(412,560).mode == .phone &&
+          resolve(599,330).mode == .phone && resolve(620,1000).mode == .phone,
+          "compact and narrow tall windows keep one accessible set of tabs")
+    check(Layout.resolve(CGSize(width:1280,height:800),enabled:false,vertical:false,preset:.wide).mode == .phone &&
+          Layout.resolve(CGSize(width:1280,height:800),enabled:true,vertical:false,preset:.wide,legacy:360).mode == .legacy,
+          "a disabled side pane, full screen or theater bypasses the adaptive layout and preserves other media")
+    let tablet = resolve(1280,800)
+    check(tablet.mode == .landscape && tablet.playerWidth == 864 && tablet.sideWidth == 416 &&
+          tablet.playerHeight == 486 && tablet.infoWidth == 864,
+          "a 1280 by 800 window uses a 16:9 player above the introduction with a full-height side panel")
+    let widths = Layout.Width.allCases.map { resolve(1280,800,preset:$0) }
+    check(zip(widths,widths.dropFirst()).allSatisfy { $0.0.sideWidth < $0.1.sideWidth } &&
+          widths.allSatisfy { $0.mode == .landscape && abs($0.playerWidth+$0.sideWidth-1280) < 0.01 },
+          "all four comment presets resize the player and leave no unused trailing strip")
+    let short = resolve(932,360)
+    check(short.mode == .split && short.playerHeight == 360 && short.playerWidth == 640 && short.sideWidth == 292 &&
+          short.mode.hasIntroTab && short.mode.separateFeed,"short windows move the introduction to a separate side tab")
+    let below = resolve(880,500)
+    check(below.mode == .landscape && below.infoWidth == below.playerWidth &&
+          below.sideWidth >= 280 && 500-below.playerHeight >= 96,"enable a pinned introduction only with room for it")
+    let square = resolve(800,900)
+    check(square.mode == .square && square.playerHeight == 450 && square.infoWidth == 400 &&
+          square.sideWidth == 400 && !square.mode.separateFeed && !square.mode.hasIntroTab &&
+          Layout.compactHeight(expanded:450,height:900) == 225 &&
+          Layout.compactHeight(expanded:150,height:900) == 150,
+          "stacked stage yields to the lower intro with recommendations and the adjacent comments")
+    let vertical = resolve(1280,800,vertical:true,preset:.ultraWide)
+    check(vertical.mode == .three && vertical.playerWidth == 450 && vertical.playerHeight == 800 &&
+          vertical.infoWidth >= 280 && vertical.sideWidth > 415 &&
+          abs(vertical.infoWidth+vertical.playerWidth+vertical.sideWidth-1280) < 0.01,
+          "ultra-wide comments preserve a full-height portrait stage between two readable columns")
+    check(resolve(880,900,vertical:true).mode == .split &&
+          resolve(665,940,vertical:true).mode == .square &&
+          resolve(1150,1000,vertical:true).mode == .three,
+          "vertical video falls back to a single side or a stacked stage as space narrows")
+    check(tablet.mode.section(nil,commentsFirst:false,comments:true) == 3 &&
+          tablet.mode.section(nil,commentsFirst:true,comments:true) == 1 &&
+          tablet.mode.section(2,commentsFirst:true,comments:true) == 2 &&
+          short.mode.section(0,commentsFirst:true,comments:true) == 0 &&
+          square.mode.section(3,commentsFirst:false,comments:true) == 1 &&
+          Layout.Mode.phone.section(3,commentsFirst:false,comments:true) == 0,
+          "tab changes honor user choice and do not strand a hidden selection after rotation")
+    check(Layout.resolve(.zero,enabled:true,vertical:true,preset:.compact).mode == .phone &&
+          resolve(600,360,preset:.ultraWide).playerWidth >= 300 &&
+          resolve(600,720,preset:.ultraWide).infoWidth >= 280,
+          "zero-size transitions and wide presets cannot consume the opposing pane")
+}
+checkLargeScreenDetailPolicy()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

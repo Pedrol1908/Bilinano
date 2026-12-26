@@ -2490,7 +2490,29 @@ struct DetailPlayer: View {
     @State private var chat = LiveChat()
     @AppStorage("realTimeLive") private var realtime = true
     @Environment(\.scenePhase) private var phase
-    @State private var area = 0
+    @State private var requestedDetailArea:Int?
+    @AppStorage("tabletCommentPanelWidth") private var tabletSideWidth = 1
+    @AppStorage("tabletCommentsFirst") private var tabletCommentsFirst = false
+    @AppStorage(LocalCommentRules.storage) private var tabletCommentRules = Data()
+    @State private var pinnedMotion = InlinePlayerMotion()
+    @State private var pinnedReading = DetailReadingSession()
+    private var area:Int {
+        get { detailSection(detailLayout(playerHostSize).mode) }
+        nonmutating set { requestedDetailArea = newValue }
+    }
+    private func detailSection(_ mode:LargeScreenDetailPolicy.Mode) -> Int {
+        mode.section(requestedDetailArea,commentsFirst:tabletCommentsFirst,
+                     comments:!engine.offline && !engine.live && entry.aid > 0)
+    }
+    private func detailLayout(_ size:CGSize) -> LargeScreenDetailPolicy {
+        var legacy:CGFloat?
+        if engine.live || engine.offline || entry.episode != 0 || entry.aid <= 0 {
+            let tablet = TabletVideoLayoutPolicy.resolve(widthDp:Int(size.width),heightDp:Int(size.height))
+            legacy = min(CGFloat(tablet.infoMaxWidthDp),size.width * CGFloat(1 - tablet.primaryRatio))
+        }
+        return .resolve(size,enabled:widePanel && !expanded && !theater,vertical:inlinePresentation.vertical,
+                        preset:.init(rawValue:tabletSideWidth) ?? .standard,legacy:legacy)
+    }
     private var related:[Media] {
         guard entryWork.relatedReady,engine.detailConfirmed,!engine.offline,!relatedKey.isEmpty,relatedKey == detailKey,relatedError == nil else { return [] }
         return engine.recommendations
@@ -2594,7 +2616,7 @@ struct DetailPlayer: View {
         })
     }
     private var readingHost:DetailReadingHost? {
-        guard area == 0,!engine.live,engine.source != nil,!entry.id.isEmpty else { return nil }
+        guard !engine.live,engine.source != nil,!entry.id.isEmpty else { return nil }
         let content = DetailReadingHost.Content(scope:readingScope,keys:related.map(\.key),
             expanded:expandIntro.wrappedValue ?? defaultIntro,ready:engine.ready || engine.detailConfirmed,
             failed:engine.error != nil,size:readingSize)
@@ -3009,18 +3031,26 @@ struct DetailPlayer: View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height * 1.15
             let tabletPolicy = TabletVideoLayoutPolicy.resolve(widthDp: Int(geo.size.width), heightDp: Int(geo.size.height))
-            let infoWidth = geo.size.width * CGFloat(1 - tabletPolicy.primaryRatio)
-            let split = !expanded && !theater && landscape && geo.size.height >= 320 && infoWidth >= 280 && widePanel
-            let preferred = inlineHeight(geo.size,tablet:tabletPolicy)
-            let pane = inlinePane(geo.size,expandedHeight:preferred,singleColumn:!split)
-            let episodeFrame = EpisodeSheetPolicy.frame(geo.size,fullscreen:expanded,
-                detailWidth:split ? min(CGFloat(tabletPolicy.infoMaxWidthDp),infoWidth) : 0,
-                playerHeight:preferred - CGFloat(pane.travel))
+            let metrics = detailLayout(geo.size)
+            let split = metrics.mode.side
+            let stacked = metrics.mode == .square
+            let preferred = split ? metrics.playerHeight : inlineHeight(geo.size,tablet:tabletPolicy)
+            let pane = inlinePane(geo.size,expandedHeight:preferred,singleColumn:!split || stacked,stacked:stacked)
+            let episodeFrame = metrics.mode.fullHeightSide
+                ? EpisodeSheetPolicy.Frame(width:metrics.sideWidth,height:geo.size.height,side:true)
+                : EpisodeSheetPolicy.frame(geo.size,fullscreen:expanded,detailWidth:0,
+                    playerHeight:preferred - CGFloat(pane.travel))
             let correction:Animation? = pane.reduced || expanded || split || returningVideo
                 ? nil : .easeInOut(duration:0.22)
             HStack(spacing:0) {
+                if metrics.mode == .three {
+                    pinnedDetails(metrics,height:geo.size.height)
+                        .frame(width:metrics.infoWidth)
+                        .overlay(alignment:.trailing) { Color.secondary.opacity(0.26).frame(width:0.5).allowsHitTesting(false) }
+                }
+                // Keep the player in this slot across rotations and resizes.
                 VStack(spacing:0) {
-                    let height = expanded || split ? geo.size.height : preferred - CGFloat(pane.travel)
+                    let height = expanded ? geo.size.height : preferred - CGFloat(pane.travel)
                     let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty || engine.abLoop.hasAnyPoint)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
                     screen(landscape,covered:pane.folded)
@@ -3030,16 +3060,30 @@ struct DetailPlayer: View {
                         .allowsHitTesting(!pane.folded)
                         .overlay { inlineToolbar(pane) }
                     if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }
-                    if !expanded && !split { details(pane,relatedWidth:geo.size.width) }
+                    if stacked {
+                        HStack(spacing:0) {
+                            pinnedDetails(metrics,height:geo.size.height-preferred)
+                                .frame(width:metrics.infoWidth)
+                            details(pane,relatedWidth:metrics.sideWidth,mode:metrics.mode)
+                                .frame(width:metrics.sideWidth)
+                                .overlay(alignment:.leading) { Color.secondary.opacity(0.26).frame(width:0.5).allowsHitTesting(false) }
+                        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    } else if metrics.mode == .landscape {
+                        pinnedDetails(metrics,height:geo.size.height-preferred)
+                    } else if !expanded && !split {
+                        details(pane,relatedWidth:geo.size.width,mode:.phone)
+                    }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
                 // Animate corrections only. Scroll deltas continue to track the finger.
                 .animation(correction,value:pane.layout.compact)
                 .animation(correction,value:pane.layout.enabled)
                 .animation(correction,value:theater)
-                if split {
-                    let panelWidth = min(CGFloat(tabletPolicy.infoMaxWidthDp),infoWidth)
-                    details(inlinePane(geo.size,expandedHeight:0,singleColumn:false),relatedWidth:panelWidth)
-                        .frame(width:panelWidth)
+                if metrics.mode.fullHeightSide {
+                    let room = CGSize(width:metrics.sideWidth,height:geo.size.height)
+                    details(inlinePane(room,expandedHeight:0,singleColumn:false),
+                            relatedWidth:metrics.sideWidth,mode:metrics.mode)
+                        .frame(width:metrics.sideWidth)
+                        .overlay(alignment:.leading) { Color.secondary.opacity(0.26).frame(width:0.5).allowsHitTesting(false) }
                 }
             }
             .padding(.trailing,selectingEpisode && expanded && episodeFrame.side ? episodeFrame.width : 0)
@@ -3447,7 +3491,12 @@ struct DetailPlayer: View {
     }
     private var playbackSession:some View {
         playbackBindings
-        .onChange(of:area) { if area != 0 { restoreScroll = nil; awaitingAnchor = nil } }
+        .onChange(of:area) {
+            if area != 0 && area != 3 && detailLayout(playerHostSize).mode != .square {
+                restoreScroll = nil
+                awaitingAnchor = nil
+            }
+        }
         .onChange(of:relatedRoute) { if relatedRoute == nil { departure.cancel() } }
         .task(id:custom && playerHeat ? engine.heatKey : "") {
             await engine.loadHeat(custom && playerHeat ? engine.heatKey : "")
@@ -3458,7 +3507,7 @@ struct DetailPlayer: View {
         }
         .onChange(of:activeBulletWeight > 0) { engine.refreshBulletWeights() }
         .onChange(of:entry.id) {
-            drawerOpen = false; relatedError = nil; area = 0
+            drawerOpen = false; relatedError = nil; requestedDetailArea = nil
             if engine.source != nil { introChoice.select(readingScope); restoreScroll = nil }
             confirmation = nil
         }
@@ -3930,7 +3979,7 @@ struct DetailPlayer: View {
         // The old navigation item remains the entry point only. Keep the
         // new BV, cover, CID and cursor as a unit even on a later re-entry.
         portraitSubject = visit.snapshot.item
-        area = 0
+        requestedDetailArea = nil
         enterPlayback()
     }
     private func windowGesture(landscape:Bool,covered:Bool) -> PlayerWindowSwipe? {
@@ -4145,100 +4194,200 @@ struct DetailPlayer: View {
     }
     #endif
     private var currentDiscussion:VideoCommentPage? {
-        guard area == 1,!engine.offline,let warmDiscussion,warmDiscussion.session == library.historyScope,
+        guard !engine.offline,let warmDiscussion,warmDiscussion.session == library.historyScope,
               warmDiscussion.subject == Subject(id:String(entry.aid),type:1) else { return nil }
         return warmDiscussion
     }
-    private func inlinePane(_ size:CGSize,expandedHeight:CGFloat,singleColumn:Bool) -> InlinePlayerPane {
-        let compact = inlinePresentation.compact(width:Double(size.width),height:Double(size.height),
-            expanded:Double(expandedHeight),paused:inlinePaused,section:area)
+    private func inlinePane(_ size:CGSize,expandedHeight:CGFloat,singleColumn:Bool,stacked:Bool = false) -> InlinePlayerPane {
+        let compact = stacked
+            ? Double(LargeScreenDetailPolicy.compactHeight(expanded:expandedHeight,height:size.height))
+            : inlinePresentation.compact(width:Double(size.width),height:Double(size.height),
+                expanded:Double(expandedHeight),paused:inlinePaused,section:area)
         let viewport = InlineViewport(key:entry.key + library.historyScope.session.uuidString,
             width:Double(size.width),height:Double(size.height),expanded:Double(expandedHeight),
             enabled:canFold,visible:singleColumn && !expanded && !engine.inFullScreen,compact:compact)
         return InlinePlayerPane(motion:inlinePlayer,layout:viewport,engine:engine,
                                 reduced:reduceReturnMotion || steadyPlayer)
     }
-    private func details(_ pane:InlinePlayerPane,relatedWidth:CGFloat) -> some View {
-        VStack(spacing:0) {
-            controlBar(covered:pane.folded)
-                .onGeometryChange(for:CGFloat.self) { $0.frame(in:.global).maxY } action: { detailStartY = $0 }
-            Divider()
-            InlineScrollingContent(pane:pane,tracker:DiscussionPosition(memory:currentDiscussion,section:area,
-                mediaKey:entry.key,related:area == 0 ? restoreScroll : nil,pane:pane,reading:readingHost)) {
-                Group {
-                if area == 1 && entry.aid > 0 && !engine.offline {
-                    if !entryWork.stagger || (entryWork.commentsReady && currentDiscussion != nil) {
-                        Discussion(subject:Subject(id:String(entry.aid),type:1),seek:{ [session = engine.dlna.sessionID] time in engine.surfaceSeek(time,session:session) },
-                            initial:currentDiscussion,duration:Int(engine.duration),picture:engine.inPictureInPicture)
-                            .id(entry.key + library.historyScope.session.uuidString)
-                    } else if engine.error != nil && !engine.detailConfirmed {
-                        Empty("无法获取视频信息")
-                    } else {
-                        ProgressView("加载评论").frame(maxWidth:.infinity,minHeight:72)
+    @ViewBuilder private var detailIntroduction:some View {
+        summary
+        if let issue = engine.storyIssue {
+            HStack {
+                Text(issue).font(.footnote).foregroundStyle(.secondary)
+                Button("重试") { storyRetry += 1 }
+            }
+        } else if entry.interactive == true, let question = engine.story?.question {
+            Button { engine.presentStory() } label: {
+                Label(question.trigger == nil && !engine.canPresentStory ? "播完后选择 · " + question.title : question.title,
+                      systemImage:"arrow.triangle.branch")
+            }.disabled(!engine.canPresentStory)
+        }
+        if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0).id(library.historyScope) }
+        if engine.offline { partList }
+        if !engine.live && !engine.offline {
+            if entry.episode == 0 { actionBar }
+            partList
+        }
+    }
+    @ViewBuilder private func detailFeed(_ relatedWidth:CGFloat) -> some View {
+        if entryWork.relatedReady && (!related.isEmpty || relatedError != nil) {
+            HStack {
+                Text("相关推荐").font(.headline)
+                Spacer()
+                if entry.episode == 0 {
+                    RelatedTagButton(words:$relatedTagKeywords)
+                }
+            }
+        }
+        if !related.isEmpty {
+            let stacked = RelatedVideoCardPolicy.stacked(width:relatedWidth,listInset:16,
+                cardInset:RelatedVideoCardPolicy.cardInset,scale:relatedScale)
+            LazyVStack(spacing: 8) {
+                ForEach(related,id:\.key) { video in
+                    relatedRow(video,stacked:stacked)
+                    .readingFrame { DetailReadingFrames(rows:[video.key:$0]) }
+                    .id(video.key)
+                }
+            }.scrollTargetLayout()
+        } else if entryWork.relatedReady,let relatedError {
+            HStack {
+                Text(relatedError).font(.caption).foregroundStyle(.secondary)
+                Button("重试") {
+                    if entry.episode == 0 {
+                        RelatedVideoLookup.shared.invalidate(entry.bv,scope:library.historyScope)
+                    }
+                    relatedRetry += 1
+                }.font(.footnote)
+            }
+        } else if entryWork.relatedReady && preparingRelated {
+            ProgressView("加载相关推荐").font(.footnote).frame(maxWidth:.infinity)
+        }
+    }
+    private func previewHeading(_ text:String,section:Int) -> some View {
+        HStack {
+            Text(text).font(.headline)
+            Spacer()
+            Button("查看全部",systemImage:"chevron.right") { area = section }
+                .font(.footnote).buttonStyle(.borderless)
+        }
+    }
+    @ViewBuilder private var companionPreview:some View {
+        if tabletCommentsFirst {
+            if !related.isEmpty {
+                previewHeading("更多推荐",section:3)
+                ScrollView(.horizontal,showsIndicators:false) {
+                    LazyHStack(alignment:.top,spacing:12) {
+                        ForEach(related.prefix(10),id:\.key) { video in
+                            Button {
+                                guard allowsDetailInput,canPublishRelated else { return }
+                                chooseRelated(video)
+                            } label: {
+                                VStack(alignment:.leading,spacing:6) {
+                                    Cover(video.cover).frame(width:160,height:90)
+                                        .clipShape(.rect(cornerRadius:8))
+                                    Text(video.title).lineLimit(2).font(.subheadline)
+                                        .multilineTextAlignment(.leading)
+                                }.frame(width:160,alignment:.leading)
+                            }.buttonStyle(.plain)
+                        }
                     }
                 }
-                else if area == 2 { noteList }
-                else {
-                    VStack(alignment: .leading, spacing: 14) {
-                        summary
-                        if let issue = engine.storyIssue {
-                            HStack {
-                                Text(issue).font(.footnote).foregroundStyle(.secondary)
-                                Button("重试") { storyRetry += 1 }
-                            }
-                        } else if entry.interactive == true, let question = engine.story?.question {
-                            Button { engine.presentStory() } label: {
-                                Label(question.trigger == nil && !engine.canPresentStory ? "播完后选择 · " + question.title : question.title,
-                                      systemImage:"arrow.triangle.branch")
-                            }.disabled(!engine.canPresentStory)
+            }
+        } else if let page = currentDiscussion {
+            let filter = LocalCommentFilter(LocalCommentRules.read(tabletCommentRules))
+            let rows = Array(page.page.items.lazy.filter {
+                !$0.text.trimmed.isEmpty && !filter.blocks($0.content)
+            }.prefix(3))
+            if !rows.isEmpty {
+                previewHeading(commentTotal.map { "热门评论 " + Format.count($0) } ?? "热门评论",section:1)
+                ForEach(rows) { row in
+                    Button { area = 1 } label: {
+                        VStack(alignment:.leading,spacing:5) {
+                            Text(row.name).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                            Text(row.text).lineLimit(3).font(.subheadline)
                         }
-                        if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0).id(library.historyScope) }
-                        if engine.offline { partList }
-                        if !engine.live && !engine.offline {
-                            if entry.episode == 0 { actionBar }
-                            partList
-                            if entryWork.relatedReady && (!related.isEmpty || relatedError != nil) {
-                                HStack {
-                                    Text("相关推荐").font(.headline)
-                                    Spacer()
-                                    if entry.episode == 0 {
-                                        RelatedTagButton(words:$relatedTagKeywords)
-                                    }
-                                }
-                            }
-                            if !related.isEmpty {
-                                let stacked = RelatedVideoCardPolicy.stacked(width:relatedWidth,listInset:16,
-                                    cardInset:RelatedVideoCardPolicy.cardInset,scale:relatedScale)
-                                LazyVStack(spacing: 8) {
-                                    ForEach(related,id:\.key) { video in
-                                        relatedRow(video,stacked:stacked)
-                                        .readingFrame { DetailReadingFrames(rows:[video.key:$0]) }
-                                        .id(video.key)
-                                    }
-                                }.scrollTargetLayout()
-                            } else if entryWork.relatedReady,let relatedError {
-                                HStack {
-                                    Text(relatedError).font(.caption).foregroundStyle(.secondary)
-                                    Button("重试") {
-                                        if entry.episode == 0 {
-                                            RelatedVideoLookup.shared.invalidate(entry.bv,scope:library.historyScope)
-                                        }
-                                        relatedRetry += 1
-                                    }.font(.footnote)
-                                }
-                            } else if entryWork.relatedReady && preparingRelated {
-                                ProgressView("加载相关推荐").font(.footnote).frame(maxWidth:.infinity)
-                            }
-                        }
-                    }.padding(.horizontal,16).padding(.vertical,12)
-                    .coordinateSpace(name:"detail-reading-content")
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth:.infinity,alignment:.leading).padding(10)
+                        .background(.quaternary,in:.rect(cornerRadius:10))
+                    }.buttonStyle(.plain)
                 }
+            }
+        }
+    }
+    private var pinnedIntroHost:DetailReadingHost? {
+        guard let host = readingHost else { return nil }
+        let value = host.content
+        return .init(session:pinnedReading,content:.init(scope:value.scope,keys:[],
+            expanded:value.expanded,ready:value.ready,failed:value.failed,size:value.size))
+    }
+    private func pinnedDetails(_ metrics:LargeScreenDetailPolicy,height:CGFloat) -> some View {
+        let combined = metrics.mode == .square
+        let key = entry.key + library.historyScope.session.uuidString + (combined ? "/stacked" : "/intro")
+        let viewport = InlineViewport(key:key,width:Double(metrics.infoWidth),height:Double(height),
+                                      expanded:0,enabled:false,visible:false)
+        let pane = InlinePlayerPane(motion:pinnedMotion,layout:viewport,engine:engine,
+                                    reduced:reduceReturnMotion || steadyPlayer)
+        // A second mount cannot own the comment scroll lease. The full
+        // recommendation list is the sole recipient of row return anchors.
+        let tracker = DiscussionPosition(memory:nil,section:0,mediaKey:entry.key,
+            related:combined ? restoreScroll : nil,pane:pane,reading:combined ? readingHost : pinnedIntroHost)
+        return InlineScrollingContent(pane:pane,tracker:tracker) {
+            VStack(alignment:.leading,spacing:14) {
+                detailIntroduction
+                if combined { detailFeed(metrics.infoWidth) }
+                else if metrics.mode == .landscape { companionPreview }
+            }
+            .frame(maxWidth:.infinity,alignment:.leading)
+            .padding(.horizontal,16).padding(.vertical,12)
+            .coordinateSpace(name:"detail-reading-content")
+        }
+        .onScrollGeometryChange(for:Int.self) { geometry in
+            Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded())
+        } action: { _,y in
+            if combined { departure.scrollY = Double(y) }
+        }
+        .accessibilityIdentifier("video-pinned-intro")
+    }
+    private func details(_ pane:InlinePlayerPane,relatedWidth:CGFloat,mode:LargeScreenDetailPolicy.Mode) -> some View {
+        let area = detailSection(mode)
+        let currentDiscussion = area == 1 ? self.currentDiscussion : nil
+        let showFeed = area == 3 || (area == 0 && !mode.separateFeed)
+        let tracker = DiscussionPosition(memory:currentDiscussion,section:showFeed ? 0 : (area == 0 ? 3 : area),
+            mediaKey:entry.key,related:showFeed ? restoreScroll : nil,pane:pane,wide:mode.side,
+            reading:showFeed ? readingHost : (area == 0 ? pinnedIntroHost : nil))
+        return VStack(spacing:0) {
+            controlBar(covered:pane.folded,mode:mode,selected:area)
+                .onGeometryChange(for:CGFloat.self) { $0.frame(in:.global).maxY } action: { detailStartY = $0 }
+            Divider()
+            InlineScrollingContent(pane:pane,tracker:tracker) {
+                Group {
+                    if area == 1 && entry.aid > 0 && !engine.offline {
+                        if !entryWork.stagger || (entryWork.commentsReady && currentDiscussion != nil) {
+                            Discussion(subject:Subject(id:String(entry.aid),type:1),seek:{ [session = engine.dlna.sessionID] time in engine.surfaceSeek(time,session:session) },
+                                initial:currentDiscussion,duration:Int(engine.duration),picture:engine.inPictureInPicture)
+                                .id(entry.key + library.historyScope.session.uuidString)
+                        } else if engine.error != nil && !engine.detailConfirmed {
+                            Empty("无法获取视频信息")
+                        } else {
+                            ProgressView("加载评论").frame(maxWidth:.infinity,minHeight:72)
+                        }
+                    }
+                    else if area == 2 { noteList }
+                    else {
+                        VStack(alignment:.leading,spacing:14) {
+                            if area != 3 { detailIntroduction }
+                            if showFeed && !engine.live && !engine.offline { detailFeed(relatedWidth) }
+                        }
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .padding(.horizontal,16).padding(.vertical,12)
+                        .coordinateSpace(name:"detail-reading-content")
+                    }
                 }
             }
             .onScrollGeometryChange(for:Int.self) { geometry in
                 Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded())
             } action: { _,y in
-                if area == 0 { departure.scrollY = max(0,Double(y)-pane.travel) }
+                if showFeed { departure.scrollY = max(0,Double(y)-pane.travel) }
                 let top = y <= 1 && pane.travel < 1
                 if detailsAtTop != top { detailsAtTop = top }
             }
@@ -4445,6 +4594,7 @@ struct DetailPlayer: View {
         guard relatedRoute == nil,engine.detailConfirmed,let parent = engine.source,
               let row = related.firstIndex(where:{ $0.key == child.key }),!engine.inPictureInPicture else { return }
         readingSession.selectRow(child.key,y:departure.scrollY,current:readingScope)
+        pinnedMotion.holdForNavigation()
         inlinePlayer.holdForNavigation()
         departure.select(child,row:row,parent:parent,session:library.historyScope)
         restoreScroll = nil
@@ -4532,27 +4682,39 @@ struct DetailPlayer: View {
             engine.start(item,library:library,jump:jump,part:part,forcedPlay:firstPlay,selectedEpisode:part != nil)
         }
     }
-    private func pageTab(_ title:String,_ id:Int) -> some View {
+    private func pageTab(_ title:String,_ id:Int,selected:Int,reserve:Bool = false) -> some View {
         Button { area = id } label: {
-            Text(title).font(.subheadline.weight(area == id ? .bold : .medium))
-                .lineLimit(1).minimumScaleFactor(0.74).frame(minHeight:44)
-                .foregroundStyle(area == id ? Color.accentColor : Color.secondary)
-                .overlay(alignment:.bottom) {
-                    if area == id { Capsule().fill(Color.accentColor).frame(width:22,height:3) }
-                }
-        }.accessibilityAddTraits(area == id ? .isSelected : [])
-            .accessibilityIdentifier("pai-tab-\(id)")
-    }
-    private func controlBar(covered:Bool) -> some View {
-        HStack(spacing: 12) {
-            if !engine.live {
-                pageTab("简介",0)
-                if !engine.offline && entry.aid > 0 {
-                    pageTab(commentTotal.map { "评论 " + Format.count($0) } ?? "评论",1)
-                }
-                pageTab("笔记",2)
+            // Changing reply counts should not move the adjacent tab, even
+            // when the first count arrives after the toolbar is visible.
+            ZStack {
+                if reserve { Text("评论 999.9万").font(.subheadline.bold()).hidden().accessibilityHidden(true) }
+                Text(title).font(.subheadline.weight(selected == id ? .bold : .medium))
+                    .lineLimit(1).minimumScaleFactor(0.74)
+                    .foregroundStyle(selected == id ? Color.accentColor : Color.secondary)
             }
-            Spacer(minLength: 0)
+            .frame(minHeight:44)
+            .overlay(alignment:.bottom) {
+                if selected == id { Capsule().fill(Color.accentColor).frame(width:22,height:3) }
+            }
+        }.accessibilityAddTraits(selected == id ? .isSelected : [])
+            .accessibilityIdentifier("pai-tab-\(id)").id(id)
+    }
+    private func detailTabs(_ mode:LargeScreenDetailPolicy.Mode,selected:Int) -> some View {
+        HStack(spacing:12) {
+            if !engine.live {
+                if mode.hasIntroTab { pageTab("简介",0,selected:selected) }
+                if mode.separateFeed && !tabletCommentsFirst { pageTab("推荐",3,selected:selected) }
+                if !engine.offline && entry.aid > 0 {
+                    pageTab(commentTotal.map { "评论 " + Format.count($0) } ?? "评论",1,
+                            selected:selected,reserve:mode.side && showCommentTotal)
+                }
+                if mode.separateFeed && tabletCommentsFirst { pageTab("推荐",3,selected:selected) }
+                pageTab("笔记",2,selected:selected)
+            }
+        }.fixedSize(horizontal:true,vertical:false)
+    }
+    private func detailActions(covered:Bool) -> some View {
+        HStack(spacing:12) {
             if !engine.live {
                 if !engine.offline {
                     Button {
@@ -4571,7 +4733,27 @@ struct DetailPlayer: View {
                 if !custom { RateAction(engine:engine) }
             }
             if !covered { playbackSettingsMenu }
-        }.padding(.horizontal,14).font(.subheadline)
+        }
+    }
+    private func controlBar(covered:Bool,mode:LargeScreenDetailPolicy.Mode,selected:Int) -> some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:12) {
+                detailTabs(mode,selected:selected)
+                Spacer(minLength:0)
+                detailActions(covered:covered)
+            }
+            VStack(spacing:0) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        detailTabs(mode,selected:selected)
+                    }
+                    .onChange(of:selected,initial:true) { proxy.scrollTo(selected,anchor:.center) }
+                }
+                detailActions(covered:covered).frame(maxWidth:.infinity,alignment:.trailing)
+            }
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .padding(.horizontal,14).font(.subheadline)
     }
     private var playbackSettingsMenu:some View {
             Menu {

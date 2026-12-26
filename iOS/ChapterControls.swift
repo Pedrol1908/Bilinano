@@ -399,6 +399,8 @@ struct PlaybackGestures: View {
     @AppStorage("speedGesture") private var axis = 0
     @AppStorage("pointerControl") private var pointer = false
     @AppStorage("wideSidePanel") private var side = true
+    @AppStorage("tabletCommentPanelWidth") private var tabletSideWidth = 1
+    @AppStorage("tabletCommentsFirst") private var tabletCommentsFirst = false
     @AppStorage("videoFreeDragReturn") private var freeDragReturn = false
     @AppStorage("completionChoice") private var completion = 0
     @AppStorage("storyDirectPortrait") private var directPortrait = false
@@ -507,7 +509,20 @@ struct PlaybackGestures: View {
                     Text("隐藏").tag(0); Text("底部").tag(1); Text("顶部").tag(2)
                 }
                 Toggle("双指双击切章节",isOn:$twoFingerChapter)
-                Toggle("大屏横向显示详情侧栏",isOn:$side)
+                Toggle("大屏分栏显示详情",isOn:$side)
+                if side {
+                    Picker("评论栏宽度",selection:$tabletSideWidth) {
+                        ForEach(LargeScreenDetailPolicy.Width.allCases,id:\.rawValue) { option in
+                            Text(option.label).tag(option.rawValue)
+                        }
+                    }.accessibilityIdentifier("tablet-comment-width")
+                    Picker("侧栏默认页面",selection:$tabletCommentsFirst) {
+                        Text("相关推荐").tag(false)
+                        Text("评论").tag(true)
+                    }
+                    Text("普通视频根据窗口大小调整分栏。接近方形的窗口会把简介和推荐放在播放器下方左侧，右侧显示评论。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             } footer: { Text("有章节时可在右侧双指双击跳到下一章。左侧双指双击回到本章开头，开始 3 秒内则回到上一章。详情和全屏菜单也可以选章。") }
             Section {
                 Picker("全屏画面比例",selection:$frame) {

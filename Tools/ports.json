@@ -2461,5 +2461,14 @@
     "app/src/main/java/com/android/purebilibili/core/ui/components/AnimatedCountText.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicyTest.kt",
     "app/src/androidTest/java/com/Android/purebilibili/core/ui/components/AnimatedCountTextUiTest.kt"
+  ],
+  "LargeScreenDetailPolicy.swift PlaybackUI.swift ChapterControls.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayout.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletVideoLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletSecondaryPanePolicyTest.kt"
   ]
 }
