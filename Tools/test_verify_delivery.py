@@ -87,6 +87,8 @@ def write_preview(folder, build=133):
                "and 1.25x seek, projection and local restore. api=0 video=0 audio=0 clock=1")
     if build >= 162:
         current += " Ambient pid=1001 frames=14500/14700 blur=96x54 visible=2 released=1 dual=1 advance=127."
+    if build >= 165:
+        current += " Snapshot pid=1001 bytes=217 rows=1 changed=0 corrupt=0 muted=2 restored=2. Supplement saved=1 rollback=1 repeat=0."
     if build < 133:
         current = current.replace(V.CURRENT_FIXTURE_MARKER, V.LEGACY_FIXTURE_MARKER)
     (folder / "fixture-check.txt").write_text(current + "\n", encoding="utf-8")
@@ -106,6 +108,11 @@ def write_preview(folder, build=133):
     if build >= 156:
         startup += ("Keyboard pid=1002 injected=1 paused=15000/10000/20000 twoTrackMute=1 "
                     "volume=1 rate=2>1 frame=160x90 cid=1>2>1 edge=stop plays=3. ")
+    if build >= 167:
+        startup += ("Vibration pid=1002 simulated=1 cid=1>2 reads=2 stale=0 "
+                    "times=8450/8465/8733 hits=1 stops=1 notices=1. ")
+    if build >= 168:
+        startup += "Exit pid=1002 simulated=1 modes=5 keep=4 paused=9035/9034 plays=0 resumed=1. "
     (folder / "recovery-check.txt").write_text(
         "Recovery passed: manual override with three synchronized advances. manual pause and denied resumption. " + startup + "api=0 video=0 audio=0 clock=42\n",
         encoding="utf-8")
@@ -184,6 +191,8 @@ def write_preview(folder, build=133):
     if build >= 162:
         lines.extend(["Inline tracks inline-ms manual 2002 7350/7350/8520/8521/8519",
                       "Inline tracks inline-ms reopened 2002 7350/7350/8520/8520/8520"])
+    if build >= 166:
+        lines.append("Mini gesture x=170/12/12 width=220/220/284 screen=402 held")
     if build >= 157:
         cases.append("testStoryPager")
         (folder / "story-paused.png").write_bytes(png_bytes(800, 1500, color=(89, 158, 119)))
@@ -371,6 +380,25 @@ class VerifyDeliveryTests(unittest.TestCase):
                          ("selection=2", "selection=1"), ("refreshed=2", "refreshed=3"), ("off=0", "off=1")]:
             self.assertFalse(V.check_caption_retry(line.replace(old, new), samples), old)
 
+    def test_sponsor_snapshot_uses_guest_cache_and_both_tracks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=165)
+            self.assertEqual(V.verify_preview(preview, 165).problems, [])
+            path = preview / "fixture-check.txt"
+            trace = path.read_text(encoding="utf-8")
+            samples = [None, re.match(r"(\d+)", "1001")]
+            self.assertTrue(V.check_sponsor_snapshot(trace, samples))
+            for old, new in [("Snapshot pid=1001", "Snapshot pid=1002"), ("bytes=217", "bytes=1048577"),
+                             ("rows=1", "rows=0"), ("changed=0", "changed=1"), ("corrupt=0", "corrupt=1"),
+                             ("muted=2", "muted=1"), ("restored=2", "restored=0"),
+                             ("saved=1", "saved=0"), ("rollback=1", "rollback=0"), ("repeat=0", "repeat=1")]:
+                with self.subTest(change=new):
+                    self.assertFalse(V.check_sponsor_snapshot(trace.replace(old,new), samples))
+            self.assertFalse(V.check_sponsor_snapshot(trace+trace, samples))
+            path.write_text(trace.replace("Snapshot pid=", ""), encoding="utf-8")
+            self.assertTrue(any("offline sponsor attachment" in x for x in V.verify_preview(preview, 165).problems))
+            self.assertEqual(V.verify_preview(preview, 164).problems, [])
+
     def test_ambient_requires_visible_frames_release_and_playback(self):
         samples = [None, re.match(r"(\d+)", "1001")]
         line = "Ambient pid=1001 frames=14500/14700 blur=96x54 visible=2 released=1 dual=1 advance=127."
@@ -493,6 +521,64 @@ class VerifyDeliveryTests(unittest.TestCase):
             path.write_text(initial.replace("unplug=0", "unplug=1"), encoding="utf-8")
             self.assertTrue(any("startup commands" in p for p in V.verify_preview(preview, 149).problems))
             self.assertEqual(V.verify_preview(preview, 148).problems, [])
+
+    def test_exit_checks_both_players_and_no_implicit_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=168)
+            self.assertEqual(V.verify_preview(preview, 168).problems, [])
+            report = preview / "recovery-check.txt"
+            trace = report.read_text(encoding="utf-8")
+            samples = [None, None, re.match(r"(\d+)", "1002")]
+            self.assertTrue(V.check_exit_behavior(trace, samples))
+            for old, new in [("Exit pid=1002", "Exit pid=1005"), ("simulated=1 modes=", "simulated=0 modes="),
+                             ("modes=5", "modes=3"), ("keep=4", "keep=3"), ("9035/9034", "9035/8900"),
+                             ("9035/9034", "30000/30000"), ("plays=0 resumed=1", "plays=1 resumed=1"),
+                             ("plays=0 resumed=1", "plays=0 resumed=0")]:
+                with self.subTest(change=new):
+                    self.assertFalse(V.check_exit_behavior(trace.replace(old, new), samples))
+            self.assertFalse(V.check_exit_behavior(trace + trace, samples))
+            self.assertFalse(V.check_exit_behavior(trace, [None]))
+            report.write_text(trace.replace("Exit pid=", ""), encoding="utf-8")
+            self.assertTrue(any("exit behavior" in error for error in V.verify_preview(preview, 168).problems))
+
+    def test_vibration_uses_recovery_process_and_media_clock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=167)
+            self.assertEqual(V.verify_preview(preview, 167).problems, [])
+            report = preview / "recovery-check.txt"
+            trace = report.read_text(encoding="utf-8")
+            samples = [None, None, re.match(r"(\d+)", "1002")]
+            self.assertTrue(V.check_vibration(trace, samples))
+            for old, new in [("Vibration pid=1002", "Vibration pid=1001"), ("simulated=1 cid=1>2", "simulated=1 cid=1>1"),
+                             ("reads=2 stale=0", "reads=3 stale=0"), ("reads=2 stale=0", "reads=2 stale=1"),
+                             ("8450/8465", "8450/8400"), ("8450/8465", "8180/8465"),
+                             ("8465/8733", "8465/8580"), ("8465/8733", "8465/32000"),
+                             ("stops=1", "stops=0"), ("notices=1", "notices=2"), ("hits=1", "hits=3")]:
+                with self.subTest(change=new):
+                    self.assertFalse(V.check_vibration(trace.replace(old,new), samples))
+            self.assertFalse(V.check_vibration(trace+trace, samples))
+            report.write_text(trace.replace("Vibration pid=", ""), encoding="utf-8")
+            self.assertTrue(any("vibration playback evidence" in x for x in V.verify_preview(preview, 167).problems))
+            self.assertEqual(V.verify_preview(preview, 166).problems, [])
+
+    def test_mini_gesture_requires_dock_and_pinch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = write_preview(Path(tmp) / "preview", build=166)
+            log = preview / "player-tests.log"
+            text = log.read_text(encoding="utf-8")
+            self.assertTrue(V.check_mini_gesture(text))
+            for old, new in [
+                ("170/12/12", "12/12/12"), ("170/12/12", "170/34/34"),
+                ("170/12/12", "170/12/135"), ("220/220/284", "220/250/284"),
+                ("220/220/284", "220/220/220"), ("220/220/284", "220/220/421"),
+                ("402 held", "402 playing"),
+            ]:
+                with self.subTest(change=new):
+                    self.assertFalse(V.check_mini_gesture(text.replace(old,new,1)))
+            self.assertFalse(V.check_mini_gesture(text + text))
+            log.write_text(text.replace("Mini gesture x=", "unrelated x="), encoding="utf-8")
+            self.assertTrue(any("mini drag" in problem for problem in V.verify_preview(preview, 166).problems))
+            self.assertFalse(any("mini drag" in problem for problem in V.verify_preview(preview, 165).problems))
 
     def test_mini_handoff_requires_one_session_and_matching_clocks(self):
         with tempfile.TemporaryDirectory() as tmp:

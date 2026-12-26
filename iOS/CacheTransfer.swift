@@ -124,7 +124,96 @@ enum CacheTransfer {
             }
         }
         try Task.checkCancellation()
+        let config = SponsorBlock.config()
+        if OfflineSponsorPolicy.eligible(job.item,config:config) {
+            await update("空降助手",0,0)
+            let url = dir.appendingPathComponent(OfflineSponsorPolicy.file)
+            if snapshot(dir,for:job.item,config:config) != nil {
+                output.hasSponsorSnapshot = true
+                output.sponsorBytes = size(url)
+                output.size += size(url)
+            } else if !UserDefaults.standard.bool(forKey:"privateMode"),
+                      let bytes = try? await SponsorSegmentLoader.shared.download(job.item,config:config,wifi:wifi) {
+                try Task.checkCancellation()
+                if !UserDefaults.standard.bool(forKey:"privateMode"),
+                   config.activeServer == SponsorBlock.config().activeServer {
+                    do {
+                        try bytes.write(to:url,options:.atomic)
+                        output.hasSponsorSnapshot = true
+                        output.sponsorBytes = Int64(bytes.count)
+                        output.size += Int64(bytes.count)
+                    } catch {
+                        // The video is valid without this optional attachment.
+                        try Task.checkCancellation()
+                    }
+                }
+            }
+        }
+        try Task.checkCancellation()
         return output
+    }
+
+    private static func snapshot(_ folder:URL,for item:Media,config:SponsorBlockConfig,
+                                 name:String = OfflineSponsorPolicy.file) -> [SponsorSegment]? {
+        let file = folder.appendingPathComponent(name)
+        guard (try? file.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile) == true,
+              size(file) > 0,size(file) <= Int64(OfflineSponsorPolicy.limit),
+              let bytes = try? Data(contentsOf:file) else { return nil }
+        return OfflineSponsorPolicy.decode(bytes,for:item,config:config)
+    }
+
+    // An explicit supplement is the only network path for an existing
+    // download. Offline playback itself always uses the local reader below.
+    static func supplement(_ entry:SavedVideo,config:SponsorBlockConfig,wifi:Bool,
+                           loader:SponsorSegmentLoader = .shared) async throws -> Data? {
+        guard CacheJob.valid(entry.item),OfflineSponsorPolicy.eligible(entry.item,config:config) else {
+            throw Failure("当前缓存不支持补齐空降片段")
+        }
+        let name = OfflineSponsorPolicy.attachment(entry)
+        if entry.resources?.hasSponsorSnapshot == true,
+           snapshot(entry.folder,for:entry.item,config:config,name:name) != nil { return nil }
+        try Task.checkCancellation()
+        guard let data = try await loader.download(entry.item,config:config,wifi:wifi) else {
+            throw Failure("服务器未提供可保存的片段，已保留原缓存")
+        }
+        return data
+    }
+
+    // Publish the new index only after the new immutable file exists. On
+    // index failure the previous file is still valid and no video is touched.
+    @MainActor static func installSponsor(_ data:Data,for entry:SavedVideo,current:SavedVideo,
+                                          config:SponsorBlockConfig,commit:(SavedVideo) throws -> Void) throws -> SavedVideo {
+        try Task.checkCancellation()
+        guard CacheJob.valid(current.item),OfflineSponsorPolicy.decode(data,for:current.item,config:config) != nil,
+              let next = OfflineSponsorPolicy.replacing(entry,current:current,length:data.count,revision:UUID()),
+              FileManager.default.fileExists(atPath:current.video.path) else {
+            throw Failure("缓存已经改变，未写入空降片段")
+        }
+        let destination = next.folder.appendingPathComponent(OfflineSponsorPolicy.attachment(next))
+        try data.write(to:destination,options:[.withoutOverwriting,.completeFileProtectionUntilFirstUserAuthentication])
+        do {
+            try Task.checkCancellation()
+            try commit(next)
+        } catch {
+            try? FileManager.default.removeItem(at:destination)
+            throw error
+        }
+        if current.resources?.hasSponsorSnapshot == true {
+            let previous = current.folder.appendingPathComponent(OfflineSponsorPolicy.attachment(current))
+            if previous != destination { try? FileManager.default.removeItem(at:previous) }
+        }
+        return next
+    }
+
+    static func offlineSponsor(_ copy:SavedVideo,config:SponsorBlockConfig,
+                               library:LocalSponsorLibrary,duration:Double) async -> [SponsorSegment] {
+        guard !Task.isCancelled else { return [] }
+        var remote:[SponsorSegment] = []
+        if copy.resources?.hasSponsorSnapshot == true,OfflineSponsorPolicy.eligible(copy.item,config:config) {
+            remote = snapshot(copy.folder,for:copy.item,config:config,name:OfflineSponsorPolicy.attachment(copy)) ?? []
+        }
+        return OfflineSponsorPolicy.playback(copy.item,remote:remote,library:library,
+                      chapters:copy.resources?.chapters ?? [],duration:duration,config:config)
     }
     static func captions(_ copy:SavedVideo,track:CaptionTrack? = nil) async throws -> [Subtitle] {
         let tracks = copy.resources?.availableCaptions ?? []

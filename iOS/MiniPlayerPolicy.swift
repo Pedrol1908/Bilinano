@@ -15,6 +15,138 @@ enum MiniPlayerMode: Int, CaseIterable {
     }
 }
 
+// PlaybackConsolidatedPolicy. Existing installations may have written just
+// one of the three AppStorage keys. Reading preferences must never write them.
+enum PlaybackExitBehavior:Int,CaseIterable {
+    case stop, audio, mini, picture, both
+
+    static let stopKey = "stopPlaybackOnExit"
+    static let audioKey = "backgroundPlaybackEnabled"
+    static let modeKey = "miniPlayerMode"
+
+    var title:String {
+        switch self {
+        case .stop:return "停止播放"
+        case .audio:return "后台音频播放"
+        case .mini:return "应用内小窗"
+        case .picture:return "系统画中画"
+        case .both:return "小窗和画中画"
+        }
+    }
+    var detail:String {
+        switch self {
+        case .stop:return "返回时停止播放。切到桌面或锁屏时暂停。"
+        case .audio:return "留在播放页时，切到桌面或锁屏可继续听声音。点返回离开播放页会停止。"
+        case .mini:return "点返回后在应用内小窗继续播放。切到桌面可继续听声音。"
+        case .picture:return "切到桌面时尝试进入系统画中画。点返回不会创建应用内小窗。"
+        case .both:return "点返回后在应用内小窗播放。切到桌面时尝试进入系统画中画。"
+        }
+    }
+    var miniMode:MiniPlayerMode {
+        switch self {
+        case .stop,.audio:return .off
+        case .mini:return .inApp
+        case .picture:return .system
+        case .both:return .both
+        }
+    }
+    var background:Bool { self != .stop }
+    var automaticPicture:Bool {
+        miniMode.allowsSystem(active:true,stop:self == .stop,background:background)
+    }
+    func allowsMini(active:Bool,navigating:Bool,explicit:Bool) -> Bool {
+        miniMode.allowsMini(active:active,navigating:navigating,stop:self == .stop,background:background,explicit:explicit)
+    }
+    func keepAudio(pictureActive:Bool,pictureRequested:Bool) -> Bool {
+        background || pictureActive || pictureRequested
+    }
+
+    // A temporary opt-in can keep audio or a configured PiP transition
+    // alive. It never turns a stop-on-back preference into a mini handoff.
+    func applyingBackground(_ selection:Bool?,storedMode:MiniPlayerMode) -> Self {
+        guard let selection else { return self }
+        guard selection else { return .stop }
+        guard self == .stop else { return self }
+        return storedMode.preferSystem(supported:true) ? .picture : .audio
+    }
+
+    static func resolve(stop:Bool?,audio:Bool?,mode:Int?) -> Self {
+        let known = mode.flatMap { MiniPlayerMode(rawValue:$0) }
+        guard stop != nil || audio != nil || known != nil else { return .stop }
+        if stop == true || audio == false { return .stop }
+        switch known ?? .off {
+        case .off:return .audio
+        case .inApp:return .mini
+        case .system:return .picture
+        case .both:return .both
+        }
+    }
+    static func read(_ defaults:UserDefaults = .standard,stop:Bool? = nil,audio:Bool? = nil,mode:Int? = nil) -> Self {
+        func flag(_ key:String) -> Bool? {
+            switch defaults.string(forKey:key)?.lowercased() {
+            case "yes","true","1":return true
+            case "no","false","0":return false
+            default:return defaults.object(forKey:key) as? Bool
+            }
+        }
+        return resolve(stop:stop ?? flag(stopKey),audio:audio ?? flag(audioKey),
+                       mode:mode ?? Int(defaults.string(forKey:modeKey) ?? ""))
+    }
+    var settings:[String:Any] {
+        [Self.stopKey:self == .stop,Self.audioKey:background,Self.modeKey:miniMode.rawValue]
+    }
+    func write(to defaults:UserDefaults = .standard) {
+        // Keep the veto until the requested background and window state agree.
+        if self == .stop { defaults.set(true,forKey:Self.stopKey) }
+        defaults.set(miniMode.rawValue,forKey:Self.modeKey)
+        defaults.set(background,forKey:Self.audioKey)
+        if self != .stop { defaults.set(false,forKey:Self.stopKey) }
+    }
+    static func completeProfile(_ values:inout [String:Any]) {
+        let stop = values[stopKey] as? Bool
+        let audio = values[audioKey] as? Bool
+        let mode = values[modeKey] as? Int
+        guard stop != nil || audio != nil || mode != nil else { return }
+        values.merge(resolve(stop:stop,audio:audio,mode:mode).settings) { _,fresh in fresh }
+    }
+}
+
+// PlayerBackgroundPlaybackSession. Each Transport owns its choices.
+// Parts of one BV share a choice. A new login or another player cannot.
+struct PlayerBackgroundChoices {
+    struct Target:Equatable {
+        let scope:HistoryScope
+        let key:String
+        init?(_ media:Media?,scope:HistoryScope?) {
+            guard let media,let scope else { return nil }
+            self.scope = scope
+            switch media.kind {
+            case .video where !media.bv.isEmpty:key = "video:" + media.bv
+            case .video where media.episode > 0:key = "episode:" + String(media.episode)
+            case .live where media.room > 0:key = "live:" + String(media.room)
+            default:return nil
+            }
+        }
+    }
+
+    private var entries:[(target:Target,enabled:Bool)] = []
+    func selection(for target:Target?) -> Bool? {
+        guard let target else { return nil }
+        return entries.first { $0.target == target }?.enabled
+    }
+    mutating func select(_ enabled:Bool?,for target:Target) {
+        entries.removeAll { $0.target.scope != target.scope }
+        if let index = entries.firstIndex(where:{ $0.target == target }) {
+            if let enabled { entries[index].enabled = enabled }
+            else { entries.remove(at:index) }
+        } else if let enabled {
+            if entries.count == 16 { entries.removeFirst() }
+            entries.append((target,enabled))
+        }
+    }
+    mutating func clear() { entries.removeAll() }
+}
+
 // Only the session that handed off its output can re-open a detached detail.
 enum PictureReturn {
     case refuse, keep, rebuild
@@ -52,10 +184,85 @@ struct VideoSeat: Equatable {
     }
 }
 
+// MiniPlayerOverlay measures motion in the window, not in the moving card.
+// A pinch owns the rest of the contact sequence, including staggered lift-off.
+struct MiniMotion:Equatable {
+    private(set) var offset = CGSize.zero
+    private(set) var zoom = 1.0
+    private(set) var resizing = false
+    private(set) var active = false
+    private var initial:CGPoint?
+    private var last:CGPoint?
+    private var time:Double?
+    // A stream of vertical-only samples must not refresh old X velocity.
+    private struct Axis:Equatable {
+        var speed = 0.0
+        private var changed:Double?
+        mutating func update(_ delta:Double,elapsed:Double,at now:Double) {
+            guard elapsed > 0 else { return }
+            if elapsed > 0.12 || !delta.isFinite {
+                self = Axis()
+            } else if abs(delta) > 0.01 {
+                speed = delta / elapsed
+                changed = now
+            } else if let changed,now - changed >= 0.12 {
+                self = Axis()
+            }
+        }
+    }
+    private var horizontal = Axis()
+    private var vertical = Axis()
+    var velocity:CGSize { CGSize(width:horizontal.speed,height:vertical.speed) }
+    private var span:Double?
+
+    mutating func begin(_ point:CGPoint,at now:Double) {
+        guard initial == nil,!resizing,point.x.isFinite,point.y.isFinite,now.isFinite else { return }
+        initial = point
+        last = point
+        time = now
+    }
+
+    mutating func drag(_ point:CGPoint,at now:Double) {
+        guard !resizing,let initial,let last,let time,point.x.isFinite,point.y.isFinite,
+              now.isFinite,now >= time else { return }
+        let dx = point.x - initial.x, dy = point.y - initial.y
+        guard active || dx * dx + dy * dy >= 36 else { return }
+        active = true
+        offset = CGSize(width:dx,height:dy)
+        horizontal.update(Double(point.x-last.x),elapsed:now-time,at:now)
+        vertical.update(Double(point.y-last.y),elapsed:now-time,at:now)
+        self.last = point
+        self.time = now
+    }
+
+    mutating func pinch(_ distance:Double,limits:ClosedRange<Double>) {
+        active = true
+        resizing = true
+        horizontal = Axis()
+        vertical = Axis()
+        guard distance.isFinite,distance > 1 else { span = nil; return }
+        if let prior = span {
+            zoom = min(limits.upperBound,max(limits.lowerBound,zoom * distance / prior))
+        }
+        span = distance
+    }
+
+    mutating func releasePair() { span = nil }
+
+    func springVelocity(distance:Double) -> Double {
+        Self.initialSpeed(horizontal.speed,distance:distance)
+    }
+    // SwiftUI expects a fraction of the total travel per second.
+    static func initialSpeed(_ velocity:Double,distance:Double) -> Double {
+        guard distance.isFinite,abs(distance) > 1,velocity.isFinite,velocity * distance > 0 else { return 0 }
+        return min(20,velocity / distance)
+    }
+}
+
 struct MiniLayout {
     enum Side { case left, right }
     let width,height,minWidth,maxWidth,defaultWidth:Double
-    let minX,maxX,minY,maxY,radius,handleWidth,handleHeight:Double
+    let minX,maxX,minY,maxY,radius,handleWidth,handleHeight,maxHandleY:Double
 
     private static func dimensions(_ ratio:Double,_ width:Double,_ base:Double) -> (w:Double,h:Double) {
         if ratio >= 1 {
@@ -96,11 +303,61 @@ struct MiniLayout {
         radius = r
         handleWidth = handleW
         handleHeight = handleH
+        maxHandleY = max(minY,h - padding - bottom - handleH)
     }
     func clamp(_ point:CGPoint?) -> CGPoint {
         let x = point.map { Double($0.x) } ?? maxX,y = point.map { Double($0.y) } ?? maxY
         return CGPoint(x:x.isFinite ? min(maxX,max(minX,x)) : maxX,
                        y:y.isFinite ? min(maxY,max(minY,y)) : maxY)
+    }
+    func nearest(_ point:CGPoint) -> Side {
+        clamp(point).x < (minX + maxX) / 2 ? .left : .right
+    }
+    func dock(_ point:CGPoint) -> CGPoint {
+        CGPoint(x:nearest(point) == .left ? minX : maxX,y:clamp(point).y)
+    }
+    func clampedHandle(_ y:Double) -> Double {
+        y.isFinite ? min(maxHandleY,max(minY,y)) : minY
+    }
+    func handleOrigin(_ position:CGPoint) -> Double {
+        clampedHandle(Double(clamp(position).y) + (height-handleHeight) / 2)
+    }
+    func restore(_ side:Side,handleY:Double) -> CGPoint {
+        clamp(CGPoint(x:side == .left ? minX : maxX,y:clampedHandle(handleY) - (height-handleHeight) / 2))
+    }
+    static func pullToRestore(_ side:Side,dx:Double) -> Bool {
+        dx.isFinite && (side == .left ? dx : -dx) >= 28
+    }
+    func preview(_ rawX:Double) -> (side:Side,progress:Double)? {
+        guard rawX.isFinite else { return nil }
+        let depth = max(minX-rawX,rawX-maxX)
+        guard depth > 2.8 else { return nil }
+        return (rawX < minX ? .left : .right,min(1,depth / 28))
+    }
+    struct Release {
+        let target:CGPoint
+        var initial = CGSize.zero
+        var stash:Side?
+    }
+    // MiniPlayerOverlayPositionPolicy. Distances are points, only the
+    // upstream absolute velocity cap is expressed in physical pixels.
+    func release(_ point:CGPoint,velocity:CGSize,scale:Double,armed:Side?) -> Release {
+        let current = clamp(point)
+        if let armed { return Release(target:current,stash:armed) }
+        let limit = 4200 / (scale.isFinite && scale >= 1 ? scale : 1)
+        func bounded(_ v:CGFloat) -> Double {
+            v.isFinite ? min(limit,max(-limit,Double(v))) : 0
+        }
+        let vx = bounded(velocity.width),vy = bounded(velocity.height)
+        if abs(vx) >= 1.25 * abs(vy) {
+            if current.x <= minX + 42,vx <= -1350 { return Release(target:current,stash:.left) }
+            if current.x >= maxX - 42,vx >= 1350 { return Release(target:current,stash:.right) }
+        }
+        let projected = CGPoint(x:Double(current.x) + vx * 0.22,y:Double(current.y) + vy * 0.22)
+        let target = dock(projected)
+        let dx = Double(target.x-current.x),dy = Double(target.y-current.y)
+        return Release(target:target,initial:CGSize(width:MiniMotion.initialSpeed(vx,distance:dx),
+                                                    height:MiniMotion.initialSpeed(vy,distance:dy)))
     }
     func stash(_ x:Double,previous:Side?) -> Side? {
         guard x.isFinite else { return nil }

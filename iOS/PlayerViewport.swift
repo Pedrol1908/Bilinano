@@ -101,6 +101,7 @@ import UIKit.UIGestureRecognizerSubclass
 
     private var swipe:ViewportSwipe?
     var singleKey:(() -> String?)?
+    var switchEpisodes:(() -> Bool)?
     var onSwipe:((ScreenDrag,UIGestureRecognizer.State,CGPoint,CGPoint) -> Void)?
     private func moveSingle(_ touch:UITouch,ended:Bool) {
         guard let view,var current = swipe,!multiple else { return }
@@ -145,7 +146,8 @@ import UIKit.UIGestureRecognizerSubclass
         if fingers.count == 1 {
             guard !multiple,let view,let first = fingers.first,let key = singleKey?() else { return }
             let start = first.location(in:view)
-            swipe = ViewportSwipe(key:key,x:start.x,y:start.y,width:view.bounds.width,height:view.bounds.height)
+            swipe = ViewportSwipe(key:key,x:start.x,y:start.y,width:view.bounds.width,height:view.bounds.height,
+                                  switchEpisodes:switchEpisodes?() == true)
             return
         }
         cancelSingle()

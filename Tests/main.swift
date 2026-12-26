@@ -1541,6 +1541,8 @@ let guideFound = menuGuide.current(guideCurrent,collection:true)
 check(guideFound?.number == "1 · P2" && guideFound?.item.cid == 3 && guideFound?.item.duration == 42 && guideFound?.cover == "frame","prefer the exact CID across sections")
 check(menuGuide.visible(collection:true,query:"wanTed",reversed:true).first?.rows.first?.id == guideFound?.id,"search nested parts")
 check(menuGuide.visible(collection:true,query:"",reversed:true).last?.rows.first?.item.aid == 17,"reverse within each section and skip malformed entries")
+check(menuGuide.menuGroups(reverseSeason:true).last?.rows.map(\.item.cid) == [4,2,3],
+      "reversing collection videos keeps nested pages in ascending order")
 check(menuGuide.groups[1].rows.first?.views == 0 && menuGuide.groups[1].rows.first?.bullets == nil,"unknown and zero counts are distinct")
 check(menuGuide.groups.last?.rows.last?.access == "付费" && menuGuide.groups.last?.rows.last?.item.duration == 100,"use episode rights and duration")
 check(menuGuide.badges == ["充电专属 · 可试看","联合投稿"] && menuGuide.coinLimit == 1,"cooperation and reprint limits")
@@ -1551,6 +1553,97 @@ check(WatchingNow(guideCurrent,enabled:true,active:true,ready:true,offline:false
 check(WatchingNow(guideCurrent,enabled:false,active:true,ready:true,offline:false) == nil && WatchingNow(guideCurrent,enabled:true,active:false,ready:true,offline:false) == nil,"skip disabled and offscreen polling")
 check(WatchingNow(guideCurrent,enabled:true,active:true,ready:true,offline:true) == nil && WatchingNow(guideCurrent,enabled:true,active:true,ready:false,offline:false) == nil,"no polling when offline or loading")
 check(WatchingNow.label(Wire(["total":"9.4万+","count":"20"])) == "9.4万+ 人正在看" && WatchingNow.label(Wire(["count":"10"])) == nil,"only use all-platform count")
+
+// VideoPlayerSectionPolicyTest and PiliEpisodeNavigation.
+private func checkFullscreenEpisodeSwipes() throws {
+    let source = try Wire(data:Data(#"""
+    {"bvid":"BV0000000012","cid":201,
+     "pages":[{"cid":0},{"cid":201,"page":1,"part":"First"},{"cid":202,"page":2,"part":"Second"}],
+     "ugc_season":{"id":701,"sections":[
+        {"episodes":[{"bvid":"BV0000000013","cid":300,"arc":{"pubdate":30}},
+                     {"bvid":"BV0000000011","cid":100,"arc":{"pubdate":10}}]},
+        {"episodes":[{"bvid":"BV0000000012","cid":201,"arc":{"ctime":20}},
+                     {"bvid":"BV0000000014","cid":400},
+                     {"bvid":"BV0000000015","cid":500}]}]}}
+    """#.utf8))
+    let info = try VideoMetadata(source,expected:"BV0000000012")
+    let guide = info.guide
+    let part1 = info.media
+    var part2 = part1
+    part2.cid = 202
+    check(guide.collectionID == 701 && guide.canSwipe && guide.published.map(\.item.cid) == [100,201,300,400,500],
+          "swipe collection uses stable publish order across sections and missing dates")
+    let target = guide.swipeTarget(current:part1,forward:true,reverseSeason:false)
+    check(target?.item == guide.groups[0].rows[1].item && target?.number == "P2" && target?.title == "Second",
+          "swipe parts before season without losing filtered page identity")
+    check(guide.swipeTarget(current:part2,forward:false,reverseSeason:true)?.item.cid == 201 &&
+          guide.swipeTarget(current:part1,forward:false,reverseSeason:false)?.item.cid == 100,
+          "swipe previous page then previous season episode")
+    check(guide.swipeTarget(current:part2,forward:true,reverseSeason:false)?.item.cid == 300 &&
+          guide.swipeTarget(current:part2,forward:true,reverseSeason:true)?.item.cid == 100 &&
+          guide.continuation(part2,reversed:true).map(\.cid) == [500,400,300,201,100],
+          "swipe and continuous playback share reversed season boundaries")
+    let ascending = guide.visible(collection:true,query:"",reversed:false)
+    let descending = guide.visible(collection:true,query:"",reversed:true)
+    check(ascending.map { $0.rows.map(\.item.cid) } == [[100,300],[201,400,500]],
+          "collection sheet sorts each section by date with missing dates last")
+    check(descending.map { $0.rows.map(\.item.cid) } == [[300,100],[500,400,201]],
+          "collection descending reverses equal dates and unknown dates within their section")
+    let menu = guide.menuGroups(reverseSeason:true)
+    check(menu.first?.rows.map(\.item.cid) == [201,202] &&
+          menu.dropFirst().flatMap(\.rows).map(\.id) == descending.flatMap(\.rows).map(\.id),
+          "fullscreen menu and collection sheet share order without reversing the current parts")
+    for reversed in [false,true] {
+        let entries = guide.continuation(part2,reversed:reversed)
+        let i = EpisodeGuide.playbackIndex(of:part2,in:entries,external:false)
+        let expected = reversed ? 100 : 300
+        let index = entries.firstIndex { $0.cid == expected }
+        let remote = PlayerRemoteSession.adjacent(current:i,count:entries.count,next:true,wrap:false)
+        check(index != nil && remote == index,"remote next after the last part respects collection order")
+        let next = CompletionChoice.automatic.next(current:part2.cid,parts:[201,202],index:i,
+            count:entries.count,autoParts:true,autoList:true)
+        check(index.map { next == .entry($0) } == true,
+              "autoplay after P2 finds the parent BV even when the collection stores P1")
+        check(EpisodeGuide.playbackIndex(of:part2,in:entries,external:true) == nil,
+              "external queues never substitute another CID of the same BV")
+    }
+    var foreign = part1
+    foreign.cid = 303
+    check(guide.swipeTarget(current:foreign,forward:true,reverseSeason:false) == nil,
+          "obsolete swipe selection never skips an unknown part")
+    let standalone = try VideoMetadata(Wire(["bvid":part1.bv,"cid":201,"pages":[["cid":201],["cid":202]]]),expected:part1.bv)
+    check(standalone.guide.swipeTarget(current:part1,forward:false,reverseSeason:false) == nil &&
+          standalone.guide.swipeTarget(current:part2,forward:true,reverseSeason:false) == nil &&
+          !EpisodeGuide.playlist([part1,part2]).canSwipe,"swipe never wraps or borrows an external playlist")
+    check(ScreenDrag.mode(x:400,width:800,dx:2,dy:16,switchEpisodes:true) == .episode &&
+          ScreenDrag.mode(x:400,width:800,dx:2,dy:16) == nil,"swipe center vertical is opt-in at gesture start")
+    check(ScreenDrag.mode(x:120,width:800,dx:3,dy:40,switchEpisodes:true) == .shade &&
+          ScreenDrag.mode(x:680,width:800,dx:3,dy:40,switchEpisodes:true) == .volume &&
+          ScreenDrag.mode(x:400,width:800,dx:50,dy:20,switchEpisodes:true) == .seek,
+          "swipe preserves both vertical edges and horizontal seek")
+    var gesture = ViewportSwipe(key:part1.key,x:400,y:200,width:800,height:400,switchEpisodes:true)!
+    check(gesture.update(key:part1.key,x:400,y:197,width:800,height:400,touches:1) == nil &&
+          gesture.update(key:part1.key,x:402,y:185,width:800,height:400,touches:1) == .episode,
+          "swipe starts only after slop")
+    check(gesture.update(key:part1.key,x:402,y:110,width:800,height:400,touches:2) == nil && gesture.invalid &&
+          gesture.update(key:part1.key,x:402,y:92,width:800,height:400,touches:1) == nil,
+          "pinch cancels the pending episode swipe")
+    let up = EpisodeSwipeMotion(drag:-80,height:400,hasTarget:true)
+    check(up.commit && up.offset == -80 && up.progress == 1 &&
+          !EpisodeSwipeMotion(drag:79.99,height:400,hasTarget:true).commit,"swipe commit at one fifth of the viewport")
+    check(!EpisodeSwipeMotion(drag:55,height:200,hasTarget:true).commit &&
+          EpisodeSwipeMotion(drag:56,height:200,hasTarget:true).commit &&
+          EpisodeSwipeMotion(drag:500,height:200,hasTarget:true).offset == 200,"swipe minimum 56 points and full height clamp")
+    let edge = EpisodeSwipeMotion(drag:-400,height:400,hasTarget:false)
+    check(!edge.commit && edge.offset < 0 && edge.offset > -32 &&
+          abs(edge.offset + EpisodeSwipeMotion(drag:400,height:400,hasTarget:false).offset) < 0.001,
+          "swipe resistance is symmetric and never commits beyond the boundary")
+    check(!EpisodeSwipeMotion(drag:.infinity,height:400,hasTarget:true).commit &&
+          EpisodeSwipeMotion(drag:100,height:0,hasTarget:true).offset == 0,"swipe rejects invalid motion")
+    let settings = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"collectionSwipeSwitchEnabled":false}}}"#.utf8))
+    check(settings["collectionSwipeSwitchEnabled"] as? Bool == false,"swipe preference survives a profile restore")
+}
+try checkFullscreenEpisodeSwipes()
 
 // FullscreenPlayerOverlay and VideoPlayerSectionPolicy.
 check(ScreenDrag.span(30) == 30 && ScreenDrag.span(-1) == 0,"short clip follows duration")
@@ -3390,10 +3483,16 @@ func checkLocalSponsorPlayback() {
     check(cursor.update(2,rows:ranges,config:config).skip != nil,"explicit rewind rearms automatic skip")
     config.behaviors["sponsor"] = "skipOnce"
     cursor = SponsorCursor()
+    check(cursor.update(1,rows:ranges,config:config,advancing:false).skip == nil,
+          "paused seeking does not consume a one-time skip")
     check(cursor.update(1,rows:ranges,config:config).skip != nil,"skipOnce first encounter")
     cursor.seek(0,rows:ranges)
     check(cursor.update(2,rows:ranges,config:config).skip == nil,"skipOnce survives seek")
     let mute = [SponsorSegment(start:3,end:5,category:"sponsor",action:"mute",uuid:"m")]
+    _ = cursor.update(3,rows:mute,config:config,advancing:false)
+    check(cursor.shouldMute,"protect both tracks before the first resumed audio sample")
+    cursor.seek(2,rows:mute)
+    check(!cursor.shouldMute,"a paused scrub out of a mute window restores the volume")
     check(cursor.update(3,rows:mute,config:config).skip == nil && cursor.shouldMute,"mute never seeks")
     check(cursor.update(4.9,rows:mute,config:config).skip == nil && cursor.shouldMute,"mute remains until end")
     _ = cursor.update(5,rows:mute,config:config)
@@ -4414,6 +4513,112 @@ do {
     check(CommentPreview.merge(thread.previews,with:[],excluding:thread.id,limit:1).count == 2,"a missing supplement retains all server-selected replies")
     check(CommentPreview.target(limit:25,total:12,existing:0) == 10 && CommentPreview.target(limit:0,total:20,existing:0) == 1 && CommentPreview.target(limit:3,total:0,existing:0) == 0,"preview requests respect visible limits and totals")
 }
+// PlayerBackgroundPlaybackSessionTest and the session exceptions in MiniPlayerManager.
+do {
+    typealias Target = PlayerBackgroundChoices.Target
+    typealias Exit = PlaybackExitBehavior
+    let scope = HistoryScope(primary:42)
+    let first = Media(Wire(["bvid":"BV1234567890","cid":1]))!
+    var second = first
+    second.cid = 2
+    let a = Target(first,scope:scope)!
+    let live = Target(Media(Wire(["roomid":12]),kind:.live),scope:scope)!
+    var choices = PlayerBackgroundChoices()
+    check(choices.selection(for:a) == nil && Target(first,scope:nil) == nil,"no session override without a scoped selection")
+    choices.select(false,for:a)
+    check(choices.selection(for:Target(second,scope:scope)) == false,"a temporary veto survives part changes in the same BV")
+    second.bv = "BV0000000012"
+    check(choices.selection(for:Target(second,scope:scope)) == nil && choices.selection(for:live) == nil,
+          "video and live session choices cannot leak to other content")
+    check(PlayerBackgroundChoices().selection(for:a) == nil &&
+          choices.selection(for:Target(first,scope:HistoryScope(primary:42))) == nil,"another player or login does not inherit a selection")
+    choices.select(true,for:live)
+    choices.select(nil,for:a)
+    check(choices.selection(for:a) == nil && choices.selection(for:live) == true,"restore the global value for only this video")
+    choices.clear()
+    check(choices.selection(for:live) == nil,"stopping the player clears retained temporary choices")
+    choices.select(true,for:a)
+    for room in 1...16 {
+        choices.select(false,for:Target(Media(Wire(["roomid":room]),kind:.live),scope:scope)!)
+    }
+    check(choices.selection(for:a) == nil && choices.selection(for:live) == false,"keep only the last sixteen content entries")
+    for mode in Exit.allCases {
+        check(mode.applyingBackground(nil,storedMode:mode.miniMode) == mode,"a missing override follows global settings")
+        let off = mode.applyingBackground(false,storedMode:mode.miniMode)
+        check(off == .stop && !off.automaticPicture && !off.allowsMini(active:true,navigating:false,explicit:false),
+              "temporary off vetoes background audio and automatic windows")
+        check(off.keepAudio(pictureActive:true,pictureRequested:false) && off.allowsMini(active:true,navigating:false,explicit:true),
+              "temporary off does not cancel a manual window")
+        let on = mode.applyingBackground(true,storedMode:mode.miniMode)
+        check(on == (mode == .stop ? .audio : mode),"temporary on preserves the existing navigation choice")
+    }
+    let legacy = Exit.stop.applyingBackground(true,storedMode:.both)
+    check(legacy.automaticPicture && !legacy.allowsMini(active:true,navigating:false,explicit:false),
+          "a temporary opt-in restores a configured system PiP transition without overriding stop on back")
+}
+
+// PlaybackConsolidatedPolicyTest and BackgroundPlaybackPolicyTest.
+do {
+    typealias Exit = PlaybackExitBehavior
+    check(Exit.resolve(stop:nil,audio:nil,mode:nil) == .stop,"new installations stop on exit")
+    check(Exit.resolve(stop:nil,audio:nil,mode:99) == .stop,"unrecognized mode alone never opts into background playback")
+    check(Exit.resolve(stop:nil,audio:nil,mode:1) == .mini && Exit.resolve(stop:nil,audio:nil,mode:3) == .both,
+          "legacy mini-only installations keep their effective background defaults")
+    check(Exit.resolve(stop:false,audio:nil,mode:nil) == .audio && Exit.resolve(stop:nil,audio:false,mode:2) == .stop,
+          "restore the old values for missing individual switches")
+    let mapped:[Exit] = [.audio,.mini,.picture,.both]
+    for stop in [true,false] {
+        for audio in [true,false] {
+            for mode in 0...3 {
+                let actual = Exit.resolve(stop:stop,audio:audio,mode:mode)
+                let wanted:Exit = stop || !audio ? .stop : mapped[mode]
+                check(actual == wanted,"exit behavior maps both vetoes and all four legacy window settings")
+                check(actual.automaticPicture == (wanted == .picture || wanted == .both),
+                      "only system modes request automatic system picture")
+                check(actual.allowsMini(active:true,navigating:false,explicit:false) == (wanted == .mini || wanted == .both),
+                      "audio in background alone does not take over navigation back")
+                check(actual.allowsMini(active:true,navigating:false,explicit:true) &&
+                      !actual.allowsMini(active:true,navigating:true,explicit:true) &&
+                      !actual.allowsMini(active:false,navigating:false,explicit:true),
+                      "manual mini needs an active session and cannot follow a new video")
+                check(actual.keepAudio(pictureActive:false,pictureRequested:false) == (wanted != .stop) &&
+                      actual.keepAudio(pictureActive:true,pictureRequested:false) &&
+                      actual.keepAudio(pictureActive:false,pictureRequested:true),
+                      "manual picture has ownership independently of the background switch")
+            }
+        }
+    }
+    let domain = "BiliPai.Tests.Exit." + UUID().uuidString
+    if let settings = UserDefaults(suiteName:domain) {
+        defer { settings.removePersistentDomain(forName:domain) }
+        check(Exit.read(settings) == .stop,"no keys start in the upstream stop mode")
+        settings.set(2,forKey:Exit.modeKey)
+        check(Exit.read(settings) == .picture && settings.object(forKey:Exit.audioKey) == nil &&
+              settings.object(forKey:Exit.stopKey) == nil,"opening exit settings must not rewrite missing legacy keys")
+        settings.set("1",forKey:Exit.modeKey)
+        settings.set("YES",forKey:Exit.audioKey)
+        settings.set("NO",forKey:Exit.stopKey)
+        check(Exit.read(settings) == .mini,"launch argument string values keep the selected mini mode")
+        for choice in Exit.allCases {
+            choice.write(to:settings)
+            let reopened = UserDefaults(suiteName:domain)!
+            check(Exit.read(reopened) == choice && reopened.bool(forKey:Exit.stopKey) == (choice == .stop) &&
+                  reopened.bool(forKey:Exit.audioKey) == choice.background && reopened.integer(forKey:Exit.modeKey) == choice.miniMode.rawValue,
+                  "each of the five options writes one consistent legacy triple")
+            let data = try ConfigProfile.make(reopened)
+            let result = try ConfigProfile.inspect(data)
+            check(result[Exit.audioKey] as? Bool == choice.background && result[Exit.stopKey] as? Bool == (choice == .stop) &&
+                  result[Exit.modeKey] as? Int == choice.miniMode.rawValue,"exit mode round-trips through settings backup")
+        }
+    } else { check(false,"exit settings suite unavailable") }
+    let partial = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"miniPlayerMode":3}}}"#.utf8))
+    check(partial[Exit.stopKey] as? Bool == false && partial[Exit.audioKey] as? Bool == true &&
+          partial[Exit.modeKey] as? Int == 3,"legacy mini-only imports avoid merging with a previous stop veto")
+    let unrelated = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"playerHeat":true}}}"#.utf8))
+    check(unrelated[Exit.modeKey] == nil && unrelated[Exit.audioKey] == nil &&
+          unrelated[Exit.stopKey] == nil,"unrelated backups cannot reset the current playback mode")
+}
+
 do {
     for option in MiniPlayerMode.allCases {
         func mini(_ manual:Bool,_ enabled:Bool = true,_ leaving:Bool = false,
@@ -4440,6 +4645,77 @@ do {
     check(seat.take(b,detail:nil) && seat == VideoSeat(),"close releases the active seat")
     let screen = CGSize(width:390,height:844)
     let phone = MiniLayout(screen:screen,aspect:16.0/9,requested:nil)
+    check(phone.dock(CGPoint(x:84,y:132)) == CGPoint(x:12,y:132) &&
+          phone.dock(CGPoint(x:85,y:132)) == CGPoint(x:158,y:132),"mini snap to the closest edge with right midpoint tie")
+    var motion = MiniMotion()
+    motion.begin(CGPoint(x:215,y:445),at:1)
+    motion.drag(CGPoint(x:212,y:442),at:1.01)
+    check(!motion.active,"mini tiny movement stays a tap")
+    motion.drag(CGPoint(x:195,y:435),at:1.04)
+    motion.drag(CGPoint(x:175,y:425),at:1.08)
+    check(motion.offset == CGSize(width:-40,height:-20) &&
+          abs(motion.springVelocity(distance:-100) - 5) < 0.001,"mini velocity uses window motion and preserves direction")
+    motion.pinch(80,limits:0.75...1.5)
+    motion.pinch(160,limits:0.75...1.5)
+    check(motion.resizing && motion.zoom == 1.5 && motion.springVelocity(distance:40) == 0,
+          "mini pinch cancels drag velocity and caps the size")
+    motion.pinch(128,limits:0.75...1.5)
+    check(abs(motion.zoom - 1.2) < 0.001,"mini pinch can reverse directly from the limit")
+    motion.releasePair()
+    motion.drag(CGPoint(x:-40,y:100),at:1.5)
+    check(motion.resizing && motion.offset == CGSize(width:-40,height:-20),"mini pinch owns the remaining finger")
+    motion.pinch(40,limits:0.75...1.5)
+    check(abs(motion.zoom - 1.2) < 0.001,"mini new finger establishes a fresh span")
+    motion.pinch(5,limits:0.75...1.5)
+    check(motion.zoom == 0.75,"mini pinch clamps the lower size")
+    motion = MiniMotion()
+    motion.begin(CGPoint(x:100,y:100),at:2)
+    motion.drag(CGPoint(x:120,y:140),at:2.02)
+    motion.drag(CGPoint(x:120,y:140),at:2.30)
+    check(motion.active && !motion.resizing && motion.springVelocity(distance:12) == 0,
+          "mini stopped drag carries no stale fling speed")
+    motion = MiniMotion()
+    motion.begin(CGPoint(x:100,y:100),at:3)
+    motion.drag(CGPoint(x:135,y:100),at:3.02)
+    for step in 1...12 {
+        motion.drag(CGPoint(x:135,y:100 + step*4),at:3.02 + Double(step)*0.02)
+    }
+    check(motion.velocity.width == 0 && abs(motion.velocity.height-200) < 0.001,
+          "vertical samples expire the earlier horizontal fling independently")
+    motion.pinch(40,limits:0.75...1.5)
+    check(motion.velocity == .zero,"a second finger clears both axes before release")
+    let flick = phone.release(CGPoint(x:14,y:400),velocity:CGSize(width:600,height:-300),scale:3,armed:nil)
+    check(flick.target == CGPoint(x:158,y:334) && flick.stash == nil &&
+          flick.initial.width > 0 && flick.initial.height > 0,
+          "projected release crosses the midpoint and carries vertical travel")
+    let wall = phone.release(CGPoint(x:12,y:62),velocity:CGSize(width:-200,height:-2400),scale:2,armed:nil)
+    check(wall.target == CGPoint(x:12,y:62) && wall.initial == .zero && wall.stash == nil,
+          "outward motion at the top left does not spring through the wall")
+    let left = phone.release(CGPoint(x:48,y:420),velocity:CGSize(width:-1500,height:80),scale:3,armed:nil)
+    let right = phone.release(CGPoint(x:130,y:420),velocity:CGSize(width:1350,height:-100),scale:3,armed:nil)
+    check(left.stash == .left && right.stash == .right && left.initial == .zero,
+          "fast outward horizontal flings near either edge stash the card")
+    let verticalFling = phone.release(CGPoint(x:20,y:200),velocity:CGSize(width:-1800,height:1600),scale:3,armed:nil)
+    check(verticalFling.stash == nil && verticalFling.target == CGPoint(x:12,y:508),
+          "physical pixel speed cap and diagonal dominance prevent a false edge stash")
+    let middle = phone.release(CGPoint(x:85,y:200),velocity:CGSize(width:-1600,height:20),scale:3,armed:nil)
+    check(middle.stash == nil && middle.target.x == 12,"an outward flick far from both edges only docks")
+    let invalidFling = phone.release(CGPoint(x:50,y:200),velocity:CGSize(width:CGFloat.nan,height:CGFloat.infinity),
+                                     scale:Double.nan,armed:nil)
+    check(invalidFling.target == CGPoint(x:12,y:200) && invalidFling.initial == .zero,
+          "invalid release velocities fall back to nearest-edge docking")
+    let armed = phone.release(CGPoint(x:12,y:200),velocity:CGSize(width:1500,height:0),scale:2,armed:.left)
+    check(armed.stash == .left && armed.initial == .zero,"an already armed edge takes priority over velocity")
+    check(phone.preview(11) == nil && phone.preview(-2)?.side == .left &&
+          phone.preview(-2)?.progress == 0.5 && phone.preview(190)?.progress == 1,
+          "edge preview has a quiet zone and saturates at the pull threshold")
+    let parked = CGPoint(x:12,y:256)
+    check(phone.restore(.left,handleY:phone.handleOrigin(parked)) == parked &&
+          phone.restore(.right,handleY:phone.maxHandleY).y == phone.maxY &&
+          phone.restore(.left,handleY:-200).y == phone.minY,"handle restoration preserves center within safe bounds")
+    check(MiniLayout.pullToRestore(.left,dx:28) && !MiniLayout.pullToRestore(.right,dx:28) &&
+          MiniLayout.pullToRestore(.right,dx:-28) && !MiniLayout.pullToRestore(.left,dx:27.9),
+          "pulling inward by 28 points restores the handle on either side")
     check(phone.width == 220 && phone.height == 123.75 && phone.seek && phone.expand && phone.close && !phone.headerPlay,"phone transport layout")
     check(phone.minWidth == 168 && phone.maxWidth == 366 && phone.clamp(nil) == CGPoint(x:158,y:608.25),"phone resize and bottom-right entry")
     check(phone.clamp(CGPoint(x:-12,y:-20)) == CGPoint(x:12,y:62) &&
@@ -5771,6 +6047,27 @@ private func exerciseSponsorRequests() async -> [(Bool,String)] {
     results.append((once?.first?.server == SponsorBlock.backupBase && notSaved == nil && recheck?.present == true &&
                     hosts == [primary,SponsorBlock.backupBase,SponsorBlock.backupBase].compactMap { URL(string:$0)?.host },
                     "a 503 selects the backup, no-store is not cached and a healthy mirror remains preferred"))
+    if let item = Media(Wire(["bvid":bv,"cid":41,"aid":1,"title":"离线测试","duration":100])) {
+        var config = SponsorBlockConfig()
+        config.userID = String(repeating:"A",count:32)
+        config.enabled = true
+        let store = SponsorScript([.init(200,grouped)])
+        let onlyWifi = store.loader()
+        let saved = try? await onlyWifi.download(item,config:config,wifi:true)
+        let replay = saved.flatMap { OfflineSponsorPolicy.decode($0,for:item,config:config) }
+        let requests = await store.requests
+        results.append((replay?.map(\.uuid) == ["first"] && requests.count == 1 &&
+                        requests.first?.allowsCellularAccess == false,"Wi-Fi-only snapshot covers the requested part without cellular data"))
+        let transient = SponsorScript([.init(200,grouped,["Cache-Control":"no-store"])])
+        let rejected = try? await transient.loader().download(item,config:config,wifi:false)
+        results.append((rejected == nil,"sponsor no-store prevents disk persistence too"))
+        let offline = SponsorScript([])
+        let local = offline.loader()
+        config.dataSourceMode = .localOnly
+        let skip = try? await local.download(item,config:config,wifi:true)
+        let skipped = await offline.requests
+        results.append((skip == nil && skipped.isEmpty,"local-only download does not probe or send any requests"))
+    } else { results.append((false,"offline fixture requires a valid media item")) }
     return results
 }
 
@@ -5791,6 +6088,140 @@ private final class SponsorRequestChecks: @unchecked Sendable {
     }
 }
 SponsorRequestChecks().run()
+
+// OfflineSponsorPlayback, DownloadPersistencePolicyTest and LocalSponsorDetectorTest.
+private func checkOfflineSponsors() {
+    guard let item = Media(Wire(["bvid":"BV1bY4y1v7Mb","cid":41,"aid":1,"title":"离线测试","duration":100])) else {
+        check(false,"missing offline test fixture")
+        return
+    }
+    let modern = CacheInventory(requested:CacheOptions(),hasSponsorSnapshot:true)
+    let legacy = try? JSONDecoder().decode(CacheInventory.self,from:Data(#"{"requested":{"captions":false,"danmaku":false},"captions":false,"segments":[],"expected":0,"size":0}"#.utf8))
+    check(legacy != nil && legacy?.hasSponsorSnapshot == nil && modern.summary.contains("已存空降数据"),"pre-snapshot downloads still decode")
+    var config = SponsorBlockConfig()
+    config.userID = String(repeating:"Z",count:32)
+    let remote = SponsorSegment(start:2,end:6,category:"sponsor",action:"skip",uuid:"r",server:SponsorBlock.backupBase)
+    let local = SponsorSegment(start:12,end:16,category:"sponsor",action:"skip",uuid:"mine",local:true)
+    let original = SavedVideo(item:item,separateAudio:true,bytes:1200,createdAt:7)
+    let revision = UUID()
+    func supplement(_ live:SavedVideo,_ length:Int = 217) -> SavedVideo? {
+        OfflineSponsorPolicy.replacing(original,current:live,length:length,revision:revision)
+    }
+    guard let next = supplement(original) else { check(false,"legacy cache cannot be supplemented"); return }
+    check(next.bytes == 1417 && next.resources?.size == 217 && next.resources?.sponsorBytes == 217 &&
+          next.createdAt == 7 && next.item.key == original.item.key && next.separateAudio &&
+          OfflineSponsorPolicy.attachment(next) != OfflineSponsorPolicy.file,"supplement preserves legacy movie identity and accounts for its new attachment")
+    check(supplement(next) == nil && supplement(original,0) == nil &&
+          supplement(original,OfflineSponsorPolicy.limit + 1) == nil,"reject superseded, empty or oversized supplement")
+    var redownload = original
+    redownload.createdAt = 8
+    check(supplement(redownload) == nil,"late supplement cannot overwrite a re-downloaded video")
+    let replacement = OfflineSponsorPolicy.replacing(next,current:next,length:107,revision:UUID())
+    check(replacement?.bytes == 1307 && replacement?.resources?.size == 107,
+          "replacing a damaged attachment subtracts the old bytes exactly once")
+    var competing = next
+    competing.resources?.sponsorRevision = UUID()
+    check(OfflineSponsorPolicy.replacing(next,current:competing,length:217,revision:UUID()) == nil,
+          "identical byte counts cannot hide a concurrent replacement")
+    let invalid = SavedVideo(item:item,separateAudio:false,bytes:Int64.max)
+    check(OfflineSponsorPolicy.replacing(invalid,current:invalid,length:1,revision:UUID()) == nil,
+          "corrupt metadata cannot overflow the cache index")
+    check(!OfflineSponsorPolicy.eligible(item,config:config),"disabled assistant never downloads attachments")
+    config.enabled = true
+    config.dataSourceMode = .hybrid
+    guard let payload = OfflineSponsorPolicy.encode([remote,local],for:item,config:config),
+          let decoded = OfflineSponsorPolicy.decode(payload,for:item,config:config) else {
+        check(false,"offline snapshot must round trip")
+        return
+    }
+    let json = String(decoding:payload,as:UTF8.self)
+    check(!json.contains(config.userID) && !json.contains("https://") && !json.contains("mine"),"attachment stores no server address, local rows or user identifier")
+    check(decoded.map(\.uuid) == ["r"] && decoded[0].server == nil && !decoded[0].allowsFeedback(offline:true),"offline community feedback remains unavailable")
+    let empty = OfflineSponsorPolicy.encode([],for:item,config:config)
+    check(empty.flatMap { OfflineSponsorPolicy.decode($0,for:item,config:config) } == [],"successful empty snapshot remains distinct from failed reads")
+    var other = item
+    other.cid += 1
+    check(OfflineSponsorPolicy.decode(payload,for:other,config:config) == nil,"cannot apply cached data from another part")
+    other.cid = item.cid
+    other.bv = "BV0000107750"
+    check(OfflineSponsorPolicy.decode(payload,for:other,config:config) == nil,"cannot apply cached data from another video")
+    config.serverURL = SponsorBlock.backupBase
+    check(OfflineSponsorPolicy.decode(payload,for:item,config:config) == nil,"different primary ignores the previous snapshot even when its mirror served it")
+    config.serverURL = SponsorBlock.defaultBase
+    config.dataSourceMode = .localOnly
+    check(OfflineSponsorPolicy.decode(payload,for:item,config:config) == nil,"local-only ignores remote data already on disk")
+    config.dataSourceMode = .hybrid
+    check(OfflineSponsorPolicy.decode(payload.dropLast(),for:item,config:config) == nil,"truncated attachment is ignored")
+    var bad = remote
+    bad.end = .infinity
+    check(OfflineSponsorPolicy.encode([bad],for:item,config:config) == nil,"reject nonfinite segment")
+    let chapters = [Chapter(start:1,end:10,seek:1,text:"品牌合作",image:""),
+                    Chapter(start:10,end:11,seek:10,text:"互动提醒",image:""),
+                    Chapter(start:11,end:25,seek:11,text:"尾声",image:""),
+                    Chapter(start:80,end:120,seek:80,text:"Ending",image:"")]
+    let inferred = OfflineSponsorPolicy.detected(chapters,duration:100)
+    check(inferred.map(\.category) == ["sponsor","outro"] && inferred.last?.end == 100,"ignore one second and early outro, clip to duration")
+    check(OfflineSponsorPolicy.category("  OP  ",start:240,duration:500) == "intro" &&
+          OfflineSponsorPolicy.category("OP",start:241,duration:500) == nil,"intro cutoff")
+    check(OfflineSponsorPolicy.category("关于广告设计方案中的常见错误与经验总结",start:2,duration:600) == nil &&
+          OfflineSponsorPolicy.category("推广",start:2,duration:600) == "sponsor","short generic terms cannot match a long chapter title")
+    check(OfflineSponsorPolicy.category("ED",start:55,duration:100) == "outro" &&
+          OfflineSponsorPolicy.category("前情回顾",start:55,duration:100) == "preview","outro cutoff and preview")
+    var library = LocalSponsorLibrary()
+    func play(_ rows:[SponsorSegment]) -> [SponsorSegment] {
+        OfflineSponsorPolicy.playback(item,remote:rows,library:library,chapters:chapters,duration:100,config:config)
+    }
+    check(play(decoded).map(\.uuid) == ["r"],"do not infer chapters when valid remote rows exist")
+    let fallback = play([])
+    guard let first = fallback.first else { check(false,"missing chapter fallback"); return }
+    var cursor = SponsorCursor()
+    let step = cursor.update(2,rows:fallback,config:config)
+    check(first.chapter && first.local && first.allowsFeedback(offline:true) && step.skip == nil && step.marker == first,
+          "inferred chapter is manual by default even for automatic sponsor categories")
+    config.localLowConfidenceManualOnly = false
+    check(cursor.update(2,rows:fallback,config:config).skip == first,"explicitly enabling inferred automatic skips honors the category setting")
+    config.localDetectChaptersEnabled = false
+    check(play([]).isEmpty,"independent chapter opt-out")
+    config.localDetectChaptersEnabled = true
+    library.suppress(first,for:item,now:1)
+    check(play([]).map(\.category) == ["outro"],"respect local suppression of a chapter")
+    check(remote.canHideCached(config,offline:true) && !remote.canHideCached(config,offline:false) &&
+          !first.canHideCached(config,offline:true),"local-only hide action is separate from votes and local editing")
+    library.suppress(remote,for:item,now:2)
+    check(play(decoded).map(\.category) == ["outro"],"hybrid suppresses community rows before choosing chapter fallback")
+    let saved = LocalSponsorSegmentRecord(id:remote.uuid,bvid:item.bv,cid:item.cid,startMs:30000,endMs:34000)
+    var libraryCopy = LocalSponsorLibrary(segments:[saved])
+    libraryCopy.suppress(remote,for:item,now:3)
+    check(libraryCopy.segments == [saved] && libraryCopy.suppressed.count == 1,
+          "hiding a community row cannot delete an unrelated local entry with the same identifier")
+    check(libraryCopy.query(item,duration:100) == [saved.toSponsorSegment()] &&
+          libraryCopy.visible(decoded,for:item,config:config).isEmpty,
+          "remote UUID collisions do not hide unrelated local time ranges")
+    let legacyHide = SuppressedSponsorSegment(bvid:item.bv,cid:item.cid,segmentId:remote.uuid,fingerprint:"")
+    check(LocalSponsorPolicy.isSuppressed([legacyHide],bvid:item.bv,cid:item.cid,segment:remote),
+          "existing suppression entries keep matching their IDs")
+    var nextPart = item
+    nextPart.cid += 1
+    check(library.visible(decoded,for:item,config:config).isEmpty &&
+          library.visible(decoded,for:nextPart,config:config) == decoded &&
+          library.visible(decoded,for:other,config:config) == decoded,"community suppression is scoped to video and part")
+    libraryCopy.suppressed.removeAll()
+    check(libraryCopy.visible(decoded,for:item,config:config) == decoded,"restoring a hidden marker works without a network refresh")
+    var blank = remote
+    blank.uuid = " "
+    libraryCopy.suppress(blank,for:item,now:4)
+    check(!blank.canHideCached(config,offline:true) && libraryCopy.suppressed.isEmpty,"empty remote ID cannot hide a time range")
+    config.dataSourceMode = .remoteOnly
+    check(!remote.canHideCached(config,offline:true) && library.visible(decoded,for:item,config:config) == decoded,
+          "remote-only mode neither offers nor applies local suppression")
+    check(play([]).isEmpty && play(decoded).map(\.uuid) == ["r"],"remote-only ignores local rules and never synthesizes chapters")
+    let mute = SponsorSegment(start:2,end:8,category:"jumpscare",action:"mute",uuid:"mute")
+    _ = cursor.update(3,rows:[mute],config:config)
+    check(cursor.shouldMute,"mute entered")
+    cursor.retainMutes(at:3,rows:[remote])
+    check(!cursor.shouldMute,"removing an active mute restores audio even when other rows remain")
+}
+checkOfflineSponsors()
 
 // SponsorBlockClientPolicyTest and SponsorFeedBadgePolicyTest (0.14.8). No real network.
 do {
@@ -5862,10 +6293,37 @@ do {
     check(SponsorFeedGate(bv,config:config,offline:false) == nil,"no queries while disabled")
     config.enabled = true
     check(SponsorFeedGate(bv,config:config,offline:false)?.server == SponsorBlock.defaultBase,"old preferences inherit default enabled feed badges")
-    check(SponsorFeedGate("av123",config:config,offline:false) == nil && SponsorFeedGate(bv,config:config,offline:true) == nil,"no queries on non-BV cards or offline remote-only cards")
+    // SponsorFeedBadgePolicyTest and IdUtils.av2bv. All aliases share one request and local lookup key.
+    let canonical = "BV17x411w7KC"
+    let expectedGate = SponsorFeedGate(canonical,config:config,offline:false)
+    check(expectedGate?.bvid == canonical &&
+          ["  BV17x411w7KC  ","bv17x411w7KC","av170001","AV170001"," aV170001 "].allSatisfy {
+              SponsorFeedGate($0,config:config,offline:false) == expectedGate
+          },"preserve case-sensitive BV suffixes and normalize AV card aliases before badge lookup")
+    check(CardVideoID("av286347735")?.bvid == "BV17f4y1R7YS" &&
+          CardVideoID("av2251799813685247")?.bvid == "BV1aPPTfmvQq","known AV and largest allowed 51-bit aid")
+    check(["","BV","bV17x411w7KC","BV1?","av","av0","av-1","av+1","av 2","avabc","av１２",
+           "av2251799813685248","av9999999999999999999999","170001","bangumi:12345","dynamic:67890"].allSatisfy {
+               SponsorFeedGate($0,config:config,offline:false) == nil
+           },"no badge lookup for malformed, overflow or non-video identifiers")
+    let avCard = Media(Wire(["bvid":"av170001","title":"App feed"]))
+    check(avCard?.bv == canonical && avCard?.aid == 170001 &&
+          Media(Wire(["bv_id":"bv17x411w7KC"]))?.bv == canonical,
+          "video rows reach the recommendation and player card views with a canonical BV")
+    check(Media(Wire(["bvid":"BVshort"])) == nil && Media(Wire(["id":170001,"param":170001])) == nil &&
+          Media(Wire(["bvid":"av170001","is_ad":1])) == nil,
+          "wire video validation still rejects short, unrelated and advertising rows")
+    check(SponsorFeedGate("av170001",config:config,offline:true) == nil &&
+          SponsorFeedGate(bv,config:config,offline:true) == nil,"no remote-only queries while offline")
     config.dataSourceMode = .hybrid
     let offline = SponsorFeedGate(bv,config:config,offline:true)
     check(offline?.server == "" && offline?.local == true,"offline hybrid cards only read the local library")
+    let offlineAV = SponsorFeedGate("av170001",config:config,offline:true)
+    let localAV = LocalSponsorLibrary(segments:[
+        LocalSponsorSegmentRecord(id:"alias",bvid:canonical,cid:1,startMs:2000,endMs:4000)
+    ])
+    check(offlineAV?.server == "" && offlineAV?.local == true && localAV.hasSponsor(offlineAV?.bvid ?? ""),
+          "offline AV cards find existing local BV records without a network route")
     config.dataSourceMode = .localOnly
     check(SponsorFeedGate(bv,config:config,offline:false)?.server == "","local-only mode has no remote route")
     config.feedBadgeEnabled = false
@@ -6060,6 +6518,116 @@ do {
     }
     check(batch("A","B",true,account:scope) == nil && batch("A","A",false,account:scope) == nil,"C04 stale and hidden details cannot publish auxiliary work")
     check(batch("A","A",true,account:scope) != batch("A","A",true,account:another),"C04 session replacement cancels a previous batch")
+}
+
+// OfficialVibrationTrackParserTest + iOS media/session boundaries.
+do {
+    typealias Track = OfficialVibration
+    let bv = "BV0000000001"
+    let file = "//i0.hdslb.com/bfs/vibration/main.ahap?version=7"
+    let primary = Track.Source.file(file)
+    let fallback = Track.Source.supplemental(Wire(["bvid":bv,"cid":21,"vibrate_url":"https://i1.hdslb.com/bfs/a.he"]),bv:bv,cid:21)
+    check(primary?.scheme == "https" && fallback?.path == "/bfs/a.he","official vibration URLs")
+    let target = Track.Source(bv:bv,cid:21,primary:primary,fallback:fallback)
+    check(target?.url == primary && target != Track.Source(bv:bv,cid:22,primary:primary,fallback:fallback),
+          "official vibration uses playurl first, keyed by video AND part")
+    check(Track.Source(bv:bv,cid:21,primary:nil,fallback:fallback)?.url == fallback &&
+          Track.Source(bv:bv,cid:0,primary:primary,fallback:nil) == nil &&
+          Track.Source(bv:"",cid:21,primary:nil,fallback:fallback) == nil,"vibration fallback needs a confirmed identity")
+    check(Track.Source.supplemental(Wire(["bvid":bv,"cid":22,"vibrate_url":file]),bv:bv,cid:21) == nil &&
+          Track.Source.supplemental(Wire(["bvid":"other","vibrate_url":file]),bv:bv,cid:21) == nil,
+          "discard another part's history response")
+    for bad in ["https://i0.hdslb.com.evil.invalid/a.he","https://u:p@i0.hdslb.com/a.he",
+                "https://i0.hdslb.com:777/a.he","file:///tmp/a.ahap","//127.0.0.1/a"] {
+        check(Track.Source.file(bad) == nil,"a vibration file must stay on official HTTPS servers")
+    }
+    do {
+        let root = Wire(["event":["shake":["file":file]],"durl":[["url":"https://fixture.invalid/video","length":30500]]])
+        let single = try Streams(root)
+        let wrapped = try Streams(Wire(["video_info":root.valueMap ?? [:]]))
+        check(single.vibrationFile == primary && wrapped.vibrationFile == primary,"decode playurl.event.shake.file")
+    } catch { check(false,"unexpected vibration playurl error") }
+    let suite = "official-vibration-" + UUID().uuidString
+    if let settings = UserDefaults(suiteName:suite) {
+        defer { settings.removePersistentDomain(forName:suite) }
+        check(Track.allowed(settings),"both haptic toggles default on")
+        settings.set(false,forKey:Track.master)
+        check(!Track.allowed(settings),"master vetoes track")
+        settings.set(true,forKey:Track.master)
+        settings.set(false,forKey:Track.enabled)
+        check(!Track.allowed(settings),"track vetoes master")
+    } else { check(false,"vibration test settings") }
+
+    func decode(_ json:String) -> [Track.Event] { Track.timeline(Data(json.utf8)) }
+    let ahap = decode("""
+    {"Pattern":[
+      {"Event":{"Time":1.25,"EventType":"HapticContinuous","EventDuration":0.4,
+        "EventParameters":[{"ParameterID":"HapticIntensity","ParameterValue":0.85},
+                           {"ParameterID":"HapticSharpness","ParameterValue":0.3}]}},
+      {"Event":{"Time":0.5,"EventType":"HapticTransient",
+        "EventParameters":[{"ParameterID":"HapticIntensity","ParameterValue":0.6},
+                           {"ParameterID":"HapticSharpness","ParameterValue":0.7}]}}
+    ]}
+    """)
+    check(ahap == [Track.Event(ms:500,duration:0,intensity:0.6,sharpness:0.7),
+                   Track.Event(ms:1250,duration:400,intensity:0.85,sharpness:0.3)],
+          "AHAP seconds, duration, parameters and stable sorting")
+    check(ahap.first?.envelope().isEmpty == true && ahap.last?.envelope().last?.intensity == 0,
+          "transient needs no curve, continuous must release")
+    let rich = decode("""
+    {"PatternList":[
+      {"AbsoluteTime":3000,"Pattern":[{"Event":{"Type":"continuous","RelativeTime":150,"Duration":400,
+        "Parameters":{"Curve":[{"Time":200,"Intensity":85,"Frequency":60},{"Time":0,"Intensity":40,"Frequency":20}]}}}]},
+      {"AbsoluteTime":1000,"Pattern":[{"Event":{"Type":"transient","RelativeTime":250,
+        "Parameters":{"Intensity":92,"Frequency":70}}}]}
+    ]}
+    """)
+    check(rich.first == Track.Event(ms:1250,duration:0,intensity:0.92,sharpness:0.7) && rich.count == 2,
+          "RichTap v2 pattern groups use milliseconds")
+    let curve = [Track.Point(ms:0,intensity:0.4,sharpness:0.2),Track.Point(ms:200,intensity:0.85,sharpness:0.6)]
+    check(rich.last == Track.Event(ms:3150,duration:400,intensity:0.85,sharpness:0.6,curve:curve),
+          "RichTap v2 curve sorted by offset with peak strength")
+    check(rich.last?.envelope() == curve + [Track.Point(ms:400,intensity:0,sharpness:0.6)],
+          "release after the last RichTap sample")
+    let v1 = decode("""
+    {"Pattern":[{"Type":"continuous","RelativeTime":0.5,"Duration":1,"Parameters":{"Intensity":0.3,"Frequency":200}},
+                {"Type":"continuous","RelativeTime":1,"Duration":6000,"Parameters":{"Intensity":2}},
+                {"Type":"transient","RelativeTime":-1},{"Type":"continuous","Parameters":{"Intensity":0}},
+                {"Event":{"EventType":"HapticTransient","EventParameters":[{"ParameterID":"HapticIntensity","ParameterValue":0}]}},
+                {"Time":"1e150","EventType":"HapticTransient"},{"Time":"NaN","EventType":"HapticTransient"}]}
+    """)
+    check(v1 == [Track.Event(ms:1,duration:20,intensity:0.3,sharpness:1),
+                 Track.Event(ms:1,duration:5000,intensity:0.02,sharpness:0.5)],
+          "RichTap v1 bounds and duplicates, ignore negative, zero intensity or unusable timestamps")
+    check(decode("not json").isEmpty && decode("[]").isEmpty && decode("").isEmpty,"invalid timeline is silent")
+    var large = Data(#"{"Pattern":[{"Type":"transient"}]}"#.utf8)
+    large.append(Data(repeating:32,count:Track.limit-large.count))
+    check(Track.timeline(large).count == 1,"4 MiB inclusive")
+    large.append(32)
+    check(Track.timeline(large).isEmpty,"declared and streamed vibration files capped at 4 MiB")
+    let dense = Track.Event(ms:0,duration:500,intensity:0.9,sharpness:0.6,
+        curve:(0...40).map { Track.Point(ms:$0*10,intensity:0.8,sharpness:0.3) })
+    let sampled = dense.envelope()
+    check(dense.envelope(maxPoints:1).isEmpty && sampled.count == 16 && sampled.last?.intensity == 0 &&
+          sampled.last?.ms == 500 && sampled.dropLast().last?.ms == 400 &&
+          zip(sampled,sampled.dropFirst()).allSatisfy { $0.ms < $1.ms },"respect Core Haptics curve size and release")
+    let events = [Track.Event(ms:1000,duration:0,intensity:0.5,sharpness:0.5),
+                  Track.Event(ms:1020,duration:0,intensity:0.9,sharpness:0.6),
+                  Track.Event(ms:3000,duration:200,intensity:0.7,sharpness:0.4)]
+    var cursor = Track.Cursor(events)
+    check(cursor.poll(1000,playing:false) == nil && cursor.poll(500,playing:true) == nil,"pause is silent")
+    check(cursor.poll(1050,playing:true) == events[1] && cursor.poll(1050,playing:true) == nil,
+          "only the strongest due pulse plays once")
+    check(cursor.poll(3500,playing:true) == nil && cursor.poll(2900,playing:true) == nil &&
+          cursor.poll(3020,playing:true) == events[2],"skip stale pulses on seek both ways")
+    var early = Track.Cursor(events)
+    var late = Track.Cursor(events)
+    check(early.poll(1140,playing:true) == events[1] && late.poll(1141,playing:true) == nil,"first-frame tolerance 120 ms")
+    early.seek(to:1001)
+    check(early.poll(1010,playing:true) == nil && early.poll(1020,playing:true) == events[1],
+          "small explicit seek never plays the skipped pulse")
+    var tied = Track.Cursor([events[0],Track.Event(ms:1000,duration:0,intensity:0.5,sharpness:0.9)])
+    check(tied.poll(1000,playing:true)?.sharpness == 0.9,"equal intensity prefers the later event")
 }
 
 // D05: PiliSubtitleSessionTest, SubtitleOverridePolicyTest and BiliSubtitlePolicyTest.

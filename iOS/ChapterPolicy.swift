@@ -370,10 +370,12 @@ enum PlayerTap:Equatable {
 struct ViewportSwipe {
     let key:String
     let x,y,width,height:Double
+    let switchEpisodes:Bool
     private(set) var mode:ScreenDrag?
     private(set) var invalid = false
-    init?(key:String,x:Double,y:Double,width:Double,height:Double) {
+    init?(key:String,x:Double,y:Double,width:Double,height:Double,switchEpisodes:Bool = false) {
         guard !key.isEmpty,ScreenDrag.accepts(x:x,y:y,width:width,height:height) else { return nil }
+        self.switchEpisodes = switchEpisodes
         self.key = key
         self.x = x
         self.y = y
@@ -390,23 +392,46 @@ struct ViewportSwipe {
         if let mode { return mode }
         let dx = x-self.x,dy = y-self.y
         guard hypot(dx,dy) >= 8 else { return nil }
-        mode = ScreenDrag.mode(x:self.x,width:width,dx:dx,dy:dy)
+        mode = ScreenDrag.mode(x:self.x,width:width,dx:dx,dy:dy,switchEpisodes:switchEpisodes)
         return mode
     }
 }
 
+// VideoPlayerSectionPolicy uses logical points, independent of output zoom.
+struct EpisodeSwipeMotion {
+    let offset:Double
+    let progress:Double
+    let commit:Bool
+    init(drag:Double,height:Double,hasTarget:Bool) {
+        guard drag.isFinite,height.isFinite,height > 0,drag != 0 else {
+            offset = 0; progress = 0; commit = false
+            return
+        }
+        let threshold = max(56,height * 0.20)
+        progress = min(1,abs(drag)/threshold)
+        commit = hasTarget && abs(drag) >= threshold
+        if hasTarget { offset = max(-height,min(height,drag)) }
+        else {
+            let limit = height * 0.08
+            let distance = limit * (1 - exp(-abs(drag) * 0.22 / limit))
+            offset = drag < 0 ? -distance : distance
+        }
+    }
+}
+
 enum ScreenDrag:Equatable {
-    case seek, volume, shade
+    case seek, volume, shade, episode
     static func accepts(x:Double,y:Double,width:Double,height:Double) -> Bool {
         guard width.isFinite,height.isFinite,width > 0,height > 0 else { return false }
         let edge = min(width / 2,48)
         let scale = min(1,height * 0.5 / 104)
         return x >= edge && x < width-edge && y >= 48*scale && y <= height-56*scale
     }
-    static func mode(x:Double,width:Double,dx:Double,dy:Double) -> Self? {
+    static func mode(x:Double,width:Double,dx:Double,dy:Double,switchEpisodes:Bool = false) -> Self? {
         guard width > 0,width.isFinite,x.isFinite,dx.isFinite,dy.isFinite else { return nil }
         if x < width * 0.3 { return abs(dy) > abs(dx) ? .shade : nil }
         if x > width * 0.7 { return abs(dy) > abs(dx) ? .volume : nil }
+        if switchEpisodes,abs(dy) >= 1,abs(dy) >= abs(dx)*1.2 { return .episode }
         return abs(dx) >= 1 && abs(dx) >= abs(dy)*1.2 ? .seek : nil
     }
     static func span(_ duration:Double) -> Double {

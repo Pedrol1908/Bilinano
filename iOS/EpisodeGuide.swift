@@ -9,6 +9,8 @@ struct EpisodeGuide:Sendable {
         var views:Int?
         var bullets:Int?
         var part = false
+        var episodeIndex = 0
+        fileprivate var publication:Int { item.date > 0 ? item.date : Int.max }
         func matches(_ query:String) -> Bool {
             query.isEmpty || number.localizedCaseInsensitiveContains(query)
                 || title.localizedCaseInsensitiveContains(query) || item.bv.localizedCaseInsensitiveContains(query)
@@ -25,6 +27,8 @@ struct EpisodeGuide:Sendable {
         var id:Int { author.mid }
     }
     var groups:[Group] = []
+    private(set) var collectionID = 0
+    private(set) var published:[Row] = []
     var title = ""
     var intro = ""
     var team:[Contributor] = []
@@ -71,6 +75,10 @@ struct EpisodeGuide:Sendable {
             groups.append(Group(id:-1,name:"分 P",rows:rows))
         }
         let season = raw["ugc_season"]
+        collectionID = max(0,season["id"].int)
+        if collectionID == 0 {
+            collectionID = season["sections"].list.lazy.map { $0["season_id"].int }.first { $0 > 0 } ?? 0
+        }
         title = season["title"].text.trimmed.or("合集")
         intro = season["intro"].text.trimmed.or(season["desc"].text.trimmed)
         for (section,group) in season["sections"].list.enumerated() {
@@ -81,7 +89,7 @@ struct EpisodeGuide:Sendable {
                 video.aid = episode["aid"].int > 0 ? episode["aid"].int : arc["aid"].int
                 video.title = episode["title"].text.trimmed.or(arc["title"].text.trimmed).or("第\(index+1)集")
                 video.cover = arc["pic"].text.or(season["cover"].text)
-                video.date = max(0,arc["pubdate"].int)
+                video.date = arc["pubdate"].int > 0 ? arc["pubdate"].int : max(0,arc["ctime"].int)
                 let views = Self.count(arc["stat"]["view"])
                 let dm = Self.count(arc["stat"]["danmaku"])
                 video.views = views ?? 0
@@ -98,13 +106,36 @@ struct EpisodeGuide:Sendable {
                     let suffix = pages.count > 1 ? " · " + page["part"].text.trimmed.or("第\(n)P") : ""
                     target.duration = max(0,pages.isEmpty ? arc["duration"].int : page["duration"].int)
                     rows.append(Row(id:"s-\(section)-\(index)-\(offset)",number:label,title:video.title+suffix,
-                        cover:page["first_frame"].text.or(video.cover),item:target,access:access,views:views,bullets:dm))
+                        cover:page["first_frame"].text.or(video.cover),item:target,access:access,views:views,bullets:dm,episodeIndex:index))
                 }
             }
             if !rows.isEmpty {
                 groups.append(Group(id:section,name:group["title"].text.trimmed.or("分区 \(section+1)"),rows:rows))
             }
         }
+        // PiliPlaybackOrder puts unknown dates last, retaining the server
+        // order for ties. Nested pages share one outer episode.
+        var videos = Set<String>()
+        published = groups.filter { $0.id >= 0 }.flatMap(\.rows)
+            .filter { videos.insert($0.item.id).inserted }
+            .sorted { $0.publication < $1.publication }
+    }
+
+    var canSwipe:Bool { hasParts || published.count > 1 }
+
+    // For a center swipe, traverse valid parts first. Never wrap, borrow
+    // another list or silently open the first unrelated recommendation.
+    func swipeTarget(current:Media,forward:Bool,reverseSeason:Bool) -> Row? {
+        guard current.kind == .video,current.episode == 0,!current.bv.isEmpty,
+              current.interactive != true else { return nil }
+        let step = forward ? 1 : -1
+        if let pages = groups.first(where:{ $0.id == -1 })?.rows,pages.count > 1 {
+            guard let index = pages.firstIndex(where:{ $0.item.key == current.key }) else { return nil }
+            if pages.indices.contains(index + step) { return pages[index + step] }
+        }
+        guard let index = published.firstIndex(where:{ $0.item.id == current.id }) else { return nil }
+        let neighbor = index + (reverseSeason ? -step : step)
+        return published.indices.contains(neighbor) ? published[neighbor] : nil
     }
 
     static func playlist(_ media:[Media]) -> Self {
@@ -136,15 +167,37 @@ struct EpisodeGuide:Sendable {
                 copy.rows = copy.rows.filter { $0.matches(term) }
             }
             guard !copy.rows.isEmpty else { return nil }
-            if reversed { copy.rows.reverse() }
+            // CollectionSheet sorts the active section. Keep each video's
+            // nested pages together and in page order even in descending mode.
+            if collection,!published.isEmpty {
+                copy.rows.sort { lhs,rhs in
+                    let a = (lhs.publication,lhs.episodeIndex)
+                    let b = (rhs.publication,rhs.episodeIndex)
+                    return reversed ? a > b : a < b
+                }
+            } else if reversed { copy.rows.reverse() }
             return copy
         }
     }
+    func menuGroups(reverseSeason:Bool) -> [Group] {
+        visible(collection:false,query:"",reversed:false) +
+            visible(collection:true,query:"",reversed:reverseSeason)
+    }
+
+    // Each collection entry represents a whole BV, including the final P.
+    // An explicit queue can contain separate entries for individual CIDs.
+    static func playbackIndex(of source:Media,in entries:[Media],external:Bool) -> Int? {
+        if external { return PlayerRemoteSession.playlistIndex(of:source,in:entries) }
+        guard !source.id.isEmpty else { return nil }
+        return entries.firstIndex { $0.id == source.id }
+    }
+
     // The player already advances multipart videos. Use just one playlist entry per video.
-    func continuation(_ media:Media) -> [Media] {
-        let items = groups.filter { $0.id >= 0 }.flatMap(\.rows).map(\.item).distinct()
+    func continuation(_ media:Media,reversed:Bool = false) -> [Media] {
+        let items = published.isEmpty ? groups.filter { $0.id >= 0 }.flatMap(\.rows).map(\.item).distinct()
+                                      : published.map(\.item)
         guard items.count > 1,items.contains(where:{ $0.id == media.id }) else { return [] }
-        return items
+        return reversed ? Array(items.reversed()) : items
     }
     private static func count(_ field:Wire) -> Int? {
         guard let n = Int(field.text),n >= 0 else { return nil }

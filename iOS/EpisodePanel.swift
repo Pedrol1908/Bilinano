@@ -6,7 +6,9 @@ struct EpisodePanel:View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var query = ""
-    @State private var reversed = false
+    @State private var reverseDisplay = false
+    private var rearrangesSeason:Bool { collection && engine.episodeGuide.published.count > 1 }
+    private var reversed:Bool { rearrangesSeason ? engine.reversedSeason : reverseDisplay }
     @State private var collection:Bool
     @AppStorage("privateMode") private var privateMode = false
     init(engine:Transport,collection:Bool = false) {
@@ -72,7 +74,10 @@ struct EpisodePanel:View {
                                 }
                             }
                         } label: { Label("定位当前",systemImage:"scope") }.disabled(active == nil)
-                        Button { reversed.toggle() } label: {
+                        Button {
+                            if rearrangesSeason { engine.reverseSeason() }
+                            else { reverseDisplay.toggle() }
+                        } label: {
                             Label(reversed ? "恢复正序" : "倒序显示",systemImage:reversed ? "arrow.up" : "arrow.down")
                         }
                     }

@@ -340,6 +340,29 @@ final class PlayerTests:XCTestCase {
         app.buttons["pai-back"].tap()
         wait(mini,"again")
         XCTAssertEqual(mini.label,"播放")
+        let card = app.descendants(matching:.any).matching(identifier:"mini-card").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout:8))
+        let initial = card.frame
+        let screen = app.frame
+        let center = card.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.50))
+        let target = center.withOffset(CGVector(dx:screen.minX + 24 - initial.minX,dy:-36))
+        center.press(forDuration:0.08,thenDragTo:target,withVelocity:.slow,thenHoldForDuration:0.08)
+        wait(mini,"again")
+        let docked = card.frame
+        XCTAssertGreaterThan(initial.minX - docked.minX,60)
+        XCTAssertLessThanOrEqual(abs(docked.minX - screen.minX - 12),2)
+        XCTAssertLessThanOrEqual(abs(docked.width - initial.width),1)
+        card.pinch(withScale:1.35,velocity:1.2)
+        wait(mini,"again")
+        let zoomed = card.frame
+        XCTAssertGreaterThan(zoomed.width,docked.width + 8)
+        XCTAssertLessThanOrEqual(zoomed.maxX,screen.maxX)
+        XCTAssertLessThanOrEqual(abs(zoomed.minX - docked.minX),2)
+        XCTAssertEqual(mini.label,"播放")
+        XCTAssertFalse(app.buttons["pai-play"].exists)
+        let left = [initial,docked,zoomed].map { String(Int(($0.minX-screen.minX).rounded())) }.joined(separator:"/")
+        let widths = [initial,docked,zoomed].map { String(Int($0.width.rounded())) }.joined(separator:"/")
+        print("Mini gesture x=\(left) width=\(widths) screen=\(Int(screen.width.rounded())) held")
         app.buttons["mini-close"].tap()
         XCTAssertTrue(mini.waitForNonExistence(timeout:8))
         XCTAssertTrue(open.isHittable)

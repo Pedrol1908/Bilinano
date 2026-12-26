@@ -1,6 +1,7 @@
 // GPL-3.0 · MiniPlayerManager, MiniPlayerOverlay, PlayerPipEntryAction.
 import SwiftUI
 import AVKit
+import UIKit.UIGestureRecognizerSubclass
 
 struct MiniSession:Identifiable {
     let id = UUID()
@@ -19,21 +20,46 @@ struct MiniResume:Identifiable {
     let expanded:Bool
 }
 
+// Optional keys distinguish a new installation from an old, partial profile.
+struct PlaybackExitSelection:DynamicProperty {
+    @AppStorage(PlaybackExitBehavior.stopKey) private var stop:Bool?
+    @AppStorage(PlaybackExitBehavior.audioKey) private var audio:Bool?
+    @AppStorage(PlaybackExitBehavior.modeKey) private var mode:Int?
+    var value:PlaybackExitBehavior {
+        .read(stop:stop,audio:audio,mode:mode)
+    }
+}
+
 struct MiniPlaybackSettings:View {
-    @AppStorage("miniPlayerMode") private var mode = 0
-    @AppStorage("stopPlaybackOnExit") private var stop = false
-    @AppStorage("backgroundPlaybackEnabled") private var background = true
+    private var exitSelection = PlaybackExitSelection()
     var body:some View {
         Section {
-            Picker("小窗播放模式",selection:$mode) {
-                ForEach(MiniPlayerMode.allCases,id:\.rawValue) { option in
-                    Text(option.title).tag(option.rawValue)
+            Picker("离开播放页时",selection:Binding(get:{ exitSelection.value },set:{ $0.write() })) {
+                ForEach(PlaybackExitBehavior.allCases,id:\.self) { option in
+                    Text(option.title).tag(option)
                 }
-            }
-            Toggle("允许后台播放",isOn:$background)
-            Toggle("离开时停止播放",isOn:$stop)
+            }.accessibilityIdentifier("player-exit-behavior")
         } footer: {
-            Text("默认返回时停止。开启应用内小窗后，点返回可保留当前视频。桌面画中画还需系统允许。关闭后台播放或选择离开时停止会停用自动进入，仍可手动打开小窗。")
+            Text(exitSelection.value.detail + " 手动暂停不会因切换模式而恢复。系统画中画需设备支持并允许使用。")
+        }
+    }
+}
+
+struct SessionBackgroundControls:View {
+    let engine:Transport
+    private var exitSelection = PlaybackExitSelection()
+    init(engine:Transport) { self.engine = engine }
+    var body:some View {
+        if engine.ready,!engine.busy,engine.error == nil,!engine.inPictureInPicture,
+           !engine.requestingPicture,let target = engine.backgroundTarget {
+            Toggle("本次后台播放",isOn:Binding(
+                get:{ engine.temporaryBackground ?? exitSelection.value.background },
+                set:{ engine.changeBackground($0,for:target) }))
+                .accessibilityIdentifier("player-background-session")
+            if engine.temporaryBackground != nil {
+                Button("后台播放跟随全局设置") { engine.changeBackground(nil,for:target) }
+                    .accessibilityIdentifier("player-background-default")
+            }
         }
     }
 }
@@ -41,8 +67,7 @@ struct MiniPlaybackSettings:View {
 struct MiniPlayerHost:ViewModifier {
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
-    @AppStorage("backgroundPlaybackEnabled") private var background = true
-    @AppStorage("stopPlaybackOnExit") private var stop = false
+    private var exitSelection = PlaybackExitSelection()
     func body(content:Content) -> some View {
         @Bindable var model = library
         return content.overlay {
@@ -64,12 +89,13 @@ struct MiniPlayerHost:ViewModifier {
         }
         .onChange(of:library.privacy.locked) { if library.privacy.locked { invalidate() } }
         .onChange(of:library.historyScope) { invalidate() }
+        .onChange(of:exitSelection.value) {
+            library.activeVideo?.applyExitBehavior(exitSelection.value,backgrounded:phase == .background)
+        }
         .onChange(of:phase) {
             guard phase == .background else { return }
             if library.privacy.enabled { invalidate() }
-            if !background || stop {
-                if let video = library.activeVideo,!video.inPictureInPicture,!video.requestingPicture { video.pause() }
-            }
+            library.activeVideo?.applyExitBehavior(exitSelection.value,backgrounded:true)
         }
     }
     private func returnToVideo(_ mini:MiniSession,full:Bool) {
@@ -95,9 +121,11 @@ struct MiniPlayerHost:ViewModifier {
 private struct MiniOutput:UIViewControllerRepresentable {
     let engine:Transport
     let player:AVPlayer
-    @AppStorage("miniPlayerMode") private var mode = 0
-    @AppStorage("stopPlaybackOnExit") private var stop = false
-    @AppStorage("backgroundPlaybackEnabled") private var background = true
+    private var exitSelection = PlaybackExitSelection()
+    init(engine:Transport,player:AVPlayer) {
+        self.engine = engine
+        self.player = player
+    }
     func makeCoordinator() -> NativePlayer.Coordinator { NativePlayer.Coordinator(engine) }
     func makeUIViewController(context:Context) -> AVPlayerViewController {
         let view = AVPlayerViewController()
@@ -112,8 +140,7 @@ private struct MiniOutput:UIViewControllerRepresentable {
     }
     func updateUIViewController(_ view:AVPlayerViewController,context:Context) {
         guard engine.ownsDisplay(view) else { return }
-        view.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && (MiniPlayerMode(rawValue:mode) ?? .off)
-            .allowsSystem(active:true,stop:stop,background:background)
+        view.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && engine.sessionExit(exitSelection.value).automaticPicture
         if view.player !== player { view.player = player }
     }
     static func dismantleUIViewController(_ view:AVPlayerViewController,coordinator:NativePlayer.Coordinator) {
@@ -126,6 +153,66 @@ private struct MiniOutput:UIViewControllerRepresentable {
     }
 }
 
+// Use one recognizer so a second pointer cancels docking and the final
+// remaining pointer cannot fall through as a tap or a new drag.
+@MainActor private final class MiniContacts:UIGestureRecognizer {
+    var limits:ClosedRange<Double> = 1...1
+    private var fingers = Set<UITouch>()
+    private(set) var motion = MiniMotion()
+
+    private func sample() {
+        if fingers.count >= 2 {
+            let pair = fingers.prefix(2).map { $0.location(in:nil) }
+            let gap = hypot(pair[0].x - pair[1].x,pair[0].y - pair[1].y)
+            motion.pinch(fingers.count == 2 ? Double(gap) : 0,limits:limits)
+        } else if let touch = fingers.first,!motion.resizing {
+            let point = touch.location(in:nil)
+            motion.begin(point,at:touch.timestamp)
+            motion.drag(point,at:touch.timestamp)
+        }
+        if motion.active { state = state == .possible ? .began : .changed }
+    }
+    override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent) {
+        fingers.formUnion(touches)
+        sample()
+    }
+    override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
+        sample()
+    }
+    override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
+        if motion.active { sample() }
+        fingers.subtract(touches)
+        if motion.resizing { motion.releasePair() }
+        if fingers.isEmpty { state = motion.active ? .ended : .failed }
+    }
+    override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent) {
+        state = motion.active ? .cancelled : .failed
+    }
+    override func reset() {
+        super.reset()
+        fingers.removeAll()
+        motion = MiniMotion()
+    }
+}
+
+private struct MiniContactGesture:UIGestureRecognizerRepresentable {
+    let limits:ClosedRange<Double>
+    let action:(MiniMotion,UIGestureRecognizer.State) -> Void
+
+    func makeUIGestureRecognizer(context:Context) -> MiniContacts {
+        let recognizer = MiniContacts(target:nil,action:nil)
+        recognizer.limits = limits
+        recognizer.cancelsTouchesInView = true
+        return recognizer
+    }
+    func updateUIGestureRecognizer(_ recognizer:MiniContacts,context:Context) {
+        recognizer.limits = limits
+    }
+    func handleUIGestureRecognizerAction(_ recognizer:MiniContacts,context:Context) {
+        action(recognizer.motion,recognizer.state)
+    }
+}
+
 private struct MiniOverlay:View {
     let session:MiniSession
     let restore:(Bool) -> Void
@@ -134,16 +221,19 @@ private struct MiniOverlay:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @AppStorage("playerControlsTimeout") private var timeout = 0
+    @Environment(\.displayScale) private var displayScale
     @State private var anchor:CGPoint?
+    @State private var landing:MiniLayout.Release?
+    @State private var tuckedY:Double?
+    @GestureState private var handleDrag = CGSize.zero
     @State private var preferredWidth:Double?
     @State private var stash:MiniLayout.Side?
     @State private var armed:MiniLayout.Side?
     @State private var visible = true
     @State private var revision = 0
-    @GestureState private var delta = CGSize.zero
-    @GestureState private var zoom = 1.0
+    @State private var motion = MiniMotion()
     private var engine:Transport { session.engine }
-    private var moving:Bool { delta != .zero || zoom != 1 }
+    private var moving:Bool { motion.active }
     private var chrome:Bool { visible || voiceOver || engine.error != nil }
     private var canSeek:Bool { engine.ready && !engine.live && engine.duration > 0 }
     private var delay:Int? {
@@ -178,7 +268,13 @@ private struct MiniOverlay:View {
             .accessibilityValue(engine.miniProof)
             #endif
     }
-    private var menu:some View {
+    private func tuck(_ side:MiniLayout.Side,box:MiniLayout,position:CGPoint) {
+        landing = nil
+        anchor = box.clamp(position)
+        tuckedY = box.handleOrigin(position)
+        stash = side
+    }
+    private func menu(_ box:MiniLayout) -> some View {
         Menu {
             Button { action { restore(false) } } label: { Label("返回播放详情",systemImage:"pip.exit") }
                 .accessibilityIdentifier("mini-detail")
@@ -191,7 +287,12 @@ private struct MiniOverlay:View {
             if engine.canRequestPicture {
                 Button { action { engine.requestPicture() } } label: { Label("桌面画中画",systemImage:"pip.enter") }
             }
-            Button("收起到屏幕边缘") { action { stash = .right } }
+            Button("收起到屏幕边缘") {
+                action {
+                    let point = box.clamp(anchor)
+                    tuck(box.nearest(point),box:box,position:point)
+                }
+            }.accessibilityIdentifier("mini-stash")
             Button("关闭小窗",role:.destructive) { action { library.closeMini(session) } }
         } label: {
             Image(systemName:"ellipsis").font(.headline).frame(width:46,height:46).contentShape(Rectangle())
@@ -205,7 +306,7 @@ private struct MiniOverlay:View {
                 }
                 Spacer(minLength:0)
                 if layout.headerPlay,!moving { playButton }
-                menu
+                menu(layout)
                 if layout.expand {
                     icon("arrow.up.left.and.arrow.down.right","展开到全屏","expand") { restore(true) }
                 }
@@ -225,30 +326,44 @@ private struct MiniOverlay:View {
                            startPoint:.top,endPoint:.bottom).allowsHitTesting(false)
         }
     }
-    private func drag(_ box:MiniLayout,_ start:CGPoint) -> some Gesture {
-        DragGesture(minimumDistance:6,coordinateSpace:.global)
-            .updating($delta) { value,state,_ in state = value.translation }
-            .onChanged { value in
-                armed = box.stash(start.x + value.translation.width,previous:armed)
+    private func move(_ update:MiniMotion,state:UIGestureRecognizer.State,screen:CGSize,
+                      base:MiniLayout,start:CGPoint,nominal:Double) {
+        guard session.current(library),!engine.inPictureInPicture,phase == .active,
+              state == .began || state == .changed || state == .ended else {
+            motion = MiniMotion()
+            armed = nil
+            return
+        }
+        let point = CGPoint(x:start.x + update.offset.width,y:start.y + update.offset.height)
+        let side = update.resizing ? nil : base.stash(point.x,previous:armed)
+        guard state == .ended else {
+            landing = nil
+            motion = update
+            armed = side
+            return
+        }
+        armed = nil
+        reveal()
+        if update.resizing {
+            let next = min(base.maxWidth,max(base.minWidth,nominal * update.zoom))
+            preferredWidth = next
+            anchor = MiniLayout(screen:screen,aspect:aspect,requested:next).clamp(point)
+            motion = MiniMotion()
+        } else {
+            let drop = base.release(point,velocity:update.velocity,scale:Double(displayScale),armed:side)
+            motion = MiniMotion()
+            if let edge = drop.stash {
+                if side == nil { UIImpactFeedbackGenerator(style:.light).impactOccurred() }
+                tuck(edge,box:base,position:drop.target)
+            } else {
+                landing = drop
+                anchor = drop.target
             }
-            .onEnded { value in
-                guard zoom == 1 else { armed = nil; return }
-                let x = start.x + value.translation.width
-                anchor = box.clamp(CGPoint(x:x,y:start.y + value.translation.height))
-                stash = box.stash(x,previous:armed)
-                armed = nil
-                reveal()
-            }
+        }
     }
-    private func resize(_ box:MiniLayout,_ start:CGPoint,_ base:Double) -> some Gesture {
-        MagnifyGesture()
-            .updating($zoom) { value,state,_ in state = Double(value.magnification) }
-            .onEnded { value in
-                preferredWidth = min(box.maxWidth,max(box.minWidth,base * Double(value.magnification)))
-                anchor = start
-                armed = nil
-                reveal()
-            }
+    private func spring(_ speed:CGFloat,at point:CGPoint) -> Animation? {
+        guard !reduceMotion,!moving,stash == nil,landing?.target == point else { return nil }
+        return .interpolatingSpring(mass:1,stiffness:1500,damping:77.46,initialVelocity:Double(speed))
     }
     private func card(_ box:MiniLayout) -> some View {
         ZStack {
@@ -256,7 +371,11 @@ private struct MiniOverlay:View {
                 .allowsHitTesting(false).accessibilityHidden(true)
             Color.clear.contentShape(Rectangle())
                 .onTapGesture(count:2) { action { restore(true) } }
-                .onTapGesture { visible.toggle(); revision &+= 1 }
+                .onTapGesture {
+                    guard !moving,session.current(library) else { return }
+                    visible.toggle()
+                    revision &+= 1
+                }
                 .accessibilityHidden(true)
             if engine.error != nil {
                 Button("返回详情重试") { action { restore(false) } }.font(.caption)
@@ -278,37 +397,71 @@ private struct MiniOverlay:View {
         .overlay { RoundedRectangle(cornerRadius:box.radius).stroke(.white.opacity(0.25),lineWidth:0.5).allowsHitTesting(false) }
         .shadow(color:.black.opacity(0.34),radius:12,y:4)
         .frame(width:box.width,height:box.height)
+        .accessibilityElement(children:.contain)
+        .accessibilityIdentifier("mini-card")
     }
-    private func handle(_ side:MiniLayout.Side,_ box:MiniLayout,_ width:CGFloat,_ y:CGFloat) -> some View {
-        let left = side == .left
-        return Button {
-            anchor = box.clamp(CGPoint(x:left ? box.minX : box.maxX,y:y))
-            stash = nil
-            reveal()
-        } label: {
-            Image(systemName:left ? "chevron.right" : "chevron.left")
-                .font(.title3.bold()).frame(width:box.handleWidth,height:box.handleHeight)
-                .background(.black.opacity(0.83),in:.rect(cornerRadius:12)).foregroundStyle(.white)
-        }.accessibilityLabel("显示小窗").accessibilityIdentifier("mini-show")
-            .offset(x:left ? 0 : width - box.handleWidth,y:y)
+    private func grip(_ side:MiniLayout.Side,_ box:MiniLayout,highlighted:Bool) -> some View {
+        Image(systemName:side == .left ? "chevron.right" : "chevron.left")
+            .font(.title3.bold()).frame(width:box.handleWidth,height:box.handleHeight)
+            .background(highlighted ? Color.accentColor : Color.black.opacity(0.83),in:.rect(cornerRadius:12))
+            .foregroundStyle(.white)
+    }
+    private func untuck(_ side:MiniLayout.Side,_ box:MiniLayout,y:Double) {
+        guard stash == side,phase == .active,!engine.inPictureInPicture,session.current(library) else { return }
+        anchor = box.restore(side,handleY:y)
+        tuckedY = nil
+        stash = nil
+        reveal()
+    }
+    private func handle(_ side:MiniLayout.Side,_ box:MiniLayout,_ width:CGFloat) -> some View {
+        let y = box.clampedHandle(tuckedY ?? box.handleOrigin(box.clamp(anchor)))
+        let drag = DragGesture(minimumDistance:6,coordinateSpace:.global)
+            .updating($handleDrag) { value,state,_ in state = value.translation }
+            .onEnded { value in
+                guard stash == side,phase == .active,!engine.inPictureInPicture,session.current(library) else { return }
+                let moved = box.clampedHandle(y + Double(value.translation.height))
+                if MiniLayout.pullToRestore(side,dx:Double(value.translation.width)) {
+                    untuck(side,box,y:moved)
+                } else { tuckedY = moved }
+            }
+        return Button { untuck(side,box,y:y) } label: {
+            grip(side,box,highlighted:MiniLayout.pullToRestore(side,dx:Double(handleDrag.width)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("显示小窗").accessibilityIdentifier("mini-show")
+        .accessibilityHint("轻点或向屏幕内拖动以展开，上下拖动可调整位置")
+        .highPriorityGesture(drag)
+        .offset(x:side == .left ? 0 : width - box.handleWidth,y:box.clampedHandle(y + Double(handleDrag.height)))
     }
     var body:some View {
         GeometryReader { geo in
             let base = MiniLayout(screen:geo.size,aspect:aspect,requested:preferredWidth)
             let nominal = min(base.maxWidth,max(base.minWidth,preferredWidth ?? base.defaultWidth))
-            let box = MiniLayout(screen:geo.size,aspect:aspect,requested:nominal * zoom)
+            let box = MiniLayout(screen:geo.size,aspect:aspect,requested:nominal * motion.zoom)
             let start = base.clamp(anchor)
-            let position = box.clamp(CGPoint(x:start.x + delta.width,y:start.y + delta.height))
+            let position = box.clamp(CGPoint(x:start.x + motion.offset.width,y:start.y + motion.offset.height))
+            let limits = (base.minWidth / nominal)...(base.maxWidth / nominal)
             ZStack(alignment:.topLeading) {
                 card(box)
-                    .simultaneousGesture(drag(base,start))
-                    .simultaneousGesture(resize(base,start,nominal))
-                    .offset(x:position.x,y:position.y)
+                    .gesture(MiniContactGesture(limits:limits) { value,state in
+                        move(value,state:state,screen:geo.size,base:base,start:start,nominal:nominal)
+                    })
+                    .offset(x:position.x)
+                    .animation(spring(landing?.initial.width ?? 0,at:position),value:position.x)
+                    .offset(y:position.y)
+                    .animation(spring(landing?.initial.height ?? 0,at:position),value:position.y)
                     .opacity(stash == nil && !engine.inPictureInPicture ? 1 : 0)
                     .allowsHitTesting(stash == nil && !engine.inPictureInPicture)
                     .accessibilityHidden(stash != nil || engine.inPictureInPicture)
                 if let stash,!engine.inPictureInPicture {
-                    handle(stash,box,geo.size.width,position.y)
+                    handle(stash,box,geo.size.width)
+                } else if moving,!motion.resizing,!engine.inPictureInPicture,
+                          let preview = box.preview(Double(start.x + motion.offset.width)) {
+                    grip(preview.side,box,highlighted:armed == preview.side)
+                        .opacity(0.35 + 0.65 * preview.progress)
+                        .offset(x:preview.side == .left ? 0 : geo.size.width - box.handleWidth,
+                                y:box.handleOrigin(position))
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
@@ -318,8 +471,12 @@ private struct MiniOverlay:View {
             Button("好") { engine.pictureFailure = nil }
         } message: { Text(engine.pictureFailure ?? "") }
         .onChange(of:engine.playing) { reveal() }
-        .onChange(of:engine.inPictureInPicture) { reveal() }
+        .onChange(of:engine.inPictureInPicture) { motion = MiniMotion(); reveal() }
+        .onChange(of:phase) { if phase != .active { motion = MiniMotion() } }
         .onChange(of:moving) { if !moving { armed = nil } }
+        .onChange(of:armed) {
+            if armed != nil { UIImpactFeedbackGenerator(style:.light).impactOccurred() }
+        }
         .task(id:"\(revision)-\(delay ?? -1)") {
             guard let delay else { return }
             do { try await Task.sleep(for:.seconds(delay)) } catch { return }

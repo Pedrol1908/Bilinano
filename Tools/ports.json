@@ -1,4 +1,15 @@
 {
+  "OfficialVibrationPolicy.swift OfficialVibrationPlayer.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/haptics/OfficialVibrationTrackParser.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/haptics/OfficialVibrationTrackPlayer.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/AnimationSettingsScreen.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/haptics/OfficialVibrationTrackParserTest.kt"
+  ],
   "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift": [
     "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuParser.kt",
     "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/AdvancedDanmakuData.kt",
@@ -8,11 +19,11 @@
   ],
   "DanmakuActionPolicy.swift DanmakuActions.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DanmakuThumbupResponse.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SendDanmakuResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailOverlayHost.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenu.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuReportForm.kt",
@@ -22,11 +33,28 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuReportParityPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenuPolicyTest.kt"
   ],
+  "OfflineSponsorPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadSponsorSnapshot.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineSponsorPlayback.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlayerVolumeController.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadTask.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorDetector.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockSegmentLoader.kt",
+    "app/src/test/java/com/android/purebilibili/feature/download/DownloadPersistencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/PlayerVolumeControllerTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorDetectorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
+  ],
   "SponsorFeedPolicy.swift SponsorFeedBadge.swift": [
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockSegmentLoader.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockServerCooldown.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorFeedBadge.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/util/IdUtils.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockConfigStore.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/home/components/cards/VideoCard.kt",
@@ -129,6 +157,7 @@
   ],
   "StoryFeedPolicy.swift StoryFeedSession.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/story/StoryScreen.kt",
     "app/src/main/java/com/android/purebilibili/navigation/PortraitStoryNavigationPolicy.kt",
@@ -138,7 +167,6 @@
     "app/src/main/java/com/android/purebilibili/feature/story/StoryViewModel.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/StoryRepository.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
-    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/StoryModels.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
     "app/src/test/java/com/android/purebilibili/navigation/PortraitStoryNavigationPolicyTest.kt",
@@ -178,12 +206,18 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayChromePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayShellPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPollingPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlayerBackgroundPlaybackSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackConsolidatedPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerManagerLeakCleanupTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPositionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayChromePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayShellPolicyTest.kt",
-    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryActionTest.kt"
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryActionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/settings/PlaybackConsolidatedPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlayerBackgroundPlaybackSessionTest.kt"
   ],
   "VideoTriplePolicy.swift VideoTripleSheet.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
@@ -228,6 +262,8 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCodecSessionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/next/PiliPlaybackOrder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliEpisodeNavigation.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerFeedbackGlass.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerGestureFeedback.kt",
@@ -244,11 +280,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoControlCenterMotion.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBar.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt"
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
   ],
   "EpisodeGuide.swift EpisodePanel.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/next/PiliPlaybackOrder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliEpisodeNavigation.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoDisplayPolicy.kt",
@@ -258,23 +298,25 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenu.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSelectionSheet.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionRow.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionSheet.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionEpisodePolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSortTransition.kt"
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSortTransition.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
   ],
   "CacheExportPolicy.swift CacheExport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadStoragePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadSplitArchive.kt",
-    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadListScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt"
   ],
   "CachePolicy.swift CacheTransfer.swift CacheViews.swift": [
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadTask.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadListScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadListNavigationPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/download/DownloadTask.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadResumePolicy.kt",
@@ -358,11 +400,11 @@
     "app/src/main/java/com/android/purebilibili/feature/audio/player/SleepTimerFadePolicy.kt"
   ],
   "SponsorLibraryPolicy.swift SponsorLibraryView.swift": [
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SponsorContributionDraftMemory.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorStoreTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt",
@@ -370,13 +412,13 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/SponsorContributionDraftMemoryTest.kt"
   ],
   "SponsorBlockPolicy.swift SponsorBlockSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockConfigStore.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt"
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt"
   ],
   "PlayerSurface.swift PlayerSurfacePolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
@@ -527,9 +569,10 @@
   ],
   "ChapterControls.swift ChapterPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerFeedbackGlass.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerGestureFeedback.kt",
@@ -553,7 +596,6 @@
     "app/src/main/java/com/android/purebilibili/feature/bangumi/policy/BangumiEpisodeSkipPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBar.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/TwoFingerSpeedFeedbackOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerDesktopPointerHost.kt",
@@ -618,6 +660,7 @@
   ],
   "Preferences.swift SettingsTools.swift": [
     "app/src/main/java/com/android/purebilibili/feature/settings/SpacePrivacyPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/AnimationSettingsScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/onboarding/OnboardingScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupService.kt",
@@ -625,10 +668,10 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsShareModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsSharePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/share/SettingsShareService.kt",
-    "app/src/main/java/com/android/purebilibili/feature/settings/screen/BottomBarSettingsScreen.kt",
-    "app/src/main/java/com/android/purebilibili/feature/settings/screen/AnimationSettingsScreen.kt"
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/BottomBarSettingsScreen.kt"
   ],
   "Reading.swift Audio.swift ShortVideo.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicy.kt",
@@ -638,7 +681,6 @@
     "app/src/main/java/com/android/purebilibili/feature/story/StoryViewModel.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/StoryRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/StoryModels.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/ArticleModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/ArticleRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/article/ArticleCollectionScreen.kt",
@@ -749,12 +791,12 @@
   ],
   "Social.swift Discussion.swift Activity.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/IntroReadingPosition.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/RelatedReadingPosition.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoCommentScrollPositionEffects.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemory.kt",
-    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinator.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseState.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/DynamicCreateRepository.kt",
@@ -894,6 +936,8 @@
   ],
   "Models.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/response/BangumiModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorFeedBadge.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/util/IdUtils.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoVerticalInferencePolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/FavoriteModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
@@ -926,26 +970,26 @@
     "app/src/main/java/com/android/purebilibili/core/store/player/PlayerSettingsStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCodecSessionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadPreferenceControls.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/PlaybackQualityDiscovery.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/BangumiRepository.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/PlaybackQualityDiscoveryTest.kt"
   ],
   "Catalog.swift Explore.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/VideoCatalogRepository.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
-    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/LiveRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/ui/detail/BangumiDetailComponents.kt",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/policy/BangumiSeasonActionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/BangumiRepository.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailSessionPolicy.kt",
     "network-core/src/main/java/com/android/purebilibili/core/network/cdn/CdnUrlClassifier.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SearchRepository.kt",
@@ -984,8 +1028,8 @@
     "app/src/test/java/com/android/purebilibili/data/repository/PlaybackHeartbeatPolicyTest.kt"
   ],
   "Library.swift": [
-    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadAssetPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
@@ -1024,9 +1068,10 @@
   ],
   "Transport.swift PlaybackUI.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/AdvancedDanmakuOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenu.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/RelatedVideoFilter.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/RelatedVideoPublicationGate.kt",
@@ -1048,6 +1093,8 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlaybackInformationDialog.kt",
     "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/next/PiliPlaybackOrder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliEpisodeNavigation.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoAspectRatio.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerAspectRatioSession.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionEffects.kt",
@@ -1086,7 +1133,6 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadResult.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/usecase/ConfirmedPlaybackData.kt",
     "core-player/src/main/java/com/android/purebilibili/core/player/PlaybackProgressManager.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SharedContentRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/QualitySelectionPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnFallbackRace.kt",
@@ -1114,10 +1160,10 @@
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/SubtitleSeekEmulatorTest.kt"
   ],
   "Interactive.swift BranchOverlay.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/InteractiveChoiceOverlay.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/PlayerInfoResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoChoicePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/interaction/InteractiveVideoVariablePolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/InteractVideoResponse.kt"
@@ -1138,11 +1184,11 @@
   ],
   "Danmaku.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuParser.kt",
     "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/AdvancedDanmakuData.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuPlaybackSyncPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/core/store/danmaku/DanmakuSettingsStore.kt",
     "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuProto.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/DanmakuContentRepository.kt",
@@ -1160,8 +1206,8 @@
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/DanmakuClickCaptureTest.kt"
   ],
   "VideoQueuePolicy.swift PlayerDrawer.swift": [
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerUpNextAndDrawerOverlays.kt",
     "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerUpNextAndDrawerOverlays.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/resolver/NextPlaybackResolver.kt",
@@ -1175,8 +1221,8 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt"
   ],
   "ProgressHeatPolicy.swift": [
-    "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicy.kt",

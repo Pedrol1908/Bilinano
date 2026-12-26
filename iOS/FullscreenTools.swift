@@ -1,6 +1,7 @@
 // GPL-3.0 · FullscreenPlayerOverlay, VideoPlayerSectionPolicy and BottomControlBar.
 import UIKit
 import AVKit
+import SwiftUI
 
 // Own only the recognizers and controls that we install on the presentation
 // controller. Leave AVKit's transport, dismissal and accessibility views intact.
@@ -13,6 +14,10 @@ import AVKit
     private let dim = UIView()
     private var hide:Task<Void,Never>?
     private var mode:ScreenDrag?
+    private var episodeStart:(id:UUID,size:CGSize,reversed:Bool)?
+    private var episodeCover:UIView?
+    private var previewRow:String?
+    private var thresholdReached = false
     private var anchor:Double = 0
     private var key:String?
     private var pressing = false
@@ -77,6 +82,7 @@ import AVKit
     }
     func suppressSingleFinger(_ active:Bool) {
         if active {
+            cancelEpisode()
             mode = nil
             engine.dragPreview = nil
             if pressing { finishPress() }
@@ -86,6 +92,7 @@ import AVKit
         reveal.isEnabled = !active
     }
     func unmount() {
+        cancelEpisode()
         engine.dragPreview = nil
         finishPress(force:true)
         hide?.cancel()
@@ -180,7 +187,8 @@ import AVKit
         let bullets = UserDefaults.standard.object(forKey:"danmaku") as? Bool ?? true
         result.append(action(bullets ? "关闭弹幕" : "开启弹幕") { _ in UserDefaults.standard.set(!bullets,forKey:"danmaku") })
         if let source = engine.source,engine.episodeGuide.available {
-            let groups:[UIMenuElement] = engine.episodeGuide.groups.map { section in
+            let sections = engine.episodeGuide.menuGroups(reverseSeason:engine.reversedSeason)
+            let groups:[UIMenuElement] = sections.map { section in
                 let active = engine.episodeGuide.current(source,collection:section.id >= 0)?.id
                 let rows:[UIMenuElement] = section.rows.map { row in
                     action(row.number + "  " + row.title,checked:row.id == active) {
@@ -230,7 +238,7 @@ import AVKit
             return engine.playing && !engine.buffering && prefs.object(forKey:"holdToSpeed") as? Bool != false
         }
         guard !pressing,prefs.object(forKey:"screenDrags") as? Bool != false else { return false }
-        mode = ScreenDrag.mode(x:x,width:size.width,dx:delta.x,dy:delta.y)
+        mode = ScreenDrag.mode(x:x,width:size.width,dx:delta.x,dy:delta.y,switchEpisodes:engine.episodeSwipeID != nil)
         if mode == .seek { return engine.duration > 0 }
         return mode != nil
     }
@@ -251,7 +259,11 @@ import AVKit
     }
     private func applyDrag(_ view:UIView,state:UIGestureRecognizer.State,point:CGPoint,delta:CGPoint) {
         guard let mode else { return }
-        if state == .cancelled || state == .failed { self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil); return }
+        if state == .cancelled || state == .failed {
+            cancelEpisode()
+            self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil)
+            return
+        }
         if state == .began {
             guard mode != .seek || engine.duration > 0 else { self.mode = nil; return }
             key = engine.source?.key
@@ -260,11 +272,20 @@ import AVKit
             case .seek: anchor = engine.clock
             case .volume: anchor = Double(engine.volume)
             case .shade: anchor = 1 - dim.alpha
+            case .episode:
+                guard let id = engine.episodeSwipeID else { self.mode = nil; return }
+                episodeStart = (id,view.bounds.size,engine.reversedSeason)
             }
         }
-        guard key == engine.source?.key,engine.ready,engine.storyPrompt == nil else { self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil); return }
+        guard key == engine.source?.key,engine.ready,engine.storyPrompt == nil else {
+            cancelEpisode()
+            self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil)
+            return
+        }
         let size = view.bounds.size
         switch mode {
+        case .episode:
+            moveEpisode(view,drag:delta.y,ended:state == .ended)
         case .seek:
             let fixed = UserDefaults.standard.integer(forKey:"fixedSwipeSeconds")
             guard let target = ScreenDrag.target(start:anchor,duration:engine.duration,dx:delta.x,width:size.width,fixed:fixed) else { return }
@@ -292,6 +313,74 @@ import AVKit
                                 seconds:state == .ended ? 0.28 : nil)
         }
         if state == .ended { self.mode = nil }
+    }
+    func cancelEpisode() {
+        guard episodeStart != nil || episodeCover != nil else { return }
+        episodeCover?.removeFromSuperview()
+        episodeCover = nil
+        previewRow = nil
+        thresholdReached = false
+        episodeStart = nil
+        if mode == .episode { mode = nil }
+        engine.slideEpisode(0)
+        engine.showFeedback(nil)
+    }
+    private func moveEpisode(_ view:UIView,drag:CGFloat,ended:Bool) {
+        guard let start = episodeStart,start.id == engine.episodeSwipeID,
+              start.size == view.bounds.size,start.reversed == engine.reversedSeason,
+              let source = engine.source,swipeKey == source.key,drag.isFinite else {
+            cancelEpisode()
+            return
+        }
+        let up = drag < 0
+        let row = engine.episodeGuide.swipeTarget(current:source,forward:up,reverseSeason:start.reversed)
+        let motion = EpisodeSwipeMotion(drag:Double(drag),height:Double(start.size.height),hasTarget:row != nil)
+        if ended {
+            cancelEpisode()
+            if motion.commit,let row,start.id == engine.episodeSwipeID { engine.selectEpisode(row) }
+            return
+        }
+        let reduced = UIAccessibility.isReduceMotionEnabled || UserDefaults.standard.bool(forKey:"reduceMotion")
+        let offset = CGFloat(motion.offset)
+        if view === engine.customScreen { engine.slideEpisode(reduced ? 0 : motion.offset) }
+        if thresholdReached != motion.commit {
+            thresholdReached = motion.commit
+            if thresholdReached { selection.selectionChanged() }
+        }
+        let identity = up ? "next:" : "previous:"
+        let preview = identity + (row?.id ?? "end")
+        if previewRow != preview {
+            episodeCover?.removeFromSuperview()
+            episodeCover = nil
+            previewRow = preview
+            engine.showFeedback(nil)
+            if let row,!reduced {
+                let cover = row.cover.or(row.item.cover).or(source.cover)
+                let incoming = UIHostingConfiguration {
+                    ZStack(alignment:up ? .topLeading : .bottomLeading) {
+                        Cover(cover)
+                        VStack(alignment:.leading,spacing:4) {
+                            Text((up ? "下一集" : "上一集") + "  ·  " + row.number).font(.caption.bold())
+                            Text(row.title).font(.headline).lineLimit(1)
+                        }
+                        .padding(.horizontal,20).padding(.vertical,12)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .foregroundStyle(.white).background(.black.opacity(0.70))
+                    }.background(Color.black).ignoresSafeArea()
+                }.margins(.all,0).makeContentView()
+                incoming.isUserInteractionEnabled = false
+                incoming.accessibilityElementsHidden = true
+                view.addSubview(incoming)
+                episodeCover = incoming
+            }
+        }
+        if let episodeCover {
+            episodeCover.frame = view.bounds.offsetBy(dx:0,dy:offset + (up ? start.size.height : -start.size.height))
+        } else {
+            let boundary = up ? "已是最后一集" : "已是第一集"
+            let label = row.map { (motion.commit ? "松手切换 · " : "") + $0.title } ?? boundary
+            hint(label,symbol:up ? "chevron.up" : "chevron.down")
+        }
     }
     @objc private func press(_ gesture:UILongPressGestureRecognizer) {
         guard let view = gesture.view else { finishPress(force:true); return }

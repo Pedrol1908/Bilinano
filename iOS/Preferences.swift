@@ -24,7 +24,7 @@ enum PrivacyFields {
 enum ConfigProfile {
     static let sections = [
         "appearance":["glass","coverRatio","style","tint","compactColumns","wideColumns","tallColumns","reduceMotion"],
-        "playback":["storyDirectPortrait","storyOnlyVertical","storyVerticalRatio","quality","firstCodec","secondCodec","defaultAudio","autoplay","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","playerGlass","videoAmbient","videoAmbientStrength","videoAmbientSaving","screenDrags","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"],
+        "playback":["storyDirectPortrait","storyOnlyVertical","storyVerticalRatio","quality","firstCodec","secondCodec","defaultAudio","autoplay","listenVideoAutoResume","skipOpEd","completionChoice","continueParts","continueList","showOnlineCount","videoInfoDefaultExpanded","videoDetailBGM","playerGlass","videoAmbient","videoAmbientStrength","videoAmbientSaving",OfficialVibration.master,OfficialVibration.enabled,"screenDrags","collectionSwipeSwitchEnabled","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback","initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember","keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion","playerControlsTimeout","playerCollapseMode","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit","nextVideoPrompt","playerDrawerHint","continueRelated"],
         "subtitles":["captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords"],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmDuration","dmArea",
             "dmMerge","dmWindow","dmCount","dmSuppress","dmAdvanced","dmOffset","dmTap"],
@@ -40,6 +40,9 @@ enum ConfigProfile {
         for (section,keys) in sections {
             var values: [String:Any] = [:]
             for key in keys { values[key] = defaults.object(forKey:key) }
+            if section == "playback" {
+                values.merge(PlaybackExitBehavior.read(defaults).settings) { _,fresh in fresh }
+            }
             groups[section] = values
         }
         let root: [String:Any] = ["app":"BiliPai","schemaVersion":1,"profileName":"BiliPai iOS",
@@ -89,6 +92,7 @@ enum ConfigProfile {
         if let first = values["firstCodec"] as? String, first == values["secondCodec"] as? String {
             values["secondCodec"] = first == VideoCodec.avc.rawValue ? VideoCodec.hevc.rawValue : VideoCodec.avc.rawValue
         }
+        PlaybackExitBehavior.completeProfile(&values)
         guard !values.isEmpty else { throw Failure("没有可导入的 iOS 配置项") }
         return values
     }

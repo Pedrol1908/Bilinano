@@ -348,6 +348,16 @@ def check_caption_retry(text, samples):
     return hits == [samples[5][1]] and text.count("Native selection=") == 1
 
 
+def check_sponsor_snapshot(fixture, samples):
+    if not fixture or fixture.count("Snapshot pid=") != 1 or len(samples) < 2 or not samples[1]:
+        return False
+    if fixture.count("Supplement saved=") != 1:
+        return False
+    row = re.search(r"\bSnapshot pid=([1-9]\d*) bytes=(\d{3,7}) rows=1 changed=0 corrupt=0 muted=2 restored=2\. "
+                    r"Supplement saved=1 rollback=1 repeat=0\.(?=\s|$)", fixture)
+    return bool(row and row[1] == samples[1][1] and 100 <= int(row[2]) <= 1_048_576)
+
+
 def check_ambient(fixture, samples):
     """Two frames from the pinned item, then continued playback with the tap removed."""
     if not fixture or fixture.count("Ambient pid=") != 1 or len(samples) < 2 or not samples[1]:
@@ -358,6 +368,28 @@ def check_ambient(fixture, samples):
         return False
     first, second, advance = map(int, row.groups()[1:])
     return 14_000 <= first < second < 30_000 and 100 <= advance < 30_000 - second + 100
+
+
+def check_exit_behavior(recovery, samples):
+    if not recovery or recovery.count("Exit pid=") != 1 or len(samples) < 3 or not samples[2]:
+        return False
+    row = re.search(r"\bExit pid=([1-9]\d*) simulated=1 modes=5 keep=4 paused=(\d{4,5})/(\d{4,5}) "
+                    r"plays=0 resumed=1\.(?=\s|$)", recovery)
+    if not row or row[1] != samples[2][1]:
+        return False
+    video, audio = int(row[2]), int(row[3])
+    return min(video, audio) > 1000 and max(video, audio) < 30000 and abs(video-audio) <= 50
+
+
+def check_vibration(recovery, samples):
+    if not recovery or recovery.count("Vibration pid=") != 1 or len(samples) < 3 or not samples[2]:
+        return False
+    row = re.search(r"\bVibration pid=([1-9]\d*) simulated=1 cid=1>2 reads=2 stale=0 "
+                    r"times=(\d{4,5})/(\d{4,5})/(\d{4,5}) hits=1 stops=1 notices=1\.(?=\s|$)", recovery)
+    if not row or row[1] != samples[2][1]:
+        return False
+    expected, actual, resumed = map(int, row.groups()[1:])
+    return 6500 <= expected <= actual <= expected+250 and actual+150 < resumed < 30000
 
 
 def check_hardware_keys(recovery, samples):
@@ -478,6 +510,16 @@ def check_bullet_host(log):
             if required is None:
                 return True
     return False
+
+
+def check_mini_gesture(log):
+    marker = re.findall(r"^Mini gesture x=(\d{1,4})/(\d{1,4})/(\d{1,4}) width=(\d{1,4})/(\d{1,4})/(\d{1,4}) screen=(\d{1,4}) held$", log, re.M)
+    if len(marker) != 1 or log.count("Mini gesture x=") != 1:
+        return False
+    right, left, resized, before, docked, after, screen = map(int, marker[0])
+    return (right > left + 60 and 10 <= left <= 14 and abs(resized - left) <= 2
+            and abs(before - docked) <= 1 and 168 <= before and after > docked + 8
+            and right + before <= screen and resized + after <= screen)
 
 
 def check_inline_pause(log):
@@ -640,6 +682,8 @@ def verify_preview(preview, build, report=None):
         if build >= 164:
             subtitle = report.read(preview / "subtitles-check.txt")
             report.expect(check_caption_retry(subtitle, samples), "Missing or inconsistent subtitle retry and part change")
+        if build >= 165:
+            report.expect(check_sponsor_snapshot(fixture, samples), "Missing or inconsistent offline sponsor attachment")
         if build >= 162:
             report.expect(check_ambient(fixture, samples), "Missing or inconsistent video frame and ambient output check")
         if build >= 149:
@@ -649,6 +693,10 @@ def verify_preview(preview, build, report=None):
                           "Missing or inconsistent paused output evidence")
             report.expect(check_pending_start(recovery, samples),
                           "Missing or inconsistent startup commands, timing or recovery process")
+        if build >= 168:
+            report.expect(check_exit_behavior(recovery, samples), "Missing or inconsistent exit behavior evidence")
+        if build >= 167:
+            report.expect(check_vibration(recovery, samples), "Missing or inconsistent vibration playback evidence")
         if build >= 156:
             report.expect(check_hardware_keys(recovery, samples), "Missing or inconsistent keyboard playback evidence")
         if build >= 155:
@@ -728,6 +776,8 @@ def verify_preview(preview, build, report=None):
             required_cases.append("testMiniPlayback")
             trace = report.read(preview / "mini-check.txt")
             report.expect(check_mini_handoff(trace, log), "Missing or inconsistent mini playback handoff evidence")
+            if build >= 166:
+                report.expect(check_mini_gesture(log), "Missing or inconsistent mini drag and pinch geometry")
         if build >= 157:
             required_cases.append("testStoryPager")
             report.expect(check_story_pager(log), "Missing or inconsistent story pager evidence")

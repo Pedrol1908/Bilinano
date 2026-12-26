@@ -2,7 +2,29 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.15.0（692）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.15.4（697）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+
+## 0.8.39 离开播放页
+
+播放菜单中的“本次后台播放”只对当前视频生效。切换同一个视频的分 P 时保留选择，点“后台播放跟随全局设置”即可恢复。
+
+在播放设置中选择“离开播放页时”。新装默认停止播放。旧版的小窗选择会保留。选择“后台音频播放”后，留在播放页时切换到其他应用可以继续听声音。点返回离开播放页会停止。若想返回后继续观看，选择“应用内小窗”或“小窗和画中画”。系统画中画需要设备支持并允许使用。更改选项不会自动恢复手动暂停的视频。
+
+## 0.8.38 视频官方振动轨
+
+支持触觉反馈的 iPhone 可以在“章节与播放手势”中关闭“视频官方振动轨”。两个开关默认开启。普通在线视频提供振动轨时，播放器按视频时间触发，暂停、切换分 P 或退到后台时停止。没有振动轨的视频不会额外下载文件。模拟器只能检查事件时序，实际强度和功耗需要在真机确认。
+
+## 0.8.37 全屏滑动切集
+
+在“章节与播放手势”中可关闭“全屏上下滑动切集”。普通视频全屏时从中间向上滑动看下一集，向下看上一集。手指松开前可滑回取消。分 P 优先于合集，首尾不循环。左右两侧的亮度和音量手势保持不变。
+
+应用内小窗单指拖动后贴近左右边缘，向屏幕外多拉一段可收起。小窗甩动时会沿手势方向滑动，向近侧边缘快甩可收起。把手可以上下拖动，向屏幕内拉或轻点可展开。双指缩放后，需要全部松开才能重新拖动。
+
+## 0.8.36 的离线播放
+
+暂停拖进自动跳过区间时保留当前位置，恢复播放后再执行跳过。静音片段结束时保留手动静音。推荐卡片可识别小写 bv 和带 av 前缀的视频号。隐私模式不自动下载空降附件。默认社区服务不可用时可能尝试备用服务器。
+
+空降助手启用社区来源时，新下载的视频可一起保存本分 P 的片段。离线播放只读设备上的文件。切换服务器后，不会应用原服务器的片段。开启本地来源后，如果没有可用的社区片段，还可用章节标题提示可能的片头、片尾或推广。根据标题识别的片段默认手动跳过，可以在空降助手设置中关闭识别。
 
 ## 0.8.35 的分 P 字幕
 
@@ -1274,7 +1296,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/26ab03627d490e3c4fb8bf0f141ebab10ed068b2) 固定到 [jay3-yy/BiliPai 的 26ab036](https://github.com/jay3-yy/BiliPai/commit/26ab03627d490e3c4fb8bf0f141ebab10ed068b2)（0.15.0，692）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/55c583e2806c815fc9c4e72f2dceb0dbca7de20b) 固定到 [jay3-yy/BiliPai 的 55c583e](https://github.com/jay3-yy/BiliPai/commit/55c583e2806c815fc9c4e72f2dceb0dbca7de20b)（0.15.4，697）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

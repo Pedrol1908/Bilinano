@@ -133,6 +133,9 @@ struct CacheInventory: Codable,Sendable {
     let requested: CacheOptions
     var captions = false
     var chapters:[Chapter]?
+    var hasSponsorSnapshot:Bool?
+    var sponsorRevision:UUID?
+    var sponsorBytes:Int64?
     var captionTracks:[CaptionTrack]?
     var expectedCaptions:Int?
     var audioLabel:String?
@@ -148,6 +151,7 @@ struct CacheInventory: Codable,Sendable {
     var summary:String {
         var label = [codecLabel,audioLabel].compactMap { $0 }.map { " · " + $0 }.joined()
         if let chapters,!chapters.isEmpty { label += " · \(chapters.count) 章" }
+        if hasSponsorSnapshot == true { label += " · 已存空降数据" }
         if requested.captions {
             if let count = expectedCaptions, count > 0 { label += " · 字幕 \(availableCaptions.count)/\(count) 轨" }
             else { label += captions ? " · 有字幕" : " · 未取得字幕" }

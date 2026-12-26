@@ -50,7 +50,7 @@ struct SponsorFeedBadge:View {
                         .padding(.horizontal,5).padding(.vertical,3)
                         .background(.black.opacity(0.72),in:.rect(cornerRadius:5))
                         .padding(4).accessibilityLabel("含赞助片段")
-                        .accessibilityIdentifier("sponsor-badge-\(bvid)")
+                        .accessibilityIdentifier("sponsor-badge-\(gate.bvid)")
                 }
             }
             .allowsHitTesting(false)

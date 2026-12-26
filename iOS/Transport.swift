@@ -58,6 +58,36 @@ import MediaPlayer
               !storySwitching,storyPrompt == nil,!controlsLocked,validPictureOwner else { return false }
         return AVPictureInPictureController.isPictureInPictureSupported()
     }
+    private var backgroundChoices = PlayerBackgroundChoices()
+    var backgroundTarget:PlayerBackgroundChoices.Target? {
+        guard !audioOnly,let library,library.activeVideo === self,
+              historyScope == library.historyScope,owner == library.account?.id else { return nil }
+        return PlayerBackgroundChoices.Target(source,scope:historyScope)
+    }
+    var temporaryBackground:Bool? { backgroundChoices.selection(for:backgroundTarget) }
+    func sessionExit(_ behavior:PlaybackExitBehavior) -> PlaybackExitBehavior {
+        guard let choice = temporaryBackground else { return behavior }
+        let mode = UserDefaults.standard.integer(forKey:PlaybackExitBehavior.modeKey)
+        return behavior.applyingBackground(choice,storedMode:MiniPlayerMode(rawValue:mode) ?? .off)
+    }
+    func changeBackground(_ enabled:Bool?,for target:PlayerBackgroundChoices.Target) {
+        guard ready,!busy,error == nil,backgroundTarget == target,library?.privacy.locked == false,
+              !inPictureInPicture,!requestingPicture else { return }
+        backgroundChoices.select(enabled,for:target)
+        applyExitBehavior(.read(),backgrounded:UIApplication.shared.applicationState == .background)
+    }
+
+    // A detached or pending manual PiP request owns both tracks until AVKit
+    // resolves it. Never force a play command when preferences change.
+    func applyExitBehavior(_ behavior:PlaybackExitBehavior,backgrounded:Bool = false) {
+        guard !audioOnly else { return }
+        let keep = sessionExit(behavior).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture)
+        if backgrounded && !keep { pause() }
+        for track in [player,sound] {
+            track.audiovisualBackgroundPlaybackPolicy = keep ? .continuesIfPossible : .pauses
+        }
+    }
+
     func requestPicture() {
         guard canRequestPicture,pictureDriver == nil else { return }
         guard let display,display.player === player,let driver = SystemPicture(engine:self,host:display) else {
@@ -66,6 +96,7 @@ import MediaPlayer
         }
         pictureFailure = nil
         requestingPicture = true
+        applyExitBehavior(.read())
         pictureDriver = driver
         driver.start()
     }
@@ -78,11 +109,11 @@ import MediaPlayer
         requestingPicture = false
         pictureDriver = nil
         if let controller { finishPicture(controller) }
+        if validPictureOwner { applyExitBehavior(.read()) }
         if failed,validPictureOwner {
-            let prefs = UserDefaults.standard
+            let behavior = sessionExit(.read())
             if PictureReturn.pauseAfterFailure(backgrounded:UIApplication.shared.applicationState == .background,
-                background:prefs.object(forKey:"backgroundPlaybackEnabled") as? Bool ?? true,
-                stop:prefs.bool(forKey:"stopPlaybackOnExit")) { pause() }
+                background:behavior.background,stop:behavior == .stop) { pause() }
             pictureFailure = "系统未能启动画中画，请检查系统设置，或改用应用内小窗"
         }
     }
@@ -146,12 +177,8 @@ import MediaPlayer
     }
     func transferToMini(from token:UUID,explicit:Bool,navigating:Bool) -> Bool {
         guard let library,library.mini == nil,let scope = historyScope else { return false }
-        let prefs = UserDefaults.standard
-        let mode = MiniPlayerMode(rawValue:prefs.integer(forKey:"miniPlayerMode")) ?? .off
-        guard mode.allowsMini(active:supportsMini,navigating:navigating,
-            stop:prefs.bool(forKey:"stopPlaybackOnExit"),
-            background:prefs.object(forKey:"backgroundPlaybackEnabled") as? Bool ?? true,
-            explicit:explicit) else { return false }
+        guard sessionExit(.read()).allowsMini(active:supportsMini,navigating:navigating,
+                                              explicit:explicit) else { return false }
         let session = MiniSession(engine:self,scope:scope)
         guard seat.leave(token,to:session.id) else { return false }
         invalidateFoldPause()
@@ -181,6 +208,7 @@ import MediaPlayer
         }
         library.pictureOwner = PictureSession(controller:controller,delegate:delegate)
         inPictureInPicture = true
+        applyExitBehavior(.read())
         invalidateFoldPause()
         controlsLocked = false
         resetZoom()
@@ -212,7 +240,10 @@ import MediaPlayer
         if ownerGone {
             display = nil
             stop()
-        } else { applyFrame(force:true) }
+        } else {
+            applyExitBehavior(.read(),backgrounded:UIApplication.shared.applicationState == .background)
+            applyFrame(force:true)
+        }
     }
     func unbindDisplay(_ controller:AVPlayerViewController) {
         guard controller === display else { return }
@@ -226,6 +257,40 @@ import MediaPlayer
     }
     private weak var library: Library?
     private var streams: Streams?
+    @ObservationIgnored private let vibration = OfficialVibrationPlayer()
+    @ObservationIgnored private var vibrationFallback:URL?
+
+    private func syncVibration() {
+        guard streams?.vibrationFile != nil || vibrationFallback != nil || vibration.source != nil else { return }
+        guard let media = source,!live,!offline,!audioOnly,media.episode == 0,
+              let library,let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !library.privacy.locked,OfficialVibration.allowed(.standard),
+              let target = OfficialVibration.Source(bv:media.bv,cid:media.cid,
+                  primary:streams?.vibrationFile,fallback:vibrationFallback) else {
+            if vibration.source != nil { vibration.clear() }
+            return
+        }
+        guard vibration.source != target else { return }
+        let token = iteration
+        vibration.load(target,position:{ [weak self] in
+            guard let self,self.iteration == token,self.source?.bv == target.bv,self.source?.cid == target.cid,
+                  let current = self.library,historyScope.accepts(current.historyScope,loggedIn:current.account?.id),
+                  !current.privacy.locked,self.displacedIntent == nil else { return nil }
+            return self.vibrationPosition()
+        },notify:{ [weak self] in
+            self?.showFeedback(.message("已启用官方振动轨","waveform"))
+        })
+    }
+
+    private func vibrationPosition() -> Int? {
+        guard UIApplication.shared.applicationState == .active,ready,firstFrame,error == nil,
+              pendingSeek == nil,!usingProjection,!inPictureInPicture,!player.isExternalPlaybackActive,
+              player.rate > 0,player.timeControlStatus == .playing,player.currentItem?.status == .readyToPlay
+        else { return nil }
+        let seconds = player.currentTime().seconds
+        guard seconds.isFinite,seconds >= 0 else { return nil }
+        return Int(exactly:(seconds*1000).rounded(.down))
+    }
     @ObservationIgnored private var tierWork:Task<Void,Never>?
     func qualityTitle(_ code:Int) -> String {
         let label = Pai.quality[code] ?? String(code)
@@ -507,6 +572,8 @@ import MediaPlayer
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                vibration.clear()
+                vibrationFallback = nil
                 surfaceWatch = SurfaceWatch()
                 invalidateFoldPause()
                 resetBullets()
@@ -519,6 +586,41 @@ import MediaPlayer
     private(set) var parts: [Part] = []
     private(set) var chapters:[Chapter] = []
     private(set) var episodeGuide = EpisodeGuide()
+    private var reversedCollections:[String] = []
+    private var seasonKey:String? {
+        guard let source,episodeGuide.published.count > 1 else { return nil }
+        let id = episodeGuide.collectionID
+        return id > 0 ? "season:\(id)" : "video:\(source.bv)"
+    }
+    var reversedSeason:Bool {
+        guard let seasonKey else { return false }
+        return reversedCollections.contains(seasonKey)
+    }
+    func reverseSeason() {
+        guard let seasonKey else { return }
+        if let index = reversedCollections.firstIndex(of:seasonKey) {
+            reversedCollections.remove(at:index)
+        } else {
+            reversedCollections.append(seasonKey)
+            if reversedCollections.count > 128 { reversedCollections.removeFirst() }
+        }
+    }
+    var episodeSwipeID:UUID? {
+        guard inFullScreen,ready,!busy,!live,!offline,!audioOnly,!watchLater,!portraitPager,
+              !usingProjection,!controlsLocked,!inPictureInPicture,!requestingPicture,!storySwitching,
+              storyPrompt == nil,story == nil,!interruption.active,error == nil,playlist.isEmpty,
+              let source,source.episode == 0,source.interactive != true,episodeGuide.canSwipe,
+              let library,owner == library.account?.id,historyScope == library.historyScope,
+              library.activeVideo === self,!library.privacy.locked,
+              UserDefaults.standard.object(forKey:"collectionSwipeSwitchEnabled") as? Bool != false else { return nil }
+        return iteration
+    }
+    @ObservationIgnored private var episodeOffset:Double = 0
+    func slideEpisode(_ offset:Double) {
+        guard episodeOffset != offset else { return }
+        episodeOffset = offset
+        applyFrame(force:true)
+    }
     private(set) var busy = false
     private(set) var buffering = false
     private(set) var playing = false
@@ -564,7 +666,7 @@ import MediaPlayer
         guard let lastSponsorSkip,sponsorSegments.contains(lastSponsorSkip) else { return }
         // A normal seek re-arms automatic skips. Consume this one until the next user seek.
         movePlayhead(lastSponsorSkip.start,automatic:true)
-        sponsorCursor.consume(lastSponsorSkip,behavior:sponsorConfig.behavior(lastSponsorSkip.category))
+        sponsorCursor.consume(lastSponsorSkip,behavior:sponsorConfig.behavior(lastSponsorSkip))
         dismissSponsorSkip()
     }
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
@@ -894,7 +996,7 @@ import MediaPlayer
         let allowedZoom = !live && !audioOnly && !inPictureInPicture
         let zoom = allowedZoom ? zoomScale : 1
         let panX = zoom > 1.01 ? zoomPanX : 0
-        let panY = zoom > 1.01 ? zoomPanY : 0
+        let panY = (zoom > 1.01 ? zoomPanY : 0) + (inFullScreen && !inPictureInPicture ? episodeOffset : 0)
         guard force || lastGravity != next || abs(lastScale - scale) > 0.001 || abs(lastZoomScale - zoom) > 0.001 || abs(lastZoomPanX - panX) > 0.001 || abs(lastZoomPanY - panY) > 0.001 else { return }
         lastGravity = next
         lastScale = scale
@@ -1142,6 +1244,7 @@ import MediaPlayer
         }
     }
     private func interruptionBegan() {
+        vibration.pause()
         guard !interruption.active else { return }
         let wasPlaying = playing
         let intended = requestedPlay
@@ -1253,6 +1356,7 @@ import MediaPlayer
     func reloadAfterLogin() -> Bool {
         guard let library,let selected = source else { return true }
         if historyScope != library.historyScope || owner != library.account?.id {
+            reversedCollections = []
             queueRevision = nil; previousQueueKey = nil
             recommendations = []
         }
@@ -1287,6 +1391,7 @@ import MediaPlayer
         let keepPicture = continuing && !audioOnly && !replace && inPictureInPicture &&
             !requestingPicture && restoringID == nil && validPictureOwner &&
             input.interactive != true && library.pictureOwner?.controller === display && display?.player === player
+        if historyScope != library.historyScope || audioOnly { backgroundChoices.clear() }
         resetPlayback(keepingPicture:keepPicture)
         displacedIntent = nil
         if replace { discardFailedPlayers() }
@@ -1531,7 +1636,10 @@ import MediaPlayer
         if let response,!defaults.bool(forKey:"privateMode"),defaults.object(forKey:"remember") as? Bool != false,
            defaults.object(forKey:"cloudResume") as? Bool != false {
             remote = HistoryScope.resumeSeconds(response,cid:item.cid)
-            if !scope.separate && !audioOnly { preparedInfo = (item.key,response) }
+            if !scope.separate && !audioOnly {
+                preparedInfo = (item.key,response)
+                vibrationFallback = OfficialVibration.Source.supplemental(response,bv:item.bv,cid:item.cid) ?? vibrationFallback
+            }
         }
         let at = HistoryScope.initialPosition(local:startPosition(item),remote:remote,duration:duration)
         install(track:track,streams:result,jump:Double(at),autoplay:requestedPlay,selection:choice,prepared:main,preparedAudio:separate)
@@ -1863,6 +1971,7 @@ import MediaPlayer
     }
 
     private func finishRecovery(_ reason:String,code:Int) {
+        vibration.pause()
         monitor?.cancel(); monitor = nil
         tierWork?.cancel(); tierWork = nil
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
@@ -2057,6 +2166,7 @@ import MediaPlayer
         return true
     }
     private func discardFailedPlayers() {
+        vibration.pause()
         clearFailureObservers()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         finishToken = nil
@@ -2069,6 +2179,7 @@ import MediaPlayer
         }
         player = AVPlayer()
         sound = AVPlayer()
+        applyExitBehavior(.read())
         player.defaultRate = rate
         adjustVolume(0)
     }
@@ -2160,6 +2271,7 @@ import MediaPlayer
         sound.cancelPendingPrerolls()
         sound.replaceCurrentItem(with:nil)
         sound = AVPlayer()
+        applyExitBehavior(.read())
         player.allowsExternalPlayback = false
         sound.allowsExternalPlayback = false
         sound.isMuted = player.isMuted
@@ -2260,6 +2372,7 @@ import MediaPlayer
     }
     #endif
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil,preparedAudio:AVPlayerItem? = nil) {
+        vibration.pause()
         #if DEBUG && targetEnvironment(simulator)
         installedPosition = jump
         #endif
@@ -2297,11 +2410,12 @@ import MediaPlayer
         }
         let separate = !audioOnly && audio != nil
         player.allowsExternalPlayback = !separate
-        if !audioOnly {
-            let prefs = UserDefaults.standard
-            let background = prefs.object(forKey:"backgroundPlaybackEnabled") as? Bool ?? true
-            player.audiovisualBackgroundPlaybackPolicy = background && !prefs.bool(forKey:"stopPlaybackOnExit")
-                ? .continuesIfPossible : .pauses
+        let exit = PlaybackExitBehavior.read()
+        applyExitBehavior(exit)
+        // A queue can move to a different BV without a second scene change.
+        if !audioOnly,UIApplication.shared.applicationState == .background,
+           !sessionExit(exit).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture) {
+            requestedPlay = false
         }
         sound.allowsExternalPlayback = false
         let main = prepared ?? asset(audioOnly ? audio ?? video : video)
@@ -2361,6 +2475,7 @@ import MediaPlayer
            inspectLocalSeek(main,now:ProcessInfo.processInfo.systemUptime) { return false }
         if inFullScreen || zoomScale > 1.01 { applyFrame() }
         if inspectOutput(main) || switchStalledTrack(main) { return false }
+        syncVibration()
         if live {
             let elapsed = player.currentTime().seconds
             if elapsed.isFinite && elapsed >= 0 { clock = elapsed }
@@ -2371,7 +2486,8 @@ import MediaPlayer
             seek(Double(start) / 1000)
         }
         if !live && !sponsorSegments.isEmpty && pendingSeek == nil && !storySwitching {
-            let step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig)
+            let step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig,
+                                            advancing:player.timeControlStatus == .playing && player.rate > 0)
             applySponsorMute()
             if let row = step.skip {
                 seekPastSponsor(row)
@@ -2849,6 +2965,9 @@ import MediaPlayer
     }
     func setPlayerDetails(_ info:Wire, for key:String) {
         guard source?.key == key, !offline, !audioOnly,historyScope == library?.historyScope else { return }
+        if let source,let file = OfficialVibration.Source.supplemental(info,bv:source.bv,cid:source.cid) {
+            vibrationFallback = file
+        }
         chapters = Chapter.normalized(info["view_points"].list,duration:duration)
         refreshHighlights()
         let data = info["subtitle"]
@@ -2984,6 +3103,7 @@ import MediaPlayer
         updateNowPlaying()
     }
     func pause() {
+        vibration.pause()
         invalidateFoldPause()
         interruption.cancelResume()
         videoWatch.interrupt(); audioWatch.interrupt()
@@ -3036,6 +3156,7 @@ import MediaPlayer
         let fetch = readRemote && (reloadRemote || changed)
         if fetch || !readRemote { remoteSegments = [] }
         let token = iteration
+        let cached = offline ? localCopy : nil
         sponsorWork = Task { [weak self] in
             if fetch {
                 var bases = [config.activeServer]
@@ -3053,13 +3174,26 @@ import MediaPlayer
             }
             guard let self,!Task.isCancelled,self.iteration == token,self.draftTarget == context,
                   self.sponsorConfig == config else { return }
-            let local = library.query(item,duration:self.duration)
-            let rows = SponsorResolution.segments(remote:self.remoteSegments,local:local,config:config,duration:self.duration)
-            self.sponsorSegments = rows
-            let mode = config.markerMode ?? "all"
-            self.sponsorTracks = rows.filter { mode == "all" || (mode == "sponsor" && $0.category == "sponsor") }
-            if rows.isEmpty { self.sponsorCursor = SponsorCursor(); self.applySponsorMute() }
+            let rows:[SponsorSegment]
+            if let cached {
+                rows = await CacheTransfer.offlineSponsor(cached,config:config,library:library,duration:self.duration)
+                guard !Task.isCancelled,self.iteration == token,self.draftTarget == context,self.offline,
+                      self.localCopy?.id == cached.id,self.sponsorConfig == config else { return }
+            } else {
+                let local = library.query(item,duration:self.duration)
+                let visible = library.visible(self.remoteSegments,for:item,config:config)
+                rows = SponsorResolution.segments(remote:visible,local:local,config:config,duration:self.duration)
+            }
+            self.publishSponsorRows(rows)
         }
+    }
+    private func publishSponsorRows(_ rows:[SponsorSegment]) {
+        sponsorSegments = rows
+        let mode = sponsorConfig.markerMode ?? "all"
+        sponsorTracks = rows.filter { mode == "all" || (mode == "sponsor" && $0.category == "sponsor") }
+        if rows.isEmpty { sponsorCursor = SponsorCursor() }
+        else { sponsorCursor.retainMutes(at:clock,rows:rows) }
+        applySponsorMute()
     }
     // VideoAbLoopPolicy: A/B points survive track switches but not a new video.
     func setLoopA() {
@@ -3077,6 +3211,60 @@ import MediaPlayer
         abLoop = AbLoop()
         notice = "已关闭 AB 循环"
     }
+    func supplementSponsor(for expected:SponsorDraftTarget,config:SponsorBlockConfig) async throws -> String {
+        guard offline,expected == draftTarget,let cached = localCopy,let library,!library.privacy.locked,
+              !UserDefaults.standard.bool(forKey:"privateMode"),config == SponsorBlock.config(),
+              library.stored.contains(where:{ $0.id == cached.id && $0.createdAt == cached.createdAt }) else {
+            throw Failure("无法识别当前分 P，未请求空降片段")
+        }
+        let token = iteration
+        let wifi = UserDefaults.standard.bool(forKey:"cacheWifi")
+        let data = try await CacheTransfer.supplement(cached,config:config,wifi:wifi)
+        try Task.checkCancellation()
+        guard offline,iteration == token,draftTarget == expected,localCopy?.id == cached.id,
+              config == SponsorBlock.config(),!library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode"),
+              wifi == UserDefaults.standard.bool(forKey:"cacheWifi"),
+              let index = library.stored.firstIndex(where:{ $0.id == cached.id }),
+              library.stored[index].createdAt == cached.createdAt else { throw CancellationError() }
+        guard let data else { return "当前服务器的空降片段已保存在本机" }
+        localCopy = try CacheTransfer.installSponsor(data,for:cached,current:library.stored[index],config:config) { saved in
+            var next = library.stored
+            next[index] = saved
+            try LibraryFiles.write(next,name:"offline.json")
+            library.stored = next
+        }
+        refreshSponsor()
+        return "本集空降数据已保存"
+    }
+
+    // Unlike a community downvote, hiding a row only writes the local suppression list.
+    func hideCachedSponsor(_ row:SponsorSegment,for expected:SponsorDraftTarget?) {
+        guard let expected,draftTarget == expected,offline,sponsorSegments.contains(row),
+              let item = source,item.cid > 0,sponsorConfig == SponsorBlock.config(),
+              row.canHideCached(sponsorConfig,offline:offline) else { return }
+        saveSponsorDecision(false,marker:row,item:item,target:expected)
+    }
+
+    private func saveSponsorDecision(_ up:Bool,marker:SponsorSegment,item:Media,target:SponsorDraftTarget) {
+        let length = duration
+        Task { [weak self] in
+            do {
+                try await SponsorStore.shared.edit { value,now in
+                    if up {
+                        let draft = SponsorSegmentDraft(startMs:marker.startMs,endMs:marker.endMs,
+                                                       category:marker.category,actionType:marker.action)
+                        try value.save([draft],for:item,duration:length,now:now,confirm:true)
+                    } else {
+                        value.suppress(marker,for:item,now:now)
+                    }
+                }
+                guard let self,self.draftTarget == target else { return }
+                self.refreshSponsor()
+                self.notice = up ? "已在本机确认片段" : "已在本机屏蔽片段"
+            } catch { if self?.draftTarget == target { self?.notice = error.localizedDescription } }
+        }
+    }
+
     func voteSponsor(_ up: Bool, row: SponsorSegment? = nil) {
         guard let marker = row ?? sponsorMarker, sponsorSegments.contains(marker),
               let item = source, let target = draftTarget else { return }
@@ -3084,23 +3272,7 @@ import MediaPlayer
         guard config.enabled else { return }
         if marker.local {
             guard config.localEnabled else { return }
-            let length = duration
-            Task { [weak self] in
-                do {
-                    try await SponsorStore.shared.edit { value,now in
-                        if up {
-                            let draft = SponsorSegmentDraft(startMs:marker.startMs,endMs:marker.endMs,
-                                                           category:marker.category,actionType:marker.action)
-                            try value.save([draft],for:item,duration:length,now:now,confirm:true)
-                        } else {
-                            value.suppress(marker,for:item,now:now)
-                        }
-                    }
-                    guard let self,self.draftTarget == target else { return }
-                    self.refreshSponsor()
-                    self.notice = up ? "已在本机确认片段" : "已在本机屏蔽片段"
-                } catch { if self?.draftTarget == target { self?.notice = error.localizedDescription } }
-            }
+            saveSponsorDecision(up,marker:marker,item:item,target:target)
             return
         }
         guard config.canReadServer(offline:offline),config == sponsorConfig else { return }
@@ -3201,7 +3373,7 @@ import MediaPlayer
     // The manual/marker banner action.
     func skipSponsorNow() {
         guard let marker = sponsorMarker else { return }
-        sponsorCursor.consume(marker,behavior:sponsorConfig.behavior(marker.category))
+        sponsorCursor.consume(marker,behavior:sponsorConfig.behavior(marker))
         seekPastSponsor(marker)
     }
     private func seekPastSponsor(_ marker:SponsorSegment) {
@@ -3228,6 +3400,7 @@ import MediaPlayer
         lastCorrection = ProcessInfo.processInfo.systemUptime
         clock = max(0, duration > 0 ? min(duration, value) : value)
         requestedTime = clock
+        if let ms = Int(exactly:(clock*1000).rounded(.down)) { vibration.seek(to:ms) }
         let position = CMTime(seconds: clock, preferredTimescale: 600)
         let ticket = UUID()
         invalidateBulletTouch()
@@ -3293,6 +3466,7 @@ import MediaPlayer
         lastSaved = Int(clock)
     }
     private func ended() {
+        vibration.pause()
         #if DEBUG && targetEnvironment(simulator)
         if inlineProbe { inlineEnded = true }
         #endif
@@ -3317,8 +3491,8 @@ import MediaPlayer
         }
         let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
         let entries = playlist.isEmpty && !offline && !watchLater && source.interactive != true
-            ? episodeGuide.continuation(source) : playlist
-        let current = PlayerRemoteSession.playlistIndex(of:source,in:entries)
+            ? episodeGuide.continuation(source,reversed:reversedSeason) : playlist
+        let current = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
         let advance = source.episode > 0 ? "continueParts" : "continueList"
         let next = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:current,count:entries.count,
                              autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:advance),
@@ -3339,6 +3513,8 @@ import MediaPlayer
         }
     }
     func stop() {
+        backgroundChoices.clear()
+        reversedCollections = []
         if library?.activeVideo === self { library?.activeVideo = nil }
         if let current = library?.mini,current.engine === self {
             _ = seat.take(current.id,detail:nil)
@@ -3357,6 +3533,9 @@ import MediaPlayer
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false) {
+        vibration.clear()
+        vibrationFallback = nil
+        fullscreenTools?.cancelEpisode()
         portraitEnd = nil
         releaseRemote()
         invalidateFoldPause()
@@ -3619,10 +3798,10 @@ import MediaPlayer
                 return .part(cid)
             }
         }
-        let entries = playlist.isEmpty && !watchLater && !offline ? episodeGuide.continuation(source) : playlist
+        let entries = playlist.isEmpty && !watchLater && !offline ? episodeGuide.continuation(source,reversed:reversedSeason) : playlist
         let looping = CompletionChoice(rawValue:UserDefaults.standard.integer(forKey:"completionChoice")) == .loop
-        if let i = PlayerRemoteSession.adjacent(current:PlayerRemoteSession.playlistIndex(of:source,in:entries),
-                                                count:entries.count,next:next,wrap:looping),
+        let index = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
+        if let i = PlayerRemoteSession.adjacent(current:index,count:entries.count,next:next,wrap:looping),
            entries[i].key != source.key,
            !offline || library.stored.contains(where:{ $0.id == entries[i].key }) {
             return .video(entries[i],back:false)
@@ -3800,8 +3979,89 @@ private final class DelayedSample:NSObject,AVAssetResourceLoaderDelegate {
 }
 
 extension Transport {
-    // Use the already playing pinned upstream cache. No server, settings or library write.
-    func exerciseSponsorPlayback() async throws {
+    // Only a fresh guest simulator fixture may add a temporary attachment.
+    // Re-read it with the cache reader used by a real disconnected player.
+    private func exerciseOfflineSnapshot(_ item:Media) async throws -> String {
+        guard SampleTransfer.enabled,var copy = localCopy,copy.id == item.key,
+              copy.resources != nil,copy.resources?.hasSponsorSnapshot != true,
+              item.key == SampleTransfer.sample.key,offline,!playing,abs(clock-12) < 0.3
+        else { throw Failure("需要暂停的离线双轨样本") }
+        let row = SponsorSegment(start:10,end:13,category:"jumpscare",action:"mute",uuid:"offline-sample")
+        var config = SponsorBlockConfig()
+        config.enabled = true
+        config.dataSourceMode = .remoteOnly
+        config.userID = String(repeating:"Z",count:32)
+        config.behaviors["jumpscare"] = SponsorBehavior.automatic.rawValue
+        guard let bytes = OfflineSponsorPolicy.encode([row],for:item,config:config) else {
+            throw Failure("离线片段写入数据无效")
+        }
+        let file = copy.folder.appendingPathComponent(OfflineSponsorPolicy.file)
+        try bytes.write(to:file,options:.withoutOverwriting)
+        let prior = sponsorConfig
+        defer {
+            try? FileManager.default.removeItem(at:file)
+            sponsorConfig = prior
+            publishSponsorRows([])
+        }
+        copy.resources?.hasSponsorSnapshot = true
+        let library = LocalSponsorLibrary()
+        let rows = await CacheTransfer.offlineSponsor(copy,config:config,library:library,duration:duration)
+        guard rows == [row],!config.canReadServer(offline:true) else { throw Failure("未读回离线片段") }
+        sponsorConfig = config
+        publishSponsorRows(rows)
+        for _ in 0..<40 {
+            if sponsorMuted { break }
+            try await Task.sleep(for:.milliseconds(80))
+        }
+        guard sponsorMuted,player.volume == 0,sound.volume == 0,!playing else { throw Failure("缓存静音片段未生效") }
+        let muted = [player.volume,sound.volume].filter { $0 == 0 }.count
+        var changed = config
+        changed.serverURL = SponsorBlock.backupBase
+        let ignored = await CacheTransfer.offlineSponsor(copy,config:changed,library:library,duration:duration)
+        sponsorConfig = changed
+        publishSponsorRows(ignored)
+        let restored = [player.volume,sound.volume].filter { abs($0-0.45) < 0.01 }.count
+        guard ignored.isEmpty,!sponsorMuted,restored == 2,!playing else { throw Failure("更换服务后旧静音未解除") }
+        try Data("{".utf8).write(to:file,options:.atomic)
+        let corrupt = await CacheTransfer.offlineSponsor(copy,config:config,library:library,duration:duration)
+        guard corrupt.isEmpty,abs(clock-12) < 0.3,player.rate == 0,sound.rate == 0 else {
+            throw Failure("损坏的离线片段影响了播放")
+        }
+        let supplement = try await exerciseSupplement(copy,config:config,bytes:bytes,expected:rows)
+        return "Snapshot pid=\(ProcessInfo.processInfo.processIdentifier) bytes=\(bytes.count) rows=\(rows.count) changed=\(ignored.count) corrupt=\(corrupt.count) muted=\(muted) restored=\(restored). " + supplement
+    }
+
+    private func exerciseSupplement(_ copy:SavedVideo,config:SponsorBlockConfig,bytes:Data,
+                                    expected:[SponsorSegment]) async throws -> String {
+        enum IndexFailure:Error { case simulated }
+        let oldFile = copy.folder.appendingPathComponent(OfflineSponsorPolicy.attachment(copy))
+        var attempted:URL?
+        do {
+            _ = try CacheTransfer.installSponsor(bytes,for:copy,current:copy,config:config) { staged in
+                attempted = staged.folder.appendingPathComponent(OfflineSponsorPolicy.attachment(staged))
+                throw IndexFailure.simulated
+            }
+            throw Failure("索引写入失败时不应发布新附件")
+        } catch IndexFailure.simulated {}
+        guard let attempted,!FileManager.default.fileExists(atPath:attempted.path),
+              try Data(contentsOf:oldFile) == Data("{".utf8) else { throw Failure("索引失败后未保留旧附件") }
+        var savedRevision:UUID?
+        let next = try CacheTransfer.installSponsor(bytes,for:copy,current:copy,config:config) {
+            savedRevision = $0.resources?.sponsorRevision
+        }
+        let newFile = next.folder.appendingPathComponent(OfflineSponsorPolicy.attachment(next))
+        defer { try? FileManager.default.removeItem(at:newFile) }
+        let deny = SponsorSegmentLoader(sender:{ _ in throw Failure("已补齐的缓存不应重复联网") })
+        let duplicate = try await CacheTransfer.supplement(next,config:config,wifi:true,loader:deny)
+        let saved = await CacheTransfer.offlineSponsor(next,config:config,library:LocalSponsorLibrary(),duration:duration)
+        guard savedRevision != nil,savedRevision == next.resources?.sponsorRevision,duplicate == nil,
+              !FileManager.default.fileExists(atPath:oldFile.path),saved == expected,
+              abs(clock-12) < 0.3,!playing else { throw Failure("补齐后缓存、播放位置或状态不一致") }
+        return "Supplement saved=\(saved.count) rollback=1 repeat=0."
+    }
+
+    // No server calls or changes to user settings or the persistent cache index.
+    func exerciseSponsorPlayback() async throws -> String {
         guard SampleTransfer.enabled,offline,source?.key == SampleTransfer.sample.key,hasSeparateAudio,
               let item = source,library?.account == nil,!sponsorConfig.enabled else {
             throw Failure("需要新的访客离线双轨环境")
@@ -3835,6 +4095,8 @@ extension Transport {
               player.volume == 0,sound.volume == 0 else { throw Failure("未在原位置静音两条音轨") }
         adjustVolume(0.45 - volume)
         guard sound.volume == 0,player.volume == 0 else { throw Failure("调节音量不应解除片段静音") }
+        setUserMute(true)
+        defer { setUserMute(false) }
         seek(12)
         for _ in 0..<90 {
             try await Task.sleep(for:.milliseconds(110))
@@ -3842,6 +4104,9 @@ extension Transport {
         }
         guard !sponsorMuted,abs(player.volume-0.45) < 0.01,abs(sound.volume-0.45) < 0.01,
               abs(clock-12) < 0.3,!playing else { throw Failure("跳出片段后音量或暂停状态不一致") }
+        guard player.isMuted,sound.isMuted,userMuted else { throw Failure("片段结束时未保留手动静音") }
+        setUserMute(false)
+        let attachment = try await exerciseOfflineSnapshot(item)
         let row = SponsorSegment(start:14,end:19,category:"sponsor",action:"skip",uuid:"local-undo",local:true)
         sponsorConfig.skipToast = true
         sponsorConfig.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
@@ -3849,9 +4114,18 @@ extension Transport {
         seek(15)
         for _ in 0..<90 {
             try await Task.sleep(for:.milliseconds(110))
-            if pendingSeek == nil,lastSponsorSkip == row,abs(clock-19) < 0.3 { break }
+            if pendingSeek == nil,abs(clock-15) < 0.3 { break }
         }
-        guard lastSponsorSkip == row,abs(clock-19) < 0.3,!playing else { throw Failure("片段自动跳过或提示失败") }
+        try await Task.sleep(for:.milliseconds(650))
+        guard pendingSeek == nil,lastSponsorSkip == nil,abs(clock-15) < 0.3,!playing,
+              player.rate == 0,sound.rate == 0 else { throw Failure("暂停定位时意外自动跳过片段") }
+        play()
+        for _ in 0..<90 {
+            try await Task.sleep(for:.milliseconds(80))
+            if pendingSeek == nil,lastSponsorSkip == row,abs(clock-19) < 0.5 { break }
+        }
+        pause()
+        guard pendingSeek == nil,lastSponsorSkip == row,abs(clock-19) < 0.5,!playing else { throw Failure("恢复播放后未自动跳到片段末尾") }
         undoSponsorSkip()
         for _ in 0..<90 {
             try await Task.sleep(for:.milliseconds(110))
@@ -3862,7 +4136,7 @@ extension Transport {
         play()
         for _ in 0..<90 {
             try await Task.sleep(for:.milliseconds(110))
-            if hasAdvancingTracks,clock > 14.4,clock < 19,lastSponsorSkip == nil { return }
+            if hasAdvancingTracks,clock > 14.4,clock < 19,lastSponsorSkip == nil { return attachment }
         }
         throw Failure("片段测试后无法继续双轨播放")
     }
@@ -4239,8 +4513,123 @@ extension Transport {
         }
         guard firstFrame,hasAdvancingTracks,clock > 6.5,quality == 16 else { throw Failure("缓存测试后无法恢复双轨播放") }
         let discovery = try await exerciseQualityDiscovery()
-        return starts.sessions + " " + output + " " + discovery + " " + starts.faults + " " + flac
+        let pulses = try await exerciseVibration()
+        let exitTrace = try await exerciseExitBehavior()
+        return [starts.sessions,output,discovery,starts.faults,flac,pulses,exitTrace].joined(separator:" ")
     }
+
+    // Simulate the phase input, not AVPlayer. Keep both original items and
+    // verify an explicit pause survives all five preference changes.
+    private func exerciseExitBehavior() async throws -> String {
+        guard hasAdvancingTracks,let video = player.currentItem,let audio = sound.currentItem,
+              !inPictureInPicture,!requestingPicture,!audioOnly else { throw Failure("退出策略测试需要双轨播放") }
+        let prior = PlaybackExitBehavior.read()
+        defer { applyExitBehavior(prior) }
+        let commands = playCommands
+        let continuing = PlaybackExitBehavior.allCases.filter { $0 != .stop }
+        for mode in continuing {
+            applyExitBehavior(mode,backgrounded:true)
+            guard player.audiovisualBackgroundPlaybackPolicy == .continuesIfPossible,
+                  sound.audiovisualBackgroundPlaybackPolicy == .continuesIfPossible,playing,requestedPlay else {
+                throw Failure("后台模式误停了播放")
+            }
+        }
+        applyExitBehavior(.stop,backgrounded:true)
+        for _ in 0..<40 {
+            if pendingSeek == nil,audioSeek == nil,player.rate == 0,sound.rate == 0 { break }
+            try await Task.sleep(for:.milliseconds(50))
+        }
+        let a = video.currentTime().seconds,b = audio.currentTime().seconds
+        guard !playing,!requestedPlay,player.audiovisualBackgroundPlaybackPolicy == .pauses,
+              sound.audiovisualBackgroundPlaybackPolicy == .pauses,a.isFinite,b.isFinite,
+              a > 0,b > 0,abs(a-b) < 0.05 else { throw Failure("退出停止模式没有同时暂停两轨") }
+        for mode in PlaybackExitBehavior.allCases { applyExitBehavior(mode) }
+        try await Task.sleep(for:.milliseconds(650))
+        let extra = playCommands-commands
+        guard player.currentItem === video,sound.currentItem === audio,extra == 0,!playing,!requestedPlay,
+              player.rate == 0,sound.rate == 0,abs(a-video.currentTime().seconds) < 0.05,
+              abs(b-audio.currentTime().seconds) < 0.05 else { throw Failure("切换离开播放页设置改变了暂停状态") }
+        applyExitBehavior(prior)
+        play()
+        for _ in 0..<60 {
+            if hasAdvancingTracks,video.currentTime().seconds > a+0.15,audio.currentTime().seconds > b+0.15 { break }
+            try await Task.sleep(for:.milliseconds(80))
+        }
+        let resumes = playCommands-commands
+        guard hasAdvancingTracks,resumes == 1,video.currentTime().seconds > a+0.15,audio.currentTime().seconds > b+0.15
+        else { throw Failure("切换离开播放页设置后手动恢复未正常起播") }
+        let v = Int((a*1000).rounded()),s = Int((b*1000).rounded())
+        return "Exit pid=\(ProcessInfo.processInfo.processIdentifier) simulated=1 modes=\(PlaybackExitBehavior.allCases.count) keep=\(continuing.count) paused=\(v)/\(s) plays=\(extra) resumed=\(resumes)."
+    }
+
+    // Actual AVPlayer clocks and task cancellation. Only the track response
+    // and the actuator are replaced on Simulator.
+    private func exerciseVibration() async throws -> String {
+        typealias Source = OfficialVibration.Source
+        guard let url = Source.file("https://i0.hdslb.com/bfs/vibration/fixture.he"),
+              let a = Source(bv:"BV0000000001",cid:1,primary:url,fallback:nil),
+              let b = Source(bv:"BV0000000001",cid:2,primary:url,fallback:nil),
+              vibrationPosition() != nil,hasAdvancingTracks else { throw Failure("振动时钟不可用") }
+        let probe = OfficialVibrationPlayer()
+        defer { probe.clear() }
+        var reads = 0
+        var staleReturned = false
+        var notices = 0
+        var stops = 0
+        var positions:[Int] = []
+        var scheduled = -1
+        probe.record = { [weak self] event in
+            if let event {
+                scheduled = event.ms
+                positions.append(self?.vibrationPosition() ?? -1)
+            } else { stops += 1 }
+        }
+        probe.fixture = { [weak self] _ in
+            reads += 1
+            if reads == 1 {
+                try? await Task.sleep(for:.seconds(15))
+                staleReturned = true
+                return [.init(ms:0,duration:0,intensity:0.1,sharpness:0.1)]
+            }
+            guard let point = self?.vibrationPosition() else { return [] }
+            let json = #"{"Pattern":[{"Type":"continuous","RelativeTime":\#(point+240),"Duration":600}]}"#
+            return OfficialVibration.timeline(Data(json.utf8))
+        }
+        func attach(_ target:Source) {
+            probe.load(target,position:{ [weak self] in self?.vibrationPosition() },
+                       notify:{ notices += 1 })
+        }
+        attach(a)
+        for _ in 0..<50 {
+            if reads == 1 { break }
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        guard reads == 1 else { throw Failure("未开始加载第一条振动轨") }
+        attach(b)
+        attach(b)
+        for _ in 0..<120 {
+            if !positions.isEmpty && staleReturned { break }
+            try await Task.sleep(for:.milliseconds(28))
+        }
+        guard let hit = positions.first,positions.count == 1,(0...250).contains(hit-scheduled),
+              staleReturned,reads == 2,notices == 1,probe.source == b,hasAdvancingTracks
+        else { throw Failure("振动触发异常 \(reads)/\(notices) 计划 \(scheduled) 实际 \(positions)") }
+        pause()
+        try await Task.sleep(for:.milliseconds(250))
+        guard stops == 1,positions.count == 1,vibrationPosition() == nil,player.rate == 0,sound.rate == 0
+        else { throw Failure("暂停时仍在触发振动") }
+        probe.clear()
+        play()
+        for _ in 0..<60 {
+            if hasAdvancingTracks,let current = vibrationPosition(),current > hit+150 { break }
+            try await Task.sleep(for:.milliseconds(80))
+        }
+        guard hasAdvancingTracks,let after = vibrationPosition(),after > hit+150,
+              probe.source == nil,positions.count == 1,notices == 1,stops == 1
+        else { throw Failure("清除振动轨后双轨播放或事件计数异常") }
+        return "Vibration pid=\(ProcessInfo.processInfo.processIdentifier) simulated=1 cid=\(a.cid)>\(b.cid) reads=\(reads) stale=0 times=\(scheduled)/\(hit)/\(after) hits=\(positions.count) stops=\(stops) notices=\(notices)."
+    }
+
     private func exerciseQualityDiscovery() async throws -> String {
         let initial = try Streams(Wire(["support_formats":[["quality":120],["quality":80],["quality":64]],
             "dash":["duration":30,"video":[["id":120,"codecs":"avc1","baseUrl":"https://fixture.invalid/120"]],

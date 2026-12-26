@@ -534,9 +534,9 @@ struct DetailPlayer: View {
     @State private var token:UUID
     @State private var restoring:Bool
     @State private var miniRequest:Bool?
-    @AppStorage("miniPlayerMode") private var miniMode = 0
+    private var exitSelection = PlaybackExitSelection()
     private var preferPicture:Bool {
-        (MiniPlayerMode(rawValue:miniMode) ?? .off).preferSystem(supported:engine.canRequestPicture)
+        exitSelection.value.miniMode.preferSystem(supported:engine.canRequestPicture)
     }
     private func requestWindow() {
         if preferPicture { engine.requestPicture() }
@@ -884,11 +884,20 @@ struct DetailPlayer: View {
                 }
             }
     }
+    // A system pop does not call leaveVideo(). Route the navigation
+    // button through it only when a native player can hand off to a mini.
+    // An unrelated disappearance must never be treated as a back action.
+    private var routesMiniBack:Bool {
+        !custom && finishRestore == nil &&
+            engine.sessionExit(exitSelection.value).allowsMini(active:engine.supportsMini,
+                navigating:relatedRoute != nil || descriptionRoute != nil,explicit:false)
+    }
     private var playbackNavigation:some View {
-        playbackLayout.toolbar {
-            if !custom,finishRestore != nil {
-                ToolbarItem(placement:.cancellationAction) {
-                    Button("返回") { leaveVideo() }
+        playbackLayout.navigationBarBackButtonHidden(routesMiniBack).toolbar {
+            if !custom,finishRestore != nil || routesMiniBack {
+                ToolbarItem(placement:.topBarLeading) {
+                    Button { leaveVideo() } label: { Label("返回",systemImage:"chevron.backward") }
+                        .accessibilityIdentifier("player-native-back")
                 }
             }
             if let url = entry.link {
@@ -1260,13 +1269,15 @@ struct DetailPlayer: View {
                     .padding(.leading,12).padding(.bottom,62)
             } else if let marker = engine.sponsorMarker,!engine.controlsLocked,engine.storyPrompt == nil,engine.error == nil {
                 HStack(spacing: 10) {
-                    Text(SponsorBlock.category(marker.category)?.title ?? "社区片段")
+                    Text(marker.chapter ? "章节 · " + marker.title : marker.title)
                         .font(.caption).foregroundStyle(.white)
                     Button("跳过") { engine.skipSponsorNow() }.buttonStyle(.bordered)
-                    Button { engine.voteSponsor(true) } label: { Image(systemName:"hand.thumbsup") }
-                        .buttonStyle(.borderless).foregroundStyle(.white).accessibilityLabel("片段有帮助")
-                    Button { engine.voteSponsor(false) } label: { Image(systemName:"hand.thumbsdown") }
-                        .buttonStyle(.borderless).foregroundStyle(.white).accessibilityLabel("片段没有帮助")
+                    if marker.allowsFeedback(offline:engine.offline) {
+                        Button { engine.voteSponsor(true) } label: { Image(systemName:"hand.thumbsup") }
+                            .buttonStyle(.borderless).foregroundStyle(.white).accessibilityLabel("片段有帮助")
+                        Button { engine.voteSponsor(false) } label: { Image(systemName:"hand.thumbsdown") }
+                            .buttonStyle(.borderless).foregroundStyle(.white).accessibilityLabel("片段没有帮助")
+                    }
                 }.padding(8).background(.black.opacity(0.72),in:.rect(cornerRadius:10))
                     .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing)
                     .padding(.trailing,12).padding(.top,custom ? 44 : 10)
@@ -1612,6 +1623,7 @@ struct DetailPlayer: View {
                 if !custom { RateAction(engine:engine) }
             }
             Menu {
+                SessionBackgroundControls(engine:engine)
                 if engine.canRequestPicture {
                     Button { engine.requestPicture() } label: { Label("桌面画中画",systemImage:"pip.enter") }
                 }
@@ -2209,7 +2221,8 @@ extension DetailPlayer {
                                         PlaybackCheck.report("Fixture projection failed " + ((error as? Failure)?.message ?? "media") + " " + engine.playbackDiagnostics,name:"fixture")
                                         return
                                     }
-                                    do { try await engine.exerciseSponsorPlayback() }
+                                    let snapshot:String
+                                    do { snapshot = try await engine.exerciseSponsorPlayback() }
                                     catch {
                                         PlaybackCheck.report("Sponsor mute test failed " + error.localizedDescription + " " + engine.playbackDiagnostics,name:"fixture")
                                         return
@@ -2220,7 +2233,7 @@ extension DetailPlayer {
                                         PlaybackCheck.report("Ambient failed " + ((error as? Failure)?.message ?? "media") + " " + engine.playbackDiagnostics,name:"fixture")
                                         return
                                     }
-                                    PlaybackCheck.report("Fixture passed: local sponsor two-track mute, volume restore and undo skip, BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump and 1.25x seek, projection and local restore. " + ambient + " " + engine.playbackDiagnostics,name:"fixture")
+                                    PlaybackCheck.report("Fixture passed: local sponsor two-track mute, volume restore and undo skip, BiliPai 30s MP4, M4A, two SRT exports, local video, audio, resume, chapter jump and 1.25x seek, projection and local restore. " + ambient + " " + snapshot + " " + engine.playbackDiagnostics,name:"fixture")
                                     return
                                 }
                                 PlaybackCheck.report("Playback passed: public video, pause, seek and 1.25x resume. " + engine.playbackDiagnostics)

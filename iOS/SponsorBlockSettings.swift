@@ -23,6 +23,20 @@ struct SponsorBlockSettings: View {
                                                          set:{config.contributionEnabled = $0}))
                 }
                 NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView() }
+                if config.localEnabled {
+                    Toggle("离线时根据章节提示空降",isOn:Binding(get:{
+                        config.localAutoDetectEnabled != false && config.localDetectChaptersEnabled != false
+                    },set:{
+                        if $0 { config.localAutoDetectEnabled = true }
+                        config.localDetectChaptersEnabled = $0
+                    }))
+                    .accessibilityIdentifier("sponsor-offline-chapters")
+                    if config.localAutoDetectEnabled != false,config.localDetectChaptersEnabled != false {
+                        Toggle("章节识别结果仅手动跳过",isOn:Binding(get:{
+                            config.localLowConfidenceManualOnly != false
+                        },set:{config.localLowConfidenceManualOnly = $0}))
+                    }
+                }
                 Picker("进度条标记",selection:Binding(get:{config.markerMode ?? "all"},set:{config.markerMode = $0})) {
                     Text("全部片段").tag("all")
                     Text("仅赞助").tag("sponsor")
@@ -32,7 +46,7 @@ struct SponsorBlockSettings: View {
                 Stepper("最短跳过时长 \(config.minimumSeconds ?? 0) 秒",
                         value:Binding(get:{Int(config.minimum)},set:{config.minimumSeconds = $0}),in:0...300)
             } footer: {
-                Text("仅本地时不连接社区服务器。远程优先会用本地标注和 UP 主规则补充未覆盖区间。离线播放只读本机。打开列表标记后，会按片段来源查询可见视频是否含赞助片段。旧版自定义服务器需要发送 BV 号。")
+                Text("仅本地时不连接社区服务器。远程优先会用本地标注和 UP 主规则补充未覆盖区间。选择社区来源后，新下载会保存当前分 P 的片段。离线播放仅使用相同服务器的缓存。没有可用的社区片段时，可按本地章节标题提示，识别可能有误。打开列表标记后，会按片段来源查询可见视频是否含赞助片段。旧版自定义服务器需要发送 BV 号。")
             }
             if config.mode != .localOnly {
                 Section("服务器") {
@@ -156,6 +170,9 @@ struct SponsorBlockCompose: View {
     @State private var original: [SponsorFields] = []
     @State private var restored = false
     @State private var target: SponsorDraftTarget?
+    @State private var supplement:UUID?
+    @State private var supplementMessage:String?
+    @AppStorage("privateMode") private var privateMode = false
     @State private var defaultEnd = ""
     @State private var message: String?
     @State private var busy = false
@@ -182,6 +199,33 @@ struct SponsorBlockCompose: View {
                     NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView(current:engine.source) }
                     if !engine.sponsorSegments.isEmpty {
                         NavigationLink("本集片段 · \(engine.sponsorSegments.count)") { segmentList }
+                    }
+                    if engine.offline,!config.activeServer.isEmpty,!privateMode,let target {
+                        Button {
+                            supplementMessage = nil
+                            supplement = UUID()
+                        } label: {
+                            HStack {
+                                Text("联网补齐本集空降片段")
+                                if supplement != nil { ProgressView() }
+                            }
+                        }
+                        .accessibilityIdentifier("offline-sponsor-supplement")
+                        .disabled(supplement != nil)
+                        .task(id:supplement) {
+                            guard let request = supplement else { return }
+                            defer { if supplement == request { supplement = nil } }
+                            do {
+                                let result = try await engine.supplementSponsor(for:target,config:config)
+                                if !Task.isCancelled { supplementMessage = result }
+                            } catch is CancellationError {
+                                if !Task.isCancelled { supplementMessage = "播放或设置已变化，未写入" }
+                            } catch {
+                                if !Task.isCancelled { supplementMessage = "补齐失败，已保留原缓存。 " + error.localizedDescription }
+                            }
+                        }
+                        Text(supplementMessage ?? "沿用下载网络设置，仅补齐片段。默认服务器不可用时可能访问备用服务器。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 } footer: {
                     Text("同一账号、视频与分 P 内，关闭后 5 分钟可继续编辑。未手动设置的结束时间随重开时的进度更新。")
@@ -237,12 +281,15 @@ struct SponsorBlockCompose: View {
                 VStack(alignment:.leading,spacing:8) {
                     Text(row.descriptionText).font(.subheadline)
                     HStack(spacing:16) {
-                        Text(row.rule ? "UP 规则" : (row.local ? "本地" : "社区")).font(.caption).foregroundStyle(.secondary)
+                        Text(row.sourceLabel(offline:engine.offline)).font(.caption).foregroundStyle(.secondary)
                         if row.action != "full" { Button("定位") { engine.seek(row.start); dismiss() } }
                         Spacer()
-                        if !row.uuid.isEmpty {
+                        if row.allowsFeedback(offline:engine.offline) {
                             Button(row.local ? "确认" : "赞") { engine.voteSponsor(true,row:row) }
                             Button(row.local ? "屏蔽" : "踩") { engine.voteSponsor(false,row:row) }
+                        } else if row.canHideCached(config,offline:engine.offline) {
+                            Button("本机屏蔽") { engine.hideCachedSponsor(row,for:target) }
+                                .accessibilityHint("仅在本机隐藏，可在本地片段库恢复")
                         }
                     }
                 }.buttonStyle(.borderless)

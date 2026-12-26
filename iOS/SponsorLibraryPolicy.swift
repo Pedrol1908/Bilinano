@@ -57,12 +57,21 @@ extension LocalSponsorLibrary {
         }
     }
 
+    func visible(_ rows:[SponsorSegment],for item:Media,config:SponsorBlockConfig) -> [SponsorSegment] {
+        guard config.localEnabled,!suppressed.isEmpty else { return rows }
+        let relevant = suppressed.filter { $0.bvid == item.bv && ($0.cid == 0 || item.cid == 0 || $0.cid == item.cid) }
+        guard !relevant.isEmpty else { return rows }
+        return rows.filter { !LocalSponsorPolicy.isSuppressed(relevant,bvid:item.bv,cid:item.cid,segment:$0) }
+    }
+
     mutating func suppress(_ row: SponsorSegment, for item: Media, now: Int) {
-        guard row.local,!item.bv.isEmpty,item.cid > 0 else { return }
+        guard !row.uuid.trimmed.isEmpty,!item.bv.isEmpty,item.cid > 0 else { return }
         let key = LocalSponsorPolicy.fingerprint(category:row.category,startMs:row.startMs,endMs:row.endMs)
-        segments.removeAll { $0.id == row.uuid && $0.bvid == item.bv && ($0.cid == 0 || $0.cid == item.cid) }
+        if row.local {
+            segments.removeAll { $0.id == row.uuid && $0.bvid == item.bv && ($0.cid == 0 || $0.cid == item.cid) }
+        }
         suppressed.removeAll { $0.bvid == item.bv && $0.cid == item.cid && $0.fingerprint == key }
-        suppressed.insert(SuppressedSponsorSegment(bvid:item.bv,cid:item.cid,segmentId:row.uuid,
+        suppressed.insert(SuppressedSponsorSegment(bvid:item.bv,cid:item.cid,segmentId:row.uuid,localID:row.local,
                                                    fingerprint:key,createdAtMs:now),at:0)
         suppressed = Array(suppressed.prefix(LocalSponsorPolicy.suppressedLimit))
     }
@@ -186,6 +195,7 @@ enum SponsorResolution {
                 let longA = !a.coversRange || a.end-a.start >= config.minimum
                 let longB = !b.coversRange || b.end-b.start >= config.minimum
                 if longA != longB { return longA }
+                if a.chapter != b.chapter { return !a.chapter }
                 if a.rule != b.rule { return !a.rule }
                 return a.start < b.start
             }
@@ -213,30 +223,35 @@ struct SponsorCursor {
     var shouldMute:Bool { !muted.isEmpty }
     mutating func seek(_ time:Double,rows:[SponsorSegment]) {
         for row in rows where time <= row.end { consumed.remove(row.identity) }
-        muted = muted.filter { id in rows.contains { $0.identity == id && time >= $0.start && time < $0.end } }
+        retainMutes(at:time,rows:rows)
+    }
+    mutating func retainMutes(at time:Double,rows:[SponsorSegment]) {
+        muted = muted.filter { id in rows.contains { $0.action == "mute" && $0.identity == id && time >= $0.start && time < $0.end } }
     }
     mutating func consume(_ row:SponsorSegment,behavior:SponsorBehavior) {
         consumed.insert(row.identity)
         if behavior == .skipOnce { once.insert(row.identity) }
     }
-    mutating func update(_ time:Double,rows:[SponsorSegment],config:SponsorBlockConfig) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
+    mutating func update(_ time:Double,rows:[SponsorSegment],config:SponsorBlockConfig,advancing:Bool = true) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
         var active = Set<String>()
         var skip:SponsorSegment?, marker:SponsorSegment?
         for row in rows where row.coversRange && row.start <= time && time < row.end {
             let id = row.identity
-            let behavior = config.behavior(row.category)
+            let behavior = config.behavior(row)
             guard behavior != .disabled, behavior != .marker, row.end-row.start >= config.minimum else { continue }
             if row.action == "mute" && muted.contains(id) && behavior.skips {
                 active.insert(id)
+                if advancing && behavior == .skipOnce { once.insert(id) }
                 continue
             }
             guard !consumed.contains(id), !once.contains(id) else { continue }
             if behavior == .manual {
                 if marker == nil { marker = row }
             } else if row.action == "mute" {
+                // Pre-mute both tracks before resume without spending a one-time action.
                 active.insert(id)
-                if behavior == .skipOnce { once.insert(id) }
-            } else if skip == nil {
+                if advancing && behavior == .skipOnce { once.insert(id) }
+            } else if advancing && skip == nil {
                 skip = row
                 consume(row,behavior:behavior)
             }

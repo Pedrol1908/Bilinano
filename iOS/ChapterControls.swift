@@ -126,6 +126,7 @@ struct PlaybackGestures: View {
     @AppStorage("fullFrame") private var frame = FrameMode.fit.rawValue
     @AppStorage("rememberFrame") private var rememberFrame = false
     @AppStorage("screenDrags") private var screenDrags = true
+    @AppStorage("collectionSwipeSwitchEnabled") private var switchEpisodes = true
     @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
     @AppStorage("fixedSwipeSeconds") private var fixed = 0
     @AppStorage("holdToSpeed") private var holdToSpeed = true
@@ -140,6 +141,7 @@ struct PlaybackGestures: View {
                 Toggle("竖屏视频卡片直接进入短视频",isOn:$directPortrait)
                     .accessibilityHint("保留普通详情、合集和稍后再看的播放顺序")
                 PlayerAmbientSettings()
+                OfficialVibrationSettings()
                 Toggle("手势与预览的玻璃效果",isOn:$glassFeedback)
                     .accessibilityHint("需要开启外观中的液态玻璃，降低透明度时自动使用高对比背景")
                 if custom {
@@ -212,13 +214,14 @@ struct PlaybackGestures: View {
             Section {
                 Toggle("全屏单指滑动",isOn:$screenDrags)
                 if screenDrags {
+                    Toggle("全屏上下滑动切集",isOn:$switchEpisodes)
                     Picker("滑动一屏的进度",selection:$fixed) {
                         Text("随视频时长调整").tag(0)
                         ForEach([15,30,60,90,120,180,300],id:\.self) { n in Text("\(n) 秒").tag(n) }
                     }
                 }
             } footer: {
-                Text("在画面中间横滑预览，松手跳转，滑入顶部两角取消。左侧上下滑动调整画面明暗，右侧调整播放器音量。")
+                Text("中间横滑预览进度，松手跳转，滑入顶部两角取消。开启切集后，在中间上滑看下一集，下滑看上一集。优先切换分 P，再切换合集视频。左侧上下滑动调整画面明暗，右侧调整播放器音量。")
             }
             Section {
                 NavigationLink("播放倍速与默认速度") { RateSettings() }
@@ -591,12 +594,8 @@ struct NativePlayer: UIViewControllerRepresentable {
     @AppStorage("pointerControl") private var pointer = false
     // Capture the observed reference when the enclosing SwiftUI body is
     // evaluated so AVKit is rebound when recovery replaces a failed player.
-    @AppStorage("miniPlayerMode") private var miniMode = 0
-    @AppStorage("backgroundPlaybackEnabled") private var backgroundPlayback = true
-    @AppStorage("stopPlaybackOnExit") private var stopOnExit = false
-    private var automaticPicture:Bool {
-        (MiniPlayerMode(rawValue:miniMode) ?? .off).allowsSystem(active:true,stop:stopOnExit,background:backgroundPlayback)
-    }
+    private var exitSelection = PlaybackExitSelection()
+    private var automaticPicture:Bool { engine.sessionExit(exitSelection.value).automaticPicture }
     private let activePlayer:AVPlayer
     private let custom: Bool
     private let expanded: Bool
@@ -712,6 +711,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             contacts.cancelsTouchesInView = false
             contacts.delegate = self
             contacts.singleKey = { [weak self] in self?.tools?.swipeKey }
+            contacts.switchEpisodes = { [weak self] in self?.engine.episodeSwipeID != nil }
             contacts.onSwipe = { [weak self] mode,state,point,delta in
                 self?.tools?.customDrag(mode,state:state,point:point,delta:delta)
             }

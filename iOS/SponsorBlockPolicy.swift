@@ -146,6 +146,9 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     var markerMode: String?
     var skipToast: Bool?
     var feedBadgeEnabled: Bool?
+    var localAutoDetectEnabled: Bool?
+    var localDetectChaptersEnabled: Bool?
+    var localLowConfidenceManualOnly: Bool?
     var mode: SponsorMode { dataSourceMode ?? .remoteOnly }
     var minimum: Double { Double(min(300,max(0,minimumSeconds ?? 0))) }
     var localEnabled: Bool { enabled && mode != .remoteOnly }
@@ -171,6 +174,7 @@ struct SponsorSegment: Equatable, Sendable {
     var uuid: String
     var local = false
     var rule = false
+    var chapter = false
     var server: String?
     var locked = 0
     var votes = 0
@@ -504,6 +508,8 @@ struct SuppressedSponsorSegment: Codable, Equatable, Sendable {
     var bvid: String
     var cid: Int = 0
     var segmentId: String = ""
+    // Legacy exports have no origin. New IDs are only comparable within their source.
+    var localID: Bool? = nil
     var fingerprint: String
     var createdAtMs: Int = 0
 }
@@ -533,7 +539,8 @@ enum LocalSponsorPolicy {
         let value = fingerprint(category:segment.category,startMs:segment.startMs,endMs:segment.endMs)
         return suppressed.contains { item in
             item.bvid == bvid && (item.cid == 0 || cid == 0 || item.cid == cid) &&
-                ((!item.segmentId.isEmpty && item.segmentId == segment.uuid) || item.fingerprint == value)
+                (item.fingerprint == value || (!item.segmentId.isEmpty && item.segmentId == segment.uuid &&
+                    (item.localID == nil || item.localID == segment.local)))
         }
     }
 

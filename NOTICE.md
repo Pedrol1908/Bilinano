@@ -2,7 +2,7 @@
 
 Copyright BiliPai contributors. Licensed under GPL version 3. See LICENSE.
 Android original and artwork by jay3-yy/BiliPai and its contributors.
-https://github.com/jay3-yy/BiliPai/tree/26ab03627d490e3c4fb8bf0f141ebab10ed068b2
+https://github.com/jay3-yy/BiliPai/tree/55c583e2806c815fc9c4e72f2dceb0dbca7de20b
 
 2026-12-22. The iOS port translates BiliPai features to SwiftUI and AVFoundation.
 Modified sources and build instructions are available at https://github.com/Pedrol1908/Bilinano

@@ -147,6 +147,7 @@ struct Streams: Sendable {
     }
 
     let response = UUID()
+    private(set) var vibrationFile:URL?
     private(set) var choices:[Track]
     private(set) var variants:[Track]
     private let supported:Set<Int>
@@ -177,6 +178,7 @@ struct Streams: Sendable {
          requestedLanguage:String = "") throws {
         try Self.requireAccess(root)
         let info = root["video_info"].exists ? root["video_info"] : root
+        vibrationFile = OfficialVibration.Source.file(info["event"]["shake"]["file"].text)
         let dash = info["dash"]
         let formats = info["support_formats"].list
         supported = Set(formats.map { $0["quality"].int }.filter { $0 > 0 })
@@ -248,6 +250,7 @@ struct Streams: Sendable {
         guard !merged.isEmpty else { return self }
         var result = self
         result.discoveryFinished = true
+        result.vibrationFile = vibrationFile ?? extra.vibrationFile
         result.variants = merged.sorted { $0.id > $1.id }
         var tiers = Set<Int>()
         result.choices = result.variants.filter { tiers.insert($0.id).inserted }

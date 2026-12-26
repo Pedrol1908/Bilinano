@@ -158,6 +158,42 @@ enum Format {
     }
 }
 
+// SponsorFeedBadge.resolveSponsorFeedBadgeBvid and IdUtils.av2bv (BiliPai 697).
+// Only an explicit video identifier can be normalized. A card's generic id
+// or param may identify a dynamic post or a season instead of a video.
+struct CardVideoID {
+    let bvid:String
+    let aid:Int?
+    private static let alphabet = Array("FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf".utf8)
+
+    init?(_ input:String) {
+        let value = input.trimmed
+        if value.hasPrefix("BV") || value.hasPrefix("bv") {
+            guard value.utf8.count > 2,
+                  value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) })
+            else { return nil }
+            bvid = value.hasPrefix("BV") ? value : "BV" + String(value.dropFirst(2))
+            aid = nil
+            return
+        }
+        let limit = 1 << 51
+        let digits = value.dropFirst(2)
+        guard value.prefix(2).lowercased() == "av",!digits.isEmpty,
+              digits.utf8.allSatisfy({ (48...57).contains($0) }),
+              let number = Int(digits),number > 0,number < limit else { return nil }
+        var encoded = (limit | number) ^ 23_442_827_791_579
+        var bytes = Array("BV1000000000".utf8)
+        for index in stride(from:11,through:3,by:-1) {
+            bytes[index] = Self.alphabet[encoded % 58]
+            encoded /= 58
+        }
+        bytes.swapAt(3,9)
+        bytes.swapAt(4,7)
+        bvid = String(decoding:bytes,as:UTF8.self)
+        aid = number
+    }
+}
+
 struct Media: Identifiable, Codable, Hashable, Sendable {
     enum Kind: String, Codable { case video, live, season, user }
     var kind: Kind = .video
@@ -289,7 +325,9 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
         }
         switch kind {
         case .video:
-            guard bv.hasPrefix("BV"), bv.utf8.count == 12, bv.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else { return nil }
+            guard let videoID = CardVideoID(bv),videoID.bvid.utf8.count == 12 else { return nil }
+            bv = videoID.bvid
+            if let explicitAid = videoID.aid { aid = explicitAid }
         case .season:
             season = row["season_id"].int
             episode = max(0,Int(row.first("ep_id","episode_id")) ?? 0)

@@ -25,9 +25,8 @@ struct SponsorFeedGate: Equatable, Sendable {
 
     init?(_ bvid:String, config:SponsorBlockConfig, offline:Bool,
           remoteRevision:Int = 0, localRevision:Int = 0) {
-        guard config.enabled, config.feedBadgeEnabled != false, bvid.hasPrefix("BV"),
-              bvid.count > 2, bvid.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
-        self.bvid = bvid
+        guard config.enabled,config.feedBadgeEnabled != false,let videoID = CardVideoID(bvid) else { return nil }
+        self.bvid = videoID.bvid
         server = offline ? "" : config.activeServer
         local = config.localEnabled
         guard local || !server.isEmpty else { return nil }
@@ -209,8 +208,13 @@ actor SponsorSegmentLoader {
     private var buckets = SponsorCache<URL,SponsorBucket>(limit:64)
     private var badges = SponsorCache<Key,Badge>(limit:256)
     private var probes = SponsorCache<String,Probe>(limit:64)
-    private var requests:[URL:Task<SponsorBucket,Error>] = [:]
-    private var probing:[String:Task<Bool,Error>] = [:]
+    // Wi-Fi-only downloads cannot join an in-flight request that allows cellular data.
+    private struct RequestKey: Hashable {
+        let url:URL
+        let wifi:Bool
+    }
+    private var requests:[RequestKey:Task<SponsorBucket,Error>] = [:]
+    private var probing:[RequestKey:Task<Bool,Error>] = [:]
     private var cooldowns:[String:TimeInterval] = [:]
     private var nodes:[String:Node] = [:]
     private var active:[String:String] = [:]
@@ -273,38 +277,41 @@ actor SponsorSegmentLoader {
         return data
     }
 
-    private func read(_ url:URL,etag:String? = nil) async throws -> (Data,HTTPURLResponse) {
+    private func read(_ url:URL,wifi:Bool,etag:String? = nil) async throws -> (Data,HTTPURLResponse) {
         var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:8)
+        request.allowsCellularAccess = !wifi
         SponsorBlockClient.headers(&request)
         if let etag { request.setValue(etag,forHTTPHeaderField:"If-None-Match") }
         return try await send(request)
     }
 
-    private func supportsHash(_ server:String,stamp:Int) async throws -> Bool {
+    private func supportsHash(_ server:String,stamp:Int,wifi:Bool) async throws -> Bool {
         if server == SponsorBlock.defaultBase || server == SponsorBlock.backupBase { return true }
         if let probe = probes.get(server),probe.expires > now { return probe.supported }
-        if let task = probing[server] { return try await task.value }
         guard let url = SponsorBlockClient.hashURL(base:server,prefix:"0000") else { throw SponsorLoadError.invalid }
+        let key = RequestKey(url:url,wifi:wifi)
+        if let task = probing[key] { return try await task.value }
         let task = Task<Bool,Error> {
-            defer { if stamp == generation { probing[server] = nil } }
-            let (data,http) = try await read(url)
+            defer { if stamp == generation { probing[key] = nil } }
+            let (data,http) = try await read(url,wifi:wifi)
             try check(stamp)
             let supported = try SponsorBucket.probe(data,status:http.statusCode,server:server)
             probes.put(server,Probe(supported:supported,expires:now + 300))
             return supported
         }
-        probing[server] = task
+        probing[key] = task
         return try await task.value
     }
 
-    private func query(_ url:URL,server:String,directID:String?,stamp:Int) async throws -> SponsorBucket {
+    private func query(_ url:URL,server:String,directID:String?,stamp:Int,wifi:Bool) async throws -> SponsorBucket {
         try check(stamp)
         let stale = buckets.get(url)
         if let stale,stale.expires > now { return stale }
-        if let task = requests[url] { return try await task.value }
+        let key = RequestKey(url:url,wifi:wifi)
+        if let task = requests[key] { return try await task.value }
         let task = Task<SponsorBucket,Error> {
-            defer { if stamp == generation { requests[url] = nil } }
-            let (data,http) = try await read(url,etag:stale?.etag)
+            defer { if stamp == generation { requests[key] = nil } }
+            let (data,http) = try await read(url,wifi:wifi,etag:stale?.etag)
             try check(stamp)
             let value = try SponsorBucket.decode(data,status:http.statusCode,server:server,directID:directID,
                 etag:http.value(forHTTPHeaderField:"ETag"),control:http.value(forHTTPHeaderField:"Cache-Control"),
@@ -312,11 +319,11 @@ actor SponsorSegmentLoader {
             buckets.put(url,value.expires > now ? value : nil)
             return value
         }
-        requests[url] = task
+        requests[key] = task
         return try await task.value
     }
 
-    private func hashed(_ bvid:String,primary:String,bases:[String],stamp:Int) async throws -> SponsorBucket {
+    private func hashed(_ bvid:String,primary:String,bases:[String],stamp:Int,wifi:Bool) async throws -> SponsorBucket {
         let prefix = SponsorBlockClient.hashPrefix(bvid)
         var pool = [primary]
         for base in bases {
@@ -332,7 +339,7 @@ actor SponsorSegmentLoader {
         for server in pool {
             guard let url = SponsorBlockClient.hashURL(base:server,prefix:prefix) else { continue }
             do {
-                let value = try await query(url,server:server,directID:nil,stamp:stamp)
+                let value = try await query(url,server:server,directID:nil,stamp:stamp,wifi:wifi)
                 try check(stamp)
                 nodes[server] = nil
                 active[primary] = server
@@ -355,25 +362,38 @@ actor SponsorSegmentLoader {
     }
 
     func load(bases:[String],bvid:String,cid:Int,categories:[String]) async throws -> [SponsorSegment] {
+        try await resolve(bases:bases,bvid:bvid,cid:cid,categories:categories,wifi:false)?.rows ?? []
+    }
+
+    func download(_ item:Media,config:SponsorBlockConfig,wifi:Bool) async throws -> Data? {
+        guard OfflineSponsorPolicy.eligible(item,config:config),
+              let value = try await resolve(bases:[config.activeServer],bvid:item.bv,cid:item.cid,
+                                            categories:SponsorBlock.categories.map(\.key),wifi:wifi),
+              value.storable else { return nil }
+        return OfflineSponsorPolicy.encode(value.rows,for:item,config:config)
+    }
+
+    private func resolve(bases:[String],bvid:String,cid:Int,categories:[String],wifi:Bool) async throws
+        -> (rows:[SponsorSegment],storable:Bool)? {
         guard !bvid.trimmed.isEmpty,cid >= 0,!categories.isEmpty,let base = bases.first,
-              let server = SponsorBlock.normalizeServerURL(base) else { return [] }
+              let server = SponsorBlock.normalizeServerURL(base) else { return nil }
         let stamp = generation
         try check(stamp)
-        let grouped = try await supportsHash(server,stamp:stamp)
+        let grouped = try await supportsHash(server,stamp:stamp,wifi:wifi)
         try check(stamp)
         let value:SponsorBucket
         if grouped {
-            value = try await hashed(bvid,primary:server,bases:bases,stamp:stamp)
+            value = try await hashed(bvid,primary:server,bases:bases,stamp:stamp,wifi:wifi)
         } else {
-            guard let url = SponsorBlockClient.directURL(base:server,bvid:bvid,cid:cid,categories:categories) else { return [] }
-            value = try await query(url,server:server,directID:bvid,stamp:stamp)
+            guard let url = SponsorBlockClient.directURL(base:server,bvid:bvid,cid:cid,categories:categories) else { return nil }
+            value = try await query(url,server:server,directID:bvid,stamp:stamp,wifi:wifi)
         }
         try check(stamp)
         if grouped || (cid == 0 && categories.contains("sponsor")) {
             let badge = Badge(present:value.badge(bvid),expires:value.expires)
             badges.put(Key(server:server,bvid:bvid),badge.expires > now ? badge : nil)
         }
-        return value.rows(bvid,cid:cid,categories:categories)
+        return (value.rows(bvid,cid:cid,categories:categories),value.expires > now)
     }
 
     func peek(_ bvid:String,server:String) -> Badge? {
