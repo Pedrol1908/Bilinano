@@ -61,6 +61,8 @@
 
 - 700 的 `PortraitPagerSwitchPolicy` 与 `PortraitVideoPager` 对应竖屏锁定。按 BV 和 CID 区分，屏蔽手动翻页和误触，允许已启用的自动完播切换。换分 P 和画中画时清理旧锁。`BiliTvBufferingIndicator` 与 `PortraitVideoCoverLayer` 使用原生进度指示器及当前主轨的 AVPlayer 访问日志，依据同一事件的字节增量和单调时钟计算，不包含独立音轨。仅在缓冲提示可见时采样，估计值标注“约”。未复刻 Android 动画资源，真实吞吐与触控待测。
 
+- 按上游 700 `MiniPlayerManager.shouldPausePlaybackOnEnterBackground` 补齐「停止播放」下的独立听视频队列。进入后台、锁屏、后台切换全局设置或切换队列时，禁止被暂停的播放自动重新起播。保留当前会话的后台选择、手动画中画过渡和用户主动暂停。后台缓冲、蓝牙耳机恢复、锁屏操作与直播待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
@@ -165,7 +167,7 @@
 
 ## 0.8.39（168）离开播放页的五种行为
 
-对照 `PlaybackConsolidatedPolicy`、`MiniPlayerManager` 和 `BackgroundPlaybackPolicyTest`，把离开、后台和小窗三个设置合并为一个选择器，仍以三个原键保存。新装默认停止。旧版只设置过小窗时沿用原后台默认值。打开设置不会写入缺失值。按返回键离开普通视频时，后台音频模式停止播放，仍在详情时切到桌面可继续听声音。听视频保持独立。
+对照 `PlaybackConsolidatedPolicy`、`MiniPlayerManager` 和 `BackgroundPlaybackPolicyTest`，把离开、后台和小窗三个设置合并为一个选择器，仍以三个原键保存。新装默认停止。旧版只设置过小窗时沿用原后台默认值。打开设置不会写入缺失值。按返回键离开普通视频时，后台音频模式停止播放，仍在详情时切到桌面可继续听声音。听视频使用独立队列。700 起后台暂停行为见 0.8.55。
 
 对照 `PlayerBackgroundPlaybackSession` 按播放器、账号、视频或直播间保存至多 16 条临时设置，支持清除单项，未接入上游的同步修改全局偏好。关闭自定义控件且开启自动小窗时，通过导航栏按钮进入小窗。边缘侧滑返回仍需真机核对。
 

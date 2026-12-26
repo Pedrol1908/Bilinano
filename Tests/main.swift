@@ -11519,5 +11519,17 @@ func checkPortraitPagerLockAndLoading() {
 }
 checkPortraitPagerLockAndLoading()
 
+do {
+    typealias Exit = PlaybackExitBehavior
+    check(Exit.shouldPauseOnBackground(buffering:false,keep:false,active:true),
+          "disabled background audio pauses a running listener too")
+    check(Exit.shouldPauseOnBackground(buffering:true,keep:false,active:false) &&
+          !Exit.shouldPauseOnBackground(buffering:false,keep:false,active:false),
+          "queued loading is stopped without changing a manually idle player")
+    check(!Exit.shouldPauseOnBackground(buffering:true,keep:true,active:true) &&
+          !Exit.shouldPauseOnBackground(buffering:false,keep:Exit.stop.keepAudio(pictureActive:false,pictureRequested:true),active:true),
+          "background audio and ongoing manual PiP transitions retain playback")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

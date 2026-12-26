@@ -35,7 +35,7 @@ enum PlaybackExitBehavior:Int,CaseIterable {
     }
     var detail:String {
         switch self {
-        case .stop:return "返回时停止播放。切到桌面或锁屏时暂停。"
+        case .stop:return "返回时停止播放。切到桌面或锁屏时暂停视频、直播和听视频。"
         case .audio:return "留在播放页时，切到桌面或锁屏可继续听声音。点返回离开播放页会停止。"
         case .mini:return "点返回后在应用内小窗继续播放。切到桌面可继续听声音。"
         case .picture:return "切到桌面时尝试进入系统画中画。点返回不会创建应用内小窗。"
@@ -56,6 +56,11 @@ enum PlaybackExitBehavior:Int,CaseIterable {
     }
     func allowsMini(active:Bool,navigating:Bool,explicit:Bool) -> Bool {
         miniMode.allowsMini(active:active,navigating:navigating,stop:self == .stop,background:background,explicit:explicit)
+    }
+    // MiniPlayerManager.shouldPausePlaybackOnEnterBackground (700).
+    // Disabled background audio covers buffers and an already running player.
+    static func shouldPauseOnBackground(buffering:Bool,keep:Bool,active:Bool) -> Bool {
+        !keep && (buffering || active)
     }
     func keepAudio(pictureActive:Bool,pictureRequested:Bool) -> Bool {
         background || pictureActive || pictureRequested

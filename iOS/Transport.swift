@@ -194,9 +194,13 @@ private final class StereoTap {
     // A detached or pending manual PiP request owns both tracks until AVKit
     // resolves it. Never force a play command when preferences change.
     func applyExitBehavior(_ behavior:PlaybackExitBehavior,backgrounded:Bool = false) {
-        guard !audioOnly else { return }
         let keep = sessionExit(behavior).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture)
-        if backgrounded && !keep { pause() }
+        if backgrounded,PlaybackExitBehavior.shouldPauseOnBackground(
+            buffering:busy || buffering || pendingSeek != nil || player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+            keep:keep,active:playing || requestedPlay || player.rate != 0 || sound.rate != 0 ||
+                bluetoothResume.pending || interruption.active || foldOwner != nil) {
+            pause()
+        }
         for track in [player,sound] {
             track.audiovisualBackgroundPlaybackPolicy = keep ? .continuesIfPossible : .pauses
         }
@@ -3981,8 +3985,8 @@ private final class StereoTap {
         player.allowsExternalPlayback = !separate
         let exit = PlaybackExitBehavior.read()
         applyExitBehavior(exit)
-        // A queue can move to a different BV without a second scene change.
-        if !audioOnly,UIApplication.shared.applicationState == .background,
+        // Includes a listener queue advancing or resolving after background entry.
+        if UIApplication.shared.applicationState == .background,
            !sessionExit(exit).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture) {
             requestedPlay = false
         }
@@ -4871,6 +4875,11 @@ private final class StereoTap {
     func play() {
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard displacedIntent == nil else { return }
+        if UIApplication.shared.applicationState == .background,
+           !sessionExit(.read()).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture) {
+            requestedPlay = false
+            return
+        }
         if audioOnly,let library {
             if let current = library.mini { library.closeMini(current) }
             else if let active = library.activeVideo,active !== self { return }

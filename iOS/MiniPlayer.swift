@@ -131,11 +131,17 @@ struct MiniPlayerHost:ViewModifier {
         .onChange(of:library.historyScope) { invalidate() }
         .onChange(of:exitSelection.value) {
             library.activeVideo?.applyExitBehavior(exitSelection.value,backgrounded:phase == .background)
+            if library.listener.audioOnly {
+                library.listener.applyExitBehavior(exitSelection.value,backgrounded:phase == .background)
+            }
         }
         .onChange(of:phase) {
             guard phase == .background else { return }
             if library.privacy.enabled { invalidate() }
             library.activeVideo?.applyExitBehavior(exitSelection.value,backgrounded:true)
+            if library.listener.audioOnly {
+                library.listener.applyExitBehavior(exitSelection.value,backgrounded:true)
+            }
         }
     }
     private func returnToVideo(_ mini:MiniSession,full:Bool) {
