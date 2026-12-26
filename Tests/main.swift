@@ -2055,6 +2055,8 @@ do {
           "another video or an offline page cannot inherit this metadata")
     let flags = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"video_argue_msg_shown":false}}}"#.utf8))
     check(flags["video_argue_msg_shown"] as? Bool == false,"declaration visibility survives backup")
+    let hiddenOwner = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"videoDetailShowOwnerFollow":false}}}"#.utf8))
+    check(hiddenOwner["videoDetailShowOwnerFollow"] as? Bool == false,"primary follow visibility survives backup")
 }
 
 let guideMetadata = try VideoMetadata(guideData,expected:"BV0000000010")
@@ -2072,12 +2074,180 @@ check(menuGuide.groups[1].rows.first?.views == 0 && menuGuide.groups[1].rows.fir
 check(menuGuide.groups.last?.rows.last?.access == "付费" && menuGuide.groups.last?.rows.last?.item.duration == 100,"use episode rights and duration")
 check(menuGuide.badges == ["充电专属 · 可试看","联合投稿"] && menuGuide.coinLimit == 1,"cooperation and reprint limits")
 check(menuGuide.team.map(\.id) == [10,20] && menuGuide.team.first?.role == "Lead","owner comes first without duplicate contributors")
+// VideoInfoDisplayPolicyTest and UserAvatarCornerMarkTest via real detail decoding.
+private func checkCreatorTeamMembers() throws {
+    let bv = "BV0000000010"
+    let original:[String:Any] = ["mid":10,"name":"主 UP","face":"https://i0.hdslb.com/lead.png"]
+    func detail(_ staff:[[String:Any]],owner:[String:Any],joint:Bool = false) throws -> VideoMetadata {
+        let values:[String:Any] = ["bvid":bv,"cid":3,"owner":owner,"staff":staff,
+                                   "rights":["is_cooperation":joint ? 1 : 0]]
+        return try VideoMetadata(Wire(values),expected:bv)
+    }
+    let lead:[String:Any] = ["mid":"10","title":" 发起人 ","name":"另一名称","face":"//i0.hdslb.com/other.png",
+                             "official":["type":0],"vip":["status":1,"type":2]]
+    let painter:[String:Any] = ["mid":30,"name":"画师","face":"//i1.hdslb.com/p.png","title":"绘制",
+                                "vip":["status":1,"type":1],"official":["type":-1]]
+    let studio:[String:Any] = ["mid":"20","name":"配音","official":["type":1],"vip":["status":1,"type":2]]
+    let shadow:[String:Any] = ["mid":20,"name":"重复资料","title":"替换","official":["type":0]]
+    let expired:[String:Any] = ["mid":12,"title":" ","vip":["status":0,"type":2],"face":"https://invalid.example/p.png"]
+    let mixed = try detail([painter,studio,lead,shadow,["mid":10,"title":"重复"],expired],owner:original)
+    let rows = mixed.guide.team
+    check(rows.map(\.id) == [10,30,20,12] && rows.allSatisfy { $0.author.kind == .user && $0.appearance.owner == $0.id },
+          "deduplicate by MID only and keep the original order after the owner")
+    guard rows.count == 4 else { throw Failure("创作团队成员数错误") }
+    check(rows[0].author.name == "主 UP" && rows[0].author.cover == mixed.media.avatar && rows[0].role == "发起人" &&
+          rows[0].appearance.mark == .personal && rows[0].appearance.annual && mixed.guide.creatorAppearance == rows[0].appearance,
+          "the main profile keeps its own identity and takes the first matching staff badge")
+    check(rows[1].appearance.mark == .vip && !rows[1].appearance.annual && rows[1].role == "绘制" &&
+          rows[1].author.cover == "https://i1.hdslb.com/p.png","monthly member with a protocol-relative staff avatar")
+    check(rows[2].appearance.mark == .organization && rows[2].appearance.annual && rows[2].author.name == "配音" &&
+          rows[2].role == "创作成员","a duplicate must not override verification, annual status, name or title")
+    check(rows[3].appearance.mark == nil && !rows[3].appearance.annual && rows[3].author.cover.isEmpty &&
+          rows[3].author.name == "UID 12" && rows[3].role == "创作成员","expired VIP and missing contributor details")
+    let omitted = try detail([studio],owner:original)
+    check(omitted.guide.team.map(\.id) == [10,20] && omitted.guide.team.first?.role == "UP 主" &&
+          omitted.guide.team.first?.author.cover == omitted.media.avatar && omitted.guide.creatorAppearance == nil &&
+          omitted.guide.team.first?.appearance.mark == nil,"synthesizing the lead cannot borrow a member's verification")
+    let sparse = try detail([lead],owner:["mid":10])
+    check(sparse.guide.team.first?.author.name == "另一名称" &&
+          sparse.guide.team.first?.author.cover == "https://i0.hdslb.com/other.png",
+          "same-MID staff data fills missing main profile fields")
+    let flagOnly = try detail([],owner:original,joint:true)
+    check(flagOnly.guide.team.isEmpty && flagOnly.guide.badges.contains("联合投稿"),"a cooperation flag alone supplies no members")
+    let invalid:[[String:Any]] = [["mid":true],["mid":0],["mid":-2],["mid":10.1],["mid":"10.0"],["mid":"9223372036854775808"]]
+    let malformed = try detail(invalid,owner:original)
+    check(malformed.guide.team.isEmpty && malformed.guide.creatorAppearance == nil,"malformed IDs never become author actions")
+    let badRole = try detail(invalid + [["mid":14,"official":["type":true],"vip":["status":true],"title":true]],owner:original)
+    check(badRole.guide.team.map(\.id) == [10,14] && badRole.guide.team.last?.appearance.mark == nil &&
+          badRole.guide.team.last?.role == "创作成员","untyped flags and malformed role labels cannot impersonate a verified member")
+    let wrongOwner = Wire(["owner":["mid":11],"staff":[lead,studio]] as [String:Any])
+    let wrongVideo = Wire(["bvid":"BV0000000011","staff":[lead,studio]] as [String:Any])
+    check(EpisodeGuide(wrongOwner,media:mixed.media,parts:[]).team.isEmpty &&
+          EpisodeGuide(wrongVideo,media:mixed.media,parts:[]).team.isEmpty,"never attach another creator or video's team")
+    var episode = mixed.media
+    episode.episode = 81
+    check(EpisodeGuide(Wire(["staff":[lead]]),media:episode,parts:[]).team.isEmpty,
+          "ordinary contributors are not inferred for an episode")
+}
+try checkCreatorTeamMembers()
+
 check(menuGuide.continuation(guideCurrent).map(\.cid) == [2,4],"avoid playing a nested part twice when advancing a collection")
 check(EpisodeGuide.playlist([guideCurrent]).available == false,"hide singleton playlists")
 check(WatchingNow(guideCurrent,enabled:true,active:true,ready:true,offline:false)?.cid == 3,"watching count binds to current part")
 check(WatchingNow(guideCurrent,enabled:false,active:true,ready:true,offline:false) == nil && WatchingNow(guideCurrent,enabled:true,active:false,ready:true,offline:false) == nil,"skip disabled and offscreen polling")
 check(WatchingNow(guideCurrent,enabled:true,active:true,ready:true,offline:true) == nil && WatchingNow(guideCurrent,enabled:true,active:true,ready:false,offline:false) == nil,"no polling when offline or loading")
 check(WatchingNow.label(Wire(["total":"9.4万+","count":"20"])) == "9.4万+ 人正在看" && WatchingNow.label(Wire(["count":"10"])) == nil,"only use all-platform count")
+
+// CreatorTeamSection + VideoInteractionStatusCacheTest, 697.
+private func checkMemberFollow(_ guide:EpisodeGuide,_ media:Media) {
+    let scope = HistoryScope(primary:12,history:13)
+    let other = HistoryScope(primary:13)
+    func candidate(_ item:Media,_ mid:Int = 20,as actorScope:HistoryScope,offline:Bool = false) -> MemberFollow.Target? {
+        MemberFollow.Target(guide,source:item,mid:mid,scope:actorScope,offline:offline)
+    }
+    var next = media
+    next.cid = 2
+    guard let target = candidate(media,as:scope),let part = candidate(next,as:scope),
+          let separate = candidate(media,as:other) else {
+        check(false,"ordinary video staff member with an authenticated viewer"); return
+    }
+    check(target.key == part.key && target != part && target.key != separate.key,
+          "the same MID has one relation per session but a new action context on another part")
+    check(target.fields == ["fid":"20"],"query only the selected contributor, never the primary uploader")
+    var lead = media
+    lead.aid = 123
+    if let request = ActionTarget(lead,owner:scope.primary,session:scope.session) {
+        check(MemberFollow.ownerKey(request,scope:scope)?.mid == lead.mid &&
+              MemberFollow.ownerKey(request,scope:HistoryScope(primary:scope.primary)) == nil &&
+              MemberFollow.ownerKey(request,scope:other) == nil,
+              "owner actions belong to a specific login, even for the same primary MID")
+    } else { check(false,"expected a primary video action") }
+    var copy = MemberFollow()
+    if let read = copy.beginRead(target),copy.finish(read,result:.following),let ask = copy.action(target) {
+        copy.invalidate(target.key)
+        check(copy.beginWrite(ask,confirmed:true) == nil && copy.state(target) == .unknown,
+              "profile actions retire pending member confirmations")
+    } else { check(false,"failed to set up a pending member action") }
+    check(candidate(media,10,as:scope) == nil && candidate(media,21,as:scope) == nil &&
+          candidate(media,as:HistoryScope(primary:20)) == nil,"exclude owner, unknown and self")
+    check(candidate(media,as:HistoryScope()) == nil && candidate(media,as:scope,offline:true) == nil,
+          "guest and offline playback must not query or mutate member state")
+    next.episode = 123
+    check(candidate(next,as:scope) == nil,"a season episode cannot reuse UGC contributors")
+    next = media
+    next.bv = "BV0000000011"
+    check(candidate(next,as:scope) == nil,"the same uploader's next video cannot reuse an old contributor list")
+    next = media
+    next.cid = 0
+    check(candidate(next,as:scope) == nil,"unresolved part cannot authorize an action")
+    func allowed(_ current:HistoryScope,_ viewer:Int?,locked:Bool = false,hidden:Bool = false) -> Bool {
+        target.allowed(current,account:viewer,locked:locked,privateMode:hidden)
+    }
+    check(allowed(scope,12) && !allowed(scope,13) && !allowed(scope,nil) && !allowed(other,13) &&
+          !allowed(HistoryScope(primary:12,history:13),12),"require current primary login and exact session")
+    check(!allowed(scope,12,locked:true) && !allowed(scope,12,hidden:true),"private and locked pages suppress member requests")
+    func parse(_ attribute:Any,mid:Any = 20,code:Any = 0) -> MemberFollow.State? {
+        let payload:[String:Any] = ["code":code,"data":["mid":mid,"attribute":attribute]]
+        return try? MemberFollow.relation(Wire(payload),mid:20)
+    }
+    check(parse(0) == .notFollowing && parse(2) == .following && parse(6) == .mutual,
+          "decode non-follow, follow and mutual relationships")
+    check(parse(1) == .quiet && parse(128) == .blocked,"special relations remain distinguishable")
+    check(parse(4) == nil && parse(false) == nil && parse(2.5) == nil && parse(NSNull()) == nil &&
+          parse(2,mid:10) == nil && parse(2,mid:20.5) == nil,"require exact member and known integer attribute")
+    check(parse(0,code:-101) == nil && parse(2,code:false) == nil &&
+          (try? MemberFollow.relation(Wire(["code":0]),mid:20)) == nil &&
+          (try? MemberFollow.relation(Wire(["data":["mid":20,"attribute":2]]),mid:20)) == nil,
+          "malformed or denied responses cannot permit an action")
+    var book = MemberFollow()
+    check(book.state(target) == .unknown && book.action(target) == nil,"no toggle before GET")
+    guard let old = book.beginRead(part),let read = book.beginRead(target),
+          let parallel = book.beginRead(separate) else { check(false,"issue member queries"); return }
+    check(read.form == nil && book.state(target) == .loading && book.beginRead(target) == nil,
+          "one query per target and no POST body on reads")
+    check(!book.finish(old,result:.mutual) && book.state(target) == .loading,
+          "a late response for an older part cannot publish over a fresh read")
+    check(book.finish(read,result:.notFollowing) && !book.finish(read,result:.mutual) &&
+          book.finish(parallel,result:.following) && book.state(separate) == .following &&
+          book.state(target) == .notFollowing,"ignore replay and isolate signed-in viewers")
+    guard let follow = book.action(target),let adding = book.beginWrite(follow,confirmed:false) else {
+        check(false,"issue a single follow without a destructive confirmation"); return
+    }
+    check(!follow.unfollow && adding.form == ["fid":"20","act":"1"] && book.state(target) == .writing,
+          "the selected MID is used for POST and CSRF is added only by exchange")
+    check(book.action(target) == nil && book.beginWrite(follow,confirmed:true) == nil &&
+          book.beginRead(part) == nil,"no duplicate write or overlapping read until readback")
+    check(book.finish(adding,result:.mutual) && book.state(target) == .mutual &&
+          book.beginWrite(follow,confirmed:true) == nil,"confirmed mutual status retires the prior button")
+    guard let previous = book.action(target),previous.unfollow,
+          book.beginWrite(previous,confirmed:false) == nil,
+          let refresh = book.beginRead(target),book.finish(refresh,result:.following),
+          let undo = book.action(target),undo.unfollow else { check(false,"unfollow requires confirmation"); return }
+    check(book.beginWrite(previous,confirmed:true) == nil,"a refresh invalidates an open confirmation")
+    guard let removing = book.beginWrite(undo,confirmed:true) else { check(false,"confirm unfollow"); return }
+    check(removing.form == ["fid":"20","act":"2"] && book.finish(removing,result:.notFollowing) &&
+          book.state(target) == .notFollowing,"confirm exact unfollow readback")
+    for failure in [nil,.notFollowing,.blocked] as [MemberFollow.State?] {
+        guard let request = book.action(target),let writing = book.beginWrite(request,confirmed:false) else {
+            check(false,"start write before interrupted or mismatched response"); return
+        }
+        check(book.finish(writing,result:failure) && book.state(target) == .failed &&
+              book.action(target) == nil && book.beginWrite(request,confirmed:false) == nil,
+              "interruption, stale relation and special status never trigger a retry POST")
+        guard let recheck = book.beginRead(target),recheck.form == nil,book.finish(recheck,result:.notFollowing)
+        else { check(false,"a fresh GET restores member actions"); return }
+    }
+    for restricted in [MemberFollow.State.quiet,.blocked] {
+        guard let token = book.beginRead(target) else { check(false,"read special relation"); return }
+        check(book.finish(token,result:restricted) && book.state(target) == restricted && book.action(target) == nil,
+              "private follows and blocked users are read-only here")
+    }
+    guard let pending = book.beginRead(target) else { check(false,"request before logout"); return }
+    book = MemberFollow()
+    check(!book.finish(pending,result:.following) && book.state(target) == .unknown &&
+          book.state(separate) == .unknown,"logout retires all tokens and member relations")
+}
+checkMemberFollow(menuGuide,guideCurrent)
 
 // CollectionSubscriptionPolicyTest + CollectionEpisodePolicy, 697.
 private func checkCollectionSubscriptions(_ guideCurrent:Media) throws {

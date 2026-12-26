@@ -110,7 +110,11 @@ struct SpacePanel: View {
         updating = true
         defer { updating = false }
         do {
-            _ = try await Service.shared.request(.modifyRelation, ["fid":String(person.mid),"act":String(value)])
+            let scope = library.historyScope
+            guard scope.primary > 0,scope.primary == library.account?.id else { return }
+            defer { library.invalidateCreator(person.mid,scope:scope) }
+            _ = try await Service.shared.scopedRequest(.modifyRelation,["fid":String(person.mid),"act":String(value)],scope:scope)
+            guard scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
             relation = value == 1 ? 2 : value == 5 ? 128 : 0
             await load()
         } catch { message = error.localizedDescription }

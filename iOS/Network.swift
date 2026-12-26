@@ -742,6 +742,46 @@ actor Service {
         return try action.result(Wire(data:data),for:target)
     }
 
+    // UserActionRepository.relation / follow. Only the mutation uses POST.
+    // The authenticated request and its readback must belong to one session.
+    private var memberWrites = Set<MemberFollow.Key>()
+    func memberFollow(_ token:MemberFollow.Token) async throws -> MemberFollow.State {
+        let target = token.target
+        guard target.mid != target.owner else { throw CancellationError() }
+        return try await creatorRelation(target.key,form:token.form)
+    }
+    func followVideoOwner(_ request:ActionTarget,scope:HistoryScope,follow:Bool) async throws {
+        guard let key = MemberFollow.ownerKey(request,scope:scope) else { throw CancellationError() }
+        let state = try await creatorRelation(key,form:["fid":String(key.mid),"act":follow ? "1" : "2"])
+        guard follow ? (state == .following || state == .mutual) : state == .notFollowing
+        else { throw Failure("无法确认主 UP 的关注状态，请重新查询") }
+    }
+    private func creatorRelation(_ key:MemberFollow.Key,form:[String:String]?) async throws -> MemberFollow.State {
+        let version = generation
+        func verify() throws {
+            try validateSession(key.scope,version:version,writing:form != nil)
+            guard key.scope.primary > 0,key.mid > 0,key.mid != key.scope.primary,
+                  !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        }
+        try verify()
+        guard !memberWrites.contains(key) else { throw Failure("正在更新这位创作成员的关注状态") }
+        if form != nil { memberWrites.insert(key) }
+        defer { if form != nil { memberWrites.remove(key) } }
+        if let form {
+            let profile = try SessionVault.read()
+            guard profile.scope == key.scope,let csrf = cookies["bili_jct"],!csrf.isEmpty,
+                  csrf == profile.current["bili_jct"],form["fid"] == String(key.mid)
+            else { throw Failure("请重新登录",-101) }
+            // exchange adds CSRF to the form and disallows redirected writes.
+            let (data,_) = try await exchange(.modifyRelation,form,videoAction:true)
+            try verify()
+            try MemberFollow.checkResponse(Wire(data:data))
+        }
+        let (data,_) = try await exchange(.getRelation,["fid":String(key.mid)])
+        try verify()
+        return try MemberFollow.relation(Wire(data:data),mid:key.mid)
+    }
+
     // ActionRepository.setCollectionSubscription. Read once on explicit
     // retry. A failed POST is never automatically repeated.
     private var activeCollections = Set<String>()

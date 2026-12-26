@@ -371,20 +371,6 @@ struct CreatorTeam:View {
         } else if !guide.badges.isEmpty {
             Text(guide.badges.joined(separator:" · ")).font(.caption.weight(.medium)).foregroundStyle(.tint)
         }
-        if !guide.team.isEmpty {
-            DisclosureGroup("创作团队 · \(guide.team.count) 人") {
-                ForEach(guide.team) { member in
-                    NavigationLink(value:member.author) {
-                        HStack {
-                            Cover(member.author.cover,symbol:"person.fill").frame(width:32,height:32).clipShape(Circle())
-                            Text(member.author.name).lineLimit(1)
-                            Spacer()
-                            Text(member.role).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }.font(.subheadline)
-        }
     }
 }
 

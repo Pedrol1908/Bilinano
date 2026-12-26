@@ -166,7 +166,11 @@ struct BrowsePage: View {
         guard let me = library.account else { library.showLogin = true; return }
         guard mid > 0,mid != me.id else { return }
         do {
-            _ = try await Service.shared.request(.modifyRelation, ["fid":String(mid),"act":String(act)])
+            let scope = library.historyScope
+            guard scope.primary > 0,scope.primary == library.account?.id else { return }
+            defer { library.invalidateCreator(mid,scope:scope) }
+            _ = try await Service.shared.scopedRequest(.modifyRelation,["fid":String(mid),"act":String(act)],scope:scope)
+            guard scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
             page.items.removeAll { $0.mid == mid }
         } catch { message = error.localizedDescription }
     }

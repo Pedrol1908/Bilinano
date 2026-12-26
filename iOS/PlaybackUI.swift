@@ -1301,6 +1301,111 @@ private struct DetailEntryClock:UIViewControllerRepresentable {
     }
 }
 
+// CreatorTeamSection. Every participant owns a separate relation. A menu
+// opened for an old part or account cannot be used for another member.
+private struct VideoMemberChip:View {
+    let member:EpisodeGuide.Contributor
+    let engine:Transport
+    let mediaKey:String
+    let seat:UUID
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privacyMode = false
+    @State private var pending:MemberFollow.Action?
+
+    private var available:Bool {
+        phase == .active && library.ready && library.activeVideo === engine && engine.seat.detail == seat &&
+        engine.source?.key == mediaKey && engine.regularEpisodes && engine.ready && !engine.busy &&
+        engine.detailConfirmed && engine.error == nil && !engine.offline && !engine.inFullScreen &&
+        !engine.storySwitching && engine.storyPrompt == nil && !engine.controlsLocked &&
+        !engine.inPictureInPicture && !engine.requestingPicture && !library.privacy.locked &&
+        !privacyMode && !library.showLogin
+    }
+    private var target:MemberFollow.Target? {
+        guard available,let source = engine.source,library.historyScope.primary == library.account?.id
+        else { return nil }
+        return MemberFollow.Target(engine.episodeGuide,source:source,mid:member.id,
+                                   scope:library.historyScope,offline:engine.offline)
+    }
+    private func submit(_ request:MemberFollow.Action,confirmed:Bool) {
+        guard request.target == target,request == library.memberFollows.action(request.target),
+              !request.unfollow || confirmed else { return }
+        Task { @MainActor in
+            guard request.target == target else { return }
+            _ = await library.changeMemberFollow(request,confirmed:confirmed)
+        }
+    }
+    @ViewBuilder private func controls(_ visit:MemberFollow.Target) -> some View {
+        let state = library.memberFollows.state(visit)
+        switch state {
+        case .loading,.writing:
+            ProgressView().accessibilityLabel(Text(state == .writing ? "正在更新关注状态" : "正在读取关注状态"))
+        case .blocked: Text("已拉黑").foregroundStyle(.secondary)
+        case .quiet: Text("悄悄关注").foregroundStyle(.secondary)
+        case .unknown,.failed:
+            Button(state == .failed ? "重新查询" : "查询状态") {
+                guard visit == target else { return }
+                Task { await library.loadMemberFollow(visit) }
+            }.accessibilityLabel("查询\(member.author.name)的关注状态")
+        case .notFollowing,.mutual,.following:
+            if let request = library.memberFollows.action(visit) {
+                let label = state == .mutual ? "互相关注" : request.unfollow ? "已关注" : "关注"
+                Button(label) {
+                    guard request.target == target,request == library.memberFollows.action(visit) else { return }
+                    if request.unfollow { pending = request }
+                    else { submit(request,confirmed:false) }
+                }
+                .accessibilityLabel(Text((request.unfollow ? "取消关注" : "关注") + member.author.name))
+                .accessibilityValue(Text(label))
+                .accessibilityIdentifier("pai-team-follow-\(member.id)")
+            }
+        }
+    }
+    var body:some View {
+        let visit = target
+        HStack(spacing:7) {
+            NavigationLink(value:member.author) {
+                HStack(spacing:5) {
+                    VideoOwnerFace(face:library.privacy.locked ? nil : CreatorAppearance.image(member.author.avatar),
+                                   appearance:member.appearance,allowPendant:false,cachedOnly:!available)
+                        .accessibilityHidden(true)
+                    VStack(alignment:.leading,spacing:3) {
+                        VideoOwnerName(name:member.author.name,appearance:member.appearance)
+                        Text(member.role).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                    }.frame(maxWidth:156,alignment:.leading)
+                }.fixedSize(horizontal:true,vertical:false)
+            }.buttonStyle(.plain)
+            if let visit { controls(visit) }
+            else if available,library.account == nil {
+                Button("关注") {
+                    guard available,library.account == nil else { return }
+                    library.showLogin = true
+                }.accessibilityHint("请先登录")
+            } else if library.account?.id == member.id { Text("我").foregroundStyle(.secondary) }
+        }
+        .buttonStyle(.bordered).controlSize(.small).font(.footnote)
+        .task(id:visit) {
+            guard let visit,visit == target else { return }
+            await library.loadMemberFollow(visit)
+        }
+        .onChange(of:visit) { _,_ in pending = nil }
+        .onChange(of:library.lastCreatorChange?.id) {
+            guard library.lastCreatorChange?.mid == member.id,let visit,visit == target else { return }
+            pending = nil
+            Task { await library.loadMemberFollow(visit) }
+        }
+        .onChange(of:visit.flatMap { library.memberFollows.action($0) }) { _,next in
+            if pending != next { pending = nil }
+        }
+        .confirmationDialog("取消关注这位创作成员？",isPresented:Binding(get:{ pending != nil },set:{
+            if !$0 { pending = nil }
+        }),titleVisibility:.visible,presenting:pending) { request in
+            Button("取消关注「\(member.author.name)」",role:.destructive) { submit(request,confirmed:true) }
+            Button("保留关注",role:.cancel) {}
+        }
+    }
+}
+
 private struct VideoOwnerName:View {
     let name:String
     let appearance:CreatorAppearance?
@@ -1637,13 +1742,18 @@ struct DetailPlayer: View {
         return CreatorAppearance.current(statsKey == ownerKey ? ownerCard : nil,
                                          fallback:engine.episodeGuide.creatorAppearance,owner:entry.mid)
     }
+    private var leadAuthor:Media? {
+        guard engine.detailConfirmed,let first = engine.episodeGuide.team.first,first.id == entry.mid,
+              engine.episodeGuide.publication(for:entry,online:true) != nil else { return nil }
+        return first.author
+    }
     @ViewBuilder private var creatorFace:some View {
-        let face = CreatorAppearance.image(entry.avatar)
+        let face = CreatorAppearance.image(entry.avatar) ?? leadAuthor.flatMap { CreatorAppearance.image($0.avatar) }
         let canLoad = ownsEntry && !hideBroadcast && phase == .active
         let avatar = VideoOwnerFace(face:library.privacy.locked ? nil : face,
                                     appearance:ownerAppearance,
                                     allowPendant:canLoad && face != nil,cachedOnly:!canLoad)
-        if let user = Media.author(entry.mid,entry.name,entry.avatar) {
+        if let user = leadAuthor ?? Media.author(entry.mid,entry.name,entry.avatar) {
             NavigationLink(value:user) { avatar }.buttonStyle(.plain)
                 // The neighbouring name already exposes the same link and its
                 // verification text to VoiceOver. Keep live-room focus separate.
@@ -1653,9 +1763,9 @@ struct DetailPlayer: View {
     private var creatorRow:some View {
         let visit = broadcastVisit
         return HStack(spacing:5) {
-            if let user = Media.author(entry.mid, entry.name, entry.avatar) {
+            if let user = leadAuthor ?? Media.author(entry.mid, entry.name, entry.avatar) {
                 NavigationLink(value:user) {
-                    VideoOwnerName(name:entry.name.or("UP 主空间"),appearance:ownerAppearance)
+                    VideoOwnerName(name:user.name.or("UP 主空间"),appearance:ownerAppearance)
                 }.accessibilityIdentifier("pai-video-creator")
             } else { VideoOwnerName(name:entry.name.or("BiliPai"),appearance:ownerAppearance) }
             if let visit,let display = broadcast,display.visit == visit,case .live = display.status {
@@ -2223,6 +2333,10 @@ struct DetailPlayer: View {
                 loadedTagRequest = request
             }
         }
+        .onChange(of:library.lastCreatorChange?.id) {
+            if library.lastCreatorChange?.mid == entry.mid { unfollow = nil; reloadActions += 1 }
+        }
+        .onChange(of:entry.key) { unfollow = nil }
         .task(id:EntryLoadKey(subject:discussionKey,visit:entryVisit)) { await prepareDiscussion() }
         .task(id:EntryLoadKey(subject:relatedRequestKey,visit:entryVisit)) { await prepareRelated() }
         .task(id:"\(target?.id ?? "")-\(reloadActions)") {
@@ -2457,7 +2571,8 @@ struct DetailPlayer: View {
             }
         }
         .confirmationDialog("取消关注这位 UP 主？",isPresented:Binding(get:{ unfollow != nil },set:{ if !$0 { unfollow = nil } }),presenting:unfollow) { request in
-            Button("取消关注「\(request.video.name)」",role:.destructive) {
+            Button("取消关注「\(request.video.name.or(leadAuthor?.name ?? "UP 主"))」",role:.destructive) {
+                guard request.video.key == entry.key,request.id == target?.id else { return }
                 Task { await change(request,follow:false) }
             }
         }
@@ -3071,27 +3186,77 @@ struct DetailPlayer: View {
             } label: { Image(systemName: "slider.horizontal.3").frame(width: 32,height: 40) }.accessibilityLabel("播放设置")
         }.padding(.horizontal,14).font(.subheadline)
     }
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    @AppStorage("videoDetailShowOwnerFollow") private var showOwnerFollow = true
+    @ViewBuilder private var ownerFollow:some View {
+        if showOwnerFollow,!privateOwnerMode,!library.privacy.locked,engine.detailConfirmed,
+           entry.kind == .video,entry.episode == 0,entry.mid > 0,entry.mid != library.account?.id {
+            if let request = target,let follows = reactions?.follows {
+                Button(follows ? "已关注" : "关注") {
+                    guard phase == .active,request.id == target?.id,request.video.key == entry.key,
+                          request.video.mid == entry.mid,request.owner == library.account?.id,
+                          reactions?.follows == follows,!actionBusy,!privateOwnerMode,!library.privacy.locked else { return }
+                    if follows { unfollow = request }
+                    else { Task { await change(request,follow:true) } }
+                }.buttonStyle(.bordered).controlSize(.small).disabled(actionBusy)
+            } else if library.account == nil {
+                Button("关注") {
+                    if phase == .active,library.account == nil,!privateOwnerMode,!library.privacy.locked { library.showLogin = true }
+                }.buttonStyle(.bordered).controlSize(.small)
+            }
+        }
+    }
+    private var ownerStats:some View {
+        Group {
+            if !ownerKey.isEmpty,statsKey == ownerKey,!statsForOwner.isEmpty {
+                Text(statsForOwner.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(2).minimumScaleFactor(0.85)
+            }
+        }
+    }
+    @ViewBuilder private var contributors:some View {
+        let team = engine.episodeGuide.team
+        if let lead = team.first,lead.id == entry.mid,engine.detailConfirmed,entry.episode == 0,
+           engine.episodeGuide.publication(for:entry,online:true) != nil {
+            HStack {
+                Text("创作团队").font(.subheadline.bold())
+                Text("\(team.count) 人").foregroundStyle(.secondary).font(.caption)
+                Spacer()
+                if engine.countdown != nil || engine.afterCurrent { TimerAction(engine:engine).font(.caption) }
+            }
+            ScrollView(.horizontal,showsIndicators:false) {
+                LazyHStack(spacing:14) {
+                    HStack(spacing:5) {
+                        creatorFace
+                        VStack(alignment:.leading,spacing:3) {
+                            creatorRow
+                            Text(lead.role).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth:190,alignment:.leading)
+                        ownerFollow
+                    }
+                    ForEach(team.dropFirst()) { member in
+                        Divider().frame(height:32)
+                        VideoMemberChip(member:member,engine:engine,mediaKey:entry.key,seat:token)
+                    }
+                }.padding(.vertical,3)
+            }.accessibilityIdentifier("pai-creator-team")
+            ownerStats
+        } else {
             HStack {
                 creatorFace
                 VStack(alignment:.leading,spacing:3) {
                     creatorRow
-                    if !ownerKey.isEmpty,statsKey == ownerKey,!statsForOwner.isEmpty {
-                        Text(statsForOwner.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(2).minimumScaleFactor(0.85)
-                    }
+                    ownerStats
                 }
                 Spacer()
-                if let request = target,request.owner != entry.mid,entry.mid > 0,let follows = reactions?.follows {
-                    Button(follows ? "已关注" : "关注") {
-                        if follows { unfollow = request }
-                        else { Task { await change(request,follow:true) } }
-                    }.buttonStyle(.bordered).controlSize(.small).disabled(actionBusy)
-                }
+                ownerFollow
                 if engine.offline { Label("离线", systemImage: "arrow.down.circle").font(.caption) }
-                if engine.countdown != nil || engine.afterCurrent { TimerAction(engine: engine).font(.caption) }
+                if engine.countdown != nil || engine.afterCurrent { TimerAction(engine:engine).font(.caption) }
             }
+        }
+    }
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            contributors
             Text(entry.title).font(.title3.weight(.semibold)).lineSpacing(3).textSelection(.enabled)
                 .readingFrame { DetailReadingFrames(title:$0) }
                 #if DEBUG && targetEnvironment(simulator)
@@ -3200,9 +3365,14 @@ struct DetailPlayer: View {
         defer { actionInFlight.remove(request.id) }
         do {
             if let follow {
-                guard request.video.mid > 0,request.video.mid != request.owner,previous.follows == !follow else { return }
-                _ = try await Service.shared.owned(.modifyRelation,["fid":String(request.video.mid),"act":follow ? "1" : "2"],user:request.owner)
-                if request.id == target?.id,!Task.isCancelled {
+                guard request.video.mid > 0,request.video.mid != request.owner,previous.follows == !follow,
+                      request.video.key == entry.key,request.video.mid == entry.mid,ownsEntry,
+                      showOwnerFollow,!privateOwnerMode,!library.privacy.locked,!engine.controlsLocked,
+                      engine.detailConfirmed,phase == .active else { return }
+                let scope = library.historyScope
+                try await Service.shared.followVideoOwner(request,scope:scope,follow:follow)
+                if request.id == target?.id,request.video.mid == entry.mid,
+                   scope.accepts(library.historyScope,loggedIn:library.account?.id),!Task.isCancelled {
                     actions?.follows = follow
                     confirmation = ActionConfirmation(target:request.id,message:follow ? "已关注" : "已取消关注")
                 }

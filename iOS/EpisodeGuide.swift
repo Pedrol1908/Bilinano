@@ -1,6 +1,143 @@
 // GPL-3.0 · PlayerEpisodeMenuPolicy, VideoInfoDisplayPolicy and OnlineCountPolling.
 import Foundation
 
+// CreatorTeamSection, FollowActionConfirmation and ActionRepository.
+// The primary uploader uses the existing video relation. A contributor has a
+// separate relation, keyed by the signed-in account and the contributor MID.
+struct MemberFollow:Sendable {
+    enum State:Equatable,Sendable {
+        case unknown,loading,notFollowing,following,mutual,quiet,blocked,failed,writing
+        fileprivate var unfollow:Bool? {
+            switch self {
+            case .notFollowing: return false
+            case .following,.mutual: return true
+            default: return nil
+            }
+        }
+    }
+    struct Key:Hashable,Sendable {
+        let scope:HistoryScope
+        let mid:Int
+    }
+    struct Target:Hashable,Sendable {
+        let scope:HistoryScope
+        let media:String
+        let owner:Int
+        let mid:Int
+        var key:Key { Key(scope:scope,mid:mid) }
+        init?(_ guide:EpisodeGuide,source:Media,mid:Int,scope:HistoryScope,offline:Bool) {
+            guard !offline,source.kind == .video,source.episode == 0,source.cid > 0,
+                  CacheJob.validBV(source.bv),scope.primary > 0,source.mid > 0,
+                  mid > 0,mid != source.mid,mid != scope.primary,
+                  guide.publication(for:source,online:true) != nil,
+                  guide.team.first?.id == source.mid,guide.team.contains(where:{ $0.id == mid }) else { return nil }
+            self.scope = scope
+            self.media = source.key
+            self.owner = source.mid
+            self.mid = mid
+        }
+        func allowed(_ current:HistoryScope,account:Int?,locked:Bool,privateMode:Bool) -> Bool {
+            !locked && !privateMode && scope.accepts(current,loggedIn:account)
+        }
+        var fields:[String:String] { ["fid":String(mid)] }
+    }
+    struct Action:Identifiable,Equatable,Sendable {
+        let id:UUID
+        let target:Target
+        let unfollow:Bool
+    }
+    struct Token:Sendable {
+        let id = UUID()
+        let target:Target
+        let action:Action?
+        fileprivate init(_ target:Target,_ action:Action?) {
+            self.target = target
+            self.action = action
+        }
+        var form:[String:String]? {
+            guard let action else { return nil }
+            return ["fid":String(target.mid),"act":action.unfollow ? "2" : "1"]
+        }
+    }
+    private struct Entry:Sendable {
+        let target:Target
+        let revision:UUID
+        let state:State
+    }
+    private var entries:[Key:Entry] = [:]
+    static func ownerKey(_ request:ActionTarget,scope:HistoryScope) -> Key? {
+        let mid = request.video.mid
+        guard request.session == scope.session,scope.primary > 0,request.owner == scope.primary,
+              mid > 0,mid != request.owner,request.video.cid > 0,
+              CacheJob.validBV(request.video.bv) else { return nil }
+        return Key(scope:scope,mid:mid)
+    }
+    mutating func invalidate(_ key:Key) {
+        entries[key] = nil
+    }
+    func state(_ target:Target) -> State {
+        guard let entry = entries[target.key],entry.target == target else { return .unknown }
+        return entry.state
+    }
+    func action(_ target:Target) -> Action? {
+        guard let entry = entries[target.key],entry.target == target,
+              let unfollow = entry.state.unfollow else { return nil }
+        return Action(id:entry.revision,target:target,unfollow:unfollow)
+    }
+    // A fresh query also retires the last confirmation. A query from a
+    // superseded video may complete late, but cannot publish over this token.
+    mutating func beginRead(_ target:Target) -> Token? {
+        guard entries[target.key]?.state != .writing,state(target) != .loading else { return nil }
+        if entries.count >= 256,let old = entries.first(where:{
+            $0.value.target.media != target.media && $0.value.state != .writing && $0.value.state != .loading
+        }) { entries[old.key] = nil }
+        let token = Token(target,nil)
+        entries[target.key] = Entry(target:target,revision:token.id,state:.loading)
+        return token
+    }
+    mutating func beginWrite(_ request:Action,confirmed:Bool) -> Token? {
+        let target = request.target
+        guard action(target) == request,!request.unfollow || confirmed else { return nil }
+        let token = Token(target,request)
+        entries[target.key] = Entry(target:target,revision:token.id,state:.writing)
+        return token
+    }
+    @discardableResult
+    mutating func finish(_ token:Token,result:State?) -> Bool {
+        let target = token.target
+        guard let current = entries[target.key],current.target == target,current.revision == token.id else { return false }
+        let value:State
+        switch result ?? .failed {
+        case .notFollowing,.following,.mutual,.quiet,.blocked:
+            if let action = token.action,result?.unfollow != !action.unfollow { value = .failed }
+            else { value = result ?? .failed }
+        default: value = .failed
+        }
+        // Interrupted or ambiguous writes require a fresh query. Never
+        // authorize another toggle with the pre-write relationship.
+        entries[target.key] = Entry(target:target,revision:UUID(),state:value)
+        return true
+    }
+    static func checkResponse(_ root:Wire) throws {
+        guard let code = VideoMutation.responseCode(root) else { throw Failure("关注操作返回无效") }
+        guard code == 0 else { throw Failure("关注操作未确认",code) }
+    }
+    static func relation(_ root:Wire,mid:Int) throws -> State {
+        try checkResponse(root)
+        let row = root["data"]
+        guard mid > 0,row["mid"].actionCount.intValue == mid,
+              let raw = row["attribute"].actionCount.intValue else { throw Failure("无法核对创作成员的关注状态") }
+        switch raw {
+        case 0: return .notFollowing
+        case 2: return .following
+        case 6: return .mutual
+        case 1: return .quiet
+        case 128: return .blocked
+        default: throw Failure("当前关系不支持在播放页修改")
+        }
+    }
+}
+
 // CollectionSubscriptionButton, ActionRepository and SettingsManager.
 // Only a verified response can authorize a toggle. The on-disk hint is for
 // display while opening the page and never determines a write by itself.
@@ -142,7 +279,49 @@ struct EpisodeGuide:Sendable {
     struct Contributor:Identifiable,Sendable {
         let author:Media
         let role:String
+        let appearance:CreatorAppearance
         var id:Int { author.mid }
+
+        // VideoStaff. Treat a missing verification as missing, never type 0.
+        // The avatar, role and fallback mark come from the same MID.
+        private static func member(_ row:Wire,mid:Int,owner:Media? = nil) -> Self? {
+            guard mid > 0,owner == nil || owner?.mid == mid,
+                  let appearance = CreatorAppearance.staff(row,owner:mid) else { return nil }
+            func text(_ key:String) -> String { (row.valueMap?[key] as? String)?.trimmed ?? "" }
+            let role = text("title").plain.or(owner == nil ? "创作成员" : "UP 主")
+            let name = (owner?.name.trimmed ?? "").or(text("name"))
+            let face = (owner?.avatar.trimmed ?? "").or(CreatorAppearance.image(text("face"))?.absoluteString ?? "")
+            guard var author = Media.author(mid,name,face),author.mid == mid else { return nil }
+            if author.name.isEmpty {
+                author.name = "UID \(mid)"
+                author.title = author.name
+            }
+            return Self(author:author,role:role,appearance:appearance)
+        }
+
+        // resolveCreatorTeamMembers. Prefer the owner's established profile,
+        // then preserve first occurrence order. A repeated MID cannot replace
+        // another row's name, role or badge. Never derive follow state here.
+        static func resolve(_ raw:Wire,media:Media) -> (members:[Self],fallback:CreatorAppearance?) {
+            let staff = raw["staff"].list
+            guard !staff.isEmpty,media.kind == .video,media.episode == 0,media.mid > 0,
+                  !raw["bvid"].exists || CardVideoID(raw["bvid"].text)?.bvid == media.bv,
+                  !raw["owner"]["mid"].exists || raw["owner"]["mid"].actionCount.intValue == media.mid
+            else { return ([],nil) }
+            var seen = Set<Int>()
+            var lead:Wire?
+            var members:[Self] = []
+            for row in staff {
+                guard let mid = row["mid"].actionCount.intValue,mid > 0,seen.insert(mid).inserted else { continue }
+                if mid == media.mid { lead = row }
+                else if let contributor = member(row,mid:mid) { members.append(contributor) }
+            }
+            guard lead != nil || !members.isEmpty,
+                  let owner = member(lead ?? Wire(["mid":media.mid]),mid:media.mid,owner:media)
+            else { return ([],nil) }
+            members.insert(owner,at:0)
+            return (members,lead == nil ? nil : owner.appearance)
+        }
     }
     // Shared by the portrait pager and regular collection sheet.
     static func toggling(_ id:Int,in current:[Int]) -> [Int] {
@@ -191,25 +370,10 @@ struct EpisodeGuide:Sendable {
         } else if publication != nil,media.interactive == true {
             badges.append("互动视频")
         }
-        let staff = raw["staff"].list
-        if raw["rights"]["is_cooperation"].yes || !staff.isEmpty { badges.append("联合投稿") }
-        if !staff.isEmpty {
-            let owner = staff.first { $0["mid"].int == media.mid }
-            if let owner,media.kind == .video,media.episode == 0,
-               !raw["owner"]["mid"].exists || raw["owner"]["mid"].actionCount.intValue == media.mid {
-                creatorAppearance = CreatorAppearance.staff(owner,owner:media.mid)
-            }
-            if let author = Media.author(media.mid,media.name,media.avatar) {
-                team.append(Contributor(author:author,role:(owner?["title"].text.trimmed ?? "").or("UP 主")))
-            }
-            var included:Set<Int> = [media.mid]
-            for row in staff {
-                let mid = row["mid"].int
-                guard mid > 0,included.insert(mid).inserted,
-                      let author = Media.author(mid,row["name"].text,row["face"].text) else { continue }
-                team.append(Contributor(author:author,role:row["title"].text.trimmed.or("创作成员")))
-            }
-        }
+        let contributors = Contributor.resolve(raw,media:media)
+        team = contributors.members
+        creatorAppearance = contributors.fallback
+        if raw["rights"]["is_cooperation"].yes || !team.isEmpty { badges.append("联合投稿") }
         if parts.count > 1 {
             let rows = parts.enumerated().map { index, p -> Row in
                 var item = media

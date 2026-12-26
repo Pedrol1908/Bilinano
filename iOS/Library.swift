@@ -72,6 +72,53 @@ private struct Shelf: Codable {
     // actor serializes edits and atomic writes, including the final selection.
     private var savedVideoQueue = VideoUpNext()
     private var temporaryVideoQueue = VideoUpNext()
+    private(set) var memberFollows = MemberFollow()
+    private(set) var lastCreatorChange:(mid:Int,id:UUID)?
+    func invalidateCreator(_ mid:Int,scope:HistoryScope) {
+        guard mid > 0,scope.primary > 0,scope.accepts(historyScope,loggedIn:account?.id) else { return }
+        memberFollows.invalidate(.init(scope:scope,mid:mid))
+        lastCreatorChange = (mid,UUID())
+    }
+    private func allowsMemberFollow(_ target:MemberFollow.Target,engine:Transport) -> Bool {
+        guard ready,activeVideo === engine,engine.detailConfirmed,engine.regularEpisodes,
+              engine.ready,!engine.busy,engine.error == nil,!engine.storySwitching,engine.storyPrompt == nil,
+              !engine.controlsLocked,!engine.inFullScreen,!engine.inPictureInPicture,!engine.requestingPicture,
+              target.allowed(historyScope,account:account?.id,locked:privacy.locked,privateMode:queueIsPrivate),
+              let item = engine.source else { return false }
+        return MemberFollow.Target(engine.episodeGuide,source:item,mid:target.mid,scope:historyScope,
+                                   offline:engine.offline) == target
+    }
+    func loadMemberFollow(_ target:MemberFollow.Target) async {
+        guard !Task.isCancelled,let engine = activeVideo,allowsMemberFollow(target,engine:engine),
+              let token = memberFollows.beginRead(target) else { return }
+        _ = await runMemberFollow(token,engine:engine)
+    }
+    @discardableResult
+    func changeMemberFollow(_ action:MemberFollow.Action,confirmed:Bool = false) async -> Bool {
+        guard !Task.isCancelled,let engine = activeVideo,allowsMemberFollow(action.target,engine:engine),
+              let token = memberFollows.beginWrite(action,confirmed:confirmed) else { return false }
+        return await runMemberFollow(token,engine:engine)
+    }
+    private func runMemberFollow(_ token:MemberFollow.Token,engine:Transport) async -> Bool {
+        let result:MemberFollow.State?
+        let expired:Bool
+        do {
+            result = try await Service.shared.memberFollow(token)
+            expired = false
+        } catch {
+            result = nil
+            expired = (error as? Failure)?.code == -101
+        }
+        let active = !Task.isCancelled && allowsMemberFollow(token.target,engine:engine)
+        guard memberFollows.finish(token,result:active ? result : nil),active else { return false }
+        guard let action = token.action else { return result != nil }
+        guard memberFollows.state(token.target) != .failed else {
+            message = expired ? "请重新登录后查询关注状态" : "无法确认操作结果，请重新查询成员关注状态"
+            return false
+        }
+        message = action.unfollow ? "已取消关注" : "已关注"
+        return true
+    }
     private(set) var subscriptions = CollectionSubscription()
     private var subscriptionHints:[String:Bool] = [:]
     private var subscriptionFile:String { "collection-status-\(historyScope.primary).json" }
@@ -209,6 +256,8 @@ private struct Shelf: Codable {
             resetTemporaryQueue()
         }
         historyScope = scope
+        memberFollows = MemberFollow()
+        lastCreatorChange = nil
         subscriptions = CollectionSubscription()
         subscriptionHints = scope.primary > 0 ? (LibraryFiles.read([String:Bool].self,name:subscriptionFile) ?? [:]) : [:]
         savedVideoQueue = VideoUpNext(stored:LibraryFiles.read(PlaylistSnapshot.self,name:queueFile))
