@@ -343,6 +343,8 @@ struct EpisodeGuide:Sendable {
         return "\(position)/\(collectionCount)"
     }
     private(set) var collectionID = 0
+    private(set) var collectionShare:URL?
+    private(set) var collectionExclusive = false
     private(set) var published:[Row] = []
     var title = ""
     var intro = ""
@@ -392,6 +394,8 @@ struct EpisodeGuide:Sendable {
         let season = raw["ugc_season"]
         collectionBV = media.bv
         collectionID = max(0,season["id"].int)
+        collectionShare = EpisodeSheetPolicy.share(mid:season["mid"].int,season:collectionID)
+        collectionExclusive = raw["is_upower_exclusive"].yes || raw["is_upower_exclusive_with_qa"].yes
         if collectionID == 0 {
             collectionID = season["sections"].list.lazy.map { $0["season_id"].int }.first { $0 > 0 } ?? 0
         }
@@ -416,7 +420,9 @@ struct EpisodeGuide:Sendable {
                 let dm = Self.count(arc["stat"]["danmaku"])
                 video.views = views ?? 0
                 video.danmaku = dm ?? 0
-                let access = Self.access(episode,arc)
+                let known = collectionExclusive && EpisodeSheetPolicy.matches(bv:video.bv,aid:video.aid,
+                    detailBV:raw["bvid"].text,detailAid:raw["aid"].int)
+                let access = known ? "充电专属" : EpisodeSheetPolicy.label(episode,arc)
                 let pages = episode["pages"].list
                 var seen = Set<Int>()
                 for (offset,page) in (pages.isEmpty ? [Wire()] : pages).enumerated() {
@@ -537,16 +543,6 @@ struct EpisodeGuide:Sendable {
     private static func count(_ field:Wire) -> Int? {
         guard let n = Int(field.text),n >= 0 else { return nil }
         return n
-    }
-    private static func access(_ episode:Wire,_ arc:Wire) -> String {
-        for value in [episode,arc] {
-            let flags = value["rights"]
-            if value["is_upower_exclusive"].yes || value["is_upower_exclusive_with_qa"].yes ||
-                value["is_charging_arc"].yes || value["elec_arc_type"].int == 1 ||
-                flags["ugc_pay"].int > 0 || flags["ugc_pay_preview"].int > 0 { return "充电专属" }
-            if flags["pay"].int > 0 || flags["arc_pay"].int > 0 { return "付费" }
-        }
-        return String(episode["badge"].text.trimmed.prefix(18))
     }
 }
 

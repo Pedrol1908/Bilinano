@@ -3013,6 +3013,9 @@ struct DetailPlayer: View {
             let split = !expanded && !theater && landscape && geo.size.height >= 320 && infoWidth >= 280 && widePanel
             let preferred = inlineHeight(geo.size,tablet:tabletPolicy)
             let pane = inlinePane(geo.size,expandedHeight:preferred,singleColumn:!split)
+            let episodeFrame = EpisodeSheetPolicy.frame(geo.size,fullscreen:expanded,
+                detailWidth:split ? min(CGFloat(tabletPolicy.infoMaxWidthDp),infoWidth) : 0,
+                playerHeight:preferred - CGFloat(pane.travel))
             let correction:Animation? = pane.reduced || expanded || split || returningVideo
                 ? nil : .easeInOut(duration:0.22)
             HStack(spacing:0) {
@@ -3039,6 +3042,17 @@ struct DetailPlayer: View {
                         .frame(width:panelWidth)
                 }
             }
+            .padding(.trailing,selectingEpisode && expanded && episodeFrame.side ? episodeFrame.width : 0)
+            .accessibilityHidden(selectingEpisode)
+            .allowsHitTesting(!selectingEpisode)
+            .overlay {
+                if selectingEpisode {
+                    EpisodePanelOverlay(engine:engine,collection:showCollection,panel:episodeFrame,
+                        reduced:reduceReturnMotion || steadyPlayer,close:{ selectingEpisode = false })
+                        .transition(reduceReturnMotion || steadyPlayer ? .identity : .opacity)
+                }
+            }
+            .animation(reduceReturnMotion || steadyPlayer ? nil : .easeInOut(duration:0.22),value:selectingEpisode)
             .modifier(DetailDragTransform(motion:dragMotion))
             .task(id:dragMotion.release) {
                 guard let ticket = dragMotion.release else { return }
@@ -3736,7 +3750,11 @@ struct DetailPlayer: View {
             }
         }
         .sheet(isPresented:$sponsorCompose) { SponsorBlockCompose(engine:engine) }
-        .sheet(isPresented:$selectingEpisode) { EpisodePanel(engine:engine,collection:showCollection) }
+        .onChange(of:selectingEpisode) {
+            if selectingEpisode { commentsOpen = false; drawerOpen = false }
+        }
+        .onChange(of:library.historyScope) { selectingEpisode = false }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { selectingEpisode = false } }
         .sheet(isPresented:$showEnhancement) { PrivacyGate { PlayerEnhancementPanel(engine:engine) } }
         .sheet(isPresented:$showInformation) { PlaybackInformationPanel(engine:engine) }
         .sheet(isPresented:$projectionPanel) { PrivacyGate { ProjectionPanel(engine:engine) } }
@@ -4074,6 +4092,7 @@ struct DetailPlayer: View {
     }
     private func playerBack() {
         guard !leavingDetail,phase == .active else { return }
+        if selectingEpisode { selectingEpisode = false; return }
         switch backTarget {
         case .comments:openLandscapeComments()
         case .keepLandscape:

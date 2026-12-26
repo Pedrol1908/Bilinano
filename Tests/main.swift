@@ -12065,5 +12065,49 @@ func testDanmakuComposer888() {
 }
 testDanmakuComposer888()
 
+
+// EpisodeSheetLayoutPolicyTest and CollectionEpisodeAccessPolicy.
+func checkEpisodeSheet889() {
+    typealias P = EpisodeSheetPolicy
+    check(P.height(800,landscape:false) == 480 && P.height(1400,landscape:false) == 560,
+          "episode portrait fraction and maximum")
+    check(P.height(360,landscape:false) == 216 && P.height(0,landscape:false) == 0,
+          "episode short portrait window")
+    check(P.height(360,landscape:true) == 306 && P.height(800,landscape:true) == 480,
+          "episode landscape bottom height")
+    let safe = CGSize(width:400,height:800)
+    check(P.frame(safe,fullscreen:false,detailWidth:0,playerHeight:230).height == 480,
+          "episode bottom respects safe window height")
+    check(P.frame(safe,fullscreen:false,detailWidth:0,playerHeight:780).height == 20,
+          "episode inline leaves playing video uncovered")
+    let wide = CGSize(width:1160,height:580)
+    check(P.frame(wide,fullscreen:true,detailWidth:0,playerHeight:580) == P.Frame(width:500,height:580,side:true),
+          "episode full side panel ignores bottom sheet height limit")
+    check(P.frame(wide,fullscreen:false,detailWidth:412,playerHeight:580) == P.Frame(width:412,height:580,side:true),
+          "episode split window uses actual detail column")
+    check(P.matches(bv:"BV1",aid:5,detailBV:"BV1",detailAid:5) &&
+          P.matches(bv:"",aid:5,detailBV:"BV1",detailAid:5),"episode badge same BV or matching AID fallback")
+    check(!P.matches(bv:"BV1",aid:5,detailBV:"BV2",detailAid:5) &&
+          !P.matches(bv:"BV1",aid:5,detailBV:"BV1",detailAid:7),"episode badge rejects conflicting identities")
+    check(P.label(Wire(["rights":["pay":1]]),Wire(["is_upower_exclusive_with_qa":1])) == "充电专属",
+          "episode charging metadata takes precedence over paid label")
+    check(P.label(Wire(["badge":"课程"]),Wire()) == "课堂" &&
+          P.label(Wire(["badge":" 充电 "]),Wire()) == "充电专属","episode normalizes server badges")
+    check(P.share(mid:123,season:456)?.absoluteString == "https://space.bilibili.com/123/channel/collectiondetail?sid=456" &&
+          P.share(mid:0,season:456) == nil,"episode season link uses its own owner and ID")
+    guard let item = Media(Wire(["bvid":"BV1234567890","cid":444] as [String:Any])) else {
+        check(false,"episode section fixtures")
+        return
+    }
+    let a = EpisodeGuide.Row(id:"s-0",number:"1",title:"A",cover:"",item:item)
+    let b = EpisodeGuide.Row(id:"s-1",number:"2",title:"B",cover:"",item:item)
+    let groups = [EpisodeGuide.Group(id:0,name:"上",rows:[a]),EpisodeGuide.Group(id:3,name:"下",rows:[b])]
+    check(P.section(groups,chosen:nil,current:b) == 3 && P.section(groups,chosen:0,current:b) == 0,
+          "episode current section and explicit selection use section identities")
+    check(P.section(groups,chosen:1,current:b) == 3 && P.section([],chosen:0,current:nil) == nil,
+          "episode stale section falls back safely")
+}
+checkEpisodeSheet889()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

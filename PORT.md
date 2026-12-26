@@ -81,6 +81,8 @@
 
 - 对照 `LandscapeDanmakuComposer`、`DanmakuComposerPolicy` 与 `VideoPlaybackViewModel` 实现横屏输入和样式切换。普通弹幕沿用上游实际提交参数，UP 主关注指令单独调用 `sendCommandDanmaku`，不伪造本地普通弹幕回显。仅新增源码和待执行断言，未发送任何弹幕。
 
+- 按 `EpisodeSelectionSheet`、`PlayerEpisodeMenu` 和 `CollectionSheet` 接入选集面板高度、侧栏、分区、定位与分享。通过 `CollectionEpisodeAccessPolicy` 对照可见行稿件，缺失的充电角标最多并行查询三个，同稿件不同分 P 共用，标记不改变播放权限。尚未运行界面。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

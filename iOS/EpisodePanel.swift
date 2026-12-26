@@ -48,10 +48,71 @@ struct CollectionButton:View {
     }
 }
 
+// PlayerEpisodeSelectionHost. A full-screen side panel reserves space in
+// the existing playback layout. Neither direction replaces the AVPlayer.
+struct EpisodePanelOverlay:View {
+    let engine:Transport
+    let collection:Bool
+    let panel:EpisodeSheetPolicy.Frame
+    let reduced:Bool
+    let close:() -> Void
+    @GestureState private var drag:CGFloat = 0
+    var body:some View {
+        ZStack(alignment:panel.side ? .trailing : .bottom) {
+            Color.black.opacity(0.19).contentShape(Rectangle()).onTapGesture { close() }
+                .accessibilityHidden(true)
+            VStack(spacing:0) {
+                if !panel.side {
+                    Capsule().fill(.secondary.opacity(0.55)).frame(width:38,height:5)
+                        .frame(maxWidth:.infinity,minHeight:22).contentShape(Rectangle())
+                        .gesture(dismissGesture).accessibilityHidden(true)
+                }
+                EpisodePanel(engine:engine,collection:collection,panelDismiss:close)
+            }
+            .frame(width:panel.width,height:panel.height)
+            .background(.regularMaterial)
+            .clipShape(.rect(cornerRadius:panel.side ? 0 : 18))
+            .overlay(alignment:.leading) {
+                if panel.side {
+                    Capsule().fill(.secondary.opacity(0.45)).frame(width:4,height:40)
+                        .frame(width:18).frame(maxHeight:.infinity).contentShape(Rectangle())
+                        .gesture(dismissGesture).accessibilityHidden(true)
+                }
+            }
+            .offset(x:panel.side && !reduced ? drag : 0,y:!panel.side && !reduced ? drag : 0)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape) { close() }
+            .transition(reduced ? .identity : .move(edge:panel.side ? .trailing : .bottom).combined(with:.opacity))
+        }
+        .onChange(of:engine.source?.key) { close() }
+        .onChange(of:engine.inPictureInPicture) { if engine.inPictureInPicture { close() } }
+        .onChange(of:engine.episodeGuide.available) { if !engine.episodeGuide.available { close() } }
+    }
+    private var dismissGesture:some Gesture {
+        DragGesture(minimumDistance:8,coordinateSpace:.global)
+            .updating($drag) { value,delta,_ in
+                delta = max(0,panel.side ? value.translation.width : value.translation.height)
+            }
+            .onEnded { value in
+                let amount = panel.side ? value.translation.width : value.translation.height
+                let predicted = panel.side ? value.predictedEndTranslation.width : value.predictedEndTranslation.height
+                let size = panel.side ? panel.width : panel.height
+                if amount > 0 && (amount >= min(96,size * 0.3) || predicted >= size * 0.55) { close() }
+            }
+    }
+}
+
 struct EpisodePanel:View {
     let engine:Transport
     @Environment(Library.self) private var library
-    @Environment(\.dismiss) private var close
+    @Environment(\.dismiss) private var dismiss
+    private let panelDismiss:(() -> Void)?
+    private func close() {
+        if let panelDismiss { panelDismiss() }
+        else { dismiss() }
+    }
+    @State private var sectionID:Int?
+    @State private var flippedSections:Set<Int> = []
     @State private var query = ""
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @State private var temporaryRecent = false
@@ -74,34 +135,55 @@ struct EpisodePanel:View {
     private var reversed:Bool { rearrangesSeason ? engine.reversedSeason : reverseDisplay }
     @State private var collection:Bool
     @AppStorage("privateMode") private var privateMode = false
-    init(engine:Transport,collection:Bool = false) {
+    init(engine:Transport,collection:Bool = false,panelDismiss:(() -> Void)? = nil) {
         self.engine = engine
+        self.panelDismiss = panelDismiss
         _collection = State(initialValue:collection || !engine.episodeGuide.hasParts)
     }
     var body:some View {
         let guide = engine.episodeGuide
         let active = engine.source.flatMap { guide.current($0,collection:collection) }
-        let filtered = guide.visible(collection:collection,query:query,reversed:reversed,recent:recent,current:active)
+        let groups = guide.groups.filter { $0.id >= 0 }
+        let section = EpisodeSheetPolicy.section(groups,chosen:sectionID,current:active)
+        let browsing = nested && query.trimmed.isEmpty
+        let matches = guide.visible(collection:collection,query:query,reversed:reversed,recent:recent,current:active)
+        let filtered = browsing ? matches.filter { $0.id == section } : matches
+        let flipped = browsing && section.map { flippedSections.contains($0) } == true
         let edges = EpisodeGuide.boundaries(filtered,nested:nested)
         let anchor = nested ? active?.anchor : active?.id
+        let showingCurrent = filtered.contains { group in group.rows.contains { $0.id == active?.id } }
+        let target = showingCurrent ? anchor : (flipped ? edges?.last : edges?.first)
         NavigationStack {
             ScrollViewReader { scroll in
+                VStack(spacing:0) {
+                if guide.hasParts && guide.hasCollection {
+                    Picker("目录",selection:$collection) {
+                        Text("当前分 P").tag(false)
+                        Text("合集").tag(true)
+                    }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical,4)
+                }
+                if browsing,groups.count > 1 {
+                    sectionTabs(groups,selected:section)
+                }
                 List {
-                    if guide.hasParts && guide.hasCollection {
-                        Picker("目录",selection:$collection) {
-                            Text("当前分 P").tag(false)
-                            Text("合集").tag(true)
-                        }.pickerStyle(.segmented)
-                    }
                     if collection,query.isEmpty {
-                        CollectionButton(engine:engine,compact:false)
+                        HStack {
+                            CollectionButton(engine:engine,compact:false)
+                            Spacer()
+                            if let url = guide.collectionShare,!engine.offline {
+                                ShareLink(item:url,subject:Text(guide.title),message:Text(guide.title)) {
+                                    Label("分享合集",systemImage:"square.and.arrow.up")
+                                }.buttonStyle(.borderless).accessibilityIdentifier("episode-share-season")
+                            }
+                        }
                     }
                     if collection && !guide.intro.isEmpty && query.isEmpty {
                         DisclosureGroup("合集简介") { Text(guide.intro).font(.subheadline).foregroundStyle(.secondary) }
                     }
                     if filtered.isEmpty { Empty("找不到匹配的内容","magnifyingglass") }
                     ForEach(filtered) { group in
-                        let cards = group.cards(nested:nested)
+                        let original = group.cards(nested:nested)
+                        let cards = flipped ? Array(original.reversed()) : original
                         Section("\(group.name) · \(cards.count)") {
                             ForEach(cards) { card in
                                 episodeCard(card,active:active).id(card.id)
@@ -110,6 +192,7 @@ struct EpisodePanel:View {
                     }
                 }
                 .listStyle(.plain)
+                }
                 .searchable(text:$query,prompt:"搜索标题、集数或 BV 号")
                 .navigationTitle(collection ? guide.title : "选集")
                 .navigationBarTitleDisplayMode(.inline)
@@ -118,10 +201,19 @@ struct EpisodePanel:View {
                     ToolbarItem(placement:.topBarTrailing) {
                         if nested {
                             Menu {
-                                Picker("合集顺序",selection:Binding(get:{ order },set:selectOrder)) {
+                                Picker("合集顺序",selection:Binding(get:{ order },set:{ value in
+                                    if let section { flippedSections.remove(section) }
+                                    selectOrder(value)
+                                })) {
                                     ForEach(EpisodeGuide.Order.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                                 }
-                            } label: { Text(order.rawValue) }
+                                if browsing,let section {
+                                    Button(flipped ? "恢复本分区显示顺序" : "仅反转本分区显示顺序",systemImage:"arrow.up.arrow.down") {
+                                        if flipped { flippedSections.remove(section) }
+                                        else { flippedSections.insert(section) }
+                                    }
+                                }
+                            } label: { Text(order.rawValue + (flipped ? " ↕" : "")) }
                             .disabled(library.privacy.locked)
                             .accessibilityIdentifier("episode-order")
                         } else {
@@ -132,13 +224,14 @@ struct EpisodePanel:View {
                     }
                     ToolbarItemGroup(placement:.bottomBar) {
                         if engine.regularEpisodes {
-                            Button { jump(edges?.first,.top,scroll) } label: {
+                            Button { jump(flipped ? edges?.last : edges?.first,.top,scroll) } label: {
                                 Label("跳到首集",systemImage:"arrow.up.to.line")
                             }.disabled(edges == nil).accessibilityIdentifier("episode-first")
                             Spacer()
                         }
                         Button {
                             query = ""
+                            sectionID = nil
                             Task { @MainActor in
                                 await Task.yield()
                                 jump(anchor,.center,scroll)
@@ -146,21 +239,48 @@ struct EpisodePanel:View {
                         } label: { Label("定位当前",systemImage:"scope") }.disabled(anchor == nil)
                         if engine.regularEpisodes {
                             Spacer()
-                            Button { jump(edges?.last,.bottom,scroll) } label: {
+                            Button { jump(flipped ? edges?.first : edges?.last,.bottom,scroll) } label: {
                                 Label("跳到末集",systemImage:"arrow.down.to.line")
                             }.disabled(edges == nil).accessibilityIdentifier("episode-last")
                         }
                     }
                 }
-                .task(id:"\(collection)-\(order.rawValue)-\(anchor ?? "")") {
-                    guard query.isEmpty,let anchor else { return }
+                .task(id:"\(collection)-\(order.rawValue)-\(section ?? -1)-\(flipped)-\(target ?? "")-\(query.isEmpty)") {
+                    guard query.isEmpty,let target else { return }
                     await Task.yield()
-                    if !Task.isCancelled { scroll.scrollTo(anchor,anchor:.center) }
+                    if !Task.isCancelled { scroll.scrollTo(target,anchor:showingCurrent ? .center : .top) }
                 }
             }
         }
         .presentationDetents([.medium,.large])
         .presentationDragIndicator(.visible)
+    }
+    private func sectionTabs(_ groups:[EpisodeGuide.Group],selected:Int?) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing:8) {
+                    ForEach(groups) { group in
+                        let active = group.id == selected
+                        Button {
+                            if !active { sectionID = group.id }
+                        } label: {
+                            Text(group.name).lineLimit(1).font(.subheadline.weight(active ? .semibold : .regular))
+                                .padding(.horizontal,12).frame(minHeight:34)
+                                .background(active ? Color.accentColor.opacity(0.16) : Color.clear,in:.capsule)
+                                .frame(minHeight:44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).foregroundStyle(active ? Color.accentColor : Color.secondary)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                        .accessibilityIdentifier("episode-section-\(group.id)").id(group.id)
+                    }
+                }.padding(.horizontal,12)
+            }.scrollIndicators(.hidden)
+            .task(id:selected) {
+                guard let selected else { return }
+                await Task.yield()
+                if !Task.isCancelled { proxy.scrollTo(selected,anchor:.center) }
+            }
+        }
     }
     private func jump(_ id:String?,_ anchor:UnitPoint,_ scroll:ScrollViewProxy) {
         guard let id else { return }
@@ -183,10 +303,12 @@ struct EpisodePanel:View {
         let selected = card.contains(active)
         return VStack(alignment:.leading,spacing:6) {
             Button {
-                if !selected { play(first) }
+                guard !selected else { return }
+                play(first)
                 close()
             } label: {
-                EpisodeLine(row:first,active:selected,progress:multiple ? nil : progress(first),grouped:multiple)
+                EpisodeLine(row:first,active:selected,progress:multiple ? nil : progress(first),grouped:multiple,
+                            lookup:nested && !engine.offline && !privateMode)
             }.buttonStyle(.plain)
                 .accessibilityIdentifier("episode-\(multiple ? card.id : first.id)")
                 .contextMenu { queueActions(first) }
@@ -200,7 +322,8 @@ struct EpisodePanel:View {
                     ForEach(card.rows) { row in
                         let selected = row.id == active?.id
                         Button {
-                            if !selected { play(row) }
+                            guard !selected else { return }
+                            play(row)
                             close()
                         } label: {
                             VStack(alignment:.leading,spacing:2) {
@@ -243,23 +366,71 @@ struct EpisodePanel:View {
     }
 }
 
+// CollectionAccessBadge never infers permission from the season or
+// changes playback authorization. Only visible, unlabeled rows query.
+private struct EpisodeAccessBadge:View {
+    let row:EpisodeGuide.Row
+    let lookup:Bool
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @State private var visible = false
+    @State private var exclusive:Key?
+    private struct Key:Hashable {
+        let bv:String
+        let aid:Int
+        let scope:HistoryScope
+    }
+    private var key:Key? {
+        guard lookup,row.access.isEmpty,!row.part,row.item.episode == 0,!row.item.bv.isEmpty,
+              phase == .active,!library.privacy.locked,!library.showLogin,
+              library.historyScope.primary == (library.account?.id ?? 0) else { return nil }
+        return Key(bv:row.item.bv,aid:row.item.aid,scope:library.historyScope)
+    }
+    var body:some View {
+        let request = visible ? key : nil
+        let label = key != nil && exclusive == key ? "充电专属" : row.access
+        ZStack(alignment:.topLeading) {
+            Color.clear.frame(width:2,height:2).accessibilityHidden(true)
+            if !label.isEmpty {
+                Text(label).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundStyle(.white).padding(.horizontal,5).padding(.vertical,2)
+                    .background(.black.opacity(0.72),in:.rect(cornerRadius:4))
+            }
+        }
+        .onScrollVisibilityChange(threshold:0.1) { visible = $0 }
+        .task(id:request) {
+            guard let request,exclusive != request else { return }
+            do {
+                try await Task.sleep(for:.milliseconds(120))
+                guard visible,key == request else { return }
+                let charged = try await Service.shared.collectionBadge(request.bv,aid:request.aid,scope:request.scope)
+                guard !Task.isCancelled,visible,key == request else { return }
+                exclusive = charged ? request : nil
+            } catch { /* Preserve the row's own label on failure. */ }
+        }
+    }
+}
+
 private struct EpisodeLine:View {
     let row:EpisodeGuide.Row
     let active:Bool
     let progress:Double?
     let grouped:Bool
+    let lookup:Bool
     var body:some View {
         let cover = grouped ? row.item.cover.or(row.cover) : row.cover
         let duration = grouped ? row.outerDuration : row.item.duration
         HStack(spacing:10) {
             if !cover.isEmpty {
-                Cover(cover).frame(width:88,height:52).clipShape(.rect(cornerRadius:7))
+                Cover(cover).frame(width:88,height:52)
+                    .overlay(alignment:.topLeading) { EpisodeAccessBadge(row:row,lookup:lookup).padding(3) }
+                    .clipShape(.rect(cornerRadius:7))
             }
             VStack(alignment:.leading,spacing:5) {
                 HStack(spacing:5) {
                     if active { Image(systemName:"waveform").accessibilityLabel("正在播放") }
                     Text(grouped ? String(row.episodeIndex+1) : row.number).monospacedDigit()
-                    if !row.access.isEmpty { Text(row.access).foregroundStyle(.orange) }
+                    if cover.isEmpty { EpisodeAccessBadge(row:row,lookup:lookup) }
                     Spacer(minLength:2)
                     if duration > 0 { Text(Format.clock(duration)).monospacedDigit() }
                 }.font(.caption.weight(.medium)).foregroundStyle(active ? Color.accentColor : Color.secondary)
@@ -269,7 +440,7 @@ private struct EpisodeLine:View {
                     HStack(spacing:9) {
                         if let views = row.views { Label(Format.count(views),systemImage:"play.circle") }
                         if let bullets = row.bullets { Label(Format.count(bullets),systemImage:"text.bubble") }
-                        if row.item.date > 0 { Text(Format.age(row.item.date)) }
+                        if row.item.date > 0 { Text("发布于 " + RelatedVideoCardPolicy.published(row.item.date)) }
                     }.lineLimit(1).font(.caption2).foregroundStyle(.secondary)
                 }
                 if let progress { ProgressView(value:progress).accessibilityLabel("观看进度") }

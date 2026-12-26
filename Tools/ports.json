@@ -2326,5 +2326,18 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlainLandscapeDanmakuComposer.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicyTest.kt",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/DanmakuComposerUiRegressionTest.kt"
+  ],
+  "EpisodeSheetPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift Network.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenu.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSelectionSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeListNavigationActions.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/SharedContentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSheetLayoutPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/CollectionEpisodeAccessPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/EpisodeSheetLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicyTest.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuUiTest.kt"
   ]
 }

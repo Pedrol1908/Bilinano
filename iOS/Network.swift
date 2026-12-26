@@ -911,6 +911,32 @@ actor Service {
     private var details = VideoDetailCache()
     private var fetching: [String: (id:UUID, task:Task<VideoMetadata,Error>)] = [:]
 
+    // SharedContentRepository.collectionEpisodeAccessLabel. Visible
+    // collection rows share the ordinary metadata cache and in-flight task.
+    private var collectionBadgeSlots = 0
+    private var collectionBadgeWaiters:[CheckedContinuation<Void,Never>] = []
+    func collectionBadge(_ bv:String,aid:Int,scope:HistoryScope) async throws -> Bool {
+        guard CacheJob.validBV(bv),!UserDefaults.standard.bool(forKey:"privateMode") else { return false }
+        let version = generation
+        try validateSession(scope,version:version)
+        if collectionBadgeSlots < 3 { collectionBadgeSlots += 1 }
+        else {
+            await withCheckedContinuation { waiter in collectionBadgeWaiters.append(waiter) }
+        }
+        defer {
+            if collectionBadgeWaiters.isEmpty { collectionBadgeSlots -= 1 }
+            else { collectionBadgeWaiters.removeFirst().resume() }
+        }
+        // A row may have scrolled away or the user may have signed out
+        // while queued. Cancelled rows release their permit without fetching.
+        try validateSession(scope,version:version)
+        guard !UserDefaults.standard.bool(forKey:"privateMode") else { return false }
+        let detail = try await videoDetail(bv)
+        try validateSession(scope,version:version)
+        return detail.guide.collectionExclusive && EpisodeSheetPolicy.matches(bv:bv,aid:aid,
+                    detailBV:detail.media.bv,detailAid:detail.media.aid)
+    }
+
     func videoDetail(_ bv:String) async throws -> VideoMetadata {
         try Task.checkCancellation()
         let version = generation
