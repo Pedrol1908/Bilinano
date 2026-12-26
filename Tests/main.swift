@@ -13143,5 +13143,49 @@ func checkAudioBarReturn912() {
 }
 checkAudioBarReturn912()
 
+
+
+func playerLevel913() {
+    typealias Levels = PlayerGestureLevel
+    typealias Pulse = Levels.Pulse
+    func events(_ rows:[(Double,Int)],glass:Bool = true,kind:Levels.Kind = .volume) -> [Pulse?] {
+        var policy = Levels()
+        return rows.map { policy.sample($0.0,kind:kind,glass:glass,ms:$0.1) }
+    }
+    let glass = events([(0.346,0),(0.35,80),(0.399,160),(0.40,180),(0.401,260),(0.399,340),(0.35,420),(0.20,500)])
+    check(glass == [nil,.tick,nil,.major,nil,nil,.tick,.major],"913 glass arrivals without early rounding or double pulses")
+    let fast = events([(0.21,0),(0.25,10),(0.30,30),(0.35,60),(0.46,110),(0.50,125),(0.50,400),(0.34,500)])
+    check(fast == [nil,.tick,nil,.tick,.major,nil,nil,.major],"913 suppressed crossings do not replay while stationary")
+    for glassStyle in [true,false] {
+        for upper in [true,false] {
+            let bounds:[(Double,Int)] = [(0.06,0),(0.05,20),(0,25),(0.02,120),(0,200),(0.03,260),(0,340)]
+            let trace = events(bounds.map { (upper ? 1-$0.0 : $0.0,$0.1) },glass:glassStyle)
+            check(trace == [nil,.tick,.boundary,nil,nil,nil,.boundary],"913 limit preempts cooldown and rearms after three percent")
+        }
+        let dim = events([(0.16,0),(0.15,100),(0.1,115),(0.11,240),(0.1,330),(0.13,430),(0.08,550)],
+                         glass:glassStyle,kind:.brightness)
+        check(dim == [nil,.tick,.boundary,nil,nil,nil,.boundary],"913 picture floor is a latched limit")
+    }
+    let plain = events([(0.44,0),(0.45,10),(0.50,30),(0.50,100),(0.55,110)],glass:false)
+    check(plain == [nil,.tick,nil,nil,.tick],"913 plain steps coalesce without replay")
+    let reversed = events([(0.44,0),(0.45,100),(0.46,200),(0.45,300),(0.40,400)],glass:false)
+    check(reversed == [nil,.tick,nil,nil,.tick],"913 tiny reversals stay silent")
+    var policy = Levels()
+    _ = policy.sample(0.2,kind:.volume,glass:true,ms:0)
+    let changeKind = policy.sample(0.7,kind:.brightness,glass:true,ms:100)
+    let changeSkin = policy.sample(0.2,kind:.brightness,glass:false,ms:200)
+    let invalid = policy.sample(.nan,kind:.brightness,glass:false,ms:300)
+    let rearm = policy.sample(0.8,kind:.brightness,glass:false,ms:400)
+    check([changeKind,changeSkin,invalid,rearm].allSatisfy { $0 == nil },"913 gesture state reset")
+    let center = Levels.tick(8,level:0.40)
+    let small = Levels.tick(7,level:0.35)
+    check(center?.major == true && center?.offset == 0 && center?.height == 0.90 &&
+          small?.major == false && Levels.tick(1,level:0.40) == nil,"913 5 percent ruler, every fourth tick major")
+    let moved = PlayerFeedback.volume(35,muted:false,raw:0.346)
+    check(moved.meter == 0.346 && moved.text == "35%" && !moved.brightnessMeter &&
+          PlayerFeedback.brightness(45).meter == 0.45,"913 raw ruler independent from rounded digits")
+}
+playerLevel913()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

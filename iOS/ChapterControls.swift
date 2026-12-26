@@ -544,7 +544,7 @@ struct PlaybackGestures: View {
                     }
                 }
             } footer: {
-                Text("中间横滑预览进度，松手跳转，滑入顶部两角取消。开启切集后，在中间上滑看下一集，下滑看上一集。优先切换分 P，再切换合集视频。左侧上下滑动调整画面明暗，右侧调整播放器音量。")
+                Text("中间横滑预览进度，松手跳转，滑入顶部两角取消。开启切集后，在中间上滑看下一集，下滑看上一集。优先切换分 P，再切换合集视频。左侧上下滑动调整画面明暗，右侧调整播放器音量。开启触觉反馈后，慢滑每 5% 轻振一次，滑到上下限时单独提示。")
             }
             Section {
                 NavigationLink("播放倍速与默认速度") { RateSettings() }
@@ -694,6 +694,10 @@ extension View {
 
 struct PlayerFeedbackPill:View {
     let value:PlayerFeedback
+    @AppStorage("glass") private var glass = true
+    @AppStorage("playerGlass") private var playerGlass = true
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("reduceMotion") private var steady = false
     @State private var previousTime:TimeInterval = 0
@@ -703,6 +707,7 @@ struct PlayerFeedbackPill:View {
     private func render(_ current:PlayerFeedback) {
         let now = ProcessInfo.processInfo.systemUptime
         let target = current.number
+        guard displayed != target || digits != current.text else { return }
         let seconds = PlayerFeedback.rollDuration(previous:displayed ?? 0,current:target ?? 0,
             elapsed:now-previousTime,step:current.meter == nil ? 0.1 : 1,
             reduced:reduce || steady || displayed == nil || target == nil)
@@ -712,21 +717,42 @@ struct PlayerFeedbackPill:View {
             digits = current.text
         }
     }
+    private var glassLevel:Bool {
+        glass && playerGlass && !opaque && contrast != .increased
+    }
+    private var accent:Color {
+        value.brightnessMeter ? Color(red:1,green:214.0/255,blue:10.0/255) :
+            Color(red:85.0/255,green:185.0/255,blue:1)
+    }
     private func ruler(_ level:Double) -> some View {
-        Canvas { context,size in
+        let needle = accent
+        return Canvas { context,size in
             let center = size.width/2
-            for tick in 0...100 {
-                let distance = (Double(tick)/100 - level)/0.23
-                guard abs(distance) <= 1 else { continue }
-                let x = center + CGFloat(distance)*center
-                let height:CGFloat = tick.isMultiple(of:10) ? 13 : tick.isMultiple(of:5) ? 9 : 5
-                let rect = CGRect(x:x-0.5,y:(size.height-height)/2,width:1,height:height)
-                let opacity = (0.34 + 0.5 * (1 - abs(distance))) * (tick.isMultiple(of:5) ? 1 : 0.68)
-                context.fill(Path(roundedRect:rect,cornerRadius:0.5),with:.color(.white.opacity(opacity)))
+            for index in 0...PlayerGestureLevel.last {
+                guard let tick = PlayerGestureLevel.tick(index,level:level),tick.alpha > 0.01 else { continue }
+                let x = center + CGFloat(tick.offset)*max(1,center-1.75)
+                let width = CGFloat(tick.width)
+                let height = max(width+1.5,size.height*CGFloat(tick.height))
+                let rect = CGRect(x:x-width/2,y:size.height-height,width:width,height:height)
+                context.fill(Path(roundedRect:rect,cornerRadius:width/2),with:.color(.white.opacity(tick.alpha)))
             }
-            context.fill(Path(roundedRect:CGRect(x:center-1.5,y:0,width:3,height:size.height),cornerRadius:1.5),
-                         with:.color(.white))
-        }.frame(width:86,height:18).clipped().accessibilityHidden(true)
+            let pointer = CGRect(x:center-1.2,y:0,width:2.4,height:size.height)
+            context.fill(Path(roundedRect:pointer,cornerRadius:1.2),with:.color(needle))
+        }.frame(width:86,height:14).clipped().accessibilityHidden(true)
+    }
+    @ViewBuilder private func meter(_ level:Double) -> some View {
+        if glassLevel {
+            ruler(level)
+        } else {
+            VStack(alignment:.leading,spacing:4) {
+                Text(value.label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                Capsule().fill(.white.opacity(0.22))
+                    .overlay(alignment:.leading) {
+                        Capsule().fill(accent.gradient).frame(width:86 * CGFloat(level))
+                    }.frame(width:86,height:5)
+            }
+            .accessibilityHidden(true)
+        }
     }
     var body:some View {
         HStack(spacing:10) {
@@ -735,7 +761,7 @@ struct PlayerFeedbackPill:View {
                 .contentTransition(.symbolEffect(.replace))
             if let progress = value.meter {
                 ViewThatFits(in:.horizontal) {
-                    ruler(progress)
+                    meter(progress)
                     Color.clear.frame(width:0,height:0)
                 }
             } else if !value.compactSpeed {

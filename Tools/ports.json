@@ -2565,5 +2565,15 @@
     "app/src/main/java/com/android/purebilibili/navigation/AppNavigationBottomChrome.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/player/AudioBarReturnPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingVisibilityPolicyTest.kt"
+  ],
+  "ChapterPolicy.swift ChapterControls.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlayPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GlassGestureLevelHapticPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/Md3GestureLevelHapticPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/AnimatedGesturePercentText.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/GlassGestureLevelHapticPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/Md3GestureLevelHapticPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoGestureFeedbackPolicyTest.kt"
   ]
 }

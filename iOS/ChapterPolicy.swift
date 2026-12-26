@@ -627,9 +627,107 @@ enum ScreenDrag:Equatable {
 }
 
 // GestureLevelOverlay, PlayerFeedbackGlass and VideoPlayerGestureFeedback (675).
+// GestureLevelOverlay / GlassGestureLevelHapticPolicy / Md3GestureLevelHapticPolicy.
+// One drag owns its samples. Only the number is rounded for glass feedback.
+struct PlayerGestureLevel:Sendable {
+    enum Kind:Sendable,Equatable {
+        case volume,brightness
+        // FullscreenTools dims the picture locally. Keep the last 10% visible.
+        var minimum:Double { self == .brightness ? 0.10 : 0 }
+    }
+    enum Pulse:Equatable,Sendable { case tick,major,boundary }
+    static let last = 20
+    static let majorStep = 4
+    struct Tick:Sendable {
+        let offset,width,height,alpha:Double
+        let major:Bool
+    }
+    static func tick(_ index:Int,level:Double) -> Tick? {
+        guard (0...last).contains(index),level.isFinite else { return nil }
+        let delta = Double(index)/Double(last) - min(1,max(0,level))
+        let offset = delta / 0.23
+        let distance = abs(offset)
+        guard distance < 1 else { return nil }
+        let major = index.isMultiple(of:majorStep)
+        let active = min(1,max(0,(0.012-delta)/0.024))
+        let near = max(0,1-distance/0.32)
+        let center = near*near*(3-2*near)
+        let fade = (cos(Double.pi * max(0,distance-0.30)/0.70)+1)/2
+        let alpha = ((major ? 0.52 : 0.34) + 0.20*center + 0.14*active)*fade
+        let height = major ? 0.90-0.12*distance : 0.36-0.06*distance+0.26*center
+        return Tick(offset:offset,width:(major ? 1.75 : 1.5)*(1+0.16*center),height:height,
+                    alpha:alpha,major:major)
+    }
+
+    private var kind:Kind?
+    private var glass = false
+    private var previous:Double?
+    private var latched:Double?
+    private var lastCrossed = -1
+    private var pulseIndex = -1
+    private var pulseTime:Int?
+    mutating func sample(_ progress:Double,kind:Kind,glass:Bool,ms:Int) -> Pulse? {
+        guard progress.isFinite,ms >= 0 else { self = Self(); return nil }
+        if self.kind != kind || self.glass != glass {
+            self = Self()
+            self.kind = kind
+            self.glass = glass
+        }
+        let clamped = min(1,max(kind.minimum,progress))
+        let current = glass ? clamped : Double(PlayerFeedback.percentage(clamped))/100
+        let limit = current == kind.minimum || current == 1
+        let from = previous
+        previous = current
+        guard let from else {
+            latched = limit ? current : nil
+            return nil
+        }
+        guard current != from else { return nil }
+        if current >= kind.minimum+0.03 && current <= 0.97 { latched = nil }
+        if limit {
+            guard latched != current else { return nil }
+            latched = current
+            lastCrossed = Int((current * Double(Self.last)).rounded())
+            pulseIndex = glass ? lastCrossed : PlayerFeedback.percentage(current)
+            pulseTime = ms
+            return .boundary
+        }
+        let up = current > from
+        if !glass {
+            // shouldTriggerGesturePercentHaptic counts arrivals, including downward arrivals.
+            let a = PlayerFeedback.percentage(from), b = PlayerFeedback.percentage(current)
+            let crossed = up ? a/5 != b/5 : max(0,a-1)/5 != max(0,b-1)/5
+            guard crossed else { return nil }
+            if let pulseTime,abs(b-pulseIndex) < 5 || ms-pulseTime < 70 { return nil }
+            pulseTime = ms
+            pulseIndex = b
+            return .tick
+        }
+        let position = current * Double(Self.last)
+        let index = Int(position.rounded(up ? .down : .up))
+        let mark = Double(index)/Double(Self.last)
+        guard index != lastCrossed,up ? mark > from : mark < from else { return nil }
+        // Consume suppressed crossings too. No delayed event may fire after release.
+        lastCrossed = index
+        let step = Self.majorStep
+        let majorIndex = (up ? index : index+step-1)/step*step
+        let majorMark = Double(majorIndex)/Double(Self.last)
+        let major = up ? majorMark > from : majorMark < from
+        let interval = major || abs(index-pulseIndex) > 1 ? 44 : 64
+        if let pulseTime,ms-pulseTime < interval { return nil }
+        pulseIndex = index
+        pulseTime = ms
+        return major ? .major : .tick
+    }
+}
+
 enum PlayerFeedback: Equatable, Sendable {
-    case volume(Int,muted:Bool)
-    case brightness(Int)
+    case volume(Int,muted:Bool,raw:Double? = nil)
+    case brightness(Int,raw:Double? = nil)
+    var brightnessMeter:Bool {
+        if case .brightness = self { return true }
+        return false
+    }
     case speed(Float,temporary:Bool,lockable:Bool)
     case message(String,String)
 
@@ -656,15 +754,15 @@ enum PlayerFeedback: Equatable, Sendable {
     }
     var icon:String {
         switch self {
-        case .volume(let n,let muted): return Self.speaker(muted ? 0 : n)
-        case .brightness(let n): return n > 50 ? "sun.max.fill" : "sun.min.fill"
+        case .volume(let n,let muted,_): return Self.speaker(muted ? 0 : n)
+        case .brightness(let n,_): return n > 50 ? "sun.max.fill" : "sun.min.fill"
         case .speed(let rate,let temporary,_): return temporary ? (rate < 0.99 ? "backward.fill" : "forward.fill") : "speedometer"
         case .message(_,let symbol): return symbol
         }
     }
     var label:String {
         switch self {
-        case .volume(_,let muted): return muted ? "静音" : "音量"
+        case .volume(_,let muted,_): return muted ? "静音" : "音量"
         case .brightness: return "画面亮度"
         case .speed(_,let temporary,let lockable): return temporary ? (lockable ? "滑至边缘锁速" : "临时倍速") : "播放倍速"
         case .message(let text,_): return text
@@ -672,21 +770,23 @@ enum PlayerFeedback: Equatable, Sendable {
     }
     var number:Double? {
         switch self {
-        case .brightness(let n),.volume(let n,_): return Double(n)
+        case .brightness(let n,_),.volume(let n,_,_): return Double(n)
         case .speed(let value,_,_): return Double(value)
         case .message: return nil
         }
     }
     var text:String {
         switch self {
-        case .brightness(let n),.volume(let n,_): return "\(n)%"
+        case .brightness(let n,_),.volume(let n,_,_): return "\(n)%"
         case .speed(let value,_,_): return String(format:"%g×",value)
         case .message: return ""
         }
     }
     var meter:Double? {
         switch self {
-        case .brightness(let value),.volume(let value,_): return Double(value)/100
+        case .brightness(let value,let raw),.volume(let value,_,let raw):
+            if let raw,raw.isFinite { return max(0,min(1,raw)) }
+            return Double(max(0,min(100,value)))/100
         default: return nil
         }
     }

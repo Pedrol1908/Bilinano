@@ -125,6 +125,8 @@
 
 - 按 `AudioBarReturnPolicy`、`MiniPlayerManager` 和 `AudioNowPlayingBar` 接入标签栏播放条。正常停播返回只在内存保留恢复信息，用户点继续听时才入队。保留小窗、画中画、账号及隐私限制。暂不覆盖直播、临时队列和离线，不改变后台释放逻辑。未编译或实测。
 
+- 按 `GestureLevelOverlay`、`GlassGestureLevelHapticPolicy` 和 `Md3GestureLevelHapticPolicy` 移植 21 格滚动刻度、越界回退和快速拖动触感合并。保留应用内音量与画面最低 10% 亮度，不改系统设置。未涵盖上游逐位模糊动画和键鼠反馈，未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

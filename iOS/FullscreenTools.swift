@@ -14,7 +14,9 @@ import SwiftUI
     private let button = UIButton(type:.system)
     private let dim = UIView()
     private var hide:Task<Void,Never>?
-    private var mode:ScreenDrag?
+    private var mode:ScreenDrag? {
+        didSet { levelFeedback = PlayerGestureLevel() }
+    }
     private var episodeStart:(id:UUID,size:CGSize,reversed:Bool)?
     private var episodeCover:UIView?
     private var previewRow:String?
@@ -34,6 +36,34 @@ import SwiftUI
     private var pendingSpeed:Task<Void,Never>?
     private var lastStep:Int?
     private let selection = UISelectionFeedbackGenerator()
+    private let majorImpact = UIImpactFeedbackGenerator(style:.light)
+    private let limitImpact = UIImpactFeedbackGenerator(style:.medium)
+    private var levelFeedback = PlayerGestureLevel()
+    private var gestureHaptics:Bool {
+        UserDefaults.standard.object(forKey:OfficialVibration.master) as? Bool != false
+    }
+    private func stepFeedback() {
+        if gestureHaptics { selection.selectionChanged() }
+    }
+    private func updateLevel(_ kind:PlayerGestureLevel.Kind,level:Double,ended:Bool) {
+        let percent = PlayerFeedback.percentage(level)
+        let value:PlayerFeedback = kind == .volume ?
+            .volume(percent,muted:engine.userMuted,raw:level) : .brightness(percent,raw:level)
+        engine.showFeedback(value,seconds:ended ? 0.28 : nil)
+        guard !ended,gestureHaptics else { levelFeedback = PlayerGestureLevel(); return }
+        let prefs = UserDefaults.standard
+        let glass = prefs.object(forKey:"glass") as? Bool != false &&
+            prefs.object(forKey:"playerGlass") as? Bool != false &&
+            !UIAccessibility.isReduceTransparencyEnabled && !UIAccessibility.isDarkerSystemColorsEnabled
+        let now = Int(ProcessInfo.processInfo.systemUptime * 1000)
+        switch levelFeedback.sample(level,kind:kind,glass:glass,ms:now) {
+        case .tick: selection.selectionChanged()
+        case .major: majorImpact.impactOccurred()
+        case .boundary:
+            if glass { limitImpact.impactOccurred() } else { majorImpact.impactOccurred() }
+        case nil: break
+        }
+    }
 
     init(engine:Transport) { self.engine = engine }
     func mount(_ host:UIView,overlay:UIView?) {
@@ -329,7 +359,7 @@ import SwiftUI
             let fixed = UserDefaults.standard.integer(forKey:"fixedSwipeSeconds")
             guard let target = ScreenDrag.target(start:anchor,duration:engine.surfaceDuration,dx:delta.x,width:size.width,fixed:fixed) else { return }
             let cancel = ScreenDrag.cancel(x:point.x,y:point.y,width:size.width,height:size.height)
-            if !cancel,lastStep != Int(target) { selection.selectionChanged(); lastStep = Int(target) }
+            if !cancel,lastStep != Int(target) { stepFeedback(); lastStep = Int(target) }
             if view === engine.customScreen {
                 engine.dragPreview = cancel || state == .ended ? nil : target
                 if cancel { hint("松手取消",symbol:"xmark.circle") } else if engine.feedback != nil { engine.showFeedback(nil) }
@@ -343,13 +373,11 @@ import SwiftUI
         case .volume:
             let level = max(0,min(1,anchor-delta.y/max(1,size.height)))
             engine.adjustVolume(Float(level)-engine.volume)
-            engine.showFeedback(.volume(PlayerFeedback.percentage(level),muted:engine.userMuted),
-                                seconds:state == .ended ? 0.28 : nil)
+            updateLevel(.volume,level:level,ended:state == .ended)
         case .shade:
-            let level = max(0.1,min(1,anchor-delta.y/max(1,size.height)))
+            let level = max(PlayerGestureLevel.Kind.brightness.minimum,min(1,anchor-delta.y/max(1,size.height)))
             dim.alpha = 1-level
-            engine.showFeedback(.brightness(PlayerFeedback.percentage(level)),
-                                seconds:state == .ended ? 0.28 : nil)
+            updateLevel(.brightness,level:level,ended:state == .ended)
         }
         if state == .ended { self.mode = nil }
     }
@@ -384,7 +412,7 @@ import SwiftUI
         if view === engine.customScreen { engine.slideEpisode(reduced ? 0 : motion.offset) }
         if thresholdReached != motion.commit {
             thresholdReached = motion.commit
-            if thresholdReached { selection.selectionChanged() }
+            if thresholdReached { stepFeedback() }
         }
         let identity = up ? "next:" : "previous:"
         let preview = identity + (row?.id ?? "end")
@@ -449,7 +477,7 @@ import SwiftUI
             slideMode = prefs.object(forKey:"holdSlide") as? Int ?? 1
             initial = RateChoices.hold(prefs.object(forKey:"holdRate") == nil ? 2 : prefs.float(forKey:"holdRate"))
             canLock = prefs.bool(forKey:"holdLock")
-            selection.selectionChanged()
+            stepFeedback()
         }
         guard pressing else { return }
         guard gesture.state == .began || gesture.state == .changed,engine.ready,
@@ -459,7 +487,7 @@ import SwiftUI
             guard engine.heldRate.locked else { finishPress(); return }
             if ScreenDrag.unlock(startX:origin.x,width:view.bounds.width,dy:dy,elapsed:now-beganAt,inline:inline) {
                 finishPress(force:true)
-                selection.selectionChanged()
+                stepFeedback()
             } else { hint("右侧长按 1 秒下滑解锁",symbol:"lock.fill") }
             return
         }
@@ -488,7 +516,7 @@ import SwiftUI
             if prefs.object(forKey:"holdFeedback") as? Bool != false {
                 hint(String(format:"已锁定 %g×",engine.rate),symbol:"lock.fill")
             } else { engine.showFeedback(nil) }
-            selection.selectionChanged()
+            stepFeedback()
         }
     }
     private func apply(_ target:Float,anchor:Bool) {
@@ -498,7 +526,7 @@ import SwiftUI
         if changed {
             lastApply = now
             if slideMode != 2 || anchor || now-lastFeedback >= 0.045 {
-                selection.selectionChanged()
+                stepFeedback()
                 lastFeedback = now
             }
         }
