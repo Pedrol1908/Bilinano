@@ -5,7 +5,7 @@
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>仅在你选择保存时，将本次登录二维码添加到相册，方便使用同一台手机扫码。</string>
+    <string>仅在你选择保存时，将登录二维码或当前视频的封面添加到相册。</string>
     <key>NSCameraUsageDescription</key>
     <string>扫描本人设备的 BiliPai 传输码、推送配置或哔哩哔哩官方登录二维码。</string>
     <key>NSFaceIDUsageDescription</key>

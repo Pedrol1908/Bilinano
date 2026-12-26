@@ -181,14 +181,23 @@ struct FullscreenMenuEditor:View {
     private var dirty:Bool { original != draft }
     private func row(_ item:FullscreenMenu.Item) -> some View {
         let slot = (draft.order.firstIndex(of:item) ?? 0) + 1
-        return HStack {
-            Text(item.title)
-            Spacer()
-            Text(String(slot)).monospacedDigit().foregroundStyle(.secondary)
+        let order = "第 \(slot) 项，共 \(draft.order.count) 项"
+        return Group {
+            if draft.canHide(item) {
+                Toggle(isOn:Binding(get:{ !draft.hidden.contains(item) },set:{ draft.show(item,$0) })) {
+                    Text(item.title)
+                }
+                .accessibilityLabel(Text("在更多菜单显示" + item.title))
+                .accessibilityHint(Text(order))
+            } else {
+                VStack(alignment:.leading,spacing:3) {
+                    Text(item.title)
+                    Text(item == draft.shortcut ? "顶部快捷项，空间不足时移到更多" :
+                         item == .overflow ? "自动收纳顶栏按钮" : "由上方位置设置控制")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.accessibilityElement(children:.combine).accessibilityHint(Text(order))
+            }
         }
-        .accessibilityElement(children:.combine)
-        .accessibilityLabel(Text(item.title))
-        .accessibilityValue(Text("第 \(slot) 项，共 \(draft.order.count) 项"))
         .accessibilityAction(named:Text("上移")) { draft.shift(item,up:true) }
         .accessibilityAction(named:Text("下移")) { draft.shift(item,up:false) }
         .accessibilityIdentifier("fullscreen-menu-" + item.rawValue)
@@ -197,6 +206,12 @@ struct FullscreenMenuEditor:View {
         NavigationStack {
             List {
                 Section {
+                    Picker("顶部快捷项",selection:Binding(get:{ draft.shortcut },set:{ draft.pin($0) })) {
+                        Text("无").tag(Optional<FullscreenMenu.Item>.none)
+                        ForEach(FullscreenMenu.shortcuts,id:\.self) { item in
+                            Text(item.title).tag(Optional(item))
+                        }
+                    }.accessibilityIdentifier("fullscreen-top-shortcut")
                     Picker("画质位置",selection:$draft.quality) {
                         Text("底栏和更多").tag(FullscreenMenu.Position.both)
                         Text("仅底栏").tag(FullscreenMenu.Position.bottom)
@@ -212,8 +227,11 @@ struct FullscreenMenuEditor:View {
                 Section {
                     ForEach(draft.order,id:\.self) { row($0) }
                         .onMove { draft.move($0,to:$1) }
-                } header: { Text("拖动调整顺序") } footer: { Text("菜单只显示当前可用的操作。顶栏溢出的按钮按原顺序一起移动。") }
-                Button("恢复默认顺序和位置") { draft = FullscreenMenu() }.disabled(draft == FullscreenMenu())
+                } header: { Text("显示与排序") } footer: {
+                    Text("拖动调整顺序。选为快捷项会重新显示该操作。菜单只列出当前可用的操作，编辑入口始终保留。")
+                }
+                Button("恢复默认菜单") { draft = FullscreenMenu() }.disabled(draft == FullscreenMenu())
+                    .accessibilityIdentifier("fullscreen-menu-reset")
             }
             .environment(\.editMode,.constant(.active))
             .navigationTitle("全屏更多菜单")

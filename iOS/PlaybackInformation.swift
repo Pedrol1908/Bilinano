@@ -16,13 +16,55 @@ struct PlaybackInformation {
     }
 }
 
+private struct PlayerSoundControls:View {
+    let engine:Transport
+    @AppStorage(PlaybackSoundPreset.key) private var preset = PlaybackSoundPreset.off.rawValue
+    @AppStorage(PlaybackSoundPreset.safeKey) private var safe = true
+    @AppStorage(PlaybackSoundPreset.gainKey) private var gain = 1.0
+    @AppStorage(StereoPCM.Mode.monoKey) private var mono = false
+    @AppStorage(StereoPCM.Mode.normalizeKey) private var normalize = false
+    var body:some View {
+        let revision = engine.outputRevision
+        let current = PlaybackSoundPreset.gain(Float(gain))
+        let effect = PlaybackSoundPreset(rawValue:preset) ?? .off
+        Section {
+            Toggle("单耳模式",isOn:$mono).onChange(of:mono) { engine.refreshStereo() }
+            Toggle("自动平衡曲目响度",isOn:$normalize).onChange(of:normalize) { engine.refreshStereo() }
+            Picker("音效预设",selection:$preset) {
+                ForEach(PlaybackSoundPreset.allCases,id:\.rawValue) { option in
+                    Text(option.title).tag(option.rawValue)
+                }
+            }.onChange(of:preset) { engine.refreshStereo() }
+            Stepper(value:Binding(get:{ Double(current) },set:{ value in
+                engine.changeAmplification(Float(value),expected:current,revision:revision)
+            }),in:1.0...3.0,step:0.05) {
+                Text(String(format:"扩音 %.2f×",current)).monospacedDigit()
+            }
+            .id(revision)
+            .disabled(!engine.canAmplify)
+
+            Toggle("切换耳机时还原扩音",isOn:$safe)
+                .onChange(of:safe) { if safe { engine.updateProtection() } }
+            if current > 1 {
+                Button("还原为 1 倍") { engine.changeAmplification(1,expected:current,revision:revision) }
+            }
+            if (mono || normalize || effect != .off || current > 1 || !engine.canAmplify) && !engine.stereoMessage.isEmpty {
+                Text(engine.stereoMessage).font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("playback-stereo-state")
+            }
+        } header: { Text("音频处理") } footer: {
+            Text("先降低耳机音量。扩音和音效会改变响度，长时间高音量可能损伤听力。建议保留耳机保护。")
+            Text("单耳模式会混合左右声道。曲目响度平衡和音效预设可以单独设置。仅处理支持的双声道点播音轨，直播、投屏、受保护内容等使用原声。")
+        }
+        .onDisappear { engine.cancelAmplificationPreview() }
+    }
+}
+
 struct PlaybackInformationPanel:View {
     let engine:Transport
     @Environment(\.dismiss) private var close
     @State private var copied = false
     @State private var snapshot = PlaybackInformation()
-    @AppStorage(StereoPCM.Mode.monoKey) private var mono = false
-    @AppStorage(StereoPCM.Mode.normalizeKey) private var normalize = false
     @AppStorage(BluetoothPlaybackResume.key) private var rewind = true
     @AppStorage(MediaButtonMode.key) private var mediaKeys = MediaButtonMode.queue.rawValue
     var body:some View {
@@ -47,17 +89,7 @@ struct PlaybackInformationPanel:View {
                         Text("出现黑屏、花屏或偏色时，可尝试其他可用编码或公开 MP4。切换编码会更新首选，兼容播放只在本次生效。")
                     }
                 }
-                Section {
-                    Toggle("单耳模式",isOn:$mono).onChange(of:mono) { engine.refreshStereo() }
-                    Toggle("响度均衡",isOn:$normalize).onChange(of:normalize) { engine.refreshStereo() }
-                    if (mono || normalize) && !engine.stereoMessage.isEmpty {
-                        Text(engine.stereoMessage).font(.footnote).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("playback-stereo-state")
-                    }
-                } header: { Text("音频处理") } footer: {
-                    Text("单耳模式把左右声道混合，让两边听到相同内容。响度均衡会调高轻声、降低过响的声音，建议先调低耳机音量。")
-                    Text("仅处理可解码的双声道点播音轨。直播、投屏、受保护内容和不支持的格式使用原声。")
-                }
+                PlayerSoundControls(engine:engine)
                 Section {
                     Toggle("蓝牙断开后续播回退",isOn:$rewind)
                         .onChange(of:rewind) { if !rewind { engine.cancelBluetoothResume() } }

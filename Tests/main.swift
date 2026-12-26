@@ -3141,6 +3141,61 @@ check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.updates,pinn
 check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.unread,pinned:[],hidden:[1,46],showHidden:false,living:[45],activity:authorReadProbe).map(\.id) == [33,45],"hide self and prefer unread over live in updates-only sorting")
 check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.recent,pinned:[],hidden:[1,46],showHidden:true,living:[45],activity:authorReadProbe).map(\.id) == [1,45,33,46],"reveal hidden users without losing settings")
 
+// PlayerAudioEffectPolicyTest, PiliPlayerMenuPolicyTest and BluetoothAudioExperiencePolicyTest.
+private func checkPlaybackDynamics() {
+    typealias Mode = PlaybackSoundPreset
+    check(Mode.gain(1.26) == 1.25 && Mode.gain(.nan) == 1 && Mode.gain(9) == 3 && Mode.gain(-1) == 1,
+          "amplification uses finite 5 percent steps within the upstream range")
+    check(Mode.resetGain(1.25,protected:true,headphones:true,changed:true) &&
+          !Mode.resetGain(1,protected:true,headphones:true,changed:true) &&
+          !Mode.resetGain(1.25,protected:true,headphones:true,changed:false) &&
+          !Mode.resetGain(1.25,protected:false,headphones:true,changed:true) &&
+          !Mode.resetGain(1.25,protected:true,headphones:false,changed:true),
+          "restore unity on protected headphone entry or replacement only")
+    check(Mode.allCases.count == 5 && Mode.night.profile.threshold == -24 && Mode.night.profile.limit == -2 &&
+          Mode.commute.profile.eq.0 == -5.5 && Mode.bass.profile.eq.4 == 2.5 &&
+          Mode.loudness.profile.ratio == 3.2 && Mode.off.profile.ratio == 1,
+          "retain all five cutoff profiles and compression choices")
+    var clean = PlaybackDynamics(.off,gain:1,sampleRate:48000)
+    let same = clean.process(-0.6,0.4)
+    check(same.0 == -0.6 && same.1 == 0.4,"unmodified path is unity")
+    var boost = PlaybackDynamics(.off,gain:2,sampleRate:44100)
+    let quiet = boost.process(0.04,-0.05)
+    check(abs(quiet.0-0.08) < 0.0001 && abs(quiet.1+0.1) < 0.0001,"input boost is applied to both channels")
+    var stereo = PlaybackDynamics(.off,gain:3,sampleRate:.nan)
+    let peak = stereo.process(0.8,0.4)
+    check(abs(peak.0-1) < 0.00001 && abs(peak.1-0.5) < 0.00001,
+          "a loud attack preserves the ratio between channels")
+    for _ in 0..<1200 { _ = stereo.process(0.8,0.4) }
+    let held = stereo.process(0.01,0.005)
+    for _ in 0..<12000 { _ = stereo.process(0,0) }
+    let restored = stereo.process(0.01,0.005)
+    check(held.0 < restored.0 && restored.0 <= 0.03 && abs(restored.0-2*restored.1) < 0.00001,
+          "linked limiting releases after a quiet interval")
+    check(Mode.gain(.infinity) == 1 && Mode.gain(-.infinity) == 1,"nonfinite boost is never applied")
+    for preset in Mode.allCases {
+        for hz in [8000.0,44100.0,96000.0] {
+            var chain = PlaybackDynamics(preset,gain:3,sampleRate:hz)
+            var valid = true
+            for n in 0..<1200 {
+                let sample = n == 0 ? Float.nan : Float(sin(Double(n)*0.1))
+                let (l,r) = chain.process(sample,-sample)
+                if !l.isFinite || !r.isFinite || abs(l) > 1 || abs(r) > 1 || abs(l+r) > 0.001 { valid = false }
+            }
+            check(valid,"finite linked stereo output and bounded peaks across cutoff rates")
+        }
+    }
+    var chain = StereoPCM(.init(mono:true,normalize:false,effect:.off,amplification:2))
+    chain.prepare(44100)
+    var samples:[Int16] = [2000,0,-2000,0]
+    samples.withUnsafeMutableBufferPointer { data in
+        guard let p = data.baseAddress else { return }
+        chain.render(p,p.advanced(by:1),frames:2,step:2)
+    }
+    check(samples == [2000,2000,-2000,-2000],"downmix and boost are applied once in the expected order")
+}
+checkPlaybackDynamics()
+
 // MonoDownmixAudioSinkTest + LoudnessNormalizationAudioProcessorTest.
 private func checkStereoPCM() {
     typealias Mode = StereoPCM.Mode
@@ -4366,6 +4421,9 @@ private func checkFullscreenMenu() throws {
     let missing = menu.layout(wide,available:false)
     check(!missing.bottomQuality && !missing.menu.contains(.quality) && missing.menu.contains(.speed),
           "a missing quality ladder cannot hide speed")
+    menu.pin(.cover)
+    menu.show(.volume,false)
+    menu.show(.timer,false)
     let suite = "bilipai.fullmenu." + UUID().uuidString
     guard let defaults = UserDefaults(suiteName:suite) else { throw Failure("无法创建菜单偏好测试") }
     defer { defaults.removePersistentDomain(forName:suite) }
@@ -4383,6 +4441,81 @@ private func checkFullscreenMenu() throws {
           "fullscreen layout survives saving and profile export/import")
 }
 try checkFullscreenMenu()
+
+private func checkMenuShortcuts() {
+    typealias Item = FullscreenMenu.Item
+    let wide = PlayerSurfacePolicy.BottomBar(.bottom,width:844,largeType:false)
+    let old = FullscreenMenu.read("speed,volume,playback_info|bottom|more")
+    check(old?.shortcut == nil && old?.hidden.isEmpty == true && old?.quality == .bottom && old?.speed == .more,
+          "the previous menu upgrade preserves both placements without inventing a shortcut")
+    check(FullscreenMenu.read("speed|bottom|more|download") == nil,"truncated custom menu ignored")
+    let damaged = FullscreenMenu.read("speed|bottom|more|speed|quality,overflow,speed,volume,bad,volume")
+    check(damaged?.shortcut == nil && damaged?.hidden == [.volume],"reject unknown or protected slots")
+    let protected = FullscreenMenu.read("speed|bottom|bottom|download|download,quality,speed,overflow")
+    check(protected?.shortcut == .download && protected?.hidden.isEmpty == true,"shortcut survives conflicting saved visibility")
+    var menu = FullscreenMenu()
+    for item in Item.allCases { menu.show(item,false) }
+    check(menu.layout(wide,available:true).menu == [.overflow,.quality],
+          "hiding all optional actions preserves overflow and both default quality entries")
+    menu.quality = .bottom
+    for shortcut in FullscreenMenu.shortcuts {
+        menu.pin(shortcut)
+        menu.show(shortcut,false)
+        let full = menu.layout(wide,available:true)
+        check(!menu.hidden.contains(shortcut) && full.preferred == shortcut,"selecting a hidden shortcut reveals it")
+        let missing = menu.layout(wide,available:true,supported:[])
+        check(missing.preferred == nil && !missing.menu.contains(shortcut),"unavailable shortcut leaves no blank header slot")
+        let all = Set(PlayerHeaderItem.allCases)
+        for width in [Double.nan,180,205,206,320,844,1024] {
+            let top = PlayerHeaderItem.layout(width:width,portrait:width < 430,offline:false,ugc:true,
+                                              available:all,visible:all,preferred:full.preferred)
+            let ordinary = PlayerHeaderItem.layout(width:width,portrait:width < 430,offline:false,ugc:true,
+                                                   available:all,visible:all)
+            check((top.shortcut == shortcut) == (width >= 206) && full.remaining(top).contains(shortcut) == !(width >= 206),
+                  "one selected shortcut across header and overflow at each capacity")
+            check(top.row + top.menu == ordinary.row + ordinary.menu && full.remaining(top).contains(.overflow),
+                  "displaced existing controls keep order and remain reachable")
+        }
+        menu.pin(nil)
+        menu.show(shortcut,false)
+        check(!menu.layout(wide,available:true).menu.contains(shortcut),"an unpinned shortcut is hideable again")
+    }
+    for quality in [FullscreenMenu.Position.both,.bottom,.more] {
+        menu.quality = quality
+        for speed in [FullscreenMenu.Position.bottom,.more] {
+            menu.speed = speed
+            for width in [CGFloat(279),300,429,430,844] {
+                for large in [false,true] {
+                    let result = menu.layout(.init(.none,width:width,largeType:large),available:true)
+                    check((result.bottomSpeed || result.menu.contains(.speed)) &&
+                          (result.bottomQuality || result.menu.contains(.quality)),
+                          "bottom placements cannot strand a control on any screen")
+                }
+            }
+        }
+    }
+    var item = Media(Wire(["bvid":"BV1234567890","cid":12]))!
+    item.cover = "//i0.hdslb.com/bfs/archive/test.jpg"
+    check(FullscreenMenu.supported(item,ready:true,offline:false) == Set(FullscreenMenu.shortcuts),
+          "all four upstream shortcuts available for loaded online UGC")
+    check(!FullscreenMenu.supported(item,ready:true,offline:false,pool:false).contains(.pool) &&
+          FullscreenMenu.supported(item,ready:true,offline:true,pool:false) == [.info],
+          "stopped, disabled and superseded bullet sources remove the pool")
+    check(FullscreenMenu.supported(item,ready:true,offline:true) == [.info,.pool],"offline menu has no image download or cache picker")
+    item.cover = "https://i0.hdslb.com.invalid/a"
+    item.episodeHidesBullets = true
+    check(FullscreenMenu.supported(item,ready:true,offline:false) == [.info,.download] &&
+          FullscreenMenu.supported(item,ready:false,offline:false) == [.info],"ignore prohibited danmaku and foreign covers")
+    let rows = BulletSnapshot(rows:[Bullet(start:6,text:"Alpha",likes:8),Bullet(start:2,text:"Beta",likes:1),
+                                    Bullet(start:3,text:"blocked",likes:20),Bullet(start:.nan,text:"invalid")])
+    let options = BulletOptions(words:"blocked",merge:false)
+    check(FullscreenBulletPool.rows(rows,options:options,query:"",hot:false).map(\.text) == ["Beta","Alpha"],
+          "pool uses visible rows and valid seek times")
+    check(FullscreenBulletPool.rows(rows,options:options,query:" a ",hot:true).map(\.text) == ["Alpha","Beta"] &&
+          FullscreenBulletPool.rows(rows,options:options,query:"ALP",hot:true).map(\.text) == ["Alpha"],
+          "pool searches a fixed snapshot case-insensitively and sorts by likes")
+}
+checkMenuShortcuts()
 
 private func checkPlayerChrome() throws {
     typealias Progress = PlayerSurfacePolicy.BottomProgress

@@ -38,6 +38,7 @@ private final class StereoTap {
             state.store(-1,ordering:.relaxed)
             return
         }
+        pcm.prepare(f.mSampleRate)
         layout = f
         state.store(0,ordering:.relaxed)
     }
@@ -1756,8 +1757,86 @@ private final class StereoTap {
         if bluetoothFactor >= 1 { bluetoothFadeTask = nil; return false }
         return true
     }
+    // Compare output identity only in this process. Never save the device
+    // name, unique identifier or route hash to the settings or logs.
+    @ObservationIgnored private var headphoneOutputs:Set<Int> = []
+    private(set) var outputRevision = UUID()
+    private func protectOutput(_ session:AVAudioSession,force:Bool = false) {
+        let active = Set(session.currentRoute.outputs.compactMap { port -> Int? in
+            switch port.portType {
+            case .headphones,.bluetoothA2DP,.bluetoothLE,.usbAudio,.bluetoothHFP:
+                return port.uid.hashValue
+            default: return nil
+            }
+        })
+        let changed = active != headphoneOutputs
+        headphoneOutputs = active
+        let prefs = UserDefaults.standard
+        if PlaybackSoundPreset.resetGain(prefs.float(forKey:PlaybackSoundPreset.gainKey),
+            protected:prefs.object(forKey:PlaybackSoundPreset.safeKey) as? Bool != false,
+            headphones:!active.isEmpty,changed:changed || force) {
+            stereoTap?.disable()
+            outputRevision = UUID()
+            gainRequest = nil
+            prefs.set(1.0,forKey:PlaybackSoundPreset.gainKey)
+            library?.message = "耳机保护已将扩音还原为 1 倍"
+        }
+    }
+    func updateProtection() {
+        outputRevision = UUID()
+        gainRequest = nil
+        protectOutput(AVAudioSession.sharedInstance(),force:true)
+        refreshStereo()
+    }
+    private struct GainRequest {
+        let value,previous:Float
+        let route,pair:UUID
+    }
+    private var gainRequest:GainRequest?
+    private weak var blockedAmplification:AVPlayerItem?
+    private var requestedMode:StereoPCM.Mode {
+        var mode = StereoPCM.Mode.read()
+        if let request = gainRequest,request.route == outputRevision,request.pair == failurePair,
+           request.previous == mode.amplification { mode.amplification = request.value }
+        return mode
+    }
+    var canAmplify:Bool {
+        guard gainRequest == nil,stereoAllowed,let item = sound.currentItem ?? player.currentItem,
+              item !== blockedAmplification,
+              let asset = item.asset as? AVURLAsset,item.status == .readyToPlay else { return false }
+        return StereoPCM.allowed(asset.url,live:live,external:usingProjection)
+    }
+    func cancelAmplificationPreview() {
+        guard gainRequest != nil else { return }
+        gainRequest = nil
+        outputRevision = UUID()
+        stereoTap?.disable()
+        refreshStereo()
+    }
+    func changeAmplification(_ value:Float,expected:Float,revision:UUID) {
+        let target = PlaybackSoundPreset.gain(value)
+        let current = StereoPCM.Mode.read().amplification
+        guard outputRevision == revision,let library,!library.privacy.locked,expected == current else { return }
+        if target == current { cancelAmplificationPreview(); return }
+        if target < current {
+            outputRevision = UUID()
+            gainRequest = nil
+            stereoTap?.disable()
+            UserDefaults.standard.set(target,forKey:PlaybackSoundPreset.gainKey)
+        } else {
+            guard canAmplify,target-current < 0.051 else { return }
+            // Never store an increase until samples actually passed through
+            // the active tap, on the same item and the same output.
+            gainRequest = GainRequest(value:target,previous:current,route:revision,pair:failurePair)
+        }
+        refreshStereo()
+    }
     private func updateRoute(_ session:AVAudioSession) {
         removeStereoTap()
+        outputRevision = UUID()
+        gainRequest = nil
+        blockedAmplification = nil
+        protectOutput(session)
         lastAudioOutput = Self.bluetoothRoute(session.currentRoute)
         // Use only a route class, never a personal device name or identifier.
         let port = session.currentRoute.outputs.first?.portType
@@ -2430,7 +2509,9 @@ private final class StereoTap {
         return !outputs.isEmpty && !outputs.contains { $0.portType == .airPlay || $0.portType == .HDMI }
     }
     func refreshStereo() {
-        let mode = StereoPCM.Mode.read()
+        if let pending = gainRequest,pending.pair != failurePair || pending.route != outputRevision ||
+            pending.previous != StereoPCM.Mode.read().amplification || !stereoAllowed { gainRequest = nil }
+        let mode = requestedMode
         guard mode.enabled else {
             if stereoItem != nil || !stereoMessage.isEmpty { removeStereoTap() }
             return
@@ -2448,14 +2529,29 @@ private final class StereoTap {
                     playing:output.timeControlStatus == .playing && pendingSeek == nil && !interruption.active) {
                     // Leave this item in bypass until the user changes mode,
                     // the route changes, or the playback engine replaces it.
+                    gainRequest = nil
+                    blockedAmplification = item
                     removeStereoTap()
                     stereoItem = item
                     stereoMode = mode
                     stereoMessage = "当前音频格式使用原声"
                     return
                 }
+                if status == 1 {
+                    blockedAmplification = nil
+                    if let request = gainRequest,request.value == mode.amplification,
+                       request.route == outputRevision,request.pair == failurePair,
+                       request.previous == StereoPCM.Mode.read().amplification {
+                        UserDefaults.standard.set(request.value,forKey:PlaybackSoundPreset.gainKey)
+                        gainRequest = nil
+                        outputRevision = UUID()
+                    }
+                }
                 let message = status == 1 ? "已处理双声道音频" : "等待解码音频"
                 if message != stereoMessage { stereoMessage = message }
+            } else if stereoTask == nil {
+                gainRequest = nil
+                blockedAmplification = item
             }
             return
         }
@@ -2471,6 +2567,7 @@ private final class StereoTap {
         stereoMessage = "正在检查音轨"
         let token = stereoGeneration,visit = iteration,pair = failurePair
         stereoTask = Task { @MainActor [weak self,weak item] in
+            defer { if self?.stereoGeneration == token { self?.stereoTask = nil } }
             do {
                 let restricted = try await asset.load(.hasProtectedContent)
                 guard !restricted,!Task.isCancelled else { throw CancellationError() }
@@ -2478,7 +2575,7 @@ private final class StereoTap {
                 guard let self,let item,!Task.isCancelled,self.stereoGeneration == token,
                       self.iteration == visit,self.failurePair == pair,self.stereoItem === item,
                       (self.sound.currentItem ?? self.player.currentItem) === item,
-                      self.stereoAllowed,StereoPCM.Mode.read() == mode else { throw CancellationError() }
+                      self.stereoAllowed,self.requestedMode == mode else { throw CancellationError() }
                 guard tracks.count == 1,let track = tracks.first,item.audioMix == nil,
                       item.tracks.contains(where:{ $0.isEnabled && $0.assetTrack?.trackID == track.trackID }),
                       item.status == .readyToPlay else { self.stereoMessage = "当前音轨使用原声"; return }
@@ -3738,6 +3835,13 @@ private final class StereoTap {
         }
         return incoming
     }
+    var poolAvailable:Bool {
+        // The window is not observed directly, but replacing the published
+        // snapshot must reconsider the menu even when the playhead is paused.
+        _ = bullets.revision
+        guard let identity = activeBulletSource,identity == bulletWindow.source else { return false }
+        return !bulletWindow.stopped
+    }
     private var activeBulletSource:BulletWindow.Source? {
         bulletsDisabled ? nil : permittedBulletSource
     }
@@ -4652,6 +4756,8 @@ private final class StereoTap {
     }
     private func resetPlayback(keepingPicture:Bool = false) {
         removeStereoTap()
+        outputRevision = UUID()
+        gainRequest = nil
         stopWeakPlayback()
         cachedAdvance?.cancel(); cachedAdvance = nil
         cancelPreheat()

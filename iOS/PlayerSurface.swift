@@ -231,6 +231,7 @@ struct PlayerHeaderActions {
     let reactions:VideoResponseState?
     let logged,busy,comments:Bool
     let perform:(PlayerHeaderItem) -> Void
+    let choose:(FullscreenMenu.Item) -> Void
     let configure:(Bool) -> Void
 }
 
@@ -296,9 +297,9 @@ private struct FullPlayerHeader:View {
     let item:Media
     let size:CGSize
     let hasPanel,mini,preferPicture,showing:Bool
-    let ordered:[FullscreenMenu.Item]
+    let ordered:FullscreenMenu.Layout
     let actions:PlayerHeaderActions
-    let exit,reveal,captions,info:() -> Void
+    let exit,reveal,captions:() -> Void
     @Environment(\.scenePhase) private var phase
     @AppStorage("danmaku") private var bullets = true
     var options = PlayerHeaderOptions()
@@ -322,7 +323,8 @@ private struct FullPlayerHeader:View {
             if positionURL != nil { items.insert(.handoff) }
         }
         return PlayerHeaderItem.layout(width:Double(size.width),portrait:size.height >= size.width,
-            offline:engine.offline,ugc:item.episode == 0,available:items,visible:options.visible)
+            offline:engine.offline,ugc:item.episode == 0,available:items,visible:options.visible,
+            preferred:ordered.preferred)
     }
     private func label(_ slot:PlayerHeaderItem) -> (String,String) {
         switch slot {
@@ -361,6 +363,20 @@ private struct FullPlayerHeader:View {
                 .accessibilityIdentifier(slot == .comment ? "pai-comments" : slot == .related ? "pai-drawer" : "pai-" + slot.rawValue)
         }
     }
+    private func quickButton(_ entry:FullscreenMenu.Item) -> some View {
+        let icon = switch entry {
+        case .pool: "text.bubble"
+        case .download: "arrow.down.circle"
+        case .cover: "photo"
+        default: "waveform.path.ecg"
+        }
+        return Button {
+            reveal()
+            actions.choose(entry)
+        } label: { Label(entry.title,systemImage:icon) }
+            .accessibilityLabel(Text(entry.title))
+            .accessibilityIdentifier("pai-quick-" + entry.rawValue)
+    }
     @ViewBuilder private func moreItem(_ entry:FullscreenMenu.Item,_ layout:PlayerHeaderItem.Layout) -> some View {
         switch entry {
         case .overflow:
@@ -375,7 +391,7 @@ private struct FullPlayerHeader:View {
                 Label(engine.userMuted ? "取消静音" : "静音",systemImage:engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
             }
         case .captions: Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
-        case .info: Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
+        case .info,.pool,.download,.cover: quickButton(entry)
         case .timer: TimerAction(engine:engine)
         case .transform: MirrorMenu(engine:engine)
         case .chrome: PlayerChromeSettings()
@@ -386,7 +402,7 @@ private struct FullPlayerHeader:View {
     }
     private func more(_ layout:PlayerHeaderItem.Layout) -> some View {
         Menu {
-            ForEach(ordered,id:\.self) { moreItem($0,layout) }
+            ForEach(ordered.remaining(layout),id:\.self) { moreItem($0,layout) }
             Button { actions.configure(true) } label: { Label("编辑更多菜单",systemImage:"list.bullet.indent") }
                 .accessibilityIdentifier("pai-edit-more")
         } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
@@ -406,6 +422,9 @@ private struct FullPlayerHeader:View {
             Spacer(minLength:4)
             ForEach(layout.row,id:\.self) { slot in
                 control(slot).labelStyle(.iconOnly).frame(width:40,height:40).contentShape(Rectangle())
+            }
+            if let shortcut = layout.shortcut {
+                quickButton(shortcut).labelStyle(.iconOnly).frame(width:40,height:40).contentShape(Rectangle())
             }
             more(layout)
         }
@@ -561,10 +580,11 @@ struct PlayerSurface: View {
     }
     @AppStorage(FullscreenMenu.key) private var savedMenu = ""
     private func fullMenu(_ bar:PlayerSurfacePolicy.BottomBar) -> FullscreenMenu.Layout {
-        (FullscreenMenu.read(savedMenu) ?? FullscreenMenu()).layout(bar,available:SurfaceQualityMenu.available(engine))
+        (FullscreenMenu.read(savedMenu) ?? FullscreenMenu()).layout(bar,available:SurfaceQualityMenu.available(engine),
+            supported:FullscreenMenu.supported(item,ready:engine.ready,offline:engine.offline,pool:danmaku && engine.poolAvailable))
     }
-    private func fullEntries(_ size:CGSize) -> [FullscreenMenu.Item] {
-        fullMenu(.init(.none,width:size.width,largeType:controlType >= .xxLarge)).menu
+    private func fullEntries(_ size:CGSize) -> FullscreenMenu.Layout {
+        fullMenu(.init(.none,width:size.width,largeType:controlType >= .xxLarge))
     }
     private var quality:some View { SurfaceQualityMenu(engine:engine,named:false,reveal:reveal) }
     @ViewBuilder private var partAndBulletActions:some View {
@@ -798,7 +818,7 @@ struct PlayerSurface: View {
                 if expanded {
                     FullPlayerHeader(engine:engine,item:item,size:geo.size,hasPanel:hasPanel,
                         mini:mini != nil,preferPicture:preferPicture,showing:showing,ordered:fullEntries(geo.size),actions:fullActions,
-                        exit:exit,reveal:reveal,captions:captions,info:info)
+                        exit:exit,reveal:reveal,captions:captions)
                         .opacity(showing ? 1 : 0).allowsHitTesting(showing).accessibilityHidden(!showing)
                 }
             }

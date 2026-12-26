@@ -3,6 +3,184 @@ import SwiftUI
 import AVKit
 import UIKit.UIGestureRecognizerSubclass
 
+import Photos
+
+private struct FullscreenTool:Identifiable {
+    let id = UUID()
+    let action:FullscreenMenu.Item
+    let key:String
+    let account:UUID
+    let cover:URL?
+    @MainActor func current(_ engine:Transport,_ library:Library) -> Bool {
+        guard let source = engine.source,source.key == key,library.historyScope.session == account,
+              library.activeVideo === engine,engine.inFullScreen,!library.privacy.locked,
+              !engine.inPictureInPicture,!engine.controlsLocked,engine.storyPrompt == nil,
+              FullscreenMenu.supported(source,ready:engine.ready,offline:engine.offline,pool:engine.poolAvailable).contains(action)
+        else { return false }
+        return action != .cover || (cover != nil && cover == CreatorAppearance.image(source.cover))
+    }
+}
+
+private struct FullscreenCover:View {
+    let tool:FullscreenTool
+    let engine:Transport
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var picture:UIImage?
+    @State private var retry = 0
+    @State private var saving = false
+    @State private var saved = false
+    @State private var error:String?
+    var body:some View {
+        NavigationStack {
+            VStack(spacing:12) {
+                if let picture {
+                    Image(uiImage:picture).resizable().scaledToFit().accessibilityLabel("视频封面")
+                    Button(saved ? "已保存到相册" : saving ? "正在保存…" : "保存到相册") {
+                        saving = true
+                    }.buttonStyle(.borderedProminent).disabled(saved || saving || phase != .active)
+                } else if error != nil {
+                    Button("重新加载封面") { retry += 1 }
+                } else { ProgressView("正在加载封面") }
+                if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+            }.padding()
+            .navigationTitle("保存封面").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() }.disabled(saving) }
+        }.interactiveDismissDisabled(saving)
+        .task(id:retry) {
+            guard let url = tool.cover,tool.current(engine,library) else { return }
+            error = nil
+            let image = await CardImages.shared.image(url,pixels:3840,creator:true)
+            guard !Task.isCancelled,tool.current(engine,library) else { return }
+            picture = image
+            if image == nil { error = "封面加载失败，请检查网络。" }
+        }
+        .task(id:saving) {
+            guard saving else { return }
+            defer { saving = false }
+            guard !saved,let picture,tool.current(engine,library),phase == .active else { return }
+            error = nil
+            let status = await PHPhotoLibrary.requestAuthorization(for:.addOnly)
+            guard !Task.isCancelled,tool.current(engine,library),phase != .background else { return }
+            guard status == .authorized || status == .limited else {
+                error = "未允许添加照片。请在系统设置中允许添加后重试。"
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    _ = PHAssetChangeRequest.creationRequestForAsset(from:picture)
+                }
+                saved = true
+            } catch { self.error = "封面保存失败，请检查相册权限或可用空间。" }
+        }
+    }
+}
+
+private struct FullscreenPoolView:View {
+    let tool:FullscreenTool
+    let engine:Transport
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("dmWords") private var words = ""
+    @State private var query = ""
+    @State private var hot = false
+    @State private var refresh = 0
+    @AppStorage("danmaku") private var poolEnabled = true
+    @State private var snapshot:BulletSnapshot?
+    @State private var rows:[Bullet] = []
+    @State private var busy = true
+    private struct Search:Equatable,Sendable {
+        let query,words:String
+        let hot:Bool
+        let refresh:Int
+    }
+    private func filters(_ words:String) -> BulletOptions {
+        let defaults = UserDefaults.standard
+        return BulletOptions(words:words,top:defaults.bool(forKey:"dmTop"),bottom:defaults.bool(forKey:"dmBottom"),
+            scroll:defaults.bool(forKey:"dmScroll"),color:defaults.bool(forKey:"dmColor"),
+            merge:defaults.object(forKey:"dmMerge") as? Bool ?? true,
+            seconds:defaults.object(forKey:"dmWindow") as? Int ?? 15,count:defaults.object(forKey:"dmCount") as? Int ?? 2,
+            suppress:defaults.integer(forKey:"dmSuppress"),advanced:defaults.object(forKey:"dmAdvanced") as? Bool ?? true,
+            weight:defaults.integer(forKey:"dmWeight"))
+    }
+    private func row(_ bullet:Bullet) -> some View {
+        let stamp = Format.clock(Int(bullet.start))
+        return Button {
+            guard phase == .active,tool.current(engine,library),bullet.start < engine.duration else { return }
+            engine.seek(bullet.start)
+            dismiss()
+        } label: {
+            HStack(alignment:.firstTextBaseline) {
+                Text(stamp).monospacedDigit().font(.caption)
+                Text(bullet.text).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                Spacer()
+                if bullet.likes > 0 {
+                    Label(Format.count(bullet.likes),systemImage:"hand.thumbsup").font(.caption)
+                }
+            }
+        }
+        .accessibilityHint(Text("跳转至 \(stamp)"))
+        .contextMenu {
+            Button("复制弹幕",systemImage:"doc.on.doc") {
+                guard phase == .active,tool.current(engine,library) else { return }
+                UIPasteboard.general.string = bullet.rawText
+            }
+            if let rule = DanmakuInteractionPolicy.sender(bullet,mid:library.account?.id ?? 0) {
+                Button("屏蔽该用户的弹幕",role:.destructive) {
+                    guard phase == .active,tool.current(engine,library) else { return }
+                    words = DanmakuRules.append(words,rule:rule)
+                }
+            }
+        }
+    }
+    var body:some View {
+        let search = Search(query:query,words:words,hot:hot,refresh:refresh)
+        let resultRows = poolEnabled && tool.current(engine,library) ? rows : []
+        NavigationStack {
+            List {
+                Picker("排序",selection:$hot) {
+                    Text("时间").tag(false)
+                    Text("热度").tag(true)
+                }.pickerStyle(.segmented)
+                Section {
+                    if busy { ProgressView("正在整理弹幕") }
+                    else if rows.isEmpty { Text(query.trimmed.isEmpty ? "当前片段暂无可显示的弹幕" : "没有匹配的弹幕") }
+                    else { ForEach(resultRows.indices,id:\.self) { row(resultRows[$0]) } }
+                } header: { Text("已加载片段 · \(rows.count) 条") } footer: { Text("点按跳转，长按查看更多操作。刷新可读取新加载的片段。") }
+            }
+            .navigationTitle("弹幕列表").navigationBarTitleDisplayMode(.inline)
+            .searchable(text:$query,prompt:"搜索已加载的弹幕")
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("刷新") { snapshot = nil; refresh += 1 }
+                }
+            }
+        }
+        .onChange(of:poolEnabled && tool.current(engine,library),initial:true) { _,allowed in
+            if !allowed { snapshot = nil; rows = []; dismiss() }
+        }
+        .task(id:search) {
+            guard poolEnabled,tool.current(engine,library) else { return }
+            busy = true
+            if snapshot == nil { snapshot = engine.bullets }
+            guard let snapshot else { return }
+            if !search.query.isEmpty { try? await Task.sleep(for:.milliseconds(160)) }
+            guard !Task.isCancelled else { return }
+            let options = filters(search.words)
+            let worker = Task.detached(priority:.userInitiated) {
+                FullscreenBulletPool.rows(snapshot,options:options,query:search.query,hot:search.hot)
+            }
+            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled,tool.current(engine,library) else { return }
+            rows = result
+            busy = false
+        }
+    }
+}
+
 private struct PlayerFramePreview:Identifiable {
     let id = UUID()
     let image:UIImage
@@ -1140,6 +1318,7 @@ struct DetailPlayer: View {
     @State private var tripleTarget:ActionTarget?
     @State private var pickingCache = false
     @State private var portraitDiscussion = false
+    @State private var fullscreenTool:FullscreenTool?
     @State private var editingMoreMenu = false
     @State private var headerSettings = false
     @State private var showingCaptions = false
@@ -1203,7 +1382,7 @@ struct DetailPlayer: View {
     private var editing:Bool { (area == 1 && !expanded) || detailModal }
     private var detailModal:Bool {
         drawerOpen || commentsOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
-            coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel
+            coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel || fullscreenTool != nil
     }
     private func portraitWindow(_ size:CGSize,inline:CGFloat) -> PortraitWindowMotion? {
         guard custom,!returningVideo,!leavingDetail,phase == .active else { return nil }
@@ -1653,6 +1832,19 @@ struct DetailPlayer: View {
     }
     private var headerPanels:some View {
         playbackData
+            .sheet(item:$fullscreenTool) { tool in
+                if tool.current(engine,library) {
+                    switch tool.action {
+                    case .pool: PrivacyGate { FullscreenPoolView(tool:tool,engine:engine) }
+                    case .cover: FullscreenCover(tool:tool,engine:engine)
+                    case .download: PrivacyGate { CachePicker(item:entry,parts:engine.parts) }
+                    default: EmptyView()
+                    }
+                }
+            }
+            .onChange(of:fullscreenTool?.current(engine,library)) { _,valid in
+                if valid == false { fullscreenTool = nil }
+            }
             .sheet(isPresented:$headerSettings) {
                 if editingMoreMenu { FullscreenMenuEditor() }
                 else {
@@ -1690,6 +1882,14 @@ struct DetailPlayer: View {
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
                       phase == .active,engine.seat.detail == token else { return }
                 headerAction(item)
+            },choose:{ action in
+                guard key == engine.source?.key,session == library.historyScope.session,
+                      expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
+                      phase == .active,engine.seat.detail == token else { return }
+                let tool = FullscreenTool(action:action,key:key,account:session,cover:CreatorAppearance.image(entry.cover))
+                guard tool.current(engine,library) else { return }
+                if action == .info { showInformation = true }
+                else { fullscreenTool = tool }
             },configure:{ more in
                 guard key == engine.source?.key,session == library.historyScope.session,
                       expanded,custom,acceptsInput,phase == .active,engine.seat.detail == token else { return }

@@ -199,9 +199,10 @@ enum PlayerHeaderItem:String, CaseIterable, Sendable {
     struct Layout {
         let clock:Bool
         let row,menu:[PlayerHeaderItem]
+        let shortcut:FullscreenMenu.Item?
     }
     static func layout(width:Double,portrait:Bool,offline:Bool,ugc:Bool,available:Set<Self>,
-                       visible:Set<Self>) -> Layout {
+                       visible:Set<Self>,preferred:FullscreenMenu.Item? = nil) -> Layout {
         let width = width.isFinite ? max(0,min(width,16384)) : 0
         let clock = !portrait && width >= 380 && visible.contains(.status)
         // Two 40pt permanent controls, margins, flexible title and optional 88pt clock.
@@ -216,7 +217,9 @@ enum PlayerHeaderItem:String, CaseIterable, Sendable {
             default: return true
             }
         }
-        return Layout(clock:clock,row:Array(actions.prefix(room/40)),menu:Array(actions.dropFirst(room/40)))
+        let shortcut = room >= 40 ? preferred : nil
+        let slots = room/40 - (shortcut == nil ? 0 : 1)
+        return Layout(clock:clock,row:Array(actions.prefix(slots)),menu:Array(actions.dropFirst(slots)),shortcut:shortcut)
     }
 
     // Send only a timestamped public link through the native iOS share sheet.
@@ -243,6 +246,7 @@ struct FullscreenMenu:Equatable,Sendable {
     static let key = "fullscreen_more_menu"
     enum Item:String,CaseIterable,Sendable {
         case overflow,chapters,volume,captions = "subtitle_settings",info = "playback_info"
+        case pool = "danmaku_list",download,cover = "save_cover"
         case timer = "sleep_timer",transform,chrome = "center_playback",header = "top_bar_items"
         case quality,speed
         var title:String {
@@ -251,6 +255,9 @@ struct FullscreenMenu:Equatable,Sendable {
             case .chapters:return "章节和待播队列"
             case .volume:return "静音开关"
             case .captions:return "字幕与语言"
+            case .pool:return "弹幕列表"
+            case .download:return "离线缓存"
+            case .cover:return "保存封面"
             case .info:return "播放信息与同步"
             case .timer:return "定时关闭"
             case .transform:return "画面翻转"
@@ -261,17 +268,44 @@ struct FullscreenMenu:Equatable,Sendable {
             }
         }
     }
+    static let shortcuts:[Item] = [.pool,.download,.cover,.info]
+    static func supported(_ media:Media,ready:Bool,offline:Bool,pool:Bool = true) -> Set<Item> {
+        var result:Set<Item> = [.info]
+        guard ready,media.kind == .video else { return result }
+        if pool,media.cid > 0,media.episodeHidesBullets != true { result.insert(.pool) }
+        if !offline,CacheJob.valid(media) { result.insert(.download) }
+        if !offline,CreatorAppearance.image(media.cover) != nil { result.insert(.cover) }
+        return result
+    }
+    private(set) var shortcut:Item? = nil
+    private(set) var hidden:Set<Item> = []
+    mutating func pin(_ item:Item?) {
+        guard let item else { shortcut = nil; return }
+        guard Self.shortcuts.contains(item) else { return }
+        hidden.remove(item)
+        shortcut = item
+    }
+    func canHide(_ item:Item) -> Bool {
+        item != .overflow && item != .quality && item != .speed && item != shortcut
+    }
+    mutating func show(_ item:Item,_ enabled:Bool) {
+        if enabled { hidden.remove(item) }
+        else if canHide(item) { hidden.insert(item) }
+    }
     enum Position:String,Sendable { case both,bottom,more }
     private(set) var order = Item.allCases
     var quality:Position = .both
     var speed:Position = .bottom
     var encoded:String {
-        [order.map(\.rawValue).joined(separator:","),quality.rawValue,speed.rawValue].joined(separator:"|")
+        let sorted = order.filter { hidden.contains($0) }.map(\.rawValue)
+        return [order.map(\.rawValue).joined(separator:","),quality.rawValue,speed.rawValue,
+                shortcut?.rawValue ?? "",sorted.joined(separator:",")].joined(separator:"|")
     }
     static func read(_ raw:String) -> Self? {
         guard raw.utf8.count <= 2048 else { return nil }
         let fields = raw.components(separatedBy:"|")
-        guard fields.count == 3,let quality = Position(rawValue:fields[1]),
+        // v0.8.49 profiles stop after the two placement fields.
+        guard fields.count == 3 || fields.count == 5,let quality = Position(rawValue:fields[1]),
               let speed = Position(rawValue:fields[2]),speed != .both else { return nil }
         let known = fields[0].split(separator:",").compactMap { Item(rawValue:String($0)) }
         guard !known.isEmpty else { return nil }
@@ -279,6 +313,12 @@ struct FullscreenMenu:Equatable,Sendable {
         var seen = Set<Item>()
         result.order = (known + Item.allCases).filter { seen.insert($0).inserted }
         result.quality = quality
+        if fields.count == 5 {
+            result.pin(Item(rawValue:fields[3]))
+            for raw in fields[4].split(separator:",") {
+                if let item = Item(rawValue:String(raw)) { result.show(item,false) }
+            }
+        }
         result.speed = speed
         return result
     }
@@ -298,8 +338,13 @@ struct FullscreenMenu:Equatable,Sendable {
     struct Layout {
         let bottomQuality,bottomSpeed:Bool
         let menu:[Item]
+        let preferred:Item?
+        func remaining(_ header:PlayerHeaderItem.Layout) -> [Item] {
+            menu.filter { $0 != header.shortcut }
+        }
     }
-    func layout(_ bar:PlayerSurfacePolicy.BottomBar,available:Bool) -> Layout {
+    func layout(_ bar:PlayerSurfacePolicy.BottomBar,available:Bool,
+                supported:Set<Item> = Set(FullscreenMenu.shortcuts)) -> Layout {
         // BottomBar uses the same thresholds for the top and bottom views.
         // Overflow always wins over a bottom-only preference.
         let q = available && quality != .more && !bar.menuActions
@@ -308,10 +353,26 @@ struct FullscreenMenu:Equatable,Sendable {
             switch item {
             case .quality: return available && (quality == .both || !q)
             case .speed: return !s
-            default: return true
+            case .overflow: return true
+            default: return !hidden.contains(item) && (!Self.shortcuts.contains(item) || supported.contains(item))
             }
         }
-        return Layout(bottomQuality:q,bottomSpeed:s,menu:menu)
+        let preferred = shortcut.flatMap { menu.contains($0) ? $0 : nil }
+        return Layout(bottomQuality:q,bottomSpeed:s,menu:menu,preferred:preferred)
+    }
+}
+
+enum FullscreenBulletPool {
+    static func rows(_ snapshot:BulletSnapshot,options:BulletOptions,query:String,hot:Bool) -> [Bullet] {
+        let term = query.trimmed
+        let visible = options.visible(snapshot.rows).filter { row in
+            !Task.isCancelled && row.start.isFinite && row.start >= 0 && row.start <= Double(Int32.max) &&
+                !row.text.isEmpty && (term.isEmpty || row.text.localizedCaseInsensitiveContains(term))
+        }
+        return visible.sorted { lhs,rhs in
+            if hot && lhs.likes != rhs.likes { return lhs.likes > rhs.likes }
+            return lhs.start < rhs.start
+        }
     }
 }
 

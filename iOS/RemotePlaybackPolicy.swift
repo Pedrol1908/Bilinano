@@ -2,17 +2,163 @@
 // iOS delivers a completed command, without the Android key-down/key-up pair.
 import Foundation
 
+// PlayerAudioEffectPolicy. Cutoffs are the upper edges of bands, not
+// peaking-EQ centres. MediaToolbox has no DynamicsProcessing equivalent.
+enum PlaybackSoundPreset:String,CaseIterable,Sendable {
+    case off,loudness,night = "night_voice",commute = "commute_voice",bass = "bass_clear"
+    static let key = "playerAudioEffectPreset"
+    static let gainKey = "playerAmplification"
+    static let safeKey = "playerAmplificationProtection"
+    var title:String {
+        switch self {
+        case .off: return "原声直出"
+        case .loudness: return "响度均衡"
+        case .night: return "夜间人声"
+        case .commute: return "通勤人声"
+        case .bass: return "低频通透"
+        }
+    }
+    struct Profile {
+        let eq:(Float,Float,Float,Float,Float)
+        var threshold:Float = -18
+        var ratio:Float = 1
+        var boost:Float = 0
+        var limit:Float = -1.5
+    }
+    var profile:Profile {
+        switch self {
+        case .off: return Profile(eq:(0,0,0,0,0))
+        case .loudness: return Profile(eq:(0,0.5,1,0.5,0),threshold:-20,ratio:3.2,boost:3.5,limit:-1)
+        case .night: return Profile(eq:(-3.5,-1,2.5,3,-1.5),threshold:-24,ratio:4,boost:4,limit:-2)
+        case .commute: return Profile(eq:(-5.5,-1,3.5,2,-1),threshold:-22,ratio:3.5,boost:3)
+        case .bass: return Profile(eq:(3,1.5,0,1.5,2.5))
+        }
+    }
+    static func gain(_ value:Float) -> Float {
+        value.isFinite ? (min(3,max(1,value))*20).rounded()/20 : 1
+    }
+    static func resetGain(_ value:Float,protected:Bool,headphones:Bool,changed:Bool) -> Bool {
+        protected && headphones && changed && value.isFinite && value > 1.01
+    }
+}
+
+// Coefficients are prepared outside the render loop. A matched pair of
+// one-pole differences reconstructs a flat response at unity band gain.
+// Use one reduction per stereo pair so a peak cannot move the stereo image.
+struct PlaybackDynamics {
+    private struct Filter {
+        let a:Float
+        var value:Float = 0
+        init(_ cutoff:Float,_ rate:Float) {
+            a = cutoff >= rate/2 ? 1 : 1-expf(-2*Float.pi*cutoff/rate)
+        }
+        mutating func low(_ x:Float) -> Float {
+            value += a*(x-value)
+            return value
+        }
+    }
+    private struct Channel {
+        var a,b,c,d,e,split:Filter
+        let g:(Float,Float,Float,Float,Float)
+        init(_ profile:PlaybackSoundPreset.Profile,_ rate:Float) {
+            a = Filter(120,rate)
+            b = Filter(460,rate)
+            c = Filter(1800,rate)
+            d = Filter(7000,rate)
+            e = Filter(20000,rate)
+            split = Filter(300,rate)
+            let q = profile.eq
+            func linear(_ db:Float) -> Float { powf(10,db/20) }
+            g = (linear(q.0),linear(q.1),linear(q.2),linear(q.3),linear(q.4))
+        }
+        mutating func equalize(_ x:Float) -> Float {
+            let p = a.low(x),q = b.low(x),r = c.low(x),s = d.low(x),t = e.low(x)
+            let first = p*g.0+(q-p)*g.1+(r-q)*g.2
+            return first+(s-r)*g.3+(t-s)*g.4+(x-t)
+        }
+    }
+    private struct Compressor {
+        let threshold,ratio,boost,knee,attack,release:Float
+        var reduction:Float = 0
+        init(_ threshold:Float,_ ratio:Float,_ boost:Float,_ knee:Float,_ attack:Float,_ release:Float,_ rate:Float) {
+            self.threshold = threshold
+            self.ratio = ratio
+            self.boost = boost
+            self.knee = knee
+            self.attack = 1-expf(-1000/(rate*attack))
+            self.release = 1-expf(-1000/(rate*release))
+        }
+        mutating func level(_ l:Float,_ r:Float) -> Float {
+            let peak = max(abs(l),abs(r))
+            let delta = 20*log10f(max(0.0000001,peak))-threshold
+            let over:Float
+            if delta <= -knee/2 { over = 0 }
+            else if delta >= knee/2 { over = delta }
+            else {
+                let offset = delta+knee/2
+                over = offset*offset/(2*knee)
+            }
+            let target = over*(1-1/ratio)
+            reduction += (target-reduction)*(target > reduction ? attack : release)
+            return powf(10,(boost-reduction)/20)
+        }
+    }
+    private var left,right:Channel
+    private var low,high,limiter:Compressor
+    private let useEQ,useBands:Bool
+    private let gain:Float
+    init(_ preset:PlaybackSoundPreset,gain:Float,sampleRate:Double) {
+        let rate = Float(sampleRate.isFinite && (8000...384000).contains(sampleRate) ? sampleRate : 48000)
+        let profile = preset.profile
+        left = Channel(profile,rate)
+        right = Channel(profile,rate)
+        useEQ = preset != .off
+        useBands = profile.ratio > 1
+        self.gain = PlaybackSoundPreset.gain(gain)
+        low = Compressor(profile.threshold+2,profile.ratio,profile.boost*0.6,6,12,120,rate)
+        high = Compressor(profile.threshold,profile.ratio,profile.boost,6,8,90,rate)
+        limiter = Compressor(profile.limit,10,0,0,2,40,rate)
+    }
+    mutating func process(_ a:Float,_ b:Float) -> (Float,Float) {
+        var l = (a.isFinite ? min(8,max(-8,a)) : 0)*gain
+        var r = (b.isFinite ? min(8,max(-8,b)) : 0)*gain
+        if useEQ {
+            l = left.equalize(l)
+            r = right.equalize(r)
+        }
+        if useBands {
+            let x = left.split.low(l),y = right.split.low(r)
+            let lower = low.level(x,y),upper = high.level(l-x,r-y)
+            l = x*lower+(l-x)*upper
+            r = y*lower+(r-y)*upper
+        }
+        if useEQ || gain > 1.01 {
+            let factor = limiter.level(l,r)
+            l *= factor
+            r *= factor
+        }
+        // Do not hard-clip left and right independently during limiter attack.
+        let peak = max(1,abs(l),abs(r))
+        return (l/peak,r/peak)
+    }
+}
+
 // MonoDownmixAudioSink + LoudnessNormalizationAudioProcessor. Keep a single
 // block's gain across both planes. No heap buffers, locks or dispatch in render.
 struct StereoPCM {
     struct Mode:Equatable,Sendable {
         var mono = false
         var normalize = false
-        var enabled:Bool { mono || normalize }
+        var effect:PlaybackSoundPreset = .off
+        var amplification:Float = 1
+        var dynamics:Bool { effect != .off || amplification > 1.01 }
+        var enabled:Bool { mono || normalize || dynamics }
         static let monoKey = "playerMonoDownmix"
         static let normalizeKey = "playerLoudnessNormalization"
         static func read(_ defaults:UserDefaults = .standard) -> Self {
-            Self(mono:defaults.bool(forKey:monoKey),normalize:defaults.bool(forKey:normalizeKey))
+            Self(mono:defaults.bool(forKey:monoKey),normalize:defaults.bool(forKey:normalizeKey),
+                 effect:PlaybackSoundPreset(rawValue:defaults.string(forKey:PlaybackSoundPreset.key) ?? "") ?? .off,
+                 amplification:PlaybackSoundPreset.gain(defaults.float(forKey:PlaybackSoundPreset.gainKey)))
         }
     }
     struct Startup {
@@ -31,7 +177,17 @@ struct StereoPCM {
     }
     let mode:Mode
     private(set) var gain:Float = 1
-    init(_ mode:Mode) { self.mode = mode }
+    private var preparedRate:Double = 48000
+    private var dynamics:PlaybackDynamics
+    init(_ mode:Mode) {
+        self.mode = mode
+        dynamics = PlaybackDynamics(mode.effect,gain:mode.amplification,sampleRate:48000)
+    }
+    mutating func prepare(_ rate:Double) {
+        guard rate != preparedRate else { return }
+        preparedRate = rate
+        dynamics = PlaybackDynamics(mode.effect,gain:mode.amplification,sampleRate:rate)
+    }
     static func allowed(_ url:URL?,live:Bool,external:Bool) -> Bool {
         guard !live,!external,let url,url.isFileURL || url.scheme == "https" else { return false }
         return ["mp4","m4a","m4s","mov","aac","flac"].contains(url.pathExtension.lowercased())
@@ -59,12 +215,20 @@ struct StereoPCM {
                 sum += l*l+r*r
             }
         }
-        guard mode.normalize else { return }
-        adjust(sum,frames)
+        guard mode.normalize || mode.dynamics else { return }
+        if mode.normalize { adjust(sum,frames) }
         for frame in 0..<frames {
             let i = frame*step
-            a[i] = Int16(clamping:Int(Float(a[i])*gain))
-            b[i] = Int16(clamping:Int(Float(b[i])*gain))
+            let l = Int16(clamping:Int(Float(a[i])*gain))
+            let r = Int16(clamping:Int(Float(b[i])*gain))
+            if mode.dynamics {
+                let pair = dynamics.process(Float(l)/32768,Float(r)/32768)
+                a[i] = Int16(clamping:Int(pair.0*32768))
+                b[i] = Int16(clamping:Int(pair.1*32768))
+            } else {
+                a[i] = l
+                b[i] = r
+            }
         }
     }
     mutating func render(_ a:UnsafeMutablePointer<Float>,_ b:UnsafeMutablePointer<Float>,frames:Int,step:Int) {
@@ -82,12 +246,20 @@ struct StereoPCM {
                 sum += l*l+r*r
             }
         }
-        guard mode.normalize else { return }
-        adjust(sum,frames)
+        guard mode.normalize || mode.dynamics else { return }
+        if mode.normalize { adjust(sum,frames) }
         for frame in 0..<frames {
             let i = frame*step
-            a[i] = min(1,max(-1,a[i]*gain))
-            b[i] = min(1,max(-1,b[i]*gain))
+            let l = min(1,max(-1,a[i]*gain))
+            let r = min(1,max(-1,b[i]*gain))
+            if mode.dynamics {
+                let pair = dynamics.process(l,r)
+                a[i] = pair.0
+                b[i] = pair.1
+            } else {
+                a[i] = l
+                b[i] = r
+            }
         }
     }
 }

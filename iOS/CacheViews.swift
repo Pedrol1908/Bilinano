@@ -28,6 +28,7 @@ struct CachePicker: View {
     @State private var quality = 80
     @State private var audio = TrackPreference.saved().audio
     @State private var resources = CacheOptions()
+    @State private var pickerScope:HistoryScope?
     private var available:Set<String> {
         Set(items.map(\.key)).subtracting(library.downloading).subtracting(library.stored.map(\.id))
     }
@@ -99,7 +100,9 @@ struct CachePicker: View {
                     ToolbarItem(placement:.cancellationAction) { Button("取消") { close() } }
                     ToolbarItem(placement:.confirmationAction) {
                         Button("加入 \(count) 项") {
-                            if let request, request.owner != library.account?.id || library.privacy.locked { close(); return }
+                            guard let pickerScope,pickerScope.accepts(library.historyScope,loggedIn:library.account?.id),
+                                  !library.privacy.locked else { close(); return }
+                            if let request,request.owner != library.account?.id { close(); return }
                             let keys = selection.intersection(available)
                             var preferences = TrackPreference.saved()
                             preferences.audio = audio
@@ -110,6 +113,8 @@ struct CachePicker: View {
                         }.disabled(loading || count == 0)
                     }
                 }
+                .onAppear { if pickerScope == nil { pickerScope = library.historyScope } }
+                .onChange(of:library.historyScope) { close() }
                 .onChange(of:library.account?.id) { close() }
                 .task(id:retry) {
                     if let request { await prepare(request) }

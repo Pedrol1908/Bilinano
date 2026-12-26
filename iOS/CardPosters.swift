@@ -49,7 +49,8 @@ actor CardImages {
             kCGImageSourceThumbnailMaxPixelSize:pixels]
         guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary),!Task.isCancelled else { return nil }
         let image = UIImage(cgImage:thumbnail)
-        cache.setObject(image,forKey:key,cost:thumbnail.bytesPerRow*thumbnail.height)
+        let cost = thumbnail.bytesPerRow*thumbnail.height
+        if cost <= CoverWindow.maxBytes { cache.setObject(image,forKey:key,cost:cost) }
         return image
     }
 }
