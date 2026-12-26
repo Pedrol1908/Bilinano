@@ -57,6 +57,8 @@ private enum PlayerDLNAExchange {
     @ObservationIgnored private var pollID = UUID()
     @ObservationIgnored private var background = false
     @ObservationIgnored private var missed = 0
+    @ObservationIgnored private var monitor = PlayerDLNAMonitorPolicy()
+    private(set) var acceptedRequest:UUID?
     @ObservationIgnored private var track:Data?
     @ObservationIgnored private var lastRead:TimeInterval?
     private static let missingStatus = "暂时无法获取电视状态，请确认两端仍在同一局域网"
@@ -66,7 +68,7 @@ private enum PlayerDLNAExchange {
     @discardableResult
     func cast(to device:PlayerDLNADevice,url:URL,title:String,creator:String = "",
               start:Double = 0,autoplay:Bool = true,relay:PlayerCastRelay? = nil,
-              replacing previous:UUID? = nil) async -> Bool {
+              requestID:UUID,replacing previous:UUID? = nil) async -> Bool {
         defer { if let relay,self.relay !== relay { relay.stop() } }
         guard !busy,!Task.isCancelled else { return false }
         if let previous {
@@ -92,6 +94,7 @@ private enum PlayerDLNAExchange {
                     self.device = device
                     self.title = request.title
                     self.sessionID = session
+                    self.acceptedRequest = requestID
                     self.track = identity
                     missed = 0
                     lastRead = nil
@@ -119,6 +122,8 @@ private enum PlayerDLNAExchange {
             self.device = device
             self.title = label
             sessionID = UUID()
+            acceptedRequest = requestID
+            monitor = PlayerDLNAMonitorPolicy()
             track = identity
             if autoplay {
                 do {
@@ -176,6 +181,8 @@ private enum PlayerDLNAExchange {
         relay = nil
         relaying = false
         sessionID = nil
+        acceptedRequest = nil
+        monitor = PlayerDLNAMonitorPolicy()
         device = nil
         title = ""
         track = nil
@@ -293,7 +300,7 @@ private enum PlayerDLNAExchange {
             var delay = delayFirst
             while !Task.isCancelled {
                 if delay {
-                    let slow = self?.background == true || (self?.missed ?? 0) >= 3
+                    let slow = self?.background == true
                     let interval = device.googleRoute == nil ? 1000 : GoogleCastPolicy.syncMS
                     do { try await Task.sleep(for:.milliseconds(slow ? 5000 : interval)) }
                     catch { return }
@@ -332,35 +339,43 @@ private enum PlayerDLNAExchange {
         guard validPoll(epoch,session) else { return }
         let info = try? await PlayerDLNAExchange.send(.position,to:device)
         guard validPoll(epoch,session),matches(info) else { return }
-        guard transport?.state != nil || info?.position != nil || info?.duration != nil else {
-            missed = min(12,missed + 1)
+        // validPoll and matches above refer to this exact session. Never
+        // suspend between sampling it and retiring the corresponding relay.
+        let now = Int64(ProcessInfo.processInfo.systemUptime * 1000)
+        switch monitor.observe(transport?.state,hasPosition:info != nil,nowMS:now) {
+        case .timeout:
+            let wasRelaying = relaying
+            reset()
+            issue = wasRelaying ? "电视连接超时，已关闭本机中转" : "电视连接超时，已断开本机控制"
+            return
+        case .finished:
+            reset()
+            issue = "电视已结束本次播放"
+            return
+        case .missing:
+            missed = min(3,missed + 1)
             if missed >= 3 {
-                if relaying && (!PlayerDLNALink.interfaces().contains(where: { link in
+                if relaying && !PlayerDLNALink.interfaces().contains(where: { link in
                     guard let host = device.location.host,let ip = PlayerDLNALink.parse(host) else { return false }
                     return link.contains(ip)
-                }) || missed >= 12) {
+                }) {
                     reset()
-                    issue = "电视连接中断，已关闭本机中转"
+                    issue = "局域网连接已变化，已关闭本机中转"
                     return
                 }
                 canSeek = false
                 if issue == nil { issue = Self.missingStatus }
             }
             return
-        }
-        missed = 0
-        if issue == Self.missingStatus { issue = nil }
-        if let state = transport?.state {
+        case .live(let state):
+            missed = 0
+            if issue == Self.missingStatus { issue = nil }
             switch state {
             case "PLAYING":isPlaying = true; isBuffering = false
             case "TRANSITIONING":isBuffering = true
-            case "STOPPED","PAUSED_PLAYBACK","PAUSED_RECORDING":
+            case "STOPPED","PAUSED_PLAYBACK","PAUSED_RECORDING","NO_MEDIA_PRESENT":
                 isPlaying = false
                 isBuffering = false
-            case "NO_MEDIA_PRESENT":
-                reset()
-                issue = "电视已结束本次播放"
-                return
             default:break
             }
         }

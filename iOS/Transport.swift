@@ -630,11 +630,13 @@ private final class StereoTap {
     @ObservationIgnored private var castAttempt:UUID?
     @ObservationIgnored private var observedSource:CastObservation?
     private struct CastObservation:Equatable {
+        let player:ObjectIdentifier
         let video:URL
         let audio:URL?
         let key:String
-        let quality:Int
-        let session:UUID
+        let bv:String
+        let aid,cid,episode,quality:Int
+        var session:UUID
     }
     private var castContext:CastLink.Context? {
         guard let scope = historyScope,let detail = seat.detail,let id = dlna.sessionID,let device = dlna.device,
@@ -643,14 +645,19 @@ private final class StereoTap {
         return .init(scope:scope,detail:detail,session:id,device:device)
     }
     private func castTracks(_ item:AVPlayerItem,media:Media,session:UUID) -> CastObservation? {
-        guard let video = (item.asset as? AVURLAsset)?.url else { return nil }
-        return CastObservation(video:video,audio:(sound.currentItem?.asset as? AVURLAsset)?.url,
-                               key:media.key,quality:quality,session:session)
+        guard item === player.currentItem,let video = (item.asset as? AVURLAsset)?.url else { return nil }
+        return CastObservation(player:ObjectIdentifier(player),video:video,
+                               audio:(sound.currentItem?.asset as? AVURLAsset)?.url,
+                               key:media.key,bv:media.bv,aid:media.aid,cid:media.cid,episode:media.episode,
+                               quality:quality,session:session)
     }
-    private func rememberCast(_ stream:TelevisionStream,source:Media,item:AVPlayerItem) {
-        guard let context = castContext,let tracks = castTracks(item,media:source,session:context.session) else { return }
-        observedSource = tracks
-        let signature = CastLink.Signature(media:source,quality:quality,video:tracks.video,audio:tracks.audio)
+    private func rememberCast(_ stream:TelevisionStream,signature:CastLink.Signature,tracks:CastObservation) {
+        guard let context = castContext else { return }
+        // Keep the source that the TV actually acknowledged. If the user
+        // changed tracks in flight, the next observation can still follow it.
+        var accepted = tracks
+        accepted.session = context.session
+        observedSource = accepted
         castState = .init(context:context,signature:signature,destination:stream.destination)
     }
     private func clearCastUpdate(keep:Bool) {
@@ -695,8 +702,8 @@ private final class StereoTap {
             }
             func current() -> Bool {
                 guard !Task.isCancelled,self.castAttempt == attempt,self.castContext == context,
-                      self.castState == saved,self.source?.key == tracks.key,item === self.player.currentItem,
-                      self.castTracks(item,media:source,session:context.session) == tracks else { return false }
+                      self.castState == saved,let latest = self.source,item === self.player.currentItem,
+                      self.castTracks(item,media:latest,session:context.session) == tracks else { return false }
                 guard self.eligibleForDLNA,!self.dlna.busy,UIApplication.shared.applicationState == .active else {
                     self.observedSource = nil
                     return false
@@ -711,7 +718,7 @@ private final class StereoTap {
                                         destination:stream.destination,position:self.dlna.position,playing:self.dlna.isPlaying)
                 switch action {
                 case .ignore:return
-                case .update:self.rememberCast(stream,source:source,item:item)
+                case .update:self.rememberCast(stream,signature:signature,tracks:tracks)
                 case .recast:
                     let relay:PlayerCastRelay?,url:URL
                     switch stream {
@@ -726,11 +733,12 @@ private final class StereoTap {
                                             destination:stream.destination,position:self.dlna.position,playing:self.dlna.isPlaying)
                     guard case .recast(let time,let autoplay) = latest else { relay?.stop(); return }
                     let success = await self.dlna.cast(to:context.device,url:url,title:source.title,creator:source.name,
-                        start:time,autoplay:autoplay,relay:relay,replacing:context.session)
+                        start:time,autoplay:autoplay,relay:relay,requestID:attempt,replacing:context.session)
                     guard self.castAttempt == attempt,!Task.isCancelled,self.castState == saved else { return }
-                    if self.dlna.active,self.dlna.sessionID != context.session,self.dlna.device == context.device {
-                        self.rememberCast(stream,source:source,item:item)
-                        if item !== self.player.currentItem { self.observedSource = nil }
+                    if self.dlna.active,self.dlna.acceptedRequest == attempt,self.dlna.sessionID != context.session,
+                       self.dlna.device == context.device,self.castContext?.scope == context.scope,
+                       self.castContext?.detail == context.detail {
+                        self.rememberCast(stream,signature:signature,tracks:tracks)
                     }
                     if !success { self.notice = self.dlna.issue ?? "电视未确认切换，请查看电视上的播放状态" }
                 }
@@ -784,12 +792,18 @@ private final class StereoTap {
         try Task.checkCancellation()
         guard canStartDLNA,UIApplication.shared.applicationState == .active,let source,source.key == key,
               let item = player.currentItem else { throw CancellationError() }
-        let token = iteration,scope = historyScope,revision = seekRevision
-        func current() -> Bool {
-            !Task.isCancelled && token == iteration && scope == historyScope && revision == seekRevision &&
-                canStartDLNA && UIApplication.shared.applicationState == .active && self.source?.key == key &&
-                item === player.currentItem
+        let token = iteration,scope = historyScope,revision = seekRevision,request = UUID()
+        guard let detail = seat.detail,let tracks = castTracks(item,media:source,session:request) else {
+            throw CancellationError()
         }
+        let signature = CastLink.Signature(media:source,quality:tracks.quality,video:tracks.video,audio:tracks.audio)
+        func ownsSource() -> Bool {
+            guard !Task.isCancelled,token == iteration,scope == historyScope,detail == seat.detail,
+                  revision == seekRevision,UIApplication.shared.applicationState == .active,
+                  let latest = self.source,item === player.currentItem else { return false }
+            return castTracks(item,media:latest,session:request) == tracks
+        }
+        func current() -> Bool { canStartDLNA && ownsSource() }
         let stream = try await resolveTelevision(source,item:item)
         guard current() else { throw CancellationError() }
         let url:URL,relay:PlayerCastRelay?
@@ -804,15 +818,15 @@ private final class StereoTap {
             url = session.mediaURL
         }
         let start = duration > 0 && clock >= duration - 0.2 ? 0 : clock
-        let started = await dlna.cast(to:device,url:url,title:source.title,creator:source.name,start:start,relay:relay)
-        if dlna.active,dlna.device == device,token == iteration,scope == historyScope,
-           self.source?.key == key,item === player.currentItem {
-            rememberCast(stream,source:source,item:item)
-        }
+        let started = await dlna.cast(to:device,url:url,title:source.title,creator:source.name,
+                                      start:start,relay:relay,requestID:request)
+        guard dlna.active,dlna.acceptedRequest == request,dlna.device == device,token == iteration,
+              scope == historyScope,detail == seat.detail else { return }
+        rememberCast(stream,signature:signature,tracks:tracks)
         refreshTelevisionRemote()
-        // Acknowledging SetAVTransportURI alone does not mean the TV is playing.
-        guard started,dlna.active,dlna.device == device,token == iteration,scope == historyScope,
-              eligibleForDLNA,self.source?.key == key,item === player.currentItem else { return }
+        // Never pause a new player, part, audio route or quality on a late
+        // acknowledgement. A prepared URI alone also does not imply Play.
+        guard started,eligibleForDLNA,ownsSource() else { return }
         pause()
     }
     var usingProjection:Bool { projectionQuality != nil }

@@ -11356,5 +11356,68 @@ do {
           !regular.renewExpired(),"ordinary and expiry recovery share the refresh allowance")
 }
 
+
+// SsdpCastClientTest and LocalProxyServerPolicyTest (BiliPai 700).
+func checkTVReceiver876() {
+    typealias Monitor = PlayerDLNAMonitorPolicy
+    var tv = Monitor()
+    check(tv.observe("STOPPED",hasPosition:true,nowMS:0) == .live("STOPPED"),"TV prepared before Play")
+    check(tv.observe("STOPPED",hasPosition:true,nowMS:1000) == .live("STOPPED"),"TV still prepared")
+    check(tv.observe(" playing\n",hasPosition:true,nowMS:2000) == .live("PLAYING"),"TV normalized first Play")
+    check(tv.observe("STOPPED",hasPosition:true,nowMS:3000) == .live("STOPPED"),"TV transient stop")
+    check(tv.observe("PAUSED_PLAYBACK",hasPosition:true,nowMS:4000) == .live("PAUSED_PLAYBACK"),"TV interrupted stop streak")
+    check(tv.observe("STOPPED",hasPosition:true,nowMS:5000) == .live("STOPPED"),"TV first post-pause stop")
+    check(tv.observe("STOPPED",hasPosition:true,nowMS:6000) == .finished,"TV confirmed end")
+    var lost = Monitor()
+    check(lost.observe(nil,hasPosition:false,nowMS:0) == .missing,"TV missing both probes")
+    check(lost.observe(nil,hasPosition:true,nowMS:25000) == .live(""),"TV position response resets timeout")
+    check(lost.observe(" \t",hasPosition:false,nowMS:31000) == .missing,"TV starts fresh timeout")
+    check(lost.observe(nil,hasPosition:false,nowMS:60999) == .missing,"TV timeout excludes 29999 ms")
+    check(lost.observe(nil,hasPosition:false,nowMS:61000) == .timeout,"TV timeout includes 30000 ms")
+    var idle = Monitor()
+    check(idle.observe("NO_MEDIA_PRESENT",hasPosition:false,nowMS:0) == .live("NO_MEDIA_PRESENT"),"TV tolerates transient empty slot")
+    check(idle.observe("NO_MEDIA_PRESENT",hasPosition:false,nowMS:1000) == .finished,"TV empty slot confirmed")
+    var paused = Monitor()
+    _ = paused.observe("PAUSED_PLAYBACK",hasPosition:false,nowMS:0)
+    _ = paused.observe("STOPPED",hasPosition:false,nowMS:1000)
+    _ = paused.observe(nil,hasPosition:false,nowMS:2000)
+    check(paused.observe("STOPPED",hasPosition:false,nowMS:3000) == .finished,"TV missing poll does not erase a stop sample")
+
+    typealias Relay = PlayerCastRelayPolicy
+    let host = "192.168.1.2",peer = "192.168.1.3"
+    let video:[String:Any] = ["id":80,"base_url":"https://x.bilivideo.com/v.m4s?deadline=1","codecs":"avc1.640028"]
+    let audio:[String:Any] = ["id":30280,"base_url":"https://x.bilivideo.com/a.m4s?deadline=2","codecs":"mp4a.40.2"]
+    let payload:[String:Any] = ["timelength":22000,"dash":["video":[video],"audio":[audio]]]
+    guard let pair = try? PlayerCastRoutePolicy.dash(response:Wire(payload),quality:80),
+          let current = Relay(local:host,receiver:peer,port:8855,source:.dash(pair)),
+          let pending = Relay(local:host,receiver:peer,port:8855,source:.dash(pair)) else {
+        check(false,"TV pending DASH fixtures")
+        return
+    }
+    func packet(_ path:String) -> Data {
+        Data("GET \(path) HTTP/1.1\r\nHost: \(host):8855\r\n\r\n".utf8)
+    }
+    func denied(_ path:String,by relay:Relay) -> Bool {
+        guard case .local(let response) = relay.resolve(packet(path),peer:peer) else { return false }
+        return String(decoding:response,as:UTF8.self).hasPrefix("HTTP/1.1 404")
+    }
+    let key = pending.mediaURL.deletingPathExtension().lastPathComponent
+    check(key.utf8.count == 32 && key.allSatisfy { $0.isHexDigit },"TV listener uses full 16-byte token")
+    check(denied(current.mediaURL.path,by:pending) && denied(pending.mediaURL.path,by:current),"TV prepared and active manifests are isolated")
+    check(denied("/stream/video.m4s",by:pending) && denied("/stream/\(key)/movie.mp4",by:pending),
+          "TV rejects missing token and unregistered resource")
+    for (track,url) in [("video",pair.video.url),("audio",pair.audio.url)] {
+        let path = "/stream/\(key)/\(track).m4s"
+        check(denied(path,by:current) && denied(path+"?url=https://example.org",by:pending),
+              "TV track cannot cross sessions or take URL arguments")
+        guard case .upstream(let request,_) = pending.resolve(packet(path),peer:peer) else {
+            check(false,"TV dual track available while prepared")
+            return
+        }
+        check(request.url == url,"TV prepared track bound to exact authorized URL")
+    }
+}
+checkTVReceiver876()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -2171,5 +2171,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodecTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteVisibilityPolicyTest.kt"
+  ],
+  "PlayerDLNAMonitorPolicy.swift PlayerDLNAController.swift PlayerCastRelayPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/LocalProxyServer.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/SsdpCastClientTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/LocalProxyServerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
   ]
 }

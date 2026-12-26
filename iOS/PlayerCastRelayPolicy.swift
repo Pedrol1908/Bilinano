@@ -44,7 +44,12 @@ struct PlayerCastRelayPolicy:Sendable {
         let host = "\(local):\(port)"
         authority = host
         let root = "http://" + host
-        let key = UUID().uuidString.lowercased()
+        // LocalProxyServer: renew the full 16-byte capability for every
+        // listener. Its only targets are the immutable resources below.
+        var random = SystemRandomNumberGenerator()
+        let key = (0..<16).map { _ in
+            String(format:"%02x",Int.random(in:0...255,using:&random))
+        }.joined()
         let prefix = "/stream/\(key)/"
         switch source {
         case .single(let url):

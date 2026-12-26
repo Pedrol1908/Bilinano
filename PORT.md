@@ -55,6 +55,8 @@
 
 - `VideoPostcardModels.buildPostcardNoteBlocks`、`VideoPlaybackViewModel` 和 `VideoNoteRepository` 对应截帧笔记交接。保留 CID、分 P 序号和总数。OCR 选择文字作为引用，批注和明信片区分引用与短注。云端只交接草稿，手动确认才私有保存，禁用公开发布。修正笔记数据重复解包，保留同一会话中的草稿，保存前重新读取云端比对。服务端无原子版本条件，其他设备在最后读取后写入仍可能产生冲突。没有实际读取或保存用户的笔记。
 
+- 跟进 700 的 `SsdpCastClient`、`LocalProxyServer` 和 `VideoPlayerOverlay`。DLNA 每个会话独立跟踪启动、连续终止和失联时间，正常前台约每秒轮询一次，后台放宽到约五秒，持续失联约 30 秒时释放控制。投送成功后按对应请求确认，避免旧回调暂停其他视频。中转按实例隔离路径、接收端和轨道。iOS 仍可能在后台暂停。未验证真实电视的状态上报和断线恢复。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
