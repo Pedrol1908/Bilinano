@@ -20,21 +20,38 @@ private struct PlayerSoundControls:View {
     let engine:Transport
     @AppStorage(PlaybackSoundPreset.key) private var preset = PlaybackSoundPreset.off.rawValue
     @AppStorage(PlaybackSoundPreset.safeKey) private var safe = true
+    @AppStorage(PlayerRouteAudioPolicy.key) private var headphones = false
     @AppStorage(PlaybackSoundPreset.gainKey) private var gain = 1.0
     @AppStorage(StereoPCM.Mode.monoKey) private var mono = false
     @AppStorage(StereoPCM.Mode.normalizeKey) private var normalize = false
     var body:some View {
         let revision = engine.outputRevision
         let current = PlaybackSoundPreset.gain(Float(gain))
-        let effect = PlaybackSoundPreset(rawValue:preset) ?? .off
+        let effect = engine.deviceEffect ?? PlaybackSoundPreset(rawValue:preset) ?? .off
         Section {
             Toggle("单耳模式",isOn:$mono).onChange(of:mono) { engine.refreshStereo() }
             Toggle("自动平衡曲目响度",isOn:$normalize).onChange(of:normalize) { engine.refreshStereo() }
-            Picker("音效预设",selection:$preset) {
+            Picker("默认音效预设",selection:$preset) {
                 ForEach(PlaybackSoundPreset.allCases,id:\.rawValue) { option in
                     Text(option.title).tag(option.rawValue)
                 }
             }.onChange(of:preset) { engine.refreshStereo() }
+            if engine.supportsDeviceEffect {
+                Picker("当前设备 · " + engine.routeLabel,selection:Binding<String>(
+                    get:{ engine.deviceEffect?.rawValue ?? "global" },
+                    set:{ engine.setDeviceEffect(PlaybackSoundPreset(rawValue:$0),revision:revision) })) {
+                    Text("跟随默认音效").tag("global")
+                    ForEach(PlaybackSoundPreset.allCases,id:\.rawValue) { item in
+                        Text(item.title).tag(item.rawValue)
+                    }
+                }.id(revision)
+            }
+            Toggle("耳机优先 Hi-Res",isOn:$headphones)
+                .onChange(of:headphones) { engine.outputPolicyChanged() }
+            if headphones {
+                Text("自动音质下，耳机优先尝试可用的无损轨道，切回扬声器时优先普通音轨。手动选择在当前设备上优先。无损可能增加流量，蓝牙传输仍受设备限制。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Stepper(value:Binding(get:{ Double(current) },set:{ value in
                 engine.changeAmplification(Float(value),expected:current,revision:revision)
             }),in:1.0...3.0,step:0.05) {
@@ -104,8 +121,11 @@ struct PlaybackInformationPanel:View {
                 }
                 Section {
                     if engine.hasSeparateAudio {
+                        let currentOutput = engine.outputRevision
                         Button("立即重新对齐音轨") { engine.calibrate(engine.syncOffset) }
-                        Stepper(value:Binding(get:{ engine.syncOffset },set:engine.calibrate),in:-300...300,step:25) {
+                        Stepper(value:Binding(get:{ engine.syncOffset },set:{ proposed in
+                            if engine.outputRevision == currentOutput { engine.calibrate(proposed) }
+                        }),in:-300...300,step:25) {
                             Text(SoundCalibration.label(engine.syncOffset)).monospacedDigit()
                         }
                         Button("恢复默认同步") { engine.calibrate(0) }.disabled(engine.syncOffset == 0)
@@ -114,7 +134,7 @@ struct PlaybackInformationPanel:View {
                     }
                 } header: { Text("音画同步") } footer: {
                     if engine.hasSeparateAudio {
-                        Text("声音慢时按减号，声音快时按加号，每次调整 25 毫秒。校准值按输出类型保存在本机。同类耳机共用一个设置。")
+                        Text("声音慢时按减号，声音快时按加号，每次调整 25 毫秒。校准值保存在本机。能识别的耳机和 USB 音频设备分别记忆，其他输出沿用同类设置。")
                     }
                 }
                 Section {

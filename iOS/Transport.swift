@@ -2193,6 +2193,57 @@ private final class StereoTap {
     @ObservationIgnored private var interruption = PlaybackInterruption()
     private(set) var syncOffset = 0
     private(set) var routeLabel = "未识别"
+    @ObservationIgnored private var routeAudio = PlayerRouteAudioPolicy.Session()
+    @ObservationIgnored private var manualSound:(id:UUID,route:PlayerRouteAudioPolicy)?
+    private(set) var deviceEffect:PlaybackSoundPreset?
+    private(set) var supportsDeviceEffect = false
+    private static func policyForOutput(_ session:AVAudioSession) -> PlayerRouteAudioPolicy {
+        let ports = session.currentRoute.outputs
+        guard let port = ports.first,ports.count == 1 else { return .init(.unknown) }
+        switch port.portType {
+        case .bluetoothA2DP,.bluetoothLE: return .init(.bluetooth,uid:port.uid)
+        case .headphones: return .init(.wired,uid:port.uid)
+        case .usbAudio: return .init(.usb,uid:port.uid)
+        case .builtInSpeaker: return .init(.speaker)
+        case .bluetoothHFP: return .init(.call)
+        default: return .init(.other)
+        }
+    }
+    func setDeviceEffect(_ effect:PlaybackSoundPreset?,revision:UUID) {
+        guard revision == outputRevision,let key = routeAudio.route.effectKey,
+              Self.policyForOutput(AVAudioSession.sharedInstance()) == routeAudio.route else { return }
+        let prefs = UserDefaults.standard
+        if let effect { prefs.set(effect.rawValue,forKey:key) }
+        else { prefs.removeObject(forKey:key) }
+        deviceEffect = effect
+        refreshStereo()
+    }
+    func outputPolicyChanged() { routeAudio.settingsChanged() }
+    private func routeRequest(_ streams:Streams) -> Int {
+        guard let preferred = routeAudio.preferred else { return audioRequest }
+        return routeAudio.route.choose(preferred,enabled:UserDefaults.standard.bool(forKey:PlayerRouteAudioPolicy.key),
+            available:Set(streams.sounds.map(\.id)),ordinary:streams.ordinary != nil)
+    }
+    private func applyRoutePreference() -> Bool {
+        guard routeAudio.pending,ready,!busy,!live,!offline,!usingProjection,!compatible,!checkingMP4,
+              !player.isExternalPlaybackActive,!changingLanguage,!storySwitching,storyPrompt == nil,
+              !interruption.active,!bluetoothResume.pending,!requestingPicture,
+              qualitySwitch.pending == nil,audioSwitch.pending == nil,audioSeek == nil,pendingSeek == nil,
+              let streams,streams.isDash,let library,owner == library.account?.id,
+              historyScope == library.historyScope,!library.privacy.locked,error == nil else { return false }
+        let next = routeRequest(streams)
+        routeAudio.handled()
+        guard next != audioRequest,let sound = streams.selection(next,rate:rate).sound,
+              !audioRecovery.failed.contains(sound.id) else { return false }
+        if sound == currentAudio {
+            audioRequest = next
+            audioHint = audioMessage(streams.selection(next,rate:rate))
+            return false
+        }
+        changeAudio(next,automatic:true)
+        return true
+    }
+
     private var calibrationKey:String?
     var hasSeparateAudio:Bool { ready && sound.currentItem != nil && !audioOnly }
     private func audioTarget(_ video:Double) -> Double {
@@ -2266,7 +2317,10 @@ private final class StereoTap {
         }
     }
     func calibrate(_ value:Int) {
-        guard hasSeparateAudio else { return }
+        let session = AVAudioSession.sharedInstance()
+        let profile = Self.policyForOutput(session)
+        let currentKey = profile.syncKey ?? session.currentRoute.outputs.first.map { "playerOffset."+$0.portType.rawValue }
+        guard hasSeparateAudio,routeAudio.route == profile,currentKey == calibrationKey else { return }
         syncOffset = SoundCalibration.normalize(value)
         if let calibrationKey { UserDefaults.standard.set(syncOffset,forKey:calibrationKey) }
         syncToPicture()
@@ -2434,6 +2488,7 @@ private final class StereoTap {
     private weak var blockedAmplification:AVPlayerItem?
     private var requestedMode:StereoPCM.Mode {
         var mode = StereoPCM.Mode.read()
+        if let deviceEffect { mode.effect = deviceEffect }
         if let request = gainRequest,request.route == outputRevision,request.pair == failurePair,
            request.previous == mode.amplification { mode.amplification = request.value }
         return mode
@@ -2476,7 +2531,12 @@ private final class StereoTap {
         blockedAmplification = nil
         protectOutput(session)
         lastAudioOutput = Self.bluetoothRoute(session.currentRoute)
-        // Use only a route class, never a personal device name or identifier.
+        let profile = Self.policyForOutput(session)
+        routeAudio.moved(to:profile)
+        supportsDeviceEffect = profile.effectKey != nil
+        deviceEffect = profile.effectKey.flatMap { UserDefaults.standard.string(forKey:$0) }
+            .flatMap { PlaybackSoundPreset(rawValue:$0) }
+        // Only the route class is shown in playback diagnostics.
         let port = session.currentRoute.outputs.first?.portType
         switch port {
         case .bluetoothA2DP: routeLabel = "蓝牙 A2DP"
@@ -2490,10 +2550,13 @@ private final class StereoTap {
         case .HDMI: routeLabel = "HDMI"
         default: routeLabel = "其他输出"
         }
-        let key = port.map { "playerOffset."+$0.rawValue }
+        let legacy = port.map { "playerOffset."+$0.rawValue }
+        let key = profile.syncKey ?? legacy
         guard key != calibrationKey else { return }
         calibrationKey = key
-        syncOffset = SoundCalibration.normalize(key.map { UserDefaults.standard.integer(forKey:$0) } ?? 0)
+        let prefs = UserDefaults.standard
+        let saved = key.flatMap { prefs.object(forKey:$0) as? Int }
+        syncOffset = SoundCalibration.normalize(saved ?? legacy.map { prefs.integer(forKey:$0) } ?? 0)
         syncToPicture()
     }
     private func observeOutput(_ session:AVAudioSession) {
@@ -2848,6 +2911,7 @@ private final class StereoTap {
         }
         let defaults = UserDefaults.standard
         audioRequest = TrackPreference.saved(defaults).audio
+        routeAudio.start(audioRequest)
         let preferred = defaults.integer(forKey: "quality")
         let target = portraitPager ? PortraitPreloadPolicy.quality(preferred) : (preferred > 0 ? preferred : 80)
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
@@ -2982,6 +3046,8 @@ private final class StereoTap {
         }
         languages = item.episode == 0 ? result.languages : []
         let track = codecs.select(result,target)
+        audioRequest = routeRequest(result)
+        routeAudio.handled()
         let choice = result.selection(audioRequest,rate:rate)
         quality = track.id
         duration = Double(result.duration > 0 ? result.duration : item.duration)
@@ -3429,6 +3495,7 @@ private final class StereoTap {
         if sound || audioOnly {
             let current = AudioChoiceState(request:audioRequest,sound:currentAudio)
             if let rolled = audioSwitch.rollback(for:current),let streams,let track = currentVideo {
+                manualSound = nil
                 audioRequest = rolled.previous.request
                 currentAudio = rolled.previous.sound
                 audioHosts = missingMedia.preferred(rolled.previous.sound?.track.urls ?? [])
@@ -3884,7 +3951,7 @@ private final class StereoTap {
         return true
     }
 
-    func changeAudio(_ request:Int) {
+    func changeAudio(_ request:Int,automatic:Bool = false) {
         guard ready || awaitingSound,owner == library?.account?.id,!usingProjection,!compatible,!checkingMP4,!storySwitching, !changingLanguage,
               (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }) else { return }
         audioRecovery = AudioRecovery()
@@ -3893,6 +3960,8 @@ private final class StereoTap {
             let from = AudioChoiceState(request:audioRequest,sound:currentAudio)
             let to = AudioChoiceState(request:request,sound:streams.selection(request,rate:rate).sound)
             audioSwitch.begin(from:from,to:to,position:requestedTime,autoplay:requestedPlay || player.rate > 0 || buffering)
+            manualSound = nil
+            if !automatic,let id = audioSwitch.pending?.id { manualSound = (id,routeAudio.route) }
         }
         audioRequest = request
         refreshAudio()
@@ -4184,9 +4253,17 @@ private final class StereoTap {
                 pendingCodec = nil
             }
             if audioOnly || sound.currentItem == nil || sound.currentItem?.status == .readyToPlay, let currentAudio,
+               let id = audioSwitch.pending?.id,
                audioSwitch.commit(ifReady: true, current: AudioChoiceState(request:audioRequest,sound:currentAudio)) {
-                UserDefaults.standard.set(audioRequest,forKey:"lastAudio")
+                if let manual = manualSound,manual.id == id {
+                    routeAudio.chose(audioRequest,at:manual.route)
+                    UserDefaults.standard.set(audioRequest,forKey:"lastAudio")
+                }
+                manualSound = nil
             }
+            // A failed or interrupted device transition cannot overwrite the
+            // user's last audio preference or restart a disconnected output.
+            if applyRoutePreference() { return true }
         }
         if main.status == .readyToPlay,!buffering,sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
             recoveryHint = nil
@@ -5716,6 +5793,11 @@ private final class StereoTap {
         codecs = VideoCodecSession(); codecHint = nil
         previousCodecs = nil; pendingCodec = nil
         currentVideo = nil; currentAudio = nil; languages = []; changingLanguage = false
+        manualSound = nil
+        routeAudio = PlayerRouteAudioPolicy.Session()
+        supportsDeviceEffect = false
+        deviceEffect = nil
+        calibrationKey = nil
         audioRequest = Pai.autoAudio; audioHint = nil; backupVariants = []; awaitingSound = false
         branchWork?.cancel(); branchWork = nil
         story = nil; storyPrompt = nil; storyPresentation = StoryPresentation()

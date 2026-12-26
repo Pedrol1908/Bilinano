@@ -2383,5 +2383,16 @@
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentGrpcPaginationPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt"
+  ],
+  "PlayerRouteAudioPolicy.swift PlaybackInformation.swift Transport.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlaybackInformationDialog.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerAudioBluetoothDialog.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/player/PiliPlayerMenuStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadPreferences.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt"
   ]
 }

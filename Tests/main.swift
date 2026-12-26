@@ -12316,5 +12316,48 @@ func checkVideoConversation() {
 }
 checkVideoConversation()
 
+
+func checkDeviceAudioRouting() {
+    typealias Policy = PlayerRouteAudioPolicy
+    let a = Policy(.bluetooth,uid:"one")
+    let b = Policy(.bluetooth,uid:"two")
+    let speaker = Policy(.speaker)
+    check(a.profile != b.profile && a.profile == Policy(.bluetooth,uid:"one").profile &&
+          a.profile?.count == 34 && a.profile?.contains("one") == false,"per-output preferences without plaintext identifiers")
+    check(a.syncKey != a.effectKey && speaker.profile == "speaker" && Policy(.call).profile == nil,
+          "output effects, calibration and call routes")
+    for output in [a,Policy(.wired),Policy(.usb)] {
+        check(output.request(Pai.autoAudio,enabled:true) == 30251 &&
+              output.request(30232,enabled:true) == 30232 &&
+              output.request(Pai.autoAudio,enabled:false) == Pai.autoAudio,"Hi-Res only for automatic headphone policy")
+        check(output.choose(Pai.autoAudio,enabled:true,available:[30250,30280],ordinary:true) == Pai.autoAudio,
+              "missing lossless track must not upgrade to Dolby")
+    }
+    for value in [30250,30251,30255] {
+        check(speaker.request(value,enabled:true) == Pai.autoAudio &&
+              speaker.choose(value,enabled:true,available:[value],ordinary:false) == value,
+              "speaker falls back only if an ordinary track is available")
+        check(Policy(.call).request(value,enabled:true) == value && Policy(.unknown).request(value,enabled:true) == value,
+              "do not replace tracks on unknown or call routes")
+    }
+    var session = Policy.Session()
+    session.moved(to:a)
+    session.start(Pai.autoAudio)
+    session.chose(30251,at:a)
+    session.settingsChanged()
+    check(!session.pending,"manual selection survives settings changes on the same device")
+    session.moved(to:speaker)
+    check(session.pending && session.preferred == 30251 && session.manual == nil,"re-evaluate manual preference on route change")
+    session.handled()
+    session.chose(30280,at:b)
+    check(session.pending && session.manual == nil,"late manual commit for another device cannot claim current output")
+    var pending = Policy.Session()
+    pending.start(Pai.autoAudio)
+    pending.chose(30232,at:Policy(.unknown))
+    pending.moved(to:b)
+    check(!pending.pending && pending.manual == b,"hold manual selection for first resolved output")
+}
+checkDeviceAudioRouting()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

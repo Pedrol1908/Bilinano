@@ -1,0 +1,70 @@
+// GPL-3.0 · BluetoothAudioExperiencePolicy, PlaybackLoadPreferences and PiliPlayerMenuStore
+import Foundation
+import CryptoKit
+
+struct PlayerRouteAudioPolicy:Equatable,Sendable {
+    static let key = "pili_bt_headphone_hires_policy"
+    enum Output:String,Sendable { case bluetooth,wired,usb,speaker,call,unknown,other }
+    let output:Output
+    let profile:String?
+    init(_ output:Output,uid:String = "") {
+        self.output = output
+        switch output {
+        case .speaker: profile = "speaker"
+        case .bluetooth,.wired,.usb:
+            let prefix = output.rawValue
+            guard !uid.trimmed.isEmpty else { profile = prefix + "_generic"; return }
+            // Use the 12-byte, one-way route discriminator used by BiliPai.
+            // No product names or port identifiers in settings or diagnostics.
+            let bytes = SHA256.hash(data:Data(uid.utf8)).prefix(12)
+            profile = prefix + "_" + bytes.map { String(format:"%02x",$0) }.joined()
+        case .unknown,.call,.other: profile = nil
+        }
+    }
+    var effectKey:String? { profile.map { "piliDevicePreset." + $0 } }
+    var syncKey:String? { profile.map { "piliDeviceOffset." + $0 } }
+    var headphone:Bool { output == .bluetooth || output == .wired || output == .usb }
+
+    func request(_ base:Int,enabled:Bool) -> Int {
+        guard enabled else { return base }
+        if headphone && base == Pai.autoAudio { return 30251 }
+        if output == .speaker && [30251,30250,30255].contains(base) { return Pai.autoAudio }
+        return base
+    }
+    // The device policy never requests an unavailable sound, converts a
+    // missing Hi-Res option to Dolby or replaces the only playable track.
+    func choose(_ base:Int,enabled:Bool,available:Set<Int>,ordinary:Bool) -> Int {
+        let next = request(base,enabled:enabled)
+        guard next != base else { return base }
+        if next == Pai.autoAudio { return ordinary ? next : base }
+        return available.contains(next) ? next : base
+    }
+
+    struct Session {
+        private(set) var route = PlayerRouteAudioPolicy(.unknown)
+        private(set) var preferred:Int?
+        private(set) var manual:PlayerRouteAudioPolicy?
+        private(set) var pending = false
+        mutating func start(_ value:Int) {
+            preferred = value
+            manual = nil
+            pending = false
+        }
+        mutating func chose(_ value:Int,at output:PlayerRouteAudioPolicy) {
+            preferred = value
+            manual = output.output == .unknown || route == output ? route : nil
+            pending = manual == nil
+        }
+        mutating func moved(to output:PlayerRouteAudioPolicy) {
+            guard output != route else { return }
+            let undiscovered = manual?.output == .unknown
+            route = output
+            manual = undiscovered ? output : nil
+            settingsChanged()
+        }
+        mutating func settingsChanged() {
+            pending = preferred != nil && manual != route
+        }
+        mutating func handled() { pending = false }
+    }
+}

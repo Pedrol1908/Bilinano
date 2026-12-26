@@ -359,6 +359,7 @@ ports["SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift Danmaku.swift Trans
 ports["PortraitMainPlayerSyncPolicy.swift Transport.swift ShortVideo.swift PlaybackUI.swift"] = "PortraitDetailPresentationPolicy VideoDetailScreenStateHolder PortraitMainPlayerSyncPolicy PortraitVideoPager"
 ports["OfflineSpecialDanmaku.swift SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift CachePolicy.swift CacheTransfer.swift Network.swift Danmaku.swift Transport.swift"] = "DownloadDanmakuAssetService DanmakuRepository DanmakuContentRepository SpecialDanmakuSource SpecialDanmakuIndexReader SpecialDanmakuWindow DanmakuManager"
 ports["VideoConversationPolicy.swift Network.swift Social.swift Discussion.swift"] = "CommentGrpcRepository CommentRepository VideoCommentViewModel SubReplyDetailComponents SubReplySortPolicy CommentPagingSession BiliGrpcClient ProtoWire ResponseModels"
+ports["PlayerRouteAudioPolicy.swift PlaybackInformation.swift Transport.swift Preferences.swift"] = "BluetoothAudioExperiencePolicy PlaybackLoadPreferences VideoPlaybackViewModel PiliPlayerMenuStore BackgroundAudioService PlayerAudioBluetoothDialog PiliPlaybackInformationDialog AudioStreamSelectionPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -366,6 +367,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlayerRouteAudioPolicy.swift PlaybackInformation.swift Transport.swift Preferences.swift": ["BluetoothAudioExperiencePolicyTest"],
     "VideoConversationPolicy.swift Network.swift Social.swift Discussion.swift": ["CommentGrpcRepositoryTest", "CommentGrpcPaginationPolicyTest", "VideoCommentThreadRecoveryTest", "SubReplyDetailPresentationPolicyTest"],
     "OfflineSpecialDanmaku.swift SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift CachePolicy.swift CacheTransfer.swift Network.swift Danmaku.swift Transport.swift": ["SpecialDanmakuIndexReaderTest", "SpecialDanmakuWindowTest", "DanmakuRepositoryPolicyTest"],
     "PortraitMainPlayerSyncPolicy.swift Transport.swift ShortVideo.swift PlaybackUI.swift": ["PortraitDetailPresentationPolicyTest", "PortraitMainPlayerSyncPolicyTest"],

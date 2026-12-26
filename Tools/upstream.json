@@ -431,6 +431,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamModels.kt": "f66514cdda2674e8fe3b77024e2295b1e316225a770df825eb65aab6ef18de36",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt": "59ce8ab8b19b5d2bff4b7af990270f1e99ac4b1ce8a858789ddff8add1a7f870",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicy.kt": "1aa85eac44a65b128f96e39241e89478dde4b9ac4f81eda93af96acc3bb7509c",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadPreferences.kt": "e1bda44d75587b3433b0158d72ef3b870c12ce04de73b40f0ba5df10c98411a4",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadResult.kt": "faa9503af5ff2db04c7b24d259271caeac63f3b4b9a627b4f4a2a1081dfc3ad2",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestion.kt": "89b21552f36436539d3e18164f5e7088b9472a0239323ea2bdebba23193a7dd5",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/next/PiliPlaybackOrder.kt": "0bb9b21302219e63db3a8fb77d1934c1e62a0204c7c2d8f595d23e9153e0c8e5",
