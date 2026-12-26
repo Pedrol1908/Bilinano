@@ -38,6 +38,9 @@
 
 - 按 `CommandDanmakuPolicy`、`CommandDanmakuOverlayState`、`VideoPlayerSectionHosts` 和 `DanmakuManager` 解析分段弹幕元数据内的指令，按原播放时间显示卡片。接入关联视频、UP、文本、关注、点赞、投币、收藏、投票和评分入口，沿用当前视频和账号约束。`gradeDanmaku` 由上游 `ApiClient` 生成。应用自定义全屏和详情页接入，独立竖屏信息流和 AVKit 原生独立全屏暂未接入。未执行真实投票、评分或其他账号写操作。
 
+- 按 `VideoPlayerFrameCaptureHost`、`VideoFrameAnnotationSheet` 和 `VideoProgressBar` 接入截图工具与进度悬停预览。沿用原截图限制，标注支持手指、笔压、笔宽、颜色、撤销、清空、保存与分享。截图固定账号、稿件、分 P 和截帧时间。
+- `OnDeviceFrameOcrEngine` 在 iOS 使用 Apple Vision，结果按块选择、按顺序合并，可复制选中内容或带入本地笔记。不会上传截图。`VideoPostcardModels` 与 `VideoPostcardRenderer` 对应电影胶片、相纸与流光三种 1200 像素宽卡片。使用当前双语字幕、附近弹幕、短注与可选资料。通过本地笔记编辑器保留时间点，尚未对齐上游直接写入云端私有笔记的格式。PNG 导出、权限、笔压、触控、文本识别与排版均待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

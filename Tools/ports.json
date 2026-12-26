@@ -2073,5 +2073,30 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayState.kt",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/CommandDanmakuActionTouchUiRegressionTest.kt",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/CommandDanmakuVisibilityUiRegressionTest.kt"
+  ],
+  "FrameAnnotationPolicy.swift FrameAnnotation.swift PlayerSurface.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/util/VideoScreenshotUtils.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/annotation/VideoFrameAnnotationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/annotation/VideoFrameAnnotationSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardModels.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/annotation/VideoFrameAnnotationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/util/VideoScreenshotUtilsTest.kt"
+  ],
+  "FrameOCRPolicy.swift PlayerFrameOCRView.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ocr/OnDeviceFrameOcrEngine.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ocr/VideoFrameOcrPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ocr/VideoFrameOcrSheet.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ocr/VideoFrameOcrPolicyTest.kt"
+  ],
+  "FramePostcardPolicy.swift PlayerFramePostcardView.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardRenderer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardSheet.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/postcard/VideoPostcardPolicyTest.kt"
   ]
 }

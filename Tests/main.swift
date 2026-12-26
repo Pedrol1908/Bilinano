@@ -11041,5 +11041,63 @@ func checkCommandDanmaku() {
 }
 checkCommandDanmaku()
 
+
+// VideoFrameAnnotationPolicyTest.kt and VideoPostcardModels.kt.
+func checkFrameAnnotationPolicy() {
+    typealias P = FrameAnnotationPolicy
+    check(P.hover(pointer:true,scrubbing:false,x:25,width:100,duration:60) == 15,
+          "hover previews the exact cursor time")
+    check(P.hover(pointer:false,scrubbing:false,x:25,width:100,duration:60) == nil &&
+          P.hover(pointer:true,scrubbing:true,x:25,width:100,duration:60) == nil &&
+          P.hover(pointer:true,scrubbing:false,x:25,width:100,duration:0) == nil,"touch and drag cannot enter hover mode")
+    check(P.pressureScale(nil) == 1 && P.pressureScale(.nan) == 1 && P.pressureScale(0) == 1,
+          "unavailable stylus pressure keeps the nominal width")
+    check(P.pressureScale(0.1) < P.pressureScale(0.9) && abs(P.pressureScale(2.5) - 1.55) < 0.001,
+          "stylus pressure grows and saturates at the upstream limit")
+    guard let edge = P.Sample(x:-20,y:200,width:180,height:100,pressure:nil),
+          let point = P.Sample(x:25,y:50,width:100,height:100,pressure:1) else {
+        check(false,"frame coordinates resolve in a valid canvas")
+        return
+    }
+    check(edge.x == 0 && edge.y == 1 && point.x == 0.25 && point.y == 0.5 &&
+          P.Sample(x:0,y:0,width:0,height:0,pressure:nil) == nil,"frame samples clamp within actual image bounds")
+    let mark = P.Stroke(ink:.blue,tip:.medium,points:[edge])
+    check(mark.width(shortSide:1000) == 11 && mark.width(shortSide:30) == 2,
+          "annotation PNG width uses the original shorter side and minimum width")
+    let nearby = P.nearby([(5,"A"),(6,"较远"),(7,"重复"),(9.9,"重复"),(10,"最近"),(16,"超出窗口")],at:10)
+    check(nearby == ["最近","重复","较远"],"frame quotes select nearest unique danmaku only")
+    check(P.quote(primary:"  第一行\t 字幕 ",secondary:"第二行",nearby:nearby) == "第一行 字幕\n第二行" &&
+          P.quote(primary:"相同",secondary:" 相同",nearby:nearby) == "相同","dual subtitles normalize and de-duplicate")
+    check(P.quote(primary:nil,secondary:nil,nearby:nearby) == "最近" && P.line("甲乙丙丁",limit:3) == "甲乙…",
+          "nearby danmaku fallback and text bound")
+}
+checkFrameAnnotationPolicy()
+
+
+do {
+    let blocks = FrameOCRPolicy.normalize(["  "," 第一行\r\n  \n 第二行 ","\n","val x = 42","末尾"])
+    check(blocks.map(\.id) == [0,1,2] && blocks.first?.text == "第一行\n第二行",
+          "frame OCR normalizes line breaks and drops empty results")
+    check(FrameOCRPolicy.join(blocks,selected:[2,0]) == "第一行\n第二行\n\n末尾" &&
+          FrameOCRPolicy.join(blocks,selected:[]).isEmpty,"frame OCR retains model order")
+    check(FrameOCRPolicy.failure("download module").contains("首次准备") &&
+          FrameOCRPolicy.failure("unsupported").contains("系统") &&
+          FrameOCRPolicy.failure("unknown").contains("未能识别"),"frame OCR provides local failure hints")
+}
+
+do {
+    typealias Card = FramePostcardPolicy
+    check(Card.timestamp(-500) == "00:00" && Card.timestamp(261000) == "04:21" &&
+          Card.timestamp(3725000) == "1:02:05","postcard time spans hours")
+    check(Card.Template.cinema.quoted(" A \n B") == "「A\nB」" &&
+          Card.Template.polaroid.quoted(" ") == "" &&
+          Card.Template.atmosphere.quoted(" 原文 ") == "原文","postcard template quotation")
+    check(Card.Template.cinema.height(aspect:0.25) == 840 &&
+          Card.Template.polaroid.height(aspect:0.4) == 820 &&
+          Card.Template.atmosphere.height(aspect:0.6) == 820,"postcard center crop bounds")
+    check(Card.note(" 短句 "," 感想 ") == "短句\n\n感想" && Card.note(" ","心情") == "心情",
+          "postcard note separates optional mood and quote")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

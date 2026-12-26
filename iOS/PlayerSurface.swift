@@ -102,6 +102,7 @@ private struct PlayerTimeline: View {
     let engine: Transport
     @Binding var drag: TimelineDrag?
     @Binding var offerFine: Bool
+    @Binding var hover:Double?
     @AppStorage("playerFineScrub") private var fine = true
     @AppStorage("playerRelativeDrag") private var relative = false
     @AppStorage("playerSnap") private var snap = true
@@ -183,9 +184,21 @@ private struct PlayerTimeline: View {
                 }
             }
             .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace:.local) { event in
+                switch event {
+                case .active(let point):
+                    guard visible,canAdjust,!remote,key == engine.source?.key else { hover = nil; return }
+                    hover = FrameAnnotationPolicy.hover(pointer:true,
+                        scrubbing:dragging || drag != nil || engine.dragPreview != nil || targetKey != nil,
+                        x:point.x,width:width,duration:engine.surfaceDuration)
+                case .ended: hover = nil
+                @unknown default: hover = nil
+                }
+            }
             .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
                 .updating($dragging) { _,state,_ in state = true }
                 .onChanged { event in
+                    hover = nil
                     guard canAdjust,session == engine.dlna.sessionID,let key,key == engine.source?.key else { return }
                     if targetKey == nil {
                         targetSession = session
@@ -219,8 +232,9 @@ private struct PlayerTimeline: View {
         // A finger still down during disconnect must never seek the phone.
         .onChange(of:session) { if targetKey != nil { drag = nil } }
         .onChange(of:key) { if targetKey != nil { drag = nil } }
-        .onChange(of:adjustable) { if !adjustable { drag = nil } }
-        .onDisappear { drag = nil; targetKey = nil; targetSession = nil }
+        .onChange(of:adjustable) { if !adjustable { drag = nil; hover = nil } }
+        .onChange(of:engine.dragPreview != nil) { if engine.dragPreview != nil { hover = nil } }
+        .onDisappear { hover = nil; drag = nil; targetKey = nil; targetSession = nil }
         .frame(height:visible ? 30 : 2)
         .allowsHitTesting(adjustable)
         .disabled(!adjustable)
@@ -262,6 +276,7 @@ struct PlayerHeaderActions {
     let reactions:VideoResponseState?
     let logged,busy,comments:Bool
     let share:(() -> Void)?
+    let capture:(() -> Void)?
     let perform:(PlayerHeaderItem) -> Void
     let openChapters:() -> Void
     let enhance:() -> Void
@@ -485,6 +500,9 @@ private struct FullPlayerHeader:View {
     private func more(_ layout:PlayerHeaderItem.Layout) -> some View {
         Menu {
             ForEach(ordered.remaining(layout),id:\.self) { moreItem($0,layout) }
+            if let capture = actions.capture {
+                Button("截取当前画面",systemImage:"camera.viewfinder",action:capture)
+            }
             Button { actions.configure(true) } label: { Label("编辑更多菜单",systemImage:"list.bullet.indent") }
                 .accessibilityIdentifier("pai-edit-more")
         } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
@@ -590,7 +608,8 @@ struct PlayerSurface: View {
     @AccessibilityFocusState private var focus: Bool
     @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
     private var remote:Bool { engine.dlna.active }
-    private var preview: Double? { drag?.time ?? (remote ? nil : engine.dragPreview) }
+    @State private var hover:Double?
+    private var preview: Double? { drag?.time ?? (remote ? nil : engine.dragPreview ?? hover) }
     private var loading:Bool { remote ? engine.surfaceBuffering : engine.customLoadingMessage != nil }
     private var showing: Bool { visible || voiceOver || focus || !engine.surfacePlaying || loading || preview != nil }
     private var delay: Int? {
@@ -653,6 +672,9 @@ struct PlayerSurface: View {
                     } else if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
                 }
                 if !remote,item.kind == .video {
+                    if let capture = fullActions.capture {
+                        Button("截取当前画面",systemImage:"camera.viewfinder",action:capture)
+                    }
                     Button(action:fullActions.enhance) { Label("画质增强",systemImage:"wand.and.stars") }
                         .accessibilityIdentifier("pai-enhance")
                 }
@@ -858,7 +880,7 @@ struct PlayerSurface: View {
                 .accessibilityLabel("打开章节列表").accessibilityValue(Text(title))
                 .accessibilityIdentifier("pai-timeline-chapters")
             }
-            PlayerTimeline(engine:engine,drag:$drag,offerFine:$offerFine,visible:active,
+            PlayerTimeline(engine:engine,drag:$drag,offerFine:$offerFine,hover:$hover,visible:active,
                            finished:reveal,onFineGuide:beginFineGuide)
         }.padding(.horizontal,active ? 13 : 0)
     }
@@ -1003,7 +1025,9 @@ struct PlayerSurface: View {
             .onChange(of:engine.ready) { reveal() }
             .onChange(of:focus) { if focus { reveal() } }
             .onChange(of:engine.surfacePlaying) { reveal() }
+            .onChange(of:phase) { if phase != .active { hover = nil } }
             .onChange(of:engine.dlna.sessionID) {
+                hover = nil
                 drag = nil
                 fineGuideVisible = false
                 offerFine = false

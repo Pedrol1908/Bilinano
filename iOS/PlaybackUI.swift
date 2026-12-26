@@ -1338,30 +1338,6 @@ private struct FullscreenPoolView:View {
     }
 }
 
-private struct PlayerFramePreview:Identifiable {
-    let id = UUID()
-    let image:UIImage
-    let title:String
-}
-private struct PlayerFrameSheet:View {
-    let capture:PlayerFramePreview
-    @Environment(\.dismiss) private var dismiss
-    var body:some View {
-        let frame = Image(uiImage:capture.image)
-        NavigationStack {
-            VStack(spacing:18) {
-                frame.resizable().scaledToFit().accessibilityLabel("视频画面")
-                Text(capture.title).font(.subheadline).lineLimit(2)
-                ShareLink(item:frame,preview:SharePreview(capture.title,image:frame)) {
-                    Label("分享画面",systemImage:"square.and.arrow.up")
-                }.buttonStyle(.borderedProminent)
-            }.padding()
-            .navigationTitle("视频截图").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } } }
-        }
-    }
-}
-
 final class BulletSelection:Identifiable {
     let id:UUID
     let row:Bullet
@@ -3154,6 +3130,45 @@ struct DetailPlayer: View {
             }
         }
     }
+    private var frameAction:(() -> Void)? {
+        guard capturing == nil,shot == nil,PlayerFramePreview.available(engine,library:library),
+              let output = engine.player.currentItem else { return nil }
+        let media = entry,scope = library.historyScope
+        return { [weak output] in
+            guard let output,output === engine.player.currentItem,capturing == nil,shot == nil,
+                  media.key == engine.source?.key,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                  allowsDetailInput,phase == .active,engine.seat.detail == token,
+                  PlayerFramePreview.available(engine,library:library) else { return }
+            let ticket = UUID()
+            captureTicket = ticket
+            capturing = Task { @MainActor in
+                defer { if captureTicket == ticket { capturing = nil; captureTicket = nil } }
+                func current() -> Bool {
+                    !Task.isCancelled && captureTicket == ticket && phase == .active && allowsDetailInput &&
+                        media.key == engine.source?.key && scope.accepts(library.historyScope,loggedIn:library.account?.id) &&
+                        engine.seat.detail == token && output === engine.player.currentItem &&
+                        PlayerFramePreview.available(engine,library:library)
+                }
+                guard current() else { return }
+                do {
+                    let clock = output.currentTime().seconds
+                    guard clock.isFinite,let ms = Int(exactly:(max(0,clock) * 1000).rounded(.down)) else {
+                        throw Failure("尚未取得播放进度")
+                    }
+                    let image = try await engine.currentFrame()
+                    guard current() else { return }
+                    shot = PlayerFramePreview(image:image,item:media,scope:scope,positionMS:ms,engine:engine,output:output)
+                } catch is CancellationError {
+                } catch {
+                    if current() { engine.notice = "当前画面无法截取" }
+                }
+            }
+        }
+    }
+    private func acceptsCapture(_ capture:PlayerFramePreview) -> Bool {
+        shot?.id == capture.id && !leavingDetail && engine.seat.detail == token &&
+            capture.matches(engine,library:library)
+    }
     private func cancelCapture() {
         captureTicket = nil
         capturing?.cancel()
@@ -3173,22 +3188,8 @@ struct DetailPlayer: View {
             theater.toggle()
             engine.showFeedback(.message(theater ? "影院模式" : "普通模式","rectangle.expand.vertical"))
         case .screenshot:
-            guard capturing == nil else { return }
-            let token = UUID()
-            captureTicket = token
-            capturing = Task { @MainActor in
-                defer { if captureTicket == token { capturing = nil; captureTicket = nil } }
-                do {
-                    let image = try await engine.currentFrame()
-                    guard !Task.isCancelled,captureTicket == token,phase == .active,acceptsInput else { return }
-                    shot = PlayerFramePreview(image:image,title:entry.title)
-                } catch is CancellationError {
-                } catch {
-                    if !Task.isCancelled,captureTicket == token,phase == .active,acceptsInput {
-                        engine.notice = "当前画面无法截取"
-                    }
-                }
-            }
+            if let capture = frameAction { capture() }
+            else if capturing == nil { engine.notice = "当前画面无法截取" }
         case .like,.coin,.favorite,.triple:
             guard !actionBusy,!engine.offline,entry.aid > 0 else { return }
             guard let request = target else { library.showLogin = true; return }
@@ -3474,7 +3475,7 @@ struct DetailPlayer: View {
         let key = entry.key, session = library.historyScope.session
         // A system menu can outlive the frame, the current part or the login.
         return PlayerHeaderActions(reactions:reactions,logged:library.account != nil,busy:actionBusy,
-            comments:fullscreenCommentPage != nil,share:videoShareAction,perform:{ item in
+            comments:fullscreenCommentPage != nil,share:videoShareAction,capture:frameAction,perform:{ item in
                 guard key == engine.source?.key,session == library.historyScope.session,
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
                       phase == .active,engine.seat.detail == token else { return }
@@ -3571,7 +3572,15 @@ struct DetailPlayer: View {
         .sheet(isPresented:$showingCaptions) {
             CaptionPanel(engine:engine,item:entry) { storyRetry += 1 }
         }
-        .sheet(item:$shot) { capture in PlayerFrameSheet(capture:capture) }
+        .sheet(item:$shot) { capture in
+            PlayerFrameSheet(capture:capture,valid:{ acceptsCapture(capture) },commit:{ text in
+                guard phase == .active,acceptsCapture(capture),!text.trimmed.isEmpty else { return }
+                library.addNote(text,to:capture.item,at:capture.second)
+                shot = nil
+                area = 2
+            })
+            .id(capture.id)
+        }
         .onChange(of:library.privacy.locked) {
             if library.privacy.locked {
                 cancelCapture()
@@ -4221,6 +4230,9 @@ struct DetailPlayer: View {
                     Button { drawerOpen = true } label: { Label("相关推荐与待播队列",systemImage:"list.bullet") }
                 }
                 Button { showInformation = true } label: { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
+                if let capture = frameAction {
+                    Button("截取当前画面",systemImage:"camera.viewfinder",action:capture)
+                }
                 if !engine.live,entry.aid > 0 { Button { videoNotes = true } label: { Label("视频笔记",systemImage:"note.text") } }
                 if engine.canLeaveCache { Button("改用在线播放") { engine.leaveCache() } }
                 Button { projectionPanel = true } label: { Label("投屏与 AirPlay",systemImage:"airplayvideo") }

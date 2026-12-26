@@ -331,6 +331,9 @@ ports["PlaybackUI.swift PlayerTools.swift Preferences.swift AdvancedDanmakuView.
 ports["DetailMusicPolicy.swift DetailMusic.swift ContinuationPolicy.swift PlaybackUI.swift Account.swift"] = "VideoInfoSection VideoPlaybackViewModel ViewGrpcRepository PlayerInfoResponse BilibiliNavigationTargetParser AppNavigation"
 ports["CommandDanmakuPolicy.swift CommandDanmakuView.swift"] = "CommandDanmakuPolicy CommandDanmakuOverlay CommandDanmakuOverlayState DanmakuProto DanmakuManager VideoPlayerSection VideoPlayerSectionHosts DanmakuRepository DynamicVoteRepository SendDanmakuResponse DanmakuSettingsPanel ApiClient"
 ports["Transport.swift PlaybackUI.swift PlayerTools.swift Preferences.swift Danmaku.swift Network.swift"] = "CommandDanmakuPolicy CommandDanmakuOverlay CommandDanmakuOverlayState DanmakuProto DanmakuManager VideoPlayerSection VideoPlayerSectionHosts DanmakuRepository DynamicVoteRepository SendDanmakuResponse DanmakuSettingsPanel ApiClient"
+ports["FrameAnnotationPolicy.swift FrameAnnotation.swift PlayerSurface.swift PlaybackUI.swift"] = "VideoFrameAnnotationPolicy VideoFrameAnnotationSheet VideoPlayerSection VideoProgressBar VideoPostcardModels VideoScreenshotUtils"
+ports["FrameOCRPolicy.swift PlayerFrameOCRView.swift"] = "OnDeviceFrameOcrEngine VideoFrameOcrPolicy VideoFrameOcrSheet VideoPlayerSection VideoPostcardModels"
+ports["FramePostcardPolicy.swift PlayerFramePostcardView.swift"] = "VideoPostcardModels VideoPostcardRenderer VideoPostcardSheet VideoPlayerSection"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -338,6 +341,9 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "FramePostcardPolicy.swift PlayerFramePostcardView.swift": ["VideoPostcardPolicyTest"],
+    "FrameOCRPolicy.swift PlayerFrameOCRView.swift": ["VideoFrameOcrPolicyTest"],
+    "FrameAnnotationPolicy.swift FrameAnnotation.swift PlayerSurface.swift PlaybackUI.swift": ["VideoFrameAnnotationPolicyTest", "VideoScreenshotUtilsTest"],
     "Transport.swift PlaybackUI.swift PlayerTools.swift Preferences.swift Danmaku.swift Network.swift": ["CommandDanmakuActionTouchUiRegressionTest", "CommandDanmakuVisibilityUiRegressionTest"],
     "CommandDanmakuPolicy.swift CommandDanmakuView.swift": ["CommandDanmakuPolicyTest", "CommandDanmakuOverlayPolicyTest", "CommandDanmakuOverlayStateTest"],
     "DetailMusicPolicy.swift DetailMusic.swift ContinuationPolicy.swift PlaybackUI.swift Account.swift": ["VideoInfoDisplayPolicyTest", "BgmDetailPolicyTest"],
