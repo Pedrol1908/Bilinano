@@ -2689,20 +2689,7 @@ struct DetailPlayer: View {
         guard !Task.isCancelled,basGate.approved == request,basOrigin == request.origin else { return }
         let target = request.target
         do {
-            let selected:Media?
-            switch target.destination {
-            case .video(let aid,_):
-                guard let id = CardVideoID("av\(aid)") else { throw Failure("无效稿件编号") }
-                let info = try await Service.shared.videoDetail(id.bvid)
-                selected = target.video(info)
-            case .bangumi(let season,let episode):
-                let fields:[String:String]
-                if let episode { fields = ["ep_id":String(episode)] }
-                else if let season { fields = ["season_id":String(season)] }
-                else { throw Failure("无效番剧编号") }
-                let info = try await Service.shared.seasonRequest(.getSeasonDetail,fields,scope:request.origin.scope)
-                selected = target.bangumi(info)
-            }
+            let selected = try await Service.shared.basMedia(request)
             guard !Task.isCancelled,basGate.consume(request,current:basOrigin) else { return }
             guard let selected else {
                 engine.notice = "无法核实弹幕中的视频、分集或时间，已保留当前播放"
@@ -3918,7 +3905,7 @@ struct DetailPlayer: View {
     private func portraitDidDismiss() {
         guard let visit = portraitPending,portraitCover == nil else { return }
         visit.dismiss()
-        if visit.author != nil || library.privacy.locked || phase != .active {
+        if visit.author != nil || visit.basVideo != nil || library.privacy.locked || phase != .active {
             engine.discardPortrait(visit)
         }
         guard visit.accepts(library.historyScope,user:library.account?.id,seat:token) else {
@@ -4464,6 +4451,10 @@ struct DetailPlayer: View {
             }
             // A profile is pushed from the original detail host. Do not play
             // behind it or race a profile's own mini player on the way back.
+            if let route = visit.takeBasVideo() {
+                descriptionRoute = .video(route.item,route.seconds)
+                return
+            }
             if let author = visit.takeAuthor() {
                 descriptionRoute = .profile(author)
                 return

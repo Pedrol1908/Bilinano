@@ -12413,5 +12413,38 @@ func checkPortraitDanmakuDraft() {
 }
 checkPortraitDanmakuDraft()
 
+
+func checkBASPagerNavigation() throws {
+    let aid = 1700012345
+    guard let code = CardVideoID("av\(aid)")?.bvid,
+          let target = BasNavigation("av",fields:["page":2],milliseconds:3100,bvid:code)
+    else { throw Failure("missing typed BV target") }
+    let rows = [["cid":12,"page":1,"duration":60],["cid":37,"page":2,"duration":80]]
+    let info = try VideoMetadata(Wire(["aid":aid,"bvid":code,"pages":rows,"cid":12]),expected:code)
+    guard let selected = target.video(info) else { throw Failure("missing BAS page") }
+    check(selected.cid == 37 && target.seconds == 3 && target.videoCode == code && target.prompt.contains(code),
+          "typed BV route resolves exactly the requested page")
+    check(BasNavigation("av",fields:["av":aid],milliseconds:0,bvid:code) != nil &&
+          BasNavigation("av",fields:["av":aid+1],milliseconds:0,bvid:code) == nil,
+          "conflicting AV and BV values cannot address different destinations")
+    for bad in ["",code + "/"," " + code,"BV1234567890","https://bilibili.com/video/" + code] {
+        check(BasNavigation("av",fields:[:],milliseconds:0,bvid:bad) == nil,"reject untyped target strings")
+    }
+    let scope = HistoryScope(primary:7)
+    guard let visit = PortraitMainPlayerSyncPolicy.Visit(info.media,position:12,play:false,scope:scope,seat:UUID()) else {
+        throw Failure("missing portrait session")
+    }
+    visit.finish(bas:(selected,target.seconds))
+    check(visit.takeBasVideo() == nil,"wait for the pager to dismiss")
+    visit.dismiss()
+    check(!visit.canRestore(visible:true,active:true,external:false,locked:false),
+          "keep original paused while opening a target")
+    let opened = visit.takeBasVideo()
+    check(opened?.item.cid == 37 && opened?.seconds == 3 && visit.takeBasVideo() == nil &&
+          visit.snapshot.item.cid == 12 && visit.snapshot.jump == 12 && !visit.snapshot.play,
+          "one-shot navigation, never replace origin with the linked video")
+}
+try checkBASPagerNavigation()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

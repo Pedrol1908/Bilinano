@@ -236,6 +236,7 @@ struct StoryFeed: View {
         let position:Int?
         let play:Bool
         let scope:HistoryScope
+        var fromBas = false
     }
     private var active:Bool {
         visible && library.ready && phase == .active && detail == nil && shownDetail == nil &&
@@ -372,6 +373,7 @@ struct StoryFeed: View {
                 }
             }
         }
+        .background { basHost }
         .navigationDestination(item:$detail) { route in
             destination(route)
         }
@@ -394,7 +396,11 @@ struct StoryFeed: View {
         }
         .onChange(of:onlyVertical) { prepare() }
         .onChange(of:ratio) { if onlyVertical { prepare() } }
-        .onChange(of:player.portraitEnd) { if ownsPlayer,player.portraitEnd != nil { finish() } }
+        .onChange(of:player.portraitEnd) {
+            guard ownsPlayer,let event = player.portraitEnd else { deferredBasEnd = nil; return }
+            if basWaiting { deferredBasEnd = event }
+            else { finish() }
+        }
         .onChange(of:ownsPlayer) {
             guard borrowed,!ownsPlayer,let mainVisit,!mainVisit.finished else { return }
             mainVisit.finish()
@@ -533,7 +539,91 @@ struct StoryFeed: View {
         // Reassigning it here would snap a slow drag to a different page.
         activate(early:true)
     }
-    private var portraitBlocked:Bool {
+    @State private var basGate = BasNavigation.Gate()
+    @State private var showingBas = false
+    @State private var deferredBasEnd:UUID?
+    private var basWaiting:Bool {
+        showingBas || basGate.pending != nil || basGate.approved != nil
+    }
+    // Keep validation independent from the prompt's own interaction lock.
+    // A page crossing, seek, new render snapshot or session change invalidates it.
+    private var basOrigin:BasNavigation.Origin? {
+        guard active,!scrolling,focus == nil,pendingDetail == nil,!portraitOverlayBusy,
+              !manipulating,!scrubbing,!portraitLocked,!player.portraitClean,!player.inFullScreen,
+              !player.awaitingPortraitOutput,!PlayerZoom.zoomed(player.zoomScale),
+              library.activeVideo === player,let slot = currentSlot,ownsSlot(slot),
+              let current = player.source,current.cid > 0,current.interactive != true,
+              player.firstFrame,player.ready,!player.busy,player.error == nil,!player.controlsLocked,
+              !player.storySwitching,player.story == nil,player.storyPrompt == nil,
+              !player.usingProjection,!player.dlna.busy,!player.dlna.active,
+              !player.player.isExternalPlaybackActive,let scope,scope == library.historyScope,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              UserDefaults.standard.object(forKey:"dmAdvanced") as? Bool != false,
+              UserDefaults.standard.object(forKey:"dmTap") as? Bool != false,
+              UserDefaults.standard.object(forKey:"danmaku") as? Bool != false else { return nil }
+        return .init(media:current.key,scope:scope,revision:player.bullets.revision,seek:player.seekRevision)
+    }
+    private func askBas(_ link:BasNavigation) {
+        guard !basWaiting,let origin = basOrigin else { return }
+        basGate.offer(link,from:origin)
+        showingBas = true
+    }
+    private func clearBas() {
+        showingBas = false
+        basGate = BasNavigation.Gate()
+    }
+    private var basHost:some View {
+        Color.clear.frame(width:0,height:0).allowsHitTesting(false)
+            .alert("打开弹幕指向的站内视频？",isPresented:$showingBas,presenting:basGate.pending) { request in
+                Button("取消",role:.cancel) { clearBas() }
+                Button("确认打开") { basGate.accept(request,current:basOrigin) }
+            } message: { request in Text(verbatim:request.target.prompt) }
+            .onChange(of:basOrigin) { _,next in
+                if let route = basGate.pending ?? basGate.approved,route.origin != next { clearBas() }
+            }
+            .onChange(of:basWaiting) {
+                guard !basWaiting,let end = deferredBasEnd else { return }
+                deferredBasEnd = nil
+                if ownsPlayer,player.portraitEnd == end { finish() }
+            }
+            .onDisappear { deferredBasEnd = nil; clearBas() }
+            .task(id:basGate.approved?.id) {
+                if let request = basGate.approved { await openBas(request) }
+            }
+    }
+    private func openBas(_ request:BasNavigation.Request) async {
+        guard !Task.isCancelled,basGate.approved == request,request.origin == basOrigin else { return }
+        do {
+            let item = try await Service.shared.basMedia(request)
+            guard !Task.isCancelled,basGate.consume(request,current:basOrigin),
+                  let slot = currentSlot,ownsSlot(slot) else { return }
+            guard let item else {
+                player.showFeedback(.message("视频、分集或时间不可用","exclamationmark.circle"))
+                return
+            }
+            deferredBasEnd = nil
+            // A borrowed transport belongs to the original detail's navigation
+            // stack. Release it before pushing a new detail, retaining the old
+            // snapshot separately for the return trip.
+            if mainVisit != nil {
+                finishInDetail(bas:(item,request.target.seconds))
+            } else {
+                remember(slot.key)
+                let route = Destination(item:item,position:request.target.seconds,play:true,
+                                        scope:request.origin.scope,fromBas:true)
+                detailSeries = nil
+                pendingDetail = route.id
+                player.stop()
+                detail = route
+            }
+        } catch {
+            guard !Task.isCancelled,basGate.consume(request,current:basOrigin),
+                  !(error is CancellationError) else { return }
+            player.showFeedback(.message("暂时无法打开弹幕中的视频","exclamationmark.circle"))
+        }
+    }
+    private var portraitBlocked:Bool { portraitOverlayBusy || basWaiting }
+    private var portraitOverlayBusy:Bool {
         choosing || showEnhancement || chromeModal || engagementModal || comments != nil || authorPreview != nil ||
             sharing != nil || loginAfterShare != nil || player.selectedBullet != nil ||
             library.privacy.locked || library.showLogin || player.inPictureInPicture || player.requestingPicture
@@ -750,12 +840,12 @@ struct StoryFeed: View {
             Color.black
             if current {
                 NativePlayer(engine:player,landscape:false,custom:true,
-                    portraitInput:acceptsPortrait && !scrubbing && ownsSlot(row),
+                    basInput:!basWaiting && basOrigin != nil,portraitInput:acceptsPortrait && !scrubbing && ownsSlot(row),
                     portraitControls:showChrome,portraitClean:player.portraitClean,
                     portraitManipulating:{ inUse in
                         guard pager.committed == row.key else { return }
                         manipulating = inUse
-                    })
+                    },askBas:askBas)
             }
             if !current || !player.firstFrame || player.awaitingPortraitOutput || !ownsSlot(row) {
                 Cover(row.cover).allowsHitTesting(false)
@@ -793,10 +883,10 @@ struct StoryFeed: View {
         #endif
         return "\(Int(player.clock)) 秒"
     }
-    private func finishInDetail(author:Media? = nil) {
+    private func finishInDetail(author:Media? = nil,bas:(item:Media,seconds:Int)? = nil) {
         guard !portraitLocked,let mainVisit,!mainVisit.finished,let finishMainVisit else { return }
         captureForDetail()
-        mainVisit.finish(author:author)
+        mainVisit.finish(author:author,bas:bas)
         leave()
         finishMainVisit()
     }
@@ -942,7 +1032,7 @@ struct StoryFeed: View {
             player.releaseSpeed(force:true)
             player.dragPreview = nil
             player.portraitClean = false
-            if let mainVisit,mainVisit.author != nil { player.discardPortrait(mainVisit) }
+            if let mainVisit,mainVisit.author != nil || mainVisit.basVideo != nil { player.discardPortrait(mainVisit) }
         } else { player.stop() }
         if pendingDetail == nil {
             feed.stop(scope:library.historyScope)
@@ -1061,7 +1151,7 @@ struct StoryFeed: View {
                 } else {
                 DetailPlayer(item:route.item,jump:route.position,exactEntry:route.item.cid > 0,
                              firstPlay:route.play,portraitReturn:{ item,time,play in
-                    guard pendingDetail == route.id,scope == route.scope,library.historyScope == route.scope,
+                    guard !route.fromBas,pendingDetail == route.id,scope == route.scope,library.historyScope == route.scope,
                           let key = pager.committed else { return }
                     if item.key == route.item.key {
                         pager.remember(key:key,position:time,play:play)

@@ -2407,5 +2407,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSendDialog.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicyTest.kt"
+  ],
+  "AdvancedDanmakuPolicy.swift Models.swift Network.swift PortraitMainPlayerSyncPolicy.swift PlaybackUI.swift ShortVideo.swift": [
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/bas/BasModels.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/bas/BasScriptParser.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BasDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicy.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasScriptParserTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicyTest.kt"
   ]
 }

@@ -1064,6 +1064,30 @@ actor Service {
                     detailBV:detail.media.bv,detailAid:detail.media.aid)
     }
 
+    // Both portrait and detail resolve only after the user accepts the typed
+    // BAS target. A queued lookup cannot silently adopt a new login.
+    func basMedia(_ request:BasNavigation.Request) async throws -> Media? {
+        let version = generation
+        let scope = request.origin.scope
+        try validateSession(scope,version:version)
+        let target = request.target
+        let result:Media?
+        switch target.destination {
+        case .video,.bvid:
+            guard let code = target.videoCode else { return nil }
+            let info = try await videoDetail(code)
+            result = target.video(info)
+        case .bangumi(let season,let episode):
+            let fields:[String:String]
+            if let episode { fields = ["ep_id":String(episode)] }
+            else if let season { fields = ["season_id":String(season)] }
+            else { return nil }
+            let info = try await seasonRequest(.getSeasonDetail,fields,scope:scope)
+            result = target.bangumi(info)
+        }
+        try validateSession(scope,version:version)
+        return result
+    }
     func videoDetail(_ bv:String) async throws -> VideoMetadata {
         try Task.checkCancellation()
         let version = generation

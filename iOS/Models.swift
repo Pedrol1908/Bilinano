@@ -162,6 +162,11 @@ enum Format {
 // Only an explicit video identifier can be normalized. A card's generic id
 // or param may identify a dynamic post or a season instead of a video.
 struct CardVideoID {
+    // A BAS button can name an exact BVID, never a path or a URL.
+    static func isCanonicalBV(_ code:String) -> Bool {
+        code.utf8.count == 12 && code.hasPrefix("BV1") &&
+            code.utf8.dropFirst(3).allSatisfy { alphabet.contains($0) }
+    }
     let bvid:String
     let aid:Int?
     private static let alphabet = Array("FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf".utf8)

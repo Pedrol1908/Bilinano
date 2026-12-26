@@ -209,26 +209,33 @@ private struct BasPathData {
 }
 
 // BasTarget.Video and BasTarget.Bangumi. The button label is never a URL,
-// identifier or prompt. Resolve only the typed numbers after explicit consent.
+// identifier or prompt. Resolve only typed site identifiers after consent.
 struct BasNavigation:Equatable,Sendable {
     enum Destination:Equatable,Sendable {
         case video(Int,Int)
+        case bvid(String,Int)
         case bangumi(Int?,Int?)
     }
     let destination:Destination
     let milliseconds:Int
-    init?(_ kind:String,fields:[String:Int],milliseconds:Int) {
+    init?(_ kind:String,fields:[String:Int],milliseconds:Int,bvid:String? = nil) {
         guard (0...86_400_000).contains(milliseconds),
               fields.values.allSatisfy({ $0 > 0 && $0 < (1 << 51) }) else { return nil }
         self.milliseconds = milliseconds
         switch kind {
         case "av":
-            guard let aid = fields["av"],fields.keys.allSatisfy({ $0 == "av" || $0 == "page" }) else { return nil }
+            guard fields.keys.allSatisfy({ $0 == "av" || $0 == "page" }) else { return nil }
             let page = fields["page"] ?? 1
             guard page <= Int(Int32.max) else { return nil }
-            destination = .video(aid,page)
+            if let bvid {
+                guard CardVideoID.isCanonicalBV(bvid) else { return nil }
+                if let aid = fields["av"],CardVideoID("av\(aid)")?.bvid != bvid { return nil }
+                destination = .bvid(bvid,page)
+            } else if let aid = fields["av"] {
+                destination = .video(aid,page)
+            } else { return nil }
         case "bangumi":
-            guard !fields.isEmpty,fields.keys.allSatisfy({ $0 == "seasonId" || $0 == "episodeId" }) else { return nil }
+            guard bvid == nil,!fields.isEmpty,fields.keys.allSatisfy({ $0 == "seasonId" || $0 == "episodeId" }) else { return nil }
             destination = .bangumi(fields["seasonId"],fields["episodeId"])
         default: return nil
         }
@@ -240,6 +247,7 @@ struct BasNavigation:Equatable,Sendable {
         let label:String
         switch destination {
         case .video(let id,let page): label = "稿件 av\(id) 第 \(page) P"
+        case .bvid(let id,let page): label = "稿件 \(id) 第 \(page) P"
         case .bangumi(let season,let episode):
             label = "番剧" + (season.map { " ss\($0)" } ?? "") + (episode.map { " ep\($0)" } ?? " 首集")
         }
@@ -249,9 +257,24 @@ struct BasNavigation:Equatable,Sendable {
         item.kind == .video && item.cid > 0 && item.episodeRestriction == nil &&
             (milliseconds == 0 || seconds < item.duration)
     }
+    var videoCode:String? {
+        switch destination {
+        case .video(let aid,_): return CardVideoID("av\(aid)")?.bvid
+        case .bvid(let code,_): return code
+        case .bangumi: return nil
+        }
+    }
     func video(_ detail:VideoMetadata) -> Media? {
-        guard case .video(let aid,let page) = destination,detail.media.aid == aid,
-              detail.media.bv == CardVideoID("av\(aid)")?.bvid,detail.media.episode == 0 else { return nil }
+        guard let videoCode,detail.media.bv == videoCode,detail.media.episode == 0,
+              detail.media.aid > 0,CardVideoID("av\(detail.media.aid)")?.bvid == videoCode else { return nil }
+        let page:Int
+        switch destination {
+        case .video(let aid,let number):
+            guard detail.media.aid == aid else { return nil }
+            page = number
+        case .bvid(_,let number): page = number
+        case .bangumi: return nil
+        }
         var media = detail.media
         if detail.parts.isEmpty {
             guard page == 1 else { return nil }

@@ -64,6 +64,12 @@ enum PortraitMainPlayerSyncPolicy {
         let scope:HistoryScope
         private(set) var snapshot:Snapshot
         private(set) var author:Media?
+        private(set) var basVideo:(item:Media,seconds:Int)?
+        func takeBasVideo() -> (item:Media,seconds:Int)? {
+            guard dismissed else { return nil }
+            defer { basVideo = nil }
+            return basVideo
+        }
         private(set) var finished = false
         private(set) var dismissed = false
         private(set) var shared = false
@@ -93,10 +99,14 @@ enum PortraitMainPlayerSyncPolicy {
                   final || snapshot.shouldCommit(next) else { return }
             snapshot = next
         }
-        func finish(author:Media? = nil) {
+        func finish(author:Media? = nil,bas:(item:Media,seconds:Int)? = nil) {
             guard !finished else { return }
             finished = true
             if let author,author.kind == .user,author.mid > 0 { self.author = author }
+            else if let bas,bas.item.kind == .video,bas.item.cid > 0,bas.item.episodeRestriction == nil,
+                    bas.seconds >= 0,bas.seconds == 0 || bas.seconds < bas.item.duration {
+                basVideo = bas
+            }
         }
         func dismiss() { finish(); dismissed = true }
         func takeAuthor() -> Media? {
@@ -105,7 +115,7 @@ enum PortraitMainPlayerSyncPolicy {
             return author
         }
         func canRestore(visible:Bool,active:Bool,external:Bool,locked:Bool) -> Bool {
-            dismissed && visible && active && !external && !locked && author == nil
+            dismissed && visible && active && !external && !locked && author == nil && basVideo == nil
         }
     }
 }
