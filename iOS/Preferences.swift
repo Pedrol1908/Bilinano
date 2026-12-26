@@ -29,7 +29,7 @@ enum ConfigProfile {
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmFontWeight","dmDuration","dmArea",
             "dmMerge","dmWindow","dmCount","dmSuppress","dmWeight","dmAdvanced","dmInteractiveCommands","dmOffset","dmTap","dmHotBar",
             "dmSpeed","dmStaticDuration","dmFixedVelocity","dmStaticToScroll","dmRefreshMode","dmOfficialMask"],
-        "comments":["commentPreviewVisible","commentPreviewLimit"],
+        "comments":["commentPreviewVisible","commentPreviewLimit","showVideoDetailCommentCount","videoBackToTop"],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
     static let allowed = Set(sections.values.flatMap { $0 })
     private static let ranges: [String:ClosedRange<Double>] = ["storyVerticalRatio":0.8...1.5,"style":0...2,"coverRatio":0...2,"fullFrame":0...4,"completionChoice":0...4,"chapterPosition":0...2,"speedGesture":0...2,"holdSlide":0...2,"fixedSwipeSeconds":0...600,"jumpSeconds":5...60,"compactColumns":0...4,

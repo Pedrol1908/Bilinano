@@ -11219,5 +11219,48 @@ func checkUPPreview() {
 checkUPPreview()
 
 
+
+func checkVideoCommentPolicy() {
+    typealias P = VideoCommentPolicy
+    check(!P.backToTop(index:0,offset:199,scale:3) && P.backToTop(index:0,offset:200,scale:3) &&
+          P.backToTop(index:1,offset:0,scale:2) && !P.backToTop(index:0,offset:.nan,scale:2),
+          "comment back-to-top follows the first visible item and 600 physical pixels")
+    check(P.count(authoritative:0,detail:77,sameSubject:true) == 0 &&
+          P.count(authoritative:41,detail:8,sameSubject:false) == 8 &&
+          P.count(authoritative:13,detail:nil,sameSubject:false) == nil &&
+          P.count(authoritative:nil,detail:-3,sameSubject:true) == 0,
+          "server zero is meaningful and a stale comment subject cannot publish counts")
+    let totals = Wire(["page":["count":20,"acount":54],"cursor":["all_count":112],"root":["rcount":130]])
+    check(P.total(totals,thread:false) == 112 && P.total(totals,thread:true) == 130 &&
+          P.total(Wire(["page":["count":0]]),thread:false) == 0 && P.total(Wire(),thread:false) == nil,
+          "main-list and thread totals follow the upstream field precedence")
+    check(P.moreChildren(page:2,size:20,received:0,loaded:20,total:64,ended:true) &&
+          !P.moreChildren(page:4,size:20,received:0,loaded:20,total:64,ended:false) &&
+          !P.moreChildren(page:2,size:20,received:8,loaded:28,total:28,ended:false),
+          "sparse sub-reply pages continue within the declared floor and end at the boundary")
+    func reply(_ id:String,_ text:String) -> Remark {
+        Remark(Wire(["rpid_str":id,"content":["message":text]] as [String:Any]))!
+    }
+    let scope = HistoryScope(primary:44)
+    let floor = P.Floor(subject:Subject(id:"91",type:1),root:"62",scope:scope)
+    var sent = P.Sent()
+    sent.include(reply("2","earlier"),for:floor)
+    sent.include(reply("3","later"),for:floor)
+    sent.include(reply("2","updated"),for:floor)
+    let first = sent.rows(for:floor,after:[reply("1","remote")])
+    check(first.map(\.id) == ["1","2","3"] && first[1].text == "updated",
+          "accepted thread sends append once in send order, replacement preserves the slot")
+    let second = sent.rows(for:floor,after:[reply("2","server"),reply("4","remote")])
+    check(second.map(\.id) == ["2","4","3"] && second[0].text == "server",
+          "remote ordering wins while unacknowledged thread sends remain at the end")
+    sent.acknowledge(["2"],for:floor)
+    let other = P.Floor(subject:floor.subject,root:floor.root,scope:HistoryScope(primary:44))
+    check(sent.rows(for:other,after:[]).isEmpty && sent.rows(for:floor,after:[]).map(\.id) == ["3"],
+          "a new login session cannot borrow a local thread tail")
+    sent.retain(nil)
+    check(!sent.pending(floor),"leaving a thread releases pending replies")
+}
+checkVideoCommentPolicy()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

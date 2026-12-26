@@ -339,13 +339,15 @@ ports["Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Tran
 ports["VideoHDRPolicy.swift PlayerHDRHost.swift ChapterControls.swift"] = "VideoHdrPresentationPolicy VideoPlayerSection"
 ports["UPPreviewPolicy.swift UPPreview.swift"] = "UpPreviewSheet UpPreviewSheetPolicy PortraitVideoPager PortraitCommentPresentationPolicy ApiClient"
 ports["PortraitCommentPolicy.swift PortraitChrome.swift PortraitSwitchPolicy.swift ShortVideo.swift"] = "UpPreviewSheet UpPreviewSheetPolicy PortraitVideoPager PortraitCommentPresentationPolicy ApiClient"
+ports["VideoCommentPolicy.swift Discussion.swift Social.swift PlaybackUI.swift PortraitComments.swift CommentBlockSettings.swift Preferences.swift"] = "VideoCommentBackToTopPolicy VideoContentSection VideoCommentCountPolicy SubReplySortPolicy VideoCommentViewModel CommentPaginationPolicy ResponseModels BackToTopSettingsStore SettingsManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
-        kotlin(name, {"DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
+        kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoCommentPolicy.swift Discussion.swift Social.swift PlaybackUI.swift PortraitComments.swift CommentBlockSettings.swift Preferences.swift": ["VideoCommentBackToTopPolicyTest", "VideoCommentCountPolicyTest", "SubReplySortPolicyTest", "CommentPaginationPolicyTest"],
     "PortraitCommentPolicy.swift PortraitChrome.swift PortraitSwitchPolicy.swift ShortVideo.swift": ["PortraitCommentPresentationPolicyTest"],
     "UPPreviewPolicy.swift UPPreview.swift": ["UpPreviewSheetPolicyTest", "UpPreviewPredictiveBackUiTest"],
     "VideoHDRPolicy.swift PlayerHDRHost.swift ChapterControls.swift": ["VideoHdrPresentationPolicyTest"],

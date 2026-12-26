@@ -203,6 +203,10 @@ extension Service {
         return response["replies"].list.prefix(count).compactMap { CommentPreview($0) }
     }
     func comments(_ subject: Subject, root: String?, sort: Int, cursor: [String:String]) async throws -> Batch<Remark> {
+        try await commentPage(subject,root:root,sort:sort,cursor:cursor).batch
+    }
+    func commentPage(_ subject:Subject,root:String?,sort:Int,cursor:[String:String],
+                     knownChildren:Int = 0,loaded:Int = 0) async throws -> VideoCommentBatch {
         var params = subject.fields
         let page = Int(cursor["pn"] ?? "1") ?? 1
         params["pn"] = String(page); params["ps"] = "20"; params["sort"] = String(sort)
@@ -215,22 +219,32 @@ extension Service {
             }
             if let root {
                 guard root == "71" else { throw Failure("楼层不符") }
-                return Batch(items:[Remark(Wire(sample("72","楼中楼正文")))!],next:nil)
+                return VideoCommentBatch(items:[Remark(Wire(sample("72","楼中楼正文")))!],next:nil)
             }
-            if sort != 1 { return Batch(items:[Remark(Wire(sample("90","最新一条")))!],next:nil) }
+            if sort != 1 { return VideoCommentBatch(items:[Remark(Wire(sample("90","最新一条")))!],next:nil) }
             var row = sample("71","精选评论")
             row["rcount"] = 5
             row["replies"] = [sample("72","服务端精选回复")]
-            return Batch(items:[Remark(Wire(row))!],next:nil)
+            return VideoCommentBatch(items:[Remark(Wire(row))!],next:nil)
         }
         #endif
         let data = try await request(root == nil ? .getReplyListLegacy : .getReplyReply, params)
         let raw = data["replies"].list
         let pinned = page == 1 && root == nil ? [data["upper"]["top"],data["top"]["upper"]] : []
         let rows = (pinned + raw).compactMap(Remark.init)
-        let total = data["page"]["count"].int
-        let more = !raw.isEmpty && (total > 0 ? page*20 < total : raw.count >= 20)
-        return Batch(items: rows, next: more ? ["pn":String(page + 1)] : nil)
+        let total = VideoCommentPolicy.total(data,thread:root != nil)
+        let declared = data["page"]["count"].actionCount.intValue ?? 0
+        let more:Bool
+        if root != nil,subject.type == 1 {
+            let size = data["page"]["size"].actionCount.intValue ?? 20
+            let count = max(knownChildren,total ?? 0)
+            more = VideoCommentPolicy.moreChildren(page:page,size:size > 0 ? size : 20,
+                received:raw.count,loaded:loaded+rows.count,total:count,ended:data["cursor"]["is_end"].yes)
+        } else {
+            more = !raw.isEmpty && (declared > 0 ? page <= (declared-1)/20 : raw.count >= 20)
+        }
+        let next = more && page > 0 && page < Int.max ? ["pn":String(page+1)] : nil
+        return VideoCommentBatch(items:rows,next:next,total:total)
     }
     func timeline(_ source: TimelineKind, cursor: [String:String], videos: Bool, sortBy: Int = 0) async throws -> Batch<Update> {
         var params = ["offset":cursor["offset"] ?? "","features":Pai.features,"timezone_offset":"-480","platform":"web"]

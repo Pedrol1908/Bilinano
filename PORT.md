@@ -47,6 +47,8 @@
 
 - `UpPreviewSheet`、`UpPreviewSheetPolicy`、`PortraitVideoPager` 对应竖屏作者预览抽屉。接入用户资料、投稿、粉丝、获赞和关注操作。`getUpStat` 通过上游 `ApiClient` 生成。打开抽屉时保留当前页，收起后恢复交互。普通播放页仍沿用直接进入空间。作者信息缺失、弱网、关闭手势和关注结果待测。
 
+- 对照 `VideoCommentBackToTopPolicy`、`VideoCommentCountPolicy`、`CommentPaginationPolicy` 和 `SubReplySortPolicy` 补回顶入口、评论计数、楼中楼稀疏页继续请求和已发回复的尾部暂存与去重。当前账号和稿件的服务端评论数可以覆盖旧值，包括 0。保留 iOS 现有 REST 排序参数，未等价接入上游 gRPC 游标和完整对话筛选。实际回帖和长列表定位待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

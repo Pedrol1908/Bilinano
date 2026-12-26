@@ -89,8 +89,11 @@ struct PortraitComments:ViewModifier {
                 close(item)
             }
     }
+    @AppStorage("showVideoDetailCommentCount") private var showCommentTotal = true
     private func header(_ item:PortraitCommentVisit,height:Double) -> some View {
-        let title = engine.source?.commentCount.map { "评论 " + Format.count($0) } ?? "视频评论"
+        let count = showCommentTotal ? item.page.displayCount(aid:item.aid,scope:library.historyScope,
+            detail:engine.source?.commentCount) : nil
+        let title = count.map { "评论 " + Format.count($0) } ?? "视频评论"
         return HStack(spacing:6) {
             if item.thread != nil {
                 Button { close(item,oneLevel:true) } label: {

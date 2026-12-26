@@ -2493,6 +2493,12 @@ struct DetailPlayer: View {
     @State private var awaitingAnchor:RelatedRowAnchor?
     @State private var restoreScroll:RelatedScrollTarget?
     @State private var warmDiscussion:VideoCommentPage?
+    @AppStorage("showVideoDetailCommentCount") private var showCommentTotal = true
+    private var commentTotal:Int? {
+        guard showCommentTotal else { return nil }
+        return warmDiscussion?.displayCount(aid:entry.aid,scope:library.historyScope,detail:entry.commentCount)
+            ?? entry.commentCount
+    }
     @State private var relatedRetry = 0
     @State private var preparingRelated = false
     private var detailKey:String {
@@ -2966,7 +2972,7 @@ struct DetailPlayer: View {
                 PlayerDrawer(engine:engine,open:$drawerOpen,chaptersFirst:chapterDrawer)
                     .transition(.move(edge:.trailing).combined(with:.opacity))
             } else if commentsOpen,let page = landscapePage {
-                LandscapeComments(engine:engine,page:page,mediaKey:entry.key,count:entry.commentCount,
+                LandscapeComments(engine:engine,page:page,mediaKey:entry.key,count:commentTotal,
                                   left:$commentsLeft,close:{ commentsOpen = false })
                     .id(entry.key)
                     .transition(reduceReturnMotion || steadyPlayer ? .identity :
@@ -4225,7 +4231,7 @@ struct DetailPlayer: View {
             if !engine.live {
                 pageTab("简介",0)
                 if !engine.offline && entry.aid > 0 {
-                    pageTab(entry.commentCount.map { "评论 " + Format.count($0) } ?? "评论",1)
+                    pageTab(commentTotal.map { "评论 " + Format.count($0) } ?? "评论",1)
                 }
                 pageTab("笔记",2)
             }

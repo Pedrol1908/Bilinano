@@ -2139,5 +2139,20 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/UpPreviewSheet.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/UpPreviewSheetPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCommentPresentationPolicyTest.kt"
+  ],
+  "VideoCommentPolicy.swift Discussion.swift Social.swift PlaybackUI.swift PortraitComments.swift CommentBlockSettings.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ResponseModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentBackToTopPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentCountPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentPaginationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/BackToTopSettingsStore.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/VideoCommentBackToTopPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentCountPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentPaginationPolicyTest.kt"
   ]
 }

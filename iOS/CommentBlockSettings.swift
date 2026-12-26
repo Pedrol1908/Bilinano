@@ -3,6 +3,8 @@ import SwiftUI
 
 struct CommentBlockSettings: View {
     @AppStorage("commentPreviewVisible") private var previewVisible = true
+    @AppStorage("showVideoDetailCommentCount") private var showCommentTotal = true
+    @AppStorage("videoBackToTop") private var backEnabled = true
     @AppStorage("commentPreviewLimit") private var previewLimit = 3
     @AppStorage(LocalCommentRules.storage) private var stored = Data()
     @State private var kind: CommentMatch = .author
@@ -25,6 +27,10 @@ struct CommentBlockSettings: View {
     var body: some View {
         let current = rules
         Form {
+            Section("视频详情") {
+                Toggle("显示评论数量",isOn:$showCommentTotal)
+                Toggle("显示回到顶部按钮",isOn:$backEnabled)
+            }
             Section("楼中楼") {
                 Toggle("显示回复预览",isOn:$previewVisible)
                 if previewVisible {
