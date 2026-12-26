@@ -413,6 +413,101 @@ private enum MessageCardRPC {
             return (id,nil,nil)
         }
     }
+    // CommentGrpcRepository.TranslateReply is a read-only unary call.
+    // Keep its distinct origin, payload and guest headers independent of IM.
+    static func commentRequest(_ key:CommentTranslationPolicy.Key,buvid:String?) throws -> URLRequest {
+        let endpoint = "https://grpc.biliapi.net/bilibili.main.community.reply.v1.Reply/TranslateReply"
+        guard let url = URL(string:endpoint) else { throw Fault.invalid }
+        var body = Writer(),packed = Writer()
+        body.int(1,key.type)
+        body.int(2,key.oid)
+        packed.varint(key.rpid)
+        body.bytes(3,packed.data)
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:8)
+        request.httpMethod = "POST"
+        request.httpBody = try frame(body.data)
+        request.httpShouldHandleCookies = false
+        request.setValue("application/grpc",forHTTPHeaderField:"Content-Type")
+        request.setValue("trailers",forHTTPHeaderField:"TE")
+        request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+        #if canImport(zlib)
+        request.setValue("gzip,identity",forHTTPHeaderField:"grpc-accept-encoding")
+        #else
+        request.setValue("identity",forHTTPHeaderField:"grpc-accept-encoding")
+        #endif
+        request.setValue("BiliPai-iOS",forHTTPHeaderField:"User-Agent")
+        var metadata = Writer(),device = Writer(),locale = Writer(),language = Writer()
+        let app = "android_hd",build = 2001100
+        metadata.string(2,app)
+        metadata.string(3,"android")
+        metadata.int(4,build)
+        metadata.string(5,"master")
+        device.int(1,5)
+        device.int(2,build)
+        // No login credentials, auth header, anti-CSRF token, text or draft.
+        if let buvid,!buvid.isEmpty,buvid.utf8.count <= 256,
+           buvid.utf8.allSatisfy({ (33...126).contains($0) && $0 != 44 && $0 != 59 }) {
+            request.setValue(buvid,forHTTPHeaderField:"buvid")
+            metadata.string(6,buvid)
+            device.string(3,buvid)
+        }
+        metadata.string(7,"android")
+        device.string(4,app)
+        device.string(5,"android")
+        device.string(7,"master")
+        device.string(13,"2.0.1")
+        language.string(1,"zh")
+        language.string(2,"Hans")
+        language.string(3,"CN")
+        locale.bytes(1,language.data)
+        locale.bytes(2,language.data)
+        locale.string(3,"Asia/Shanghai")
+        request.setValue(metadata.base64,forHTTPHeaderField:"x-bili-metadata-bin")
+        request.setValue(device.base64,forHTTPHeaderField:"x-bili-device-bin")
+        request.setValue(locale.base64,forHTTPHeaderField:"x-bili-locale-bin")
+        return request
+    }
+    static func commentResponse(_ bytes:Data,rpid:Int) throws -> String? {
+        guard rpid > 0,bytes.count <= limit else { throw Fault.invalid }
+        var root = Reader(data:bytes)
+        var translated:String?
+        var matched = false
+        while root.left > 0 {
+            try Task.checkCancellation()
+            let pair = try root.next()
+            guard pair.id == 1,let data = pair.bytes else { continue }
+            var entry = Reader(data:data)
+            var id:Int?,value:Data?
+            while entry.left > 0 {
+                let field = try entry.next()
+                if field.id == 1 {
+                    guard id == nil,let found = field.number else { throw Fault.invalid }
+                    id = found
+                }
+                if field.id == 2 {
+                    guard value == nil,let contents = field.bytes else { throw Fault.invalid }
+                    value = contents
+                }
+            }
+            guard id == rpid else { continue }
+            guard !matched,let value else { throw Fault.invalid }
+            matched = true
+            var reply = Reader(data:value)
+            while reply.left > 0 {
+                let field = try reply.next()
+                guard field.id == 17,let content = field.bytes else { continue }
+                var message = Reader(data:content)
+                while message.left > 0 {
+                    let part = try message.next()
+                    guard part.id == 1 else { continue }
+                    guard translated == nil,let raw = part.bytes,raw.count <= 16384,
+                          let text = String(data:raw,encoding:.utf8) else { throw Fault.invalid }
+                    translated = CommentTranslationPolicy.unescape(text).trimmed
+                }
+            }
+        }
+        return translated
+    }
     static func receipt(_ data:Data) throws -> Int {
         var reply = Reader(data:data)
         var key:Int?
@@ -626,6 +721,15 @@ private enum MessageCardRPC {
             guard data.count <= limit else { throw Fault.invalid }
             return data
         },onCancel:{ task.cancel() })
+    }
+}
+
+extension CommentTranslationPolicy {
+    static func request(_ key:Key,buvid:String?) throws -> URLRequest {
+        try MessageCardRPC.commentRequest(key,buvid:buvid)
+    }
+    static func response(_ bytes:Data,rpid:Int) throws -> String? {
+        try MessageCardRPC.commentResponse(bytes,rpid:rpid)
     }
 }
 
@@ -1402,6 +1506,22 @@ actor Service {
         try await scopedRequest(api,fields,scope:scope)
     }
     // Story recommendations and their signed HOME fallback are bound to this same login.
+    func translateReply(_ key:CommentTranslationPolicy.Key) async throws -> String {
+        let version = generation
+        guard !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        try validateSession(key.scope,version:version)
+        let request = try CommentTranslationPolicy.request(key,buvid:cookies["buvid3"])
+        let data:Data
+        do { data = try await MessageCardRPC.fetch(request,using:http) }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw Failure("哔哩哔哩评论翻译暂不可用，请稍后重试") }
+        try validateSession(key.scope,version:version)
+        guard !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        guard let result = try CommentTranslationPolicy.response(data,rpid:key.rpid),!result.isEmpty else {
+            throw Failure("此评论没有可用译文")
+        }
+        return result
+    }
     func scopedRequest(_ api:Endpoint,_ fields:[String:String],scope:HistoryScope,signed:Bool = false) async throws -> Wire {
         let requestGeneration = generation
         try validateSession(scope,version:requestGeneration,writing:api.post)

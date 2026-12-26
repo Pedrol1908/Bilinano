@@ -1,0 +1,154 @@
+// GPL-3.0 · ReplyTranslationViewModel, CommentInputDialog and VideoPlaybackViewModel.
+import SwiftUI
+
+@MainActor @Observable final class VideoCommentTranslations {
+    private(set) var cache = CommentTranslationPolicy.Cache()
+    func toggle(_ key:CommentTranslationPolicy.Key) { cache.toggle(key) }
+    func fetch(_ key:CommentTranslationPolicy.Key) async throws {
+        guard cache.begin(key) else { return }
+        do {
+            let text = try await Service.shared.translateReply(key)
+            try Task.checkCancellation()
+            cache.finish(key,message:text)
+        } catch {
+            cache.finish(key,message:nil)
+            throw error
+        }
+    }
+}
+
+struct CommentTranslateButton:View {
+    let key:CommentTranslationPolicy.Key
+    let session:VideoCommentTranslations
+    let current:()->Bool
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var question = false
+    @State private var failure:String?
+    private var available:Bool {
+        current() && !library.privacy.locked && phase == .active && !privateMode &&
+            key.scope.accepts(library.historyScope,loggedIn:library.account?.id)
+    }
+    private func request() {
+        guard available else { return }
+        failure = nil
+        if session.cache.values[key] != nil { session.toggle(key) }
+        else { question = true }
+    }
+    private func confirm() {
+        guard available else { return }
+        Task {
+            guard available else { return }
+            do { try await session.fetch(key) }
+            catch is CancellationError { return }
+            catch {
+                guard available else { return }
+                failure = (error as? Failure)?.localizedDescription ?? "暂时无法解析译文，请稍后重试"
+            }
+        }
+    }
+    var body:some View {
+        let state = session.cache.values[key]
+        let busy = session.cache.loading(key)
+        if !privateMode {
+            HStack(spacing:6) {
+                if busy { ProgressView().controlSize(.mini) }
+                Button(busy ? "翻译中…" : (state?.visible == true ? "查看原文" : "翻译")) { request() }
+                    .disabled(!available || busy)
+                    .accessibilityIdentifier("comment-translate-"+String(key.rpid))
+                if let failure,state == nil { Text(verbatim:failure).foregroundStyle(.secondary) }
+            }
+            .font(.caption)
+            .alert("使用哔哩哔哩评论翻译？",isPresented:$question) {
+                Button("取消",role:.cancel) {}
+                Button("请求翻译") { confirm() }
+            } message: {
+                Text("将向 grpc.biliapi.net 发送视频编号、评论类型和评论编号，以及已有的设备标识（如有）。不会发送正文、草稿或登录凭据。")
+            }
+            .onChange(of:available) { if !available { question = false } }
+        }
+    }
+}
+
+struct CommentMentionField:View {
+    @Binding var text:String
+    let focus:FocusState<Bool>.Binding
+    let reply:Bool
+    let enabled:Bool
+    let scope:HistoryScope
+    let parent:String
+    let current:()->Bool
+    @Environment(Library.self) private var library
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var selection:TextSelection?
+    @State private var picker:Draft?
+    @State private var insertedCursor:Int?
+    private struct Draft:Identifiable {
+        let id = UUID()
+        let scope:HistoryScope
+        let parent:String
+        let text:String
+        let cursor:Int
+        let query:String
+    }
+    private var cursor:Int {
+        if let selection,case .selection(let range) = selection.indices,
+           range.upperBound >= text.startIndex,range.upperBound <= text.endIndex {
+            return range.upperBound.utf16Offset(in:text)
+        }
+        return text.utf16.count
+    }
+    private var permitted:Bool {
+        enabled && current() && !privateMode && !library.privacy.locked && !library.showLogin &&
+            scope.primary > 0 && scope.accepts(library.historyScope,loggedIn:library.account?.id)
+    }
+    private func open() {
+        guard permitted else { return }
+        let caret = cursor
+        let fragment = CommentMentionPolicy.query(text,cursor:caret)?.text ?? ""
+        insertedCursor = nil
+        picker = Draft(scope:scope,parent:parent,text:text,cursor:caret,query:fragment)
+        focus.wrappedValue = false
+    }
+    private func valid(_ input:Draft) -> Bool {
+        permitted && picker?.id == input.id && input.scope == scope && input.parent == parent && text == input.text
+    }
+    private func insert(_ names:[String],input:Draft) -> Bool {
+        guard valid(input),let edit = CommentMentionPolicy.inserting(names,in:input.text,cursor:input.cursor) else { return false }
+        insertedCursor = edit.cursor
+        text = edit.text
+        return true
+    }
+    private func refocus() {
+        defer { insertedCursor = nil }
+        guard permitted,let offset = insertedCursor,offset <= text.utf16.count,
+              let range = Range(NSRange(location:offset,length:0),in:text) else { return }
+        focus.wrappedValue = true
+        selection = TextSelection(insertionPoint:range.lowerBound)
+    }
+    var body:some View {
+        HStack(alignment:.bottom,spacing:5) {
+            TextField(reply ? "写下回复" : "写下评论",text:$text,selection:$selection,axis:.vertical)
+                .lineLimit(reply ? 3...8 : 1...6)
+                .textFieldStyle(.roundedBorder).focused(focus)
+                .accessibilityIdentifier(reply ? "comment-reply-field" : "comment-compose")
+            if enabled,scope.primary > 0,!privateMode {
+                Button(action:open) {
+                    Image(systemName:"at").frame(width:36,height:40)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("提及用户")
+                .disabled(!permitted)
+                .accessibilityIdentifier(reply ? "reply-mention" : "comment-mention")
+            }
+        }
+        .sheet(item:$picker,onDismiss:refocus) { input in
+            VideoDynamicPicker(kind:.mention,scope:input.scope,valid:{ valid(input) },
+                seed:input.query,commitMentions:{ insert($0,input:input) },choose:{ _,_ in })
+        }
+        .onChange(of:parent) { picker = nil; insertedCursor = nil; selection = nil }
+        .onChange(of:scope) { picker = nil; insertedCursor = nil; selection = nil }
+        .onChange(of:text.isEmpty) { if text.isEmpty { selection = nil } }
+    }
+}

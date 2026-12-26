@@ -2229,5 +2229,21 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/AiSummaryTimestampLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryRetryPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryUiPolicyTest.kt"
+  ],
+  "CommentActionPolicy.swift CommentActionView.swift Network.swift Social.swift Discussion.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyComponents.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ResponseModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/network/grpc/ProtoWire.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/network/grpc/BiliGrpcClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentTranslationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/ReplyTranslationViewModel.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentGrpcRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/util/HtmlEntityUtils.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentMentionInsertPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentTranslationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/model/response/MentionSearchResponseParsingTest.kt"
   ]
 }

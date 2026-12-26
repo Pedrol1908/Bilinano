@@ -78,6 +78,7 @@ enum ReplyPrimaryTap:Equatable {
 struct Remark: Identifiable {
     let id, name, face, text, date: String
     var threadParent:String
+    let translationAvailable:Bool
     let mid:Int
     var replies:Int
     let pictures: [String]
@@ -102,6 +103,8 @@ struct Remark: Identifiable {
         face = user["avatar"].text
         mid = user["mid"].int > 0 ? user["mid"].int : raw["mid"].int
         text = raw["content"]["message"].text
+        translationAvailable = CommentTranslationPolicy.offer(hint:raw["reply_control"]["translation_switch"].int,
+                                                               message:text)
         date = [Format.age(raw["ctime"].int),raw["reply_control"]["location"].text].filter { !$0.isEmpty }.joined(separator: " · ")
         replies = max(raw["rcount"].int,raw["count"].int)
         let photos = raw["content"]["pictures"].list.compactMap { picture -> (String,Double)? in

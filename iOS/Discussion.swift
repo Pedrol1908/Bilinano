@@ -39,6 +39,7 @@ struct PictureStrip: View {
 // One hot-comment cursor per confirmed video and account. The initial request
 // can outlive a tab change, but never feeds a reply thread or a different sort.
 @MainActor @Observable final class VideoCommentPage {
+    let translations = VideoCommentTranslations()
     let subject:Subject
     let session:HistoryScope
     let page = CursorPage<Remark>()
@@ -596,6 +597,28 @@ struct Discussion: View {
     }
     @State private var standalone = CursorPage<Remark>()
     private var page:CursorPage<Remark> { videoPage?.selected ?? standalone }
+    @State private var localTranslation = VideoCommentTranslations()
+    @AppStorage("privateMode") private var privateComments = false
+    private var translationOwner:VideoCommentTranslations {
+        if let page = portrait?.page ?? parentComments ?? videoPage,
+           page.subject == subject,page.session == library.historyScope { return page.translations }
+        return localTranslation
+    }
+    private var videoActions:Bool { subject.type == 1 && seek != nil }
+    @ViewBuilder private func message(_ item:Remark,allowReply:Bool) -> some View {
+        let owner = translationOwner
+        let action:(()->Void)? = allowReply ? { beginReply(item) } : nil
+        if videoActions,item.translationAvailable,!privateComments,
+           let key = CommentTranslationPolicy.Key(subject:subject,reply:item.id,scope:library.historyScope) {
+            let cached = owner.cache.values[key]
+            let shown = cached?.visible == true ? (cached?.text ?? item.text) : item.text
+            ReplyMessage(content:shown,duration:duration,seek:seek,reply:action).font(.body)
+            CommentTranslateButton(key:key,session:owner,current:{ canAct && !working && !picture })
+                .id(key)
+        } else {
+            ReplyMessage(content:item.text,duration:duration,seek:seek,reply:action).font(.body)
+        }
+    }
     @State private var localSort = 1
     private var videoPage:VideoCommentPage? {
         guard highlighted == nil,let initial,initial.threadID == root?.id,initial.session == library.historyScope,
@@ -676,7 +699,7 @@ struct Discussion: View {
                     placeholder
                 } else {
                     Text(root.name).font(.subheadline.bold())
-                    ReplyMessage(content:root.text,duration:duration,seek:seek)
+                    message(root,allowReply:false)
                     PictureStrip(images:root.pictures,replyAspect:root.singleAspect)
                 }
                 Divider()
@@ -834,6 +857,7 @@ struct Discussion: View {
         }
         .onChange(of:library.historyScope) {
             clearReply()
+            localTranslation = VideoCommentTranslations()
             publishing?.cancel(); pictures.clear(); syncDynamic = false; draft = ""; target = nil; openedThread = nil
             previews.removeAll(); previewRefused = nil; undo = nil; removing = nil
         }
@@ -853,9 +877,15 @@ struct Discussion: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
                     Text(item.text).lineLimit(3).font(.callout).foregroundStyle(.secondary)
-                    TextField("写下回复",text:$replyDraft,axis:.vertical)
-                        .lineLimit(3...8).textFieldStyle(.roundedBorder).focused($replyEditing)
-                        .accessibilityIdentifier("comment-reply-field")
+                    if videoActions {
+                        CommentMentionField(text:$replyDraft,focus:$replyEditing,reply:true,enabled:!working,
+                            scope:library.historyScope,parent:subject.id+"/"+item.id,
+                            current:{ canAct && target?.id == item.id && !working && !picture })
+                    } else {
+                        TextField("写下回复",text:$replyDraft,axis:.vertical)
+                            .lineLimit(3...8).textFieldStyle(.roundedBorder).focused($replyEditing)
+                            .accessibilityIdentifier("comment-reply-field")
+                    }
                     if library.account != nil { PicturePicker(draft:replyPictures,use:.comment) }
                     if let replyFailure { Text(replyFailure).font(.footnote).foregroundStyle(.red) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding().disabled(working)
@@ -896,8 +926,14 @@ struct Discussion: View {
                 }
             }
             HStack(alignment: .bottom) {
-                TextField("写下评论", text: Binding(get:{ draft },set:{ draft = $0 }), axis: .vertical).lineLimit(1...6)
-                    .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")
+                if videoActions {
+                    CommentMentionField(text:Binding(get:{ draft },set:{ draft = $0 }),focus:$editing,
+                        reply:false,enabled:!working,scope:library.historyScope,parent:subject.id+"/"+(root?.id ?? "0"),
+                        current:{ canAct && target == nil && !working && !picture && openedThread == nil })
+                } else {
+                    TextField("写下评论", text: Binding(get:{ draft },set:{ draft = $0 }), axis: .vertical).lineLimit(1...6)
+                        .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")
+                }
                 Button("发布") { publishing = Task { await post() } }.buttonStyle(.borderedProminent)
                     .disabled(working || pictures.loading || (draft.trimmed.isEmpty && pictures.photos.isEmpty))
             }
@@ -949,7 +985,7 @@ struct Discussion: View {
                 if let replyTo {
                     Text(verbatim:"回复 @"+replyTo).lineLimit(1).font(.caption).foregroundStyle(.secondary)
                 }
-                ReplyMessage(content:item.text,duration:duration,seek:seek,reply:{ beginReply(item) }).font(.body)
+                message(item,allowReply:true)
                 PictureStrip(images:item.pictures,replyAspect:item.singleAspect)
                 HStack(spacing: 15) {
                     Text(item.date).lineLimit(1).foregroundStyle(.secondary)

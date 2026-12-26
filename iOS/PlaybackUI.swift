@@ -7,7 +7,7 @@ import Photos
 
 // ShareRichTextTools, DynamicEmoteCatalog and ChatEmotePanel. Keep UIDs
 // and topic IDs with their labels, even when filtering the visible results.
-private struct VideoDynamicPicker:View {
+struct VideoDynamicPicker:View {
     enum Kind:String,Identifiable {
         case mention,topic,emoji
         var id:String { rawValue }
@@ -23,6 +23,16 @@ private struct VideoDynamicPicker:View {
     let scope:HistoryScope
     let valid:()->Bool
     let choose:(String,Int) -> Void
+    private let commitMentions:(([String])->Bool)?
+    init(kind:Kind,scope:HistoryScope,valid:@escaping ()->Bool,seed:String = "",
+         commitMentions:(([String])->Bool)? = nil,choose:@escaping (String,Int)->Void) {
+        self.kind = kind
+        self.scope = scope
+        self.valid = valid
+        self.choose = choose
+        self.commitMentions = commitMentions
+        _query = State(initialValue:seed)
+    }
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -86,7 +96,14 @@ private struct VideoDynamicPicker:View {
                     ToolbarItem(placement:.confirmationAction) {
                         Button("插入（\(selected.count)）") {
                             guard active,!selected.isEmpty else { return }
-                            for user in selected where active { choose(user.name,user.id) }
+                            if let commitMentions {
+                                guard commitMentions(selected.map(\.name)) else {
+                                    warning = "无法插入，请确认草稿未变化、用户名有效且总长度不超过 1000。"
+                                    return
+                                }
+                            } else {
+                                for user in selected where active { choose(user.name,user.id) }
+                            }
                             close()
                         }.disabled(!active || selected.isEmpty).accessibilityIdentifier("video.dynamic.mention.insert")
                     }

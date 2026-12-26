@@ -347,6 +347,7 @@ ports["PortraitPagerLockPolicy.swift ShortVideo.swift"] = "PortraitPagerSwitchPo
 ports["PlaybackNetworkSpeedPolicy.swift PlayerLoadingIndicator.swift ShortVideo.swift PlaybackUI.swift ChapterControls.swift"] = "BiliTvBufferingIndicator PortraitVideoCoverLayer VideoPlayerOverlay VideoPlayerSection VideoPlayerSectionSuccessOverlay"
 ports["MiniFullscreenRotationPolicy.swift MiniPlayer.swift ChapterControls.swift Transport.swift"] = "FullscreenPlayerOverlay MiniPlayerManager VideoPlayerOverlay"
 ports["VideoSummaryPolicy.swift PlayerTools.swift Network.swift VideoNoteSheet.swift PlaybackUI.swift"] = "AiSummaryFetchPolicy AiSummaryRetryPolicy AiSummaryUiPolicy AiSummarySection VideoSupplementSection AiSummaryNoteDraftPolicy VideoPlaybackViewModel VideoRepository AiSummaryResponse"
+ports["CommentActionPolicy.swift CommentActionView.swift Network.swift Social.swift Discussion.swift PlaybackUI.swift"] = "CommentTranslationPolicy ReplyTranslationViewModel ReplyComponents CommentGrpcRepository BiliGrpcClient ProtoWire HtmlEntityUtils ResponseModels CommentMentionInsertPolicy CommentInputDialog VideoPlaybackViewModel CommentRepository"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -354,6 +355,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CommentActionPolicy.swift CommentActionView.swift Network.swift Social.swift Discussion.swift PlaybackUI.swift": ["CommentTranslationPolicyTest", "MentionSearchResponseParsingTest"],
     "VideoSummaryPolicy.swift PlayerTools.swift Network.swift VideoNoteSheet.swift PlaybackUI.swift": ["AiSummaryFetchPolicyTest", "AiSummaryNoteDraftPolicyTest", "AiSummaryTimestampLayoutPolicyTest", "AiSummaryRetryPolicyTest", "AiSummaryUiPolicyTest"],
     "MiniFullscreenRotationPolicy.swift MiniPlayer.swift ChapterControls.swift Transport.swift": ["FullscreenPlayerOverlayPolicyTest"],
     "PlaybackNetworkSpeedPolicy.swift PlayerLoadingIndicator.swift ShortVideo.swift PlaybackUI.swift ChapterControls.swift": ["PlaybackNetworkSpeedFormatPolicyTest"],

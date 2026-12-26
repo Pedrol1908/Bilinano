@@ -11632,5 +11632,61 @@ func checkVideoSummaryPolicy() {
 }
 checkVideoSummaryPolicy()
 
+
+func checkVideoCommentActions() {
+    typealias Policy = CommentTranslationPolicy
+    typealias Mention = CommentMentionPolicy
+    check(Policy.offer(hint:2,message:"中文") && Policy.offer(hint:1,message:"Cool") &&
+          Policy.offer(hint:3,message:"回复 中文名字：Nice video!") &&
+          !Policy.offer(hint:0,message:"view没货啊") && !Policy.offer(hint:1,message:"谢谢 UP 主"),
+          "positive server hint and foreign prose survive language-detection misses")
+    check(["こんにちは","বাংলা","Прекрасное видео","안녕하세요","𐐀𐐨𐐻"].allSatisfy { Policy.offer(hint:0,message:$0) } &&
+          !Policy.offer(hint:0,message:"回复 @Alice: @username [happy] 中文 https://example.com/path") &&
+          !Policy.offer(hint:0,message:"中文 😀🎉 → © 123"),
+          "Unicode script detection ignores URLs, mentions, reply prefixes, emotes and symbols")
+    check(Policy.unescape("&amp; &#39; &#x1F600; &unknown; &lt;") == "& ' 😀 &unknown; <",
+          "translation entities decode once without loading markup")
+    let scope = HistoryScope(primary:7)
+    let subject = Subject(id:"91",type:1)
+    guard let key = Policy.Key(subject:subject,reply:"44",scope:scope),
+          let request = try? Policy.request(key,buvid:nil) else { check(false,"translation key and request"); return }
+    check(request.url?.absoluteString == "https://grpc.biliapi.net/bilibili.main.community.reply.v1.Reply/TranslateReply" &&
+          request.httpMethod == "POST" && !request.httpShouldHandleCookies &&
+          request.value(forHTTPHeaderField:"Cookie") == nil && request.value(forHTTPHeaderField:"Authorization") == nil &&
+          request.httpBody == Data([0,0,0,0,7,8,1,16,91,26,1,44]),"read-only translation sends packed reply identifiers only")
+    let sample = Data([10,11,8,44,18,7,138,1,4,10,2,79,75])
+    check((try? Policy.response(sample,rpid:44)) == "OK" && (try? Policy.response(sample,rpid:45)) == nil &&
+          (try? Policy.response(sample+sample,rpid:44)) == nil && (try? Policy.response(Data(sample.dropLast()),rpid:44)) == nil,
+          "only the requested map key and field 17 translation are accepted")
+    var cache = Policy.Cache()
+    let first = cache.begin(key)
+    let repeated = cache.begin(key)
+    cache.finish(key,message:"结果")
+    cache.toggle(key)
+    let other = Policy.Key(subject:subject,reply:"44",scope:HistoryScope(primary:7))!
+    check(first && !repeated && cache.values[key]?.visible == false && cache.values[other] == nil,
+          "duplicate requests and old account sessions cannot populate the current reply")
+    cache.toggle(key)
+    let newFetch = cache.begin(key)
+    check(cache.values[key]?.visible == true && !newFetch,"switching to an existing translation performs no new request")
+    for i in 100...355 {
+        let next = Policy.Key(subject:subject,reply:String(i),scope:scope)!
+        _ = cache.begin(next)
+        cache.finish(next,message:"x")
+    }
+    check(cache.values.count == 256 && cache.values[key] == nil,"the reply translation session bounds its cache")
+    let draft = "😀 @old 后缀"
+    let result = Mention.inserting(["甲","乙"],in:draft,cursor:7)
+    check(Mention.query(draft,cursor:7)?.text == "old" && result?.text == "😀 @甲 @乙  后缀" &&
+          result?.cursor == 9 && Mention.query(draft,cursor:8) == nil,
+          "multi-select replaces the query up to the UTF-16 caret and preserves the suffix")
+    check(Mention.inserting(["A"],in:"ab",cursor:1)?.text == "a@A b" &&
+          Mention.inserting(["A"],in:String(repeating:"x",count:997),cursor:997)?.cursor == 1000 &&
+          Mention.inserting(["A"],in:String(repeating:"x",count:998),cursor:998) == nil &&
+          Mention.inserting(["A"],in:"😀",cursor:1) == nil,
+          "mention insertion is atomic at the limit and cannot split a surrogate pair")
+}
+checkVideoCommentActions()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
