@@ -79,6 +79,7 @@ struct CommentMentionField:View {
     let scope:HistoryScope
     let parent:String
     let current:()->Bool
+    var inputHint = ""
     @Environment(Library.self) private var library
     @AppStorage("privateMode") private var privateMode = false
     @State private var selection:TextSelection?
@@ -129,7 +130,7 @@ struct CommentMentionField:View {
     }
     var body:some View {
         HStack(alignment:.bottom,spacing:5) {
-            TextField(reply ? "写下回复" : "写下评论",text:$text,selection:$selection,axis:.vertical)
+            TextField(inputHint.or(reply ? "写下回复" : "写下评论"),text:$text,selection:$selection,axis:.vertical)
                 .lineLimit(reply ? 3...8 : 1...6)
                 .textFieldStyle(.roundedBorder).focused(focus)
                 .accessibilityIdentifier(reply ? "comment-reply-field" : "comment-compose")

@@ -248,7 +248,12 @@ extension Service {
         #endif
         let data = try await request(root == nil ? .getReplyListLegacy : .getReplyReply, params)
         let raw = data["replies"].list
-        let pinned = page == 1 && root == nil ? [data["upper"]["top"],data["top"]["upper"]] : []
+        let pinned:[Wire]
+        if page == 1,root == nil {
+            let top = data["top"]
+            pinned = [data["upper"]["top"],top["upper"]] +
+                (subject.type == 1 ? [top["admin"],top["vote"]] + data["top_replies"].list : [])
+        } else { pinned = [] }
         let rows = (pinned + raw).compactMap(Remark.init)
         let total = VideoCommentPolicy.total(data,thread:root != nil)
         let declared = data["page"]["count"].actionCount.intValue ?? 0
@@ -262,7 +267,8 @@ extension Service {
             more = !raw.isEmpty && (declared > 0 ? page <= (declared-1)/20 : raw.count >= 20)
         }
         let next = more && page > 0 && page < Int.max ? ["pn":String(page+1)] : nil
-        return VideoCommentBatch(items:rows,next:next,total:total)
+        return VideoCommentBatch(items:rows,next:next,total:total,
+            header:subject.type == 1 && page == 1 ? VideoCommentHeaderPolicy(data) : nil)
     }
     func timeline(_ source: TimelineKind, cursor: [String:String], videos: Bool, sortBy: Int = 0) async throws -> Batch<Update> {
         var params = ["offset":cursor["offset"] ?? "","features":Pai.features,"timezone_offset":"-480","platform":"web"]

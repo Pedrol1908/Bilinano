@@ -13187,5 +13187,27 @@ func playerLevel913() {
 }
 playerLevel913()
 
+
+
+func checkVideoPageHeader() {
+    typealias H = VideoCommentHeaderPolicy
+    let control:[String:Any] = ["title":"最新评论","web_selection":true,"show_text":"精选评论",
+        "empty_background_text_plain":"还没有","empty_background_text_highlight":"评论",
+        "input_disable":1,"root_input_text":"暂时关闭","child_input_text":"回复提示"]
+    let poll:[String:Any] = ["vote_id":51,"my_vote_option":0,"count":3,"options":[
+        ["idx":0,"desc":"一","count":2],["idx":1,"desc":"二","count":1],["idx":1,"desc":"重复","count":5]]]
+    let header = H(Wire(["control":control,"vote_card":poll]))
+    check(header.notice == "精选评论" && header.empty == "还没有评论","section control suppresses standard sort labels")
+    check(header.disabled && header.mainHint == "暂时关闭" && header.replyHint == "回复提示","respect disabled replies")
+    guard var vote = header.card,let first = vote.options.first else { check(false,"comment poll"); return }
+    check(vote.options.count == 2 && H.percent(first,in:vote) == 67,"poll percentages use unique options")
+    check(H.selection(vote,initial:1) == [0],"prior vote takes precedence over card button")
+    vote.myVotes = []
+    check(H.selection(vote,initial:1) == [1] && H.selection(vote,initial:8).isEmpty,"preselect a valid option only")
+    check(H.usable(vote,id:51) && !H.usable(vote,id:99),"bind results to the same poll")
+    check(H(Wire()).card == nil,"no synthetic poll")
+}
+checkVideoPageHeader()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

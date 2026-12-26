@@ -72,5 +72,6 @@ struct VideoCommentBatch {
     var items:[Remark]
     var next:[String:String]?
     var total:Int? = nil
+    var header:VideoCommentHeaderPolicy? = nil
     var batch:Batch<Remark> { Batch(items:items,next:next) }
 }

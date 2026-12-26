@@ -46,6 +46,12 @@ struct PictureStrip: View {
     private(set) var positions:PlaybackCommentPositions
     var current:CommentScrollMemory.Session { positions.current }
     private(set) var authoritativeCount:Int?
+    private var headers:[Int:VideoCommentHeaderPolicy] = [:]
+    var header:VideoCommentHeaderPolicy? { headers[current.sort] }
+    func updateCard(_ vote:DynamicVote) {
+        let keys = headers.keys.filter { headers[$0]?.card?.voteID == vote.voteID }
+        for key in keys { headers[key]?.card = vote }
+    }
     func displayCount(aid:Int,scope:HistoryScope,detail:Int?) -> Int? {
         VideoCommentPolicy.count(authoritative:authoritativeCount,detail:detail,
             sameSubject:threadID == nil && subject == Subject(id:String(aid),type:1) && session == scope)
@@ -53,6 +59,7 @@ struct PictureStrip: View {
     func accept(_ result:VideoCommentBatch,for cursor:CursorPage<Remark>,reset:Bool) -> Batch<Remark> {
         var batch = result.batch
         guard selected === cursor else { return batch }
+        if let header = result.header { headers[current.sort] = header }
         var ids = reset ? Set<String>() : Set(cursor.items.map(\.id))
         let before = ids.count
         for row in batch.items { ids.insert(row.id) }
@@ -605,6 +612,27 @@ struct Discussion: View {
     @State private var dialogOffsets = VideoConversationPolicy.Offsets()
     @State private var dialogTotal:Int?
     @State private var dialogDisabled = false
+    @State private var childHeader:VideoCommentHeaderPolicy?
+    private var inheritedHeader:VideoCommentHeaderPolicy? {
+        guard let parentComments,parentComments.subject == subject,parentComments.session == library.historyScope else { return nil }
+        return parentComments.header
+    }
+    private var pageHeader:VideoCommentHeaderPolicy? { videoPage?.header ?? childHeader }
+    private var inputDisabled:Bool {
+        dialogDisabled || pageHeader?.disabled == true || inheritedHeader?.disabled == true
+    }
+    private var childHint:String { (pageHeader?.replyHint ?? "").or(inheritedHeader?.replyHint ?? "") }
+    @ViewBuilder private var commentHeader:some View {
+        if let page = videoPage,root == nil,let header = page.header {
+            if !header.notice.isEmpty {
+                Label(header.notice,systemImage:"info.circle").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let card = header.card {
+                VideoCommentVote(page:page,card:card,current:{ videoPage === page && canAct && !picture && !working })
+                    .id(card.voteID)
+            }
+        }
+    }
     @State private var removedInFloor = Set<String>()
     @Environment(\.dismiss) private var dismissConversation
     private var floor:VideoCommentPolicy.Floor? {
@@ -828,9 +856,15 @@ struct Discussion: View {
                 Button("本页隐藏了 \(hidden) 条评论，管理规则") { showRules = true }
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            if dialogVisit == nil { composer }
+            commentHeader
+            if dialogVisit == nil {
+                if inputDisabled {
+                    Label((root == nil ? pageHeader?.mainHint ?? "" : childHint).or("此评论区已关闭回复"),
+                          systemImage:"lock").font(.footnote).foregroundStyle(.secondary)
+                } else { composer }
+            }
             else if privateComments { Text("无痕模式下仅显示本地已有的对话").font(.footnote).foregroundStyle(.secondary) }
-            else if dialogDisabled { Text("此对话已关闭回复").font(.footnote).foregroundStyle(.secondary) }
+            else if inputDisabled { Text("此对话已关闭回复").font(.footnote).foregroundStyle(.secondary) }
             if let highlighted,!removedHighlight {
                 VStack(alignment:.leading,spacing:8) {
                     Label("定位到的回复",systemImage:"scope").font(.caption).foregroundStyle(.tint)
@@ -861,8 +895,8 @@ struct Discussion: View {
                     measuredComment(item,index:index,filter:filter).id(item.id)
                 }
             }
-            if !page.items.isEmpty || combined.isEmpty || page.more != nil || page.error != nil || page.busy {
-                CursorFooter(page: page, empty: "暂无评论", load: load)
+            if !page.items.isEmpty || (combined.isEmpty && (root != nil || pageHeader?.card == nil)) || page.more != nil || page.error != nil || page.busy {
+                CursorFooter(page: page, empty: (pageHeader?.empty ?? "").or("暂无评论"), load: load)
             }
         }
         .scrollTargetLayout(isEnabled:videoPage != nil)
@@ -889,6 +923,7 @@ struct Discussion: View {
         }
         .onDisappear { if focusToken != nil { finishStyle() } }
         .task(id:listKey) {
+            childHeader = nil
             foldedBranches.removeAll()
             if focusToken != nil { finishStyle() }
             previews.removeAll()
@@ -947,6 +982,9 @@ struct Discussion: View {
             replyEditor(item)
         }
         .onChange(of:videoPage?.previewRevision) { previews.removeAll() }
+        .onChange(of:inputDisabled) {
+            if inputDisabled { editing = false; replyEditing = false; if !working { target = nil } }
+        }
         .onChange(of:floor) { _,next in
             sentReplies.retain(next)
             removedInFloor.removeAll()
@@ -1028,7 +1066,7 @@ struct Discussion: View {
                     if videoActions {
                         CommentMentionField(text:$replyDraft,focus:$replyEditing,reply:true,enabled:!working,
                             scope:library.historyScope,parent:subject.id+"/"+item.id,
-                            current:{ canAct && target?.id == item.id && !working && !picture })
+                            current:{ canAct && target?.id == item.id && !working && !picture },inputHint:childHint)
                     } else {
                         TextField("写下回复",text:$replyDraft,axis:.vertical)
                             .lineLimit(3...8).textFieldStyle(.roundedBorder).focused($replyEditing)
@@ -1056,7 +1094,7 @@ struct Discussion: View {
     }
     private func beginReply(_ item:Remark) {
         guard canAct,!working,target == nil,openedThread == nil,conversation == nil,
-              !dialogDisabled,dialogVisit == nil || !page.busy else { return }
+              !inputDisabled,dialogVisit == nil || !page.busy else { return }
         let action = ReplyPrimaryTap.resolve(canReply:item.canReply && root?.canReply != false,
             hasThread:root == nil && (item.replies > 0 || !item.previews.isEmpty))
         editing = false
@@ -1078,7 +1116,8 @@ struct Discussion: View {
                 if videoActions {
                     CommentMentionField(text:Binding(get:{ draft },set:{ draft = $0 }),focus:$editing,
                         reply:false,enabled:!working,scope:library.historyScope,parent:subject.id+"/"+(root?.id ?? "0"),
-                        current:{ canAct && target == nil && !working && !picture && openedThread == nil })
+                        current:{ canAct && target == nil && !working && !picture && openedThread == nil },
+                        inputHint:root == nil ? (pageHeader?.mainHint ?? "") : childHint.or("写下回复"))
                 } else {
                     TextField("写下评论", text: Binding(get:{ draft },set:{ draft = $0 }), axis: .vertical).lineLimit(1...6)
                         .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")
@@ -1173,7 +1212,7 @@ struct Discussion: View {
                         Image(systemName: item.disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                     }.accessibilityLabel("踩")
                     Button("回复") { beginReply(item) }.accessibilityIdentifier("reply-button-\(item.id)")
-                        .disabled(dialogDisabled)
+                        .disabled(inputDisabled)
                     if item.mid == library.account?.id {
                         Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("删除")
                     }
@@ -1202,7 +1241,7 @@ struct Discussion: View {
                 }
             }
         }.contextMenu {
-            if item.canReply && !dialogDisabled {
+            if item.canReply && !inputDisabled {
                 Button("回复",systemImage:"arrowshape.turn.up.left") { beginReply(item) }
             }
             Button("复制正文",systemImage:"doc.on.doc") { UIPasteboard.general.string = item.text }
@@ -1227,12 +1266,13 @@ struct Discussion: View {
                 knownChildren:root?.replies ?? 0,loaded:reset ? 0 : cursorPage.items.count)
             try Task.checkCancellation()
             guard key == listKey,cursorPage === page else { throw CancellationError() }
+            if videoPage == nil,let header = data.header { childHeader = header }
             return videoPage?.accept(data,for:cursorPage,reset:reset) ?? data.batch
         }
     }
     private func post(reply recipient:Remark? = nil) async {
         guard !Task.isCancelled,canAct,!working,target?.id == recipient?.id,
-              !dialogDisabled,dialogVisit == nil || recipient != nil else { return }
+              !inputDisabled,dialogVisit == nil || recipient != nil else { return }
         if portrait?.uncertain == true {
             if recipient != nil { replyFailure = "上次发布结果未知，请先刷新评论核对" }
             else { failure = "上次发布结果未知，请先刷新评论核对" }
@@ -1256,7 +1296,7 @@ struct Discussion: View {
         var submitted = false
         defer { working = false; portrait?.endWrite() }
         func active() -> Bool {
-            canAct && !Task.isCancelled && library.account?.id == me.id && listKey == key &&
+            canAct && !inputDisabled && !Task.isCancelled && library.account?.id == me.id && listKey == key &&
                 current === page && target?.id == recipient?.id
         }
         do {

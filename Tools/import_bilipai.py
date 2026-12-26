@@ -379,6 +379,7 @@ ports["VideoCommentSearchPolicy.swift VideoCommentSearch.swift Social.swift Disc
 ports["ReplySharePolicy.swift ReplyShareImage.swift Social.swift Discussion.swift PlaybackUI.swift"] = "ReplyCommentImageSaver ReplyComponents ShareImageDocument ShareImagePreviewSheet ShareImageRenderer ReplyShareContext"
 ports["AudioBarPolicy.swift AudioBar.swift App.swift MiniPlayer.swift Preferences.swift Library.swift Transport.swift PlaybackUI.swift"] = "AudioBarReturnPolicy MiniPlayerManager AudioNowPlayingVisibilityPolicy AudioNowPlayingBar AudioNowPlayingSession AppNavigationBottomChrome SettingsManager"
 ports["ChapterPolicy.swift ChapterControls.swift FullscreenTools.swift"] = "GestureLevelOverlay GestureLevelOverlayPolicy GlassGestureLevelHapticPolicy Md3GestureLevelHapticPolicy AnimatedGesturePercentText"
+ports["VideoCommentHeaderPolicy.swift VideoCommentVote.swift VideoCommentPolicy.swift Discussion.swift CommentActionView.swift Social.swift Network.swift PortraitComments.swift"] = "ResponseModels VideoCommentVoteCard DynamicVoteDialog DynamicVoteRepository DynamicVoteModels VideoContentSection VideoCommentSheetHost VideoCommentViewModel"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -386,6 +387,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoCommentHeaderPolicy.swift VideoCommentVote.swift VideoCommentPolicy.swift Discussion.swift CommentActionView.swift Social.swift Network.swift PortraitComments.swift": ["DynamicVoteModelsTest"],
     "ChapterPolicy.swift ChapterControls.swift FullscreenTools.swift": ["GlassGestureLevelHapticPolicyTest", "Md3GestureLevelHapticPolicyTest", "VideoGestureFeedbackPolicyTest"],
     "AudioBarPolicy.swift AudioBar.swift App.swift MiniPlayer.swift Preferences.swift Library.swift Transport.swift PlaybackUI.swift": ["AudioBarReturnPolicyTest", "AudioNowPlayingVisibilityPolicyTest"],
     "ReplySharePolicy.swift ReplyShareImage.swift Social.swift Discussion.swift PlaybackUI.swift": ["ReplyComponentsPolicyTest", "ContentSharePolicyTest", "ReplyMenuConsistencyTest"],

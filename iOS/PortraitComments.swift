@@ -137,7 +137,8 @@ struct PortraitComments:ViewModifier {
                 guard active(),phase == .active,engine.ready,!engine.busy,seconds.isFinite,
                       seconds >= 0,seconds <= Double(duration) else { return }
                 engine.surfaceSeek(seconds,session:session)
-            },initial:page,duration:duration,panel:true,portrait:item,portraitCurrent:active,commentCreator:engine.source?.mid ?? 0)
+            },initial:page,duration:duration,panel:true,portrait:item,portraitCurrent:active,commentCreator:engine.source?.mid ?? 0,
+               parentComments:thread == nil ? nil : item.page)
         }
         .scrollDismissesKeyboard(.interactively)
         .modifier(DiscussionPosition(memory:page,section:1,mediaKey:item.key))

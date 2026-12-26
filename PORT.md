@@ -127,6 +127,8 @@
 
 - 按 `GestureLevelOverlay`、`GlassGestureLevelHapticPolicy` 和 `Md3GestureLevelHapticPolicy` 移植 21 格滚动刻度、越界回退和快速拖动触感合并。保留应用内音量与画面最低 10% 亮度，不改系统设置。未涵盖上游逐位模糊动画和键鼠反馈，未编译或实测。
 
+- 对照 `ReplyPageControl`、`VideoCommentVoteCard` 和 `DynamicVoteDialog` 读取主楼投票卡、置顶与页面控制。按排序保留卡片，已投票优先于预选。限定主账号、同一投票和非无痕模式，提交仅在用户点确认后进行，不自动重发。依赖 REST 返回可选字段，尚无 gRPC 独有卡片支持。没有执行真实投票、编译或测试。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

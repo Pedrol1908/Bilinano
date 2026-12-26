@@ -2575,5 +2575,16 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/GlassGestureLevelHapticPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/Md3GestureLevelHapticPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoGestureFeedbackPolicyTest.kt"
+  ],
+  "VideoCommentHeaderPolicy.swift VideoCommentVote.swift VideoCommentPolicy.swift Discussion.swift CommentActionView.swift Social.swift Network.swift PortraitComments.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicVoteModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicVoteRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/dynamic/components/DynamicVoteDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentSheetHost.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ResponseModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentVoteCard.kt",
+    "app/src/test/java/com/android/purebilibili/data/model/response/DynamicVoteModelsTest.kt"
   ]
 }

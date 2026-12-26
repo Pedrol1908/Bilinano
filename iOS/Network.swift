@@ -1828,6 +1828,32 @@ actor Service {
         try validateSession(scope,version:version)
         return try Danmaku.metadata(data)
     }
+    // A comment poll has a shared dynamic vote id. Only the explicit
+    // confirmation posts. Never replay an ambiguous response or a stale user.
+    func submitCommentVote(_ vote:DynamicVote,options:Set<Int>,scope:HistoryScope) async throws -> DynamicVote {
+        let version = generation
+        try requireVideoRecipientSession(scope,version:version)
+        let profile = try SessionVault.read()
+        guard let token = cookies["bili_jct"],profile.current["bili_jct"] == token,
+              profile.scope == scope,VideoCommentHeaderPolicy.usable(vote,id:vote.voteID),
+              options.allSatisfy({ vote.option($0) != nil }),
+              DynamicVoteRules.canSubmit(vote,selected:options,now:Date.now.timeIntervalSince1970,csrf:token)
+        else { throw Failure("投票状态已变化，请重新查看") }
+        let lock = "comment-vote-\(scope.primary)-\(vote.voteID)"
+        guard pendingDanmakuWrites.insert(lock).inserted else { throw Failure("该投票正在提交") }
+        defer { pendingDanmakuWrites.remove(lock) }
+        let request = DynamicVoteRequest.make(voteID:vote.voteID,options:options.sorted(),voter:scope.primary,
+                                              dynamicID:"",anonymous:false,csrf:token)
+        let body = try JSONSerialization.data(withJSONObject:request.body(),options:[.sortedKeys])
+        let bytes = try await exchange(.doVote,["csrf":token],json:body).0
+        try requireVideoRecipientSession(scope,version:version)
+        let response = try Wire(data:bytes)
+        guard VideoMutation.responseCode(response) == 0,
+              let result = DynamicVoteRules.payload(response.payload).resolved,
+              VideoCommentHeaderPolicy.usable(result,id:vote.voteID),Set(result.myVotes) == options
+        else { throw Failure("无法确认投票结果，请刷新查看") }
+        return result
+    }
     // DynamicVoteRepository.submitVote and DanmakuRepository.submitGradeDanmaku.
     // The only call site is the player's explicit confirmation. Authorize the
     // primary login, not a secondary account assigned to watch history.
