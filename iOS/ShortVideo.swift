@@ -1,6 +1,7 @@
 // GPL-3.0 · StoryScreen.kt and PortraitVideoPager.kt.
 import SwiftUI
 import AVKit
+import Combine
 
 private struct PortraitEpisodePicker:View {
     let series:PortraitSeries
@@ -70,6 +71,11 @@ struct StoryFeed: View {
     @State private var pager = PortraitSwitchPolicy()
     @State private var selected:String?
     @State private var scrolling = false
+    @State private var window:PortraitPreloadPolicy.Position?
+    @AppStorage("prefetchVideo") private var prefetchVideo = false
+    @AppStorage("portraitMobileMetadata") private var mobileMetadata = false
+    @AppStorage("privateMode") private var privateMode = false
+    @AppStorage("quality") private var preferredQuality = 0
     @State private var manipulating = false
     @State private var chromeVisible = true
     @State private var chromeModal = false
@@ -186,6 +192,7 @@ struct StoryFeed: View {
         .scrollTargetBehavior(.paging)
         .scrollDisabled(portraitBlocked || manipulating || scrubbing)
         .onScrollGeometryChange(for:PagePosition.self) { PagePosition($0) } action: { _,position in
+            if scrolling { slideWindow(position) }
             // A programmatic page change may complete without a phase transition.
             guard !scrolling,position.height > 0,!deck.rows.isEmpty else { return }
             settled = position
@@ -202,6 +209,8 @@ struct StoryFeed: View {
             // Touch tracking alone must not cancel taps, horizontal seeks,
             // pinch or long press before the scroll view chooses an axis.
             scrolling = now != .idle && now != .tracking
+            if scrolling { slideWindow(PagePosition(context.geometry)) }
+            else if now == .idle { window = nil }
             if now == .idle,!manipulating,!scrubbing {
                 let position = PagePosition(context.geometry)
                 settled = position
@@ -211,6 +220,8 @@ struct StoryFeed: View {
     }
     var body:some View {
         portraitPages
+        .onChange(of:windowIntent,initial:true) { refreshPortraitWindow() }
+        .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)) { _ in refreshPortraitWindow() }
         .onChange(of:player.portraitTap) { togglePortraitControls() }
         .onChange(of:player.controlsPulse) { if !player.portraitClean { chromeVisible = true } }
         .onChange(of:voiceOver) { if voiceOver { chromeVisible = true; player.portraitClean = false } }
@@ -331,6 +342,9 @@ struct StoryFeed: View {
                 }
             }
             Toggle("滑动浏览分 P 和合集",isOn:$expandCollections)
+            Toggle("Wi-Fi 扩展预载至三条",isOn:$prefetchVideo)
+            Toggle("允许蜂窝网络预取下一条播放信息",isOn:$mobileMetadata)
+                .accessibilityHint("只请求视频资料和播放地址，不在蜂窝网络预缓冲音视频。")
             if completion == CompletionChoice.automatic.rawValue {
                 Toggle("自动播放下一 P",isOn:$continueParts)
                 Toggle("自动播放合集下一集",isOn:$continueList)
@@ -343,6 +357,47 @@ struct StoryFeed: View {
         } label: {
             Label("竖屏播放设置",systemImage:"slider.horizontal.3")
         }
+    }
+    private struct WindowIntent:Equatable {
+        let scope:HistoryScope
+        let source:String
+        let rows:[String]
+        let position:PortraitPreloadPolicy.Position
+        let quality:Int
+        let extended,mobile,ready:Bool
+        let rate:Float
+    }
+    private var windowIntent:WindowIntent? {
+        guard active,fixture == nil,let scope,let row = currentSlot,!portraitBlocked,
+              !privateMode,!player.offline,player.error == nil,library.activeVideo === player,
+              owns(row.key),let index = keys.firstIndex(of:row.key),let source = player.source else { return nil }
+        let position = window ?? PortraitPreloadPolicy.Position(anchor:index,candidate:nil,early:nil)
+        return .init(scope:scope,source:source.key,rows:keys,position:position,quality:preferredQuality,
+                     extended:prefetchVideo,mobile:mobileMetadata,ready:player.ready && !player.busy && !player.buffering,
+                     rate:player.rate)
+    }
+    private func refreshPortraitWindow() {
+        guard let intent = windowIntent else { player.stopPortraitWindow(); return }
+        let resolved = deck.rows.map { row in
+            var item = row
+            if let cid = deck.cid(row) { item.cid = cid }
+            return item
+        }
+        player.warmPortrait(rows:resolved,position:intent.position)
+    }
+    private func slideWindow(_ geometry:PagePosition) {
+        guard active,!portraitBlocked,!manipulating,!scrubbing,focus == nil,
+              let key = pager.committed,let index = keys.firstIndex(of:key),
+              let next = PortraitPreloadPolicy.position(offset:geometry.offset,
+                  pageHeight:geometry.height/Double(deck.rows.count),count:deck.rows.count,
+                  committed:index,scrolling:true) else { return }
+        if next != window { window = next }
+        guard let page = next.early,!player.inFullScreen,library.activeVideo === player else { return }
+        if owns(key),player.ready { remember(key) }
+        guard pager.cross(page,keys:keys) != nil else { return }
+        // Leave SwiftUI's bound scroll position alone until the swipe settles.
+        // Reassigning it here would snap a slow drag to a different page.
+        activate(early:true)
     }
     private var portraitBlocked:Bool {
         choosing || showEnhancement || chromeModal || engagementModal || comments != nil ||
@@ -566,8 +621,8 @@ struct StoryFeed: View {
             activate()
         } else { request = UUID() }
     }
-    private func activate(explicit:Bool = false) {
-        guard active,!scrolling,focus == nil,let key = pager.committed,
+    private func activate(explicit:Bool = false,early:Bool = false) {
+        guard active,(!scrolling || early),focus == nil,let key = pager.committed,
               let index = deck.rows.firstIndex(where:{ $0.key == key }) else { return }
         let row = deck.rows[index]
         if deck.owns(player.original,slot:row) {
@@ -615,6 +670,8 @@ struct StoryFeed: View {
         pager.remember(key:key,position:player.clock,play:play)
     }
     private func suspend() {
+        player.stopPortraitWindow()
+        window = nil
         manipulating = false
         scrubbing = false
         player.releaseSpeed(force:true)
@@ -625,6 +682,7 @@ struct StoryFeed: View {
         player.pause()
     }
     private func leave() {
+        player.stopPortraitWindow()
         guard !player.inFullScreen else { return }
         visible = false
         scrolling = false

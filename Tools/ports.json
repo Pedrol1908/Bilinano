@@ -190,6 +190,7 @@
     "app/src/main/java/com/android/purebilibili/feature/story/StoryScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestion.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitDetailSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoLoadPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicyTest.kt",
@@ -877,6 +878,7 @@
     "app/src/main/java/com/android/purebilibili/feature/story/StoryScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestion.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitDetailSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoLoadPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/story/StoryFeedPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/story/StoryFeedSession.kt",
     "app/src/main/java/com/android/purebilibili/feature/story/StoryViewModel.kt",
@@ -900,7 +902,9 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlayerScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitPlayerChrome.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ambient/PortraitAmbientLight.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitCommentSheet.kt"
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitCommentSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPrefetchWindowExecutor.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitWifiPreloadQueue.kt"
   ],
   "Transfer.swift Scanner.swift": [
     "app/src/main/java/com/android/purebilibili/feature/login/BiliPaiTransferCrypto.kt",
@@ -1186,6 +1190,8 @@
     "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoLoadPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/ActionRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/UserActionRepository.kt",
@@ -1414,6 +1420,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoLoadPolicy.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoDetailResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlayerKeyboardPolicy.kt",
@@ -1480,6 +1487,8 @@
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryLoadPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryReveal.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ambient/PortraitAmbientLight.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPrefetchWindowExecutor.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitWifiPreloadQueue.kt",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentMediaPolicy.kt",
     "app/src/main/java/com/android/purebilibili/navigation3/VideoDetailFreeDragReturn.kt",
@@ -1949,5 +1958,14 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitCommentPresentationPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCommentPresentationPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCommentReplyRoutingPolicyTest.kt"
+  ],
+  "PortraitPreloadPolicy.swift PortraitWarmPlayer.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoLoadPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPrefetchWindowExecutor.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitWifiPreloadQueue.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPrefetchWindowExecutorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoLoadPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicyTest.kt"
   ]
 }

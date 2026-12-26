@@ -10667,5 +10667,88 @@ func checkPortraitCommentPresentation() {
 checkPortraitCommentPresentation()
 
 
+
+// PortraitVideoLoadPolicyTest and PortraitPrefetchWindowExecutorTest (BiliPai 697).
+func checkPortraitPreloadWindow() {
+    typealias Window = PortraitPreloadPolicy
+    check(Window.quality(0) == 64 && Window.quality(-1) == 64 &&
+          Window.quality(80) == 80 && Window.quality(125) == 125 && Window.quality(127) == 127,
+          "portrait quality keeps explicit choices and falls back to 720p")
+    check(Window.videoHeadBytes == 1572864 && Window.audioHeadBytes == 262144 && Window.warmSeconds == 3,
+          "portrait Wi-Fi head limits and single-item preparation duration")
+    check(Window.count(wifi:true,enabled:false,available:5) == 2 &&
+          Window.count(wifi:true,enabled:true,available:5) == 3 &&
+          Window.count(wifi:false,enabled:true,available:5) == 1 &&
+          Window.count(wifi:false,enabled:false,available:5) == 0,
+          "portrait preload quotas distinguish Wi-Fi and opted-in cellular")
+    check(Window.count(wifi:true,enabled:true,available:1) == 1 &&
+          Window.count(wifi:true,enabled:true,available:-1) == 0,
+          "portrait play URL quota bounded by remaining pages")
+    func at(_ offset:Double,_ page:Int = 1,_ scrolling:Bool = true) -> Window.Position? {
+        Window.position(offset:offset,pageHeight:100,count:4,committed:page,scrolling:scrolling)
+    }
+    check(at(124)?.candidate == nil && at(125)?.candidate == 2 && at(75)?.candidate == 0 &&
+          at(74,1,false)?.candidate == nil,"portrait prefetch starts at quarter-page in both directions")
+    check(at(150)?.early == nil && at(151)?.early == 2 && at(49)?.early == 0 &&
+          at(151,1,false)?.early == nil,"portrait early binding starts only after crossing midpoint")
+    check(at(-30,0)?.candidate == nil && at(340,3)?.candidate == nil &&
+          at(.infinity) == nil && at(.nan) == nil && at(1000) == nil &&
+          Window.position(offset:0,pageHeight:0,count:4,committed:0,scrolling:true) == nil &&
+          Window.position(offset:0,pageHeight:100,count:0,committed:0,scrolling:true) == nil,
+          "portrait ignores overscroll targets and unusable geometry")
+    guard let first = Media(Wire(["bvid":"BV1234567890","aid":12,"cid":34] as [String:Any])) else {
+        check(false,"portrait window fixture")
+        return
+    }
+    var second = first,third = first,fourth = first,unknown = first
+    second.cid = 35
+    third.cid = 36
+    fourth.cid = 37
+    unknown.bv = "BV1234567891"
+    unknown.cid = 0
+    var blocked = first,invalid = first,duplicate = second
+    blocked.interactive = true
+    invalid.bv = "  "
+    duplicate.aid = 99
+    let rows = [first,second,duplicate,blocked,invalid,third,fourth,unknown]
+    check(Window.targets(rows:rows,anchor:0,wifi:true,enabled:false) == [second,third],
+          "portrait forward quota skips invalid rows and same BV/CID duplicates")
+    check(Window.targets(rows:rows,anchor:0,candidate:1,wifi:true,enabled:true,
+                         queued:second.key) == [third,fourth],
+          "portrait does not fetch the queued Wi-Fi item twice or grow the window")
+    check(Window.targets(rows:rows,anchor:5,candidate:1,warmAnchor:true,
+                         wifi:true,enabled:false) == [second,third,fourth,unknown],
+          "portrait prioritizes a reverse swipe and crossed anchor before the next pages")
+    check(Window.targets(rows:rows,anchor:6,wifi:false,enabled:true) == [unknown] &&
+          Window.targets(rows:rows,anchor:6,candidate:5,warmAnchor:true,wifi:false,enabled:false).isEmpty,
+          "portrait unresolved CID remains eligible but disabled cellular suppresses every target")
+    check(Window.targets(rows:rows,anchor:7,candidate:5,wifi:true,enabled:true) == [third] &&
+          Window.targets(rows:rows,anchor:8,candidate:5,wifi:true,enabled:true).isEmpty,
+          "portrait reverse swipe works at end and stale anchor is rejected")
+    let shift = Window.delta(active:[first.key,second.key],targets:[second,third,third])
+    check(shift.cancel == [first.key] && shift.start == [third],
+          "portrait executor cancels stale jobs and retains in-flight identities")
+    let close = Window.delta(active:[second.key,third.key],targets:[])
+    check(close.cancel == [second.key,third.key] && close.start.isEmpty,
+          "leaving portrait mode drops the remaining jobs")
+}
+checkPortraitPreloadWindow()
+
+do {
+    let keys = ["a#1","b#2","c#3"]
+    var swipe = PortraitSwitchPolicy()
+    _ = swipe.seed(keys:keys)
+    check(swipe.cross(1,keys:keys) == keys[1] && swipe.cross(1,keys:keys) == nil,
+          "crossing a portrait midpoint transfers ownership only once")
+    swipe.remember(key:keys[0],position:28.8,play:false)
+    check(swipe.cross(0,keys:keys) == keys[0] && swipe.restore(key:keys[0]) == .init(position:28,play:false),
+          "reversing the same drag restores position and pause intent")
+    check(swipe.handoff(from:keys[0],to:keys[2],keys:keys,completed:true) &&
+          swipe.cross(1,keys:keys) == nil && swipe.committed == keys[0],
+          "automatic paging does not start intermediate clips")
+    check(swipe.settle(candidate:keys[2],keys:keys,scrolling:false,offset:200,height:100) == keys[2],
+          "automatic paging transfers ownership after settling")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

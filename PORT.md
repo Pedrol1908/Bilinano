@@ -14,17 +14,19 @@
 - 移植 `PortraitVideoEnhancementSurface`、`Anime4KPipelineRenderer` 和 `Fsr1Shaders`。自定义视频控件的更多菜单可启用画质增强、切换 Anime4K 效率档与质量档、选择 FSR 1.0 并调节锐度。跨视频记忆需单独确认。使用独立 AVFoundation 视频输出和 Metal 叠层，按温度和低电量模式调档。首帧超时、帧失效及不支持的播放场景保留系统原画面。受保护、需旋转变换及 HDR 视频暂不处理。尚未编译着色器，也未在真机测量色彩、速度、同步、功耗或内存。
 - `Tools/import_bilipai.py` 同时调用 `Tools/import_anime4k.py` 从固定提交转换九个 GLSL 文件。Metal 源文件保留许可声明，应用同时包含 `PlayerEnhancementLicenses.txt`。本批渲染层暂以物理内存的六分之一和 768 MiB 中较小值限制中间纹理，输出最长边限制 4096 像素，最多同时处理一帧。
 
-- 按 §SsdpDiscovery§、§SsdpCastClient§、§DlnaCastPlugin§ 和 §DlnaCastRoutePolicy§ 接入手动 DLNA 搜索、设备描述与嵌套渲染器、投送确认、播放暂停、快进快退、进度和独立的停止与断开。只有电视接受播放请求后才暂停本机。账号切换、隐私锁和退出时释放控制。优先投送符合条件的在线 HTTPS 单文件音视频，设备限同一子网内的私有或链路本地 IPv4 地址。分轨与单文件中转见下项。真机多播需要相应签名和权限，未联网搜设备或实测投送。
+- 按 `SsdpDiscovery`、`SsdpCastClient`、`DlnaCastPlugin` 和 `DlnaCastRoutePolicy` 接入手动 DLNA 搜索、设备描述与嵌套渲染器、投送确认、播放暂停、快进快退、进度和独立的停止与断开。只有电视接受播放请求后才暂停本机。账号切换、隐私锁和退出时释放控制。优先投送符合条件的在线 HTTPS 单文件音视频，设备限同一子网内的私有或链路本地 IPv4 地址。分轨与单文件中转见下项。真机多播需要相应签名和权限，未联网搜设备或实测投送。
 
-- 对照 §VideoPlayerOverlay.resolveCastPlayUrl§、§VideoCastPolicy§、§LocalProxyServer§ 和 §LocalDashManifestBuilder§，在电视专用单文件线路之外增加 DASH 选轨、MPD 生成与手机中转。已播放且同时含音视频的合规单文件允许在明确的线路缺失或网络故障时中转。区域、预览、DRM、拒绝投屏和登录错误不启用中转。中转只面向选定电视和本机接口，路径随会话生成，关闭后撤销。iOS 后台挂起和切换网络可能中断中转。未验证电视端兼容性、Range 请求、进退后台或实际清晰度切换。
+- 对照 `VideoPlayerOverlay.resolveCastPlayUrl`、`VideoCastPolicy`、`LocalProxyServer` 和 `LocalDashManifestBuilder`，在电视专用单文件线路之外增加 DASH 选轨、MPD 生成与手机中转。已播放且同时含音视频的合规单文件允许在明确的线路缺失或网络故障时中转。区域、预览、DRM、拒绝投屏和登录错误不启用中转。中转只面向选定电视和本机接口，路径随会话生成，关闭后撤销。iOS 后台挂起和切换网络可能中断中转。未验证电视端兼容性、Range 请求、进退后台或实际清晰度切换。
 
-- §VideoPlayerOverlay§ 投屏播放状态已接到自定义播放控件、拖动、手势、章节、键盘、手柄与时间点分享。同一播放页的有效电视会话跟随换源，地址不变时不重复投送，改变时沿用电视的时间与播放状态。按 §SsdpDevicePresentationPolicy§ 对已收到广播但未取得描述的电视显示重试入口，补全设备信息后仍需用户确认。
-- 按 §CastLiveUpdateCoordinator§、§LiveUpdateActionReceiver§ 和 §LiveUpdatePolicy§ 的会话隔离与状态更新规则接入 iOS「正在播放」和系统播放、暂停、切换、停止指令。系统能否展示并控制已暂停本机音频的投屏会话有待真机验证。未移植 Android 通知样式，未添加后台保活。终端适配、自动重投、遥控时序和断线处理均未经运行验证。
+- `VideoPlayerOverlay` 投屏播放状态已接到自定义播放控件、拖动、手势、章节、键盘、手柄与时间点分享。同一播放页的有效电视会话跟随换源，地址不变时不重复投送，改变时沿用电视的时间与播放状态。按 `SsdpDevicePresentationPolicy` 对已收到广播但未取得描述的电视显示重试入口，补全设备信息后仍需用户确认。
+- 按 `CastLiveUpdateCoordinator`、`LiveUpdateActionReceiver` 和 `LiveUpdatePolicy` 的会话隔离与状态更新规则接入 iOS「正在播放」和系统播放、暂停、切换、停止指令。系统能否展示并控制已暂停本机音频的投屏会话有待真机验证。未移植 Android 通知样式，未添加后台保活。终端适配、自动重投、遥控时序和断线处理均未经运行验证。
 
-- §PortraitVideoPager§ 的竖屏播放器改用原有自定义 AVKit 播放面。接入 §PortraitPlayerChrome§ 的标题展开、UP、详情、选集与播放工具栏，§PortraitProgressBar§ 的宽度分档、拖动预览、精确时间与辅助操作，§PortraitPageGestureModifier§ 的单击显隐、双击分区、长按倍速、横向拖动、双指缩放和平移。清屏时隐藏弹幕，恢复后可选弹幕。接入字幕、动态环境光和画质增强。竖屏独立预载策略仍待继续。真实触控、横拖与纵向滚动冲突、首帧和画面切换待测。
+- `PortraitVideoPager` 的竖屏播放器改用原有自定义 AVKit 播放面。接入 `PortraitPlayerChrome` 的标题展开、UP、详情、选集与播放工具栏，`PortraitProgressBar` 的宽度分档、拖动预览、精确时间与辅助操作，`PortraitPageGestureModifier` 的单击显隐、双击分区、长按倍速、横向拖动、双指缩放和平移。清屏时隐藏弹幕，恢复后可选弹幕。接入字幕、动态环境光和画质增强。真实触控、横拖与纵向滚动冲突、首帧和画面切换待测。
 
-- §PortraitVideoEngagementSession§ 与 §PortraitVideoEngagementSeed§ 对应右侧互动栏、作者关注与更多菜单内的点踩。点赞长按进入三连确认，收藏长按选夹。投币、三连与收藏沿用正式面板，增加当前竖屏分 P、账号、隐私和弹窗身份约束。§PortraitSharePolicy§ 复用详情页分享、公开链接、分 P 和时间点选择，账号分享沿用原确认。
-- §PortraitCommentPresentationPolicy§ 与 §VideoCommentSheetHost§ 通过竖屏评论抽屉接入主楼、子楼和回复。播放器随抽屉变换，展开期间禁用翻页、自动切换和播放手势，子楼可返回原楼层。提交状态未知时避免重复发送。本批仅编写源码，没有执行真实账号操作、Swift 用例或设备测试。
+- `PortraitVideoEngagementSession` 与 `PortraitVideoEngagementSeed` 对应右侧互动栏、作者关注与更多菜单内的点踩。点赞长按进入三连确认，收藏长按选夹。投币、三连与收藏沿用正式面板，增加当前竖屏分 P、账号、隐私和弹窗身份约束。`PortraitSharePolicy` 复用详情页分享、公开链接、分 P 和时间点选择，账号分享沿用原确认。
+- `PortraitCommentPresentationPolicy` 与 `VideoCommentSheetHost` 通过竖屏评论抽屉接入主楼、子楼和回复。播放器随抽屉变换，展开期间禁用翻页、自动切换和播放手势，子楼可返回原楼层。提交状态未知时避免重复发送。本批仅编写源码，没有执行真实账号操作、Swift 用例或设备测试。
+
+- 按 `PortraitVideoLoadPolicy`、`PortraitPrefetchWindowExecutor`、`PortraitWifiPreloadQueue` 和 `PortraitPagerSwitchPolicy`，手动滚动四分之一页后优先准备候选，越过中点切换，反向滑动可回原页。程序选集等待滚动结束。前台首个视频就绪后再启动预载。Wi-Fi 默认预取后续两条的播放信息，开启播放器预取后扩展为三条。只为第一候选预卷，双轨一并接手，未准备好时沿用前台加载。iOS 使用 AVFoundation 约 3 秒时长目标，不控制 Android 的精确字节数。蜂窝网络默认不预取，单独允许后只预取资料和地址。低数据、低电量及隐私模式不预取。网络切换、快速来回翻页和实际流量待测。
 
 ## 0.8.54（183）联合投稿创作团队
 
@@ -430,7 +432,7 @@ iOS 0.8.1（130）接入播放页自绘控件、竖屏和全屏共用的分章�
 | DynamicDetail | 部分 | 动态详情、原动态、图片浏览及图片评论回复，一级评论可手动同步到动态，部分复杂卡片会简化 | Activity.swift |
 | ArticleCollection | 有实现 | 专栏页进入文集列表 | Reading.swift |
 | ArticleDetail | 部分 | 正文、图片、文集、作者、赞、收藏和评论。复杂富文本可打开官方排版 | Reading.swift |
-| Story | 部分 | 0.8.55 源码加入竖屏手势、控制栏、拖动缩略图、画质增强、互动侧栏、评论抽屉和分享。0.8.44 支持竖屏普通视频选集和同 BV 分 P。分区与发现中上下翻页播放短视频，可选音质与 AI 配音，与详情页共用首帧、全屏菜单、播放重试和兼容 MP4，未涵盖全部手势 | ShortVideo.swift |
+| Story | 部分 | 0.8.55 源码加入竖屏手势、控制栏、拖动缩略图、画质增强、互动侧栏、评论抽屉、分享、中点切页和 Wi-Fi 预载。0.8.44 支持竖屏普通视频选集和同 BV 分 P。分区与发现中上下翻页播放短视频，可选音质与 AI 配音，与详情页共用首帧、全屏菜单、播放重试和兼容 MP4，未涵盖全部手势 | ShortVideo.swift |
 | OpenSourceLicenses | 有实现 | 设置中查看 GPLv3 和原作者声明 | Account.swift |
 | AppearanceSettings | 部分 | 跟随系统、浅色、深色、主题色和液态玻璃，未覆盖 Android 皮肤 | Account.swift |
 | HomeSettings | 部分 | 首页频道排序、列数与缩放，可选三种全局视频卡片封面比例及首页相邻图片预加载，设置页可查看并清空首页不感兴趣的本机视频/UP/分区列表，缺少全部推荐过滤选项 | Account.swift |

@@ -833,7 +833,7 @@ actor Service {
     }
     // Only warm an ordinary video with an existing playback session. Do not
     // join a foreground metadata task or start a separate credentials refresh.
-    func warmContinuation(_ target:Media,key:NextContinuation.Key) async throws
+    func warmContinuation(_ target:Media,key:NextContinuation.Key,portrait:Bool = false,cellular:Bool = false) async throws
         -> (detail:VideoMetadata,part:String,streams:Streams,revision:Int) {
         let revision = generation
         try validateSession(key.scope,version:revision)
@@ -842,7 +842,7 @@ actor Service {
         let detail:VideoMetadata
         if let cached = details.cached(target.bv) { detail = cached }
         else {
-            let response = try await exchange(.getVideoInfo,["bvid":target.bv],wifi:true,preheat:true)
+            let response = try await exchange(.getVideoInfo,["bvid":target.bv],wifi:!cellular,preheat:true,portraitWarm:portrait)
             try validateSession(key.scope,version:revision)
             detail = try VideoMetadata(decode(response.0),expected:target.bv)
         }
@@ -853,7 +853,7 @@ actor Service {
         let params = ["bvid":item.bv,"cid":String(item.cid),"qn":String(qn),"fnver":"0","fnval":"4048",
                       "fourk":"1","voice_balance":"1"]
         let fields = WBI.signed(params,secret:wbi,time:Int(Date.now.timeIntervalSince1970))
-        let response = try await exchange(.getPlayUrl,fields,wifi:true,preheat:true)
+        let response = try await exchange(.getPlayUrl,fields,wifi:!cellular,preheat:true,portraitWarm:portrait)
         try validateSession(key.scope,version:revision)
         let payload = try decode(response.0)
         try Streams.requireAccess(payload)
@@ -901,7 +901,7 @@ actor Service {
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
-    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false, videoAction:Bool = false, preheat:Bool = false, videoShare:Bool = false) async throws -> (Data, HTTPURLResponse) {
+    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false, videoAction:Bool = false, preheat:Bool = false, portraitWarm:Bool = false, videoShare:Bool = false) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
         let login = api.url.hasPrefix("https://passport.bilibili.com/")
@@ -923,11 +923,15 @@ actor Service {
         request.allowsCellularAccess = !wifi && !preheat
         if preheat {
             try Task.checkCancellation()
-            guard !api.post,UserDefaults.standard.bool(forKey:"prefetchVideo"),
-                  !UserDefaults.standard.bool(forKey:"privateMode"),!ProcessInfo.processInfo.isLowPowerModeEnabled
+            let defaults = UserDefaults.standard
+            let dataAllowed = portraitWarm && !wifi && defaults.bool(forKey:"portraitMobileMetadata")
+            let enabled = portraitWarm ? (wifi || dataAllowed) : defaults.bool(forKey:"prefetchVideo")
+            guard !api.post,enabled,!defaults.bool(forKey:"privateMode"),!ProcessInfo.processInfo.isLowPowerModeEnabled,
+                  !portraitWarm || api.url == Endpoint.getVideoInfo.url || api.url == Endpoint.getPlayUrl.url
             else { throw CancellationError() }
+            request.allowsCellularAccess = dataAllowed
             request.allowsConstrainedNetworkAccess = false
-            request.allowsExpensiveNetworkAccess = false
+            request.allowsExpensiveNetworkAccess = dataAllowed
             request.timeoutInterval = 5
         }
         if api.url == Endpoint.getSearchSuggest.url { request.timeoutInterval = 1.8 }

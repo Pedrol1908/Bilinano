@@ -1369,6 +1369,201 @@ private final class StereoTap {
         let part:String
         let streams:Streams
         let video,audio:AVURLAsset?
+        var bufferedPicture:AVPlayerItem? = nil
+        var bufferedAudio:AVPlayerItem? = nil
+    }
+    // The portrait stream window is independent of the normal next-episode
+    // timer. It survives a page commit, never a change of owner or network.
+    @MainActor private final class PortraitJob {
+        let key:NextContinuation.Key
+        let started = ProcessInfo.processInfo.systemUptime
+        let wifi:Bool
+        var task:Task<Void,Never>?
+        var prepared:WarmContinuation?
+        var standby:PortraitWarmPlayer?
+        init(_ key:NextContinuation.Key,wifi:Bool) { self.key = key; self.wifi = wifi }
+        func cancel() {
+            standby?.stop()
+            standby = nil
+            task?.cancel()
+            task = nil
+            prepared = nil
+        }
+    }
+    @ObservationIgnored private var portraitWindow:[String:PortraitJob] = [:]
+    @ObservationIgnored private var portraitProbe:NWPathMonitor?
+    @ObservationIgnored private var portraitWindowRows:[Media] = []
+    @ObservationIgnored private var portraitWindowPosition:PortraitPreloadPolicy.Position?
+    @ObservationIgnored private var portraitExpiry:Task<Void,Never>?
+    @ObservationIgnored private var standbyID:String?
+    private func clearPortraitJobs() {
+        portraitExpiry?.cancel()
+        portraitExpiry = nil
+        for job in portraitWindow.values { job.cancel() }
+        portraitWindow.removeAll()
+        standbyID = nil
+    }
+    func stopPortraitWindow() {
+        clearPortraitJobs()
+        portraitProbe?.cancel()
+        portraitProbe = nil
+        portraitWindowRows.removeAll()
+        portraitWindowPosition = nil
+    }
+    private var mayWarmPortrait:Bool {
+        guard portraitPager,let library,library.activeVideo === self,let scope = historyScope,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              library.ready,!library.privacy.locked,!library.showLogin,
+              !UserDefaults.standard.bool(forKey:"privateMode"),!offline,!live,!audioOnly,
+              !inPictureInPicture,!requestingPicture,!player.isExternalPlaybackActive,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              UIApplication.shared.applicationState == .active,error == nil else { return false }
+        return true
+    }
+    private func portraitNetwork() -> Bool? {
+        guard let path = portraitProbe?.currentPath,path.status == .satisfied,!path.isConstrained else { return nil }
+        if Self.canPreheat(path) { return true }
+        if path.usesInterfaceType(.cellular),UserDefaults.standard.bool(forKey:"portraitMobileMetadata") { return false }
+        return nil
+    }
+    func warmPortrait(rows:[Media],position:PortraitPreloadPolicy.Position) {
+        guard mayWarmPortrait,rows.indices.contains(position.anchor) else { stopPortraitWindow(); return }
+        portraitWindowRows = rows
+        portraitWindowPosition = position
+        if portraitProbe == nil {
+            let probe = NWPathMonitor()
+            portraitProbe = probe
+            probe.pathUpdateHandler = { [weak self,weak probe] _ in
+                Task { @MainActor in
+                    guard let self,let probe,self.portraitProbe === probe else { return }
+                    self.clearPortraitJobs()
+                    self.reconcilePortrait()
+                }
+            }
+            probe.start(queue:DispatchQueue(label:"BiliPai.portrait.network",qos:.utility))
+        } else { reconcilePortrait() }
+    }
+    private func portraitCriteria(_ item:Media,source:String,scope:HistoryScope) -> NextContinuation.Key {
+        let prefs = UserDefaults.standard
+        return .init(scope:scope,source:source,target:item.key,
+                     quality:PortraitPreloadPolicy.quality(prefs.integer(forKey:"quality")),
+                     preference:.saved(prefs),speed:RateChoices.preferred())
+    }
+    private func reconcilePortrait() {
+        guard mayWarmPortrait,let scope = historyScope,let source,let position = portraitWindowPosition,
+              let wifi = portraitNetwork() else { clearPortraitJobs(); return }
+        // The foreground lookup seeds the account's playback credentials.
+        // A quick swipe may still claim another already prepared successor.
+        guard ready,!busy,!buffering else { return }
+        let enabled = !wifi || UserDefaults.standard.bool(forKey:"prefetchVideo")
+        let wanted = PortraitPreloadPolicy.targets(rows:portraitWindowRows,anchor:position.anchor,
+            candidate:position.candidate,warmAnchor:position.early != nil,wifi:wifi,enabled:enabled)
+            .filter { candidate in
+                candidate.key != source.key && CacheJob.validBV(candidate.bv) &&
+                !(candidate.bv == source.bv && candidate.cid == 0) &&
+                library?.stored.contains(where:{ $0.id == candidate.key }) != true
+            }
+        let expired = ProcessInfo.processInfo.systemUptime - 45
+        let keys = Set(wanted.map(\.key))
+        for (name,job) in Array(portraitWindow) {
+            if !keys.contains(name) || job.wifi != wifi || job.started < expired ||
+                !wanted.contains(where:{ $0.key == name && job.key == portraitCriteria($0,source:job.key.source,scope:scope) }) {
+                portraitWindow.removeValue(forKey:name)?.cancel()
+            }
+        }
+        let changes = PortraitPreloadPolicy.delta(active:Set(portraitWindow.keys),targets:wanted)
+        let first = wifi ? wanted.first?.key : nil
+        if first != standbyID {
+            if let prior = standbyID,let job = portraitWindow[prior] {
+                job.standby?.stop()
+                job.standby = nil
+            }
+            standbyID = first
+        }
+        for item in changes.start {
+            let key = portraitCriteria(item,source:source.key,scope:scope)
+            let job = PortraitJob(key,wifi:wifi)
+            portraitWindow[item.key] = job
+            job.task = Task(priority:.utility) { @MainActor [weak self,weak job] in
+                do {
+                    let result = try await Service.shared.warmContinuation(item,key:key,portrait:true,cellular:!wifi)
+                    guard let self,let job,self.currentPortraitJob(job) else { return }
+                    let streams = result.streams
+                    // Keep metadata usable even if headers have not arrived.
+                    job.prepared = WarmContinuation(key:key,revision:result.revision,created:job.started,
+                        detail:result.detail,part:result.part,streams:streams,video:nil,audio:nil)
+                    guard wifi else { return }
+                    let track = streams.select(key.quality)
+                    let sound = streams.selection(key.audio,rate:key.speed).sound
+                    async let video = Self.warmAsset(track.url)
+                    async let audio = Self.warmAsset(sound?.track.url)
+                    let pair = await (video,audio)
+                    guard self.currentPortraitJob(job),let picture = pair.0,sound == nil || pair.1 != nil else { return }
+                    job.prepared = WarmContinuation(key:key,revision:result.revision,created:job.started,
+                        detail:result.detail,part:result.part,streams:streams,video:picture,audio:pair.1)
+                    self.prerollPortrait(job)
+                } catch {
+                    // A later change of window may retry. Never spin on a
+                    // failing URL or surface a background error as playback.
+                    guard let self,let job,self.portraitWindow[key.target] === job else { return }
+                    self.portraitWindow.removeValue(forKey:key.target)?.cancel()
+                }
+            }
+        }
+        if let first,let job = portraitWindow[first] { prerollPortrait(job) }
+        // Expiration only evicts. A stationary paused page never starts a
+        // repeating network fetch to keep signed addresses alive.
+        portraitExpiry?.cancel()
+        if let oldest = portraitWindow.values.map(\.started).min() {
+            portraitExpiry = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for:.seconds(max(0.1,oldest+45-ProcessInfo.processInfo.systemUptime))) }
+                catch { return }
+                self?.expirePortrait()
+            }
+        }
+    }
+    private func expirePortrait() {
+        let threshold = ProcessInfo.processInfo.systemUptime - 45
+        for (name,job) in Array(portraitWindow) where job.started <= threshold {
+            portraitWindow.removeValue(forKey:name)?.cancel()
+        }
+        if let next = portraitWindow.values.map(\.started).min() {
+            portraitExpiry = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for:.seconds(max(0.1,next+45-ProcessInfo.processInfo.systemUptime))) }
+                catch { return }
+                self?.expirePortrait()
+            }
+        }
+    }
+    private func currentPortraitJob(_ job:PortraitJob) -> Bool {
+        !Task.isCancelled && portraitWindow[job.key.target] === job && mayWarmPortrait &&
+            portraitNetwork() == job.wifi && historyScope == job.key.scope &&
+            ProcessInfo.processInfo.systemUptime - job.started < 45
+    }
+    private func prerollPortrait(_ job:PortraitJob) {
+        guard currentPortraitJob(job),job.wifi,standbyID == job.key.target,job.standby == nil,
+              !buffering,!busy,ready,let value = job.prepared,let video = value.video else { return }
+        let holder = PortraitWarmPlayer(video:video,audio:value.audio)
+        job.standby = holder
+        job.task = Task { @MainActor [weak job,weak holder] in
+            guard let holder,job?.standby === holder else { return }
+            await holder.prepare()
+        }
+    }
+    private func claimPortrait(_ input:Media,part:Int?) -> WarmContinuation? {
+        guard mayWarmPortrait,let scope = historyScope else { return nil }
+        var item = input
+        if let part { item.cid = part }
+        guard let job = portraitWindow.removeValue(forKey:item.key) else { return nil }
+        defer { job.cancel() }
+        guard job.wifi == portraitNetwork(),job.key == portraitCriteria(item,source:job.key.source,scope:scope),
+              ProcessInfo.processInfo.systemUptime-job.started < 45,var value = job.prepared else { return nil }
+        if let holder = job.standby {
+            let pair = holder.take()
+            value.bufferedPicture = pair.0
+            value.bufferedAudio = pair.1
+        }
+        return value
     }
     @ObservationIgnored private var preheatMonitor:NWPathMonitor?
     @ObservationIgnored private var preheatAttempt:NextContinuation.Key?
@@ -2390,7 +2585,13 @@ private final class StereoTap {
             !requestingPicture && restoringID == nil && validPictureOwner &&
             input.interactive != true && library.pictureOwner?.controller === display && display?.player === player
         if historyScope != library.historyScope || audioOnly { backgroundChoices.clear() }
-        let warmNext = continuing && !audioOnly && !online && !cacheOnly ? continuationForStart(input,part:part) : nil
+        if !portraitPager || !sameScope || audioOnly || cacheOnly { stopPortraitWindow() }
+        let warmNext:WarmContinuation?
+        if portraitPager && !audioOnly && !online && !cacheOnly {
+            warmNext = claimPortrait(input,part:part)
+        } else {
+            warmNext = continuing && !audioOnly && !online && !cacheOnly ? continuationForStart(input,part:part) : nil
+        }
         let keepReceiver = continuing && sameScope && !keepPicture && !cacheOnly && !audioOnly &&
             input.kind == .video && input.interactive != true && input.episodeRestriction == nil &&
             dlna.active && !dlna.busy && castState != nil && castState?.context == castContext &&
@@ -2503,7 +2704,7 @@ private final class StereoTap {
         let defaults = UserDefaults.standard
         audioRequest = TrackPreference.saved(defaults).audio
         let preferred = defaults.integer(forKey: "quality")
-        let target = preferred > 0 ? preferred : 80
+        let target = portraitPager ? PortraitPreloadPolicy.quality(preferred) : (preferred > 0 ? preferred : 80)
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
         func startPosition(_ resolved:Media) -> Int {
             if let jump {
@@ -2550,7 +2751,7 @@ private final class StereoTap {
         try Task.checkCancellation()
         var preparedNext:WarmContinuation?
         if let value = warmNext,let historyScope,discover,!library.privacy.locked,
-           defaults.bool(forKey:"prefetchVideo"),!defaults.bool(forKey:"privateMode"),
+           (portraitPager || defaults.bool(forKey:"prefetchVideo")),!defaults.bool(forKey:"privateMode"),
            !ProcessInfo.processInfo.isLowPowerModeEnabled,historyScope.accepts(library.historyScope,loggedIn:library.account?.id) {
             let criteria = NextContinuation.Key(scope:historyScope,source:value.key.source,target:input.key,
                 quality:target,preference:preference,speed:rate)
@@ -2647,13 +2848,14 @@ private final class StereoTap {
         let warmVideo = missingMedia.preferred(track.urls).first ?? track.url
         let warmAudio = missingMedia.preferred(choice.sound?.track.urls ?? []).first
         let confirmedNext = preparedNext?.part == item.key ? preparedNext : nil
-        func preparedItem(_ asset:AVURLAsset?,_ url:URL?) -> AVPlayerItem? {
+        func preparedItem(_ asset:AVURLAsset?,_ url:URL?,_ buffered:AVPlayerItem?) -> AVPlayerItem? {
             guard let asset,let url,asset.url == url else { return nil }
+            if let buffered,buffered.asset === asset,buffered.status == .readyToPlay { return buffered }
             return AVPlayerItem(asset:asset)
         }
-        let main = preparedItem(confirmedNext?.video,warmVideo) ??
+        let main = preparedItem(confirmedNext?.video,warmVideo,confirmedNext?.bufferedPicture) ??
             (warm ? asset(audioOnly ? (warmAudio ?? warmVideo) : warmVideo) : nil)
-        let separate = preparedItem(confirmedNext?.audio,warmAudio) ??
+        let separate = preparedItem(confirmedNext?.audio,warmAudio,confirmedNext?.bufferedAudio) ??
             (warm && !audioOnly ? warmAudio.map(asset) : nil)
         let preload = [main,separate].compactMap { $0 }.map { item in
             Task { _ = try? await item.asset.load(.isPlayable) }
@@ -5081,6 +5283,7 @@ private final class StereoTap {
         }
     }
     func stop() {
+        stopPortraitWindow()
         missingMedia = MissingMediaFiles()
         backgroundChoices.clear()
         reversedCollections = []

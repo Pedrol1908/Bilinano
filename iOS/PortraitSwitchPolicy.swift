@@ -193,6 +193,17 @@ struct PortraitSwitchPolicy {
         return first
     }
 
+    // Commit once per crossed midpoint. A reversal may return to the
+    // previous key. Programmatic handoffs still wait for their final frame.
+    mutating func cross(_ page:Int,keys:[String]) -> String? {
+        guard advanceTarget == nil,keys.indices.contains(page),!keys[page].isEmpty,
+              keys[page] != committed else { return nil }
+        committed = keys[page]
+        suspended = nil
+        advancedFrom = nil
+        return committed
+    }
+
     // ScrollPosition may still report the prior page, or nil, when the idle
     // event arrives. In that case trust only geometry aligned to a whole page.
     // offset is relative to the content origin, height is one full page.
@@ -237,7 +248,7 @@ struct PortraitSwitchPolicy {
         order.removeAll { $0 == key }
     }
 
-    // Upon a successful settle, remember the departing player before calling
+    // At a manual midpoint or a final programmatic settle, save before calling
     // restore for the new page. Match the pager's 128-entry insertion order.
     mutating func remember(key:String,position:Double,play:Bool) {
         guard !key.isEmpty,key != advancedFrom,position.isFinite,position < Double(Int.max) else { return }
