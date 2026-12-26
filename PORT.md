@@ -9,6 +9,8 @@
 - 按 `VideoShareSheet` 和 `ExternalDragSourcePolicy` 接入预览拖放。链接模式提供文本，卡片模式只在生成后提供 JPEG。提取数据时再次检查播放来源、卡片版本与会话。
 - 按 `ContentDynamicShareSheet`、`VideoDynamicShareRepository`、`DynamicCreateModels` 和 `ShareRichTextTools` 移植转发到动态、提及用户、话题和表情。真实发布必须由用户确认。动态和可选评论独立记录结果，只有评论明确失败才可单独重试，结果不明时禁止重复提交。
 
+- 按 `ContentMessageShareSheet`、`MessageShareGrpcRepository` 和 `MessageUserInfoLoader` 接入分享给好友。账号有效后才读取推荐联系人。没有推荐可用时尝试最近的单聊，也可分页加载关注或按 UID 查询。发送按钮先显示完整收件人和附言供用户确认。视频卡片使用 IM 的视频消息类型，收到有效消息键后才单独发附言。仅明确失败的项目允许再次提交。未测试实际消息投递、不同登录方式的授权和不同系统的跨应用拖放。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

@@ -17,6 +17,276 @@ extension String {
         return url
     }
 }
+// One ContentMessageShareSheet visit owns the selection and receipts.
+// A user-initiated retry may send a rejected note without resending the card.
+struct VideoMessageShare:Equatable,Sendable {
+    static let limit = 100
+    struct Recipient:Identifiable,Hashable,Sendable {
+        let id:Int
+        let name,avatar:String
+        init(id:Int,name:String,avatar:String) {
+            self.id = id
+            let clean = name.unicodeScalars.prefix(128).filter {
+                !$0.properties.isBidiControl && $0.properties.generalCategory != .control &&
+                    !CharacterSet.newlines.contains($0)
+            }
+            self.name = String(String.UnicodeScalarView(clean)).trimmed.or("用户\(id)")
+            self.avatar = CreatorAppearance.image(avatar)?.absoluteString ?? ""
+        }
+    }
+    struct Target:Hashable,Sendable {
+        let scope:HistoryScope
+        let aid,ownerID:Int
+        let bv,key:String
+        let url:URL
+        let content:String
+        init?(draft:VideoShareDraft,aid:Int,ownerID:Int,scope:HistoryScope,precise:Bool = false) {
+            // Reuse the same validated public BV, CID, page and frozen progress.
+            guard let source = VideoDynamicShare.Target(draft:draft,aid:aid,scope:scope,precise:precise),
+                  ownerID >= 0 else { return nil }
+            var thumb = ""
+            if let image = draft.cover,var parts = URLComponents(url:image,resolvingAgainstBaseURL:false) {
+                parts.query = nil
+                parts.fragment = nil
+                if let address = parts.string,let clean = CreatorAppearance.image(address) {
+                    thumb = clean.absoluteString
+                }
+            }
+            // ContentSharePayload.cardContent: type 7 UGC resource, source 5.
+            // Never put an image share attachment, access token or playback URL here.
+            let item:[String:Any] = [
+                "id":String(aid),"title":draft.title,"headline":draft.title,"source":5,
+                "thumb":thumb,"url":source.url.absoluteString,"author":draft.owner,"author_id":String(ownerID)
+            ]
+            guard let bytes = try? JSONSerialization.data(withJSONObject:item,options:[.sortedKeys]),
+                  let json = String(data:bytes,encoding:.utf8) else { return nil }
+            self.scope = scope
+            self.aid = aid
+            self.ownerID = ownerID
+            bv = source.bv
+            key = source.key
+            url = source.url
+            content = json
+        }
+    }
+    struct Token:Equatable,Sendable {
+        let id,attempt:UUID
+        let target:Target
+        let receiver:Int
+        let note:String
+        let noteOnly:Bool
+        var scope:HistoryScope { target.scope }
+        var aid:Int { target.aid }
+        var bv:String { target.bv }
+        var url:URL { target.url }
+        var content:String { target.content }
+        fileprivate init(id:UUID,target:Target,receiver:Int,note:String,noteOnly:Bool) {
+            self.id = id
+            self.attempt = UUID()
+            self.target = target
+            self.receiver = receiver
+            self.note = note
+            self.noteOnly = noteOnly
+        }
+    }
+    enum Result:Equatable,Sendable { case sent(Int),rejected,uncertain,stale,loginRequired }
+    private enum Step:Equatable,Sendable {
+        case card,note,rejectedCard,rejectedNote,unknownCard,unknownNote,sent
+        var rejected:Bool { self == .rejectedCard || self == .rejectedNote }
+        var unknown:Bool { self == .unknownCard || self == .unknownNote }
+    }
+    private struct Delivery:Equatable,Sendable {
+        let id:UUID
+        var step:Step
+    }
+    private var account:HistoryScope?
+    private var bound:Target?
+    private var message = ""
+    private var tickets:[Int:Delivery] = [:]
+    private var queue:[Int] = []
+    private var active:Token?
+    private(set) var contacts:[Recipient] = []
+    private(set) var selected = Set<Int>()
+    private(set) var stopped = false
+    private(set) var result:Result?
+    var busy:Bool { active != nil || !queue.isEmpty }
+    var locked:Bool { stopped || bound != nil }
+    var canSend:Bool { !busy && !stopped && !selected.isEmpty && (bound == nil || failed > 0) }
+    var completed:Int { tickets.values.filter { $0.step == .sent }.count }
+    var uncertain:Int { tickets.values.filter { $0.step.unknown }.count }
+    var failed:Int { tickets.values.filter { $0.step.rejected }.count }
+    var done:Bool { !stopped && !busy && !tickets.isEmpty && tickets.count == completed }
+    init() {}
+
+    static func recent(_ data:Wire) -> [Recipient] {
+        var seen = Set<Int>()
+        return data["session_list"].list.prefix(30).compactMap { row -> Recipient? in
+            guard row["session_type"].actionCount.intValue == 1,
+                  let uid = row["talker_id"].actionCount.intValue,uid > 0,seen.insert(uid).inserted else { return nil }
+            let info = row["account_info"]
+            if let mid = info["mid"].actionCount.intValue,mid > 0,mid != uid {
+                return Recipient(id:uid,name:"",avatar:"")
+            }
+            return Recipient(id:uid,name:info.first("name","uname"),avatar:info.first("pic_url","face","avatar_url"))
+        }
+    }
+    static func following(_ data:Wire,page:Int) -> (items:[Recipient],more:Bool) {
+        guard page > 0 else { return ([],false) }
+        let list = data["list"].list
+        var seen = Set<Int>()
+        let items = list.prefix(50).compactMap { row -> Recipient? in
+            guard let uid = row["mid"].actionCount.intValue,uid > 0,seen.insert(uid).inserted else { return nil }
+            return Recipient(id:uid,name:row["uname"].text,avatar:row["face"].text)
+        }
+        let total = data["total"].actionCount.intValue ?? 0
+        return (items,!list.isEmpty && total > 0 && page <= (total-1)/50)
+    }
+    static func manualUID(_ query:String,scope:HistoryScope) -> Int? {
+        let raw = query.trimmed
+        guard scope.primary > 0,(1...19).contains(raw.utf8.count),raw.utf8.allSatisfy({ (48...57).contains($0) }),
+              let uid = Int(raw),uid > 0,uid != scope.primary else { return nil }
+        return uid
+    }
+    static func user(_ data:Wire,uid:Int) -> Recipient? {
+        let card = data["card"]
+        guard uid > 0,card["mid"].actionCount.intValue == uid,!card["name"].text.trimmed.isEmpty else { return nil }
+        return Recipient(id:uid,name:card["name"].text,avatar:card["face"].text)
+    }
+    static func fit(_ text:String) -> String {
+        var remaining = limit
+        var end = text.startIndex
+        while end < text.endIndex {
+            let cost = text[end].utf16.count
+            guard cost <= remaining else { break }
+            remaining -= cost
+            end = text.index(after:end)
+        }
+        return String(text[..<end])
+    }
+    func visible(_ query:String) -> [Recipient] {
+        let word = query.trimmed
+        if word.isEmpty { return contacts }
+        return contacts.filter { $0.name.localizedCaseInsensitiveContains(word) || String($0.id).contains(word) }
+    }
+    private mutating func editable(_ scope:HistoryScope) -> Bool {
+        guard !locked,scope.primary > 0,account == nil || account == scope else { return false }
+        account = scope
+        return true
+    }
+    mutating func merge(_ items:[Recipient],scope:HistoryScope) {
+        guard editable(scope) else { return }
+        var seen = Set(contacts.map(\.id))
+        for person in items where person.id > 0 && person.id != scope.primary && seen.insert(person.id).inserted {
+            contacts.append(person)
+        }
+    }
+    @discardableResult mutating func add(_ person:Recipient,scope:HistoryScope) -> Bool {
+        guard person.id > 0,person.id != scope.primary,editable(scope) else { return false }
+        contacts.removeAll { $0.id == person.id }
+        contacts.insert(person,at:0)
+        selected.insert(person.id)
+        return true
+    }
+    @discardableResult mutating func toggle(_ person:Recipient,scope:HistoryScope) -> Bool {
+        guard editable(scope),person.id > 0,person.id != scope.primary,contacts.contains(person) else { return false }
+        if selected.contains(person.id) { selected.remove(person.id) }
+        else { selected.insert(person.id) }
+        return true
+    }
+    func status(_ id:Int) -> String {
+        guard let step = tickets[id]?.step else { return "" }
+        switch step {
+        case .card: return stopped ? "未发送" : active?.receiver == id ? "正在发卡片" : "等待发送"
+        case .note: return stopped ? "卡片已发，附言未发" : active?.receiver == id ? "正在发附言" : "卡片已发，附言待发"
+        case .rejectedCard: return "卡片发送失败"
+        case .rejectedNote: return "卡片已发，仅需补发附言"
+        case .unknownCard: return "卡片结果不明，请查看私信"
+        case .unknownNote: return "卡片已发，附言结果不明"
+        case .sent: return "已发送"
+        }
+    }
+    // Re-enter only after an explicit tap. Selection and note are frozen
+    // for this batch, including retries of an already confirmed card's note.
+    mutating func begin(target:Target,note:String) -> Bool {
+        guard canSend,account == target.scope else { return false }
+        let ids = contacts.map(\.id).filter { selected.contains($0) }
+        guard !ids.isEmpty,ids.count == selected.count else { return false }
+        if let bound {
+            guard target == bound,ids.allSatisfy({ tickets[$0]?.step.rejected == true }) else { return false }
+            for uid in ids {
+                if tickets[uid]?.step == .rejectedNote { tickets[uid]?.step = .note }
+                else { tickets[uid] = Delivery(id:UUID(),step:.card) }
+            }
+        } else {
+            guard note.utf16.count <= Self.limit,!note.utf8.contains(0) else { return false }
+            bound = target
+            message = note.trimmed
+            for uid in ids { tickets[uid] = Delivery(id:UUID(),step:.card) }
+        }
+        queue = Array(ids.reversed())
+        result = nil
+        return true
+    }
+    mutating func next(scope:HistoryScope) -> Token? {
+        guard !stopped,busy,let bound else { return nil }
+        guard scope == account,scope == bound.scope else { cancel(); return nil }
+        guard active == nil,let uid = queue.popLast() else { return nil }
+        guard uid > 0,uid != scope.primary,let ticket = tickets[uid],
+              ticket.step == .card || (ticket.step == .note && !message.isEmpty) else { cancel(); return nil }
+        let token = Token(id:ticket.id,target:bound,receiver:uid,note:message,noteOnly:ticket.step == .note)
+        active = token
+        return token
+    }
+    @discardableResult mutating func finish(_ token:Token,_ response:Result,scope:HistoryScope? = nil) -> Bool {
+        guard !stopped,token == active,var ticket = tickets[token.receiver],ticket.id == token.id else { return false }
+        guard scope == nil || scope == account else { cancel(); return false }
+        switch response {
+        case .sent(let receipt) where receipt > 0:
+            if !token.noteOnly && !message.isEmpty {
+                ticket.step = .note
+                queue.append(token.receiver)
+            } else { ticket.step = .sent }
+            result = response
+        case .sent,.uncertain:
+            ticket.step = token.noteOnly ? .unknownNote : .unknownCard
+            result = .uncertain
+        case .rejected:
+            ticket.step = token.noteOnly ? .rejectedNote : .rejectedCard
+            result = .rejected
+        case .stale:
+            cancel()
+            return true
+        case .loginRequired:
+            active = nil
+            stop(.loginRequired)
+            return true
+        }
+        tickets[token.receiver] = ticket
+        active = nil
+        if queue.isEmpty {
+            selected = Set(tickets.compactMap { uid,entry in entry.step.rejected ? uid : nil })
+        }
+        return true
+    }
+    mutating func cancel() {
+        guard !stopped else { return }
+        if let active {
+            tickets[active.receiver]?.step = active.noteOnly ? .unknownNote : .unknownCard
+        }
+        stop(.stale)
+    }
+    private mutating func stop(_ reason:Result) {
+        stopped = true
+        result = reason
+        queue.removeAll()
+        selected.removeAll()
+        active = nil
+        message = ""
+        bound = nil
+        if reason == .stale { contacts.removeAll() }
+    }
+}
+
 enum Mailbox: String, CaseIterable {
     case reply = "回复我的", at = "@我的", like = "收到的赞", system = "系统通知"
     var icon: String {
@@ -129,10 +399,112 @@ extension Service {
         let data = try await owned(box.api,params.merging(cursor) { _,new in new },user:user)
         return box.parse(data)
     }
+    // MessageRepository.getSessions. The normal inbox requests fifty;
+    // ContentMessageShareSheet requests the first thirty and keeps only DMs.
+    private static func sessionFields(page:Int,size:Int,end:String) -> [String:String] {
+        ["session_type":"4","group_fold":"1","unfollow_fold":"0","sort_rule":"2","size":String(size),
+         "build":"0","mobi_app":"web","web_location":"333.999","pn":String(page),"end_ts":end]
+    }
+
+    // An empty recommendation service can fall back to conversations.
+    // A cancellation, account error, challenge or rate limit must not start
+    // another network request on a different endpoint.
+    private func allowRecipientFallback(_ error:Error,scope:HistoryScope,version:Int) throws {
+        try requireVideoRecipientSession(scope,version:version)
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+        if let failure = error as? Failure,
+           [-101,-102,-111,-352,-403,-412,-509,401,403,412,429].contains(failure.code) { throw failure }
+    }
+
+    func videoShareRecipients(scope:HistoryScope) async throws -> [VideoMessageShare.Recipient] {
+        let version = playbackRevision
+        try requireVideoRecipientSession(scope,version:version)
+        do {
+            let proposed = try await videoShareTargets(scope,size:5)
+            try requireVideoRecipientSession(scope,version:version)
+            var seen = Set<Int>()
+            let contacts = proposed.filter { $0.id > 0 && $0.id != scope.primary && seen.insert($0.id).inserted }
+            if !contacts.isEmpty { return Array(contacts.prefix(5)) }
+        } catch {
+            try allowRecipientFallback(error,scope:scope,version:version)
+        }
+
+        let fields = Self.sessionFields(page:1,size:30,end:"0")
+        let data = try await scopedRequest(.getSessions,fields,scope:scope)
+        try requireVideoRecipientSession(scope,version:version)
+        guard data.valueMap != nil,!data["session_list"].exists || data["session_list"].isList else {
+            throw Failure("最近会话列表不可用")
+        }
+        var recent = VideoMessageShare.recent(data).filter { $0.id != scope.primary }
+        // Resolve only missing names, once per distinct talker, in order.
+        // Keep the UID fallback on ordinary failures and retain no global
+        // recipient cache, message text, read state or selected recipients.
+        for index in recent.indices {
+            let person = recent[index]
+            guard person.name == "用户\(person.id)" else { continue }
+            try requireVideoRecipientSession(scope,version:version)
+            do {
+                let resolved = try await videoShareRecipient(uid:person.id,scope:scope)
+                try requireVideoRecipientSession(scope,version:version)
+                recent[index] = VideoMessageShare.Recipient(id:person.id,name:resolved.name,
+                                                            avatar:person.avatar.or(resolved.avatar))
+            } catch {
+                try allowRecipientFallback(error,scope:scope,version:version)
+                if error is URLError { break }
+            }
+        }
+        try requireVideoRecipientSession(scope,version:version)
+        return recent
+    }
+
+    func videoShareFollowing(page:Int,scope:HistoryScope) async throws
+        -> (items:[VideoMessageShare.Recipient],more:Bool) {
+        let version = playbackRevision
+        try requireVideoRecipientSession(scope,version:version)
+        guard page > 0,page <= Int(Int32.max) else { throw Failure("关注列表页码无效") }
+        let fields = ["vmid":String(scope.primary),"pn":String(page),"ps":"50","order_type":""]
+        let data = try await scopedRequest(.getFollowings,fields,scope:scope)
+        try requireVideoRecipientSession(scope,version:version)
+        guard data.valueMap != nil,!data["list"].exists || data["list"].isList else {
+            throw Failure("关注列表不可用")
+        }
+        let result = VideoMessageShare.following(data,page:page)
+        return (result.items.filter { $0.id != scope.primary },result.more)
+    }
+
+    // MessageUserInfoLoader.fetch. Do not use a name for another MID, or
+    // turn a missing card into an implicitly selected recipient.
+    func videoShareRecipient(uid:Int,scope:HistoryScope) async throws -> VideoMessageShare.Recipient {
+        let version = playbackRevision
+        try requireVideoRecipientSession(scope,version:version)
+        guard uid > 0,uid != scope.primary else { throw Failure("请输入其他用户的有效 UID") }
+        let card:Wire?
+        do {
+            card = try await scopedRequest(.getUserCard,["mid":String(uid),"photo":"true"],scope:scope)
+        } catch {
+            try allowRecipientFallback(error,scope:scope,version:version)
+            if let reason = error as? Failure,reason.code == -404 || reason.code == -400 {
+                throw Failure("未找到该用户",reason.code)
+            }
+            if let network = error as? URLError { throw network }
+            card = nil
+        }
+        try requireVideoRecipientSession(scope,version:version)
+        if let card {
+            guard card["card"]["mid"].actionCount.intValue == uid else { throw Failure("无法核对收件人 UID") }
+            if let person = VideoMessageShare.user(card,uid:uid) { return person }
+        }
+        let profile = try await scopedRequest(.getSpaceInfo,["mid":String(uid)],scope:scope,signed:true)
+        try requireVideoRecipientSession(scope,version:version)
+        guard profile["mid"].actionCount.intValue == uid,
+              let name = profile.valueMap?["name"] as? String,!name.trimmed.isEmpty
+        else { throw Failure("未找到该用户") }
+        return VideoMessageShare.Recipient(id:uid,name:name,avatar:profile["face"].text)
+    }
+
     func conversations(_ cursor: [String:String],user:Int) async throws -> Batch<Conversation> {
         let page = Int(cursor["pn"] ?? "1") ?? 1
-        let params = ["session_type":"4","group_fold":"1","unfollow_fold":"0","sort_rule":"2","size":"50",
-                      "build":"0","mobi_app":"web","web_location":"333.999","pn":String(page),"end_ts":cursor["end_ts"] ?? "0"]
+        let params = Self.sessionFields(page:page,size:50,end:cursor["end_ts"] ?? "0")
         let data = try await owned(.getSessions,params,user:user)
         let rows = data["session_list"].list
         let time = rows.last?["session_ts"].text ?? ""

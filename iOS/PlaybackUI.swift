@@ -493,6 +493,249 @@ private struct VideoDynamicComposer:View {
     }
 }
 
+// ContentMessageShareSheet. Show the actual people before the first send.
+// Do not treat a selected contact or a dispatched request as a receipt.
+private struct VideoRecipientSheet:View {
+    let draft:VideoShareDraft
+    let target:VideoMessageShare.Target
+    let valid:()->Bool
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var state = VideoMessageShare()
+    @State private var search = ""
+    @State private var note = ""
+    @State private var nextPage = 1
+    @State private var more = true
+    @State private var problem = ""
+    @State private var request:Lookup?
+    @State private var started = false
+    @State private var confirmation:Confirmation?
+    @State private var sending:Task<Void,Never>?
+
+    private enum Lookup:Equatable {
+        case suggested,page(Int),person(Int)
+    }
+    private struct Confirmation:Identifiable {
+        let id = UUID()
+        let ids:Set<Int>
+        let note:String
+        let retry:Bool
+    }
+    private var validSession:Bool {
+        valid() && !privateMode && !library.privacy.locked && !library.showLogin &&
+            target.scope.accepts(library.historyScope,loggedIn:library.account?.id) &&
+            target.key == draft.key && target.bv == draft.bv
+    }
+    private var active:Bool { validSession && phase == .active }
+    private var editable:Bool { active && !state.locked && confirmation == nil }
+    private var chosen:[VideoMessageShare.Recipient] { state.contacts.filter { state.selected.contains($0.id) } }
+    private var rows:[VideoMessageShare.Recipient] {
+        state.locked ? state.contacts.filter { !state.status($0.id).isEmpty } : state.visible(search)
+    }
+    private func load(_ lookup:Lookup) async {
+        guard editable,request == lookup,!Task.isCancelled else { return }
+        defer { if request == lookup { request = nil } }
+        problem = ""
+        do {
+            switch lookup {
+            case .suggested:
+                let people = try await Service.shared.videoShareRecipients(scope:target.scope)
+                guard editable,!Task.isCancelled,request == lookup else { return }
+                state.merge(people,scope:target.scope)
+            case .page(let page):
+                let batch = try await Service.shared.videoShareFollowing(page:page,scope:target.scope)
+                guard editable,!Task.isCancelled,request == lookup,page == nextPage else { return }
+                state.merge(batch.items,scope:target.scope)
+                nextPage += 1
+                more = batch.more
+            case .person(let id):
+                let person = try await Service.shared.videoShareRecipient(uid:id,scope:target.scope)
+                guard editable,!Task.isCancelled,request == lookup,person.id == id,
+                      VideoMessageShare.manualUID(search,scope:target.scope) == id else { return }
+                if state.add(person,scope:target.scope) { search = "" }
+            }
+        } catch {
+            guard editable,!Task.isCancelled,request == lookup else { return }
+            if (error as? Failure)?.code == -101 { problem = "登录信息已失效，请重新登录。" }
+            else if case .person = lookup { problem = "未能确认这位用户，请检查 UID 后重试。" }
+            else { problem = "未能加载联系人，可以重新查询或按 UID 添加。" }
+        }
+    }
+    private func begin(_ snapshot:Confirmation) {
+        guard active,!Task.isCancelled,request == nil,snapshot.ids == state.selected,
+              snapshot.note == note,snapshot.retry == state.locked,
+              state.begin(target:target,note:snapshot.note) else { return }
+        problem = ""
+        sending = Task { @MainActor in
+            defer { sending = nil }
+            while !Task.isCancelled,active,let token = state.next(scope:library.historyScope) {
+                let response:VideoMessageShare.Result
+                if token.noteOnly { response = await Service.shared.sendVideoNote(token) }
+                else { response = await Service.shared.sendVideoCard(token) }
+                guard !Task.isCancelled,validSession else { state.cancel(); return }
+                guard state.finish(token,response,scope:library.historyScope) else { state.cancel(); return }
+            }
+            if state.busy { state.cancel() }
+        }
+    }
+    @ViewBuilder private var pick:some View {
+        Section {
+            TextField("搜索昵称或输入 UID",text:$search)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .accessibilityIdentifier("pai-video-recipient-query")
+                .onChange(of:search) { _,next in
+                    if next.count > 128 { search = String(next.prefix(128)) }
+                    if case .person = request { request = nil }
+                }
+            if let id = VideoMessageShare.manualUID(search,scope:target.scope) {
+                Button("查询并添加 UID \(id)") { if editable { request = .person(id) } }
+                    .disabled(request != nil || state.selected.contains(id))
+            }
+            if !chosen.isEmpty {
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack {
+                        ForEach(chosen) { person in
+                            Button {
+                                if editable { state.toggle(person,scope:target.scope) }
+                            } label: {
+                                Label(person.name,systemImage:"xmark.circle.fill").lineLimit(1)
+                            }.buttonStyle(.bordered).accessibilityLabel("移除 \(person.name)，UID \(person.id)")
+                        }
+                    }
+                }
+            }
+        } header: { Text("已选 \(state.selected.count) 人") }
+        .disabled(!editable)
+    }
+    private func personRow(_ person:VideoMessageShare.Recipient) -> some View {
+        Button {
+            if editable { state.toggle(person,scope:target.scope) }
+        } label: {
+            HStack(spacing:10) {
+                Cover(person.avatar,symbol:"person.fill").frame(width:38,height:38).clipShape(Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:2) {
+                    Text(person.name).foregroundStyle(.primary).lineLimit(1)
+                    Text("UID \(person.id)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if state.locked {
+                    Text(state.status(person.id)).font(.caption).multilineTextAlignment(.trailing)
+                } else {
+                    Image(systemName:state.selected.contains(person.id) ? "checkmark.circle.fill" : "circle")
+                        .accessibilityHidden(true)
+                }
+            }.contentShape(Rectangle())
+        }.disabled(!editable).accessibilityAddTraits(state.selected.contains(person.id) ? .isSelected : [])
+    }
+    @ViewBuilder private var recipients:some View {
+        Section {
+            ForEach(rows) { personRow($0) }
+            if let _ = request { ProgressView("加载联系人…") }
+            else if !state.locked {
+                if rows.isEmpty {
+                    Text("暂无匹配的联系人").foregroundStyle(.secondary)
+                    Button("重新加载推荐") { request = .suggested }.disabled(!editable)
+                }
+                if more {
+                    Button("加载更多关注",systemImage:"person.2") { request = .page(nextPage) }.disabled(!editable)
+                }
+            }
+            if !problem.isEmpty { Text(problem).font(.footnote) }
+        } header: { Text(state.locked ? "发送记录" : "推荐、最近私信和关注") }
+    }
+    @ViewBuilder private var sendControls:some View {
+        Section {
+            if !state.locked {
+                TextField("附言（选填）",text:$note,axis:.vertical).lineLimit(1...4)
+                    .onChange(of:note) { _,next in
+                        let clipped = VideoMessageShare.fit(next)
+                        if clipped != next { note = clipped }
+                    }.disabled(!editable)
+                Text("\(note.utf16.count)/100").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            } else {
+                if !note.trimmed.isEmpty { Text(note).font(.footnote) }
+                Text("成功 \(state.completed) · 失败 \(state.failed) · 结果不明 \(state.uncertain)")
+                    .font(.subheadline.monospacedDigit())
+                if state.stopped {
+                    Text(state.result == .loginRequired ? "当前登录无法发送私信，请重新登录后再试。" : "发送已中断，请先核对会话记录。")
+                } else if state.uncertain > 0 {
+                    Text("请到私信中核对结果不明的项目，这里不会重新发送。")
+                }
+            }
+            if state.busy { ProgressView("正在发送…") }
+            else if state.canSend {
+                Button(state.locked ? "补发明确失败的项目" : "确认收件人") {
+                    guard active,request == nil,state.canSend else { return }
+                    confirmation = Confirmation(ids:state.selected,note:note,retry:state.locked)
+                }.disabled(!active || request != nil).accessibilityIdentifier("pai-video-recipient-confirm")
+            }
+        } footer: {
+            Text("视频卡片与附言会分别发送。只有收到卡片回执才会发送附言。")
+        }
+    }
+    var body:some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(draft.title).lineLimit(2).font(.headline)
+                    Text(target.url.absoluteString).font(.caption).foregroundStyle(.secondary)
+                }
+                if !state.locked { pick }
+                recipients
+                sendControls
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("分享给好友").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button(state.done ? "完成" : "关闭") { dismiss() }.disabled(state.busy)
+                }
+            }
+            .sheet(item:$confirmation) { snapshot in
+                NavigationStack {
+                    List {
+                        Section("视频") { Text(draft.title) }
+                        Section("收件人 · \(snapshot.ids.count) 人") {
+                            ForEach(chosen) { person in
+                                VStack(alignment:.leading) {
+                                    Text(person.name)
+                                    Text("UID \(person.id)").font(.caption.monospacedDigit())
+                                    if snapshot.retry { Text(state.status(person.id)).font(.caption) }
+                                }
+                            }
+                        }
+                        if !snapshot.note.trimmed.isEmpty { Section("附言") { Text(snapshot.note) } }
+                        Button(snapshot.retry ? "仅补发失败项" : "发送给以上收件人") {
+                            guard active,confirmation?.id == snapshot.id else { return }
+                            confirmation = nil
+                            begin(snapshot)
+                        }.disabled(!active || snapshot.ids != state.selected)
+                    }
+                    .navigationTitle("确认发送").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("取消") { confirmation = nil } }
+                }
+            }
+        }
+        .interactiveDismissDisabled(state.busy)
+        .onChange(of:active,initial:true) { _,live in
+            if live,!started { started = true; request = .suggested }
+            if !live { request = nil; confirmation = nil }
+            if !validSession || phase == .background {
+                sending?.cancel()
+                state.cancel()
+                dismiss()
+            }
+        }
+        .task(id:request) { if let request { await load(request) } }
+        .onDisappear {
+            if confirmation == nil { sending?.cancel() }
+        }
+    }
+}
+
 private struct VideoSharePanel:View {
     let draft:VideoShareDraft
     let aid:Int
@@ -502,6 +745,10 @@ private struct VideoSharePanel:View {
     let valid:()->Bool
     @AppStorage("privateMode") private var privateMode = false
     @State private var posting = false
+    @State private var messaging = false
+    private var messageTarget:VideoMessageShare.Target? {
+        VideoMessageShare.Target(draft:draft,aid:aid,ownerID:ownerID,scope:scope,precise:precise)
+    }
     private var dynamicTarget:VideoDynamicShare.Target? {
         VideoDynamicShare.Target(draft:draft,aid:aid,scope:scope,precise:precise)
     }
@@ -539,7 +786,7 @@ private struct VideoSharePanel:View {
     private var request:Request { Request(url:address,retry:retry) }
     private var currentCard:Card? { cardMode && card?.request == request ? card : nil }
     private var active:Bool { !expired && foreground && valid() }
-    private var available:Bool { active && save == .idle && handoff == nil && !posting }
+    private var available:Bool { active && save == .idle && handoff == nil && !posting && !messaging }
 
     var body:some View {
         NavigationStack {
@@ -573,6 +820,12 @@ private struct VideoSharePanel:View {
                         }.accessibilityIdentifier("video.share.text")
                     }
                     if !privateMode {
+                        Button(scope.primary > 0 ? "分享给好友" : "登录后分享给好友",systemImage:"paperplane") {
+                            guard available,!privateMode else { return }
+                            if scope.primary == 0 { requestLogin() }
+                            else if messageTarget != nil { messaging = true }
+                            else { message = "暂时无法确认当前分享目标" }
+                        }.accessibilityIdentifier("video.share.message")
                         Button(scope.primary > 0 ? "分享到动态" : "登录后分享到动态",systemImage:"square.and.pencil") {
                             guard available,!privateMode else { return }
                             if scope.primary == 0 { requestLogin() }
@@ -631,6 +884,13 @@ private struct VideoSharePanel:View {
             card = Card(request:input,jpeg:bytes,preview:preview)
         }
         .task(id:save) { await saveCard() }
+        .sheet(isPresented:$messaging) {
+            if let chosen = messageTarget {
+                VideoRecipientSheet(draft:draft,target:chosen,valid:{
+                    valid() && !expired && messaging && !privateMode && messageTarget == chosen
+                })
+            }
+        }
         .sheet(isPresented:$posting) {
             if let chosen = dynamicTarget {
                 VideoDynamicComposer(draft:draft,target:chosen,valid:{
@@ -732,6 +992,7 @@ private struct VideoSharePanel:View {
     private func invalidate() {
         guard !expired else { return }
         expired = true
+        messaging = false
         posting = false
         handoff = nil
         card = nil

@@ -10073,5 +10073,96 @@ private func checkVideoDynamicShare() {
 }
 checkVideoDynamicShare()
 
+// MessageShareState, ContentSharePayload and MessageShareGrpcRepository.
+private func checkVideoMessageShare() {
+    typealias Share = VideoMessageShare
+    let scope = HistoryScope(primary:81,history:82)
+    let changed = HistoryScope(primary:81,history:82)
+    var media = Media(Wire(["bvid":"BV1aRG46aEnz","cid":22,"aid":99]))!
+    media.title = "演示"
+    media.name = "作者"
+    media.cover = "https://i0.hdslb.com/bfs/archive/demo.jpg?private=temporary"
+    let part = Part(id:22,title:"节选",duration:301,number:3)
+    guard let draft = VideoShareDraft(media,parts:[part],second:125.6),
+          let target = Share.Target(draft:draft,aid:99,ownerID:7,scope:scope,precise:true),
+          let other = Share.Target(draft:draft,aid:99,ownerID:7,scope:changed,precise:true),
+          let content = try? Wire(data:Data(target.content.utf8))
+    else { check(false,"prepare private share payload"); return }
+    check(content["id"].text == "99" && content["source"].int == 5 &&
+          content["author_id"].text == "7" && content["title"].text == content["headline"].text &&
+          content["url"].text == "https://www.bilibili.com/video/BV1aRG46aEnz?p=3&t=125.6" &&
+          content["thumb"].text == "https://i0.hdslb.com/bfs/archive/demo.jpg","UGC card uses aid and public media metadata")
+    check(Share.Target(draft:draft,aid:0,ownerID:7,scope:scope) == nil &&
+          Share.Target(draft:draft,aid:99,ownerID:7,scope:HistoryScope()) == nil,"guest or missing archive cannot send")
+    let raw:[[String:Any]] = [
+        ["session_type":2,"talker_id":10],["session_type":1,"talker_id":"11"],
+        ["session_type":1,"talker_id":11],["session_type":1,"talker_id":0]
+    ]
+    let recent = Share.recent(Wire(["session_list":raw]))
+    check(recent.map(\.id) == [11] && recent.first?.name == "用户11","skip group chats and invalid or repeated peers")
+    let following = Wire(["total":51,"list":[["mid":"12","uname":"Ming"]]] as [String:Any])
+    let page = Share.following(following,page:1)
+    check(page.more && !Share.following(following,page:2).more && page.items.map(\.id) == [12],
+          "following pages use the reported total in blocks of fifty")
+    let profile = Wire(["card":["mid":"13","name":"丙"]])
+    guard let user = Share.user(profile,uid:13),let first = recent.first,let second = page.items.first else {
+        check(false,"manual and previous recipients"); return
+    }
+    check(Share.user(profile,uid:14) == nil && Share.manualUID(" 13 ",scope:scope) == 13 &&
+          Share.manualUID("81",scope:scope) == nil && Share.manualUID("-1",scope:scope) == nil &&
+          Share.manualUID("12a",scope:scope) == nil,"manual UID must match the returned person and never the sender")
+    var state = Share()
+    state.merge([first,first,Share.Recipient(id:81,name:"本人",avatar:"")],scope:scope)
+    state.merge(page.items,scope:scope)
+    state.merge([user],scope:changed)
+    check(state.contacts.map(\.id) == [11,12] && state.visible("MING") == [second] &&
+          state.visible("11") == [first],"merge contacts by UID and ignore late account responses")
+    check(state.add(user,scope:scope) && state.toggle(first,scope:scope) && state.toggle(second,scope:scope) &&
+          state.selected.count == 3,"verified manual user is placed first and auto-selected")
+    let edge = String(repeating:"文",count:99)
+    check(Share.fit(edge+"🙂") == edge && Share.fit(edge+"文") == edge+"文" &&
+          !state.begin(target:target,note:edge+"🙂"),"do not split a grapheme at the note limit")
+    check(!state.begin(target:other,note:"错") && state.begin(target:target,note:" 留言 ") &&
+          !state.begin(target:target,note:"重复") && !state.toggle(first,scope:scope),"freeze selection and suppress a repeated send")
+    guard let card = state.next(scope:scope) else { check(false,"first card"); return }
+    check(card.receiver == 13 && !card.noteOnly && card.note == "留言" && state.next(scope:scope) == nil &&
+          state.finish(card,.sent(10),scope:scope),"one in-flight attempt for this sheet")
+    guard let note = state.next(scope:scope) else { check(false,"confirmed card permits note"); return }
+    check(note.noteOnly && note.id == card.id && note.attempt != card.attempt && !state.finish(card,.sent(10)) &&
+          state.finish(note,.rejected),"a duplicate card receipt cannot confirm a rejected note")
+    guard let failed = state.next(scope:scope) else { check(false,"next peer"); return }
+    check(failed.receiver == 11 && state.finish(failed,.rejected),"card rejection does not schedule a note")
+    guard let unknown = state.next(scope:scope) else { check(false,"last peer"); return }
+    check(unknown.receiver == 12 && state.finish(unknown,.sent(0)) && state.uncertain == 1 &&
+          state.failed == 2 && state.selected == Set([11,13]) && state.canSend && !state.busy,
+          "a missing acknowledgement is not a retryable rejection")
+    guard state.begin(target:target,note:"修改"),let retry = state.next(scope:scope) else {
+        check(false,"retry rejected phases only"); return
+    }
+    check(retry.noteOnly && retry.note == "留言" && retry.id == card.id && retry.attempt != note.attempt &&
+          state.finish(retry,.sent(20)),"a note retry never duplicates the confirmed card")
+    guard let again = state.next(scope:scope) else { check(false,"second rejected phase"); return }
+    check(!again.noteOnly && again.id != failed.id && again.receiver == 11 && state.finish(again,.sent(21)),
+          "an explicitly rejected card starts a new delivery")
+    guard let last = state.next(scope:scope) else { check(false,"note after successful card retry"); return }
+    check(last.noteOnly && state.finish(last,.sent(22)) && state.completed == 2 && state.uncertain == 1 &&
+          !state.canSend && !state.done && state.next(scope:scope) == nil,"never resend an uncertain peer")
+    var cancelled = Share()
+    cancelled.add(user,scope:scope)
+    guard cancelled.begin(target:target,note:""),let sending = cancelled.next(scope:scope) else {
+        check(false,"one peer card only"); return
+    }
+    check(!cancelled.finish(sending,.sent(50),scope:changed) && cancelled.stopped && !cancelled.canSend &&
+          cancelled.contacts.isEmpty && cancelled.uncertain == 1,"a changed session invalidates pending receipts and contacts")
+    var success = Share()
+    success.add(first,scope:scope)
+    guard success.begin(target:target,note:"  "),let only = success.next(scope:scope) else {
+        check(false,"send without a note"); return
+    }
+    check(success.finish(only,.sent(51)) && success.done && success.completed == 1 &&
+          !success.canSend && !success.finish(only,.sent(51)),"blank note is skipped and the delivered batch is closed")
+}
+checkVideoMessageShare()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

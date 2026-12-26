@@ -74,7 +74,7 @@ private struct Profiles: Codable {
     struct Entry: Codable {
         let user: Account
         let values: [String:String]
-        // Not a cookie. Only used for first-party device, TV playback, coin and dislike requests.
+        // First-party app authorization for device, TV playback, coin, dislike and IM services. Never a cookie.
         var hdAccess: String? = nil
     }
     var active = 0
@@ -339,6 +339,357 @@ enum DanmakuGRPC {
             let encoding = response.value(forHTTPHeaderField:"grpc-encoding") ?? initial.value(forHTTPHeaderField:"grpc-encoding")
             return try decode(packet,status:status,encoding:encoding)
         },onCancel:{ task.cancel() })
+    }
+}
+
+// MessageShareGrpcRepository, BiliGrpcClient and ProtoWire. These are
+// unary IM calls. The receiver is a user, and the share is a type-7 card.
+private enum MessageCardRPC {
+    enum Fault:Error { case invalid,login,rejected(Int),changed }
+    enum Call {
+        case suggestions(Int)
+        case send(VideoMessageShare.Token)
+    }
+    private static let limit = 512 * 1024
+    private struct Writer {
+        var data = Data()
+        mutating func varint(_ input:Int) {
+            var value = UInt(input)
+            while value >= 128 {
+                data.append(UInt8(value & 127) | 128)
+                value >>= 7
+            }
+            data.append(UInt8(value))
+        }
+        mutating func int(_ field:Int,_ value:Int) {
+            varint(field << 3)
+            varint(value)
+        }
+        mutating func bytes(_ field:Int,_ value:Data) {
+            guard !value.isEmpty else { return }
+            varint((field << 3) | 2)
+            varint(value.count)
+            data.append(value)
+        }
+        mutating func string(_ field:Int,_ text:String) { bytes(field,Data(text.utf8)) }
+        var base64:String { data.base64EncodedString() }
+    }
+    private struct Reader {
+        let data:Data
+        var cursor = 0
+        var left:Int { data.count - cursor }
+        mutating func integer() throws -> UInt64 {
+            var value:UInt64 = 0
+            for shift in stride(from:0,through:63,by:7) {
+                guard left > 0 else { throw Fault.invalid }
+                let byte = data[data.startIndex + cursor]
+                cursor += 1
+                guard shift != 63 || byte < 2 else { throw Fault.invalid }
+                value |= UInt64(byte & 127) << shift
+                if byte < 128 { return value }
+            }
+            throw Fault.invalid
+        }
+        mutating func block(_ count:Int) throws -> Data {
+            guard count >= 0,count <= left else { throw Fault.invalid }
+            let start = data.startIndex + cursor
+            cursor += count
+            return data[start..<(start + count)]
+        }
+        mutating func next() throws -> (id:Int,number:Int?,bytes:Data?) {
+            let tag = try integer()
+            let id = Int(tag >> 3)
+            guard (1...0x1fffffff).contains(id) else { throw Fault.invalid }
+            switch tag & 7 {
+            case 0:return (id,Int(exactly:try integer()),nil)
+            case 1:_ = try block(8)
+            case 2:
+                let size = try integer()
+                guard size <= UInt64(left) else { throw Fault.invalid }
+                return (id,nil,try block(Int(size)))
+            case 5:_ = try block(4)
+            default:throw Fault.invalid
+            }
+            return (id,nil,nil)
+        }
+    }
+    static func receipt(_ data:Data) throws -> Int {
+        var reply = Reader(data:data)
+        var key:Int?
+        while reply.left > 0 {
+            let field = try reply.next()
+            guard field.id == 1 else { continue }
+            guard key == nil,let value = field.number,value > 0 else { throw Fault.invalid }
+            key = value
+        }
+        guard let key else { throw Fault.invalid }
+        return key
+    }
+    static func recipients(_ data:Data,owner:Int,count:Int) throws -> [VideoMessageShare.Recipient] {
+        var reply = Reader(data:data)
+        var seen:Set<Int> = [owner]
+        var rows:[VideoMessageShare.Recipient] = []
+        while reply.left > 0 {
+            try Task.checkCancellation()
+            let field = try reply.next()
+            guard field.id == 1 else { continue }
+            guard let row = field.bytes,row.count <= 16_384 else { throw Fault.invalid }
+            var member = Reader(data:row)
+            var mid:Int?
+            var name = "",avatar = ""
+            while member.left > 0 {
+                let part = try member.next()
+                switch part.id {
+                case 1:
+                    guard mid == nil,let value = part.number else { throw Fault.invalid }
+                    mid = value
+                case 2:
+                    if let bytes = part.bytes,bytes.count <= 1024 { name = String(decoding:bytes,as:UTF8.self).trimmed }
+                case 3:
+                    if let bytes = part.bytes,bytes.count <= 4096,
+                       let url = String(data:bytes,encoding:.utf8)?.secureURL,
+                       let host = url.host?.lowercased(),host.hasSuffix(".hdslb.com"),
+                       url.user == nil,url.password == nil,url.port == nil || url.port == 443 {
+                        avatar = url.absoluteString
+                    }
+                default:break
+                }
+            }
+            guard let mid,mid > 0,seen.insert(mid).inserted,rows.count < count else { continue }
+            rows.append(.init(id:mid,name:name.or("UID " + String(mid)),avatar:avatar))
+        }
+        return rows
+    }
+    private static func frame(_ message:Data) throws -> Data {
+        guard !message.isEmpty,message.count <= limit else { throw Fault.invalid }
+        var data = message
+        var flag:UInt8 = 0
+        #if canImport(zlib)
+        if message.count > 64 {
+            var stream = z_stream()
+            guard deflateInit2_(&stream,Z_DEFAULT_COMPRESSION,Z_DEFLATED,31,8,Z_DEFAULT_STRATEGY,
+                                ZLIB_VERSION,Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw Fault.invalid }
+            defer { deflateEnd(&stream) }
+            var compressed = Data(count:Int(deflateBound(&stream,uLong(message.count))))
+            let status:Int32 = message.withUnsafeBytes { (src:UnsafeRawBufferPointer) in
+                compressed.withUnsafeMutableBytes { (dest:UnsafeMutableRawBufferPointer) in
+                    stream.next_in = UnsafeMutablePointer(mutating:src.bindMemory(to:Bytef.self).baseAddress)
+                    stream.avail_in = uInt(src.count)
+                    stream.next_out = dest.bindMemory(to:Bytef.self).baseAddress
+                    stream.avail_out = uInt(dest.count)
+                    return deflate(&stream,Z_FINISH)
+                }
+            }
+            guard status == Z_STREAM_END,stream.avail_in == 0 else { throw Fault.invalid }
+            data = Data(compressed.prefix(Int(stream.total_out)))
+            flag = 1
+        }
+        #endif
+        var header = Data([flag])
+        for shift in [24,16,8,0] { header.append(UInt8(truncatingIfNeeded:data.count >> shift)) }
+        header.append(data)
+        return header
+    }
+    static func request(_ call:Call,scope:HistoryScope,cookies:[String:String],access:String?) throws -> URLRequest {
+        let login = Passport.clean(cookies)
+        guard scope.primary > 0,login["DedeUserID"] == String(scope.primary),
+              let session = login["SESSDATA"],let csrf = login["bili_jct"],
+              let buvid = login["buvid3"],buvid.utf8.count <= 256,!buvid.contains(",") else { throw Fault.login }
+        let method:String
+        var body = Writer()
+        switch call {
+        case .suggestions(let count):
+            method = "ShareList"
+            body.int(1,min(30,max(1,count)))
+        case .send(let token):
+            guard token.scope == scope,!token.noteOnly,token.receiver > 0,token.receiver != scope.primary,
+                  token.content.utf8.count <= 65_536 else { throw Fault.invalid }
+            method = "SendMsg"
+            var inner = Writer()
+            inner.int(1,scope.primary)
+            inner.int(2,1)
+            inner.int(3,token.receiver)
+            inner.int(5,7)
+            inner.string(6,token.content)
+            inner.int(8,max(0,Int(Date.now.timeIntervalSince1970)))
+            inner.int(16,1)
+            body.bytes(1,inner.data)
+            body.string(5,UUID().uuidString.lowercased())
+        }
+        let base = "https://app.bilibili.com/bilibili.im.interface.v1.ImInterface/"
+        guard let url = URL(string:base + method) else { throw Fault.invalid }
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:15)
+        request.httpMethod = "POST"
+        request.httpShouldHandleCookies = false
+        request.httpBody = try frame(body.data)
+        request.setValue("application/grpc",forHTTPHeaderField:"Content-Type")
+        request.setValue("trailers",forHTTPHeaderField:"TE")
+        request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+        #if canImport(zlib)
+        request.setValue("gzip",forHTTPHeaderField:"grpc-encoding")
+        request.setValue("gzip,identity",forHTTPHeaderField:"grpc-accept-encoding")
+        #else
+        request.setValue("identity",forHTTPHeaderField:"grpc-accept-encoding")
+        #endif
+        // Keep the current account's credentials on the fixed first-party
+        // service. HD authorization is optional and is never a cookie.
+        let header = "buvid3=" + buvid + "; SESSDATA=" + session + "; bili_jct=" + csrf + "; DedeUserID=" + String(scope.primary)
+        request.setValue(header,forHTTPHeaderField:"Cookie")
+        request.setValue(buvid,forHTTPHeaderField:"buvid")
+        request.setValue("BiliPai-iOS",forHTTPHeaderField:"User-Agent")
+        let app = "android_hd",build = 2001100
+        var metadata = Writer()
+        if let access,!access.isEmpty {
+            guard access.utf8.count <= 1024,access.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Fault.login }
+            metadata.string(1,access)
+            request.setValue("identify_v1 " + access,forHTTPHeaderField:"authorization")
+        }
+        metadata.string(2,app)
+        metadata.string(3,"android")
+        metadata.int(4,build)
+        metadata.string(5,"master")
+        metadata.string(6,buvid)
+        metadata.string(7,"android")
+        var device = Writer()
+        device.int(1,5)
+        device.int(2,build)
+        device.string(3,buvid)
+        device.string(4,app)
+        device.string(5,"android")
+        device.string(7,"master")
+        device.string(13,"2.0.1")
+        var fawkes = Writer()
+        fawkes.string(1,app)
+        fawkes.string(2,"prod")
+        fawkes.string(3,String(UUID().uuidString.lowercased().prefix(8)))
+        var locale = Writer(),language = Writer()
+        language.string(1,"zh")
+        language.string(2,"Hans")
+        language.string(3,"CN")
+        locale.bytes(1,language.data)
+        locale.bytes(2,language.data)
+        locale.string(3,"Asia/Shanghai")
+        var network = Writer()
+        network.int(1,1)
+        request.setValue(metadata.base64,forHTTPHeaderField:"x-bili-metadata-bin")
+        request.setValue(device.base64,forHTTPHeaderField:"x-bili-device-bin")
+        request.setValue(fawkes.base64,forHTTPHeaderField:"x-bili-fawkes-req-bin")
+        request.setValue(network.base64,forHTTPHeaderField:"x-bili-network-bin")
+        request.setValue(locale.base64,forHTTPHeaderField:"x-bili-locale-bin")
+        return request
+    }
+    static func fetch(_ request:URLRequest,using session:URLSession) async throws -> Data {
+        try Task.checkCancellation()
+        let (bytes,raw) = try await session.bytes(for:request,delegate:VideoActionSessionDelegate())
+        let task = bytes.task
+        defer { task.cancel() }
+        func accept(_ response:HTTPURLResponse) throws {
+            guard response.url == request.url else { throw Fault.invalid }
+            switch response.statusCode {
+            case 200:break
+            case 401:throw Fault.login
+            case 403,412,429:throw Fault.rejected(response.statusCode)
+            default:throw Fault.invalid
+            }
+            if let status = response.value(forHTTPHeaderField:"grpc-status"),status != "0" {
+                let message = response.value(forHTTPHeaderField:"grpc-message")?.removingPercentEncoding ?? ""
+                let code = Int(message)
+                if status == "16" || (status == "2" && code == -101) { throw Fault.login }
+                if status == "7" { throw Fault.rejected(403) }
+                if status == "8" { throw Fault.rejected(429) }
+                if status == "3" { throw Fault.rejected(-400) }
+                if status == "2",let code,[-111,-352,-400,-403,-404,-412,-509].contains(code) {
+                    throw Fault.rejected(code)
+                }
+                throw Fault.invalid
+            }
+            guard let mime = response.mimeType?.lowercased(),
+                  ["application/grpc","application/grpc+proto"].contains(mime),
+                  response.expectedContentLength <= Int64(limit + 5) else { throw Fault.invalid }
+        }
+        guard let first = raw as? HTTPURLResponse else { throw Fault.invalid }
+        try accept(first)
+        return try await withTaskCancellationHandler(operation:{
+            var frame = Data()
+            for try await byte in bytes {
+                if frame.count % 4096 == 0 { try Task.checkCancellation() }
+                guard frame.count < limit + 5 else { throw Fault.invalid }
+                frame.append(byte)
+            }
+            try Task.checkCancellation()
+            let final = (task.response as? HTTPURLResponse) ?? first
+            try accept(final)
+            // URLSession may hide HTTP/2 trailers. A missing status alone
+            // cannot acknowledge a send. Require a single frame and msg_key.
+            let encoding = final.value(forHTTPHeaderField:"grpc-encoding") ?? first.value(forHTTPHeaderField:"grpc-encoding")
+            let data = try DanmakuGRPC.unframe(frame,encoding:encoding)
+            guard data.count <= limit else { throw Fault.invalid }
+            return data
+        },onCancel:{ task.cancel() })
+    }
+}
+
+// A card and its optional note have separate acknowledgements. Only a
+// positive card receipt creates a one-use permit for the matching text.
+private struct VideoMessageDelivery {
+    private struct Key:Hashable {
+        let scope:HistoryScope
+        let receiver:Int
+        let aid:Int
+        init(_ token:VideoMessageShare.Token) {
+            scope = token.scope
+            receiver = token.receiver
+            aid = token.aid
+        }
+    }
+    private struct Permit:Equatable {
+        let key:Key
+        let card:Data
+        let note:Data
+        init(_ token:VideoMessageShare.Token) {
+            key = Key(token)
+            card = Data(SHA256.hash(data:Data(token.content.utf8)))
+            note = Data(SHA256.hash(data:Data(token.note.utf8)))
+        }
+    }
+    private var active:[Key:UUID] = [:]
+    private var permits:[UUID:Permit] = [:]
+    private var claimed = Set<UUID>()
+
+    mutating func begin(_ token:VideoMessageShare.Token,note:Bool) -> Bool {
+        let key = Key(token)
+        guard token.noteOnly == note,token.id != token.attempt,!claimed.contains(token.attempt),
+              active[key] == nil,key.scope.primary > 0,key.receiver > 0,key.receiver != key.scope.primary,
+              key.aid > 0,CacheJob.validBV(token.bv),token.url.scheme == "https",
+              token.url.host == "www.bilibili.com",token.url.path == "/video/" + token.bv,
+              token.url.user == nil,token.url.password == nil,token.url.port == nil,token.url.fragment == nil,
+              token.content.utf8.count <= 65_536,token.note.utf16.count <= 100,
+              token.note == token.note.trimmed,!token.note.utf8.contains(0),
+              let card = try? Wire(data:Data(token.content.utf8)),
+              card["source"].actionCount.intValue == 5,card["id"].text == String(key.aid),
+              card["url"].text == token.url.absoluteString,!card["title"].text.trimmed.isEmpty else { return false }
+        if note {
+            guard !token.note.isEmpty,permits[token.id] == Permit(token) else { return false }
+            permits[token.id] = nil
+        } else {
+            guard claimed.insert(token.id).inserted else { return false }
+        }
+        claimed.insert(token.attempt)
+        active[key] = token.attempt
+        return true
+    }
+    mutating func finish(_ token:VideoMessageShare.Token,result:VideoMessageShare.Result) {
+        let key = Key(token)
+        guard active[key] == token.attempt else { return }
+        active[key] = nil
+        guard !token.note.isEmpty else { return }
+        switch result {
+        case .sent(let value) where !token.noteOnly && value > 0:
+            permits[token.id] = Permit(token)
+        case .rejected where token.noteOnly:
+            permits[token.id] = Permit(token)
+        default:break
+        }
     }
 }
 
@@ -863,6 +1214,100 @@ actor Service {
         return try MemberFollow.relation(Wire(data:data),mid:key.mid)
     }
 
+    private var videoMessages = VideoMessageDelivery()
+
+    // Save no credentials in a draft. Re-read the selected primary profile
+    // before and after each await, even if history is assigned to someone else.
+    private func messageAccess(_ scope:HistoryScope,version:Int) throws -> String? {
+        try Task.checkCancellation()
+        guard generation == version,!UserDefaults.standard.bool(forKey:"privateMode") else {
+            throw MessageCardRPC.Fault.changed
+        }
+        let vault = try SessionVault.read()
+        guard scope.primary > 0,vault.active == scope.primary,vault.scope == scope,
+              let profile = vault.entries.first(where:{ $0.user.id == scope.primary }),
+              cookies["DedeUserID"] == String(scope.primary) else { throw MessageCardRPC.Fault.changed }
+        guard let session = cookies["SESSDATA"],!session.isEmpty,session == profile.values["SESSDATA"],
+              let csrf = cookies["bili_jct"],!csrf.isEmpty,csrf == profile.values["bili_jct"]
+        else { throw MessageCardRPC.Fault.login }
+        return profile.hdAccess
+    }
+
+    func videoShareTargets(_ scope:HistoryScope,size:Int = 5) async throws -> [VideoMessageShare.Recipient] {
+        let version = generation
+        let count = min(30,max(1,size))
+        do {
+            let access = try messageAccess(scope,version:version)
+            let request = try MessageCardRPC.request(.suggestions(count),scope:scope,cookies:cookies,access:access)
+            let data = try await MessageCardRPC.fetch(request,using:http)
+            _ = try messageAccess(scope,version:version)
+            return try MessageCardRPC.recipients(data,owner:scope.primary,count:count)
+        } catch is CancellationError { throw CancellationError() }
+        catch MessageCardRPC.Fault.changed { throw CancellationError() }
+        catch MessageCardRPC.Fault.login { throw Failure("请重新登录后读取分享联系人",-101) }
+        catch MessageCardRPC.Fault.rejected(let code) { throw Failure("推荐联系人请求未获批准",code) }
+        catch {
+            if Task.isCancelled || generation != version || UserDefaults.standard.bool(forKey:"privateMode") {
+                throw CancellationError()
+            }
+            throw Failure("暂时无法读取推荐联系人")
+        }
+    }
+
+    func sendVideoCard(_ token:VideoMessageShare.Token) async -> VideoMessageShare.Result {
+        await sendVideoPart(token,note:false)
+    }
+    func sendVideoNote(_ token:VideoMessageShare.Token) async -> VideoMessageShare.Result {
+        await sendVideoPart(token,note:true)
+    }
+    private func sendVideoPart(_ token:VideoMessageShare.Token,note:Bool) async -> VideoMessageShare.Result {
+        guard videoMessages.begin(token,note:note) else { return .stale }
+        let version = generation
+        var result:VideoMessageShare.Result = .stale
+        defer { videoMessages.finish(token,result:result) }
+        do {
+            let access = try messageAccess(token.scope,version:version)
+            if note {
+                // MessageRepository.sendTextMessage sends only the user's
+                // optional note. It can never stand in for the video card.
+                let form = ["msg[sender_uid]":String(token.scope.primary),
+                            "msg[receiver_id]":String(token.receiver),"msg[receiver_type]":"1",
+                            "msg[msg_type]":"1","msg[content]":try Letter.payload(token.note),
+                            "msg[dev_id]":Self.deviceID,"msg[new_face_version]":"1",
+                            "msg[timestamp]":String(Int(Date.now.timeIntervalSince1970))]
+                try Task.checkCancellation()
+                result = .uncertain
+                let reply = try await exchange(.sendMsg,form,videoAction:true)
+                _ = try messageAccess(token.scope,version:version)
+                let root = try Wire(data:reply.0)
+                let data = root["data"]
+                guard let code = VideoMutation.responseCode(root) else { return result }
+                if code == -101 || code == -111 { result = .loginRequired; return result }
+                if code != 0 {
+                    if !data["msg_key"].exists { result = .rejected }
+                } else if let key = data["msg_key"].actionCount.intValue,key > 0,
+                          data["key_hit_infos"]["toast"].text.trimmed.isEmpty {
+                    result = .sent(key)
+                }
+            } else {
+                let request = try MessageCardRPC.request(.send(token),scope:token.scope,cookies:cookies,access:access)
+                try Task.checkCancellation()
+                result = .uncertain
+                let reply = try await MessageCardRPC.fetch(request,using:http)
+                _ = try messageAccess(token.scope,version:version)
+                result = .sent(try MessageCardRPC.receipt(reply))
+            }
+        } catch MessageCardRPC.Fault.login { result = .loginRequired }
+        catch MessageCardRPC.Fault.rejected(_) { result = .rejected }
+        catch MessageCardRPC.Fault.changed { result = .stale }
+        catch {
+            // Connection loss, cancellation or a malformed acknowledgement
+            // after POST never grants another attempt at the same message.
+        }
+        if generation != version { result = .stale }
+        return result
+    }
+
     private var videoShares = VideoShareDelivery()
     func shareVideoDynamic(_ token:VideoDynamicShare.Token) async -> VideoDynamicShare.Result {
         let scope = token.target.scope
@@ -958,6 +1403,13 @@ actor Service {
         else { response = try await request(api,fields,signed:signed) }
         try validateSession(scope,version:requestGeneration,writing:api.post)
         return response
+    }
+    // Bind the entire picker load, including optional profile lookups,
+    // to the original account. scopedRequest also checks each individual GET.
+    func requireVideoRecipientSession(_ scope:HistoryScope,version:Int) throws {
+        guard scope.primary > 0,!UserDefaults.standard.bool(forKey:"privateMode")
+        else { throw CancellationError() }
+        try validateSession(scope,version:version)
     }
     private func validateSession(_ scope:HistoryScope,version:Int,writing:Bool = false) throws {
         try Task.checkCancellation()

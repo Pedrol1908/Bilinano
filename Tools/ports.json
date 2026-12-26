@@ -1052,6 +1052,9 @@
     "app/src/main/java/com/android/purebilibili/feature/message/feed/SystemNoticeContentPolicy.kt"
   ],
   "Mail.swift Inbox.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/share/VideoSharePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/share/ContentSharePayload.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/MessageManagementRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/message/ChatViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/message/ChatMessageMutationPolicy.kt",
@@ -1063,7 +1066,13 @@
     "app/src/main/java/com/android/purebilibili/data/repository/AccountLedgerRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/AccountLedgerResponse.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/AccountLoginActivityResponse.kt",
-    "app/src/main/java/com/android/purebilibili/data/repository/AccountLoginActivityRepository.kt"
+    "app/src/main/java/com/android/purebilibili/data/repository/AccountLoginActivityRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/share/ContentMessageShareSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/share/VideoShareToFollowingDialog.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageShareGrpcRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/MessageUserInfoLoader.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/MessageShareGrpcRepositoryTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/share/ContentSharePolicyTest.kt"
   ],
   "LoginApp.swift": [
     "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
@@ -1150,11 +1159,19 @@
     "app/src/main/java/com/android/purebilibili/feature/download/FeedBatchDownload.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/DanmakuContentRepository.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/LiveRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/share/VideoSharePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/share/ContentSharePayload.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicCreateModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoDynamicShareRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/share/ContentDynamicShareSheet.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageRepository.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageSendPayloadFactory.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/MessageResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/share/ContentMessageShareSheet.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageShareGrpcRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/MessageUserInfoLoader.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginRiskPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/login/LoginViewModel.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/LoginActivityRequestPolicy.kt",
@@ -1175,7 +1192,9 @@
     "app/src/test/java/com/android/purebilibili/core/store/VideoDetailHeaderSettingsTest.kt",
     "app/src/test/java/com/android/purebilibili/core/network/DynamicApiContractTest.kt",
     "app/src/test/java/com/android/purebilibili/data/model/response/DynamicCreateModelsTest.kt",
-    "app/src/test/java/com/android/purebilibili/feature/share/ContentSharePolicyTest.kt"
+    "app/src/test/java/com/android/purebilibili/feature/share/ContentSharePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/MessageShareGrpcRepositoryTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/share/VideoSharePolicyTest.kt"
   ],
   "DashPolicy.swift TrackControls.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/VideoQuality.kt",
@@ -1419,7 +1438,11 @@
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt",
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentMediaPolicy.kt",
     "app/src/main/java/com/android/purebilibili/navigation3/VideoDetailFreeDragReturn.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageRepository.kt",
     "core-data/src/main/java/com/android/purebilibili/data/model/response/ResponseModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/share/ContentMessageShareSheet.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/MessageShareGrpcRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/message/MessageUserInfoLoader.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/NextContinuationPreheater.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
