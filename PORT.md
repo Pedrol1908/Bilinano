@@ -1,8 +1,12 @@
-# BiliPai 0.15.4 与 iOS 0.8.55 源码功能对照
+# BiliPai 0.15.5 与 iOS 0.8.55 源码功能对照
 
-上游为 [jay3-yy/BiliPai 的 55c583e](https://github.com/jay3-yy/BiliPai/tree/55c583e2806c815fc9c4e72f2dceb0dbca7de20b)，版本 0.15.4（697）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
+上游为 [jay3-yy/BiliPai 的 0343aa5](https://github.com/jay3-yy/BiliPai/tree/0343aa5041362953f77d499b42593b95996095f8)，版本 0.15.5（700）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
 ## 0.8.55 源码进度
+
+[上游 697 至 700](https://github.com/jay3-yy/BiliPai/compare/55c583e2806c815fc9c4e72f2dceb0dbca7de20b...0343aa5041362953f77d499b42593b95996095f8) 涉及 11 个提交，含播放地址恢复、投屏、竖屏、楼中楼、听视频、直播过滤、导航和 Android 构建变动。子模块与来源映射基于 700，功能仍逐项移植。
+
+- 按 `PlayUrlCachePolicy.isPlayUrlDeadlineExpired` 和 `VideoPlaybackViewModel.recoverPlaybackSource` 处理播放失败与停滞。HTTP 403 且视频或音频地址的实际 deadline 已到，优先重新获取一次播放地址，保留当前时间、画质、语言和播放意图。已过期地址不记作缺失文件。重取后再次失败沿用普通回退，身份验证和平台限制优先。尚未实测长时间后台、音轨单独到期与重复 403。
 
 本阶段按要求集中写源码，尚未编译和运行测试。上次设备编译为 0.8.54。新增的回归用例留待集中验证。
 

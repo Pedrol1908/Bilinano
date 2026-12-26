@@ -1390,13 +1390,15 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferRuntime.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRegionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/cache/PlayUrlCachePolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCdnFallbackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackStallRecoveryPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnTransferPolicyTest.kt",
-    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicyTest.kt"
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/cache/PlayUrlCachePolicyTest.kt"
   ],
   "Transport.swift PlaybackUI.swift": [
     "app/src/main/java/com/android/purebilibili/core/store/player/PlayerSettingsStore.kt",
@@ -1526,6 +1528,7 @@
     "core-player/src/main/java/com/android/purebilibili/core/player/PlayerErrorRecoveryPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/cache/PlayUrlCachePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuSegmentWindowPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/util/VideoScreenshotUtils.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoScreenshotSharePrompt.kt",

@@ -11333,5 +11333,28 @@ func checkFrameNoteHandoff() {
 }
 checkFrameNoteHandoff()
 
+do {
+    func expired(_ status:Int,_ first:String?,_ second:String? = nil,at now:Int64 = 100_000) -> Bool {
+        func route(_ query:String?) -> URL? { query.flatMap { URL(string:"https://example.org/play?" + $0) } }
+        return SourceRecovery.expired(status:status,video:route(first),audio:route(second),nowMS:now)
+    }
+    check(expired(403,"foo=1&deadline=100") && !expired(403,"deadline=100",at:99_999),
+          "signed media expires exactly at its deadline, not at the cache margin")
+    check(expired(403,"deadline=101","deadline=99") && expired(403,nil,"deadline=1"),
+          "audio or video expiry refreshes the selected playback pair")
+    check(!expired(403,"deadline=0&deadline=-1&deadline=x","deadline=9223372036854776") &&
+          expired(403,"deadline=bad&deadline=10") && !expired(403,"deadline=101&deadline=10"),
+          "ignore invalid or overflowing deadlines, then take the first valid field per URL")
+    check(!expired(401,"deadline=1") && !expired(404,"deadline=1") &&
+          !expired(403,"xdeadline=1&Deadline=1"),"only a matching 403 can fast refresh")
+    var chain = SourceRecovery()
+    check(chain.renewExpired() && !chain.renewExpired() &&
+          chain.next(.network,quality:80,choices:[64,80],audioOnly:false) == .lower(64),
+          "a refreshed URL cannot loop on repeated expiry")
+    var regular = SourceRecovery()
+    check(regular.next(.network,quality:80,choices:[64],audioOnly:false) == .refresh &&
+          !regular.renewExpired(),"ordinary and expiry recovery share the refresh allowance")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

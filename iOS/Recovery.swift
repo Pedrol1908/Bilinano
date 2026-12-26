@@ -245,6 +245,30 @@ struct SourceRecovery {
     private var refreshed = false
     private var reduced = false
 
+    // PlayUrlCachePolicy.isPlayUrlDeadlineExpired checks the real expiry,
+    // not the earlier safety margin used to evict a cached playurl response.
+    static func expired(status:Int,video:URL?,audio:URL?,nowMS:Int64) -> Bool {
+        guard status == 403 else { return false }
+        for url in [video,audio].compactMap({ $0 }) {
+            guard let raw = URLComponents(url:url,resolvingAgainstBaseURL:false)?.percentEncodedQuery else { continue }
+            for pair in raw.split(separator:"&") {
+                let fields = pair.split(separator:"=",maxSplits:1,omittingEmptySubsequences:false)
+                guard fields.count == 2,fields[0] == "deadline",let value = Int64(fields[1]),
+                      value > 0,value <= Int64.max/1000 else { continue }
+                if nowMS >= value * 1000 { return true }
+                break
+            }
+        }
+        return false
+    }
+    // The expiry fast path and the ordinary last-resort refresh share one
+    // attempt per source. The next 403 can still try mirrors or lower quality.
+    mutating func renewExpired() -> Bool {
+        guard !refreshed else { return false }
+        refreshed = true
+        return true
+    }
+
     // Only media I/O failures may initiate a new playurl request. Authentication
     // and interactive verification are user actions.
     static let causeLimit = 8

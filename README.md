@@ -2,9 +2,11 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.15.4（697）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.15.5（700）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
 
 ## 播放页开发中的源码
+
+上游来源更新至 0.15.5（700）。在线音视频地址到期又收到 HTTP 403 时，优先重新获取地址并保留进度，避免在同时过期的线路间来回切换。
 
 播放页简介和评论可返回顶部。评论数量优先显示当前视频的最新接口结果，包括零条。子回复发出后在末尾暂存，翻页或切换排序时按回复编号合并。
 
@@ -1417,7 +1419,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/55c583e2806c815fc9c4e72f2dceb0dbca7de20b) 固定到 [jay3-yy/BiliPai 的 55c583e](https://github.com/jay3-yy/BiliPai/commit/55c583e2806c815fc9c4e72f2dceb0dbca7de20b)（0.15.4，697）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/0343aa5041362953f77d499b42593b95996095f8) 固定到 [jay3-yy/BiliPai 的 0343aa5](https://github.com/jay3-yy/BiliPai/commit/0343aa5041362953f77d499b42593b95996095f8)（0.15.5，700）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

@@ -3165,15 +3165,26 @@ private final class StereoTap {
 
     // Both callers check the current item pair and platform refusals after
     // awaiting AVFoundation. Only the track that triggered this recovery counts.
-    private func rememberMissing(main:MissingMediaFiles.Report?,separate:MissingMediaFiles.Report?) {
+    @discardableResult private func rememberMissing(main:MissingMediaFiles.Report?,separate:MissingMediaFiles.Report?) -> Bool {
         guard !offline,!live,!usingProjection,!storySwitching,storyPrompt == nil,
-              let library,owner == library.account?.id,historyScope == library.historyScope else { return }
+              let library,owner == library.account?.id,historyScope == library.historyScope else { return false }
+        let forbidden = main?.code == 403 || separate?.code == 403
+        if forbidden,!compatible,let media = source,streams != nil,
+           SourceRecovery.expired(status:403,video:videoHosts.first,audio:audioHosts.first,
+                                  nowMS:Int64(Date.now.timeIntervalSince1970*1000)) {
+            // An expired signature is not a missing file, even after a
+            // previous refresh. Do not cool down the CDN for that response.
+            guard !library.privacy.locked,recovery.renewExpired() else { return false }
+            refreshSource(media,expired:true)
+            return true
+        }
         missingMedia.record(main:main,separate:separate,video:videoHosts.first,audio:audioHosts.first,listen:audioOnly)
         if !audioOnly,let item = source?.key,let scope = historyScope {
             let now = ProcessInfo.processInfo.systemUptime
             if main != nil { cdnHealth.failed(videoHosts.first,item:item,session:scope.session,now:now) }
             if separate != nil { cdnHealth.failed(audioHosts.first,item:item,session:scope.session,now:now) }
         }
+        return false
     }
 
     private func stopForRefusal(videoStatus:Int,audioStatus:Int) -> Bool {
@@ -3214,7 +3225,7 @@ private final class StereoTap {
             self.busy = false
             guard !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
             if SourceRecovery.classify(status:0,error:error) != .denied {
-                self.rememberMissing(main:video ? picture : nil,separate:sound ? secondary : nil)
+                if self.rememberMissing(main:video ? picture : nil,separate:sound ? secondary : nil) { return }
             }
             self.clearFailureObservers()
             self.handleFailure(video:video,sound:sound,error:error,status:video ? videoStatus : audioStatus)
@@ -3417,7 +3428,8 @@ private final class StereoTap {
         busy = false; ready = false; buffering = false
     }
 
-    private func refreshSource(_ media:Media) {
+    private func refreshSource(_ media:Media,expired:Bool = false) {
+        let expectedScope = historyScope
         let token = iteration
         let qn = quality > 0 ? quality : 80
         let selected = language
@@ -3428,15 +3440,21 @@ private final class StereoTap {
         player.pause(); sound.pause()
         playing = false; ready = false; buffering = false; busy = true
         stage = "refresh"
-        recoveryHint = "正在重新获取播放地址"
+        recoveryHint = expired ? "播放地址已过期，正在重新获取" : "正在重新获取播放地址"
+        refreshWork?.cancel()
         refreshWork = Task { [weak self] in
             do {
                 try Task.checkCancellation()
-                guard self?.iteration == token,self?.library?.account?.id == expectedUser else { throw Failure("账号已更换，请重新打开视频") }
+                guard self?.iteration == token,self?.library?.account?.id == expectedUser,
+                      self?.library?.historyScope == expectedScope,self?.historyScope == expectedScope,
+                      self?.library?.privacy.locked == false else { throw Failure("播放会话已变化，请重新打开视频") }
                 let updated = try await Service.shared.streams(for:media,quality:qn,language:selected)
                 try Task.checkCancellation()
                 guard let self,self.iteration == token,self.player.currentItem === expected,self.source?.key == media.key else { return }
-                guard self.library?.account?.id == expectedUser else { throw Failure("账号已更换，请重新打开视频") }
+                guard self.library?.account?.id == expectedUser,self.historyScope == expectedScope,
+                      self.library?.historyScope == expectedScope,self.library?.privacy.locked == false else {
+                    throw Failure("播放会话已变化，请重新打开视频")
+                }
                 self.streams = updated
                 if !updated.languages.isEmpty { self.languages = updated.languages }
                 self.busy = false
@@ -3678,8 +3696,8 @@ private final class StereoTap {
                 // A pause or a new seek during the log read supersedes this sample.
                 self.watchPlayback(main)
             } else {
-                if self.reopenWarmPair(video:video,sound:!video,status:status,network:!outputMissing) { return }
-                self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary)
+                if status != 403,self.reopenWarmPair(video:video,sound:!video,status:status,network:!outputMissing) { return }
+                if self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary) { return }
                 guard !self.retryMedia(video:video,sound:!video) else { return }
                 // Losing output on a running timeline is not a URL timeout.
                 let fallback:NSError = outputMissing
