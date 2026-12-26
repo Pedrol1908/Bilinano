@@ -91,11 +91,11 @@ private final class StereoTap {
                 guard frames.pointee > 0 else { return } // retain the end-of-stream flags
                 StereoTap.instance(tap).process(buffers,frames:frames.pointee)
             })
-        var tap:Unmanaged<MTAudioProcessingTap>?
+        var tap:MTAudioProcessingTap?
         let status = MTAudioProcessingTapCreate(kCFAllocatorDefault,&callbacks,
             kMTAudioProcessingTapCreationFlag_PostEffects,&tap)
         guard status == noErr,let tap else { retained.release(); return nil }
-        return tap.takeRetainedValue()
+        return tap
     }
 }
 
