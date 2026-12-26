@@ -13241,5 +13241,59 @@ func playbackCDN915() {
 }
 playbackCDN915()
 
+
+
+func checkPlaybackLifetime916() {
+    typealias Policy = PlaybackLifetimePolicy
+    let scope = HistoryScope(primary:16),player = UUID(),pair = UUID(),detail = UUID(),route = UUID()
+    let now = Date(timeIntervalSince1970:101)
+    func identity(_ key:String = "BV1234567890#18",owner:HistoryScope? = nil,item:UUID? = nil,
+                  tracks:UUID? = nil,page:UUID? = nil,output:UUID? = nil,window:String = "one",
+                  seek:UInt = 0,delay:TimeInterval = 45) -> Policy.Identity {
+        .init(media:key,scope:owner ?? scope,player:item ?? player,pair:tracks ?? pair,
+              detail:page ?? detail,route:output ?? route,window:window,seek:seek,
+              deadline:now.addingTimeInterval(delay),afterCurrent:false)
+    }
+    func keep(_ background:Bool = false,leaving:Bool = false,requested:Bool = true,moving:Bool = true,
+              waiting:Bool = false,suppressed:Bool = false) -> Bool {
+        Policy.shouldRetain(keep:background,leaving:leaving,requested:requested,moving:moving,
+                            waiting:waiting,suppressed:suppressed)
+    }
+    check(keep() && keep(moving:false,waiting:true) && !keep(moving:false) && !keep(requested:false) &&
+          !keep(true) && !keep(leaving:true) && !keep(suppressed:true),
+          "lifecycle retains only active or buffering requests actually paused by the window")
+    let original = identity()
+    func take(_ state:inout Policy,_ current:Policy.Identity?,position:Double = 34.1,
+              stopped:Bool = true,allowed:Bool = true) -> Bool {
+        state.take(current,now:now,position:position,duration:95,stopped:stopped,allowed:allowed)
+    }
+    var session = Policy()
+    session.suspend(original,seconds:34,duration:95)
+    check(take(&session,original) && !take(&session,original),"lifecycle resume is consumed exactly once")
+    session.suspend(original,seconds:34,duration:95)
+    session.discard()
+    check(!take(&session,original),"lifecycle later manual pause revokes a suspended intent")
+    let changed = [identity("BV1234567890#19"),identity(owner:HistoryScope(primary:16)),identity(item:UUID()),
+                   identity(tracks:UUID()),identity(page:UUID()),identity(output:UUID()),identity(window:"two"),
+                   identity(seek:1),identity(delay:35)]
+    for different in changed {
+        session.suspend(original,seconds:34,duration:95)
+        check(!take(&session,different) && !session.pending,"lifecycle session, route, seek, timer or page replaced")
+    }
+    let expired = identity(delay:0)
+    session.suspend(expired,seconds:34,duration:95)
+    check(!take(&session,expired),"lifecycle sleep timer beats resume")
+    session.suspend(original,seconds:34,duration:95)
+    check(!take(&session,original,position:35),"lifecycle native seek is never undone")
+    session.suspend(original,seconds:34,duration:95)
+    check(!take(&session,original,stopped:false),"lifecycle never restarts an already active item")
+    session.suspend(original,seconds:34,duration:95)
+    check(!take(&session,original,allowed:false) && !take(&session,original),"lifecycle suppressed return is final")
+    session.suspend(original,seconds:94.95,duration:95)
+    check(!session.pending && !Policy.eligible(position:.nan,duration:95) &&
+          !Policy.eligible(position:0,duration:.infinity),"lifecycle prevents accidental replay at end")
+}
+checkPlaybackLifetime916()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

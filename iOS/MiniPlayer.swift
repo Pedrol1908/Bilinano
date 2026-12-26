@@ -184,17 +184,23 @@ struct MiniPlayerHost:ViewModifier {
         .onChange(of:library.privacy.locked) { if library.privacy.locked { invalidate() } }
         .onChange(of:library.historyScope) { invalidate() }
         .onChange(of:exitSelection.value) {
+            library.activeVideo?.discardWindowPause()
             library.activeVideo?.applyExitBehavior(exitSelection.value,backgrounded:phase == .background)
             if library.listener.audioOnly {
                 library.listener.applyExitBehavior(exitSelection.value,backgrounded:phase == .background)
             }
         }
         .onChange(of:phase) {
-            guard phase == .background else { return }
-            if library.privacy.enabled { invalidate() }
-            library.activeVideo?.applyExitBehavior(exitSelection.value,backgrounded:true)
-            if library.listener.audioOnly {
-                library.listener.applyExitBehavior(exitSelection.value,backgrounded:true)
+            // Inactive can mean a visible split window or Control Center.
+            // Only a real departure from the foreground owns a pause.
+            if phase == .active {
+                library.activeVideo?.playbackWindowReturned()
+            } else if phase == .background {
+                if library.privacy.enabled { invalidate() }
+                library.activeVideo?.playbackWindowStopped(exitSelection.value)
+                if library.listener.audioOnly {
+                    library.listener.applyExitBehavior(exitSelection.value,backgrounded:true)
+                }
             }
         }
     }

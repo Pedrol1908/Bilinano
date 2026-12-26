@@ -189,6 +189,79 @@ private final class StereoTap {
         return AVPictureInPictureController.isPictureInPictureSupported()
     }
     private var backgroundChoices = PlayerBackgroundChoices()
+    @ObservationIgnored private var windowPause = PlaybackLifetimePolicy()
+    @ObservationIgnored private var windowPauseOutput:[String] = []
+    private var windowPlaybackOutput:[String] {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        guard !outputs.isEmpty,outputs.allSatisfy({ !$0.uid.isEmpty && $0.portType != .airPlay }) else { return [] }
+        return outputs.map { $0.portType.rawValue + "|" + $0.uid }.sorted()
+    }
+    func discardWindowPause() {
+        windowPause.discard()
+        windowPauseOutput = []
+    }
+    private var windowIdentity:PlaybackLifetimePolicy.Identity? {
+        guard !audioOnly,!live,!portraitPager,!inPictureInPicture,!requestingPicture,!detachedPicture,
+              !usingProjection,!player.isExternalPlaybackActive,!dlna.active,!dlna.busy,!interacting,
+              !storySwitching,storyPrompt == nil,story == nil,!interruption.active,
+              !bluetoothResume.pending,foldOwner == nil,displacedIntent == nil,
+              let source,source.kind == .video,source.episode == 0,source.interactive != true,source.cid > 0,
+              seat.ownsDetail,let detail = seat.detail,let library,library.activeVideo === self,
+              !library.privacy.enabled,!library.showLogin,library.sleepFinished == nil,
+              library.pictureOwner == nil,library.mini == nil,
+              let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id,let display,display.player === player,
+              let scene = display.viewIfLoaded?.window?.windowScene,
+              ready,!busy,error == nil,pendingSeek == nil,player.status != .failed,
+              player.currentItem?.status == .readyToPlay,
+              sound.currentItem == nil || sound.currentItem?.status == .readyToPlay
+        else { return nil }
+        return .init(media:source.key,scope:scope,player:iteration,pair:failurePair,detail:detail,
+                     route:outputRevision,window:scene.session.persistentIdentifier,seek:seekRevision,
+                     deadline:countdown,afterCurrent:afterCurrent)
+    }
+    func playbackWindowStopped(_ behavior:PlaybackExitBehavior) {
+        // A second scene can background while this player's window remains
+        // foreground-active. Do not commandeer an unrelated scene's player.
+        if UIApplication.shared.applicationState == .active,
+           display?.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive { return }
+        let keep = sessionExit(behavior).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture)
+        let status = player.timeControlStatus
+        let retain = PlaybackLifetimePolicy.shouldRetain(
+            keep:keep,leaving:!seat.ownsDetail || displacedIntent != nil,requested:requestedPlay,
+            moving:status == .playing && player.rate > 0,waiting:status == .waitingToPlayAtSpecifiedRate,
+            suppressed:interruption.active || bluetoothResume.pending || error != nil)
+        let before = retain ? windowIdentity : nil
+        let outputs = before == nil ? [] : windowPlaybackOutput
+        // pause() invalidates earlier claims, flushes position and stops both
+        // DASH tracks. Only publish an intent after the pause has landed.
+        applyExitBehavior(behavior,backgrounded:true)
+        guard let before,before == windowIdentity,!outputs.isEmpty,outputs == windowPlaybackOutput,
+              !requestedPlay,!playing,player.rate == 0,sound.rate == 0 else { return }
+        windowPause.suspend(before,seconds:player.currentTime().seconds,duration:duration)
+        if windowPause.pending { windowPauseOutput = outputs }
+    }
+    func playbackWindowReturned() {
+        guard windowPause.pending else { return }
+        // Ignore an activation from a different window. The owning window
+        // will receive its own foreground event.
+        if let scene = display?.viewIfLoaded?.window?.windowScene,scene.activationState != .foregroundActive { return }
+        if expireSleepTimer() { discardWindowPause(); return }
+        let session = AVAudioSession.sharedInstance()
+        let allowed = UIApplication.shared.applicationState == .active &&
+            !sessionExit(.read()).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture) &&
+            !session.isOtherAudioPlaying && !windowPauseOutput.isEmpty && windowPauseOutput == windowPlaybackOutput
+        let stopped = !playing && !requestedPlay && !buffering && player.timeControlStatus == .paused &&
+            player.rate == 0 && sound.rate == 0
+        let identity = windowIdentity
+        let current = player.currentTime().seconds
+        let resume = windowPause.take(identity,now:.now,position:current,duration:duration,stopped:stopped,allowed:allowed)
+        windowPauseOutput = []
+        guard resume else { return }
+        // Reuse the current player and its live clock. Do not seek back to
+        // a saved position, override mute or turn up the user's volume.
+        play()
+    }
     var backgroundTarget:PlayerBackgroundChoices.Target? {
         guard !audioOnly,let library,library.activeVideo === self,
               historyScope == library.historyScope,owner == library.account?.id else { return nil }
@@ -203,6 +276,7 @@ private final class StereoTap {
     func changeBackground(_ enabled:Bool?,for target:PlayerBackgroundChoices.Target) {
         guard ready,!busy,error == nil,backgroundTarget == target,library?.privacy.locked == false,
               !inPictureInPicture,!requestingPicture else { return }
+        discardWindowPause()
         backgroundChoices.select(enabled,for:target)
         applyExitBehavior(.read(),backgrounded:UIApplication.shared.applicationState == .background)
     }
@@ -228,6 +302,7 @@ private final class StereoTap {
             pictureFailure = "当前窗口暂时不能启动画中画，请返回播放页重试"
             return
         }
+        discardWindowPause()
         pictureFailure = nil
         requestingPicture = true
         applyExitBehavior(.read())
@@ -315,6 +390,7 @@ private final class StereoTap {
                                               explicit:explicit) else { return false }
         let session = MiniSession(engine:self,scope:scope)
         guard seat.leave(token,to:session.id) else { return false }
+        discardWindowPause()
         invalidateFoldPause()
         interacting = false
         dragPreview = nil
@@ -337,6 +413,7 @@ private final class StereoTap {
     func beginPicture(_ controller:AVPlayerViewController,delegate:NativePlayer.Coordinator) {
         guard controller === display,controller.player === player,player.currentItem != nil,
               validPictureOwner,let library else { return }
+        discardWindowPause()
         if let previous = library.pictureOwner,previous.delegate.engine !== self {
             previous.delegate.engine.stop()
         }
@@ -2690,6 +2767,7 @@ private final class StereoTap {
         refreshStereo()
     }
     private func updateRoute(_ session:AVAudioSession) {
+        discardWindowPause()
         removeStereoTap()
         outputRevision = UUID()
         gainRequest = nil
@@ -4490,6 +4568,7 @@ private final class StereoTap {
             recoveryHint = nil
         }
         if player.timeControlStatus == .playing {
+            if windowPause.pending { discardWindowPause() }
             if bluetoothResume.pending,library?.privacy.locked != false { pause(); return true }
             hasPlayed = true
             requestedTime = clock
@@ -5424,6 +5503,7 @@ private final class StereoTap {
         play()
     }
     func setTimer(_ minutes: Int) {
+        discardWindowPause()
         clearSleepPrompt()
         countdown = minutes > 0 ? Date.now.addingTimeInterval(Double(minutes) * 60) : nil
         sleepMinutes = minutes > 0 ? minutes : nil
@@ -5447,6 +5527,7 @@ private final class StereoTap {
         adjustVolume(0)
     }
     func play() {
+        discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard displacedIntent == nil else { return }
         if UIApplication.shared.applicationState == .background,
@@ -5486,6 +5567,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         if preheated == nil || duration-clock > 1 { cancelPreheat() }
         if storyPrompt != nil || storySwitching { storyPauseVersion &+= 1 }
@@ -5779,6 +5861,7 @@ private final class StereoTap {
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool) {
+        discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard !live, value.isFinite else { return }
         if resumeNotices.origin != nil { resumeNotices = PlaybackResumeNoticePolicy() }
@@ -5975,6 +6058,7 @@ private final class StereoTap {
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false) {
+        discardWindowPause()
         // A new committed page uses the ordinary firstFrame gate. Its loan
         // survives start(), and is retired only by reclaim, discard or stop.
         awaitingPortraitOutput = false
@@ -6320,6 +6404,9 @@ private final class StereoTap {
         case .play,.pause,.toggle:
             let shouldPause = event == .pause || (event == .toggle && (requestedPlay || moving || waiting))
             if shouldPause {
+                // A system Pause can arrive when both tracks are already at
+                // rest because we suspended them. It still revokes resume.
+                if windowPause.pending { discardWindowPause(); return true }
                 guard interruption.active || !PlaybackRemoteIntent.pauseIsNoop(requested:requestedPlay,
                     playing:moving,buffering:waiting) else { return false }
                 pause()

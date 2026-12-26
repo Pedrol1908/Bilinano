@@ -2995,6 +2995,7 @@ struct DetailPlayer: View {
     private func leaveVideo(mini:Bool = false) {
         guard !leavingDetail else { return }
         if mini && !engine.supportsMini { return }
+        if engine.seat.detail == token { engine.discardWindowPause() }
         inlinePlayer.holdForNavigation()
         miniRequest = mini
         leavingDetail = true

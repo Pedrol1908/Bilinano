@@ -2599,5 +2599,12 @@
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRangeRequestTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRegionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlaybackNetworkDiagnosticsTest.kt"
+  ],
+  "PlaybackLifetimePolicy.swift MiniPlayer.swift MiniPlayerPolicy.swift PlaybackUI.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackLifecycleCoordinator.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackLifecycleCoordinatorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt"
   ]
 }

@@ -131,6 +131,8 @@
 
 - 对照 `PlaybackCdnDiagnostics`、`CdnRegionPlugin` 和 `CdnRangeRequest`，手动按顺序测量不同视频节点各 32 KiB，仅接收有效分段响应，十分钟内复用结果。显示 AVPlayer 访问与错误日志中的数值，复制时不带媒体地址。测速协议仅指 URLSession 请求，无法据此推断播放协议。未运行测速、编译或实测。
 
+- 按 `PlaybackLifecycleCoordinator` 和 `PlayerLifecyclePlaybackPolicy` 接入一次性前台恢复。要求同一窗口归属、登录域、媒体与音视频轨、音频输出及计时器状态。不会重载进度、改音量或覆盖用户暂停。直播、听视频和延时释放不在本批，未编译及设备实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
