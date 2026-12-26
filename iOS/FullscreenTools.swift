@@ -154,8 +154,11 @@ import SwiftUI
         if engine.heldRate.locked,let prior = engine.heldRate.previous {
             result.append(action(String(format:"解除锁速 · 恢复 %g×",prior)) { $0.releaseSpeed(force:true) })
         }
-        result.append(UIMenu(title:"播放倍速",children:RateChoices.menu().map { speed in
-            action(String(format:"%g×",speed),checked:engine.rate == speed) { $0.speed(speed) }
+        let rates = RateChoices.display(RateChoices.menu(),current:engine.rate)
+        result.append(UIMenu(title:"播放倍速",children:rates.map { speed in
+            let item = action(String(format:"%g×",speed),checked:engine.rate == speed) { $0.speed(speed) }
+            if engine.rate == speed { item.attributes.insert(.disabled) }
+            return item
         }))
         if !engine.compatible && !engine.usingProjection && !engine.checkingMP4 {
             if !engine.qualities.isEmpty {
@@ -202,13 +205,19 @@ import SwiftUI
         let bullets = UserDefaults.standard.object(forKey:"danmaku") as? Bool ?? true
         result.append(action(bullets ? "关闭弹幕" : "开启弹幕") { _ in UserDefaults.standard.set(!bullets,forKey:"danmaku") })
         if let source = engine.source,engine.episodeGuide.available {
-            let sections = engine.episodeGuide.menuGroups(reverseSeason:engine.reversedSeason)
+            let current = engine.episodeGuide.current(source,collection:true)
+            let sections = engine.episodeGuide.menuGroups(reverseSeason:engine.reversedSeason,recent:engine.recentSeason,current:current)
             let groups:[UIMenuElement] = sections.map { section in
                 let active = engine.episodeGuide.current(source,collection:section.id >= 0)?.id
-                let rows:[UIMenuElement] = section.rows.map { row in
-                    action(row.number + "  " + row.title,checked:row.id == active) {
-                        if active != row.id { $0.selectEpisode(row) }
+                let rows:[UIMenuElement] = section.cards(nested:engine.regularEpisodes).map { card in
+                    let entries:[UIMenuElement] = card.rows.map { row in
+                        let label = card.rows.count > 1 ? row.partTitle : row.number + "  " + row.title
+                        return action(label,checked:row.id == active) {
+                            if active != row.id { $0.selectEpisode(row) }
+                        }
                     }
+                    if entries.count > 1 { return pagedMenu(card.first.item.title,entries) }
+                    return entries[0]
                 }
                 return pagedMenu(section.name,rows)
             }

@@ -242,6 +242,7 @@ struct PlaybackGestures: View {
     @AppStorage("continueParts") private var parts = false
     @AppStorage("continueList") private var list = false
     @AppStorage("continueRelated") private var related = false
+    @AppStorage("weakPlaybackPrompt") private var weakPrompt = true
     @AppStorage("prefetchVideo") private var prefetchVideo = false
     @AppStorage("doubleTapSeek") private var doubleTap = false
     @AppStorage("doubleTapBackwardSeconds") private var backwardSeconds = 0
@@ -305,6 +306,12 @@ struct PlaybackGestures: View {
                 }
             } footer: {
                 Text("关闭后使用系统播放控件。默认折叠时继续播放。开启自动暂停后，只有折叠引起的暂停才会在展开时恢复。切换标签和旋转屏幕不会自动暂停。预览图仅在联网播放时按需获取。")
+            }
+            Section {
+                Toggle("弱网降画质提示",isOn:$weakPrompt)
+                    .accessibilityIdentifier("pai-weak-network-toggle")
+            } footer: {
+                Text("长时间或反复缓冲时提示切换到较低画质，点按后才切换。Wi-Fi 和移动网络分别根据你的选择调整提示频率。")
             }
             MiniPlaybackSettings()
             Section {
@@ -759,11 +766,47 @@ private struct FullScreenChoices:View {
 @MainActor private final class PlayerBulletTap:UITapGestureRecognizer {
     private weak var hits:BulletHitMap?
     private var pending:UUID?
-    func capture(_ touch:UITouch,layer:UIView,engine:Transport) {
+    private weak var buttonLayer:UIView?
+    private weak var buttonPlayer:Transport?
+    private var pressed:BulletHitMap.Press?
+    private var buttonKey:String?
+    private var buttonSeek:UInt = 0
+    private var releasedTime:Double?
+    func capture(_ touch:UITouch,layer:UIView,engine:Transport,allowButton:Bool) {
         cancelCapture()
         hits = engine.bulletHits
+        if allowButton,let press = hits?.captureButton(touch.location(in:layer),at:engine.bulletMediaTime,
+                                                         revision:engine.bullets.revision,size:layer.bounds.size) {
+            pressed = press
+            buttonLayer = layer
+            buttonPlayer = engine
+            buttonKey = engine.source?.key
+            buttonSeek = engine.seekRevision
+            return
+        }
         pending = hits?.capture(touch.location(in:layer),at:engine.bulletTime,
                                 revision:engine.bullets.revision,size:layer.bounds.size)
+    }
+    override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
+        if let pressed,let layer = buttonLayer,let touch = touches.first,!pressed.accepts(touch.location(in:layer)) {
+            cancelCapture()
+        }
+        super.touchesMoved(touches,with:event)
+    }
+    override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
+        if let pressed,let layer = buttonLayer,let engine = buttonPlayer,let touch = touches.first {
+            let point = touch.location(in:layer)
+            releasedTime = hits?.confirmButton(pressed,point:point,at:engine.bulletMediaTime,revision:engine.bullets.revision,
+                                                size:layer.bounds.size,duration:engine.duration)
+        }
+        super.touchesEnded(touches,with:event)
+    }
+    func buttonDestination(layer:UIView,engine:Transport) -> Double? {
+        guard let pressed,let releasedTime,let hits,hits === engine.bulletHits,
+              layer === buttonLayer,engine === buttonPlayer,buttonKey != nil,buttonKey == engine.source?.key,
+              buttonSeek == engine.seekRevision,engine.duration.isFinite,releasedTime < engine.duration,
+              hits.currentButton(pressed,revision:engine.bullets.revision,size:layer.bounds.size) else { return nil }
+        return releasedTime
     }
     func confirm(layer:UIView,engine:Transport) -> BulletSelection? {
         guard let id = pending,let hits,hits === engine.bulletHits,
@@ -772,6 +815,11 @@ private struct FullScreenChoices:View {
         return BulletSelection(id:id,row:row,hits:hits)
     }
     func cancelCapture() {
+        buttonLayer = nil
+        buttonPlayer = nil
+        buttonKey = nil
+        pressed = nil
+        releasedTime = nil
         if let pending { hits?.release(pending) }
         pending = nil
     }
@@ -795,13 +843,15 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let expanded: Bool
     private let portraitAction:Bool
     private let bulletHost:BulletHostState
+    private let basInput:Bool
     private let inlineSpeed:Bool?
     private let windowSwipe:PlayerWindowSwipe?
     private let windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)?
     @AppStorage("phoneExpansion") private var direction = 0
     init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false,
          bulletHost:BulletHostState = BulletHostState(),windowSwipe:PlayerWindowSwipe? = nil,
-         windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil,inlineSpeed:Bool? = nil) {
+         windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil,inlineSpeed:Bool? = nil,basInput:Bool = false) {
+        self.basInput = basInput
         self.inlineSpeed = inlineSpeed
         self.windowSwipe = windowSwipe
         self.windowMove = windowMove
@@ -835,6 +885,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ container:UIViewController,context:Context) {
         guard let controller = Self.native(container) else { return }
+        context.coordinator.basInput = basInput
         context.coordinator.updateInlineSpeed(inlineSpeed == true)
         guard engine.ownsDisplay(controller) else { return }
         controller.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && automaticPicture
@@ -1101,6 +1152,16 @@ struct NativePlayer: UIViewControllerRepresentable {
                 }
             }
         }
+        var basInput = false {
+            didSet { if oldValue && !basInput { tap.cancelCapture() } }
+        }
+        private var canSeekButton:Bool {
+            basInput && !contacts.multiple && pair == nil && inlinePress == nil &&
+                engine.heldRate.previous == nil && !engine.busy && !engine.requestingPicture &&
+                !engine.usingProjection && !engine.player.isExternalPlaybackActive &&
+                engine.story == nil && engine.source?.interactive != true && engine.duration.isFinite &&
+                engine.duration > 0 && UserDefaults.standard.object(forKey:"dmAdvanced") as? Bool != false
+        }
         private var canSelectBullet:Bool {
             engine.ownsDisplay(controller) && engine.ready && !engine.controlsLocked && !engine.inPictureInPicture &&
                 !engine.audioOnly && !engine.live && engine.error == nil && engine.selectedBullet == nil &&
@@ -1111,6 +1172,12 @@ struct NativePlayer: UIViewControllerRepresentable {
         @objc private func tapped() {
             defer { tap.cancelCapture() }
             guard !engine.controlsLocked,engine.storyPrompt == nil else { return }
+            if canSelectBullet,canSeekButton,let layer = layers,
+               layer.window?.windowScene?.activationState == .foregroundActive,
+               let seconds = tap.buttonDestination(layer:layer,engine:engine) {
+                engine.seek(seconds)
+                return
+            }
             if canSelectBullet,let layer = layers,layer.window != nil,
                let selection = tap.confirm(layer:layer,engine:engine) {
                 engine.selectedBullet = selection
@@ -1277,7 +1344,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             if gestureRecognizer === tap {
                 tap.cancelCapture()
                 if canSelectBullet,let layer = layers,layer.window != nil {
-                    tap.capture(touch,layer:layer,engine:engine)
+                    tap.capture(touch,layer:layer,engine:engine,allowButton:canSeekButton)
                 }
             }
             return true

@@ -60,6 +60,23 @@ struct ChapterTap {
 }
 
 // Full-screen choices with an exact native AVLayerVideoGravity equivalent.
+// VideoPlayerSection and VideoSettingsPanel. Mirror the video, not the
+// controls, text, captions or pointer coordinates.
+struct VideoFlip:Equatable,Sendable {
+    var horizontal = false
+    var vertical = false
+    var enabled:Bool { horizontal || vertical }
+    var x:CGFloat { horizontal ? -1 : 1 }
+    var y:CGFloat { vertical ? -1 : 1 }
+    static func available(custom:Bool,ordinary:Bool,remote:Bool,picture:Bool,quality:Int) -> Bool {
+        custom && ordinary && !remote && !picture && ![125,126,129].contains(quality)
+    }
+    func sample(_ source:CGRect) -> CGRect {
+        CGRect(x:horizontal ? 1-source.maxX : source.minX,y:vertical ? 1-source.maxY : source.minY,
+               width:source.width,height:source.height)
+    }
+}
+
 enum FrameMode:Int,CaseIterable,Sendable {
     // Raw values 0–4 keep every stored `fullFrame` preference stable.
     case fit, fill, stretch, width, height, ratio16x9, ratio4x3, original, scaleDown
@@ -631,6 +648,132 @@ enum PlayerFeedback: Equatable, Sendable {
 }
 
 // PlaybackSpeedPolicy.kt. Persist a normalized list and always keep 1× available.
+// WeakNetworkQualityDegradeBanner + WeakNetworkPromptLearningPolicy.
+// Uptime drives playback samples. Only the per-network cooldown uses wall time.
+struct WeakPlayback {
+    enum Link:String,Sendable { case wifi,cellular }
+    enum Outcome { case accepted,manual,dismissed,recovered }
+    enum Reason:Equatable,Sendable { case long,frequent(Int) }
+    struct Scope:Equatable,Sendable {
+        let session:UUID
+        let media:String
+        let quality:Int
+        let link:Link
+    }
+    struct Offer:Equatable,Sendable {
+        let scope:Scope
+        let quality:Int
+        let reason:Reason
+        var id = UUID()
+        func valid(_ current:Scope?,choices:[Int]) -> Bool {
+            current == scope && WeakPlayback.lower(scope.quality,choices) == quality
+        }
+    }
+    // resolveLowerQualityTarget. iOS exposes actual playable DASH tracks,
+    // not the larger list of advertised qualities.
+    static func lower(_ current:Int,_ choices:[Int]) -> Int? {
+        choices.filter { $0 > 0 && $0 < current }.max()
+    }
+    struct Learning:Codable,Equatable {
+        private(set) var score = 0
+        private(set) var strikes = 0
+        private(set) var cooldown:TimeInterval = 0
+        var profile:(minimum:Int,long:Int,window:Int,count:Int,total:Int) {
+            switch score {
+            case ...(-2): return (1000,5500,45000,2,3200)
+            case -1: return (1100,6500,45000,3,3800)
+            case 0: return (1200,7500,45000,3,4500)
+            case 1...2: return (1500,9500,45000,3,6000)
+            case 3...4: return (1800,12000,50000,4,8000)
+            default: return (2200,15000,60000,5,11000)
+            }
+        }
+        mutating func record(_ result:Outcome,now:TimeInterval) {
+            switch result {
+            case .accepted,.manual:
+                score = max(-2,score - (result == .accepted ? 2 : 1))
+                strikes = 0
+                cooldown = 0
+            case .dismissed,.recovered:
+                score = min(6,score + (result == .dismissed ? 2 : 1))
+                strikes = min(5,strikes+1)
+                let minutes = [5,15,30,60][min(3,strikes-1)]
+                cooldown = now + Double(minutes * (result == .dismissed ? 120 : 60))
+            }
+        }
+        static func load(_ link:Link,_ defaults:UserDefaults = .standard) -> Self {
+            guard let data = defaults.data(forKey:"weakPlayback."+link.rawValue),
+                  let value = try? JSONDecoder().decode(Self.self,from:data),
+                  (-2...6).contains(value.score),(0...5).contains(value.strikes),value.cooldown.isFinite else { return Self() }
+            return value
+        }
+        func save(_ link:Link,_ defaults:UserDefaults = .standard) {
+            if let data = try? JSONEncoder().encode(self) { defaults.set(data,forKey:"weakPlayback."+link.rawValue) }
+        }
+    }
+    private struct Stall {
+        var end:Int
+        var duration:Int
+    }
+    private var history:[Stall] = []
+    private var active:Int?
+    private var graceUntil = 0
+    private var playingSince:Int?
+    private var lastStall:Int?
+    private var previous:Int?
+    private var ready = false
+    private(set) var dismissed = false
+    mutating func dismiss() { self = Self(); dismissed = true }
+    mutating func transition(_ now:Int,seek:Bool = false) {
+        active = nil
+        playingSince = nil
+        ready = false
+        graceUntil = max(graceUntil,now + (seek ? 1800 : 1500))
+    }
+    func recovered(_ now:Int) -> Bool {
+        guard let start = playingSince else { return false }
+        return now-start >= 8000
+    }
+    func recent(_ now:Int) -> Bool {
+        guard let lastStall else { return false }
+        return (0...20000).contains(now-lastStall)
+    }
+    // Keep an ongoing stall out of the settled history until READY. Preview
+    // the merged record on every poll so no tick can count its duration twice.
+    mutating func sample(_ now:Int,waiting:Bool,forward:Double,learning:Learning) -> Reason? {
+        guard !dismissed else { return nil }
+        if let previous,now-previous > 2000 || now < previous { transition(now) }
+        previous = now
+        if waiting {
+            playingSince = nil
+            guard ready,now >= graceUntil else { ready = false; active = nil; return nil }
+            guard forward.isFinite,(0...2.5).contains(forward) else { active = nil; return nil }
+            if active == nil { active = now }
+            lastStall = now
+        } else {
+            ready = true
+            if playingSince == nil { playingSince = now }
+        }
+        guard let start = active else { return nil }
+        if !waiting { active = nil }
+        let duration = now-start
+        let profile = learning.profile
+        guard duration >= profile.minimum else { return nil }
+        history.removeAll { now-$0.end > profile.window }
+        var records = history
+        var record = Stall(end:now,duration:duration)
+        if let last = records.last,start-last.end <= 1500 {
+            record.duration += last.duration
+            records.removeLast()
+        }
+        records.append(record)
+        if !waiting { history = records }
+        if duration >= profile.long { return .long }
+        guard records.count >= profile.count,records.reduce(0,{ $0+$1.duration }) >= profile.total else { return nil }
+        return .frequent(records.count)
+    }
+}
+
 enum RateChoices {
     static func parse(_ input:String) -> Float? {
         var raw = input.trimmed
@@ -662,6 +805,12 @@ enum RateChoices {
     }
     static func menu(_ defaults:UserDefaults = .standard) -> [Float] {
         options(defaults.string(forKey:"rateOptions") ?? "",defaults)
+    }
+    // QualityMenu.resolveSpeedSelectionMenuOptions. A temporary rate belongs
+    // in the visible menu only, never in the saved menu or gesture steps.
+    static func display(_ options:[Float],current:Float) -> [Float] {
+        guard current.isFinite,(0.1...8).contains(current),!options.contains(current) else { return options }
+        return (options + [current]).sorted()
     }
     static func nearest(_ value:Float,in options:[Float]) -> Float {
         let target:Float = value.isFinite ? value : 1

@@ -6,7 +6,8 @@ import SwiftUI
 // media time, global opacity, and the same thermal sampling as mode 7.
 private extension BasScene {
     func draw(_ index:Int,ms:Int,in context:GraphicsContext,container:CGSize,stage:CGRect,
-              fontScale:Double,tint:Int?,budget:inout Int,visits:inout Int,world:Double = 1,parent:World = World()) {
+              fontScale:Double,tint:Int?,budget:inout Int,visits:inout Int,
+              start:Double,buttons:inout [BulletHitMap.Button],world:Double = 1,parent:World = World()) {
         guard budget > 0,visits > 0 else { return }
         visits -= 1
         let node = elements[index]
@@ -39,6 +40,36 @@ private extension BasScene {
             if paint.drawsBorder,paint.width*layout.factor*CGFloat(abs(frame.scale*world)) <= 4096 {
                 let style = StrokeStyle(lineWidth:paint.width,lineCap:.butt,lineJoin:.miter,miterLimit:4)
                 layer.stroke(path,with:.color(Color(pai:paint.border).opacity(paint.borderAlpha)),style:style)
+            }
+            return
+        }
+        if node.button {
+            guard budget >= 2 else { return }
+            let size = CGFloat(min(256,max(0.01,frame.font * fontScale)))
+            let rgba = Color(pai:tint ?? Int(node.number("textColor")))
+            let text = Text(verbatim:frame.text).font(.system(size:size,weight:.regular))
+                .foregroundColor(rgba.opacity(min(1,max(0,node.number("textAlpha",1)))))
+            let resolved = layer.resolve(text)
+            let glyphs = resolved.measure(in:CGSize(width:4096,height:2048))
+            guard let layout = node.buttonLayout(frame,glyphs:glyphs,stage:stage,tint:tint) else { return }
+            budget -= 2
+            let box = CGSize(width:glyphs.width+40,height:glyphs.height+20)
+            if !layout.visible.isEmpty {
+                var button = layer
+                button.translateBy(x:layout.rect.minX,y:layout.rect.minY)
+                button.scaleBy(x:CGFloat(frame.scale),y:CGFloat(frame.scale))
+                let fill = Color(pai:Int(node.number("fillColor",16777215)))
+                    .opacity(min(1,max(0,node.number("fillAlpha",1))))
+                button.fill(Path(roundedRect:CGRect(origin:.zero,size:box),cornerRadius:3),with:.color(fill))
+                button.draw(resolved,in:CGRect(origin:CGPoint(x:20,y:10),size:glyphs))
+                buttons.append(.init(scene:hitIdentity,node:index,rect:layout.visible,start:start,
+                                     end:start+Double(node.duration)/1000,milliseconds:layout.destination,label:layout.label))
+            }
+            let basis = parent.placing(frame,box:box,anchorX:0,anchorY:0)
+            for child in node.children {
+                draw(child,ms:ms,in:layer,container:box,stage:stage,fontScale:fontScale,
+                     tint:tint,budget:&budget,visits:&visits,start:start,buttons:&buttons,
+                     world:world * frame.scale,parent:basis)
             }
             return
         }
@@ -92,7 +123,8 @@ private extension BasScene {
         // and world axes, without flattening its descendants into the filter.
         for child in node.children {
             draw(child,ms:ms,in:layer,container:box,stage:stage,fontScale:fontScale,
-                 tint:tint,budget:&budget,visits:&visits,world:world * frame.scale,parent:basis)
+                 tint:tint,budget:&budget,visits:&visits,start:start,buttons:&buttons,
+                 world:world * frame.scale,parent:basis)
         }
     }
 }
@@ -103,11 +135,16 @@ struct AdvancedBulletCanvas:View,Equatable {
     let options:BulletOptions
     let media:Double
     let videoBounds:CGRect
+    let hits:BulletHitMap?
+    let owner:UUID?
+    let issued:UInt64
+    let showButtons:Bool
     let scale:Double
 
     // The same frozen time in the same prepared window has identical rows.
     // Avoid traversing the path arrays or repainting on ordinary-only pulses.
     nonisolated static func == (lhs:Self,rhs:Self) -> Bool {
+        lhs.hits === rhs.hits && lhs.owner == rhs.owner && lhs.showButtons == rhs.showButtons &&
         lhs.revision == rhs.revision && lhs.options == rhs.options && lhs.media == rhs.media &&
             lhs.videoBounds == rhs.videoBounds && lhs.scale == rhs.scale
     }
@@ -120,6 +157,7 @@ struct AdvancedBulletCanvas:View,Equatable {
             let bounds = valid ? videoBounds : CGRect(origin:.zero,size:size)
             let font = Font.system(size:AdvancedDanmaku.fontSize(scale:scale),weight:.medium)
             context.clip(to:Path(bounds))
+            var buttons:[BulletHitMap.Button] = []
             var remaining = 48,visits = 192
             for row in rows where row.bas != nil {
                 guard remaining > 0,visits > 0 else { break }
@@ -127,8 +165,13 @@ struct AdvancedBulletCanvas:View,Equatable {
                 else { continue }
                 for root in scene.roots {
                     scene.draw(root,ms:ms,in:context,container:bounds.size,stage:bounds,
-                               fontScale:scale.isFinite ? min(2,max(0.3,scale)) : 1,tint:row.basOverride,budget:&remaining,visits:&visits)
+                               fontScale:scale.isFinite ? min(2,max(0.3,scale)) : 1,tint:row.basOverride,budget:&remaining,visits:&visits,
+                               start:row.start,buttons:&buttons)
                 }
+            }
+            if let owner {
+                hits?.publishButtons(showButtons ? buttons : [],media:media,issued:issued,
+                                     revision:revision,size:size,owner:owner)
             }
             for row in rows {
                 guard let spec = row.advanced else { continue }

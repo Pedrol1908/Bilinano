@@ -276,7 +276,7 @@ private struct DanmakuCanvas:View {
         let media = pulse.specialTime(moving:state.motion,jump:state.jump,media:clock.media)
         BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.bulletChrome,
-            paint:!hidden,renderProbe:probe,playback:clock,specialTime:media,playbackRate:state.rate,officialMask:drawing)
+            paint:!hidden,renderProbe:probe,playback:clock,specialTime:media,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip)
             .background { MaskLoader(engine:engine,target:target,window:$visibleMask) }
             .onChange(of:enabled) { if !enabled { resetMask() } }
             .onChange(of:showBullets) { if !showBullets { resetMask() } }

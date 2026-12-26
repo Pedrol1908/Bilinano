@@ -44,6 +44,7 @@ private struct Shelf: Codable {
     var notes: [Memo] = []
     var queue: [Media] = []
     var lastListen:ListenBookmark?
+    var recentSeasons:[Int]?
     var descendingSeasons:[Int]?
     var terms: [String] = []
 }
@@ -83,8 +84,12 @@ private struct Shelf: Codable {
     }
     private func rememberSubscription(_ value:Bool,for target:CollectionSubscription.Target) {
         guard subscriptionHints[target.storageKey] != value else { return }
-        subscriptionHints[target.storageKey] = value
-        do { try LibraryFiles.write(subscriptionHints,name:subscriptionFile) }
+        var updated = subscriptionHints
+        updated[target.storageKey] = value
+        do {
+            try LibraryFiles.write(updated,name:subscriptionFile)
+            subscriptionHints = updated
+        }
         catch { message = "已获取云端订阅状态，无法更新本机缓存" }
     }
     func receiveSubscription(_ value:Bool?,for target:CollectionSubscription.Target,since revision:UUID?) {
@@ -105,6 +110,30 @@ private struct Shelf: Codable {
             guard subscriptions.finish(token,result:nil),allowsSubscription(target) else { return false }
             message = expected == nil ? "合集订阅状态暂不可用，请重试" : "无法确认操作结果，请重新查询合集订阅状态"
             return false
+        }
+    }
+    private var privateRecent:[Int] = []
+    func recentSeason(_ id:Int) -> Bool {
+        guard id > 0,!privacy.locked else { return false }
+        return (queueIsPrivate ? privateRecent : shelf.recentSeasons ?? []).contains(id)
+    }
+    func setSeasonOrder(_ order:EpisodeGuide.Order,id:Int) {
+        guard id > 0,!privacy.locked else { return }
+        var recent = queueIsPrivate ? privateRecent : shelf.recentSeasons ?? []
+        var reversed = queueIsPrivate ? privateDescending : shelf.descendingSeasons ?? []
+        if (order == .recent) != recent.contains(id) { recent = EpisodeGuide.toggling(id,in:recent) }
+        if order != .recent,(order == .descending) != reversed.contains(id) {
+            reversed = EpisodeGuide.toggling(id,in:reversed)
+        }
+        if queueIsPrivate {
+            privateRecent = recent
+            privateDescending = reversed
+        } else {
+            var next = shelf
+            next.recentSeasons = recent
+            next.descendingSeasons = reversed
+            do { try LibraryFiles.write(next,name:shelfName); shelf = next }
+            catch { message = "保存选集顺序失败，已保留原顺序" }
         }
     }
     private var privateDescending:[Int] = []
@@ -134,6 +163,7 @@ private struct Shelf: Codable {
     }
     func resetTemporaryQueue() {
         temporaryVideoQueue = VideoUpNext()
+        privateRecent = []
         privateDescending = []
         seasonPlayback = nil
     }

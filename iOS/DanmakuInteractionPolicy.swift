@@ -8,6 +8,80 @@ final class BulletHitMap:@unchecked Sendable {
         let rect:CGRect
         let row:Bullet
     }
+    // BasDanmakuOverlay consumes a tap only when both ends hit the
+    // same visible button. Keep an independent, unshifted media clock.
+    struct Button:Sendable {
+        let scene:UUID
+        let node:Int
+        let rect:CGRect
+        let start,end:Double
+        let milliseconds:Int?
+        var label:CGRect? = nil
+        func contains(_ point:CGPoint,at time:Double) -> Bool {
+            time >= start && time < end && rect.contains(point)
+        }
+    }
+    struct Press:Sendable {
+        let origin:CGPoint
+        fileprivate let target:Button
+        fileprivate let owner:UUID
+        fileprivate let revision:UUID
+        fileprivate let size:CGSize
+        func accepts(_ point:CGPoint) -> Bool {
+            abs(point.x-origin.x) <= 8 && abs(point.y-origin.y) <= 8
+        }
+    }
+    private struct ButtonFrame {
+        let rows:[Button]
+        let media:Double
+        let issued:UInt64
+        let revision:UUID
+        let size:CGSize
+    }
+    private var buttons:ButtonFrame?
+    func publishButtons(_ rows:[Button],media:Double,issued:UInt64,revision:UUID,size:CGSize,owner:UUID) {
+        lock.withLock {
+            guard self.owner == owner,issued >= (buttons?.issued ?? 0) else { return }
+            // Match the canvas visit budget, including the cost of the fill.
+            let safe:[Button] = rows.count <= 24 && media.isFinite ? rows : []
+            buttons = ButtonFrame(rows:safe,media:media,issued:issued,revision:revision,size:size)
+        }
+    }
+    private func buttonLocked(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> Button? {
+        guard selection?.confirmed != true,let frame = buttons,frame.revision == revision,frame.size == size,
+              abs(frame.media-media) < 0.4,CGRect(origin:.zero,size:size).contains(point) else { return nil }
+        // A non-navigating button can cover a seek button. Find the top
+        // painted surface first, then check whether the label is visible.
+        guard let hit = frame.rows.last(where:{ $0.contains(point,at:media) }),
+              hit.milliseconds != nil else { return nil }
+        if let label = hit.label,label.intersection(hit.rect).intersection(CGRect(origin:.zero,size:size)).isEmpty {
+            return nil
+        }
+        return hit
+    }
+    func captureButton(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> Press? {
+        lock.withLock {
+            guard let owner,let hit = buttonLocked(point,at:media,revision:revision,size:size) else { return nil }
+            return Press(origin:point,target:hit,owner:owner,revision:revision,size:size)
+        }
+    }
+    func confirmButton(_ press:Press,point:CGPoint,at media:Double,revision:UUID,size:CGSize,duration:Double) -> Double? {
+        lock.withLock {
+            guard press.owner == owner,press.revision == revision,press.size == size,press.accepts(point),
+                  let hit = buttonLocked(point,at:media,revision:revision,size:size),
+                  hit.scene == press.target.scene,hit.node == press.target.node,hit.start == press.target.start,
+                  let ms = hit.milliseconds,ms == press.target.milliseconds,(0...86_400_000).contains(ms),
+                  duration.isFinite,duration > 0 else { return nil }
+            let seconds = Double(ms)/1000
+            return seconds < duration ? seconds : nil
+        }
+    }
+    func currentButton(_ press:Press,revision:UUID,size:CGSize) -> Bool {
+        lock.withLock {
+            press.owner == owner && press.revision == revision && press.size == size &&
+            buttons?.revision == revision && buttons?.size == size && selection?.confirmed != true
+        }
+    }
     private struct Capture {
         let id = UUID()
         let hit:Hit
@@ -27,6 +101,7 @@ final class BulletHitMap:@unchecked Sendable {
     private var visibleItemCount = 0
     private func resetLocked() {
         hits = []
+        buttons = nil
         visibility = nil
         revision = nil
         selection = nil

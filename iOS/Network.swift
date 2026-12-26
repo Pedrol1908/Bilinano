@@ -648,6 +648,9 @@ actor Service {
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
         let raw = try await exchange(api, fields,wifi:wifi)
+        if api.url == Endpoint.getVideoRelation.url {
+            return try CollectionSubscription.relation(Wire(data:raw.0))
+        }
         do { return try decode(raw.0) }
         catch let e as Failure {
             if signed && e.code == -403 { wbi = "" }

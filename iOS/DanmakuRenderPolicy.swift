@@ -252,10 +252,12 @@ final class MaskDrawing:@unchecked Sendable {
     struct Placement:Sendable {
         let image:MaskDrawing
         let video:CGRect
+        let flip:VideoFlip
         var transform:CGAffineTransform {
-            let scaleX = video.width / image.bounds.width,scaleY = video.height / image.bounds.height
+            let scaleX = flip.x * video.width / image.bounds.width,scaleY = flip.y * video.height / image.bounds.height
             return CGAffineTransform(a:scaleX,b:0,c:0,d:scaleY,
-                tx:video.minX-image.bounds.minX*scaleX,ty:video.minY-image.bounds.minY*scaleY)
+                tx:(flip.horizontal ? video.maxX : video.minX)-image.bounds.minX*scaleX,
+                ty:(flip.vertical ? video.maxY : video.minY)-image.bounds.minY*scaleY)
         }
         func allows(_ point:CGPoint) -> Bool {
             guard video.contains(point) else { return true }
@@ -263,13 +265,13 @@ final class MaskDrawing:@unchecked Sendable {
             return image.shapes.contains { $0.path.contains(p,using:$0.evenOdd ? .evenOdd : .winding) }
         }
     }
-    func placed(in video:CGRect) -> Placement? {
+    func placed(in video:CGRect,flip:VideoFlip = VideoFlip()) -> Placement? {
         guard video.width > 1,video.height > 1,video.origin.x.isFinite,video.origin.y.isFinite,
               video.width.isFinite,video.height.isFinite else { return nil }
-        let placement = Placement(image:self,video:video)
+        let placement = Placement(image:self,video:video,flip:flip)
         let map = placement.transform
-        guard map.a.isFinite,map.a > 0,map.d.isFinite,map.d > 0,map.tx.isFinite,map.ty.isFinite,
-              (map.a * map.d).isFinite,map.a * map.d > 0 else { return nil }
+        guard map.a.isFinite,abs(map.a) > 0,map.d.isFinite,abs(map.d) > 0,map.tx.isFinite,map.ty.isFinite,
+              (map.a * map.d).isFinite,abs(map.a * map.d) > 0 else { return nil }
         return placement
     }
 }

@@ -16,6 +16,83 @@ struct SystemRoutePicker:UIViewRepresentable {
     }
 }
 
+private struct ProjectionControls:View {
+    let engine:Transport
+    let revision:UUID
+    @State private var drag:ProjectionRemote.Drag?
+    @State private var preview:Double?
+    @Environment(\.scenePhase) private var phase
+
+    private func send(_ command:PlayerRemoteCommand) {
+        guard phase == .active else { return }
+        engine.controlProjection(command,revision:revision)
+    }
+    private func position(_ range:ClosedRange<Double>) -> Double {
+        let value = preview ?? engine.clock
+        return value.isFinite ? max(range.lowerBound,min(range.upperBound,value)) : range.lowerBound
+    }
+    private func timeline(_ range:ClosedRange<Double>) -> some View {
+        VStack(spacing:4) {
+            Slider(value:Binding(get:{ position(range) },set:{ value in
+                if drag != nil { preview = value }
+                else if engine.projectionSeekWindow?.contains(value) == true {
+                    send(.seek(value)) // VoiceOver and keyboard adjustments
+                }
+            }),in:range,onEditingChanged:{ active in
+                if active {
+                    drag = ProjectionRemote.Drag(seek:engine.seekRevision,range:range)
+                    preview = nil
+                } else {
+                    defer { drag = nil; preview = nil }
+                    guard let value = preview,let drag,
+                          drag.accepts(value,current:engine.projectionSeekWindow,seek:engine.seekRevision) else { return }
+                    send(.seek(value))
+                }
+            })
+            .accessibilityLabel("投屏进度")
+            .accessibilityValue(Text(Format.clock(Int(position(range)))))
+            .accessibilityIdentifier("cast-seek")
+            HStack {
+                Text(Format.clock(Int(position(range))))
+                Spacer()
+                Text(Format.clock(Int(range.upperBound)))
+            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+    var body:some View {
+        let pause = engine.toggleWillPause
+        let range = engine.projectionSeekWindow
+        Section {
+            VStack(spacing:6) {
+                if let range { timeline(range) }
+                HStack {
+                    if range != nil {
+                        Button { send(.skip(-15)) } label: {
+                            Label("快退 15 秒",systemImage:"gobackward.15").frame(minWidth:44,minHeight:44)
+                        }
+                    }
+                    Spacer()
+                    Button { send(.toggle) } label: {
+                        Label(pause ? "暂停投屏播放" : "继续投屏播放",systemImage:pause ? "pause.fill" : "play.fill")
+                            .frame(minWidth:48,minHeight:48)
+                    }.accessibilityIdentifier("cast-play-pause")
+                    Spacer()
+                    if range != nil {
+                        Button { send(.skip(15)) } label: {
+                            Label("快进 15 秒",systemImage:"goforward.15").frame(minWidth:44,minHeight:44)
+                        }
+                    }
+                }.buttonStyle(.borderless).labelStyle(.iconOnly).font(.title2)
+            }
+        } header: {
+            Label(engine.buffering ? "外部播放 · 缓冲中" : pause ? "外部播放中" : "外部播放 · 已暂停",
+                  systemImage:"airplayvideo")
+        }
+        .onChange(of:range == nil) { if range == nil { drag = nil; preview = nil } }
+        .onChange(of:phase) { if phase != .active { drag = nil; preview = nil } }
+    }
+}
+
 struct ProjectionPanel:View {
     let engine:Transport
     @Environment(\.dismiss) private var close
@@ -30,6 +107,9 @@ struct ProjectionPanel:View {
                     if let code = engine.projectionQuality {
                         Text(Pai.quality[code] ?? "投屏专用线路").foregroundStyle(.secondary)
                     }
+                }
+                if let revision = engine.projectionControlID {
+                    ProjectionControls(engine:engine,revision:revision).id(revision)
                 }
                 if !engine.ready {
                     Text("请等视频准备好后再试。")

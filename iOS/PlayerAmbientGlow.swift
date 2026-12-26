@@ -48,7 +48,7 @@ struct PlayerAmbientGlow:View {
             AmbientSurface(engine:engine,player:engine.player,
                            options:.init(full:full,reduce:reduce || steady,saving:saving,
                                          opacity:Float(opacity),zoom:engine.zoomScale,
-                                         panX:engine.zoomPanX,panY:engine.zoomPanY,mode:engine.frameMode.rawValue))
+                                         panX:engine.zoomPanX,panY:engine.zoomPanY,mode:engine.frameMode.rawValue,flip:engine.videoFlip))
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
                 .transition(.identity)
         }
@@ -60,6 +60,7 @@ private struct AmbientOptions:Equatable {
     let opacity:Float
     let zoom,panX,panY:Double
     let mode:Int
+    let flip:VideoFlip
 }
 
 private struct AmbientSurface:UIViewRepresentable {
@@ -249,6 +250,10 @@ private actor AmbientWorker {
             display = engine.ambientDisplay
             observe(player)
         }
+        if let old = self.options,old.flip != options.flip {
+            edges = []
+            settleUntil = CACurrentMediaTime()+0.2
+        }
         self.options = options
         refresh(force:changed)
     }
@@ -397,10 +402,11 @@ private actor AmbientWorker {
             host.mask = mask
             let strip = CALayer()
             strip.frame = host.bounds
-            strip.contentsRect = edge.source
+            strip.contentsRect = options.flip.sample(edge.source)
             strip.contentsGravity = .resize
             strip.opacity = 0
-            strip.setAffineTransform(CGAffineTransform(scaleX:edge.mirrorX ? -1 : 1,y:edge.mirrorY ? -1 : 1))
+            strip.setAffineTransform(CGAffineTransform(scaleX:edge.mirrorX != options.flip.horizontal ? -1 : 1,
+                                                      y:edge.mirrorY != options.flip.vertical ? -1 : 1))
             host.addSublayer(strip)
             layer.addSublayer(host)
             strips.append(strip)

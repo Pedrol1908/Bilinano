@@ -53,8 +53,24 @@ struct EpisodePanel:View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var query = ""
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @State private var temporaryRecent = false
+    private var nested:Bool { collection && engine.regularEpisodes && !engine.episodeGuide.published.isEmpty }
+    private var recent:Bool {
+        nested && (engine.episodeGuide.collectionID > 0 ? engine.recentSeason : temporaryRecent)
+    }
+    private var order:EpisodeGuide.Order { recent ? .recent : reversed ? .descending : .ascending }
+    private func selectOrder(_ value:EpisodeGuide.Order) {
+        if nested,engine.episodeGuide.collectionID > 0 { engine.setSeasonOrder(value); return }
+        if nested { temporaryRecent = value == .recent }
+        guard value != .recent,reversed != (value == .descending) else { return }
+        if rearrangesSeason { engine.reverseSeason() }
+        else { reverseDisplay.toggle() }
+    }
     @State private var reverseDisplay = false
-    private var rearrangesSeason:Bool { collection && engine.episodeGuide.published.count > 1 }
+    private var rearrangesSeason:Bool {
+        collection && (engine.episodeGuide.published.count > 1 || (nested && engine.episodeGuide.collectionID > 0))
+    }
     private var reversed:Bool { rearrangesSeason ? engine.reversedSeason : reverseDisplay }
     @State private var collection:Bool
     @AppStorage("privateMode") private var privateMode = false
@@ -65,7 +81,9 @@ struct EpisodePanel:View {
     var body:some View {
         let guide = engine.episodeGuide
         let active = engine.source.flatMap { guide.current($0,collection:collection) }
-        let filtered = guide.visible(collection:collection,query:query,reversed:reversed)
+        let filtered = guide.visible(collection:collection,query:query,reversed:reversed,recent:recent,current:active)
+        let edges = EpisodeGuide.boundaries(filtered,nested:nested)
+        let anchor = nested ? active?.anchor : active?.id
         NavigationStack {
             ScrollViewReader { scroll in
                 List {
@@ -83,27 +101,10 @@ struct EpisodePanel:View {
                     }
                     if filtered.isEmpty { Empty("找不到匹配的内容","magnifyingglass") }
                     ForEach(filtered) { group in
-                        Section("\(group.name) · \(group.rows.count)") {
-                            ForEach(group.rows) { row in
-                                Button {
-                                    if active?.id != row.id { play(row) }
-                                    close()
-                                } label: {
-                                    EpisodeLine(row:row,active:active?.id == row.id,progress:progress(row))
-                                }.buttonStyle(.plain).id(row.id)
-                                    .accessibilityIdentifier("episode-\(row.id)")
-                                    .contextMenu {
-                                        if engine.canShowDrawer,let source = engine.source,
-                                           VideoUpNext.valid(row.item,current:source) {
-                                            let revision = engine.upcoming.revision
-                                            Button("下一条播放",systemImage:"text.line.first.and.arrowtriangle.forward") {
-                                                enqueue(row,first:true,revision:revision)
-                                            }
-                                            Button("加入待播队列",systemImage:"text.append") {
-                                                enqueue(row,first:false,revision:revision)
-                                            }
-                                        }
-                                    }
+                        let cards = group.cards(nested:nested)
+                        Section("\(group.name) · \(cards.count)") {
+                            ForEach(cards) { card in
+                                episodeCard(card,active:active).id(card.id)
                             }
                         }
                     }
@@ -114,33 +115,111 @@ struct EpisodePanel:View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement:.cancellationAction) { Button("关闭") { close() } }
-                    ToolbarItemGroup(placement:.topBarTrailing) {
+                    ToolbarItem(placement:.topBarTrailing) {
+                        if nested {
+                            Menu {
+                                Picker("合集顺序",selection:Binding(get:{ order },set:selectOrder)) {
+                                    ForEach(EpisodeGuide.Order.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                                }
+                            } label: { Text(order.rawValue) }
+                            .disabled(library.privacy.locked)
+                            .accessibilityIdentifier("episode-order")
+                        } else {
+                            Button { selectOrder(reversed ? .ascending : .descending) } label: {
+                                Label(reversed ? "恢复正序" : "倒序显示",systemImage:reversed ? "arrow.up" : "arrow.down")
+                            }
+                        }
+                    }
+                    ToolbarItemGroup(placement:.bottomBar) {
+                        if engine.regularEpisodes {
+                            Button { jump(edges?.first,.top,scroll) } label: {
+                                Label("跳到首集",systemImage:"arrow.up.to.line")
+                            }.disabled(edges == nil).accessibilityIdentifier("episode-first")
+                            Spacer()
+                        }
                         Button {
                             query = ""
-                            if let active {
-                                Task { @MainActor in
-                                    await Task.yield()
-                                    withAnimation { scroll.scrollTo(active.id,anchor:.center) }
-                                }
+                            Task { @MainActor in
+                                await Task.yield()
+                                jump(anchor,.center,scroll)
                             }
-                        } label: { Label("定位当前",systemImage:"scope") }.disabled(active == nil)
-                        Button {
-                            if rearrangesSeason { engine.reverseSeason() }
-                            else { reverseDisplay.toggle() }
-                        } label: {
-                            Label(reversed ? "恢复正序" : "倒序显示",systemImage:reversed ? "arrow.up" : "arrow.down")
+                        } label: { Label("定位当前",systemImage:"scope") }.disabled(anchor == nil)
+                        if engine.regularEpisodes {
+                            Spacer()
+                            Button { jump(edges?.last,.bottom,scroll) } label: {
+                                Label("跳到末集",systemImage:"arrow.down.to.line")
+                            }.disabled(edges == nil).accessibilityIdentifier("episode-last")
                         }
                     }
                 }
-                .task(id:"\(collection)-\(reversed)") {
-                    guard query.isEmpty,let active else { return }
+                .task(id:"\(collection)-\(order.rawValue)-\(anchor ?? "")") {
+                    guard query.isEmpty,let anchor else { return }
                     await Task.yield()
-                    if !Task.isCancelled { scroll.scrollTo(active.id,anchor:.center) }
+                    if !Task.isCancelled { scroll.scrollTo(anchor,anchor:.center) }
                 }
             }
         }
         .presentationDetents([.medium,.large])
         .presentationDragIndicator(.visible)
+    }
+    private func jump(_ id:String?,_ anchor:UnitPoint,_ scroll:ScrollViewProxy) {
+        guard let id else { return }
+        withAnimation(reducedMotion ? nil : .easeInOut(duration:0.24)) { scroll.scrollTo(id,anchor:anchor) }
+    }
+    @ViewBuilder private func queueActions(_ row:EpisodeGuide.Row) -> some View {
+        if engine.canShowDrawer,let source = engine.source,VideoUpNext.valid(row.item,current:source) {
+            let revision = engine.upcoming.revision
+            Button("下一条播放",systemImage:"text.line.first.and.arrowtriangle.forward") {
+                enqueue(row,first:true,revision:revision)
+            }
+            Button("加入待播队列",systemImage:"text.append") {
+                enqueue(row,first:false,revision:revision)
+            }
+        }
+    }
+    private func episodeCard(_ card:EpisodeGuide.Card,active:EpisodeGuide.Row?) -> some View {
+        let first = card.first
+        let multiple = card.rows.count > 1
+        let selected = card.contains(active)
+        return VStack(alignment:.leading,spacing:6) {
+            Button {
+                if !selected { play(first) }
+                close()
+            } label: {
+                EpisodeLine(row:first,active:selected,progress:multiple ? nil : progress(first),grouped:multiple)
+            }.buttonStyle(.plain)
+                .accessibilityIdentifier("episode-\(multiple ? card.id : first.id)")
+                .contextMenu { queueActions(first) }
+            if multiple { partStrip(card,active:active) }
+        }
+    }
+    private func partStrip(_ card:EpisodeGuide.Card,active:EpisodeGuide.Row?) -> some View {
+        ScrollViewReader { horizontal in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing:8) {
+                    ForEach(card.rows) { row in
+                        let selected = row.id == active?.id
+                        Button {
+                            if !selected { play(row) }
+                            close()
+                        } label: {
+                            VStack(alignment:.leading,spacing:2) {
+                                Text(row.partTitle).lineLimit(1)
+                                if let value = progress(row) { ProgressView(value:value) }
+                            }.frame(minHeight:45).frame(maxWidth:220)
+                        }.buttonStyle(.bordered).tint(selected ? Color.accentColor : Color.secondary)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("episode-\(row.id)")
+                            .contextMenu { queueActions(row) }.id(row.id)
+                    }
+                }
+            }.scrollIndicators(.hidden)
+            .task(id:active?.id) {
+                guard card.contains(active),let active else { return }
+                await Task.yield()
+                if !Task.isCancelled { horizontal.scrollTo(active.id,anchor:.center) }
+            }
+        }
     }
     private func progress(_ row:EpisodeGuide.Row) -> Double? {
         guard !privateMode,!library.privacy.locked,
@@ -150,7 +229,7 @@ struct EpisodePanel:View {
     }
     private func enqueue(_ row:EpisodeGuide.Row,first:Bool,revision:UUID) {
         var item = row.item
-        if row.part { item.title = row.number + " · " + row.title }
+        if row.part || row.parentID != nil { item.title = row.number + " · " + row.title }
         engine.putInDrawer(item,first:first,revision:revision)
     }
     private func play(_ row:EpisodeGuide.Row) {
@@ -168,20 +247,23 @@ private struct EpisodeLine:View {
     let row:EpisodeGuide.Row
     let active:Bool
     let progress:Double?
+    let grouped:Bool
     var body:some View {
+        let cover = grouped ? row.item.cover.or(row.cover) : row.cover
+        let duration = grouped ? row.outerDuration : row.item.duration
         HStack(spacing:10) {
-            if !row.cover.isEmpty {
-                Cover(row.cover).frame(width:88,height:52).clipShape(.rect(cornerRadius:7))
+            if !cover.isEmpty {
+                Cover(cover).frame(width:88,height:52).clipShape(.rect(cornerRadius:7))
             }
             VStack(alignment:.leading,spacing:5) {
                 HStack(spacing:5) {
                     if active { Image(systemName:"waveform").accessibilityLabel("正在播放") }
-                    Text(row.number).monospacedDigit()
+                    Text(grouped ? String(row.episodeIndex+1) : row.number).monospacedDigit()
                     if !row.access.isEmpty { Text(row.access).foregroundStyle(.orange) }
                     Spacer(minLength:2)
-                    if row.item.duration > 0 { Text(Format.clock(row.item.duration)).monospacedDigit() }
+                    if duration > 0 { Text(Format.clock(duration)).monospacedDigit() }
                 }.font(.caption.weight(.medium)).foregroundStyle(active ? Color.accentColor : Color.secondary)
-                Text(row.title).lineLimit(2).font(.subheadline.weight(active ? .semibold : .regular))
+                Text(grouped ? row.item.title : row.title).lineLimit(2).font(.subheadline.weight(active ? .semibold : .regular))
                     .foregroundStyle(active ? Color.accentColor : Color.primary)
                 if row.views != nil || row.bullets != nil || row.item.date > 0 && !row.part {
                     HStack(spacing:9) {

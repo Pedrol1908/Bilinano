@@ -114,6 +114,7 @@ struct BulletOverlay: View {
     var specialTime:Double? = nil
     var playbackRate:Double = 1
     var officialMask:MaskDrawing? = nil
+    var videoFlip = VideoFlip()
     @Environment(\.displayScale) private var displayScale
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("dmWords") private var words = ""
@@ -177,9 +178,10 @@ struct BulletOverlay: View {
                  timing:flow.timing(width:Double(size.width)))
         }
         .overlay {
-            if let special,!special.items.isEmpty {
+            if let special,!special.items.isEmpty || (owner != nil && (timeline?.advanced.count ?? 0) > 0) {
                 AdvancedBulletCanvas(rows:special.items,revision:key.revision,options:options,
-                    media:media,videoBounds:videoBounds,scale:scale).equatable()
+                    media:media,videoBounds:videoBounds,hits:hits,owner:owner,issued:issued,
+                    showButtons:opacity > 0,scale:scale).equatable()
             }
         }
         .task(id:key) {
@@ -216,7 +218,7 @@ struct BulletOverlay: View {
         var fixed = [4: -1.0,5: -1.0]
         var drawn:[BulletHitMap.Hit] = []
         var standard = context
-        let placement = officialMask?.placed(in:videoBounds)
+        let placement = officialMask?.placed(in:videoBounds,flip:videoFlip)
         if let mask = placement {
             // The SVG is a visibility matte. Letterboxes stay untouched.
             standard.clipToLayer { layer in
@@ -334,18 +336,54 @@ struct TimerAction: View {
     }
 }
 
+struct WeakPlaybackBanner:View {
+    let engine:Transport
+    @AppStorage("weakPlaybackPrompt") private var enabled = true
+    private func title(_ reason:WeakPlayback.Reason) -> String {
+        switch reason {
+        case .long: return "缓冲时间较长"
+        case .frequent(let count): return "近期已缓冲 \(count) 次"
+        }
+    }
+    var body:some View {
+        if enabled,let offer = engine.weakOffer,engine.ready,engine.error == nil,!engine.controlsLocked,
+           !engine.inPictureInPicture,engine.storyPrompt == nil,engine.feedback == nil,engine.dragPreview == nil,
+           engine.lastSponsorSkip == nil,engine.sponsorMarker == nil,engine.recoveryHint == nil {
+            HStack(spacing:0) {
+                Button {
+                    engine.answerWeakOffer(offer,accept:true)
+                } label: {
+                    VStack(alignment:.leading,spacing:1) {
+                        Text(title(offer.reason)).font(.caption)
+                        Text("切至 \(engine.qualityTitle(offer.quality))").font(.caption.bold())
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.8).padding(.leading,12).padding(.trailing,4)
+                    .frame(minHeight:44).contentShape(Rectangle())
+                }.accessibilityIdentifier("pai-weak-network-lower")
+                Button { engine.answerWeakOffer(offer,accept:false) } label: {
+                    Image(systemName:"xmark").font(.caption.bold()).frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("关闭降画质提示").accessibilityIdentifier("pai-weak-network-close")
+            }
+            .buttonStyle(.plain).foregroundStyle(.white)
+            .background(.black.opacity(0.82),in:.rect(cornerRadius:12))
+            .padding(.trailing,10).padding(.top,48)
+            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing)
+        }
+    }
+}
+
 struct RateAction: View {
     let engine: Transport
     @AppStorage("rateOptions") private var options = ""
     var body: some View {
         Menu {
-            ForEach(RateChoices.options(options), id: \.self) { value in
+            ForEach(RateChoices.display(RateChoices.options(options),current:engine.rate), id: \.self) { value in
                 Button {
                     engine.speed(value)
                 } label: {
                     if engine.rate == value { Label(String(format: "%g×", value), systemImage: "checkmark") }
                     else { Text(String(format: "%g×", value)) }
-                }
+                }.disabled(engine.rate == value)
             }
         } label: {
             Text(String(format: "%g×", engine.rate)).monospacedDigit().fontWeight(.semibold)
@@ -1716,6 +1754,9 @@ struct DetailPlayer: View {
                          windowSwipe:windowGesture(landscape:landscape,covered:covered),windowMove:windowMove,
                          inlineSpeed:allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
                             !covered && !expanded && !returningVideo && phase == .active &&
+                            library.activeVideo === engine && engine.seat.detail == token,
+                         basInput:custom && allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
+                            !covered && !returningVideo && phase == .active && !drawerOpen &&
                             library.activeVideo === engine && engine.seat.detail == token)
                 .id(custom)
                 .onGeometryChange(for:Bool.self) { $0.size.width > 1 && $0.size.height > 1 } action: {
@@ -1745,6 +1786,9 @@ struct DetailPlayer: View {
                 ProgressView().tint(.white).allowsHitTesting(false).accessibilityLabel(message)
             } else if !custom && (engine.requestingPicture || engine.busy || engine.buffering) {
                 ProgressView().tint(.white).allowsHitTesting(false)
+            }
+            if !covered,phase == .active,acceptsInput,!returningVideo,engine.seat.detail == token {
+                WeakPlaybackBanner(engine:engine)
             }
             if let prompt = engine.storyPrompt, engine.ready, !engine.inFullScreen {
                 BranchOverlay(engine:engine,question:prompt).id(prompt.id)
@@ -2295,7 +2339,10 @@ struct DetailPlayer: View {
                     Button("重试") { reloadActions += 1 }
                 }.font(.footnote)
             }
-            if engine.usingProjection {
+            if engine.projectionControlID != nil {
+                Button { projectionPanel = true } label: { Label("正在投屏 · 播放控制",systemImage:"airplayvideo") }
+                    .accessibilityIdentifier("cast-active-controls")
+            } else if engine.usingProjection {
                 Button { projectionPanel = true } label: { Label("投屏线路 · 选择设备或返回本机",systemImage:"airplayvideo") }
             } else if engine.checkingMP4 {
                 HStack { ProgressView(); Text("正在检查兼容线路的画面和声音").font(.footnote) }
@@ -2437,7 +2484,7 @@ struct DetailPlayer: View {
                 LazyHStack {
                     ForEach(engine.parts) { part in
                         Button(part.title) {
-                            if part.id != entry.cid { engine.start(engine.original ?? item,library:library,part:part.id,continuing:true,cacheOnly:engine.offline) }
+                            if part.id != entry.cid { engine.start(engine.original ?? item,library:library,part:part.id,continuing:true,cacheOnly:engine.offline,selectedEpisode:true) }
                         }.disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)
                             .buttonStyle(.bordered).tint(part.id == entry.cid ? Color.accentColor : .secondary)
                             .lineLimit(1).font(.footnote).frame(maxWidth: 240)

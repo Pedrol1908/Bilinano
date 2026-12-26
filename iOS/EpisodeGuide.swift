@@ -34,6 +34,12 @@ struct CollectionSubscription:Sendable {
             !privateMode && !locked && scope.accepts(current,loggedIn:account)
         }
     }
+    static func relation(_ root:Wire) throws -> Wire {
+        guard let code = VideoMutation.responseCode(root) else { throw Failure("互动状态无效") }
+        guard code == 0 else { throw Failure("查询互动状态失败",code) }
+        guard root["data"].valueMap != nil else { throw Failure("互动状态不完整") }
+        return root["data"]
+    }
     static func flag(_ relation:Wire) -> Bool? {
         switch relation["season_fav"].text {
         case "1","true": return true
@@ -89,16 +95,45 @@ struct EpisodeGuide:Sendable {
         var bullets:Int?
         var part = false
         var episodeIndex = 0
+        var parentID:String?
+        var partTitle = ""
+        var outerDuration = 0
+        var anchor:String { parentID ?? id }
         fileprivate var publication:Int { item.date > 0 ? item.date : Int.max }
         func matches(_ query:String) -> Bool {
             query.isEmpty || number.localizedCaseInsensitiveContains(query)
                 || title.localizedCaseInsensitiveContains(query) || item.bv.localizedCaseInsensitiveContains(query)
         }
     }
+    enum Order:String,CaseIterable,Sendable {
+        case ascending = "正序",descending = "倒序",recent = "最近观看"
+    }
+    struct Card:Identifiable,Sendable {
+        let id:String
+        let first:Row
+        var rows:[Row]
+        func contains(_ current:Row?) -> Bool { rows.contains { $0.id == current?.id } }
+    }
+    static func boundaries(_ groups:[Group],nested:Bool) -> (first:String,last:String)? {
+        guard let first = groups.first?.rows.first,let last = groups.last?.rows.last else { return nil }
+        return (nested ? first.anchor : first.id,nested ? last.anchor : last.id)
+    }
     struct Group:Identifiable,Sendable {
         let id:Int
         let name:String
         var rows:[Row]
+        func cards(nested:Bool) -> [Card] {
+            var cards = [Card]()
+            for row in rows {
+                if nested,let parent = row.parentID,cards.last?.id == parent,
+                   cards.last?.first.item.bv == row.item.bv {
+                    cards[cards.count-1].rows.append(row)
+                } else {
+                    cards.append(Card(id:nested ? row.anchor : row.id,first:row,rows:[row]))
+                }
+            }
+            return cards
+        }
     }
     struct Contributor:Identifiable,Sendable {
         let author:Media
@@ -111,8 +146,8 @@ struct EpisodeGuide:Sendable {
         if current.contains(id) { return current.filter { $0 != id } }
         return Array(current.suffix(127)) + [id]
     }
-    static func exactPart(online:Bool,portrait:Bool,explicit:Bool) -> Bool {
-        online || (portrait && explicit)
+    static func exactPart(online:Bool,portrait:Bool,explicit:Bool,selected:Bool = false) -> Bool {
+        online || ((portrait || selected) && explicit)
     }
     var groups:[Group] = []
     private var collectionBV = ""
@@ -221,7 +256,10 @@ struct EpisodeGuide:Sendable {
                     let suffix = pages.count > 1 ? " · " + page["part"].text.trimmed.or("第\(n)P") : ""
                     target.duration = max(0,pages.isEmpty ? arc["duration"].int : page["duration"].int)
                     rows.append(Row(id:"s-\(section)-\(index)-\(offset)",number:label,title:video.title+suffix,
-                        cover:page["first_frame"].text.or(video.cover),item:target,access:access,views:views,bullets:dm,episodeIndex:index))
+                        cover:page["first_frame"].text.or(video.cover),item:target,access:access,views:views,bullets:dm,episodeIndex:index,
+                        parentID:pages.count > 1 ? "season-\(section)-\(index)" : nil,
+                        partTitle:"P\(n)" + (page["part"].text.trimmed.isEmpty ? "" : " · " + page["part"].text.trimmed),
+                        outerDuration:max(0,arc["duration"].int)))
                 }
             }
             if !rows.isEmpty {
@@ -273,7 +311,7 @@ struct EpisodeGuide:Sendable {
         }
         return fallback
     }
-    func visible(collection:Bool,query:String,reversed:Bool) -> [Group] {
+    func visible(collection:Bool,query:String,reversed:Bool,recent:Bool = false,current:Row? = nil) -> [Group] {
         let term = query.trimmed
         return groups.compactMap { group -> Group? in
             guard (group.id >= 0) == collection else { return nil }
@@ -284,7 +322,14 @@ struct EpisodeGuide:Sendable {
             guard !copy.rows.isEmpty else { return nil }
             // CollectionSheet sorts the active section. Keep each video's
             // nested pages together and in page order even in descending mode.
-            if collection,!published.isEmpty {
+            if collection,!published.isEmpty,recent {
+                // RECENT means current episode first, other entries in source
+                // order. No history lookup and no reordering of nested pages.
+                if let current {
+                    let head = copy.rows.filter { $0.anchor == current.anchor }
+                    if !head.isEmpty { copy.rows = head + copy.rows.filter { $0.anchor != current.anchor } }
+                }
+            } else if collection,!published.isEmpty {
                 copy.rows.sort { lhs,rhs in
                     let a = (lhs.publication,lhs.episodeIndex)
                     let b = (rhs.publication,rhs.episodeIndex)
@@ -294,9 +339,9 @@ struct EpisodeGuide:Sendable {
             return copy
         }
     }
-    func menuGroups(reverseSeason:Bool) -> [Group] {
+    func menuGroups(reverseSeason:Bool,recent:Bool = false,current:Row? = nil) -> [Group] {
         visible(collection:false,query:"",reversed:false) +
-            visible(collection:true,query:"",reversed:reverseSeason)
+            visible(collection:true,query:"",reversed:reverseSeason,recent:recent,current:current)
     }
 
     // Each collection entry represents a whole BV, including the final P.

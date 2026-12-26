@@ -1831,6 +1831,54 @@ let wireSMSForm = WBI.form(webSMSSubmit).split(separator:"&").map(String.init)
 check(wireSMSForm.contains("cid=86") && wireSMSForm.contains("source=main_web") && wireSMSForm.contains("code=000012"),"verify encoded mainland form with leading zeroes")
 check(hdTrialForm["cid"] == hdTrialSend["cid"] && hdTrialForm["tel"] == hdTrialSend["tel"] && hdTrialForm["source"] == nil,"retain verified HD flow")
 
+// VideoPlayerOverlayCastPolicyTest. A receiver is distinct from a prepared URL.
+do {
+    var route = ProjectionRemote()
+    let pair = UUID()
+    let initial = route.revision
+    check(route.systemControls(dedicated:false,external:false,current:pair) &&
+          !route.systemControls(dedicated:true,external:false,current:pair) &&
+          !route.systemControls(dedicated:true,external:true,current:pair),
+          "a prepared file does not create a remote session")
+    let clipped = ProjectionRemote.bounds(clock:7,duration:40,live:false,ranges:[(0.001,9.999),(20,20)])
+    check(clipped?.upperBound == 5999.0/600 && clipped?.lowerBound == 1.0/600 &&
+          ProjectionRemote.bounds(clock:10,duration:40,live:false,ranges:[(0,10),(20,20)]) == nil,
+          "exclude the first tick inside an unavailable gap")
+    let drag = ProjectionRemote.Drag(seek:7,range:0...10)
+    check(drag.accepts(4,current:clipped,seek:7) && !drag.accepts(4,current:30...40,seek:7) &&
+          !drag.accepts(4,current:clipped,seek:8) && !drag.accepts(10,current:clipped,seek:7) &&
+          !drag.accepts(30,current:20...40,seek:7),"do not clamp an old drag into a new seek window")
+    let window = ProjectionRemote.bounds(clock:25,duration:40,live:false,ranges:[(0,10),(20,50)])
+    check(window == (20.0...40.0) &&
+          ProjectionRemote.bounds(clock:15,duration:40,live:false,ranges:[(0,10),(20,20)]) == nil,
+          "use the current contiguous seek window, without crossing gaps")
+    check(ProjectionRemote.bounds(clock:2,duration:40,live:true,ranges:[(0,40)]) == nil &&
+          ProjectionRemote.bounds(clock:2,duration:.infinity,live:false,ranges:[(0,40)]) == nil &&
+          ProjectionRemote.bounds(clock:2,duration:40,live:false,ranges:[(.nan,10),(0,0),(0,.infinity)]) == nil,
+          "no seeking on live streams, unknown durations or malformed ranges")
+    route.observe(pair:pair,changedRoute:false,window:window)
+    let first = route.revision
+    check(first != initial && route.accepts(first,current:pair,external:true) &&
+          route.systemControls(dedicated:true,external:true,current:pair) &&
+          !route.accepts(first,current:UUID(),external:true) && !route.accepts(first,current:pair,external:false),
+          "control only the exact item on a real external route")
+    check(route.destination(2) == 20 && route.destination(50) == 40 && route.destination(23.5) == 23.5 &&
+          route.destination(.nan) == nil,"clamp skip and fractional slider seeks to the receiver window")
+    route.observe(pair:pair,changedRoute:false,window:nil)
+    check(first == route.revision && route.destination(22) == nil && route.accepts(first,current:pair,external:true),
+          "changing seek support does not interrupt play/pause")
+    route.observe(pair:pair,changedRoute:true,window:window)
+    check(first != route.revision && !route.accepts(first,current:pair,external:true),
+          "reject a pending drag from an earlier receiver even on the same item")
+    let next = route.revision
+    route.observe(pair:UUID(),changedRoute:false,window:nil)
+    check(next != route.revision && !route.systemControls(dedicated:true,external:true,current:pair),
+          "changing tracks invalidates old route controls")
+    route.observe(pair:nil,changedRoute:true,window:window)
+    check(!route.active && route.window == nil && route.systemControls(dedicated:false,external:false,current:pair) &&
+          !route.systemControls(dedicated:true,external:false,current:pair),"disconnect removes remote controls")
+}
+
 // VideoCastPolicy. No account, actual media request or physical receiver.
 var castItem = selectedPart
 castItem.aid = 103
@@ -2014,6 +2062,12 @@ private func checkCollectionSubscriptions(_ guideCurrent:Media) throws {
           CollectionSubscription.flag(Wire(["season_fav":0,"favorite":true])) == false &&
           CollectionSubscription.flag(Wire(["favorite":true])) == nil &&
           CollectionSubscription.flag(Wire(["season_fav":2])) == nil,"season favorite is separate from video favorite")
+    func readRelation(_ code:Any) -> Bool? {
+        let payload:[String:Any] = ["code":code,"data":["season_fav":true]]
+        return (try? CollectionSubscription.relation(Wire(payload))).flatMap(CollectionSubscription.flag)
+    }
+    check(readRelation(0) == true && readRelation(false) == nil && readRelation("error") == nil &&
+          readRelation(1.2) == nil && readRelation(-101) == nil,"malformed or denied relation responses cannot authorize a subscription")
     var book = CollectionSubscription()
     check(book.begin(target,expected:true) == nil && book.begin(target,expected:false) == nil,
           "unknown subscription cannot trigger a mutation")
@@ -2034,6 +2088,48 @@ private func checkCollectionSubscriptions(_ guideCurrent:Media) throws {
           "manual retry reads status without resubmitting cancellation")
 }
 try checkCollectionSubscriptions(guideCurrent)
+
+// CollectionEpisodePolicyTest and PlayerEpisodeMenuPolicyTest (697).
+do {
+    let raw = try Wire(data:Data(#"""
+    {"ugc_season":{"id":17,"sections":[{"episodes":[
+       {"bvid":"BV0000000011","cid":20,"arc":{"pubdate":30}},
+       {"bvid":"BV0000000010","cid":21,"arc":{"pubdate":5}},
+       {"bvid":"BV0000000010","cid":30,"title":"Group","arc":{"pubdate":10,"duration":120},
+        "pages":[{"cid":30,"page":1},{"cid":31,"page":2,"part":"Target"}]},
+       {"bvid":"BV0000000012","cid":40,"arc":{"pubdate":1}}]}]}}
+    """#.utf8))
+    var media = guideCurrent
+    media.cid = 31
+    let guide = EpisodeGuide(raw,media:media,parts:[])
+    let active = guide.current(media,collection:true)
+    let recent = guide.visible(collection:true,query:"",reversed:true,recent:true,current:active)
+    let cards = recent.first?.cards(nested:true) ?? []
+    check(active?.item.cid == 31 && recent.first?.rows.map(\.item.cid) == [30,31,20,21,40],
+          "RECENT elevates the exact outer episode and preserves other source positions")
+    check(cards.map { $0.rows.count } == [2,1,1,1] && cards.first?.contains(active) == true &&
+          cards.first?.first.outerDuration == 120 && cards.first?.rows.last?.partTitle == "P2 · Target",
+          "one card per outer episode with its own original part order")
+    let original = guide.visible(collection:true,query:"",reversed:false,recent:true)
+    check(original.first?.rows.map(\.item.cid) == [20,21,30,31,40] &&
+          original.first?.cards(nested:true).map { $0.rows.count } == [1,1,2,1],
+          "no current match keeps the original order and adjacent duplicate BVs stay separate")
+    let edges = EpisodeGuide.boundaries(recent,nested:true)
+    check(edges?.first == active?.anchor && edges?.last == cards.last?.id,"boundary navigation uses grouped row identities")
+    let found = guide.visible(collection:true,query:"target",reversed:false,recent:true,current:active)
+    let one = EpisodeGuide.boundaries(found,nested:true)
+    check(one?.first == active?.anchor && one?.last == active?.anchor &&
+          found.first?.cards(nested:true).first?.first.item.cid == 31,"filtered singleton retains its exact part and parent anchor")
+    check(EpisodeGuide.boundaries([],nested:true) == nil && recent.first?.cards(nested:false).count == 5,
+          "empty search disables boundaries and nonvideo menus keep every original row")
+    let reversed = guide.visible(collection:true,query:"",reversed:true)
+    check(reversed.first?.rows.map(\.item.cid) == [20,30,31,21,40] &&
+          guide.menuGroups(reverseSeason:false,recent:true,current:active).first?.rows.first?.item.cid == 30,
+          "descending order preserves nested pages and full screen uses the same current episode")
+    check(EpisodeGuide.exactPart(online:false,portrait:false,explicit:true,selected:true) &&
+          !EpisodeGuide.exactPart(online:false,portrait:false,explicit:true),
+          "manual picks reject stale CIDs without disabling repair of obsolete queued parts")
+}
 
 // VideoPlayerSectionPolicyTest and PiliEpisodeNavigation.
 private func checkFullscreenEpisodeSwipes() throws {
@@ -2574,6 +2670,82 @@ check(PlayerRestart.sample(.infinity,playable:true,seeking:false) == nil && Play
 
 check(RateChoices.parse(" 1.37x ") == 1.37 && RateChoices.parse("0.1") == 0.1 && RateChoices.parse("8") == 8,"upstream custom speed syntax")
 check(["0.01","8.01","-1","1.234","1.","1e1","NaN","2×","2..3"].allSatisfy { RateChoices.parse($0) == nil },"ignore invalid or out of range speeds")
+// SoftwareDecodeOverloadBannerPolicyTest: avoid mistaking a seek, startup,
+// buffered pause or short jitter for a network problem. Use deterministic time.
+private func checkWeakPlayback() throws {
+    let scope = WeakPlayback.Scope(session:UUID(),media:"A:1",quality:80,link:.wifi)
+    let offer = WeakPlayback.Offer(scope:scope,quality:64,reason:.long)
+    let choices = [80,16,64,112,32,0,-1]
+    check(offer.valid(scope,choices:choices) && WeakPlayback.lower(16,choices) == nil,
+          "suggest nearest available lower video track, independent of order")
+    check(!offer.valid(nil,choices:choices) && !offer.valid(scope,choices:[80,16]) &&
+          !offer.valid(.init(session:scope.session,media:"A:2",quality:80,link:.wifi),choices:choices) &&
+          !offer.valid(.init(session:scope.session,media:"A:1",quality:80,link:.cellular),choices:choices) &&
+          !offer.valid(.init(session:UUID(),media:"A:1",quality:80,link:.wifi),choices:choices),
+          "stale network, episode, session or track choices cannot change playback")
+    var learning = WeakPlayback.Learning()
+    var watch = WeakPlayback()
+    func poll(_ ms:Int,_ waiting:Bool,_ forward:Double = 0) -> WeakPlayback.Reason? {
+        watch.sample(ms,waiting:waiting,forward:forward,learning:learning)
+    }
+    func waitFor(_ start:Int,_ duration:Int,_ forward:Double = 0) -> WeakPlayback.Reason? {
+        var result:WeakPlayback.Reason?
+        for time in stride(from:start,to:start+duration,by:100) {
+            if let reason = poll(time,true,forward) { result = reason }
+        }
+        return poll(start+duration,true,forward) ?? result
+    }
+    check(waitFor(0,8000) == nil,"initial loading never counts")
+    _ = poll(8200,false)
+    check(waitFor(8500,8000,2.51) == nil,"ample buffered content is not a network stall")
+    watch.transition(16600,seek:true)
+    _ = poll(16700,false)
+    check(waitFor(18000,8200) == nil,"seek grace covers the entire resulting stall")
+    _ = poll(26300,false)
+    check(waitFor(26500,7499,2.5) == nil && poll(34000,true,2.5) == .long,"sustained network underrun threshold")
+    _ = poll(34100,false)
+    for t in stride(from:34600,through:42100,by:500) { _ = poll(t,false) }
+    check(!watch.recovered(42099) && watch.recovered(42100),"eight seconds of uninterrupted recovery")
+    watch = WeakPlayback()
+    _ = poll(0,false)
+    func stall(_ time:Int,_ duration:Int) -> WeakPlayback.Reason? {
+        let result = waitFor(time,duration)
+        return poll(time+duration,false) ?? result
+    }
+    check(stall(1000,1199) == nil && stall(4000,1600) == nil && stall(6500,1400) == nil,
+          "ignore short jitter, merge closely spaced stalls")
+    check(stall(9800,1300) == nil && waitFor(13000,1200) == .frequent(3),
+          "third effective stall may suggest lower quality before recovery")
+    check(watch.recent(34200) && !watch.recent(34201),"manual feedback window ends at twenty seconds")
+    watch.dismiss()
+    check(waitFor(14400,9000) == nil && watch.dismissed,"dismissal suppresses repeats for the same scope")
+    watch = WeakPlayback()
+    _ = poll(0,false)
+    _ = stall(500,1600)
+    _ = stall(4000,1700)
+    for t in stride(from:6000,through:53000,by:1000) { _ = poll(t,false) }
+    check(stall(53500,1900) == nil,"expired stalls do not count")
+    learning.record(.dismissed,now:100)
+    check(learning.score == 2 && learning.cooldown == 700 && learning.profile.long == 9500,
+          "dismissal raises the threshold and backs off ten minutes")
+    learning.record(.recovered,now:800)
+    check(learning.score == 3 && learning.cooldown == 1700,"second, automatic dismissal backs off fifteen minutes")
+    let suite = "bilipai.weak."+UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:suite) else { throw Failure("无法新建弱网测试偏好") }
+    defer { prefs.removePersistentDomain(forName:suite) }
+    learning.save(.wifi,prefs)
+    check(WeakPlayback.Learning.load(.wifi,prefs) == learning && WeakPlayback.Learning.load(.cellular,prefs).score == 0,
+          "Wi-Fi does not change cellular settings")
+    learning.record(.accepted,now:1800)
+    learning.record(.manual,now:1900)
+    check(learning.score == 0 && learning.strikes == 0 && learning.cooldown == 0,"accepted and manual feedback differ")
+    for _ in 0..<8 { learning.record(.accepted,now:2000) }
+    check(learning.profile.long == 5500 && learning.profile.count == 2,"sensitivity is bounded")
+    for _ in 0..<8 { learning.record(.dismissed,now:3000) }
+    check(learning.profile.long == 15000 && learning.cooldown == 10200,"maximum backoff is two hours")
+}
+try checkWeakPlayback()
+
 check(RateChoices.list("") == Pai.speeds && RateChoices.list("2.5,2,2,0.75") == [0.75,1,2,2.5],"retain normal speed and sort distinct options")
 check(RateChoices.list(RateChoices.encode([0.1,1,1.35,7.99])) == [0.1,1,1.35,7.99],"speed menu round trip")
 check(RateChoices.hold(0.5) == 1 && RateChoices.hold(2.443) == 2.44 && RateChoices.hold(.nan) == 2,"long press base rate bounds")
@@ -2594,6 +2766,10 @@ do {
     prefs.set(1.8,forKey:"recentRate")
     check(RateChoices.menu(prefs).contains(1.8) && RateChoices.preferred(prefs) == 1.8,"remembered legacy rate is selectable")
     RateChoices.saveMenu([2,1.5,1.5],prefs)
+    check(RateChoices.display(RateChoices.menu(prefs),current:1.75) == [1,1.5,1.75,2],
+          "speed selection includes an off-list current rate in order without saving it")
+    check(RateChoices.display([1],current:1) == [1] &&
+          RateChoices.display([1,2],current:.nan) == [1,2],"speed menu keeps normal speed unique and rejects invalid rates")
     check(RateChoices.menu(prefs) == [1,1.5,2],"explicit menu drops deleted legacy values")
     check(prefs.double(forKey:"initialRate") == 1.5 && prefs.double(forKey:"recentRate") == 2,"both removed rates remap immediately")
     RateChoices.saveMenu([1.37,1.5,1.8,2],prefs)
@@ -5527,7 +5703,7 @@ do {
             "def text T(a=b b=a){x=a} let a=T()", "def text T(x=1){x=x} let a=T(x)",
             "def text T(x=1){x=x} let a=T(2s)", "def text T(t=1s){duration=t} let a=T(1)",
             "def text T(x=1){x=x} let a=T(-0xff)", "def text t {} set (t) {} 1s",
-            "def text t {} apply t(x=1)", "def text t {} clone t", "def button T(){} let a=T()",
+            "def text t {} apply t(x=1)", "def text t {} clone t", "def button T(){target=av{av=42}} let a=T()",
             "def text T(){target=seek {time=1s}} let a=T()", "def text T(){} set T {} 1s",
             "def text T(){} let a=T() run()"
         ]
@@ -5542,6 +5718,108 @@ do {
               "bounded expression depth, parameters, live object count and total reference work")
         let afterInvalid = try Danmaku.parse(Data(entry(852,cost,mode:9) + entry(853,"下一条")))
         check(afterInvalid.map(\.text) == ["下一条"],"a failed expansion never leaks a partial overlay or drops the next row")
+    }
+    // BasScriptParserTest and BasTimelineTest. Only seek may affect playback.
+    do {
+        let script = #"""
+        def button T(label="default" destination=1m position=10%) {
+            text=label x=position target=seek {time=destination} textColor=0x000000
+        }
+        let a=T("第一章",position=25%,destination=20.5s500ms)
+        let b=(a {text="拷贝" x=10% fillColor=0xff0000})
+        set a {text="下一章" x=75% fontSize=32 scale=4} 2s
+        """#
+        let rows = try Danmaku.parse(Data(entry(848,script,mode:9)))
+        guard let scene = rows.first?.bas,scene.elements.count == 2,
+              let pose = scene.elements[0].frame(1000,width:200,height:90,stage:200) else {
+            throw Failure("BAS 按钮模板解析失败")
+        }
+        check(scene.elements.allSatisfy { $0.button && $0.destinationMS == 21000 } &&
+              scene.elements[1].content == "拷贝","bind a typed seek through a template and its copy")
+        check(pose.text == "下一章" && pose.x == 100 && pose.font == 32 && pose.scale == 1 &&
+              scene.content.contains("第一章") && scene.content.contains("下一章"),"only mutable button channels animate and labels remain filterable")
+        check(scene.isColorful(base:0xffffff,tint:0xffffff),"a white plugin tint cannot hide the colored button background")
+        let long = BasScene.parse("def button b {text=\"章节\" target=seek {time=30m}}")
+        check(long?.elements.first?.destinationMS == 1800000 && long?.duration == 4000,"long destination does not extend the scene")
+        check(BasScene.parse("def button b {target=seek {}}")?.elements.first?.destinationMS == 0,
+              "empty seek object points to the start")
+        check(BasScene.parse("def button b {}")?.elements.first?.destinationMS == nil,"untargeted buttons do not activate")
+        let invalid = [
+            #"def button b {target=url {time=2s}}"#,#"def button b {target=av {av=1}}"#,
+            #"def button b {target=bangumi {episodeId=2}}"#,#"def button b {target="https://example.invalid"}"#,
+            #"def button b {target=seek {time=1s url="ignored"}}"#,#"def button b {target=seek {time=-1s}}"#,
+            #"def button b {target=seek {time=25h}}"#,#"def button b {target=seek {time=1s} target=seek {}}"#,
+            #"def button b {target=seek {time=1s}} set b {target=seek{time=2s}} 1s"#,
+            #"def button b {textColor=1%}"#,#"def button b {target=seek {time=2s}} run()"#,
+            #"def text t {duration=6m}"#,#"def button b {duration=6m}"#
+        ]
+        check(invalid.allSatisfy { BasScene.parse($0) == nil },"reject external destinations, extra fields, actions and extended lifetimes")
+        let stage = CGRect(x:20,y:10,width:120,height:90)
+        var sample = pose
+        sample.x = 10
+        sample.y = 5
+        sample.scale = 2
+        let glyphs = CGSize(width:20,height:15)
+        let layout = scene.elements[0].buttonLayout(sample,glyphs:glyphs,stage:stage)
+        check(layout?.rect == CGRect(x:30,y:15,width:120,height:70) &&
+              layout?.visible == CGRect(x:30,y:15,width:110,height:70) &&
+              layout?.label == CGRect(x:70,y:35,width:40,height:30) && layout?.destination == 21000,
+              "button padding, scale, letterbox origin and crop use the painted geometry")
+        check(scene.elements[0].buttonLayout(sample,glyphs:glyphs,stage:stage,tint:0xffffff)?.destination == nil,
+              "an opaque background matching the tinted label cannot hide a seek")
+        sample.x = 115
+        check(scene.elements[0].buttonLayout(sample,glyphs:glyphs,stage:stage)?.destination == nil,
+              "offscreen label leaves no clickable strip")
+        sample.x = 0
+        sample.text = "  "
+        check(scene.elements[0].buttonLayout(sample,glyphs:glyphs,stage:stage)?.destination == nil &&
+              scene.elements[0].buttonLayout(sample,glyphs:CGSize(width:5000,height:1),stage:stage) == nil,
+              "no blank label or oversized surface can be a target")
+    }
+    do {
+        typealias Target = BulletHitMap.Button
+        let map = BulletHitMap()
+        let revision = UUID(),scene = UUID(),point = CGPoint(x:60,y:55)
+        let size = CGSize(width:300,height:160)
+        guard let owner = map.replaceWindow(visibleItemCount:2) else { throw Failure("无弹幕窗口") }
+        let rect = CGRect(x:30,y:30,width:130,height:50)
+        let low = Target(scene:scene,node:0,rect:rect,start:1,end:3,milliseconds:0)
+        let high = Target(scene:scene,node:1,rect:rect,start:1,end:3,milliseconds:21250)
+        func publish(_ rows:[Target],_ frame:UInt64) {
+            map.publishButtons(rows,media:2,issued:frame,revision:revision,size:size,owner:owner)
+        }
+        let cover = Target(scene:scene,node:2,rect:rect,start:1,end:3,milliseconds:nil)
+        publish([low,cover],0)
+        check(map.captureButton(point,at:2,revision:revision,size:size) == nil,
+              "a noninteractive upper layer must not forward taps to an obscured button")
+        let cropped = Target(scene:scene,node:3,rect:CGRect(x:290,y:50,width:80,height:40),start:1,end:3,
+                             milliseconds:300,label:CGRect(x:310,y:60,width:40,height:20))
+        publish([cropped],1)
+        check(map.captureButton(CGPoint(x:295,y:65),at:2,revision:revision,size:size) == nil,
+              "padding alone after cropping cannot seek")
+        publish([low,high],2)
+        guard let held = map.captureButton(point,at:2,revision:revision,size:size) else { throw Failure("未命中 BAS 按钮") }
+        func confirm(_ end:CGPoint,now:Double = 2,duration:Double = 60) -> Double? {
+            map.confirmButton(held,point:end,at:now,revision:revision,size:size,duration:duration)
+        }
+        check(confirm(point) == 21.25,"the topmost painted button wins")
+        check(confirm(CGPoint(x:69,y:55)) == nil && !held.accepts(CGPoint(x:60,y:64)),"drag slop cancels a tap even inside the rect")
+        check(confirm(point,duration:21.25) == nil && confirm(point,duration:.nan) == nil,
+              "only an in-range time on the current video can be selected")
+        check(confirm(point,now:2.6) == nil && map.captureButton(point,at:2,revision:UUID(),size:size) == nil &&
+              map.captureButton(point,at:2,revision:revision,size:.zero) == nil,"stale, resized and replaced frames cannot seek")
+        publish([low],3)
+        publish([low,high],1)
+        check(confirm(point) == nil,"a late canvas cannot restore an obscured button")
+        publish([],4)
+        check(map.currentButton(held,revision:revision,size:size) && !map.currentButton(held,revision:revision,size:.zero),
+              "a confirmed release survives double-tap arbitration only in its original viewport")
+        check(map.captureButton(point,at:2,revision:revision,size:size) == nil,"the first empty frame clears old targets")
+        publish([high],5)
+        _ = map.replaceWindow(visibleItemCount:2)
+        publish([high],6)
+        check(confirm(point) == nil && !map.currentButton(held,revision:revision,size:size),
+              "old owner cannot reactivate a touch")
     }
     // BasScenePainter.transform and BasTimeline: BAS text only, never mode 7.
     do {
@@ -5797,7 +6075,7 @@ do {
         tinted.basOverride = 0xffffff
         check(BulletOptions(color:true).visible([tinted]) == [tinted],"explicit white replaces original BAS color for filtering")
         let manyLines = #"def text t { content = ""# + String(repeating:#"a\r"#,count:16) + #"" }"#
-        let bad = [manyLines,#"def text a { parent = a }"#,#"def button a { target = seek { time = 1s } }"#,
+        let bad = [manyLines,#"def text a { parent = a }"#,#"def button a { target = seek { time = 1 } }"#,
                    #"def text a { x = 1e100 }"#,#"def text a { duration = 1s2m }"#,
                    #"def text a { rotateY = 100001 }"#,#"def path p { d = "https://example.invalid" }"#,
                    #"def text a { content = "安全" } run()"#,String(repeating:"{",count:1000),
@@ -7448,6 +7726,20 @@ private func checkOfficialMasks() throws {
           window.drawing(at:.nan) == nil,"seek and backwards lookup choose the correct unshifted frame")
     let rect = CGRect(x:10,y:20,width:100,height:100)
     let matte = window.drawing(at:0.3)?.placed(in:rect)
+    let horizontal = VideoFlip(horizontal:true)
+    let reflected = window.drawing(at:0.3)?.placed(in:rect,flip:horizontal)
+    check(reflected?.allows(CGPoint(x:108,y:50)) == false && reflected?.allows(CGPoint(x:80,y:50)) == true &&
+          reflected?.allows(CGPoint(x:108,y:8)) == true,"the official matte reflects with the video and retains letterboxes")
+    let edge = CGRect(x:0.125,y:0.25,width:0.25,height:0.125)
+    let both = VideoFlip(horizontal:true,vertical:true)
+    check(horizontal.sample(edge).minX == 0.625 && horizontal.sample(edge).minY == 0.25 &&
+          both.sample(edge).minY == 0.625 && both.sample(both.sample(edge)) == edge,"glow samples the reflected source edges")
+    check(both.enabled && both.x == -1 && both.y == -1 && !VideoFlip().enabled,"axes are independent and reset together")
+    func permit(_ custom:Bool = true,_ ordinary:Bool = true,_ remote:Bool = false,_ picture:Bool = false,_ q:Int = 80) -> Bool {
+        VideoFlip.available(custom:custom,ordinary:ordinary,remote:remote,picture:picture,quality:q)
+    }
+    check(permit() && !permit(false) && !permit(true,false) && !permit(true,true,true) && !permit(true,true,false,true)
+          && [125,126,129].allSatisfy { !permit(true,true,false,false,$0) },"do not transform native controls, HDR, PiP or external playback")
     check(matte?.allows(CGPoint(x:12,y:50)) == false && matte?.allows(CGPoint(x:40,y:50)) == true &&
           matte?.allows(CGPoint(x:12,y:8)) == true,"edge occlusion uses the entire viewport and preserves letterboxes")
     let nested = #"<svg viewBox="0 0 10 10"><g transform="translate(0 10) scale(.1,-.1)"><path fill-rule="evenodd" d="M0 0h100v100H0Z M25 25 l50 0 0 50 -50 0z"/></g></svg>"#

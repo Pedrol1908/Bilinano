@@ -234,6 +234,29 @@ struct PlayerHeaderActions {
     let configure:() -> Void
 }
 
+private struct MirrorMenu:View {
+    let engine:Transport
+    var body:some View {
+        if engine.permitsFlip,let key = engine.source?.key {
+            let flip = engine.videoFlip
+            Menu {
+                Button { engine.flipVideo(horizontal:true,for:key) } label: {
+                    Label("水平翻转",systemImage:flip.horizontal ? "checkmark" : "arrow.left.and.right")
+                }
+                Button { engine.flipVideo(horizontal:false,for:key) } label: {
+                    Label("垂直翻转",systemImage:flip.vertical ? "checkmark" : "arrow.up.and.down")
+                }
+                if flip.enabled || PlayerZoom.zoomed(engine.zoomScale) {
+                    Button { engine.restoreVideoFrame(for:key) } label: {
+                        Label("还原翻转与缩放",systemImage:"arrow.counterclockwise")
+                    }
+                }
+            } label: { Label("画面翻转",systemImage:"arrow.left.and.right") }
+            .disabled(!engine.ready || engine.busy || engine.controlsLocked)
+        }
+    }
+}
+
 private struct FullPlayerHeader:View {
     let engine:Transport
     let item:Media
@@ -316,6 +339,7 @@ private struct FullPlayerHeader:View {
             Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
             Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
             TimerAction(engine:engine)
+            MirrorMenu(engine:engine)
             PlayerChromeSettings()
             Button(action:actions.configure) { Label("全屏顶部按钮",systemImage:"slider.horizontal.3") }
         } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
@@ -439,6 +463,7 @@ struct PlayerSurface: View {
                     Button("字幕与语言",action:captions)
                     if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
                 }
+                MirrorMenu(engine:engine)
                 PlayerChromeSettings()
                 Button(action:sponsor) { Label("标记社区片段",systemImage:"plus.rectangle.on.rectangle") }
                 Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
@@ -701,7 +726,7 @@ struct PlayerSurface: View {
         if PlayerZoom.zoomed(engine.zoomScale),preview == nil,!drawerOpen,!engine.controlsLocked,
            !engine.inPictureInPicture,engine.storyPrompt == nil,engine.ready {
             Button {
-                engine.resetZoom(animated:true)
+                if let key = engine.source?.key { engine.restoreVideoFrame(for:key) }
                 reveal()
             } label: {
                 Label(zoomBadge ? String(format:"%.1f× · 还原",engine.zoomScale) : "还原画面",

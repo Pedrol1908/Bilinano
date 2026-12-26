@@ -416,6 +416,56 @@ import Network
         install(track:codecs.select(original,priorQuality),streams:original,jump:position,autoplay:resume)
     }
     @ObservationIgnored private var projectionExport:CachedExport?
+    private var projectionRemote = ProjectionRemote()
+    private var externalVideo:Bool { !audioOnly && player.isExternalPlaybackActive }
+    private var externalReady:Bool {
+        externalVideo && ready && !busy && player.allowsExternalPlayback && sound.currentItem == nil &&
+            player.currentItem?.status == .readyToPlay && error == nil && !storySwitching && storyPrompt == nil &&
+            !interruption.active && !controlsLocked && !changingLanguage
+    }
+    var projectionControlID:UUID? {
+        let revision = projectionRemote.revision
+        guard projectionRemote.accepts(revision,current:failurePair,external:externalReady),
+              controlsThisSession,library?.privacy.locked == false else { return nil }
+        return revision
+    }
+    var projectionSeekWindow:ClosedRange<Double>? { projectionRemote.window }
+    private var permitsSystemRemote:Bool {
+        projectionRemote.systemControls(dedicated:usingProjection,external:externalVideo,current:failurePair) &&
+            (!externalVideo || externalReady)
+    }
+    private func externalWindow() -> ClosedRange<Double>? {
+        guard externalReady,!live,let item = player.currentItem else { return nil }
+        let intervals = item.seekableTimeRanges.map { value in
+            let range = value.timeRangeValue
+            return (range.start.seconds,range.duration.seconds)
+        }
+        return ProjectionRemote.bounds(clock:clock,duration:duration,live:live,ranges:intervals)
+    }
+    private func refreshProjectionRemote(routeChanged:Bool = false) {
+        guard externalVideo || projectionRemote.active else { return }
+        var next = projectionRemote
+        next.observe(pair:externalReady ? failurePair : nil,changedRoute:routeChanged,window:externalWindow())
+        guard next != projectionRemote else { return }
+        let rebind = next.revision != projectionRemote.revision
+        let changedSeek = (next.window == nil) != (projectionRemote.window == nil)
+        projectionRemote = next
+        guard controlsThisSession else { return }
+        if rebind {
+            // Each MPRemoteCommand handler captures this revision. Pending
+            // work from a former receiver must not change local playback.
+            releaseRemote()
+            configureRemote()
+        } else if changedSeek { updateNowPlaying() }
+    }
+    func controlProjection(_ command:PlayerRemoteCommand,revision:UUID) {
+        guard projectionControlID == revision else { return }
+        switch command {
+        case .toggle: toggle()
+        case .seek,.skip: _ = applyRemoteSeek(command)
+        default: break
+        }
+    }
     var usingProjection:Bool { projectionQuality != nil }
     var separateSound:Bool { ready && !audioOnly && !usingProjection && (offline ? localCopy?.separateAudio == true : currentAudio != nil) }
     var canPrepareProjection:Bool {
@@ -651,6 +701,8 @@ import Network
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                requestedFlip = VideoFlip()
+                if displayedFlip.enabled { applyFrame(force:true) }
                 if let sleepTarget,!sleepTarget.keeps(source) { self.sleepTarget = nil }
                 clearSleepPrompt()
                 vibration.clear()
@@ -680,6 +732,17 @@ import Network
         guard let source,episodeGuide.published.count > 1 else { return nil }
         let id = episodeGuide.collectionID
         return id > 0 ? "season:\(id)" : "video:\(source.bv)"
+    }
+    var regularEpisodes:Bool {
+        !audioOnly && !portraitPager && source?.kind == .video && source?.episode == 0
+    }
+    var recentSeason:Bool {
+        guard regularEpisodes,let library,historyScope == library.historyScope,owner == library.account?.id else { return false }
+        return library.recentSeason(episodeGuide.collectionID)
+    }
+    func setSeasonOrder(_ order:EpisodeGuide.Order) {
+        guard regularEpisodes,let library,historyScope == library.historyScope,owner == library.account?.id else { return }
+        library.setSeasonOrder(order,id:episodeGuide.collectionID)
     }
     var reversedSeason:Bool {
         if episodeGuide.collectionID > 0,let library,historyScope == library.historyScope {
@@ -1210,6 +1273,27 @@ import Network
     }
     @ObservationIgnored weak var fullscreenTools:FullscreenTools?
     private(set) var controlsLocked = false
+    private var requestedFlip = VideoFlip()
+    @ObservationIgnored private var displayedFlip = VideoFlip()
+    var permitsFlip:Bool {
+        VideoFlip.available(custom:display?.parent is PlayerViewport && seat.ownsDetail,
+            ordinary:source?.kind == .video && source?.episode == 0 && !live && !audioOnly,
+            remote:usingProjection || player.isExternalPlaybackActive,
+            picture:inPictureInPicture || requestingPicture,quality:quality)
+    }
+    var videoFlip:VideoFlip { permitsFlip ? requestedFlip : VideoFlip() }
+    func flipVideo(horizontal:Bool,for key:String) {
+        guard permitsFlip,source?.key == key,ready,!busy,!controlsLocked,!storySwitching,storyPrompt == nil else { return }
+        resumeZoomGesture()
+        if horizontal { requestedFlip.horizontal.toggle() } else { requestedFlip.vertical.toggle() }
+        applyFrame(force:true)
+    }
+    func restoreVideoFrame(for key:String) {
+        guard source?.key == key,!controlsLocked else { return }
+        let mirrored = requestedFlip.enabled
+        requestedFlip = VideoFlip()
+        resetZoom(animated:!mirrored)
+    }
     private var frames = FrameSession()
     @ObservationIgnored private weak var screenHost:UIView?
     @ObservationIgnored private var lastGravity:FrameMode.Gravity?
@@ -1268,7 +1352,9 @@ import Network
         let zoom = allowedZoom ? zoomScale : 1
         let panX = zoom > 1.01 ? zoomPanX : 0
         let panY = (zoom > 1.01 ? zoomPanY : 0) + (inFullScreen && !inPictureInPicture ? episodeOffset : 0)
-        guard force || lastGravity != next || abs(lastScale - scale) > 0.001 || abs(lastZoomScale - zoom) > 0.001 || abs(lastZoomPanX - panX) > 0.001 || abs(lastZoomPanY - panY) > 0.001 else { return }
+        let flip = videoFlip
+        guard force || displayedFlip != flip || lastGravity != next || abs(lastScale - scale) > 0.001 || abs(lastZoomScale - zoom) > 0.001 || abs(lastZoomPanX - panX) > 0.001 || abs(lastZoomPanY - panY) > 0.001 else { return }
+        displayedFlip = flip
         lastGravity = next
         lastScale = scale
         lastZoomScale = zoom
@@ -1280,10 +1366,10 @@ import Network
         case .stretch: display.videoGravity = .resize
         }
         let total = scale * CGFloat(zoom)
-        if abs(total - 1) < 0.0001 && abs(panX) < 0.0001 && abs(panY) < 0.0001 {
+        if !flip.enabled && abs(total - 1) < 0.0001 && abs(panX) < 0.0001 && abs(panY) < 0.0001 {
             display.view.transform = .identity
         } else {
-            display.view.transform = CGAffineTransform(translationX:CGFloat(panX),y:CGFloat(panY)).scaledBy(x:total,y:total)
+            display.view.transform = CGAffineTransform(translationX:CGFloat(panX),y:CGFloat(panY)).scaledBy(x:total*flip.x,y:total*flip.y)
         }
     }
     func resetZoom(animated:Bool = false) {
@@ -1304,7 +1390,7 @@ import Network
         guard let view = display?.viewIfLoaded,view.layer.animationKeys()?.contains("transform") == true,
               let transform = view.layer.presentation()?.affineTransform(),lastScale > 0 else { return }
         view.layer.removeAnimation(forKey:"transform")
-        zoomScale = min(PlayerZoom.maximum,max(PlayerZoom.minimum,Double(transform.a / lastScale)))
+        zoomScale = min(PlayerZoom.maximum,max(PlayerZoom.minimum,Double(abs(transform.a) / lastScale)))
         zoomPanX = Double(transform.tx)
         zoomPanY = Double(transform.ty)
         applyFrame(force:true)
@@ -1637,6 +1723,7 @@ import Network
                     let previous = prior == nil ? self.lastAudioOutput : Self.bluetoothRoute(prior)
                     self.lostAudioOutput(previous:previous,current:Self.bluetoothRoute(output.currentRoute))
                 }
+                self.refreshProjectionRemote(routeChanged:true)
                 self.updateRoute(output)
             }
         }
@@ -1806,7 +1893,7 @@ import Network
         return true
     }
 
-    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false,cacheOnly:Bool = false) {
+    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false,cacheOnly:Bool = false,selectedEpisode:Bool = false) {
         if let old = library.mini,old.engine !== self { library.closeMini(old) }
         if let active = library.pictureOwner?.delegate.engine,active !== self { active.stop() }
         if let other = library.activeVideo,other !== self { other.giveWay() }
@@ -1869,7 +1956,7 @@ import Network
         runner = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly,warmNext:warmNext)
+                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly,selectedEpisode:selectedEpisode,warmNext:warmNext)
                 try Task.checkCancellation()
             } catch {
                 if token == self.iteration && !Task.isCancelled {
@@ -1889,7 +1976,7 @@ import Network
         }
     }
 
-    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool,warmNext:WarmContinuation? = nil) async throws {
+    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool,selectedEpisode:Bool,warmNext:WarmContinuation? = nil) async throws {
         guard let library else { return }
         #if DEBUG && targetEnvironment(simulator)
         if portraitPager,ProcessInfo.processInfo.arguments.contains("--story-check") {
@@ -2001,7 +2088,7 @@ import Network
             try Task.checkCancellation()
             parts = detail.parts
             episodeGuide = detail.guide
-            let exact = EpisodeGuide.exactPart(online:onlineRequested,portrait:portraitPager,explicit:explicitPart)
+            let exact = EpisodeGuide.exactPart(online:onlineRequested,portrait:portraitPager,explicit:explicitPart,selected:selectedEpisode)
             let selection = try detail.playbackSelection(input,requireExact:exact)
             let full = selection.item
             obsoleteQueuePart = selection.obsolete
@@ -2608,6 +2695,94 @@ import Network
         return true
     }
 
+    // Advisory only. The existing stall watchdog still owns automatic same-
+    // quality retries. The suggestion never invokes changeQuality by itself.
+    @ObservationIgnored private var weakMonitor:NWPathMonitor?
+    @ObservationIgnored private var weakScope:WeakPlayback.Scope?
+    @ObservationIgnored private var weakLearning = WeakPlayback.Learning()
+    @ObservationIgnored private var weakTracker = WeakPlayback()
+    private(set) var weakOffer:WeakPlayback.Offer?
+    private var weakNow:Int { Int(ProcessInfo.processInfo.systemUptime*1000) }
+    private var weakAllowed:Bool {
+        guard ready,firstFrame,requestedPlay,!offline,!live,!audioOnly,!usingProjection,!compatible,!checkingMP4,
+              !inPictureInPicture,!requestingPicture,!player.isExternalPlaybackActive,
+              !inFullScreen || customScreen != nil,
+              !controlsLocked,!interacting,!interruption.active,dragPreview == nil,pendingSeek == nil,
+              !storySwitching,storyPrompt == nil,!changingLanguage,error == nil,recoveryHint == nil,
+              displacedIntent == nil,seat.floating == nil,UIApplication.shared.applicationState == .active,
+              let library,!library.privacy.locked,library.activeVideo === self,
+              historyScope == library.historyScope,owner == library.account?.id,
+              UserDefaults.standard.object(forKey:"weakPlaybackPrompt") as? Bool != false else { return false }
+        return quality > 0 && currentVideo?.id == quality
+    }
+    private func weakIdentity() -> WeakPlayback.Scope? {
+        guard let source,let path = weakMonitor?.currentPath,path.status == .satisfied else { return nil }
+        return WeakPlayback.Scope(session:iteration,media:source.key,quality:quality,
+            link:path.usesInterfaceType(.cellular) ? .cellular : .wifi)
+    }
+    private func stopWeakPlayback() {
+        weakMonitor?.cancel()
+        weakMonitor = nil
+        weakScope = nil
+        weakTracker = WeakPlayback()
+        if weakOffer != nil { weakOffer = nil }
+    }
+    private func suspendWeakPlayback(seek:Bool = false) {
+        weakTracker.transition(weakNow,seek:seek)
+        if weakOffer != nil { weakOffer = nil }
+    }
+    private func learnWeakPlayback(_ outcome:WeakPlayback.Outcome) {
+        guard let scope = weakScope else { return }
+        weakLearning.record(outcome,now:Date().timeIntervalSince1970)
+        if !UserDefaults.standard.bool(forKey:"privateMode") { weakLearning.save(scope.link) }
+        weakOffer = nil
+        if outcome == .recovered { weakTracker = WeakPlayback() }
+        else { weakTracker.dismiss() }
+    }
+    private func checkWeakPlayback(_ main:AVPlayerItem) {
+        guard weakAllowed else {
+            if weakMonitor != nil { suspendWeakPlayback(seek:pendingSeek != nil || dragPreview != nil) }
+            return
+        }
+        guard let lower = WeakPlayback.lower(quality,qualities) else {
+            if weakMonitor != nil { stopWeakPlayback() }
+            return
+        }
+        if weakMonitor == nil {
+            let monitor = NWPathMonitor()
+            weakMonitor = monitor
+            monitor.start(queue:DispatchQueue.global(qos:.utility))
+        }
+        guard let scope = weakIdentity() else { suspendWeakPlayback(); return }
+        if weakScope != scope {
+            weakScope = scope
+            weakTracker = WeakPlayback()
+            weakLearning = .load(scope.link)
+            weakOffer = nil
+        }
+        guard !weakTracker.dismissed else { return }
+        let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        guard main.status == .readyToPlay,waiting || player.timeControlStatus == .playing else {
+            suspendWeakPlayback()
+            return
+        }
+        let now = weakNow
+        let reason = weakTracker.sample(now,waiting:waiting,forward:waiting ? Self.forward(main) : 0,
+                                        learning:weakLearning)
+        if let offer = weakOffer {
+            if offer.quality != lower { weakOffer = nil }
+            else if weakTracker.recovered(now) { learnWeakPlayback(.recovered) }
+        } else if let reason,weakLearning.cooldown <= Date().timeIntervalSince1970 {
+            weakOffer = WeakPlayback.Offer(scope:scope,quality:lower,reason:reason)
+        }
+    }
+    func answerWeakOffer(_ offer:WeakPlayback.Offer,accept:Bool) {
+        guard weakAllowed,offer == weakOffer,offer.valid(weakIdentity(),choices:qualities),
+              weakScope == offer.scope,player.timeControlStatus != .paused else { return }
+        learnWeakPlayback(accept ? .accepted : .dismissed)
+        if accept { changeQuality(offer.quality) }
+    }
+
     private func switchStalledTrack(_ main:AVPlayerItem) -> Bool {
         guard !usingProjection,!offline,!live,streams != nil,!storySwitching,storyPrompt == nil,!changingLanguage,
               owner == library?.account?.id else { return false }
@@ -2779,6 +2954,7 @@ import Network
 
     // Preserve AVKit's surface and the video decoder when only sound failed.
     private func replaceAudio(_ url:URL,main:AVPlayerItem) {
+        suspendWeakPlayback()
         clearFailureObservers()
         audioSeek = nil
         audioWatch = StallWatch()
@@ -2896,6 +3072,7 @@ import Network
         installedPosition = jump
         #endif
         awaitingSound = false
+        suspendWeakPlayback()
         stage = offline ? "offline" : "media"
         clearFailureObservers()
         videoWatch = StallWatch()
@@ -2993,7 +3170,8 @@ import Network
         }
         if offline,pendingSeek != nil || audioSeek != nil,
            inspectLocalSeek(main,now:ProcessInfo.processInfo.systemUptime) { return false }
-        if inFullScreen || zoomScale > 1.01 { applyFrame() }
+        if inFullScreen || zoomScale > 1.01 || requestedFlip.enabled || displayedFlip.enabled { applyFrame() }
+        checkWeakPlayback(main)
         if inspectOutput(main) || switchStalledTrack(main) { return false }
         syncVibration()
         if live {
@@ -3115,6 +3293,7 @@ import Network
         updatePreheat()
         if hasPlayed && abs(Int(clock) - lastSaved) >= 10 { save() }
         let now = ProcessInfo.processInfo.systemUptime
+        refreshProjectionRemote()
         if remoteSession != nil,(now - remoteUpdateTime >= 1 || remotePlaying != playing) { updateNowPlaying() }
         if story != nil { updateStory() }
         fetchBullets()
@@ -3634,7 +3813,9 @@ import Network
         else { return }
         let next = row.part ? original ?? source : row.item
         let cid = row.item.cid
-        start(next,library:library,part:cid > 0 ? cid : nil,continuing:true,cacheOnly:offline)
+        guard historyScope == library.historyScope else { return }
+        start(next,library:library,part:cid > 0 ? cid : nil,continuing:true,cacheOnly:offline,
+              selectedEpisode:source.episode == 0 && next.episode == 0 && !portraitPager)
     }
 
     func changeQuality(_ q: Int) {
@@ -3644,6 +3825,8 @@ import Network
         samplePosition()
         let track = codecs.select(streams,q)
         let resume = requestedPlay || player.rate > 0 || buffering
+        if track.id < quality,!weakTracker.dismissed,weakAllowed,let scope = weakScope,
+           weakIdentity() == scope,weakTracker.recent(weakNow) { learnWeakPlayback(.manual) }
         qualitySwitch.begin(from:currentVideo ?? streams.select(quality),to:track,position:clock,autoplay:resume)
         quality = track.id
         install(track:track,streams:streams,jump:clock,autoplay:resume)
@@ -3677,6 +3860,7 @@ import Network
     }
     private func applyRate(_ value:Float) {
         guard rate != value else { return }
+        suspendWeakPlayback()
         rate = value
         player.defaultRate = rate
         sound.defaultRate = rate
@@ -4101,6 +4285,7 @@ import Network
         let position = CMTime(seconds: clock, preferredTimescale: 600)
         let ticket = UUID()
         invalidateBulletTouch()
+        suspendWeakPlayback(seek:true)
         seekRevision &+= 1
         pendingSeek = ticket
         if let identity = activeBulletSource,bulletWindow.source == identity {
@@ -4270,6 +4455,7 @@ import Network
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false) {
+        stopWeakPlayback()
         cachedAdvance?.cancel(); cachedAdvance = nil
         cancelPreheat()
         clearSleepPrompt()
@@ -4277,6 +4463,7 @@ import Network
         vibrationFallback = nil
         fullscreenTools?.cancelEpisode()
         portraitEnd = nil
+        projectionRemote = ProjectionRemote()
         releaseRemote()
         invalidateFoldPause()
         if !keepingPicture { endPictureOwnership() }
@@ -4521,13 +4708,14 @@ import Network
 
     private var acceptsRemoteSeek:Bool {
         ready && !busy && !live && duration.isFinite && duration > 0 && !storySwitching &&
-            storyPrompt == nil && !usingProjection && !interruption.active && error == nil
+            storyPrompt == nil && permitsSystemRemote && !interruption.active && error == nil &&
+            (!externalVideo || projectionRemote.window != nil)
     }
 
     private func adjacentTrack(next:Bool) -> TrackDestination? {
         guard !portraitPager,let library,let source,controlsThisSession,!library.privacy.locked,
               ready,!busy,!storySwitching,storyPrompt == nil,source.interactive != true,
-              !usingProjection,!interruption.active,error == nil else { return nil }
+              !usingProjection,!externalVideo,!interruption.active,error == nil else { return nil }
         if audioOnly {
             let index = library.queue.firstIndex { $0.key == original?.key }
             return library.queue.count > 1 && WatchPlayback.index(current:index,count:library.queue.count,
@@ -4579,12 +4767,17 @@ import Network
 
     private func applyRemoteSeek(_ event:PlayerRemoteCommand) -> Bool {
         guard acceptsRemoteSeek,let target = event.target(clock:clock,duration:duration,live:live) else { return false }
-        seek(target)
+        if externalVideo {
+            guard projectionControlID != nil,let point = projectionRemote.destination(target),
+                  externalWindow()?.contains(point) == true else { return false }
+            if case .seek = event,point != target { return false }
+            seek(point)
+        } else { seek(target) }
         return true
     }
 
     @discardableResult private func handleRemote(_ event:PlayerRemoteCommand,token:UUID,time:Double) -> Bool {
-        guard controlsThisSession,let library,!library.privacy.locked,!usingProjection,
+        guard controlsThisSession,let library,!library.privacy.locked,permitsSystemRemote,
               remoteSession?.receive(session:token,time:time,active:true) == true else { return false }
         let status = player.timeControlStatus
         let moving = playing || player.rate > 0 || sound.rate > 0 || status == .playing
@@ -4614,7 +4807,7 @@ import Network
         remotePlaying = playing
         let center = MPNowPlayingInfoCenter.default()
         let remote = MPRemoteCommandCenter.shared()
-        let unlocked = !library.privacy.locked && !usingProjection
+        let unlocked = !library.privacy.locked && permitsSystemRemote
         let seeking = unlocked && acceptsRemoteSeek
         let mode = mediaButtonMode
         func enabled(_ next:Bool) -> Bool {
@@ -4676,6 +4869,7 @@ import Network
         let token = iteration
         remoteSession = PlayerRemoteSession(token)
         let remote = MPRemoteCommandCenter.shared()
+        let projectionRevision = projectionRemote.revision
         let bindings:[(MPRemoteCommand,PlayerRemoteCommand)] = [
             (remote.playCommand,.play),(remote.pauseCommand,.pause),(remote.stopCommand,.pause),
             (remote.togglePlayPauseCommand,.toggle),(remote.nextTrackCommand,.next),(remote.previousTrackCommand,.previous),
@@ -4702,7 +4896,8 @@ import Network
                 default: event = kind
                 }
                 Task { @MainActor in
-                    self?.handleRemote(event,token:token,time:time)
+                    guard let self,self.projectionRemote.revision == projectionRevision else { return }
+                    self.handleRemote(event,token:token,time:time)
                 }
                 return .success
             }

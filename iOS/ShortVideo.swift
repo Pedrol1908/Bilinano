@@ -330,6 +330,9 @@ struct StoryFeed: View {
                 ProgressView().tint(.white).frame(maxWidth:.infinity,maxHeight:.infinity)
                     .allowsHitTesting(false)
             }
+            if current,active,!scrolling,!choosing,focus == nil,deck.owns(player.original,slot:row) {
+                WeakPlaybackBanner(engine:player)
+            }
             VStack(alignment:.leading,spacing:9) {
                 if current && !player.inFullScreen {
                     MissingSoundMenu(engine:player)

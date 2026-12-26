@@ -182,7 +182,7 @@ private struct BasPathData {
 }
 
 // BiliPai 697 · BasModels / BasLexer / BasScriptParser / BasTimeline.
-// Only retained text and vector data enter this subset. Unknown commands,
+// Only retained text, paths and local seek buttons enter this subset. Unknown commands,
 // targets and unsupported transforms fail the whole row. Templates bind typed data.
 struct BasScene:Sendable,Equatable {
     struct Budget {
@@ -344,15 +344,49 @@ struct BasScene:Sendable,Equatable {
         var events:[Event] = []
         var children:[Int] = []
         func number(_ key:String,_ fallback:Double = 0) -> Double { attributes[key]?.number ?? fallback }
-        var content:String { attributes["content"]?.text ?? "请输入内容" }
+        var button = false
+        var content:String { attributes[button ? "text" : "content"]?.text ?? "请输入内容" }
+        var destinationMS:Int? {
+            guard button,let time = attributes["target"] else { return nil }
+            return Int(exactly:time.number)
+        }
+        // A plugin tint replaces the label, never the fixed button background.
         var coloredBorder:Bool {
-            vector != nil && number("borderWidth") > 0 && number("borderAlpha",1) > 0 && number("borderColor") != 16777215
+            if button { return number("fillAlpha",1) > 0 && number("fillColor",16777215) != 16777215 }
+            return vector != nil && number("borderWidth") > 0 && number("borderAlpha",1) > 0 && number("borderColor") != 16777215
         }
         var colorful:Bool {
+            if button { return coloredBorder || (number("textAlpha",1) > 0 && number("textColor") != 16777215) }
             if vector != nil {
                 return coloredBorder || (number("fillAlpha",1) > 0 && number("fillColor",16777215) != 16777215)
             }
             return number("color",16777215) != 16777215
+        }
+        // BasScenePainter adds 20 and 10 on each side. Only text can
+        // have a parent, so a button is a root with translation and uniform scale.
+        struct ButtonLayout {
+            let rect:CGRect
+            let visible:CGRect
+            let label:CGRect
+            let destination:Int?
+        }
+        func buttonLayout(_ frame:Frame,glyphs:CGSize,stage:CGRect,tint:Int? = nil) -> ButtonLayout? {
+            guard button,frame.scale.isFinite,frame.scale > 0,frame.scale <= 16,
+                  frame.x.isFinite,frame.y.isFinite,glyphs.width.isFinite,glyphs.height.isFinite,
+                  glyphs.width >= 0,glyphs.height >= 0,glyphs.width <= 4096,glyphs.height <= 2048,
+                  stage.width > 0,stage.height > 0,stage.midX.isFinite,stage.midY.isFinite else { return nil }
+            let s = CGFloat(frame.scale)
+            let rect = CGRect(x:stage.minX+CGFloat(frame.x),y:stage.minY+CGFloat(frame.y),
+                              width:(glyphs.width+40)*s,height:(glyphs.height+20)*s)
+            guard rect.width <= 8192,rect.height <= 4096 else { return nil }
+            let label = rect.insetBy(dx:20*s,dy:10*s)
+            let visible = stage.intersection(rect)
+            // No invisible target and no large padding-only hit region after clipping.
+            let ink = (tint ?? Int(number("textColor"))) & 0xffffff
+            let sameFill = number("fillAlpha",1) >= 1 && ink == Int(number("fillColor",16777215))
+            let readable = !sameFill && !frame.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
+                number("textAlpha",1) >= 1.0/255 && !label.intersection(stage).isEmpty && !visible.isEmpty
+            return ButtonLayout(rect:rect,visible:visible,label:label,destination:readable ? destinationMS : nil)
         }
         struct Frame {
             var x,y,scale,alpha,rotateX,rotateY,degrees,font:Double
@@ -370,7 +404,7 @@ struct BasScene:Sendable,Equatable {
             for event in events {
                 if event.first > ms { break }
                 let destination = event.value
-                if event.key == "content" { pose.text = destination.text ?? content;continue }
+                if event.key == "content" || event.key == "text" { pose.text = destination.text ?? content;continue }
                 if event.key == "fontSize" { pose.font = destination.resolve(stage);continue }
                 let p = ms >= event.end ? 1.0 : event.ease.map(Double(ms-event.first)/Double(event.end-event.first))
                 func blend(_ start:Double,_ span:Double = 100) -> Double {
@@ -478,6 +512,8 @@ struct BasScene:Sendable,Equatable {
             return screen
         }
     }
+    // Distinguish equal targets in different parsed rows without retaining scripts in a hit map.
+    let hitIdentity = UUID()
     private let source:String
     let elements:[Element]
     let roots:[Int]
@@ -555,7 +591,7 @@ struct BasScene:Sendable,Equatable {
                 n = try decimal()
                 guard [104,109,115].contains(current) else { throw Invalid.script }
             }
-            guard total <= 300000 else { throw Invalid.script }
+            guard total <= 86_400_000 else { throw Invalid.script }
             return last < 0 ? .number(n) : .time(Int(total))
         }
         func string() throws -> String {
@@ -618,6 +654,7 @@ struct BasScene:Sendable,Equatable {
         }
         struct Definition {
             let vector:Bool
+            let button:Bool
             var fields:[String:Argument]
         }
         struct Template {
@@ -637,7 +674,7 @@ struct BasScene:Sendable,Equatable {
         var animated:[String] = []
         static let transforms:Set<String> = ["x","y","scale","alpha","rotateX","rotateY","rotateZ","content","fontSize","color"]
         static let base:Set<String> = ["x","y","scale","alpha","zIndex","duration","width","height"]
-        static let labels:Set<String> = ["content","parent","d","viewBox","fontFamily"]
+        static let labels:Set<String> = ["content","text","parent","d","viewBox","fontFamily"]
         init(_ source:String) { lexer = Lexer(source) }
         func advance() throws { token = try lexer.next() }
         func take(_ expected:Token) throws -> Bool {
@@ -685,8 +722,9 @@ struct BasScene:Sendable,Equatable {
         // Validate after binding. A caption containing BAS syntax is always
         // one literal, and numeric, percent and duration units stay distinct.
         func checked(_ input:Argument,key:String) throws -> Value {
-            if key == "duration" {
-                guard case let .time(ms) = input else { throw Invalid.script }
+            if key == "duration" || key == "target" {
+                guard case let .time(ms) = input,ms >= 0,
+                      ms <= (key == "target" ? 86_400_000 : 300_000) else { throw Invalid.script }
                 return Value(number:Double(ms))
             }
             if Self.labels.contains(key) {
@@ -696,27 +734,32 @@ struct BasScene:Sendable,Equatable {
                 default: throw Invalid.script
                 }
                 guard label.utf8.count <= (key == "d" ? 8192 : 768),
-                      key != "content" || label.filter({ $0.isNewline }).count < 16 else { throw Invalid.script }
+                      (key != "content" && key != "text") || label.filter({ $0.isNewline }).count < 16 else { throw Invalid.script }
                 return Value(number:0,text:label)
             }
             guard case let .number(n,percent) = input else { throw Invalid.script }
-            if ["color","fillColor","borderColor","strokeColor"].contains(key) {
+            if ["color","fillColor","borderColor","strokeColor","textColor"].contains(key) {
                 guard !percent,n >= 0,n.rounded() == n else { throw Invalid.script }
             } else if abs(n) > 100000 { throw Invalid.script }
             return Value(number:n,percent:percent)
         }
-        static func keys(vector:Bool) -> Set<String> {
+        static func keys(vector:Bool,button:Bool) -> Set<String> {
+            if button {
+                return ["x","y","zIndex","scale","duration","text","fontSize","textColor",
+                        "textAlpha","fillColor","fillAlpha","target"]
+            }
             if vector { return base.union(["fillColor","fillAlpha","borderColor","borderAlpha","borderWidth","viewBox","d"]) }
             return base.union(transforms).union(["anchorX","anchorY","parent","fontFamily","bold","textShadow","strokeWidth","strokeColor"])
         }
         static let pathTransforms:Set<String> = ["x","y","alpha"]
-        static func mutableKeys(vector:Bool) -> Set<String> {
-            vector ? pathTransforms : transforms
+        static func mutableKeys(vector:Bool,button:Bool) -> Set<String> {
+            if button { return ["x","y","text","fontSize"] }
+            return vector ? pathTransforms : transforms
         }
-        func animation(vector:Bool) throws -> [String:Value] {
+        func animation(vector:Bool,button:Bool) throws -> [String:Value] {
             try expect(.symbol(123))
-            let keys = Self.keys(vector:vector)
-            let mutable = Self.mutableKeys(vector:vector)
+            let keys = Self.keys(vector:vector,button:button).subtracting(["target"])
+            let mutable = Self.mutableKeys(vector:vector,button:button)
             var result:[String:Value] = [:]
             while try !take(.symbol(125)) {
                 let key = try name()
@@ -747,15 +790,27 @@ struct BasScene:Sendable,Equatable {
                     guard ordered.count < 32 else { throw Invalid.script }
                     ordered.append(key)
                 }
-                values[key] = try argument(references:true)
+                if key == "target",keys != nil {
+                    guard values[key] == nil else { throw Invalid.script }
+                    try expect(.word("seek"))
+                    try expect(.symbol(123))
+                    if try take(.symbol(125)) { values[key] = .time(0) }
+                    else {
+                        try expect(.word("time"))
+                        try expect(.symbol(61))
+                        values[key] = try argument(references:true)
+                        _ = try take(.symbol(59))
+                        try expect(.symbol(125))
+                    }
+                } else { values[key] = try argument(references:true) }
                 _ = try take(.symbol(59))
             }
             return (ordered,values)
         }
-        func body(vector:Bool) throws -> Definition {
+        func body(vector:Bool,button:Bool) throws -> Definition {
             try expect(.symbol(123))
-            let attrs = try fields(close:125,keys:Self.keys(vector:vector))
-            return Definition(vector:vector,fields:attrs.values)
+            let attrs = try fields(close:125,keys:Self.keys(vector:vector,button:button))
+            return Definition(vector:vector,button:button,fields:attrs.values)
         }
         func call(_ template:Template) throws -> Definition {
             var positional:[Argument] = []
@@ -800,7 +855,7 @@ struct BasScene:Sendable,Equatable {
             if try take(.symbol(40)) {
                 var result = try object(depth+1)
                 if token == .symbol(123) {
-                    let extra = try body(vector:result.vector)
+                    let extra = try body(vector:result.vector,button:result.button)
                     result.fields.merge(extra.fields) { _,fresh in fresh }
                 }
                 try expect(.symbol(41))
@@ -811,9 +866,11 @@ struct BasScene:Sendable,Equatable {
                 guard let template = templates[base] else { throw Invalid.script }
                 return try call(template)
             }
-            if base == "text" || base == "path" { return try body(vector:base == "path") }
+            if base == "text" || base == "path" || base == "button" {
+                return try body(vector:base == "path",button:base == "button")
+            }
             guard var value = objects[base] else { throw Invalid.script }
-            let extra = try body(vector:value.vector)
+            let extra = try body(vector:value.vector,button:value.button)
             value.fields.merge(extra.fields) { _,fresh in fresh }
             return value
         }
@@ -844,18 +901,18 @@ struct BasScene:Sendable,Equatable {
             } else {
                 try expect(.word("def"))
                 let type = try name()
-                guard type == "text" || type == "path" else { throw Invalid.script }
+                guard type == "text" || type == "path" || type == "button" else { throw Invalid.script }
                 let id = try name()
                 let vector = type == "path"
                 if try take(.symbol(40)) {
                     guard templates[id] != nil || templates.count < 24 else { throw Invalid.script }
                     let parameters = try fields(close:41,keys:nil)
-                    let definition = try body(vector:vector)
+                    let definition = try body(vector:vector,button:type == "button")
                     templates[id] = Template(names:parameters.order,defaults:parameters.values,body:definition)
                     objects[id] = nil
                     names.removeAll { $0 == id }
                 } else {
-                    try store(body(vector:vector),as:id)
+                    try store(body(vector:vector,button:type == "button"),as:id)
                 }
             }
             _ = try take(.symbol(59))
@@ -874,6 +931,7 @@ struct BasScene:Sendable,Equatable {
             var attributes:[String:Value] = [:]
             for (key,raw) in definition.fields { attributes[key] = try checked(raw,key:key) }
             var element = Element(name:id,attributes:attributes)
+            element.button = definition.button
             if vector {
                 guard let d = attributes["d"]?.text,
                       let path = paths[d] ?? Vector.makePath(d) else { throw Invalid.script }
@@ -891,7 +949,7 @@ struct BasScene:Sendable,Equatable {
             indices[id] = elements.count
             // BasTimeline.Node checks against the final type before resolving
             // overlapping channels. A stale scale must never suppress a path's x.
-            let mutable = Self.mutableKeys(vector:vector)
+            let mutable = Self.mutableKeys(vector:vector,button:definition.button)
             element.events = (tracks[id] ?? []).filter { mutable.contains($0.key) }
             elements.append(element)
         }
@@ -910,12 +968,12 @@ struct BasScene:Sendable,Equatable {
                     try expect(.word("set"))
                     let id = try target()
                     guard let definition = objects[id],order < 96 else { throw Invalid.script }
-                    let attrs = try animation(vector:definition.vector)
+                    let attrs = try animation(vector:definition.vector,button:definition.button)
                     let end = cursor + (try duration())
                     guard end <= 300000 else { throw Invalid.script }
                     var easing:Ease = .linear
                     if try take(.symbol(44)) { easing = try ease() }
-                    if let value = attrs["content"]?.text { animated.append(value) }
+                    if let value = attrs[definition.button ? "text" : "content"]?.text { animated.append(value) }
                     guard (tracks[id]?.count ?? 0) + attrs.count <= 128 else { throw Invalid.script }
                     for (key,value) in attrs {
                         tracks[id,default:[]].append(Event(key:key,value:value,first:cursor,end:end,
