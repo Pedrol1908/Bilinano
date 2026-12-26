@@ -927,6 +927,36 @@ private struct FullScreenChoices:View {
 
 // The ordinary tap still waits for the double-tap recognizer to fail. A drag,
 // second finger, double tap or system cancellation must release its candidate.
+// The display layer ignores touches. Claim only the two painted controls
+// and require a matching receiver, media revision and button on lift.
+@MainActor private final class PlayerHotTap:UITapGestureRecognizer {
+    private weak var map:BulletHitMap?
+    private weak var layer:UIView?
+    private var pressed:BulletHitMap.HotPress?
+    private var seek:UInt = 0
+    func capture(_ touch:UITouch,in layer:UIView,engine:Transport) -> Bool {
+        let map = engine.bulletHits
+        guard let hit = map.captureHot(touch.location(in:layer),at:engine.bulletMediaTime,
+                                       revision:engine.bullets.revision,size:layer.bounds.size) else { return false }
+        self.layer = layer
+        self.map = map
+        pressed = hit
+        seek = engine.seekRevision
+        return true
+    }
+    func selection(in layer:UIView,engine:Transport) -> BulletSelection? {
+        guard self.layer === layer,let map,map === engine.bulletHits,let pressed,seek == engine.seekRevision,
+              map.confirmHot(pressed,location(in:layer),at:engine.bulletMediaTime,
+                             revision:engine.bullets.revision,size:layer.bounds.size) else { return nil }
+        return BulletSelection(id:UUID(),row:pressed.item.row,hot:pressed.item.action)
+    }
+    override func reset() {
+        layer = nil
+        map = nil
+        pressed = nil
+        super.reset()
+    }
+}
 @MainActor private final class PlayerBulletTap:UITapGestureRecognizer {
     private weak var hits:BulletHitMap?
     private var pending:UUID?
@@ -1469,8 +1499,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             seekChapter(visit:visit,x:fraction,at:time)
         }
         private var inputGestures:[UIGestureRecognizer] {
-            if viewport != nil { return [twice,contacts,wheel] }
-            return [twice,chapters,pan,wheel]
+            if viewport != nil { return [twice,contacts,wheel,hotTap] }
+            return [twice,chapters,pan,wheel,hotTap]
         }
         private func moveGestures(to host:UIView) {
             chapterTaps = ChapterTap()
@@ -1483,6 +1513,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var expanded = false
         private var requested = false
         private let tap = PlayerBulletTap()
+        private let hotTap = PlayerHotTap()
         private weak var expandedScene:UIWindowScene?
         private var restoreMask:UIInterfaceOrientationMask?
         private func orient(_ controller:AVPlayerViewController,direction:Int,portrait:Bool) {
@@ -1546,6 +1577,22 @@ struct NativePlayer: UIViewControllerRepresentable {
                 !UIAccessibility.isVoiceOverRunning && UserDefaults.standard.object(forKey:"dmTap") as? Bool != false &&
                 UserDefaults.standard.object(forKey:"danmaku") as? Bool != false
         }
+        private var canTapHot:Bool {
+            !engine.portraitPager && engine.ownsDisplay(controller) && engine.ready && !engine.busy &&
+            !engine.controlsLocked && !engine.inPictureInPicture && !engine.requestingPicture &&
+            !engine.audioOnly && !engine.live && engine.error == nil && engine.selectedBullet == nil &&
+            engine.storyPrompt == nil && engine.dragPreview == nil && !engine.storySwitching &&
+            !engine.usingProjection && !engine.player.isExternalPlaybackActive &&
+            !engine.dlna.active && !engine.dlna.busy && !engine.heldRate.pressing &&
+            !UIAccessibility.isVoiceOverRunning && !bulletHost.background && !bulletHost.covered &&
+            UserDefaults.standard.object(forKey:HotDanmakuPolicy.preference) as? Bool != false &&
+            UserDefaults.standard.object(forKey:"danmaku") as? Bool != false
+        }
+        @objc private func hotTapped() {
+            guard canTapHot,let layer = layers,layer.window?.windowScene?.activationState == .foregroundActive,
+                  let selected = hotTap.selection(in:layer,engine:engine) else { return }
+            engine.selectedBullet = selected
+        }
         @objc private func tapped() {
             defer { tap.cancelCapture(); portraitTapVisit = nil }
             guard !engine.controlsLocked,engine.storyPrompt == nil else { return }
@@ -1573,7 +1620,12 @@ struct NativePlayer: UIViewControllerRepresentable {
         func install(_ view:AVPlayerViewController,viewport:PlayerViewport?,inline:Bool = false) {
             self.viewport = viewport
             let host:UIView = viewport?.view ?? view.view
+            hotTap.delegate = self
+            hotTap.addTarget(self,action:#selector(hotTapped))
+            hotTap.cancelsTouchesInView = false
+            hotTap.require(toFail:twice)
             if viewport != nil {
+                tap.require(toFail:hotTap)
                 configurePair()
                 if engine.portraitPager {
                     portraitPan.minimumNumberOfTouches = 1
@@ -1767,6 +1819,10 @@ struct NativePlayer: UIViewControllerRepresentable {
                 inlineKey = engine.source?.key
                 return inlineKey != nil
             }
+            if gestureRecognizer === hotTap {
+                guard canTapHot,let layer = layers,layer.window != nil else { return false }
+                return hotTap.capture(touch,in:layer,engine:engine)
+            }
             if gestureRecognizer === tap {
                 tap.cancelCapture()
                 if canSelectBullet,let layer = layers,layer.window != nil {
@@ -1796,6 +1852,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                     x:point.x,y:point.y,width:view.bounds.width,height:view.bounds.height)
             }
             if inlinePress != nil && (gestureRecognizer === tap || gestureRecognizer === twice) { return false }
+            if gestureRecognizer === hotTap { return canTapHot && inlinePress == nil }
             if gestureRecognizer === tap { return !engine.controlsLocked }
             guard engine.ready,!engine.controlsLocked,!engine.inPictureInPicture,!engine.storySwitching,engine.storyPrompt == nil else { return false }
             if gestureRecognizer === contacts {

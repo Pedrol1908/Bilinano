@@ -28,7 +28,7 @@ final class DanmakuRenderProbe:@unchecked Sendable {
         }
     }
     func publish(issued:UInt64,visible:Int,clock:DanmakuPlaybackTime,timeline:BulletPresentation,
-                 special:TimedDanmakuWindow<Bullet>.Frame) {
+                 special:TimedDanmakuWindow<Bullet>.Frame,hotActive:Bool = false) {
         let count = min(13,special.items.count)
         var next:Double?
         if visible == 0 && count == 0 {
@@ -39,6 +39,7 @@ final class DanmakuRenderProbe:@unchecked Sendable {
                 if rows[mid].start <= clock.ordinaryCursor { lo = mid + 1 } else { hi = mid }
             }
             next = clock.next(ordinary:lo < rows.count ? rows[lo].start : nil,advanced:special.next)
+            if hotActive,let due = timeline.hot.next(after:clock.media) { next = min(next ?? due,due) }
         }
         let sample = Sample(revision:timeline.revision,visible:min(6,visible+count),specialCount:count,next:next)
         let notify = lock.withLock {
@@ -276,6 +277,9 @@ private struct DanmakuCanvas:View {
         let media = pulse.specialTime(moving:state.motion,jump:state.jump,media:clock.media)
         BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.bulletChrome,
+            hotVotes:engine.portraitPager || state.release ? nil : engine.hotDanmakuVotes,
+            hotVoteRevision:engine.hotVoteRevision,
+            hotCanSend:!engine.offline && engine.bulletSendingRestriction == nil && !engine.inPictureInPicture,
             paint:!hidden,renderProbe:probe,playback:clock,specialTime:media,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip)
             .background { MaskLoader(engine:engine,target:target,window:$visibleMask) }
             .onChange(of:enabled) { if !enabled { resetMask() } }

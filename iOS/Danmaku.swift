@@ -633,6 +633,7 @@ struct BulletPresentation:Sendable {
     let revision:UUID
     let options:BulletOptions
     let standard:[Bullet]
+    let hot:HotDanmakuPolicy.Index
     let advanced:TimedDanmakuWindow<Bullet>
     static func make(_ snapshot:BulletSnapshot,_ options:BulletOptions) async -> Self {
         let rows = options.visible(snapshot.rows)
@@ -640,8 +641,9 @@ struct BulletPresentation:Sendable {
             if let scene = row.bas { return scene.window(row.start) }
             return row.advanced?.displayWindow ?? (.nan,.nan)
         }
+        let standard = rows.filter { !$0.special }
         return Self(revision:snapshot.revision,options:options,
-                    standard:rows.filter { !$0.special },advanced:special)
+                    standard:standard,hot:HotDanmakuPolicy.Index(standard),advanced:special)
     }
     func active(at time:Double,duration:Double) -> ArraySlice<Bullet> {
         var low = 0,high = standard.count

@@ -2098,5 +2098,24 @@
     "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardRenderer.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardSheet.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/postcard/VideoPostcardPolicyTest.kt"
+  ],
+  "HotDanmakuPolicy.swift HotDanmakuBar.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuConfig.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSettingsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/HotDanmakuBar.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicyTest.kt"
+  ],
+  "Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Transport.swift PlaybackUI.swift ChapterControls.swift PlayerTools.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuConfig.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSettingsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/HotDanmakuBar.kt"
   ]
 }

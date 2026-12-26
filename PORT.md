@@ -41,6 +41,8 @@
 - 按 `VideoPlayerFrameCaptureHost`、`VideoFrameAnnotationSheet` 和 `VideoProgressBar` 接入截图工具与进度悬停预览。沿用原截图限制，标注支持手指、笔压、笔宽、颜色、撤销、清空、保存与分享。截图固定账号、稿件、分 P 和截帧时间。
 - `OnDeviceFrameOcrEngine` 在 iOS 使用 Apple Vision，结果按块选择、按顺序合并，可复制选中内容或带入本地笔记。不会上传截图。`VideoPostcardModels` 与 `VideoPostcardRenderer` 对应电影胶片、相纸与流光三种 1200 像素宽卡片。使用当前双语字幕、附近弹幕、短注与可选资料。通过本地笔记编辑器保留时间点，尚未对齐上游直接写入云端私有笔记的格式。PNG 导出、权限、笔压、触控、文本识别与排版均待测。
 
+- 对照 `HotDanmakuPolicy`、`HotDanmakuBar` 和 `VideoPlayerSectionHosts`，按当前分 P 已过滤的普通弹幕构建索引。取包含边界的最近 15 秒内至少 10 赞的候选，按点赞、弹幕 ID 与原顺序排列，按 ID 和正文去重，最多显示三条。显示期间隐藏普通层重复项，点赞与跟发需要确认。默认开启，可在设置中关闭。触控与手势冲突、长文本、自定义全屏与账号反馈待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

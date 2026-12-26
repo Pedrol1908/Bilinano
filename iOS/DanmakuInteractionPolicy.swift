@@ -39,6 +39,48 @@ final class BulletHitMap:@unchecked Sendable {
         let revision:UUID
         let size:CGSize
     }
+    struct HotPress {
+        let item:HotDanmakuPolicy.Hit
+        let origin:CGPoint
+        fileprivate let owner,revision:UUID
+        fileprivate let size:CGSize
+    }
+    private struct HotFrame {
+        let hits:[HotDanmakuPolicy.Hit]
+        let media:Double
+        let size:CGSize
+        let revision:UUID
+        let issued:UInt64
+    }
+    private var hotFrame:HotFrame?
+    func publishHot(_ items:[HotDanmakuPolicy.Hit],at media:Double,revision:UUID,
+                    size:CGSize,owner:UUID,issued:UInt64) {
+        lock.withLock {
+            guard owner == self.owner,issued >= (hotFrame?.issued ?? 0) else { return }
+            hotFrame = HotFrame(hits:items.count <= 6 ? items : [],media:media,
+                                size:size,revision:revision,issued:issued)
+        }
+    }
+    private func hotLocked(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> HotDanmakuPolicy.Hit? {
+        guard selection?.confirmed != true,let frame = hotFrame,frame.revision == revision,
+              frame.size == size,CGRect(origin:.zero,size:size).contains(point),
+              abs(frame.media-media) < 0.4 else { return nil }
+        return frame.hits.first { $0.rect.contains(point) }
+    }
+    func captureHot(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> HotPress? {
+        lock.withLock {
+            guard let owner,let item = hotLocked(point,at:media,revision:revision,size:size) else { return nil }
+            return HotPress(item:item,origin:point,owner:owner,revision:revision,size:size)
+        }
+    }
+    func confirmHot(_ press:HotPress,_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> Bool {
+        lock.withLock {
+            guard owner == press.owner,press.revision == revision,press.size == size,
+                  abs(point.x-press.origin.x) <= 8,abs(point.y-press.origin.y) <= 8,
+                  let item = hotLocked(point,at:media,revision:revision,size:size) else { return false }
+            return item == press.item
+        }
+    }
     private var buttons:ButtonFrame?
     func publishButtons(_ rows:[Button],media:Double,issued:UInt64,revision:UUID,size:CGSize,owner:UUID) {
         lock.withLock {
@@ -108,6 +150,7 @@ final class BulletHitMap:@unchecked Sendable {
     private var visibleItemCount = 0
     private func resetLocked() {
         hits = []
+        hotFrame = nil
         buttons = nil
         visibility = nil
         revision = nil
@@ -115,11 +158,11 @@ final class BulletHitMap:@unchecked Sendable {
         owner = nil
         visibleItemCount = 0
     }
-    func replaceWindow(visibleItemCount:Int) -> UUID? {
+    func replaceWindow(visibleItemCount:Int,hotAllowed:Bool = false) -> UUID? {
         lock.withLock {
             resetLocked()
             self.visibleItemCount = visibleItemCount
-            guard DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return nil }
+            guard hotAllowed || DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return nil }
             let token = UUID()
             owner = token
             return token

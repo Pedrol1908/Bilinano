@@ -4457,6 +4457,11 @@ private final class StereoTap {
               !inPictureInPicture,!requestingPicture,!usingProjection,!controlsLocked else { return nil }
         return DanmakuActionTarget(row:selection.row,source:identity,scope:historyScope)
     }
+    private(set) var hotVoteRevision:UInt = 0
+    var hotDanmakuVotes:[String:DanmakuVote] {
+        guard let identity = activeBulletSource,identity == bulletWindow.source,!identity.offline else { return [:] }
+        return bulletWindow.votes
+    }
     func danmakuStatus(_ target:DanmakuActionTarget) -> (vote:DanmakuVote?,reported:Bool) {
         guard target.source == bulletWindow.source,target.scope == historyScope else { return (nil,false) }
         return (bulletWindow.votes[target.dmid],bulletWindow.reported.contains(target.dmid))
@@ -4464,6 +4469,7 @@ private final class StereoTap {
     func applyDanmaku(_ result:DanmakuAction.Result,to selection:BulletSelection,target:DanmakuActionTarget) -> Bool {
         guard danmakuTarget(selection) == target,
               bulletWindow.remember(result,for:target,fallbackCount:selection.row.targetLikes) else { return false }
+        hotVoteRevision &+= 1
         if selection.pool != nil,case .recalled = result { clearPoolFocus(selection) }
         if case .recalled(let feedback) = result {
             selectedBullet = nil

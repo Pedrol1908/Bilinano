@@ -11099,5 +11099,76 @@ do {
           "postcard note separates optional mood and quote")
 }
 
+
+// HotDanmakuPolicyTest / DanmakuConfig plus AVKit overlay hit and vote semantics.
+func checkHotDanmaku() {
+    typealias Hot = HotDanmakuPolicy
+    func row(_ id:Int,_ ms:Int,_ likes:Int,_ text:String? = nil) -> Bullet {
+        Bullet(start:Double(ms)/1000,text:text ?? "row \(id)",id:String(id),likes:likes)
+    }
+    let index = Hot.Index([row(4,20001,999),row(3,20000,11),row(1,4999,999),
+                           row(2,5000,10),row(5,20000,12),row(6,5000,10)])
+    check(index.select(ms:20000).map(\.id) == ["5","3","2","6"],
+          "hot danmaku includes both ends of the preceding 15 seconds and excludes future rows")
+    let ties = Hot.Index([row(4,0,30),row(3,0,30),row(2,0,40,"same"),
+                          row(1,100,50,"same"),row(1,0,50),row(5,0,10)])
+    check(ties.select(ms:100).map(\.id) == ["1","3","4","5"] && ties.select(ms:100).first?.text == "same",
+          "hot danmaku breaks ties by numeric ID then original order and deduplicates by ID then text")
+    check(Hot.Index([row(0,0,100),row(1,0,100," "),row(2,0,9),row(3,-1,100)]).select(ms:0).isEmpty,
+          "hot danmaku rejects nonpositive IDs, blank text, low counts and negative starts")
+    let first = Hot.Index([row(1,0,10)])
+    let replaced = Hot.Index([row(2,30000,20)])
+    check(first.select(ms:0).first?.id == "1" && first.select(ms:30000).isEmpty &&
+          replaced.select(ms:30000).first?.id == "2" && replaced.select(ms:0).isEmpty,
+          "hot danmaku seeks and same-size replacements use the current index")
+    let ranked = [row(1,0,50),row(2,0,40),row(3,0,30),row(4,0,20)]
+    func fit(_ width:Double) -> Hot.Layout {
+        Hot.fit(ranked,available:width) { item in
+            Hot.Width(label:item.id == "1" ? 100 : 18,count:20)
+        }
+    }
+    check(fit(316).entries.map(\.row.id) == ["2","3","4"] && fit(315).entries.count == 2 &&
+          fit(212).entries.count == 2 && fit(211).entries.count == 1 &&
+          fit(100).entries.count == 1 && fit(99).entries.isEmpty,
+          "hot danmaku fits up to three shortest complete entries including equal edge gaps")
+    check(fit(100).hides(row(8,1,1,"row 2")) && fit(100).hides(row(2,5,12,"changed")) &&
+          !fit(100).hides(row(3,7,22)),"hot danmaku suppresses exactly presented IDs and text")
+    check(Hot.slot(enabled:true,height:200,lineHeight:17) == 30 &&
+          Hot.slot(enabled:true,height:20,lineHeight:40) == 20 &&
+          Hot.slot(enabled:false,height:200,lineHeight:40) == 0,
+          "hot slot is bounded and independent of current banner membership")
+    var merged = row(5,123,20)
+    merged.originalLikes = 5
+    merged.duplicateCount = 2
+    check(Hot.increment(Int.max) == Int.max && Hot.count(merged,vote:.init(count:6,liked:true)) == 21 &&
+          Hot.count(ranked[0],vote:.init(count:54,liked:false)) == 54,
+          "hot danmaku distinguishes confirmed per-ID counts from merged totals")
+    let map = BulletHitMap(),revision = UUID(),size = CGSize(width:320,height:200)
+    let point = CGPoint(x:35,y:12)
+    guard let owner = map.replaceWindow(visibleItemCount:4) else {
+        check(false,"hot map window fixture")
+        return
+    }
+    let hit = Hot.Hit(rect:CGRect(x:24,y:0,width:22,height:30),row:ranked[0],action:.like)
+    map.publishHot([hit],at:1,revision:revision,size:size,owner:owner,issued:10)
+    guard let press = map.captureHot(point,at:1,revision:revision,size:size) else {
+        check(false,"hot button touch-down")
+        return
+    }
+    check(map.confirmHot(press,point,at:1,revision:revision,size:size) &&
+          !map.confirmHot(press,point,at:2,revision:revision,size:size) &&
+          !map.confirmHot(press,point,at:1,revision:UUID(),size:size),
+          "hot controls reject stale time or replacement timeline")
+    let other = Hot.Hit(rect:hit.rect,row:ranked[1],action:.repeatText)
+    map.publishHot([other],at:1,revision:revision,size:size,owner:owner,issued:12)
+    map.publishHot([hit],at:1,revision:revision,size:size,owner:owner,issued:11)
+    check(!map.confirmHot(press,point,at:1,revision:revision,size:size),
+          "a late canvas callback cannot retarget a pending hot like into a send")
+    map.clear(owner:owner)
+    check(map.captureHot(point,at:1,revision:revision,size:size) == nil,
+          "leaving the host clears hot controls")
+}
+checkHotDanmaku()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

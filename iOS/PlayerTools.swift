@@ -27,6 +27,7 @@ struct BulletPreferences: View {
     @AppStorage("dmWeight") private var weight = 0
     @AppStorage("dmOffset") private var offset = 0.0
     @AppStorage("dmTap") private var tap = true
+    @AppStorage("dmHotBar") private var hotBar = true
     @AppStorage("dmRefreshMode") private var refreshMode = 0
     @State private var importing = false
     var body: some View {
@@ -51,6 +52,12 @@ struct BulletPreferences: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Toggle("点按弹幕查看、跳转和屏蔽",isOn:$tap)
+                Toggle("高赞弹幕悬浮条",isOn:$hotBar)
+                    .accessibilityIdentifier("danmaku-hot-bar")
+                if hotBar {
+                    Text("显示最近 15 秒内至少获 10 赞的弹幕，最多 3 条。点爱心查看点赞状态，点 +1 确认跟发。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Stepper("时间偏移 \(offset, specifier: "%+.1f") 秒",value:$offset,in:-60...60,step:0.1)
                 if offset != 0 { Button("恢复同步") { offset = 0 } }
             }
@@ -282,6 +289,13 @@ struct CoinSheet: View {
 struct SendBullet: View {
     let item: Media
     let engine:Transport
+    var repeatSelection:BulletSelection? = nil
+    @Environment(\.scenePhase) private var scenePhase
+    private var validRepeat:Bool {
+        guard let repeatSelection else { return true }
+        return scenePhase == .active && repeatSelection.hot == .repeatText &&
+            engine.danmakuTarget(repeatSelection) != nil && engine.source?.key == item.key
+    }
     @State private var time = 0.0
     @State private var target:BulletWindow.Source?
     @State private var owner:Int?
@@ -313,13 +327,14 @@ struct SendBullet: View {
                 .toolbar {
                     ToolbarItem(placement:.cancellationAction) { Button("取消") { close() }.disabled(sending) }
                     ToolbarItem(placement:.confirmationAction) {
-                        Button("发送") { Task { await send() } }
-                            .disabled(sending || text.trimmed.isEmpty || engine.bulletSendingRestriction != nil)
+                        Button(repeatSelection == nil ? "发送" : "确认跟发") { Task { await send() } }
+                            .disabled(!validRepeat || sending || text.trimmed.isEmpty || engine.bulletSendingRestriction != nil)
                     }
                 }
         }.interactiveDismissDisabled(sending).presentationDetents([.medium,.large])
         .onAppear {
             guard owner == nil,let me = library.account else { return }
+            if let repeatSelection { text = repeatSelection.row.rawText }
             owner = me.id
             target = engine.postingTarget(for:item,user:me.id)
             time = engine.clock
@@ -327,7 +342,7 @@ struct SendBullet: View {
     }
     private func send() async {
         guard !sending else { return }
-        guard let me = library.account,me.id == owner,let target,target == engine.postingTarget(for:item,user:me.id),
+        guard validRepeat,let me = library.account,me.id == owner,let target,target == engine.postingTarget(for:item,user:me.id),
               let scope = target.scope,scope.accepts(library.historyScope,loggedIn:me.id),
               let progress = Danmaku.postProgress(time) else {
             message = "登录或播放内容已变化，请重新打开发送窗口"

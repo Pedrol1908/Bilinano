@@ -1343,7 +1343,10 @@ final class BulletSelection:Identifiable {
     let row:Bullet
     let pool:FullscreenBulletPool.Page?
     private let hits:BulletHitMap?
-    init(id:UUID,row:Bullet,hits:BulletHitMap? = nil,pool:FullscreenBulletPool.Page? = nil) {
+    let hot:HotDanmakuPolicy.Action?
+    init(id:UUID,row:Bullet,hits:BulletHitMap? = nil,pool:FullscreenBulletPool.Page? = nil,
+         hot:HotDanmakuPolicy.Action? = nil) {
+        self.hot = hot
         self.id = id
         self.row = row
         self.hits = hits
@@ -1367,6 +1370,20 @@ struct BulletMenu:View {
         dismiss()
     }
     var body:some View {
+        // A tap on +1 only opens a prefilled composer. The heart goes
+        // through the existing vote read and explicit confirmation dialog.
+        if selection.hot == .repeatText {
+            if let item = engine.source,engine.danmakuTarget(selection) != nil {
+                SendBullet(item:item,engine:engine,repeatSelection:selection)
+            } else {
+                NavigationStack {
+                    Empty(library.account == nil ? "登录后可跟发弹幕" : "当前弹幕无法跟发","text.bubble")
+                        .toolbar { Button("完成") { dismiss() } }
+                }.presentationDetents([.medium])
+            }
+        } else { actions }
+    }
+    private var actions:some View {
         let rules = DanmakuRules.parse(words)
         NavigationStack {
             List {
@@ -1436,6 +1453,10 @@ struct BulletOverlay: View {
     var videoBounds:CGRect = .zero
     var hits:BulletHitMap? = nil
     var chrome = BulletChrome()
+    var hotVotes:[String:DanmakuVote]? = nil
+    var hotVoteRevision:UInt = 0
+    var hotCanSend = false
+    @AppStorage("dmHotBar") private var hotBar = true
     var paint = true
     var renderProbe:DanmakuRenderProbe? = nil
     var playback:DanmakuPlaybackTime? = nil
@@ -1471,6 +1492,7 @@ struct BulletOverlay: View {
         let revision:UUID
         let options:BulletOptions
         let paint:Bool
+        let hot:Bool
         let hitMap:ObjectIdentifier?
     }
     private func releaseHits() {
@@ -1484,11 +1506,16 @@ struct BulletOverlay: View {
     var body: some View {
         let options = BulletOptions(words:words,top:top,bottom:bottom,scroll:scroll,color:color,
             merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced,weight:weight)
-        let key = Key(revision:snapshot.revision,options:options,paint:paint,
-                      hitMap:tap ? hits.map { ObjectIdentifier($0) } : nil)
+        let showHot = hotBar && hotVotes != nil && opacity > 0
+        let key = Key(revision:snapshot.revision,options:options,paint:paint,hot:showHot,
+                      hitMap:(tap || showHot) ? hits.map { ObjectIdentifier($0) } : nil)
         // Capture a value in this frame. Reading @State from a late Canvas
         // callback would accidentally publish with the new window's owner.
-        let owner = tap && hitWindow?.map === hits ? hitWindow?.owner : nil
+        let currentOwner = hitWindow?.map === hits ? hitWindow?.owner : nil
+        let budget = (prepared?.standard.count ?? 0) + (prepared?.advanced.count ?? 0)
+        let owner = tap && DanmakuInteractionPolicy.shouldPerformHitTest(budget) ? currentOwner : nil
+        let hot = showHot ? HotDanmakuBar.Settings(owner:currentOwner,votes:hotVotes ?? [:],
+            revision:hotVoteRevision,canSend:hotCanSend) : nil
         let timeline = paint && time.isFinite && prepared?.revision == key.revision &&
             prepared?.options == options ? prepared : nil
         let clock = playback ?? DanmakuPlaybackTime(media:time)
@@ -1504,7 +1531,7 @@ struct BulletOverlay: View {
         let issued = DispatchTime.now().uptimeNanoseconds
         Canvas { context,size in
             guard let timeline,let special,size.width > 0,size.height > 0 else { return }
-            draw(timeline,issued:issued,in:&context,size:size,clock:clock,special:special,owner:owner,
+            draw(timeline,hot:hot,issued:issued,in:&context,size:size,clock:clock,special:special,owner:owner,
                  timing:flow.timing(width:Double(size.width)),face:face)
         }
         .overlay {
@@ -1526,8 +1553,9 @@ struct BulletOverlay: View {
                 guard !Task.isCancelled else { return }
                 prepared = next
             }
-            if tap,let hits,let prepared,
-               let token = hits.replaceWindow(visibleItemCount:prepared.standard.count + prepared.advanced.count) {
+            if tap || showHot,let hits,let prepared,
+               let token = hits.replaceWindow(visibleItemCount:prepared.standard.count + prepared.advanced.count,
+                                              hotAllowed:showHot) {
                 hitWindow = (hits,token)
             }
         }
@@ -1535,14 +1563,21 @@ struct BulletOverlay: View {
         .opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private func draw(_ timeline:BulletPresentation,issued:UInt64,in context:inout GraphicsContext,size:CGSize,
+    private func draw(_ timeline:BulletPresentation,hot:HotDanmakuBar.Settings?,issued:UInt64,in context:inout GraphicsContext,size:CGSize,
                       clock:DanmakuPlaybackTime,special:TimedDanmakuWindow<Bullet>.Frame,owner:UUID?,
                       timing:DanmakuFlow.Timing,face:Int) {
         var visibleCount = 0
         let cursor = clock.ordinaryCursor
         let viewport = Double(size.width)
         let fontScale = max(0.6,min(scale,2.0))
-        let band = chrome.band(size.height)
+        let available = chrome.band(size.height)
+        let bar = HotDanmakuBar.draw(hot,index:timeline.hot,time:clock.media,band:available,
+                                     width:Double(size.width),line:25*fontScale,context:context)
+        if let hotOwner = hot?.owner ?? owner {
+            hits?.publishHot(bar.hits,at:clock.media,revision:timeline.revision,size:size,owner:hotOwner,issued:issued)
+        }
+        visibleCount += bar.layout.entries.count
+        let band = BulletChrome.Band(top:available.top+bar.slot,bottom:available.bottom)
         let lanes = max(1,min(10,Int(band.height * max(0.2,min(area,1.0)) / (25*fontScale)) - 1))
         var occupied = Array(repeating:DanmakuLane(),count:lanes)
         var fixed = [4: -1.0,5: -1.0]
@@ -1572,6 +1607,7 @@ struct BulletOverlay: View {
                 weight:row.bold ? emphasized : normal)).foregroundColor(Color(pai:row.color))
         }
         for row in timeline.active(at:cursor,duration:timing.lookback) {
+            if bar.layout.hides(row) { continue }
             let pinned = timing.isPinned(row.mode)
             guard let progress = timing.progress(cursor - row.start,pinned:pinned) else { continue }
             let backwards = row.mode == 6
@@ -1617,7 +1653,7 @@ struct BulletOverlay: View {
             visibleCount += 1
         }
         if let owner { hits?.publish(drawn,at:time,revision:timeline.revision,size:size,owner:owner,mask:placement) }
-        renderProbe?.publish(issued:issued,visible:visibleCount,clock:clock,timeline:timeline,special:special)
+        renderProbe?.publish(issued:issued,visible:visibleCount,clock:clock,timeline:timeline,special:special,hotActive:hot != nil)
     }
 }
 
