@@ -491,9 +491,18 @@ struct BasScene:Sendable,Equatable {
             return first < earlier.end && earlier.first < end
         }
     }
+    // BasValue. Keep the spelling of positive decimal IDs distinct from
+    // signed, fractional, hexadecimal and percentage values through binding.
+    enum Argument:Sendable,Equatable {
+        case number(Double,Bool),integer(Int),time(Int),string(String),reference(String)
+        case object(String,[String:Argument]),array([Argument])
+    }
     struct Element:Sendable {
         let name:String
         var attributes:[String:Value]
+        // Extra typed data is inert. It cannot create a render channel, a
+        // navigation target, a filter caption or an animation lifetime.
+        var metadata:[String:Argument] = [:]
         var vector:Vector?
         var duration = 4000
         var events:[Event] = []
@@ -728,7 +737,7 @@ struct BasScene:Sendable,Equatable {
                 while digit { i += 1 }
             }
             guard first < i,i-first <= 32,let n = Double(String(decoding:data[first..<i],as:UTF8.self)),
-                  n.isFinite,n <= 16777215 else { throw Invalid.script }
+                  n.isFinite,n < Double(1 << 51) else { throw Invalid.script }
             return n
         }
         func numeric() throws -> Token {
@@ -740,6 +749,7 @@ struct BasScene:Sendable,Equatable {
                       value <= 0xffffff else { throw Invalid.script }
                 return .hex(Double(value))
             }
+            let first = i
             var n = try decimal()
             var last = -1,total = 0.0
             while current == 104 || current == 109 || current == 115 {
@@ -755,7 +765,15 @@ struct BasScene:Sendable,Equatable {
                 guard [104,109,115].contains(current) else { throw Invalid.script }
             }
             guard total <= 86_400_000 else { throw Invalid.script }
-            return last < 0 ? .number(n) : .time(Int(total))
+            if last >= 0 { return .time(Int(total)) }
+            // A template parameter can be used as an ID long after lexing.
+            // Never infer that from a rounded floating point value.
+            if data[first] != 48,i-first <= 16,[0,9,10,12,13,32,41,44,47,59,93,125].contains(current),
+               let id = Int(String(decoding:data[first..<i],as:UTF8.self)),id > 0,id < (1 << 51) {
+                return .identifier(id)
+            }
+            guard n <= 16777215 else { throw Invalid.script }
+            return .number(n)
         }
         func string() throws -> String {
             var encoded:[UInt8] = [34]
@@ -780,21 +798,13 @@ struct BasScene:Sendable,Equatable {
             }
             throw Invalid.script
         }
-        func next(identifier:Bool = false) throws -> Token {
+        func next() throws -> Token {
             while i < data.count {
                 if [9,10,12,13,32].contains(current) { i += 1;continue }
                 if take(47) {
                     guard take(47) else { throw Invalid.script }
                     while i < data.count && current != 10 && current != 13 { i += 1 }
                     continue
-                }
-                if identifier {
-                    let first = i
-                    guard digit,current != 48 else { throw Invalid.script }
-                    while digit { i += 1 }
-                    guard i-first <= 16,[9,10,12,13,32,47,59,125].contains(current),
-                          let id = Int(String(decoding:data[first..<i],as:UTF8.self)) else { throw Invalid.script }
-                    return .identifier(id)
                 }
                 if take(34) { return .string(try string()) }
                 if Self.letter(current) {
@@ -820,9 +830,6 @@ struct BasScene:Sendable,Equatable {
         var indices:[String:Int] = [:]
         // Keep source order independently of a dictionary. Replacing an
         // object keeps its slot; turning it into a template removes that slot.
-        enum Argument {
-            case number(Double,Bool),time(Int),string(String),reference(String),link(BasNavigation)
-        }
         struct Definition {
             let vector:Bool
             let button:Bool
@@ -839,6 +846,7 @@ struct BasScene:Sendable,Equatable {
         var generated = 0
         var statements = 0
         var bindingBudget = 1024
+        var expansionBudget = 4096
         var tracks:[String:[Event]] = [:]
         var ends:[String:Int] = [:]
         var order = 0
@@ -872,31 +880,119 @@ struct BasScene:Sendable,Equatable {
             try advance()
             return ms
         }
-        func argument(references:Bool) throws -> Argument {
+        func aggregate(_ kind:String,depth:Int) throws -> Argument {
+            guard depth < 8 else { throw Invalid.script }
+            try expect(.symbol(123))
+            let attrs = try fields(close:125,keys:nil,depth:depth+1,
+                                   unique:kind == "seek" || kind == "av" || kind == "bangumi")
+            return .object(kind,attrs.values)
+        }
+        func argument(references:Bool,depth:Int = 0) throws -> Argument {
+            guard depth <= 8,!Task.isCancelled else { throw Invalid.script }
             switch token {
             case .string(let label):
                 try advance()
                 return .string(label)
-            case .word where references: return .reference(try name())
+            case .word:
+                let kind = try name()
+                if token == .symbol(123) { return try aggregate(kind,depth:depth) }
+                guard references else { throw Invalid.script }
+                return .reference(kind)
+            case .symbol(91):
+                try advance()
+                var values:[Argument] = []
+                if try take(.symbol(93)) { return .array(values) }
+                repeat {
+                    guard values.count < 32 else { throw Invalid.script }
+                    let item = try argument(references:!values.isEmpty,depth:depth+1)
+                    switch item {
+                    case .array,.object: throw Invalid.script
+                    default: values.append(item)
+                    }
+                } while try take(.symbol(44))
+                try expect(.symbol(93))
+                return .array(values)
             case .time: return .time(try duration())
             case .hex(let n):
                 try advance()
                 return .number(n,false)
             default:
                 let negative = try take(.symbol(45))
-                if !negative { _ = try take(.symbol(43)) }
-                guard case let .number(n) = token else { throw Invalid.script }
-                try advance()
-                return .number(negative ? -n : n,try take(.symbol(37)))
+                var positive = false
+                if !negative { positive = try take(.symbol(43)) }
+                switch token {
+                case .identifier(let id):
+                    try advance()
+                    let percent = try take(.symbol(37))
+                    if !negative,!positive,!percent { return .integer(id) }
+                    guard id <= 16777215 else { throw Invalid.script }
+                    return .number(negative ? -Double(id) : Double(id),percent)
+                case .number(let n):
+                    try advance()
+                    return .number(negative ? -n : n,try take(.symbol(37)))
+                default: throw Invalid.script
+                }
             }
+        }
+        // Literal containers and references form one graph. Track ancestors
+        // per branch, so siblings can share a parameter but cycles fail.
+        func bind(_ value:Argument,parameters:[String:Argument],visiting:inout Set<String>,
+                  depth:Int = 0) throws -> Argument {
+            guard depth <= 8,expansionBudget > 0,!Task.isCancelled else { throw Invalid.script }
+            expansionBudget -= 1
+            switch value {
+            case .reference(let key):
+                guard bindingBudget > 0,let replacement = parameters[key],
+                      visiting.insert(key).inserted else { throw Invalid.script }
+                bindingBudget -= 1
+                defer { visiting.remove(key) }
+                return try bind(replacement,parameters:parameters,visiting:&visiting,depth:depth)
+            case .object(let kind,let attrs):
+                var resolved:[String:Argument] = [:]
+                for (key,item) in attrs {
+                    resolved[key] = try bind(item,parameters:parameters,visiting:&visiting,depth:depth+1)
+                }
+                return .object(kind,resolved)
+            case .array(let values):
+                var resolved:[Argument] = []
+                for item in values {
+                    resolved.append(try bind(item,parameters:parameters,visiting:&visiting,depth:depth+1))
+                }
+                return .array(resolved)
+            default: return value
+            }
+        }
+        func buttonTarget(_ input:Argument) throws -> Value {
+            guard case let .object(kind,fields) = input else { throw Invalid.script }
+            var ids:[String:Int] = [:],time = 0
+            var bvid:String?
+            for (key,item) in fields {
+                switch key {
+                case "time":
+                    guard case let .time(ms) = item,(0...86_400_000).contains(ms) else { throw Invalid.script }
+                    time = ms
+                case "bvid":
+                    guard kind == "av",case let .string(text) = item else { throw Invalid.script }
+                    bvid = text
+                case "av","page","seasonId","episodeId":
+                    guard case let .integer(id) = item else { throw Invalid.script }
+                    ids[key] = id
+                default: throw Invalid.script
+                }
+            }
+            if kind == "seek" {
+                guard ids.isEmpty,bvid == nil else { throw Invalid.script }
+                return Value(number:Double(time))
+            }
+            guard let link = BasNavigation(kind,fields:ids,milliseconds:time,bvid:bvid) else { throw Invalid.script }
+            return Value(number:0,link:link)
         }
         // Validate after binding. A caption containing BAS syntax is always
         // one literal, and numeric, percent and duration units stay distinct.
         func checked(_ input:Argument,key:String) throws -> Value {
-            if key == "target",case let .link(link) = input { return Value(number:0,link:link) }
-            if key == "duration" || key == "target" {
-                guard case let .time(ms) = input,ms >= 0,
-                      ms <= (key == "target" ? 86_400_000 : 300_000) else { throw Invalid.script }
+            if key == "target" { return try buttonTarget(input) }
+            if key == "duration" {
+                guard case let .time(ms) = input,(0...300_000).contains(ms) else { throw Invalid.script }
                 return Value(number:Double(ms))
             }
             if Self.labels.contains(key) {
@@ -909,7 +1005,12 @@ struct BasScene:Sendable,Equatable {
                       (key != "content" && key != "text") || label.filter({ $0.isNewline }).count < 16 else { throw Invalid.script }
                 return Value(number:0,text:label)
             }
-            guard case let .number(n,percent) = input else { throw Invalid.script }
+            let n:Double,percent:Bool
+            switch input {
+            case .number(let value,let relative): n = value; percent = relative
+            case .integer(let id) where id <= 16777215: n = Double(id); percent = false
+            default: throw Invalid.script
+            }
             if ["color","fillColor","borderColor","strokeColor","textColor"].contains(key) {
                 guard !percent,n >= 0,n.rounded() == n else { throw Invalid.script }
             } else if abs(n) > 100000 { throw Invalid.script }
@@ -928,85 +1029,51 @@ struct BasScene:Sendable,Equatable {
             if button { return ["x","y","text","fontSize"] }
             return vector ? pathTransforms : transforms
         }
+        static let visualKeys = keys(vector:false,button:false)
+            .union(keys(vector:false,button:true)).union(keys(vector:true,button:false))
         func animation(vector:Bool,button:Bool) throws -> [String:Value] {
             try expect(.symbol(123))
-            let keys = Self.keys(vector:vector,button:button).subtracting(["target"])
             let mutable = Self.mutableKeys(vector:vector,button:button)
             var result:[String:Value] = [:]
             while try !take(.symbol(125)) {
                 let key = try name()
-                guard keys.contains(key) else { throw Invalid.script }
+                guard key != "target" else { throw Invalid.script }
                 try expect(.symbol(61))
-                let array = try take(.symbol(91))
-                var item = try checked(argument(references:!array),key:key)
-                if array {
-                    try expect(.symbol(44))
-                    item.ease = try ease()
-                    try expect(.symbol(93))
+                let raw = try argument(references:true)
+                if mutable.contains(key) {
+                    if case let .array(values) = raw {
+                        guard values.count == 2,case let .string(name) = values[1],
+                              let easing = Ease.parse(name) else { throw Invalid.script }
+                        var item = try checked(values[0],key:key)
+                        item.ease = easing
+                        result[key] = item
+                    } else { result[key] = try checked(raw,key:key) }
                 }
-                if mutable.contains(key) { result[key] = item }
                 _ = try take(.symbol(59))
             }
             return result
         }
         // Parameters use the same optional semicolon separators as definitions.
         // Only call sites use commas. Repeated parameter names retain their order.
-        func fields(close:UInt8,keys:Set<String>?) throws -> (order:[String],values:[String:Argument]) {
+        func fields(close:UInt8,keys:Set<String>?,depth:Int = 0,
+                    unique:Bool = false) throws -> (order:[String],values:[String:Argument]) {
             var ordered:[String] = []
             var values:[String:Argument] = [:]
             while try !take(.symbol(close)) {
                 let key = try name()
-                guard keys?.contains(key) != false,!Task.isCancelled else { throw Invalid.script }
+                if let keys,Self.visualKeys.contains(key),!keys.contains(key) { throw Invalid.script }
+                if unique || (keys != nil && key == "target") {
+                    guard values[key] == nil else { throw Invalid.script }
+                }
                 try expect(.symbol(61))
                 if values[key] == nil {
                     guard ordered.count < 32 else { throw Invalid.script }
                     ordered.append(key)
                 }
-                if key == "target",keys != nil {
-                    guard values[key] == nil else { throw Invalid.script }
-                    if token != .word("seek") {
-                        values[key] = try buttonLink()
-                        _ = try take(.symbol(59))
-                        continue
-                    }
-                    try expect(.word("seek"))
-                    try expect(.symbol(123))
-                    if try take(.symbol(125)) { values[key] = .time(0) }
-                    else {
-                        try expect(.word("time"))
-                        try expect(.symbol(61))
-                        values[key] = try argument(references:true)
-                        _ = try take(.symbol(59))
-                        try expect(.symbol(125))
-                    }
-                } else { values[key] = try argument(references:true) }
+                values[key] = try argument(references:true,depth:depth)
                 _ = try take(.symbol(59))
             }
             return (ordered,values)
-        }
-        func buttonLink() throws -> Argument {
-            let kind = try name()
-            guard kind == "av" || kind == "bangumi" else { throw Invalid.script }
-            try expect(.symbol(123))
-            var identifiers:[String:Int] = [:]
-            var time:Int?
-            while try !take(.symbol(125)) {
-                let key = try name()
-                if key == "time" {
-                    guard time == nil else { throw Invalid.script }
-                    try expect(.symbol(61))
-                    time = try duration()
-                } else {
-                    guard ["av","page","seasonId","episodeId"].contains(key),identifiers[key] == nil,
-                          token == .symbol(61),case let .identifier(id) = try lexer.next(identifier:true)
-                    else { throw Invalid.script }
-                    identifiers[key] = id
-                    try advance()
-                }
-                _ = try take(.symbol(59))
-            }
-            guard let link = BasNavigation(kind,fields:identifiers,milliseconds:time ?? 0) else { throw Invalid.script }
-            return .link(link)
         }
         func body(vector:Bool,button:Bool) throws -> Definition {
             try expect(.symbol(123))
@@ -1022,9 +1089,14 @@ struct BasScene:Sendable,Equatable {
                 guard count <= 64,!Task.isCancelled else { throw Invalid.script }
                 if case .word = token {
                     let key = try name()
-                    guard template.defaults[key] != nil else { throw Invalid.script }
-                    try expect(.symbol(61))
-                    named[key] = try argument(references:false)
+                    if try take(.symbol(61)) {
+                        guard template.defaults[key] != nil else { throw Invalid.script }
+                        named[key] = try argument(references:false)
+                    } else {
+                        // An identifier followed by a block is a positional
+                        // aggregate, never a bare parameter at a call site.
+                        positional.append(try aggregate(key,depth:0))
+                    }
                 } else {
                     positional.append(try argument(references:false))
                 }
@@ -1039,15 +1111,8 @@ struct BasScene:Sendable,Equatable {
             guard slot == positional.count else { throw Invalid.script }
             var result = template.body
             for (key,original) in template.body.fields {
-                var value = original
-                var visited = Set<String>()
-                while case let .reference(parameter) = value {
-                    guard bindingBudget > 0,visited.insert(parameter).inserted,
-                          let replacement = named[parameter] else { throw Invalid.script }
-                    bindingBudget -= 1
-                    value = replacement
-                }
-                result.fields[key] = value
+                var visiting = Set<String>()
+                result.fields[key] = try bind(original,parameters:named,visiting:&visiting)
             }
             return result
         }
@@ -1130,8 +1195,13 @@ struct BasScene:Sendable,Equatable {
             guard let definition = objects[id],!Task.isCancelled else { throw Invalid.script }
             let vector = definition.vector
             var attributes:[String:Value] = [:]
-            for (key,raw) in definition.fields { attributes[key] = try checked(raw,key:key) }
-            var element = Element(name:id,attributes:attributes)
+            let allowed = Self.keys(vector:vector,button:definition.button)
+            var metadata:[String:Argument] = [:]
+            for (key,raw) in definition.fields {
+                if allowed.contains(key) { attributes[key] = try checked(raw,key:key) }
+                else { metadata[key] = raw }
+            }
+            var element = Element(name:id,attributes:attributes,metadata:metadata)
             element.button = definition.button
             element.typeFamily = .init(attributes["fontFamily"]?.text)
             if vector {

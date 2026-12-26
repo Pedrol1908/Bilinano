@@ -12446,5 +12446,90 @@ func checkBASPagerNavigation() throws {
 }
 try checkBASPagerNavigation()
 
+
+private func checkBasAggregateBindings() {
+    let demo = BasScene.parse(#"""
+        def button T(label="default" destination=1m position=10% curve="ease-in") {
+            text=label x=position target=seek {time=destination}
+            metadata=custom {label=label values=[1,curve]}
+        }
+        let a = T("hello", position=50%, destination=20.5s500ms,)
+        let b = (a {text="copied" x=25%})
+        """#)
+    let meta = BasScene.Argument.object("custom",[
+        "label":.string("hello"),"values":.array([.integer(1),.string("ease-in")])])
+    check(demo?.elements.map(\.name) == ["a","b"] && demo?.content == "hello\ncopied" &&
+          demo?.elements.allSatisfy({ $0.destinationMS == 21000 && $0.metadata["metadata"] == meta }) == true,
+          "BasScriptParserTest binds nested object fields, array references and target time before copying")
+    let calls = BasScene.parse(#"""
+        def button Route(dest=seek{time=at} at=2s item=1700012345 page=2){
+            text="typed" target=dest extras=custom {nested=pair {left=item right=item}}
+        }
+        let a=Route(av{av=item page=page time=at},at=1m5s)
+        let b=Route(dest=bangumi{seasonId=1699 episodeId=80041 time=at})
+        let c=Route()
+        let d=(a {target=seek{time=4s}})
+        """#)
+    guard let elements = calls?.elements,elements.count == 4 else {
+        check(false,"positional and named aggregate arguments")
+        return
+    }
+    let first = elements[0].attributes["target"]?.link
+    let second = elements[1].attributes["target"]?.link
+    check(first?.destination == .video(1700012345,2) && first?.milliseconds == 65000 &&
+          second?.destination == .bangumi(1699,80041) && second?.milliseconds == 2000 &&
+          elements[2].destinationMS == 2000 && elements[3].destinationMS == 4000,
+          "template route identifiers retain precision and copies keep independent destinations")
+    let siblings = BasScene.Argument.object("pair",["left":.integer(1700012345),"right":.integer(1700012345)])
+    check(elements[0].metadata["extras"] == .object("custom",["nested":siblings]),
+          "visiting is branch-local so sibling properties can reuse a parameter")
+    if let bv = CardVideoID("av1700012345")?.bvid {
+        let script = "def button T(b=\"\(bv)\" p=2) {target=av{bvid=b page=p time=5s}} let a=T()"
+        let route = BasScene.parse(script)?.elements.first?.attributes["target"]?.link
+        check(route?.destination == .video(1700012345,2) && route?.milliseconds == 5000,
+              "a literal BV parameter uses the ordinary typed destination resolver")
+    } else { check(false,"canonical BV fixture") }
+    let eased = BasScene.parse(#"""
+        def button T(n="button" curve="steps(4)" extra=[1,curve]) {text=n info=extra}
+        set (T()) {alpha=0 scale=2 x=[100,"steps(4)"]} 1s
+        """#)
+    check(eased?.elements.first?.events.map(\.key) == ["x"] &&
+          eased?.elements.first?.frame(499,width:100,height:100,stage:100)?.x == 25 &&
+          eased?.elements.first?.metadata["info"] == .array([.integer(1),.string("steps(4)")]),
+          "only mutable tracks consume easing arrays, metadata cannot affect animation")
+    let invalid = [
+        #"def button T(x=seek{time=x}){target=x} let a=T()"#,
+        #"def button T(x=custom{v=y} y=[1,x]){extra=x} let a=T()"#,
+        #"def text T(x="ease"){extra=custom{arr=[1,missing]}} let a=T()"#,
+        #"def text T(x=3){extra=[x,"linear"]} let a=T()"#,
+        #"def text T(x=3){extra=[1,custom{}]} let a=T()"#,
+        #"def text T(x=3){extra=[1,[2]]} let a=T()"#,
+        #"def text T(x=3){x=[1,"linear"]} let a=T()"#,
+        #"def text T(x=3){x=x} let a=T() set a {x=[1,x]} 1s"#,
+        #"def button T(x=1){target=av{av=x}} let a=T(+1)"#,
+        #"def button T(x=1){target=av{av=x}} let a=T(01)"#,
+        #"def button T(x=1){target=av{av=x}} let a=T(1e3)"#,
+        #"def button T(x=1){target=av{av=x}} let a=T(1%)"#,
+        #"def button T(x=1){target=av{av=x}} let a=T(1.0)"#,
+        #"def button T(x=1){target=av{av=x}} let a=T(0x10)"#,
+        #"def button T(x=1){target=av{bvid=x}} let a=T()"#,
+        #"def button T(x=1){target=av{av=x av=x}} let a=T()"#,
+        #"def button T(x=1){target=seek{time=x}} let a=T()"#,
+        #"def button T(x=seek{}){target=x} let a=T(url{time=0s})"#,
+        #"def button T(x=seek{}){target=x} let a=T(5s)"#,
+        #"def button T(x=1){target=av{av=x}} let a=T(2251799813685248)"#,
+        #"def text T(x=1700012345){color=x} let a=T()"#
+    ]
+    check(invalid.allSatisfy { BasScene.parse($0) == nil },
+          "reject cyclic, malformed, unbound and noncanonical values without interpreting credentials or URLs")
+    let deep = "def text t {extra=" + String(repeating:"custom{a=",count:10) + "1" + String(repeating:"}",count:11)
+    let wide = "def text T(a=custom{b=b c=b} b=custom{l=c r=c} c=custom{l=d r=d} " +
+        "d=custom{l=e r=e} e=custom{l=f r=f} f=custom{l=g r=g} g=custom{l=h r=h} h=1){extra=a} " +
+        (0..<12).map { "let t\($0)=T()" }.joined(separator:" ")
+    check(BasScene.parse(deep) == nil && BasScene.parse(wide) == nil,
+          "bound aggregate depth and repeated expansion across all template invocations")
+}
+checkBasAggregateBindings()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
