@@ -3449,6 +3449,7 @@ struct DetailPlayer: View {
                 engine.setPlayerDetails(data,for:key)
                 await engine.loadStory(data["interaction"],for:entry)
             } else if !Task.isCancelled {
+                engine.missingPlayerDetails(for:key)
                 engine.storyUnavailable(for:key)
             }
         }

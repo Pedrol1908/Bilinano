@@ -96,9 +96,10 @@ struct PortraitChrome:View {
     }
     private func load(_ request:Load?) async {
         guard let request,let current = source,request == captionLoad else { return }
-        guard let info = try? await engine.playerInfo(for:current),!Task.isCancelled,
-              request == captionLoad,current.key == source?.key else { return }
-        engine.setPlayerDetails(info,for:request.key)
+        let info = try? await engine.playerInfo(for:current)
+        guard !Task.isCancelled,request == captionLoad,current.key == source?.key else { return }
+        if let info { engine.setPlayerDetails(info,for:request.key) }
+        else { engine.missingPlayerDetails(for:request.key) }
     }
     private func owns(_ panel:Panel) -> Bool {
         !library.privacy.locked && panel.scope == library.historyScope &&

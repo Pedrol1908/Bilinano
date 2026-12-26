@@ -11868,5 +11868,155 @@ func checkPortraitMainPlayerHandoff() {
 }
 checkPortraitMainPlayerHandoff()
 
+
+func checkBpxPlayerTracks() {
+    typealias Track = BpxPlayerTrackPolicy
+    let official = Chapter(start:0,end:30,seek:0,text:"官方开场",image:"original")
+    let payload = Wire([
+        "markers":[
+            ["startSec":1,"endSec":15,"label":"重复起点应忽略"],
+            ["startSec":120,"endSec":NSNull(),"label":" 高能片段 "],
+            ["startSec":45,"endSec":90,"label":"核心原理"],
+            ["startSec":500,"endSec":520,"label":"超出时长应过滤"]
+        ] as [[String:Any]],
+        "subtitles":[
+            ["fromSec":12.5,"toSec":15,"content":"第二句"],
+            ["fromSec":5,"toSec":5,"content":"零时长丢弃"],
+            ["fromSec":2,"toSec":4.2,"content":"  第一句  "],
+            ["fromSec":8,"toSec":9,"content":"   "]
+        ] as [[String:Any]],
+        "danmaku":[["timeSec":3,"text":"另一类轨道"]]
+    ] as [String:Any])
+    let track = Track([payload])
+    let merged = track.chapters(official:[official],duration:300)
+    check(merged.map(\.start) == [0,45,120] && merged.map(\.end) == [30,90,300],
+          "BPX marker order, explicit ends, duration clamp and inclusive one-second duplicate window")
+    check(merged.first == official && merged.map(\.text) == ["官方开场","✦ 核心原理","✦ 高能片段"],
+          "official chapter keeps its image and title, extensions have a distinct prefix")
+    check(track.chapters(official:merged,duration:300) == merged,
+          "applying the same extension twice does not create duplicate chapter IDs")
+    check(track.cues == [Subtitle(start:2,end:4.2,text:"第一句"),Subtitle(start:12.5,end:15,text:"第二句")],
+          "external subtitle times remain seconds after millisecond normalization")
+    let local = CaptionTrack(id:"import",language:"",label:"本机",ai:false)
+    let native = CaptionTrack(id:"official",language:"zh-CN",label:"中文",ai:false)
+    let combined = track.tracks([local,native])
+    check(combined == [local,native,Track.external] && track.tracks(combined) == combined,
+          "BPX adds exactly one external track after existing imports and official captions")
+    check(Track.external.id == "bpx_external_track" && Track.external.language == "bpx-ext" &&
+          Track.external.url == nil && Track.external.file == nil && !Track.external.ai,
+          "external cues use an in-memory track rather than a fetchable URL")
+    let empty = Track([])
+    check(empty.isEmpty && empty.tracks(combined) == [local,native] &&
+          empty.chapters(official:[official],duration:300) == [official],
+          "removing extension output keeps all unrelated tracks and chapters")
+    let a = Wire(["markers":[
+        ["startSec":-0.2,"label":"negative"],
+        ["startSec":20.5,"label":" "],
+        ["startSec":50.0,"endSec":49.5,"label":"倒置"],
+        ["startSec":Double.nan,"label":"invalid"]
+    ] as [[String:Any]]])
+    let b = Wire(["markers":[
+        ["startSec":10,"label":"A"],
+        ["startSec":11,"label":"B"],
+        ["startSec":32,"label":"C"],
+        ["startSec":70,"endSec":99,"label":"D"]
+    ] as [[String:Any]]])
+    let extra = Track([a,b]).chapters(official:[],duration:80)
+    check(extra.map(\.seek) == [10,21,32,50,70] && extra.map(\.end) == [11,32,50,70,80],
+          "BPX fills missing ends from the next sorted marker before deduplicating")
+    check(extra.first(where:{ $0.start == 21 })?.text == "✦ 扩展标记",
+          "blank marker label falls back to the upstream title")
+    let overlap = Chapter(start:30,end:40,seek:27,text:"重叠官方章节",image:"art")
+    let repeated = Track([Wire(["markers":[["startSec":27],["startSec":30]]])])
+    check(repeated.chapters(official:[official,overlap],duration:80) == [official,overlap],
+          "a clipped official segment keeps its seek identity and its unique display start")
+    let invalid = Wire(["subtitles":[
+        ["fromSec":-1.1,"toSec":1.2256,"content":"首句"],
+        ["fromSec":1.0001,"toSec":1.0004,"content":"毫秒内倒置"],
+        ["fromSec":Double.infinity,"toSec":2.0,"content":"非有限数"],
+        ["fromSec":true,"toSec":3.0,"content":"布尔值"],
+        ["fromSec":2.0007,"toSec":3.0,"content":"末句"]
+    ] as [[String:Any]]])
+    check(Track([invalid]).cues == [Subtitle(start:0,end:1.226,text:"首句"),Subtitle(start:2.001,end:3,text:"末句")],
+          "clamp negative starts and reject invalid or zero-length millisecond intervals")
+    let many = Wire([
+        "markers":(0..<65).map { ["startSec":3*$0] },
+        "subtitles":(0..<1501).map { ["fromSec":$0,"toSec":$0+1,"content":"字幕"] as [String:Any] }
+    ] as [String:Any])
+    let pair = Track([many,payload])
+    check(pair.markerCount == 68 && pair.cues.count == 1502,
+          "per-extension BPX limits apply before merging, not to the combined response")
+    check(Track([Wire(["value":payload.valueMap ?? [:]]),Wire(["view_points":[["from":5]]])]).isEmpty,
+          "only the native loadTracks root fields are accepted")
+}
+checkBpxPlayerTracks()
+
+let offlineTrackRows = BpxPlayerTrackPolicy([Wire(["danmaku":[
+    ["timeSec":0,"timeMs":12500,"text":"外部","mode":"TOP","color":"#AA223344"],
+    ["timeSec":1.125,"timeMs":500,"text":"  早  ","mode":"bottom","color":"16777215"],
+    ["timeSec":2,"text":"   "]
+] as [[String:Any]]])]).bullets
+check(offlineTrackRows.map(\.start) == [1.125,12.5] && offlineTrackRows.map(\.mode) == [4,5] &&
+      offlineTrackRows.map(\.color) == [0xFFFFFF,0x223344] &&
+      offlineTrackRows.allSatisfy { Bullet.validID($0.id).isEmpty && !$0.isSelf },
+      "BPX time precedence, colors, mode and no server action identity")
+let inMemoryOnly = CaptionShelf.Document(tracks:[BpxPlayerTrackPolicy.external],
+    lines:[BpxPlayerTrackPolicy.external.id:[Subtitle(start:0,end:2,text:"临时字幕")]],
+    first:BpxPlayerTrackPolicy.external,second:nil,requested:.primary,offset:0,local:false)
+check(inMemoryOnly.tracks.isEmpty && inMemoryOnly.cues.isEmpty,"BPX cues never persist as imported subtitles")
+
+
+func checkBpxOfflineManifest() {
+    func source(_ permissions:String = #"{videoContext:["metadata"]}"#) -> String {
+        """
+        // Local-only player extension.
+        globalThis.BPX = {
+          manifest: {
+            bpxVersion: 2, minAppVersionCode: 700, id: "local.player.example", name: "离线章节", version: "1.2.0",
+            author: {name: '本机作者'}, permissions: \(permissions),
+            mounts: [{slot:"player.track",id:"track"}],
+            settings: [{key:"gap",type:"slider",min:5,max:60,default:10},{key:"label",type:"text",default:"示例"}],
+          },
+          handlers: { loadTracks(ctx) { throw Error("Preview must not run this code"); } }
+        };
+        """
+    }
+    guard let script = try? BpxLocalTrack(source()) else {
+        check(false,"BPX static ordinary manifest")
+        return
+    }
+    check(script.metadata && script.id == "local.player.example" && script.entry == "loadTracks" &&
+          script.digest.count == 64,"BPX preview reads literal fields and source digest without executing handlers")
+    check(script.settings["gap"] as? Int == 10 && script.settings["label"] as? String == "示例",
+          "local BPX passes typed defaults")
+    let input:[String:Any] = ["bvid":"BV1xx411c7mD","cid":42,"title":"测试","desc":"简介","durationSec":180,
+                              "url":"untrusted","account":"never","progress":50,"access":"never"]
+    let safe = (try? script.context(input)) ?? [:]
+    check(Set(safe.keys) == ["bvid","aid","cid","title","desc","durationSec","url"] &&
+          safe["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD",
+          "BPX video metadata is allowlisted and URLs are built locally")
+    let none = try? BpxLocalTrack(source("{}")).context(input)
+    check(none?.isEmpty == true,"an extension without metadata scope receives no video details")
+    let forbidden = [#"{networkDomains:["example.com"]}"#,"{storage:true}","{clipboardWrite:true}",
+                     "{externalPlayback:true}","{playerControl:true}","{openExternalLink:true}",
+                     "{draftRead:true}",#"{videoContext:["historySummary"]}"#,#"{events:["play"]}"#,
+                     "{unknown:false}","{storage:0}","{storage:true,storage:false}"]
+    check(forbidden.allSatisfy { (try? BpxLocalTrack(source($0))) == nil },
+          "unsupported, duplicate and malformed grants fail closed")
+    check((try? BpxLocalTrack(source().replacingOccurrences(of:"player.track",with:"player.control"))) == nil &&
+          (try? BpxLocalTrack(source().replacingOccurrences(of:"bpxVersion: 2",with:"bpxVersion: 3"))) == nil &&
+          (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 701"))) == nil,
+          "only an offline player.track on a compatible protocol and host can be installed")
+    check((try? BpxLocalTrack(source().replacingOccurrences(of:"type:\"text\"",with:"type:\"secret\""))) == nil,
+          "local tracks cannot collect secrets")
+    check((try? BpxLocalTrack(source("{storage:compute()}"))) == nil &&
+          (try? BpxLocalTrack(source().replacingOccurrences(of:"throw Error",with:"return fetch"))) == nil &&
+          (try? BpxLocalTrack("runFirst(); " + source())) == nil,
+          "reject dynamic manifests, forbidden global access and preamble code")
+    check((try? BpxLocalTrack(source() + String(repeating:" ",count:BpxLocalTrack.maxSource))) == nil,
+          "BPX source size limit covers the whole input, including ignored trailing text")
+}
+checkBpxOfflineManifest()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

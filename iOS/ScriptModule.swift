@@ -106,11 +106,13 @@ import WebKit
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !loaded else { return }
         loaded = true
-        // Limit execution independently from cold start of the WebKit process.
-        limit?.cancel()
-        limit = Task { [weak self] in
-            do { try await Task.sleep(for:.seconds(8)) } catch { return }
-            self?.finish(.failure(Failure("脚本执行超时")))
+        // Imported BPX tracks share a single deadline for boot and execution.
+        if offlineLimit == nil {
+            limit?.cancel()
+            limit = Task { [weak self] in
+                do { try await Task.sleep(for:.seconds(8)) } catch { return }
+                self?.finish(.failure(Failure("脚本执行超时")))
+            }
         }
         webView.callAsyncJavaScript(body,arguments:arguments,in:nil,in:.defaultClient) { [weak self] response in
             do {
@@ -149,6 +151,66 @@ import WebKit
         })();
         return JSON.stringify({value:result,storage:state});
         """
+        return try await runDocument()
+    }
+    static func offlinePlayerTrack(_ script:BpxLocalTrack,input:[String:Any]) async throws -> Wire {
+        try await offlinePlayerTrack(script,input:input,budget:12)
+    }
+    static func offlinePlayerTrack(_ script:BpxLocalTrack,input:[String:Any],budget:Double) async throws -> Wire {
+        guard budget.isFinite,budget > 0,!UserDefaults.standard.bool(forKey:"privateMode"),
+              BpxLocalTrackStore.enabled.contains(where:{ $0.digest == script.digest }) else { throw CancellationError() }
+        let revision = BpxLocalTrackStore.revision
+        let runner = ScriptRuntime()
+        runner.offlineLimit = min(12,budget)
+        runner.arguments = ["scriptSource":script.source,"entry":script.entry,
+                            "video":try script.context(input),"defaults":script.settings]
+        runner.body = #"""
+        const prefix = [
+          '"use strict";',
+          'for (const name of ["fetch","XMLHttpRequest","WebSocket","WebTransport","EventSource","Worker","SharedWorker","importScripts","RTCPeerConnection","BroadcastChannel","indexedDB","caches"]) {',
+          '  Object.defineProperty(self,name,{value:undefined,writable:false,configurable:false});',
+          '}',
+          'Object.defineProperty(self,"BiliPai",{value:Object.freeze({log:()=>{}}),writable:false,configurable:false});'
+        ].join("\n");
+        const suffix = [
+          'self.onmessage = async function(event){',
+          '  try {',
+          '    const {entry,video,defaults}=event.data, handlers=globalThis.BPX?.handlers;',
+          '    if(!handlers || !Object.prototype.hasOwnProperty.call(handlers,entry) || typeof handlers[entry]!=="function") throw Error();',
+          '    const result = await handlers[entry](video,defaults);',
+          '    if (!result || typeof result!=="object" || Array.isArray(result)) throw Error();',
+          '    const text=JSON.stringify(result);',
+          '    self.postMessage(text.length<=1048576 ? text : null);',
+          '  } catch { self.postMessage(null); }',
+          '};'
+        ].join("\n");
+        const url=URL.createObjectURL(new Blob([prefix,"\n",scriptSource,"\n",suffix],{type:"text/javascript"}));
+        let worker;
+        try {
+          worker=new Worker(url);
+          return await new Promise((resolve,reject)=>{
+            worker.onerror=()=>reject(Error("Track failure"));
+            worker.onmessageerror=()=>reject(Error("Track failure"));
+            worker.onmessage=e=>typeof e.data==="string" ? resolve(e.data) : reject(Error("Track failure"));
+            worker.postMessage({entry,video,defaults});
+          });
+        } finally {
+          worker?.terminate();
+          URL.revokeObjectURL(url);
+        }
+        """#
+        let result = try await runner.runDocument()
+        try Task.checkCancellation()
+        guard revision == BpxLocalTrackStore.revision,!UserDefaults.standard.bool(forKey:"privateMode")
+        else { throw CancellationError() }
+        guard let payload = result.valueMap,
+              ["markers","subtitles","danmaku"].allSatisfy({ payload[$0] == nil || payload[$0] is [Any] })
+        else { throw Failure("播放器轨道返回格式错误") }
+        return result
+    }
+    private var offlineLimit:Double?
+    private func runDocument() async throws -> Wire {
+        try Task.checkCancellation()
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -159,9 +221,16 @@ import WebKit
         let data:Data = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 self.continuation = continuation
+                let timeout = offlineLimit ?? 35
                 limit = Task { [weak self] in
-                    do { try await Task.sleep(for:.seconds(35)) } catch { return }
-                    self?.finish(.failure(Failure("脚本环境启动超时")))
+                    do { try await Task.sleep(for:.seconds(timeout)) } catch { return }
+                    self?.finish(.failure(Failure("脚本环境启动或执行超时")))
+                }
+                if offlineLimit != nil {
+                    // The host document is inert. Its only child can be a local
+                    // blob worker, which inherits the default and connect denials.
+                    view.loadHTMLString(#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src blob:">"#,baseURL:nil)
+                    return
                 }
                 view.loadHTMLString(#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">"#,baseURL:nil)
             }

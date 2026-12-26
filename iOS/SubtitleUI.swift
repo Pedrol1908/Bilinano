@@ -161,7 +161,16 @@ enum SubtitleFontRegistry {
         initialized = true
         copy = saved
         message = nil
-        let imports = tracks.filter { $0.file == nil && $0.url == nil }
+        let imports = tracks.filter { $0.file == nil && $0.url == nil && !BpxPlayerTrackPolicy.isExternal($0) }
+        let external = tracks.filter(BpxPlayerTrackPolicy.isExternal)
+        // After an unsuccessful player-info request the user may already
+        // have selected an extension track. A later retry can add native tracks.
+        if !external.isEmpty,explicitSelection {
+            tracks = imports + options + external
+            if primary == nil { primary = options.first ?? external.first }
+            if secondary == nil { secondary = options.first(where:{ $0.id != primary?.id }) }
+            return
+        }
         tracks = imports + options
         let (first,second) = CaptionTrack.defaults(options,preferred:preferred)
         let savedDocument = restoring
@@ -184,6 +193,19 @@ enum SubtitleFontRegistry {
             // An empty network response cannot disprove a previous choice.
             restoring = savedDocument
         }
+    }
+
+    func installExtension(_ policy:BpxPlayerTrackPolicy,muted:Bool) {
+        guard copy == nil,!policy.cues.isEmpty else { return }
+        let track = BpxPlayerTrackPolicy.external
+        lines[track.id] = policy.cues
+        tracks = policy.tracks(tracks)
+        // Do not displace a user choice or trigger any load from an external URL.
+        guard primary == nil,secondary == nil else { return }
+        primary = track
+        guard !explicitSelection,restoring?.hasNativeChoice != true else { return }
+        let auto = CaptionAuto(rawValue:UserDefaults.standard.integer(forKey:"captionAuto")) ?? .off
+        apply(auto.mode(track,nil,muted:muted),explicit:false)
     }
 
     func rows(_ track:CaptionTrack?) -> [Subtitle] {

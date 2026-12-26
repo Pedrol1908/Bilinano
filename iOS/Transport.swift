@@ -2914,6 +2914,7 @@ private final class StereoTap {
         quality = track.id
         duration = Double(result.duration > 0 ? result.duration : item.duration)
         loadSponsorSegments(item)
+        loadPlayerExtensions(item)
         // ConfirmedPlaybackData selects once. Warm the same AVAssets while
         // waiting for the history account, without playing from a stale CID.
         let warm = loadRemote && !result.needsSound(choice,listen:audioOnly)
@@ -4344,6 +4345,7 @@ private final class StereoTap {
                     target.duration = streams.duration
                     self.source = target
                     self.loadSponsorSegments(target)
+                    self.loadPlayerExtensions(target)
                     self.recovery = SourceRecovery()
                     self.streams = streams
                     self.languages = streams.languages
@@ -4558,7 +4560,9 @@ private final class StereoTap {
     }
     private func publishBullets(echo:Bool = false) {
         updateWeightStatus()
-        guard let next = bulletWindow.snapshot(replacing:bullets,echo:echo) else { return }
+        let extra = activeBulletSource != nil && activeBulletSource == bulletWindow.source
+            ? extensionResult?.bullets ?? [] : []
+        guard let next = bulletWindow.snapshot(replacing:bullets,echo:echo,extensions:extra) else { return }
         bulletHits.clear()
         if next.isEmpty { selectedBullet = nil }
         bullets = next
@@ -4751,6 +4755,98 @@ private final class StereoTap {
               chapter.seek.isFinite,chapter.seek >= 0,chapter.seek < surfaceDuration else { return }
         surfaceSeek(chapter.seek,session:dlna.sessionID)
     }
+    @ObservationIgnored private var extensionJob:Task<Void,Never>?
+    @ObservationIgnored private var extensionRequest = UUID()
+    @ObservationIgnored private var officialChapters:[Chapter] = []
+    @ObservationIgnored private var extensionResult:BpxPlayerTrackPolicy?
+    @ObservationIgnored private var captionFallback = false
+
+    private func clearPlayerExtensions() {
+        extensionJob?.cancel()
+        extensionJob = nil
+        extensionRequest = UUID()
+        extensionResult = nil
+        officialChapters = []
+        captionFallback = false
+    }
+    // Metadata is already resolved by videoDetail and playbackSelection.
+    // Neither an optional script nor a missing player-info response gates playback.
+    private func loadPlayerExtensions(_ item:Media) {
+        clearPlayerExtensions()
+        let prefs = UserDefaults.standard
+        guard !audioOnly,!offline,item.kind == .video,item.episode == 0,item.cid > 0,
+              item.bv.hasPrefix("BV"),let library,!library.privacy.locked,
+              !prefs.bool(forKey:"privateMode"),let scope = historyScope,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+        let desc = prefs.bool(forKey:"bpxDescChapters") && !item.details.trimmed.isEmpty
+        guard desc || BpxLocalTrackStore.hasEnabled else { return }
+        let revision = BpxLocalTrackStore.revision
+        let token = iteration,session = subtitles.identity,request = extensionRequest
+        let length = duration.isFinite && duration > 0 && duration < Double(Int32.max) ? Int(duration) : max(0,item.duration)
+        extensionJob = Task { @MainActor [weak self,weak library] in
+            func current() -> Bool {
+                guard let self,let library,!Task.isCancelled,self.iteration == token,
+                      self.extensionRequest == request,self.subtitles.identity == session,
+                      self.source?.key == item.key,self.source?.cid == item.cid,self.source?.bv == item.bv,
+                      self.historyScope == scope,self.owner == library.account?.id,
+                      scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                      !library.privacy.locked,!prefs.bool(forKey:"privateMode"),
+                      BpxLocalTrackStore.revision == revision else { return false }
+                return true
+            }
+            guard current() else { return }
+            let timer = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for:.seconds(18)) } catch { return }
+                if self?.extensionRequest == request { self?.extensionJob?.cancel() }
+            }
+            defer {
+                timer.cancel()
+                if self?.extensionRequest == request { self?.extensionJob = nil }
+            }
+            let input:[String:Any] = ["bvid":item.bv,"aid":item.aid,"cid":item.cid,"title":item.title,
+                "desc":item.details,"url":"https://www.bilibili.com/video/" + item.bv,"durationSec":length]
+            var results:[Wire] = []
+            if desc {
+                let settings:[String:Any] = [
+                    "minGapSec":min(60,max(5,prefs.object(forKey:"bpxDescGap") as? Int ?? 10)),
+                    "minChapters":min(5,max(1,prefs.object(forKey:"bpxDescCount") as? Int ?? 2)),
+                    "maxLabelLen":min(40,max(10,prefs.object(forKey:"bpxDescLabel") as? Int ?? 22))]
+                if let response = try? await ScriptRuntime.cookbook("desc-chapters",handler:"loadTracks",
+                                                                     input:input,settings:settings),
+                   current(),prefs.bool(forKey:"bpxDescChapters") {
+                    results.append(response)
+                    self?.acceptPlayerExtensions(results)
+                }
+            }
+            guard current(),BpxLocalTrackStore.hasEnabled else { return }
+            let local = await BpxLocalTrackStore.run(input:input)
+            guard current(),!local.isEmpty else { return }
+            if !prefs.bool(forKey:"bpxDescChapters") { results.removeAll() }
+            self?.acceptPlayerExtensions(results + local)
+        }
+    }
+    private func acceptPlayerExtensions(_ rows:[Wire]) {
+        let policy = BpxPlayerTrackPolicy(rows)
+        guard !policy.isEmpty else { return }
+        extensionResult = policy
+        chapters = policy.chapters(official:officialChapters,duration:duration)
+        refreshHighlights()
+        if subtitles.initialized || captionFallback {
+            subtitles.installExtension(policy,muted:mutedByUser || volume == 0)
+        }
+        if !policy.bullets.isEmpty,let identity = activeBulletSource,identity == bulletWindow.source {
+            publishBullets(echo:true)
+        }
+    }
+    func missingPlayerDetails(for key:String) {
+        guard source?.key == key,!offline,!audioOnly,!subtitles.initialized,
+              let library,historyScope == library.historyScope,owner == library.account?.id,
+              !library.privacy.locked else { return }
+        captionFallback = true
+        if let extensionResult {
+            subtitles.installExtension(extensionResult,muted:mutedByUser || volume == 0)
+        }
+    }
     func setPlayerDetails(_ info:Wire, for key:String) {
         guard source?.key == key, !offline, !audioOnly,historyScope == library?.historyScope else { return }
         if let source,let file = OfficialVibration.Source.supplemental(info,bv:source.bv,cid:source.cid) {
@@ -4760,11 +4856,15 @@ private final class StereoTap {
             let target = OfficialMask.Target(session:iteration,key:key,cid:source.cid)
             maskMetadata = (target,OfficialMask.Source(info,target:target))
         }
-        chapters = Chapter.normalized(info["view_points"].list,duration:duration)
+        officialChapters = Chapter.normalized(info["view_points"].list,duration:duration)
+        chapters = extensionResult?.chapters(official:officialChapters,duration:duration) ?? officialChapters
         refreshHighlights()
         let data = info["subtitle"]
         subtitles.prepare(CaptionTrack.read(data["subtitles"].list),preferred:data["lan"].text,
                           saved:nil,muted:mutedByUser || volume == 0)
+        if let extensionResult {
+            subtitles.installExtension(extensionResult,muted:mutedByUser || volume == 0)
+        }
     }
 
     func selectEpisode(_ row:EpisodeGuide.Row) {
@@ -5422,6 +5522,7 @@ private final class StereoTap {
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false) {
+        clearPlayerExtensions()
         clearCastUpdate(keep:keepingReceiver)
         removeStereoTap()
         outputRevision = UUID()

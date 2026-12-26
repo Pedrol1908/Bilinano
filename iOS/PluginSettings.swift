@@ -8,6 +8,10 @@ struct PluginSettings: View {
     @AppStorage("hiddenGems") private var gems = false
     @AppStorage("gemsLimit") private var cap = 200000
     @AppStorage("commentRep") private var rep = false
+    @AppStorage("bpxDescChapters") private var automaticChapters = false
+    @AppStorage("bpxDescGap") private var chapterGap = 10
+    @AppStorage("bpxDescCount") private var chapterMinimum = 2
+    @AppStorage("bpxDescLabel") private var labelLimit = 22
     @State private var custom = PaiRules.custom
     @State private var scripts = LibraryFiles.read([PaiScript].self,name:"plugins.json") ?? []
     @State private var importing = false
@@ -44,6 +48,15 @@ struct PluginSettings: View {
                     Stepper("偏好播放量上限 \(Format.count(cap))",value:$cap,in:20000...1000000,step:20000)
                 }
                 Toggle("评论指路课代表置顶",isOn:$rep)
+                Toggle("简介时间轴自动章节",isOn:$automaticChapters)
+                if automaticChapters {
+                    Stepper("最小章节间隔 \(chapterGap) 秒",value:$chapterGap,in:5...60,step:5)
+                    Stepper("最少触发章节数 \(chapterMinimum) 段",value:$chapterMinimum,in:1...5)
+                    Stepper("章节标题上限 \(labelLimit) 字",value:$labelLimit,in:10...40,step:2)
+                    Text("下次播放时在本机识别简介中的时间点。与官方章节重叠的起点保留官方标题。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                NavigationLink("本机播放轨道扩展") { BpxLocalTrackSettings() }
                 NavigationLink("查看来源和许可") {
                     List(Pai.samples.keys.sorted(),id:\.self) { name in
                         NavigationLink(name) {

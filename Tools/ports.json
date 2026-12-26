@@ -807,7 +807,8 @@
     "plugins/bpx-cookbook/declickbait.bpx.json",
     "plugins/bpx-cookbook/three-material-skin.bpx.json",
     "plugins/bpx-cookbook/hidden-gems-lens.bpx.js",
-    "plugins/bpx-cookbook/comment-rep.bpx.js"
+    "plugins/bpx-cookbook/comment-rep.bpx.js",
+    "plugins/bpx-cookbook/desc-chapters.bpx.js"
   ],
   "ScriptModule.swift ScriptPage.swift": [
     "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsRuntime.kt",
@@ -2295,5 +2296,22 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitSeekUiSyncPolicyTest.kt"
+  ],
+  "BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift SubtitleUI.swift CaptionSessionPolicy.swift PlaybackUI.swift PortraitChrome.swift Danmaku.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/BpxPlayerTrackMergePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxOfflineCodec.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibility.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxInstallAuditSheet.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSettingsPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaDanmaku.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/BpxPlayerTrackMergePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibilityTest.kt",
+    "plugins/bpx-cookbook/desc-chapters.bpx.js"
   ]
 }

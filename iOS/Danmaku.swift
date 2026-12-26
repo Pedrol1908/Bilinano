@@ -477,7 +477,7 @@ struct BulletWindow {
     }
     // Hold the already rendered timeline while filling a new neighbor. A
     // first visit or a seek outside it must never display a previous source.
-    mutating func snapshot(replacing old:BulletSnapshot,echo:Bool = false) -> BulletSnapshot? {
+    mutating func snapshot(replacing old:BulletSnapshot,echo:Bool = false,extensions:[Bullet] = []) -> BulletSnapshot? {
         if !echo,!stopped,displayed != segments,displayed.contains(anchor),loaded[anchor] != nil,
            segments.contains(where:{ loaded[$0] == nil && retryAt[$0] == nil }) { return nil }
         if switching {
@@ -488,7 +488,11 @@ struct BulletWindow {
         }
         let fresh = displayed.isEmpty
         displayed = segments
-        let updated = rows
+        var updated = rows
+        if !stopped,!extensions.isEmpty,source?.offline == false {
+            updated += extensions.filter { segments.contains(DanmakuSegmentWindow.index(positionMs:$0.start*1000)) }
+            updated.sort { $0.start < $1.start }
+        }
         return fresh || updated != old.rows ? BulletSnapshot(rows:updated) : nil
     }
     mutating func next(now:Double) -> Request? {

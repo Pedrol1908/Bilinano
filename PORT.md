@@ -77,6 +77,8 @@
 
 - 对应 `PortraitMainPlayerSyncPolicy`、`PortraitProgressSyncPolicy` 和 `PortraitDetailSheet`，普通详情与竖屏流之间传递当前 BV、CID、秒级进度和播放意图。进出先释放当前双轨，再交给另一播放页。进度按切页、暂停和退出更新，账号改变时丢弃旧响应。采用独立播放实例，切换仍需重新加载。未实现共用 AVPlayer 的无缝接力，返回路径、画面和声音连续性待测。
 
+- `BpxSandboxRuntime`、`BpxPlayerTrackMergePolicy` 与 `DanmakuManager` 的播放轨道入口已接入普通和竖屏视频。内置简介脚本默认关，每份结果至多读取 64 个章节标记、1500 条字幕和 2500 条弹幕。保留官方章节及用户字幕选择，不给插件弹幕赋予服务端互动身份。换分 P 或切换互动节点时取消旧任务，无痕和锁定时不启动扩展。仅支持本机离线元数据权限和节选的清单格式，联网弹幕和完整 BPX 宿主仍缺。尚未编译运行。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

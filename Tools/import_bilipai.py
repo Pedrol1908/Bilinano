@@ -194,7 +194,7 @@ blue = "app/src/main/res/mipmap-xxxhdpi/ic_launcher_bilipai_foreground.png"
 out("iOS/AppIcon.icon/Assets/mark.png", original(blue))
 out("LICENSE", original("LICENSE"))
 samples = ["plugins/samples/" + name + ".json" for name in ("keyword_filter","short_video_filter","advanced_filter","danmaku_cleaner")]
-samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js")]
+samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js","desc-chapters.bpx.js")]
 rows.append("    static let samples: [String:String] = [")
 for path in samples:
     body = original(path).decode("utf8")
@@ -352,6 +352,7 @@ ports["DetailBackPolicy.swift PlaybackUI.swift ChapterControls.swift PlayerSurfa
 ports["RelatedVideoCardPolicy.swift RelatedVideoCard.swift PlaybackUI.swift"] = "RelatedVideoActionPolicy RelatedVideoCardLayoutPolicy RelatedVideoItem RelatedVideoList VideoContentSection AiSummarySection WatchLaterRepository"
 ports["DanmakuColorPolicy.swift DanmakuColorView.swift Danmaku.swift Watch.swift PlaybackUI.swift PlayerTools.swift Transport.swift Preferences.swift DanmakuRenderView.swift"] = "DanmakuTypeFilterPolicy DanmakuViewportPolicy DanmakuComposerPolicy DanmakuColorOptions DanmakuSendDialog DanmakuRepository DanmakuProto DanmakuParser SettingsModels PortraitVideoPager DanmakuViewportHost TextDrawItem VideoRepository"
 ports["PortraitMainPlayerSyncPolicy.swift ShortVideo.swift PlayerSurface.swift PlaybackUI.swift"] = "PortraitMainPlayerSyncPolicy PortraitProgressSyncPolicy PortraitVideoPager PortraitDetailSheet VideoDetailScreenStateHolder VideoDetailTransitionPolicy"
+ports["BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift SubtitleUI.swift CaptionSessionPolicy.swift PlaybackUI.swift PortraitChrome.swift Danmaku.swift"] = "BpxPlayerTrackMergePolicy BpxModels BpxSandboxRuntime VideoPlaybackViewModel BpxOfflineCodec BpxCompatibility BpxInstaller BpxInstallAuditSheet BpxSettingsPolicy DanmakuManager ExternalMediaDanmaku"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -359,6 +360,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift SubtitleUI.swift CaptionSessionPolicy.swift PlaybackUI.swift PortraitChrome.swift Danmaku.swift": ["BpxPlayerTrackMergePolicyTest", "BpxV2CorePolicyTest", "BpxCompatibilityTest"],
     "PortraitMainPlayerSyncPolicy.swift ShortVideo.swift PlayerSurface.swift PlaybackUI.swift": ["PortraitMainPlayerSyncPolicyTest", "PortraitProgressSyncPolicyTest", "PortraitSeekUiSyncPolicyTest"],
     "DanmakuColorPolicy.swift DanmakuColorView.swift Danmaku.swift Watch.swift PlaybackUI.swift PlayerTools.swift Transport.swift Preferences.swift DanmakuRenderView.swift": ["DanmakuTypeFilterPolicyTest", "DanmakuViewportPolicyTest", "DanmakuComposerPolicyTest", "DanmakuProtoPolicyTest"],
     "RelatedVideoCardPolicy.swift RelatedVideoCard.swift PlaybackUI.swift": ["RelatedVideoActionPolicyTest", "RelatedVideoCardLayoutPolicyTest", "RelatedVideoItemPolicyTest"],
@@ -482,6 +484,7 @@ vertical_sample = "app/src/debug/assets/player_portrait.mp4"
 original(vertical_sample)
 mapping["PlayerViewport.swift"].append(vertical_sample)
 mapping["PluginRules.swift PluginSettings.swift"].extend(samples)
+mapping["BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift SubtitleUI.swift CaptionSessionPolicy.swift PlaybackUI.swift PortraitChrome.swift Danmaku.swift"].append("plugins/bpx-cookbook/desc-chapters.bpx.js")
 import import_anime4k
 if import_anime4k.PIN != SHA:
     raise ValueError("Update the Anime4K generator pin for this upstream revision")

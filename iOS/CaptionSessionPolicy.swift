@@ -81,7 +81,7 @@ struct CaptionShelf {
         init(tracks:[CaptionTrack],lines:[String:[Subtitle]],first:CaptionTrack?,second:CaptionTrack?,
              requested:CaptionMode,offset:Double,local:Bool,explicit:Bool = false) {
             // No native cue bodies, remote URLs, file indices or SavedVideo references.
-            let imports = tracks.filter { $0.file == nil && $0.url == nil && lines[$0.id] != nil }
+            let imports = tracks.filter { $0.file == nil && $0.url == nil && !BpxPlayerTrackPolicy.isExternal($0) && lines[$0.id] != nil }
             self.tracks = imports
             var imported:[String:[Subtitle]] = [:]
             for track in imports { imported[track.id] = lines[track.id] }
