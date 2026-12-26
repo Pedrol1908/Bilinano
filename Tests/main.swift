@@ -12109,5 +12109,55 @@ func checkEpisodeSheet889() {
 }
 checkEpisodeSheet889()
 
+
+func specialSources890() {
+    typealias Policy = SpecialDanmakuPolicy
+    func field(_ id:UInt8,_ raw:String) -> Data {
+        Data([id*8+2,UInt8(raw.utf8.count)] + Array(raw.utf8))
+    }
+    var data = field(5,"//i0.hdslb.com/special/1.bin")
+    data.append(field(6,"https://i0.hdslb.com/special/1.bin"))
+    data.append(field(6,"http://i1.hdslb.com/special/2.bin"))
+    data.append(field(5,"https://i0.hdslb.com.invalid/example"))
+    data.append(Data([42,2,8,1]))
+    let metadata = try? Danmaku.metadata(data)
+    check(metadata?.special.map(\.absoluteString) == ["https://i0.hdslb.com/special/1.bin",
+          "https://i1.hdslb.com/special/2.bin"],"890 legacy and current specialDms deduplicate without flags")
+    check(Policy.resource(Data("file:///tmp/a".utf8)) == nil &&
+          Policy.resource(Data("https://u@i0.hdslb.com/a".utf8)) == nil &&
+          Policy.resource(Data("https://i0.hdslb.com:4430/a".utf8)) == nil,
+          "890 no local files credentials or arbitrary ports from metadata")
+    check(Policy.length(status:206,header:"bytes 12-15/16",body:4,offset:12,count:10,known:16) == 16 &&
+          Policy.length(status:200,header:nil,body:16,offset:12,count:4,known:16) == 16,
+          "890 short final range and bounded no-Range fallback")
+    check(Policy.length(status:206,header:"bytes 11-14/16",body:4,offset:12,count:4,known:16) == nil &&
+          Policy.length(status:206,header:"bytes 12-15/17",body:4,offset:12,count:4,known:16) == nil &&
+          Policy.length(status:206,header:"bytes 12-15/16",body:1,offset:12,count:4,known:16) == nil &&
+          Policy.length(status:200,header:nil,body:-1,offset:0,count:4,known:nil) == nil,
+          "890 mismatched offset total body and unknown response length")
+    let clock = DanmakuPlaybackTime(media:200,offset:20)
+    let authored = Policy.Entry(offset:0,length:10,ms:1_000,mode:9)
+    let ordinary = Policy.Entry(offset:10,length:10,ms:185_000,mode:1)
+    check(authored.eligible(clock,end:nil) && !authored.eligible(clock,end:199) &&
+          authored.eligible(clock,end:201) && !ordinary.eligible(clock,end:nil),
+          "890 a cold seek considers older BAS and applies the user's delay only to ordinary rows")
+    check(Policy.fresh(clock,now:DanmakuPlaybackTime(media:201.49,offset:20)) &&
+          !Policy.fresh(clock,now:DanmakuPlaybackTime(media:201.5,offset:20)) &&
+          !Policy.fresh(clock,now:DanmakuPlaybackTime(media:199,offset:20)) &&
+          !Policy.fresh(clock,now:DanmakuPlaybackTime(media:200,offset:0)),
+          "890 refresh guard handles seeks and offset changes")
+    var window = BulletWindow()
+    let identity = BulletWindow.Source(session:UUID(),key:"x",cid:4,offline:false,aid:12)
+    let other = BulletWindow.Source(session:UUID(),key:"x",cid:4,offline:false,aid:12)
+    window.move(to:identity,time:0,duration:40)
+    let one = Bullet(start:1,text:"special",id:"45")
+    check(!window.supplement([one],for:other) && window.supplement([one,one],for:identity) &&
+          window.rows == [one],"890 stale delivery rejected and public IDs deduplicated")
+    window.move(to:other,time:0,duration:40)
+    check(window.rows.isEmpty && !window.supplement([one],for:identity),
+          "890 switching sessions releases supplementary scenes")
+}
+specialSources890()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

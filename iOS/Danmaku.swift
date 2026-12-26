@@ -156,6 +156,7 @@ enum Danmaku {
     struct Metadata:Sendable {
         var count:Int?
         var cards:[CommandDanmaku] = []
+        var special:[URL] = []
     }
     private static func command(_ bytes:Data,index:Int) throws -> CommandDanmaku? {
         var reader = Reader(data:bytes)
@@ -189,6 +190,13 @@ enum Danmaku {
             guard !field.bytes.isEmpty else { continue }
             if field.id == 3 || field.id == 4 {
                 if let count = try? segmentConfig(field.bytes) { result.count = count }
+            } else if field.id == 5 || field.id == 6 {
+                // Legacy specialDms=5, current specialDms=6. Binary flag
+                // messages that share field 5 are not resource URLs.
+                if result.special.count < SpecialDanmakuPolicy.sourceLimit,
+                   let url = SpecialDanmakuPolicy.resource(field.bytes),!result.special.contains(url) {
+                    result.special.append(url)
+                }
             } else if (7...9).contains(field.id),field.bytes.count <= min(65_536,bytes),index < 512 {
                 index += 1
                 bytes -= field.bytes.count
@@ -380,6 +388,12 @@ struct BulletWindow {
     private var loaded:[Int:[Bullet]] = [:]
     private var retryAt:[Int:Double] = [:]
     private var local:[Bullet] = []
+    private var supplemental:[Bullet] = []
+    mutating func supplement(_ incoming:[Bullet],for identity:Source) -> Bool {
+        guard source == identity,!identity.offline,!stopped,incoming != supplemental else { return false }
+        supplemental = incoming
+        return true
+    }
     private(set) var votes:[String:DanmakuVote] = [:]
     private(set) var reported = Set<String>()
     private(set) var recalled = Set<String>()
@@ -424,6 +438,7 @@ struct BulletWindow {
         switching = false
         loaded.removeAll()
         local.removeAll()
+        supplemental.removeAll()
         retryAt.removeAll()
     }
 
@@ -572,6 +587,9 @@ struct BulletWindow {
             for row in loaded[segment] ?? [] where row.id.isEmpty || ids.insert(row.id).inserted {
                 output.append(row)
             }
+        }
+        for row in supplemental where row.id.isEmpty || ids.insert(row.id).inserted {
+            output.append(row)
         }
         return output.sorted { $0.start < $1.start }
     }

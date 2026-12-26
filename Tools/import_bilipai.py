@@ -355,6 +355,7 @@ ports["PortraitMainPlayerSyncPolicy.swift ShortVideo.swift PlayerSurface.swift P
 ports["BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift SubtitleUI.swift CaptionSessionPolicy.swift PlaybackUI.swift PortraitChrome.swift Danmaku.swift"] = "BpxPlayerTrackMergePolicy BpxModels BpxSandboxRuntime VideoPlaybackViewModel BpxOfflineCodec BpxCompatibility BpxInstaller BpxInstallAuditSheet BpxSettingsPolicy DanmakuManager ExternalMediaDanmaku"
 ports["DanmakuComposerPolicy.swift LandscapeDanmakuComposer.swift PlayerTools.swift PlayerSurface.swift PlaybackUI.swift"] = "LandscapeDanmakuComposer PlainLandscapeDanmakuComposer DanmakuSendDialog DanmakuComposerPolicy VideoPlayerOverlay VideoPlaybackViewModel DanmakuRepository ApiClient SendDanmakuResponse"
 ports["EpisodeSheetPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift Network.swift"] = "EpisodeSheetLayoutPolicy PlayerEpisodeMenuPolicy EpisodeSelectionSheet PlayerEpisodeMenu CollectionSheet CollectionEpisodeAccessPolicy SharedContentRepository EpisodeListNavigationActions"
+ports["SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift Danmaku.swift Transport.swift"] = "SpecialDanmakuSource SpecialDanmakuIndexReader SpecialDanmakuWindow DanmakuProto DanmakuManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -362,6 +363,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift Danmaku.swift Transport.swift": ["SpecialDanmakuIndexReaderTest", "SpecialDanmakuWindowTest"],
     "EpisodeSheetPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift Network.swift": ["EpisodeSheetLayoutPolicyTest", "PlayerEpisodeMenuPolicyTest", "PlayerEpisodeMenuUiTest"],
     "DanmakuComposerPolicy.swift LandscapeDanmakuComposer.swift PlayerTools.swift PlayerSurface.swift PlaybackUI.swift": ["DanmakuComposerPolicyTest", "DanmakuComposerUiRegressionTest"],
     "BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift SubtitleUI.swift CaptionSessionPolicy.swift PlaybackUI.swift PortraitChrome.swift Danmaku.swift": ["BpxPlayerTrackMergePolicyTest", "BpxV2CorePolicyTest", "BpxCompatibilityTest"],

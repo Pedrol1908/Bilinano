@@ -2339,5 +2339,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/EpisodeSheetLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicyTest.kt",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuUiTest.kt"
+  ],
+  "SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift Danmaku.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuProto.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/SpecialDanmakuSource.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuIndexReader.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuWindow.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuIndexReaderTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuWindowTest.kt"
   ]
 }

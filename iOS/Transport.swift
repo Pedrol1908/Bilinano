@@ -2072,6 +2072,8 @@ private final class StereoTap {
     @ObservationIgnored private var monitor: Task<Void,Never>?
     @ObservationIgnored private var comments: Task<Void,Never>?
     @ObservationIgnored private var bulletWindow = BulletWindow()
+    @ObservationIgnored private var specialFiles:SpecialDanmakuSource?
+    @ObservationIgnored private var specialReader:Task<Void,Never>?
     private(set) var bulletWeightStatus = ""
     private var wantsCloudWeights:Bool { UserDefaults.standard.integer(forKey:"dmWeight") > 0 }
     func refreshBulletWeights() {
@@ -4367,7 +4369,54 @@ private final class StereoTap {
         }
     }
 
+    private func resetSpecialFiles() {
+        specialReader?.cancel()
+        specialReader = nil
+        specialFiles = nil
+    }
+    private var canReadSpecialFiles:Bool {
+        UIApplication.shared.applicationState != .background && !inPictureInPicture &&
+            !requestingPicture && library?.privacy.locked == false &&
+            UserDefaults.standard.object(forKey:"dmAdvanced") as? Bool != false
+    }
+    private func refreshSpecialFiles(_ identity:BulletWindow.Source) {
+        guard let snapshot = specialFiles else { return }
+        guard snapshot.source == identity,bulletWindow.source == identity,!bulletWindow.stopped else {
+            resetSpecialFiles()
+            return
+        }
+        guard canReadSpecialFiles else {
+            if specialReader != nil || snapshot.loaded != nil {
+                resetSpecialFiles()
+                specialFiles = SpecialDanmakuSource(source:identity,urls:snapshot.urls)
+                if bulletWindow.supplement([],for:identity) { publishBullets() }
+            }
+            return
+        }
+        let clock = bulletClock
+        guard specialReader == nil,!SpecialDanmakuPolicy.fresh(snapshot.loaded,now:clock) else { return }
+        // Independent of the normal segment request. A failed CDN index
+        // cannot block or close the video CID's ordinary comments.
+        specialReader = Task { [weak self] in
+            let reader = Task.detached(priority:.utility) { try await snapshot.refreshed(clock) }
+            let next = await withTaskCancellationHandler(operation:{
+                try? await reader.value
+            },onCancel:{ reader.cancel() })
+            guard !Task.isCancelled,let self else { return }
+            self.specialReader = nil
+            guard self.specialFiles?.source == identity,self.activeBulletSource == identity,
+                  self.bulletWindow.source == identity,!self.bulletWindow.stopped,self.canReadSpecialFiles else { return }
+            guard let next else { self.resetSpecialFiles(); return }
+            self.specialFiles = next
+            // A cold index can finish after a seek. Reuse only the index
+            // and durations, and wait for the new time range before drawing.
+            guard SpecialDanmakuPolicy.fresh(next.loaded,now:self.bulletClock,limit:SpecialDanmakuPolicy.horizon)
+            else { self.refreshSpecialFiles(identity); return }
+            if self.bulletWindow.supplement(next.rows,for:identity) { self.publishBullets() }
+        }
+    }
     private func resetBullets(keeping hidden:BulletWindow.Source? = nil) {
+        resetSpecialFiles()
         comments?.cancel()
         comments = nil
         poolGeneration = UUID()
@@ -4551,6 +4600,7 @@ private final class StereoTap {
         let changed = bulletWindow.move(to:identity,time:bulletTime,duration:bulletDuration,
                                         requireWeights:wantsCloudWeights)
         if previous != bulletWindow.pending || metadata != bulletWindow.metadata { comments?.cancel(); comments = nil }
+        refreshSpecialFiles(identity)
         if changed {
             poolGeneration = UUID()
             poolFocus = nil
@@ -4588,7 +4638,13 @@ private final class StereoTap {
             guard self.activeBulletSource == identity else { self.resetInactiveBullets(); return }
             if let reason { self.bulletRestriction = (identity,reason) }
             self.bulletWindow.finishMetadata(request,count:metadata?.count,stop:stop)
-            if let metadata,!stop { self.commandCards.install(metadata.cards,for:identity) }
+            if let metadata,!stop {
+                self.commandCards.install(metadata.cards,for:identity)
+                if !metadata.special.isEmpty,!identity.offline {
+                    self.resetSpecialFiles()
+                    self.specialFiles = SpecialDanmakuSource(source:identity,urls:metadata.special)
+                }
+            }
             if stop { self.publishBullets(); return }
             self.fetchBullets()
         }
