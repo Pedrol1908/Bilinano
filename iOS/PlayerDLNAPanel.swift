@@ -7,7 +7,10 @@ struct PlayerDLNAPanel:View {
     let otherBusy:Bool
     @Environment(\.scenePhase) private var phase
     @Environment(Library.self) private var library
-    @State private var devices:[PlayerDLNADevice] = []
+    @State private var devices:[PlayerDLNACandidate] = []
+    @State private var retryID:UUID?
+    @State private var retryLocation:URL?
+    @State private var retryTask:Task<Void,Never>?
     @State private var search:UUID?
     @State private var selected:PlayerDLNADevice?
     @State private var issue:String?
@@ -18,6 +21,10 @@ struct PlayerDLNAPanel:View {
         phase == .active && !library.privacy.locked && engine.canStartDLNA && !pending && !otherBusy
     }
     private func cancelSearch(clear:Bool) {
+        retryID = nil
+        retryLocation = nil
+        retryTask?.cancel()
+        retryTask = nil
         search = nil
         if clear { selected = nil; devices = []; issue = nil }
     }
@@ -45,7 +52,13 @@ struct PlayerDLNAPanel:View {
         }
     }
     private func send(to device:PlayerDLNADevice) {
-        guard available,devices.contains(device),let key = engine.source?.key else { return }
+        guard available,retryID == nil,let row = devices.first(where:{ $0.device == device }),
+              let key = engine.source?.key else { return }
+        guard row.current else {
+            cancelSearch(clear:true)
+            issue = "局域网连接已变化，请重新搜索电视。"
+            return
+        }
         let id = UUID()
         requestID = id
         pending = true
@@ -63,6 +76,81 @@ struct PlayerDLNAPanel:View {
                 issue = (error as? Failure)?.localizedDescription ?? "无法取得适合电视的音视频地址，已保留本机播放。"
             }
         }
+    }
+    private func select(_ row:PlayerDLNACandidate) {
+        guard available,retryID == nil,selected == nil,
+              let active = devices.first(where:{ $0.id == row.id }),active.device == row.device else { return }
+        guard active.current else {
+            cancelSearch(clear:true)
+            issue = "局域网连接已变化，请重新搜索电视。"
+            return
+        }
+        guard active.device != nil || !active.loading || search == nil else { return }
+        // Freeze this snapshot. A late result from the old scan cannot
+        // change the target shown in the confirmation dialog.
+        search = nil
+        issue = nil
+        if let device = active.device { selected = device; return }
+        guard let key = engine.source?.key else { return }
+        let ticket = UUID(),scope = library.historyScope
+        retryID = ticket
+        retryLocation = active.id
+        retryTask = Task { @MainActor in
+            defer {
+                if retryID == ticket { retryID = nil; retryLocation = nil; retryTask = nil }
+            }
+            do {
+                let resolved = try await PlayerDLNADiscovery.retry(active)
+                guard !Task.isCancelled,retryID == ticket,available,scope == library.historyScope,
+                      key == engine.source?.key,selected == nil,
+                      let index = devices.firstIndex(where:{ $0.id == active.id && $0.device == nil }) else { return }
+                guard let resolved,let device = resolved.device else {
+                    devices.remove(at:index)
+                    issue = "该设备未提供可用的 DLNA 播放服务，请检查电视设置。"
+                    return
+                }
+                guard resolved.current else {
+                    issue = "局域网连接已变化，请重新搜索电视。"
+                    return
+                }
+                if devices.contains(where:{ $0.device?.controlURL == device.controlURL }) {
+                    devices.remove(at:index)
+                    issue = "该电视已在设备列表中，请选择已显示名称的电视。"
+                    return
+                }
+                devices[index] = resolved
+                // A retry is a profile lookup, never implicit consent to cast.
+                // Only the existing confirmation dialog can invoke send(to:).
+                selected = device
+            } catch {
+                guard !Task.isCancelled,retryID == ticket,available,scope == library.historyScope,
+                      key == engine.source?.key else { return }
+                issue = "仍无法读取设备信息。请检查电视的 DLNA 服务，再点击设备重试。"
+            }
+        }
+    }
+    private func candidate(_ row:PlayerDLNACandidate) -> some View {
+        let reading = row.device == nil && ((row.loading && search != nil) || retryLocation == row.id)
+        return Button { select(row) } label: {
+            HStack {
+                VStack(alignment:.leading,spacing:3) {
+                    if let device = row.device {
+                        Text(verbatim:device.name).lineLimit(1)
+                        let detail = [device.model,device.location.host].compactMap { $0 }.joined(separator:" · ")
+                        Text(verbatim:detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    } else {
+                        Text("DLNA 设备 · \(row.host)").lineLimit(1)
+                        Text(reading ? "正在读取设备信息…" : "设备信息暂不可用，点击重试")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if reading { ProgressView().controlSize(.small) }
+                else if row.device == nil { Image(systemName:"arrow.clockwise") }
+            }
+        }
+        .disabled(!available || reading || retryID != nil)
+        .accessibilityIdentifier(row.device == nil ? "pai-dlna-candidate" : "pai-dlna-device")
     }
     @ViewBuilder private var targets:some View {
         if engine.offline {
@@ -89,19 +177,7 @@ struct PlayerDLNAPanel:View {
                 Text("请在普通视频或番剧播放就绪后使用。请先关闭 AirPlay、画中画或其他专用线路。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            ForEach(devices) { device in
-                Button {
-                    guard available,devices.contains(device) else { return }
-                    search = nil
-                    selected = device
-                } label: {
-                    VStack(alignment:.leading,spacing:3) {
-                        Text(verbatim:device.name).lineLimit(1)
-                        let detail = [device.model,device.location.host].compactMap { $0 }.joined(separator:" · ")
-                        Text(verbatim:detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }.disabled(!available)
-            }
+            ForEach(devices) { row in candidate(row) }
             if let message = issue ?? cast.issue {
                 Text(verbatim:message).font(.footnote).foregroundStyle(.secondary)
             }
@@ -129,7 +205,7 @@ struct PlayerDLNAPanel:View {
             Button("投送并播放") { send(to:device) }
             Button("取消",role:.cancel) {}
         } message: { device in
-            Text("将《\(engine.label)》的临时播放地址、标题和作者发给 \(device.name)（\(device.location.host ?? "")）。如果需要手机中转，将临时开放仅限这台电视的播放地址。局域网传输可能未加密，请只选择可信电视。")
+            Text("将《\(engine.label)》的临时播放地址、标题和作者发给 \(device.name)（\(device.location.host ?? "")）。投屏期间在本页切换清晰度或分集时，电视会跟随切换。如果需要手机中转，将临时开放仅限这台电视的播放地址。局域网传输可能未加密，请只选择可信电视。")
         }
         .onChange(of:otherBusy) { if otherBusy { cancelSearch(clear:true) } }
         .onChange(of:phase) {

@@ -572,9 +572,172 @@ private final class StereoTap {
         return true
     }
     var canStartDLNA:Bool { eligibleForDLNA && !dlna.busy && !dlna.active }
+    private typealias CastLink = PlayerCastContinuationPolicy
     private enum TelevisionStream {
         case direct(URL)
         case relay(PlayerCastRelayPolicy.Source)
+        var destination:CastLink.Destination {
+            switch self {
+            case .direct(let url):return .init(url:url)
+            case .relay(let source):return .init(source:source)
+            }
+        }
+    }
+    private var castState:CastLink.State?
+    private var castMatchesPage:Bool {
+        guard let castState,castState.context == castContext,let source,ready,!busy,!offline,!live,!audioOnly,
+              castState.signature.aid == source.aid,castState.signature.cid == source.cid,
+              castState.signature.episode == source.episode,castState.signature.quality == quality else { return false }
+        return true
+    }
+    var surfaceClock:Double { dlna.active ? dlna.position : clock }
+    var surfaceDuration:Double { dlna.active ? dlna.duration : duration }
+    var surfaceBuffered:Double { dlna.active ? dlna.bufferedPosition : bufferedTo }
+    var surfacePlaying:Bool { dlna.active ? dlna.isPlaying : playing }
+    var surfaceBuffering:Bool { dlna.active ? dlna.isBuffering : buffering }
+    var surfaceWillPause:Bool { dlna.active ? dlna.isPlaying || dlna.isBuffering : toggleWillPause }
+    var surfaceSeekable:Bool {
+        if dlna.active { return castMatchesPage && !dlna.busy && dlna.canSeek && dlna.duration > 0 }
+        return ready && !live && !dlna.busy && duration.isFinite && duration > 0
+    }
+    func surfaceToggle(session:UUID?) {
+        guard session == dlna.sessionID,!dlna.busy else { return }
+        guard let session else { toggle(); return }
+        guard castMatchesPage else { notice = "请到投屏面板查看电视正在播放的内容"; return }
+        let shouldPause = surfaceWillPause
+        Task { @MainActor [weak self] in
+            guard let self,session == self.dlna.sessionID,self.castMatchesPage,!self.dlna.busy,
+                  UIApplication.shared.applicationState == .active else { return }
+            if shouldPause { await self.dlna.pause(session) }
+            else if await self.dlna.play(session),self.dlna.sessionID == session,self.castMatchesPage { self.pause() }
+            if self.dlna.sessionID == session,let message = self.dlna.issue { self.notice = message }
+            self.refreshTelevisionRemote()
+        }
+    }
+    func surfaceSeek(_ seconds:Double,session:UUID?) {
+        guard seconds.isFinite,session == dlna.sessionID,!dlna.busy else { return }
+        guard let session else { seek(seconds); return }
+        guard surfaceSeekable else { return }
+        Task { @MainActor [weak self] in
+            guard let self,self.dlna.sessionID == session,self.surfaceSeekable,
+                  UIApplication.shared.applicationState == .active else { return }
+            await self.dlna.seek(seconds,session:session)
+            if self.dlna.sessionID == session,let message = self.dlna.issue { self.notice = message }
+            self.refreshTelevisionRemote()
+        }
+    }
+    @ObservationIgnored private var castUpdate:Task<Void,Never>?
+    @ObservationIgnored private var castAttempt:UUID?
+    @ObservationIgnored private var observedSource:CastObservation?
+    private struct CastObservation:Equatable {
+        let video:URL
+        let audio:URL?
+        let key:String
+        let quality:Int
+        let session:UUID
+    }
+    private var castContext:CastLink.Context? {
+        guard let scope = historyScope,let detail = seat.detail,let id = dlna.sessionID,let device = dlna.device,
+              scope == library?.historyScope,owner == library?.account?.id,library?.privacy.locked == false,
+              library?.activeVideo === self else { return nil }
+        return .init(scope:scope,detail:detail,session:id,device:device)
+    }
+    private func castTracks(_ item:AVPlayerItem,media:Media,session:UUID) -> CastObservation? {
+        guard let video = (item.asset as? AVURLAsset)?.url else { return nil }
+        return CastObservation(video:video,audio:(sound.currentItem?.asset as? AVURLAsset)?.url,
+                               key:media.key,quality:quality,session:session)
+    }
+    private func rememberCast(_ stream:TelevisionStream,source:Media,item:AVPlayerItem) {
+        guard let context = castContext,let tracks = castTracks(item,media:source,session:context.session) else { return }
+        observedSource = tracks
+        let signature = CastLink.Signature(media:source,quality:quality,video:tracks.video,audio:tracks.audio)
+        castState = .init(context:context,signature:signature,destination:stream.destination)
+    }
+    private func clearCastUpdate(keep:Bool) {
+        castUpdate?.cancel()
+        castUpdate = nil
+        castAttempt = nil
+        observedSource = nil
+        if !keep { castState = nil; dlna.disconnect() }
+    }
+    // Only the same active detail, account and TV can follow a changed part.
+    // An acknowledged replacement gets a fresh session ID so late UI and
+    // remote commands for the previous track cannot act on the new one.
+    private func followTelevision(_ item:AVPlayerItem) {
+        guard dlna.active else {
+            if castState != nil && !dlna.busy { clearCastUpdate(keep:false) }
+            return
+        }
+        guard !dlna.busy,let saved = castState else { return }
+        guard let context = castContext,saved.context == context,!offline,!live,!audioOnly,
+              !inPictureInPicture,!player.isExternalPlaybackActive else {
+            clearCastUpdate(keep:false)
+            return
+        }
+        guard eligibleForDLNA,UIApplication.shared.applicationState == .active,
+              item.status == .readyToPlay,let source,
+              let tracks = castTracks(item,media:source,session:context.session),
+              tracks != observedSource else { return }
+        clearCastUpdate(keep:true)
+        observedSource = tracks
+        let signature = CastLink.Signature(media:source,quality:quality,video:tracks.video,audio:tracks.audio)
+        guard saved.shouldReload(context:context,signature:signature,active:dlna.active) else { return }
+        let attempt = UUID()
+        castAttempt = attempt
+        castUpdate = Task { @MainActor [weak self,weak item] in
+            guard let self,let item else { return }
+            defer {
+                if self.castAttempt == attempt {
+                    self.castAttempt = nil
+                    self.castUpdate = nil
+                    self.refreshTelevisionRemote()
+                }
+            }
+            func current() -> Bool {
+                guard !Task.isCancelled,self.castAttempt == attempt,self.castContext == context,
+                      self.castState == saved,self.source?.key == tracks.key,item === self.player.currentItem,
+                      self.castTracks(item,media:source,session:context.session) == tracks else { return false }
+                guard self.eligibleForDLNA,!self.dlna.busy,UIApplication.shared.applicationState == .active else {
+                    self.observedSource = nil
+                    return false
+                }
+                return true
+            }
+            do {
+                guard current() else { return }
+                let stream = try await self.resolveTelevision(source,item:item)
+                guard current() else { return }
+                let action = saved.plan(context:context,signature:signature,active:self.dlna.active,
+                                        destination:stream.destination,position:self.dlna.position,playing:self.dlna.isPlaying)
+                switch action {
+                case .ignore:return
+                case .update:self.rememberCast(stream,source:source,item:item)
+                case .recast:
+                    let relay:PlayerCastRelay?,url:URL
+                    switch stream {
+                    case .direct(let address):relay = nil; url = address
+                    case .relay(let binding):
+                        let next = try await PlayerCastRelay.open(source:binding,for:context.device)
+                        guard current() else { next.stop(); return }
+                        relay = next
+                        url = next.mediaURL
+                    }
+                    let latest = saved.plan(context:self.castContext,signature:signature,active:self.dlna.active,
+                                            destination:stream.destination,position:self.dlna.position,playing:self.dlna.isPlaying)
+                    guard case .recast(let time,let autoplay) = latest else { relay?.stop(); return }
+                    let success = await self.dlna.cast(to:context.device,url:url,title:source.title,creator:source.name,
+                        start:time,autoplay:autoplay,relay:relay,replacing:context.session)
+                    guard self.castAttempt == attempt,!Task.isCancelled,self.castState == saved else { return }
+                    if self.dlna.active,self.dlna.sessionID != context.session,self.dlna.device == context.device {
+                        self.rememberCast(stream,source:source,item:item)
+                        if item !== self.player.currentItem { self.observedSource = nil }
+                    }
+                    if !success { self.notice = self.dlna.issue ?? "电视未确认切换，请查看电视上的播放状态" }
+                }
+            } catch {
+                if current() { self.notice = "未能取得新的投屏线路。电视可能仍在播放之前的视频。" }
+            }
+        }
     }
     private func resolveTelevision(_ source:Media,item:AVPlayerItem) async throws -> TelevisionStream {
         typealias Routes = PlayerCastRoutePolicy
@@ -600,7 +763,7 @@ private final class StereoTap {
 
         // Never send the current playback URL to the receiver. Only relay
         // this same, already playing, authorized, combined audio/video asset.
-        guard canStartDLNA,item === player.currentItem,source.key == self.source?.key,hasPlayed,
+        guard eligibleForDLNA,!dlna.busy,item === player.currentItem,source.key == self.source?.key,hasPlayed,
               !separateSound,sound.currentItem == nil,currentAudio == nil,
               let asset = item.asset as? AVURLAsset,PlayerDLNAProtocol.validMedia(asset.url),
               !(try await asset.load(.hasProtectedContent)) else {
@@ -612,7 +775,7 @@ private final class StereoTap {
         guard item === player.currentItem,source.key == self.source?.key,
               let url = Routes.direct(after:problem,media:source,streams:streams,current:asset.url,
                     separateAudio:separateSound || sound.currentItem != nil || currentAudio != nil,
-                    authorized:canStartDLNA,played:hasPlayed,muxed:!audio.isEmpty && !video.isEmpty) else {
+                    authorized:eligibleForDLNA && !dlna.busy,played:hasPlayed,muxed:!audio.isEmpty && !video.isEmpty) else {
             throw Failure("没有获准中转的完整音视频，已保留本机播放")
         }
         return .relay(.single(url))
@@ -642,6 +805,11 @@ private final class StereoTap {
         }
         let start = duration > 0 && clock >= duration - 0.2 ? 0 : clock
         let started = await dlna.cast(to:device,url:url,title:source.title,creator:source.name,start:start,relay:relay)
+        if dlna.active,dlna.device == device,token == iteration,scope == historyScope,
+           self.source?.key == key,item === player.currentItem {
+            rememberCast(stream,source:source,item:item)
+        }
+        refreshTelevisionRemote()
         // Acknowledging SetAVTransportURI alone does not mean the TV is playing.
         guard started,dlna.active,dlna.device == device,token == iteration,scope == historyScope,
               eligibleForDLNA,self.source?.key == key,item === player.currentItem else { return }
@@ -882,7 +1050,6 @@ private final class StereoTap {
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
-                dlna.disconnect()
                 enhancement.load(for:source?.key)
                 requestedFlip = VideoFlip()
                 if displayedFlip.enabled { applyFrame(force:true) }
@@ -2070,6 +2237,11 @@ private final class StereoTap {
     @ObservationIgnored private var commands: [(MPRemoteCommand,Any)] = []
     @ObservationIgnored private var remoteSession:PlayerRemoteSession?
     @ObservationIgnored private var remoteUpdateTime = 0.0
+    @ObservationIgnored private var remoteBinding = UUID()
+    @ObservationIgnored private var televisionRemoteID:UUID?
+    @ObservationIgnored private var televisionTransition = false
+    @ObservationIgnored private var televisionCommand:Task<Bool,Never>?
+    @ObservationIgnored private var televisionPublication = PlayerTelevisionRemotePolicy()
     @ObservationIgnored private var remotePlaying = false
     @ObservationIgnored private var iteration = UUID()
     var qualities: [Int] { streams?.choices.map(\.id).filter { $0 > 0 } ?? [] }
@@ -2211,7 +2383,11 @@ private final class StereoTap {
             input.interactive != true && library.pictureOwner?.controller === display && display?.player === player
         if historyScope != library.historyScope || audioOnly { backgroundChoices.clear() }
         let warmNext = continuing && !audioOnly && !online && !cacheOnly ? continuationForStart(input,part:part) : nil
-        resetPlayback(keepingPicture:keepPicture)
+        let keepReceiver = continuing && sameScope && !keepPicture && !cacheOnly && !audioOnly &&
+            input.kind == .video && input.interactive != true && input.episodeRestriction == nil &&
+            dlna.active && !dlna.busy && castState != nil && castState?.context == castContext &&
+            library.privacy.locked == false
+        resetPlayback(keepingPicture:keepPicture,keepingReceiver:keepReceiver)
         displacedIntent = nil
         if replace { discardFailedPlayers() }
         self.library = library
@@ -2241,7 +2417,7 @@ private final class StereoTap {
         countdown = deadline
         sleepMinutes = originalMinutes
         sleepTarget = stopAtEnd?.keeps(chosen) == true ? stopAtEnd : nil
-        requestedPlay = PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
+        requestedPlay = !keepReceiver && PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
             continuing:continuing,audio:audioOnly,autoplay:UserDefaults.standard.object(forKey:"autoplay") as? Bool ?? true)
         automaticEntry = requestedPlay
         // Pauses, another player taking over, and audio route notifications
@@ -3505,7 +3681,7 @@ private final class StereoTap {
         // The previous item's waiting state must never consume the new item's play command.
         playing = false
         buffering = false
-        requestedPlay = autoplay && !interruption.active
+        requestedPlay = autoplay && !interruption.active && !dlna.active
         error = nil; errorCode = 0; offlineRetry = false
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: audioOnly ? .default : .moviePlayback)
@@ -3572,6 +3748,8 @@ private final class StereoTap {
 
     private func tick() -> Bool {
         guard let main = player.currentItem else { return false }
+        followTelevision(main)
+        refreshTelevisionRemote()
         if displacedIntent != nil {
             if player.rate != 0 || sound.rate != 0 { pause() }
             return true
@@ -4248,8 +4426,8 @@ private final class StereoTap {
     }
     func jumpChapter(_ chapter:Chapter) {
         guard ready,!live,!audioOnly,!storySwitching,storyPrompt == nil,chapters.contains(chapter),
-              chapter.seek.isFinite,chapter.seek >= 0,chapter.seek < duration else { return }
-        seek(chapter.seek)
+              chapter.seek.isFinite,chapter.seek >= 0,chapter.seek < surfaceDuration else { return }
+        surfaceSeek(chapter.seek,session:dlna.sessionID)
     }
     func setPlayerDetails(_ info:Wire, for key:String) {
         guard source?.key == key, !offline, !audioOnly,historyScope == library?.historyScope else { return }
@@ -4915,8 +5093,8 @@ private final class StereoTap {
         proofAudio = nil
         #endif
     }
-    private func resetPlayback(keepingPicture:Bool = false) {
-        dlna.disconnect()
+    private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false) {
+        clearCastUpdate(keep:keepingReceiver)
         removeStereoTap()
         outputRevision = UUID()
         gainRequest = nil
@@ -5090,8 +5268,8 @@ private final class StereoTap {
         guard !controlsLocked || action == .slot(.lock) else { return nil }
         switch action {
         case .step,.digit:
-            if let time = action.destination(clock:clock,duration:duration) {
-                seek(time)
+            if let time = action.destination(clock:surfaceClock,duration:surfaceDuration) {
+                surfaceSeek(time,session:dlna.sessionID)
                 controlsPulse &+= 1
             }
         case .volume(let sign):
@@ -5105,7 +5283,8 @@ private final class StereoTap {
         case .slot(let slot):
             switch slot {
             case .play:
-                if requestedPlay || playing || buffering { pause() } else { play() }
+                if dlna.active { surfaceToggle(session:dlna.sessionID) }
+                else if requestedPlay || playing || buffering { pause() } else { play() }
                 controlsPulse &+= 1
             case .mute:
                 setUserMute(!userMuted)
@@ -5243,6 +5422,7 @@ private final class StereoTap {
 
     @discardableResult private func handleRemote(_ event:PlayerRemoteCommand,token:UUID,time:Double) -> Bool {
         guard controlsThisSession,let library,!library.privacy.locked,permitsSystemRemote,
+              televisionRemoteID == nil,!dlna.active,!dlna.busy,
               remoteSession?.receive(session:token,time:time,active:true) == true else { return false }
         let status = player.timeControlStatus
         let moving = playing || player.rate > 0 || sound.rate > 0 || status == .playing
@@ -5266,13 +5446,138 @@ private final class StereoTap {
         }
     }
 
+    // AirPlay still uses the local AVPlayer's route. DLNA has a separate
+    // transport and must never fall through into a local command handler.
+    private var televisionAllowed:Bool {
+        controlsThisSession && library?.privacy.locked == false && permitsSystemRemote &&
+            !externalVideo && !usingProjection && !audioOnly && dlna.active
+    }
+
+    // Called when an in-app or receiver command completes, when polling
+    // publishes state and on the playback clock. No new audio session or
+    // background entitlement is requested for a suspended application.
+    func refreshTelevisionRemote() {
+        guard controlsThisSession else {
+            if televisionRemoteID != nil { releaseRemote() }
+            return
+        }
+        guard dlna.active || televisionRemoteID != nil || televisionTransition != dlna.busy else { return }
+        updateNowPlaying()
+    }
+
+    private func publishTelevision(_ id:UUID,remote:MPRemoteCommandCenter,center:MPNowPlayingInfoCenter) {
+        let allowed = televisionAllowed && dlna.sessionID == id
+        let commandsEnabled = allowed && !dlna.busy && televisionCommand == nil
+        func enable(_ command:MPRemoteCommand,_ value:Bool) {
+            if command.isEnabled != value { command.isEnabled = value }
+        }
+        enable(remote.playCommand,commandsEnabled && !dlna.isPlaying && !interruption.active)
+        enable(remote.pauseCommand,commandsEnabled && (dlna.isPlaying || dlna.isBuffering))
+        enable(remote.togglePlayPauseCommand,commandsEnabled && (dlna.isPlaying || !interruption.active))
+        enable(remote.stopCommand,commandsEnabled)
+        enable(remote.nextTrackCommand,false)
+        enable(remote.previousTrackCommand,false)
+        enable(remote.changePlaybackPositionCommand,false)
+        enable(remote.skipForwardCommand,false)
+        enable(remote.skipBackwardCommand,false)
+        guard allowed,let library,let device = dlna.device else {
+            televisionPublication = PlayerTelevisionRemotePolicy()
+            center.nowPlayingInfo = nil
+            return
+        }
+        let hidden = library.privacy.enabled || UserDefaults.standard.bool(forKey:"privateMode")
+        let snapshot = PlayerTelevisionRemotePolicy.State(id:id,title:dlna.title,device:device.name,
+            playing:dlna.isPlaying,buffering:dlna.isBuffering,position:dlna.position,
+            duration:dlna.duration,hidden:hidden)
+        guard televisionPublication.publish(snapshot,at:remoteUpdateTime) else { return }
+        var info:[String:Any] = [
+            MPMediaItemPropertyTitle:snapshot.title,
+            MPNowPlayingInfoPropertyIsLiveStream:false,
+            MPNowPlayingInfoPropertyMediaType:MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyPlaybackRate:snapshot.rate,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate:Float(1)
+        ]
+        if let detail = snapshot.detail { info[MPMediaItemPropertyArtist] = detail }
+        if snapshot.duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = snapshot.duration
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = snapshot.position
+        }
+        center.nowPlayingInfo = info
+    }
+
+    private func configureTelevision(_ remote:MPRemoteCommandCenter,id:UUID,token:UUID) {
+        let binding = remoteBinding
+        let revision = projectionRemote.revision
+        let bindings:[(MPRemoteCommand,PlayerTelevisionRemotePolicy.Action)] = [
+            (remote.playCommand,.play),(remote.pauseCommand,.pause),
+            (remote.togglePlayPauseCommand,.toggle),(remote.stopCommand,.stop)
+        ]
+        for (command,requested) in bindings {
+            let target = command.addTarget { [weak self] signal in
+                let time = signal.timestamp
+                Task { @MainActor in
+                    guard let self,self.remoteBinding == binding,self.projectionRemote.revision == revision,
+                          self.televisionRemoteID == id,self.televisionCommand == nil,
+                          let action = PlayerTelevisionRemotePolicy.action(requested,id:id,current:self.dlna.sessionID,
+                              enabled:self.televisionAllowed && !self.dlna.busy,playing:self.dlna.isPlaying),
+                          action != .play || !self.interruption.active,
+                          self.remoteSession?.receive(session:token,time:time,active:true) == true else { return }
+                    await self.performTelevision(action,id:id,binding:binding)
+                }
+                return .success
+            }
+            commands.append((command,target))
+        }
+    }
+
+    private func performTelevision(_ action:PlayerTelevisionRemotePolicy.Action,id:UUID,binding:UUID) async {
+        let work = Task { @MainActor [weak self] () -> Bool in
+            guard let self,!Task.isCancelled,self.remoteBinding == binding,self.televisionAllowed,
+                  self.dlna.sessionID == id,!self.dlna.busy else { return false }
+            switch action {
+            case .play:
+                guard !self.interruption.active else { return false }
+                return await self.dlna.play(id)
+            case .pause: return await self.dlna.pause(id)
+            case .stop: return await self.dlna.stop(id)
+            case .toggle: return false // resolved before dispatch
+            }
+        }
+        televisionCommand = work
+        refreshTelevisionRemote()
+        let timeout = Task {
+            do { try await Task.sleep(for:.seconds(8)) }
+            catch { return }
+            work.cancel()
+        }
+        let confirmed = await withTaskCancellationHandler(operation:{ await work.value },onCancel:{ work.cancel() })
+        timeout.cancel()
+        guard remoteBinding == binding else { return }
+        televisionCommand = nil
+        if confirmed,action == .play,dlna.sessionID == id,televisionAllowed,
+           requestedPlay || playing || player.rate > 0 || sound.rate > 0 {
+            pause()
+        }
+        refreshTelevisionRemote()
+    }
+
     private func updateNowPlaying() {
         guard controlsThisSession,let library else { return }
+        if televisionRemoteID != dlna.sessionID {
+            releaseRemote()
+            configureRemote()
+            return
+        }
+        televisionTransition = dlna.busy
         remoteUpdateTime = ProcessInfo.processInfo.systemUptime
         remotePlaying = playing
         let center = MPNowPlayingInfoCenter.default()
         let remote = MPRemoteCommandCenter.shared()
-        let unlocked = !library.privacy.locked && permitsSystemRemote
+        if let televisionRemoteID {
+            publishTelevision(televisionRemoteID,remote:remote,center:center)
+            return
+        }
+        let unlocked = !library.privacy.locked && permitsSystemRemote && !dlna.busy
         let seeking = unlocked && acceptsRemoteSeek
         let mode = mediaButtonMode
         func enabled(_ next:Bool) -> Bool {
@@ -5313,6 +5618,12 @@ private final class StereoTap {
     }
 
     private func releaseRemote() {
+        remoteBinding = UUID()
+        televisionCommand?.cancel()
+        televisionCommand = nil
+        televisionRemoteID = nil
+        televisionTransition = false
+        televisionPublication = PlayerTelevisionRemotePolicy()
         let owns = library?.remoteOwner === self
         for (command,target) in commands {
             command.removeTarget(target)
@@ -5334,6 +5645,13 @@ private final class StereoTap {
         let token = iteration
         remoteSession = PlayerRemoteSession(token)
         let remote = MPRemoteCommandCenter.shared()
+        televisionRemoteID = dlna.sessionID
+        if let televisionRemoteID {
+            configureTelevision(remote,id:televisionRemoteID,token:token)
+            updateNowPlaying()
+            return
+        }
+        let binding = remoteBinding
         let projectionRevision = projectionRemote.revision
         let bindings:[(MPRemoteCommand,PlayerRemoteCommand)] = [
             (remote.playCommand,.play),(remote.pauseCommand,.pause),(remote.stopCommand,.pause),
@@ -5361,7 +5679,8 @@ private final class StereoTap {
                 default: event = kind
                 }
                 Task { @MainActor in
-                    guard let self,self.projectionRemote.revision == projectionRevision else { return }
+                    guard let self,self.remoteBinding == binding,
+                          self.projectionRemote.revision == projectionRevision else { return }
                     self.handleRemote(event,token:token,time:time)
                 }
                 return .success

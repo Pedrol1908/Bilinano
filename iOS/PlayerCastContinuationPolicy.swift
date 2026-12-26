@@ -1,0 +1,106 @@
+// GPL-3.0 · VideoPlayerOverlay.buildCastMediaSourceSignature,
+// shouldReloadActiveCastAfterMediaSourceChange and CastPluginPlaybackState.
+import Foundation
+import CryptoKit
+
+enum PlayerCastContinuationPolicy {
+    // Hash the complete addresses, including signed query fields. A host/path
+    // comparison alone would miss a newly authorized URL after expiry. Never
+    // store reusable media URLs in the continuation or in user defaults.
+    private static func digest(_ fields:[String]) -> Data {
+        var hash = SHA256()
+        for field in fields {
+            // Separate fields even if an input contains delimiters.
+            hash.update(data:Data("\(field.utf8.count):".utf8))
+            hash.update(data:Data(field.utf8))
+        }
+        return Data(hash.finalize())
+    }
+
+    struct Signature:Hashable,Sendable {
+        let aid,cid,episode,quality:Int
+        private let tracks:Data
+        fileprivate let eligible:Bool
+
+        init(media:Media,quality:Int,video:URL,audio:URL?) {
+            aid = media.aid
+            cid = media.cid
+            episode = media.episode
+            self.quality = quality
+            eligible = media.kind == .video && media.cid > 0 && (media.aid > 0 || media.episode > 0) &&
+                media.episodeRestriction == nil && media.interactive != true
+            tracks = PlayerCastContinuationPolicy.digest([video.absoluteString,audio?.absoluteString ?? ""])
+        }
+    }
+
+    struct Context:Hashable,Sendable {
+        let scope:HistoryScope
+        let detail:UUID
+        let session:UUID
+        let device:PlayerDLNADevice
+    }
+
+    struct Destination:Hashable,Sendable {
+        private let identity:Data
+
+        init(url:URL) {
+            identity = PlayerCastContinuationPolicy.digest(["direct",url.absoluteString])
+        }
+
+        // A new relay has a new local port and private route. Compare the
+        // selected resources before opening a second listener. Include the
+        // same metadata that PlayerCastRelayPolicy writes to the MPD.
+        init(source:PlayerCastRelayPolicy.Source) {
+            switch source {
+            case .single(let url):
+                identity = PlayerCastContinuationPolicy.digest(["single",url.absoluteString])
+            case .dash(let pair):
+                var fields = ["dash",String(pair.durationMS),String(pair.minBufferTimeMS)]
+                fields += Self.fields(pair.video,video:true)
+                fields += Self.fields(pair.audio,video:false)
+                identity = PlayerCastContinuationPolicy.digest(fields)
+            }
+        }
+
+        private static func fields(_ track:PlayerCastRoutePolicy.Track,video:Bool) -> [String] {
+            var values = [track.url.absoluteString,String(track.id),String(track.bandwidth),
+                          track.codec,track.mimeType,track.indexRange ?? ""]
+            if track.indexRange != nil { values.append(track.initialization ?? "") }
+            if video { values += [String(track.width),String(track.height),track.frameRate] }
+            return values
+        }
+    }
+
+    enum Action:Equatable,Sendable {
+        case ignore
+        case update
+        case recast(start:Double,autoplay:Bool)
+    }
+
+    // Install the first state only after a successful, active cast. On a
+    // failed replacement the last acknowledged state remains unchanged.
+    struct State:Hashable,Sendable {
+        let context:Context
+        let signature:Signature
+        let destination:Destination
+
+        func shouldReload(context next:Context?,signature incoming:Signature?,active:Bool) -> Bool {
+            guard active,let next,next == context,signature.eligible,
+                  let incoming,incoming.eligible else { return false }
+            return incoming != signature
+        }
+
+        // Call again with the latest context after asynchronous resolution.
+        // The caller must also discard stale tasks if the captured signature
+        // or the previously acknowledged state has changed during the await.
+        func plan(context next:Context?,signature incoming:Signature?,active:Bool,
+                  destination resolved:Destination,position:Double,playing:Bool) -> Action {
+            guard shouldReload(context:next,signature:incoming,active:active) else { return .ignore }
+            if destination == resolved { return .update }
+            // Match the TV's current clock and pause intent, including when
+            // switching parts. The local AVPlayer was paused on connection.
+            let start = position.isFinite && position > 0 && position <= 31_536_000 ? position : 0
+            return .recast(start:start,autoplay:playing)
+        }
+    }
+}

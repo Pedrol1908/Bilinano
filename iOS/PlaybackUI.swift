@@ -1166,7 +1166,7 @@ private struct FullscreenPoolView:View {
         return HStack(spacing:8) {
             Button {
                 guard current(result),bullet.start < engine.duration else { return }
-                engine.seek(bullet.start)
+                engine.surfaceSeek(bullet.start,session:engine.dlna.sessionID)
                 dismiss()
             } label: {
                 HStack(alignment:.firstTextBaseline,spacing:6) {
@@ -1348,7 +1348,7 @@ struct BulletMenu:View {
                         Button("跳转到 \(Format.clock(seconds))",systemImage:"play.circle") {
                             guard phase == .active,engine.recognizesBullet(selection),engine.ready,!engine.live,
                                   Double(seconds) < engine.duration else { return }
-                            engine.seek(Double(seconds))
+                            engine.surfaceSeek(Double(seconds),session:engine.dlna.sessionID)
                             dismiss()
                         }
                     }
@@ -2791,6 +2791,12 @@ struct DetailPlayer: View {
             if phase != .active { engine.discardInlinePause() }
             if engine.seat.detail == token { engine.dlna.setBackground(phase != .active) }
         }
+        .onChange(of:engine.dlna.sessionID) { engine.refreshTelevisionRemote() }
+        .onChange(of:engine.dlna.busy) { engine.refreshTelevisionRemote() }
+        .onChange(of:engine.dlna.isPlaying) { engine.refreshTelevisionRemote() }
+        .onChange(of:engine.dlna.isBuffering) {
+            engine.refreshTelevisionRemote()
+        }
         .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { bounds in
             if playerHostSize != bounds.size { cancelReturn(reset:true) }
             playerHostBounds = bounds
@@ -2888,7 +2894,7 @@ struct DetailPlayer: View {
                   ownsEntry,seat == token,scope.accepts(library.historyScope,loggedIn:library.account?.id),
                   let current = engine.source,current.key == key else { return }
             guard engine.detailConfirmed,let draft = VideoShareDraft(current,parts:engine.parts,
-                    second:engine.ready ? engine.clock : 0) else {
+                    second:engine.ready ? engine.surfaceClock : 0) else {
                 engine.notice = "暂时无法确认当前分 P，请稍后再试"
                 return
             }
@@ -3248,7 +3254,7 @@ struct DetailPlayer: View {
                 NavigationStack {
                     if let page = fullscreenCommentPage {
                         ScrollView {
-                            Discussion(subject:page.subject,seek:engine.seek,initial:page,
+                            Discussion(subject:page.subject,seek:{ [session = engine.dlna.sessionID] time in engine.surfaceSeek(time,session:session) },initial:page,
                                 duration:Int(engine.duration),panel:true)
                         }
                         .modifier(DiscussionPosition(memory:page,section:1,mediaKey:entry.key,wide:true))
@@ -3401,7 +3407,7 @@ struct DetailPlayer: View {
             NavigationStack { BulletPreferences(engine:engine).toolbar { Button("完成") { tools = false } } }
         }
         .sheet(isPresented:$showingSummary) { VideoSummary(item:entry, engine:engine) }
-        .sheet(isPresented:$videoNotes) { VideoNoteSheet(item:entry,time:Int(engine.clock)) }
+        .sheet(isPresented:$videoNotes) { VideoNoteSheet(item:entry,time:Int(engine.surfaceClock)) }
         .sheet(isPresented:$sendingDM) { SendBullet(item:entry,engine:engine) }
         .sheet(item:Binding(get:{ engine.selectedBullet },set:{ engine.selectedBullet = $0 })) { selection in
             BulletMenu(selection:selection,engine:engine)
@@ -3643,7 +3649,7 @@ struct DetailPlayer: View {
                 Group {
                 if area == 1 && entry.aid > 0 && !engine.offline {
                     if !entryWork.stagger || (entryWork.commentsReady && currentDiscussion != nil) {
-                        Discussion(subject:Subject(id:String(entry.aid),type:1),seek:engine.seek,
+                        Discussion(subject:Subject(id:String(entry.aid),type:1),seek:{ [session = engine.dlna.sessionID] time in engine.surfaceSeek(time,session:session) },
                             initial:currentDiscussion,duration:Int(engine.duration),picture:engine.inPictureInPicture)
                             .id(entry.key + library.historyScope.session.uuidString)
                     } else if engine.error != nil && !engine.detailConfirmed {
@@ -4188,7 +4194,7 @@ struct DetailPlayer: View {
             },
             onComment: { area = 1 },
             onLater: { Task { await library.setLater(entry, add: !later) } },
-            onNote: { noteMoment = Int(engine.clock) },
+            onNote: { noteMoment = Int(engine.surfaceClock) },
             onCache: { pickingCache = true }
         )
     }
@@ -4291,12 +4297,12 @@ struct DetailPlayer: View {
     private var noteList: some View {
         let notes = library.notes.filter { $0.item.key == entry.key }
         return VStack(alignment: .leading, spacing: 16) {
-            Button { noteMoment = Int(engine.clock) } label: {
-                Label("记下 \(Format.clock(Int(engine.clock)))", systemImage: "square.and.pencil")
+            Button { noteMoment = Int(engine.surfaceClock) } label: {
+                Label("记下 \(Format.clock(Int(engine.surfaceClock)))", systemImage: "square.and.pencil")
             }.buttonStyle(.bordered).disabled(!engine.ready)
             ForEach(notes) { note in
                 HStack {
-                    Button(Format.clock(note.second)) { engine.seek(Double(note.second)) }.monospacedDigit()
+                    Button(Format.clock(note.second)) { [session = engine.dlna.sessionID] in engine.surfaceSeek(Double(note.second),session:session) }.monospacedDigit()
                     Text(note.text).frame(maxWidth: .infinity, alignment: .leading)
                     Button(role: .destructive) { library.deleteNote(note) } label: { Image(systemName: "trash") }
                 }

@@ -64,10 +64,13 @@ private enum PlayerDLNAExchange {
     // Commands after setup use only the session identity, not signed URLs.
     @discardableResult
     func cast(to device:PlayerDLNADevice,url:URL,title:String,creator:String = "",
-              start:Double = 0,autoplay:Bool = true,relay:PlayerCastRelay? = nil) async -> Bool {
+              start:Double = 0,autoplay:Bool = true,relay:PlayerCastRelay? = nil,
+              replacing previous:UUID? = nil) async -> Bool {
         defer { if let relay,self.relay !== relay { relay.stop() } }
         guard !busy,!Task.isCancelled else { return false }
-        guard !active else { issue = "请先停止当前投屏或断开控制"; return false }
+        if let previous {
+            guard active,sessionID == previous,self.device == device else { return false }
+        } else if active { issue = "请先停止当前投屏或断开控制"; return false }
         guard relay?.allows(url,for:device) ?? PlayerDLNAProtocol.validMedia(url),
               let identity = Self.fingerprint(url) else {
             issue = "此播放地址不适合直接投屏"
@@ -85,8 +88,17 @@ private enum PlayerDLNAExchange {
             guard current(ticket) else { return false }
             // The device already accepted the URI. Even if Play is rejected,
             // keep Stop and manual Play available for this exact session.
+            self.relay?.stop()
             self.relay = relay
             self.relaying = relay != nil
+            isPlaying = false
+            isBuffering = false
+            duration = 0
+            position = 0
+            bufferedPosition = 0
+            canSeek = false
+            missed = 0
+            lastRead = nil
             self.device = device
             self.title = label
             sessionID = UUID()

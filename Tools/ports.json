@@ -336,6 +336,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoControlCenterMotion.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicy.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
   ],
   "EpisodeGuide.swift EpisodePanel.swift": [
@@ -533,6 +534,7 @@
     "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/PlayerGestureHandler.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/clip/VideoClipStudioPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/clip/VideoClipStudioSheet.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailTransitionPolicy.kt",
@@ -737,6 +739,7 @@
     "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlayPolicy.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
     "app/src/main/java/com/android/purebilibili/core/store/FullscreenTopBarSettings.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBarLayoutPolicy.kt",
@@ -819,6 +822,8 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenKeyboardPolicy.kt",
     "app/src/main/java/com/android/purebilibili/core/ui/adaptive/CustomShortcutPolicy.kt",
     "app/src/main/java/com/android/purebilibili/core/store/KeyboardShortcutStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/main/java/com/android/purebilibili/core/input/gamepad/GamepadControlEngine.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/KeyboardShortcutsSettingsScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/list/FavoriteManagementPolicy.kt",
@@ -1322,9 +1327,9 @@
     "core-data/src/main/java/com/android/purebilibili/core/network/AppSignUtils.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadTrackMuxer.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt",
-    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/CastLiveUpdateCoordinator.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
@@ -1413,6 +1418,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionEffects.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerZoomGestureModifier.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoDisplayPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionRow.kt",
@@ -1471,7 +1477,6 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/EntryPlaybackHeadPrefetch.kt",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/BangumiCurrentPlaybackTracker.kt",
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoRoutingPolicy.kt",
-    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
     "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/CastLiveUpdateCoordinator.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
@@ -1500,6 +1505,8 @@
     "core-data/src/main/java/com/android/purebilibili/data/model/response/EmoteModels.kt",
     "core-player/src/main/java/com/android/purebilibili/core/player/dash/LocalDashManifestBuilder.kt",
     "app/src/main/java/com/android/purebilibili/feature/cast/LocalProxyServer.kt",
+    "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/LiveUpdatePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/LiveUpdateNotificationFactory.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInternalBvidSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackStallRecoveryPolicyTest.kt",
@@ -1857,5 +1864,20 @@
     "app/src/main/java/com/android/purebilibili/feature/cast/LocalProxyServer.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/dash/LocalDashManifestBuilderTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/cast/LocalProxyServerPolicyTest.kt"
+  ],
+  "PlayerCastContinuationPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/dash/LocalDashManifestBuilder.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
+  ],
+  "PlayerTelevisionRemotePolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
+    "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/CastLiveUpdateCoordinator.kt",
+    "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/LiveUpdateActionReceiver.kt",
+    "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/LiveUpdatePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/notification/liveupdate/LiveUpdateNotificationFactory.kt",
+    "app/src/test/java/com/android/purebilibili/core/notification/liveupdate/LiveUpdatePolicyTest.kt"
   ]
 }

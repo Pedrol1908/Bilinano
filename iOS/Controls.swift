@@ -41,7 +41,7 @@ struct PlaybackInputs:ViewModifier {
     private var keyboardSession:String? {
         guard keyboard,phase == .active,!engine.live,!engine.inPictureInPicture,!editingText,
               enabled || escapeEnabled else { return nil }
-        return "\(expanded)-\(custom)-\(enabled)-\(engine.controlsLocked)-\(escapeEnabled)-\(engine.source?.key ?? "")-\(saved)"
+        return "\(expanded)-\(custom)-\(enabled)-\(engine.controlsLocked)-\(escapeEnabled)-\(engine.source?.key ?? "")-\(engine.dlna.sessionID?.uuidString ?? "")-\(saved)"
     }
     private var bindings:[PlayerKey:PlayerKeyAction] {
         (PlayerKeyMap(saved) ?? PlayerKeyMap()).bindings(
@@ -94,7 +94,7 @@ struct PlaybackInputs:ViewModifier {
                         let controls = [pad.buttonA,pad.dpad.left,pad.dpad.right,pad.buttonY]
                         let down = Set(controls.indices.filter { controls[$0].isPressed })
                         let pressed = down.subtracting(last)
-                        if pressed.contains(0) { engine.toggle() }
+                        if pressed.contains(0) { engine.surfaceToggle(session:engine.dlna.sessionID) }
                         if pressed.contains(1) { seek(-1) }
                         if pressed.contains(2) { seek(1) }
                         if pressed.contains(3) { danmaku.toggle() }
@@ -105,7 +105,7 @@ struct PlaybackInputs:ViewModifier {
             }
     }
     private func seek(_ direction:Int) {
-        if !engine.live { engine.seek(engine.clock + Double(direction * step)) }
+        if !engine.live { engine.surfaceSeek(engine.surfaceClock + Double(direction * step),session:engine.dlna.sessionID) }
     }
 }
 

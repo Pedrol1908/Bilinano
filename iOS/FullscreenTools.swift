@@ -20,6 +20,7 @@ import SwiftUI
     private var thresholdReached = false
     private var anchor:Double = 0
     private var key:String?
+    private var dragReceiver:UUID?
     private var pressing = false
     private var startedLocked = false
     private var origin = CGPoint.zero
@@ -188,7 +189,7 @@ import SwiftUI
             }
         }
         if !engine.chapters.isEmpty {
-            let active = Chapter.at(engine.clock,in:engine.chapters)
+            let active = Chapter.at(engine.surfaceClock,in:engine.chapters)
             let rows:[UIMenuElement] = engine.chapters.map { chapter in
                 let title = Format.clock(Int(chapter.seek)) + "  " + chapter.text
                 return action(title,checked:chapter == active) { $0.jumpChapter(chapter) }
@@ -259,11 +260,12 @@ import SwiftUI
         guard ScreenDrag.accepts(x:x,y:y,width:size.width,height:size.height) else { return false }
         let prefs = UserDefaults.standard
         if gesture === hold {
-            return engine.playing && !engine.buffering && prefs.object(forKey:"holdToSpeed") as? Bool != false
+            return !engine.dlna.active && engine.playing && !engine.buffering && prefs.object(forKey:"holdToSpeed") as? Bool != false
         }
         guard !pressing,prefs.object(forKey:"screenDrags") as? Bool != false else { return false }
         mode = ScreenDrag.mode(x:x,width:size.width,dx:delta.x,dy:delta.y,switchEpisodes:engine.episodeSwipeID != nil)
-        if mode == .seek { return engine.duration > 0 }
+        if mode == .seek { return engine.surfaceSeekable }
+        if engine.dlna.active { return mode == .episode }
         return mode != nil
     }
     var swipeKey:String? {
@@ -289,11 +291,12 @@ import SwiftUI
             return
         }
         if state == .began {
-            guard mode != .seek || engine.duration > 0 else { self.mode = nil; return }
+            guard mode != .seek || engine.surfaceSeekable else { self.mode = nil; return }
+            dragReceiver = engine.dlna.sessionID
             key = engine.source?.key
             lastStep = nil
             switch mode {
-            case .seek: anchor = engine.clock
+            case .seek: anchor = engine.surfaceClock
             case .volume: anchor = Double(engine.volume)
             case .shade: anchor = 1 - dim.alpha
             case .episode:
@@ -301,7 +304,7 @@ import SwiftUI
                 episodeStart = (id,view.bounds.size,engine.reversedSeason)
             }
         }
-        guard key == engine.source?.key,engine.ready,engine.storyPrompt == nil else {
+        guard dragReceiver == engine.dlna.sessionID,key == engine.source?.key,engine.ready,engine.storyPrompt == nil else {
             cancelEpisode()
             self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil)
             return
@@ -312,18 +315,18 @@ import SwiftUI
             moveEpisode(view,drag:delta.y,ended:state == .ended)
         case .seek:
             let fixed = UserDefaults.standard.integer(forKey:"fixedSwipeSeconds")
-            guard let target = ScreenDrag.target(start:anchor,duration:engine.duration,dx:delta.x,width:size.width,fixed:fixed) else { return }
+            guard let target = ScreenDrag.target(start:anchor,duration:engine.surfaceDuration,dx:delta.x,width:size.width,fixed:fixed) else { return }
             let cancel = ScreenDrag.cancel(x:point.x,y:point.y,width:size.width,height:size.height)
             if !cancel,lastStep != Int(target) { selection.selectionChanged(); lastStep = Int(target) }
             if view === engine.customScreen {
                 engine.dragPreview = cancel || state == .ended ? nil : target
                 if cancel { hint("松手取消",symbol:"xmark.circle") } else if engine.feedback != nil { engine.showFeedback(nil) }
-            } else { hint(cancel ? "松手取消" : Format.clock(Int(target)) + " / " + Format.clock(Int(engine.duration))) }
+            } else { hint(cancel ? "松手取消" : Format.clock(Int(target)) + " / " + Format.clock(Int(engine.surfaceDuration))) }
             if state == .ended,!cancel,ScreenDrag.commit(start:anchor,target:target) {
                 #if DEBUG && targetEnvironment(simulator)
                 PlayerContacts.record("seek \(anchor) -> \(target) dx \(delta.x)")
                 #endif
-                engine.seek(target)
+                engine.surfaceSeek(target,session:dragReceiver)
             }
         case .volume:
             let level = max(0,min(1,anchor-delta.y/max(1,size.height)))
@@ -419,7 +422,7 @@ import SwiftUI
         if engine.feedback?.compactSpeed == true { engine.showFeedback(nil) }
     }
     func movePress(_ gesture:UILongPressGestureRecognizer,inline:Bool) {
-        guard let view = gesture.view else { finishPress(force:true); return }
+        guard !engine.dlna.active,let view = gesture.view else { finishPress(force:true); return }
         let now = ProcessInfo.processInfo.systemUptime
         let point = gesture.location(in:view)
         let prefs = UserDefaults.standard

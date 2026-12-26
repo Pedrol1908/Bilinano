@@ -45,6 +45,29 @@ struct ChapterPlacementMenu:View {
     }
 }
 
+// A released gesture can outlive the part or receiver on which it started.
+// Keep local (session == nil) distinct from a gesture with no captured visit.
+@MainActor private struct ChapterSurfaceVisit:Hashable {
+    let key:String?
+    let session:UUID?
+    init(_ engine:Transport) {
+        key = engine.source?.key
+        session = engine.dlna.sessionID
+    }
+    func current(_ engine:Transport) -> Bool {
+        key != nil && key == engine.source?.key && session == engine.dlna.sessionID &&
+            !engine.dlna.busy && !engine.storySwitching && engine.storyPrompt == nil
+    }
+    func jump(_ chapter:Chapter,engine:Transport) {
+        guard current(engine),engine.chapters.contains(chapter) else { return }
+        if let session {
+            guard engine.surfaceSeekable,chapter.seek.isFinite,chapter.seek >= 0,
+                  chapter.seek < engine.surfaceDuration else { return }
+            engine.surfaceSeek(chapter.seek,session:session)
+        } else { engine.jumpChapter(chapter) }
+    }
+}
+
 struct ChapterRibbon: View {
     let engine: Transport
     let segments:[Chapter]
@@ -54,8 +77,10 @@ struct ChapterRibbon: View {
         Color(paiHex: SponsorBlock.category(key)?.color ?? "#FF8A65")
     }
     var body: some View {
-        let total = max(1,engine.duration)
-        let position = engine.clock
+        let visit = ChapterSurfaceVisit(engine)
+        let total = max(1,engine.surfaceDuration)
+        let position = engine.surfaceClock
+        let loop = visit.session == nil ? engine.abLoop : AbLoop()
         let sponsors = SponsorBlockSegments.tracks(engine.sponsorTracks,duration:total,behaviors:engine.sponsorBehaviors)
         GeometryReader { proxy in
             let width = max(1,proxy.size.width)
@@ -83,26 +108,30 @@ struct ChapterRibbon: View {
                     let rect = CGRect(x:x,y:9,width:length,height:5)
                     context.fill(Path(roundedRect:rect,cornerRadius:2),with:.color(sponsorColor(sponsor.category)))
                 }
-                LoopTrack(engine.abLoop,duration:engine.duration).paint(&context,width:width,mid:11.5,thickness:5)
+                LoopTrack(loop,duration:total).paint(&context,width:width,mid:11.5,thickness:5)
                 let cx = min(width-5,max(5,width*position/total))
                 context.fill(Path(ellipseIn:CGRect(x:cx-5,y:6.5,width:10,height:10)),with:.color(highlight))
             }.contentShape(Rectangle())
                 .onTapGesture { point in
-                    if let chapter = ChapterBar.current(at:point.x/width*total,chapters:segments) { engine.jumpChapter(chapter) }
-                    else if segments.isEmpty { engine.seek(point.x/width*total) }
+                    guard visit.current(engine) else { return }
+                    if let chapter = ChapterBar.current(at:point.x/width*total,chapters:segments) { visit.jump(chapter,engine:engine) }
+                    else if segments.isEmpty { engine.surfaceSeek(point.x/width*total,session:visit.session) }
                 }
         }.frame(height:23).padding(.horizontal,14)
             .accessibilityElement()
             .accessibilityLabel(segments.isEmpty ? "播放进度" : "章节进度")
             .accessibilityValue(Text((segments.isEmpty ? Format.clock(Int(position)) :
-                (ChapterBar.current(at:position,chapters:segments)?.text ?? "章节间隙")) + LoopTrack.voice(engine.abLoop)))
+                (ChapterBar.current(at:position,chapters:segments)?.text ?? "章节间隙")) + LoopTrack.voice(loop)))
             .accessibilityAdjustableAction { direction in
+                guard visit.current(engine) else { return }
                 if segments.isEmpty {
-                    engine.seek(position + (direction == .increment ? 10 : -10))
+                    engine.surfaceSeek(position + (direction == .increment ? 10 : -10),session:visit.session)
                 } else if let target = Chapter.adjacent(position,in:segments,forward:direction == .increment) {
-                    engine.jumpChapter(target)
+                    visit.jump(target,engine:engine)
                 }
             }
+            .disabled(visit.session != nil && !engine.surfaceSeekable)
+            .id(visit)
     }
 }
 
@@ -111,9 +140,11 @@ struct ChapterList: View {
     let segments:[Chapter]
     var body: some View {
         if !segments.isEmpty {
+            let visit = ChapterSurfaceVisit(engine)
+            let position = engine.surfaceClock
             DisclosureGroup {
                 ForEach(segments) { part in
-                    Button { engine.jumpChapter(part) } label: {
+                    Button { visit.jump(part,engine:engine) } label: {
                         HStack {
                             if !part.image.isEmpty {
                                 Cover(part.image).frame(width:80,height:45).clipShape(.rect(cornerRadius:6))
@@ -121,12 +152,12 @@ struct ChapterList: View {
                             Text(Format.clock(Int(part.seek))).monospacedDigit()
                             Text(part.text).foregroundStyle(.primary).lineLimit(2)
                             Spacer()
-                            if ChapterBar.current(at:engine.clock,chapters:segments)?.id == part.id { Image(systemName:"waveform") }
+                            if ChapterBar.current(at:position,chapters:segments)?.id == part.id { Image(systemName:"waveform") }
                         }.font(.subheadline).padding(.vertical,3)
-                    }
+                    }.disabled(visit.session != nil && !engine.surfaceSeekable)
                 }
             } label: {
-                Label("章节 · " + (ChapterBar.current(at:engine.clock,chapters:segments)?.text ?? "\(segments.count) 节"),systemImage:"list.bullet.rectangle")
+                Label("章节 · " + (ChapterBar.current(at:position,chapters:segments)?.text ?? "\(segments.count) 节"),systemImage:"list.bullet.rectangle")
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
             }
         }
@@ -846,7 +877,7 @@ private struct ScreenUnlock:View {
             Color.black.opacity(0.001).ignoresSafeArea().contentShape(.rect)
                 .onTapGesture { visible = true; touch += 1 }
                 .accessibilityHidden(true)
-            if visible || voiceOver || !engine.playing || engine.buffering {
+            if visible || voiceOver || !engine.surfacePlaying || engine.surfaceBuffering {
                 Button { engine.lockControls(false) } label: {
                     Label("解锁",systemImage:"lock.fill").font(.callout.weight(.semibold))
                         .foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:44)
@@ -963,6 +994,21 @@ private struct FullScreenChoices:View {
     }
 }
 
+// Bind both taps and both touches to the first contact. Capturing an ID
+// in gestureRecognizerShouldBegin would be too late for discrete recognizers.
+@MainActor private final class ChapterSurfaceTap:UITapGestureRecognizer {
+    weak var owner:Transport?
+    private(set) var visit:ChapterSurfaceVisit?
+    override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent) {
+        if visit == nil,let owner { visit = ChapterSurfaceVisit(owner) }
+        super.touchesBegan(touches,with:event)
+    }
+    override func reset() {
+        visit = nil
+        super.reset()
+    }
+}
+
 struct NativePlayer: UIViewControllerRepresentable {
     let engine: Transport
     let landscape: Bool
@@ -971,7 +1017,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     // Capture the observed reference when the enclosing SwiftUI body is
     // evaluated so AVKit is rebound when recovery replaces a failed player.
     private var exitSelection = PlaybackExitSelection()
-    private var automaticPicture:Bool { engine.sessionExit(exitSelection.value).automaticPicture }
+    private var automaticPicture:Bool { !engine.dlna.active && !engine.dlna.busy && engine.sessionExit(exitSelection.value).automaticPicture }
     private let activePlayer:AVPlayer
     // Observe settings changes even when the player's identity is stable.
     private let enhancementRevision:UInt
@@ -1088,20 +1134,65 @@ struct NativePlayer: UIViewControllerRepresentable {
         private weak var controller:AVPlayerViewController?
         private let pan = UIPanGestureRecognizer()
         private let wheel = UIPanGestureRecognizer()
-        private let twice = UITapGestureRecognizer()
-        private let chapters = UITapGestureRecognizer()
+        private var contactVisit:ChapterSurfaceVisit?
+        private var remoteSwipe:(visit:ChapterSurfaceVisit,anchor:Double,duration:Double)?
+        private var wheelVisit:ChapterSurfaceVisit?
+        private var wheelAnchor:Double = 0
+        private var panVisit:ChapterSurfaceVisit?
+        private var chapterVisit:ChapterSurfaceVisit?
+        private func swipe(_ mode:ScreenDrag,state:UIGestureRecognizer.State,point:CGPoint,delta:CGPoint) {
+            let finished = state == .failed || state == .cancelled || state == .ended
+            defer { if finished { remoteSwipe = nil } }
+            guard let visit = contactVisit,visit.current(engine),engine.ownsDisplay(controller),
+                  !engine.controlsLocked,!engine.inPictureInPicture else {
+                if remoteSwipe != nil { engine.showFeedback(nil); remoteSwipe = nil }
+                tools?.customDrag(mode,state:.cancelled,point:.zero,delta:.zero)
+                return
+            }
+            guard visit.session != nil,mode != .episode else {
+                tools?.customDrag(mode,state:state,point:point,delta:delta)
+                return
+            }
+            // Volume and brightness are local controls. Only horizontal
+            // seeking has a matching AVTransport action on the receiver.
+            guard mode == .seek else { return }
+            guard state != .cancelled,state != .failed,engine.surfaceSeekable,
+                  let view = viewport?.viewIfLoaded,view === engine.customScreen,
+                  view.window?.windowScene?.activationState == .foregroundActive else {
+                if remoteSwipe != nil { engine.showFeedback(nil); remoteSwipe = nil }
+                return
+            }
+            if state == .began { remoteSwipe = (visit,engine.surfaceClock,engine.surfaceDuration) }
+            let size = view.bounds.size
+            guard let drag = remoteSwipe,drag.visit == visit,drag.duration == engine.surfaceDuration,
+                  let target = ScreenDrag.target(start:drag.anchor,duration:drag.duration,dx:delta.x,width:size.width,
+                       fixed:UserDefaults.standard.integer(forKey:"fixedSwipeSeconds")) else {
+                remoteSwipe = nil
+                return
+            }
+            let cancelled = ScreenDrag.cancel(x:point.x,y:point.y,width:size.width,height:size.height)
+            let label = cancelled ? "松手取消" : Format.clock(Int(target)) + " / " + Format.clock(Int(drag.duration))
+            engine.showFeedback(.message(label,cancelled ? "xmark.circle" : "tv"),seconds:finished ? 0.4 : 1.1)
+            if state == .ended,!cancelled,ScreenDrag.commit(start:drag.anchor,target:target) {
+                engine.surfaceSeek(target,session:drag.visit.session)
+            }
+        }
+        private let twice = ChapterSurfaceTap()
+        private let chapters = ChapterSurfaceTap()
         private var chapterTaps = ChapterTap()
         private weak var viewport:PlayerViewport?
         private let contacts = PlayerContacts(target:nil,action:nil)
         private var pair:ViewportGesture?
         private var pairKey:String?
+        private var pairVisit:ChapterSurfaceVisit?
         private var pairSize = CGSize.zero
         private var pairStarted = 0.0
         private var pairRate:Float = 1
         private var pairWasFull = false
         private var pairValid:Bool {
             guard let host = viewport?.viewIfLoaded,let pairKey else { return false }
-            return pairKey == engine.source?.key && pairSize == host.bounds.size && full == pairWasFull &&
+            return pairVisit?.current(engine) == true && pairKey == engine.source?.key &&
+                pairSize == host.bounds.size && full == pairWasFull &&
                 !engine.controlsLocked && !engine.storySwitching && engine.storyPrompt == nil &&
                 !UIAccessibility.isVoiceOverRunning && PlayerZoomInput.allowsPinch(ready:engine.ready,
                     audioOnly:engine.audioOnly,live:engine.live,pictureInPicture:engine.inPictureInPicture,
@@ -1118,7 +1209,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                   inlineHold.view?.window?.windowScene?.activationState == .foregroundActive,
                   !UIAccessibility.isVoiceOverRunning,
                   UserDefaults.standard.object(forKey:"holdToSpeed") as? Bool != false else { return false }
-            let blocked = engine.busy || engine.storySwitching || engine.storyPrompt != nil ||
+            let blocked = engine.dlna.active || engine.dlna.busy || engine.busy || engine.storySwitching || engine.storyPrompt != nil ||
                 engine.error != nil || engine.selectedBullet != nil || engine.dragPreview != nil ||
                 engine.usingProjection || engine.player.isExternalPlaybackActive
             return InlineRate.permits(input:inlineInput,fullscreen:full || requested || expanded,
@@ -1139,7 +1230,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             session?.stopInlinePress(cancelled:cancelled)
         }
         @objc private func handleInlineHold(_ gesture:UILongPressGestureRecognizer) {
-            if gesture.state == .ended { stopInlineHold(cancelled:false); return }
+            if gesture.state == .ended { stopInlineHold(cancelled:engine.dlna.active || engine.dlna.busy); return }
             guard gesture.state == .began || gesture.state == .changed,
                   gesture.numberOfTouches == 1,permitsInline,inlineKey == engine.source?.key else {
                 stopInlineHold()
@@ -1178,7 +1269,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
             contacts.switchEpisodes = { [weak self] in self?.engine.episodeSwipeID != nil }
             contacts.onSwipe = { [weak self] mode,state,point,delta in
-                self?.tools?.customDrag(mode,state:state,point:point,delta:delta)
+                self?.swipe(mode,state:state,point:point,delta:delta)
             }
             contacts.suppressSingle = { [weak self] active in
                 guard let self else { return }
@@ -1194,11 +1285,17 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         private func beginPair(_ start:ViewportGesture.Sample,at time:Double) {
             guard let host = viewport?.viewIfLoaded else { return }
-            pairKey = engine.source?.key
+            pairVisit = contactVisit
+            pairKey = pairVisit?.key
             pairStarted = time
             pairSize = host.bounds.size
             pairWasFull = full
             guard pairValid else { return }
+            if pairVisit?.session != nil {
+                // Continue tracking movement to reject drags as chapter taps.
+                pair = ViewportGesture(start:start,scale:1,canZoom:false,axis:0)
+                return
+            }
             engine.resumeZoomGesture()
             pairRate = engine.rate
             let transform = ViewportGesture.allowsTransform(full:full,verticalVideo:engine.verticalVideo,
@@ -1222,11 +1319,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
         }
         private func endPair(at time:Double,cancelled:Bool) {
-            defer { pair = nil; pairKey = nil }
-            guard let pair,let key = pairKey,key == engine.source?.key else { chapterTaps = ChapterTap(); return }
+            defer { pair = nil; pairKey = nil; pairVisit = nil }
+            guard let pair,let visit = pairVisit,visit.current(engine) else { chapterTaps = ChapterTap(); return }
             let valid = !cancelled && pairValid
             let size = viewport?.viewIfLoaded?.bounds.size ?? pairSize
-            if pair.pinching || engine.zoomScale < 1 || engine.zoomScale > PlayerZoom.ceiling {
+            if visit.session == nil,pair.pinching || engine.zoomScale < 1 || engine.zoomScale > PlayerZoom.ceiling {
                 let snap = UserDefaults.standard.object(forKey:"pinchZoomSnapAndBadgeEnabled") as? Bool != false
                 engine.finishZoom(snap:valid && pair.pinching && snap,width:Double(size.width),
                                   height:Double(size.height),animated:valid)
@@ -1237,7 +1334,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 chapterTaps = ChapterTap()
                 return
             }
-            seekChapter(key:key,x:fraction,at:time)
+            seekChapter(visit:visit,x:fraction,at:time)
         }
         private var inputGestures:[UIGestureRecognizer] {
             if viewport != nil { return [twice,contacts,wheel] }
@@ -1303,14 +1400,14 @@ struct NativePlayer: UIViewControllerRepresentable {
             didSet { if oldValue && !basInput { tap.cancelCapture() } }
         }
         private var canSeekButton:Bool {
-            basInput && !contacts.multiple && pair == nil && inlinePress == nil &&
+            !engine.dlna.active && !engine.dlna.busy && basInput && !contacts.multiple && pair == nil && inlinePress == nil &&
                 engine.heldRate.previous == nil && !engine.busy && !engine.requestingPicture &&
                 !engine.usingProjection && !engine.player.isExternalPlaybackActive &&
                 engine.story == nil && engine.source?.interactive != true && engine.duration.isFinite &&
                 engine.duration > 0 && UserDefaults.standard.object(forKey:"dmAdvanced") as? Bool != false
         }
         private var canSelectBullet:Bool {
-            engine.ownsDisplay(controller) && engine.ready && !engine.controlsLocked && !engine.inPictureInPicture &&
+            !engine.dlna.active && !engine.dlna.busy && engine.ownsDisplay(controller) && engine.ready && !engine.controlsLocked && !engine.inPictureInPicture &&
                 !engine.audioOnly && !engine.live && engine.error == nil && engine.selectedBullet == nil &&
                 engine.storyPrompt == nil && engine.dragPreview == nil && !engine.storySwitching &&
                 !UIAccessibility.isVoiceOverRunning && UserDefaults.standard.object(forKey:"dmTap") as? Bool != false &&
@@ -1348,6 +1445,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
             controller = view
             engine.bindDisplay(view)
+            twice.owner = engine
+            chapters.owner = engine
             twice.numberOfTapsRequired = 2
             twice.delegate = self
             twice.addTarget(self,action:#selector(doubleTap(_:)))
@@ -1487,6 +1586,12 @@ struct NativePlayer: UIViewControllerRepresentable {
                     view.accessibilityTraits.contains(.adjustable) { return false }
                 node = view.superview
             }
+            if gestureRecognizer === contacts,contactVisit == nil || gestureRecognizer.numberOfTouches == 0 {
+                contactVisit = ChapterSurfaceVisit(engine)
+            }
+            if gestureRecognizer === pan,panVisit == nil || gestureRecognizer.numberOfTouches == 0 {
+                panVisit = ChapterSurfaceVisit(engine)
+            }
             if gestureRecognizer === inlineHold {
                 guard permitsInline else { return false }
                 inlineKey = engine.source?.key
@@ -1525,32 +1630,42 @@ struct NativePlayer: UIViewControllerRepresentable {
                                     seekEnabled:UserDefaults.standard.bool(forKey:"doubleTapSeek"))
             }
             if gestureRecognizer === wheel { return pointer }
-            return axis != 0 && !engine.live && (landscape || full) && controller?.videoGravity == .resizeAspect
+            return !engine.dlna.active && !engine.dlna.busy && axis != 0 && !engine.live &&
+                (landscape || full) && controller?.videoGravity == .resizeAspect
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool { true }
         @objc private func chapterTap(_ gesture:UITapGestureRecognizer) {
-            guard let view = gesture.view,view.bounds.width > 0,let key = engine.source?.key else { return }
-            seekChapter(key:key,x:Double(gesture.location(in:view).x/view.bounds.width),at:ProcessInfo.processInfo.systemUptime)
+            guard let view = gesture.view,view.bounds.width > 0,let visit = chapters.visit else { return }
+            seekChapter(visit:visit,x:Double(gesture.location(in:view).x/view.bounds.width),at:ProcessInfo.processInfo.systemUptime)
         }
-        private func seekChapter(key:String,x:Double,at time:Double) {
-            guard let forward = chapterTaps.take(key:key,x:x,at:time),
-                  let target = Chapter.adjacent(engine.clock,in:engine.chapters,forward:forward) else { return }
-            engine.jumpChapter(target)
+        private func seekChapter(visit:ChapterSurfaceVisit,x:Double,at time:Double) {
+            if chapterVisit != visit {
+                chapterTaps = ChapterTap()
+                chapterVisit = visit
+            }
+            guard visit.current(engine),let key = visit.key,engine.ownsDisplay(controller),
+                  visit.session == nil || engine.surfaceSeekable,
+                  let forward = chapterTaps.take(key:key,x:x,at:time),
+                  let target = Chapter.adjacent(engine.surfaceClock,in:engine.chapters,forward:forward) else { return }
+            visit.jump(target,engine:engine)
             engine.showFeedback(.message((forward ? "下一章 " : "上一章 ") + String(target.text.prefix(12)),
                                          forward ? "forward.end.fill" : "backward.end.fill"))
         }
         @objc private func doubleTap(_ gesture:UITapGestureRecognizer) {
-            guard let view = gesture.view,view.bounds.width > 0 else { return }
-            guard gestureRecognizerShouldBegin(gesture) else { return }
+            guard let view = gesture.view,view.bounds.width > 0,let visit = twice.visit,
+                  visit.current(engine),engine.ownsDisplay(controller),gestureRecognizerShouldBegin(gesture) else { return }
             let x = gesture.location(in:view).x / view.bounds.width
             let settings = UserDefaults.standard
             switch PlayerTap.action(x:Double(x),seekEnabled:settings.bool(forKey:"doubleTapSeek"),
-                intended:engine.tapPlaybackIntent,playing:engine.playing,buffering:engine.buffering,
+                intended:engine.surfaceWillPause,playing:engine.surfacePlaying,buffering:engine.surfaceBuffering,
                 backward:settings.integer(forKey:"doubleTapBackwardSeconds"),
                 forward:settings.integer(forKey:"doubleTapForwardSeconds"),legacy:settings.integer(forKey:"jumpSeconds")) {
-            case .toggle: engine.toggle()
+            case .toggle: engine.surfaceToggle(session:visit.session)
             case .seek(let seconds):
-                engine.doubleTapSeek(seconds,custom:tap.view != nil)
+                if let session = visit.session {
+                    guard engine.surfaceSeekable else { return }
+                    engine.surfaceSeek(engine.surfaceClock + Double(seconds),session:session)
+                } else { engine.doubleTapSeek(seconds,custom:tap.view != nil) }
                 engine.showFeedback(.message("\(seconds > 0 ? "+" : "")\(seconds) 秒",
                                              seconds > 0 ? "goforward" : "gobackward"))
             }
@@ -1558,15 +1673,36 @@ struct NativePlayer: UIViewControllerRepresentable {
         @objc private func move(_ gesture:UIPanGestureRecognizer) {
             guard let view = gesture.view else { return }
             let delta = gesture.translation(in:view)
-            if gesture.state == .began { base = engine.rate; locked = false; lastDistance = 0 }
-            guard gesture.state == .changed || gesture.state == .began else { return }
+            if gesture.state == .began {
+                base = engine.rate; locked = false; lastDistance = 0
+                if gesture === wheel {
+                    wheelVisit = ChapterSurfaceVisit(engine)
+                    wheelAnchor = engine.surfaceClock
+                }
+            }
             if gesture === wheel {
+                defer {
+                    if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed { wheelVisit = nil }
+                }
+                guard let visit = wheelVisit,visit.current(engine),engine.ownsDisplay(controller),
+                      !engine.controlsLocked,!engine.inPictureInPicture else { wheelVisit = nil; return }
+                if let session = visit.session {
+                    // Avoid queuing a SOAP Seek on every pointer event.
+                    guard gesture.state == .began || gesture.state == .changed || gesture.state == .ended,
+                          engine.surfaceSeekable,abs(delta.x) > abs(delta.y),delta.x.isFinite else { return }
+                    let target = min(engine.surfaceDuration,max(0,wheelAnchor + Double(delta.x)/3))
+                    guard ScreenDrag.commit(start:wheelAnchor,target:target) else { return }
+                    engine.showFeedback(.message(Format.clock(Int(target)),"tv"))
+                    if gesture.state == .ended { engine.surfaceSeek(target,session:session) }
+                    return
+                }
+                guard gesture.state == .changed || gesture.state == .began else { return }
                 if abs(delta.x) > abs(delta.y) && !engine.live {
                     let step = (delta.x-lastDistance)/3
                     if abs(step) >= 1 {
                         lastDistance = delta.x
-                        engine.seek(engine.clock + step)
-                        engine.showFeedback(.message(Format.clock(Int(engine.clock)),"clock"))
+                        engine.surfaceSeek(engine.surfaceClock + step,session:visit.session)
+                        engine.showFeedback(.message(Format.clock(Int(engine.surfaceClock)),"clock"))
                     }
                 } else if abs(delta.y) > abs(delta.x) {
                     engine.adjustVolume(Float(-delta.y/350))
@@ -1574,7 +1710,9 @@ struct NativePlayer: UIViewControllerRepresentable {
                     gesture.setTranslation(.zero,in:view)
                     lastDistance = 0
                 }
-            } else if let speed = TwoFingerRate.target(base,axis:axis,x:delta.x,y:delta.y,width:view.bounds.width,height:view.bounds.height,locked:locked,rates:RateChoices.menu()) {
+            } else if let visit = panVisit,visit.session == nil,visit.current(engine),
+                      gesture.state == .changed || gesture.state == .began,
+                      let speed = TwoFingerRate.target(base,axis:axis,x:delta.x,y:delta.y,width:view.bounds.width,height:view.bounds.height,locked:locked,rates:RateChoices.menu()) {
                 locked = true
                 if engine.rate != speed { engine.speed(speed) }
                 engine.showFeedback(.speed(speed,temporary:false,lockable:false))

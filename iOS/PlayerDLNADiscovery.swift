@@ -299,30 +299,58 @@ private enum PlayerDLNASSDP {
     }
 }
 
-// One search owns one catalog. A second search can never publish to the first
-// catalog, and an AVTransport advertisement may upgrade a previously seen root.
+// A renderer advertisement can reserve a list row. It never supplies a
+// playable endpoint. Only PlayerDLNAProtocol.device can provide that.
+struct PlayerDLNACandidate: Identifiable, Sendable {
+    fileprivate let advertisement: PlayerDLNAProtocol.Advertisement
+    fileprivate let link: PlayerDLNALink
+    let device: PlayerDLNADevice?
+    let loading: Bool
+    var id: URL { advertisement.location }
+    var host: String { id.host ?? "" }
+
+    // The discovery and retry must belong to the same local interface and
+    // subnet. The HTTP client also checks each target against active links.
+    var current: Bool {
+        guard PlayerDLNAProtocol.isLocal(id, matching: host),
+              let ip = PlayerDLNALink.parse(host), link.contains(ip) else { return false }
+        return PlayerDLNALink.interfaces().contains {
+            $0.index == link.index && $0.address == link.address && $0.mask == link.mask
+        }
+    }
+}
+
+// Preserve first-seen order while upgrading a generic root advertisement to
+// a renderer. A received profile without a valid AVTransport is not a target.
 @MainActor
 private final class PlayerDLNACatalog {
     typealias Advertisement = PlayerDLNAProtocol.Advertisement
     private var advertisements: [URL: Advertisement] = [:]
+    private var order: [URL] = []
     private var pending: [URL] = []
-    private var devices: [PlayerDLNADevice] = []
-    private var scanning = true
+    private var profiles: [URL: PlayerDLNADevice] = [:]
+    private var excluded = Set<URL>()
     private var failed = Set<URL>()
-    private let update: @MainActor @Sendable ([PlayerDLNADevice]) -> Void
+    private var scanning = true
+    private let link: PlayerDLNALink
+    private let update: @MainActor @Sendable ([PlayerDLNACandidate]) -> Void
 
-    init(update: @escaping @MainActor @Sendable ([PlayerDLNADevice]) -> Void) {
+    init(link: PlayerDLNALink, update: @escaping @MainActor @Sendable ([PlayerDLNACandidate]) -> Void) {
+        self.link = link
         self.update = update
     }
 
     func add(_ ad: Advertisement) {
         let old = advertisements[ad.location]
+        let preferred = PlayerDLNAProtocol.preferred(old, ad)
         if old == nil {
             guard advertisements.count < 32,
                   advertisements.keys.filter({ $0.host == ad.location.host }).count < 4 else { return }
+            order.append(ad.location)
             pending.append(ad.location)
-        }
-        advertisements[ad.location] = PlayerDLNAProtocol.preferred(old, ad)
+        } else if old?.renderer == preferred.renderer { return }
+        advertisements[ad.location] = preferred
+        if preferred.renderer { update(rows()) }
     }
 
     func finishScanning() { scanning = false }
@@ -340,56 +368,83 @@ private final class PlayerDLNACatalog {
         return nil
     }
 
-    func resolved(_ ad: Advertisement, device: PlayerDLNADevice?) {
+    func resolved(_ ad: Advertisement, device: PlayerDLNADevice?, unavailable: Bool = false) {
         guard !Task.isCancelled else { return }
-        guard let device else { failed.insert(ad.location); return }
-        guard !devices.contains(where: { $0.id == device.id || $0.controlURL == device.controlURL }) else { return }
-        devices.append(device)
-        update(devices)
+        if let device { profiles[ad.location] = device }
+        else if unavailable { failed.insert(ad.location) }
+        else { excluded.insert(ad.location) }
+        update(rows())
     }
 
-    func result() throws -> [PlayerDLNADevice] {
-        if devices.isEmpty && failed.contains(where: { advertisements[$0]?.renderer == true }) {
-            throw PlayerDLNADiscoveryError.description
+    func rows(finished: Bool = false) -> [PlayerDLNACandidate] {
+        var endpoints = Set<URL>()
+        var result: [PlayerDLNACandidate] = []
+        for location in order {
+            guard !excluded.contains(location), let ad = advertisements[location] else { continue }
+            let device = profiles[location]
+            if let device {
+                guard endpoints.insert(device.controlURL).inserted else { continue }
+            } else if !ad.renderer { continue }
+            let loading = device == nil && !failed.contains(location) && !finished
+            result.append(PlayerDLNACandidate(advertisement: ad, link: link, device: device, loading: loading))
         }
-        return devices
+        return result
     }
 }
 
 enum PlayerDLNADiscovery {
+    private static func profile(_ ad: PlayerDLNAProtocol.Advertisement, timeout: Double) async throws -> PlayerDLNADevice? {
+        try Task.checkCancellation()
+        var request = URLRequest(url: ad.location, timeoutInterval: min(8, timeout))
+        request.httpMethod = "GET"
+        request.setValue("BiliPai/1.0 UPnP/1.0 DLNADOC/1.50", forHTTPHeaderField: "User-Agent")
+        request.setValue("text/xml, application/xml, */*", forHTTPHeaderField: "Accept")
+        let data = try await PlayerDLNALocalHTTP.send(request, matching: ad.location.host)
+        try Task.checkCancellation()
+        guard !data.isEmpty else { throw PlayerDLNADiscoveryError.description }
+        return PlayerDLNAProtocol.device(data, from: ad)
+    }
+
+    // Retry only the original description address. No service call, media
+    // resolution or cast request is made at this stage.
+    static func retry(_ row: PlayerDLNACandidate) async throws -> PlayerDLNACandidate? {
+        guard row.advertisement.renderer, row.device == nil, row.current else {
+            throw PlayerDLNADiscoveryError.invalidAddress
+        }
+        let value = try await profile(row.advertisement, timeout: 8)
+        try Task.checkCancellation()
+        guard row.current else { throw PlayerDLNADiscoveryError.invalidAddress }
+        guard let device = value, device.location == row.id,
+              PlayerDLNAProtocol.isLocal(device.controlURL, matching: row.host) else { return nil }
+        return PlayerDLNACandidate(advertisement: row.advertisement, link: row.link, device: device, loading: false)
+    }
+
     // This entry point is invoked only by the user's Search/Refresh action.
     static func discover(
-        onUpdate: @escaping @MainActor @Sendable ([PlayerDLNADevice]) -> Void = { _ in }
-    ) async throws -> [PlayerDLNADevice] {
+        onUpdate: @escaping @MainActor @Sendable ([PlayerDLNACandidate]) -> Void = { _ in }
+    ) async throws -> [PlayerDLNACandidate] {
         try Task.checkCancellation()
         guard let usage = Bundle.main.object(forInfoDictionaryKey: "NSLocalNetworkUsageDescription") as? String,
               !usage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PlayerDLNADiscoveryError.missingUsage
         }
         guard let link = PlayerDLNALink.interfaces().first else { throw PlayerDLNADiscoveryError.noInterface }
-        let catalog = await PlayerDLNACatalog(update: onUpdate)
+        let catalog = await PlayerDLNACatalog(link: link, update: onUpdate)
         let deadline = ContinuousClock.now.advanced(by: .seconds(16))
         try await withThrowingTaskGroup(of: Void.self) { group in
-            // Four parallel profile requests, as in DlnaCastPlugin. The shared deadline
-            // includes discovery, so a LAN full of stale advertisements cannot stall UI.
+            // Keep the four-profile budget and deadline of the initial scan.
             for _ in 0..<4 {
                 group.addTask {
                     while let ad = try await catalog.next(until: deadline) {
                         let time = ContinuousClock.now.duration(to: deadline).components
                         let seconds = Double(time.seconds) + Double(time.attoseconds) * 1e-18
                         guard seconds >= 1 else { return }
-                        var request = URLRequest(url: ad.location, timeoutInterval: min(8, seconds))
-                        request.httpMethod = "GET"
-                        request.setValue("BiliPai/1.0 UPnP/1.0 DLNADOC/1.50", forHTTPHeaderField: "User-Agent")
-                        request.setValue("text/xml, application/xml, */*", forHTTPHeaderField: "Accept")
                         do {
-                            let data = try await PlayerDLNALocalHTTP.send(request, matching: ad.location.host)
-                            try Task.checkCancellation()
-                            let device = PlayerDLNAProtocol.device(data, from: ad)
+                            let device = try await profile(ad, timeout: seconds)
                             await catalog.resolved(ad, device: device)
                         } catch {
                             try Task.checkCancellation()
-                            await catalog.resolved(ad, device: nil)
+                            await catalog.resolved(ad, device: nil, unavailable: true)
                         }
                     }
                 }
@@ -399,6 +454,7 @@ enum PlayerDLNADiscovery {
             try await group.waitForAll()
         }
         try Task.checkCancellation()
-        return try await catalog.result()
+        // Renderers still waiting when the deadline expires remain retryable.
+        return await catalog.rows(finished: true)
     }
 }

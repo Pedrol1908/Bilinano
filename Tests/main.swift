@@ -10482,5 +10482,117 @@ func checkCastRelayPolicy() {
 checkCastRelayPolicy()
 
 
+
+// VideoPlayerOverlayCastPolicyTest: source changes while a device is active.
+func checkPlayerCastContinuation() throws {
+    typealias Cast = PlayerCastContinuationPolicy
+    guard let movie = Media(Wire(["bvid":"BV1234567890","aid":12,"cid":34] as [String:Any])),
+          let video = URL(string:"https://v.bilivideo.com/video.m4s?version=1"),
+          let newVideo = URL(string:"https://v.bilivideo.com/video.m4s?version=2"),
+          let audio = URL(string:"https://v.bilivideo.com/audio.m4s"),
+          let otherAudio = URL(string:"https://v.bilivideo.com/audio-2.m4s"),
+          let first = URL(string:"https://v.bilivideo.com/movie.mp4?version=1"),
+          let second = URL(string:"https://v.bilivideo.com/movie.mp4?version=2"),
+          let location = URL(string:"http://192.168.1.10:8000/description.xml"),
+          let control = URL(string:"http://192.168.1.10:8000/control"),
+          let otherControl = URL(string:"http://192.168.1.10:8000/other") else {
+        check(false,"TV continuation fixtures")
+        return
+    }
+    let scope = HistoryScope(primary:12,history:34)
+    let detail = UUID(),session = UUID()
+    func context(_ account:HistoryScope,_ entry:UUID,_ pair:UUID,_ endpoint:URL) -> Cast.Context {
+        let device = PlayerDLNADevice(name:"TV",model:nil,location:location,controlURL:endpoint,
+                                      serviceType:"urn:schemas-upnp-org:service:AVTransport:1")
+        return Cast.Context(scope:account,detail:entry,session:pair,device:device)
+    }
+    let current = context(scope,detail,session,control)
+    let initial = Cast.Signature(media:movie,quality:80,video:video,audio:audio)
+    let quality = Cast.Signature(media:movie,quality:64,video:video,audio:audio)
+    let route = Cast.Destination(url:first)
+    let replacement = Cast.Destination(url:second)
+    let state = Cast.State(context:current,signature:initial,destination:route)
+    func reload(_ signature:Cast.Signature?) -> Bool {
+        state.shouldReload(context:current,signature:signature,active:true)
+    }
+    check(!reload(nil) && !reload(initial),"TV no reload while missing or unchanged")
+    check(reload(quality),"TV quality change reload")
+    check(reload(Cast.Signature(media:movie,quality:80,video:newVideo,audio:audio)),"TV signed URL change reload")
+    check(reload(Cast.Signature(media:movie,quality:80,video:video,audio:otherAudio)),"TV audio change reload")
+    check(reload(Cast.Signature(media:movie,quality:80,video:video,audio:nil)),"TV separate to single file reload")
+    var part = movie
+    part.cid += 1
+    let next = Cast.Signature(media:part,quality:80,video:video,audio:audio)
+    check(reload(next),"TV part change reload")
+    check(!state.shouldReload(context:nil,signature:next,active:true),"TV must have an active route")
+    check(!state.shouldReload(context:current,signature:next,active:false),"TV inactive route cannot restart")
+    for other in [context(HistoryScope(primary:12,history:34),detail,session,control),
+                  context(HistoryScope(primary:56,session:scope.session),detail,session,control),
+                  context(scope,UUID(),session,control),context(scope,detail,UUID(),control),
+                  context(scope,detail,session,otherControl)] {
+        check(!state.shouldReload(context:other,signature:quality,active:true),"TV rejects changed account, login, page, session or receiver")
+        check(state.plan(context:other,signature:quality,active:true,destination:replacement,
+                         position:15,playing:true) == .ignore,"TV rechecks context after resolving URL")
+    }
+    check(state.plan(context:current,signature:quality,active:true,destination:route,
+                     position:120,playing:true) == .update,"TV same URL only updates signature")
+    check(state.plan(context:current,signature:next,active:true,destination:replacement,
+                     position:43.5,playing:false) == .recast(start:43.5,autoplay:false),"TV paused position is retained")
+    check(state.plan(context:current,signature:next,active:true,destination:replacement,
+                     position:70,playing:true) == .recast(start:70,autoplay:true),"TV playing position is retained")
+    for invalid in [-1.0,Double.nan,Double.infinity,31_536_001] {
+        check(state.plan(context:current,signature:next,active:true,destination:replacement,
+                         position:invalid,playing:false) == .recast(start:0,autoplay:false),"TV clamps invalid clock safely")
+    }
+    let relayed = Cast.Destination(source:.single(first))
+    check(relayed != route && relayed == Cast.Destination(source:.single(first)),"TV distinguishes direct from relayed media")
+    let videoRow:[String:Any] = ["id":80,"codecs":"avc1.640028","base_url":video.absoluteString]
+    let audioRow:[String:Any] = ["id":30280,"codecs":"mp4a.40.2","base_url":audio.absoluteString]
+    let info:[String:Any] = ["timelength":23456,"dash":["video":[videoRow],"audio":[audioRow]]]
+    guard let pair = try PlayerCastRoutePolicy.dash(response:Wire(info),quality:80) else {
+        check(false,"TV continuation DASH fixture")
+        return
+    }
+    let changed = PlayerCastRoutePolicy.Pair(video:pair.video,audio:pair.audio,durationMS:pair.durationMS+1,
+                                           minBufferTimeMS:pair.minBufferTimeMS)
+    let dash = Cast.Destination(source:.dash(pair))
+    check(dash == Cast.Destination(source:.dash(pair)) && dash != Cast.Destination(source:.dash(changed)),
+          "TV ignores transient relay paths and notices MPD changes")
+}
+try checkPlayerCastContinuation()
+
+
+func checkPlayerTelevisionRemote() {
+    typealias Remote = PlayerTelevisionRemotePolicy
+    let session = UUID()
+    func state(_ at:Double,_ duration:Double = 240,id:UUID? = nil,playing:Bool = true,
+               buffering:Bool = false,hidden:Bool = false) -> Remote.State {
+        Remote.State(id:id ?? session,title:"测试视频",device:"客厅电视",playing:playing,
+            buffering:buffering,position:at,duration:duration,hidden:hidden)
+    }
+    let current = state(60)
+    check(current.percent == 25 && current.detail == "正在投屏 · 客厅电视","TV playback progress and receiver")
+    check(state(60,playing:false).status == "已暂停","TV pause")
+    check(state(60,buffering:true).status == "缓冲中" && state(60,buffering:true).rate == 0,"TV buffering freezes progress")
+    check(state(60,0).percent == nil && state(.nan,.infinity).duration == 0,"TV unknown duration")
+    check(state(-1).percent == 0 && state(300).percent == 100,"TV progress clamps")
+    check(state(60,hidden:true).title == "BiliPai" && state(60,hidden:true).detail == nil,"TV private metadata")
+    var policy = Remote()
+    check(policy.publish(current,at:1),"first TV item")
+    check(!policy.publish(state(70),at:1.5),"throttle fast TV progress")
+    check(policy.publish(state(70),at:3),"TV progress changed after two seconds")
+    check(!policy.publish(state(70.1),at:7.9),"TV small changes coalesce")
+    check(policy.publish(state(70.1),at:8),"TV refresh after five seconds")
+    check(policy.publish(state(70.1,playing:false),at:8.1),"TV pause bypasses throttle")
+    check(policy.publish(state(70.1,playing:false,hidden:true),at:8.2),"TV privacy bypasses throttle")
+    check(policy.publish(state(70.1,id:UUID(),playing:false,hidden:true),at:8.3),"new TV session replaces actions")
+    check(Remote.action(.stop,id:session,current:UUID(),enabled:true,playing:true) == nil,"TV stale stop rejected")
+    check(Remote.action(.play,id:session,current:session,enabled:false,playing:false) == nil,"TV locked play rejected")
+    check(Remote.action(.stop,id:session,current:session,enabled:true,playing:true) == .stop,"TV stop is distinct")
+    check(Remote.action(.toggle,id:session,current:session,enabled:true,playing:true) == .pause,"TV toggle uses TV state")
+}
+checkPlayerTelevisionRemote()
+
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

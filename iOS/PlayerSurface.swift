@@ -111,18 +111,26 @@ private struct PlayerTimeline: View {
     @AppStorage("chapterPosition") private var position = 1
     @GestureState private var dragging = false
     @State private var targetKey: String?
-    private var total: Double { max(1,engine.duration) }
-    private var time: Double { drag?.time ?? engine.dragPreview ?? engine.clock }
-    private var chapters: [Chapter] { position == 0 ? [] : engine.chapters }
+    @State private var targetSession:UUID?
+    private var remote:Bool { engine.dlna.active }
+    private var canAdjust:Bool {
+        PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.surfaceSeekable,duration:engine.surfaceDuration)
+    }
+    private var total: Double { max(1,engine.surfaceDuration) }
+    private var time: Double { drag?.time ?? (remote ? nil : engine.dragPreview) ?? engine.surfaceClock }
+    private var chapters: [Chapter] { remote || position == 0 ? [] : engine.chapters }
     private var markers: [SponsorSegment] {
-        SponsorBlockSegments.tracks(engine.sponsorTracks,duration:total,behaviors:engine.sponsorBehaviors)
+        guard !remote else { return [] }
+        return SponsorBlockSegments.tracks(engine.sponsorTracks,duration:total,behaviors:engine.sponsorBehaviors)
     }
 
     var body: some View {
         let fill = Color.accentColor
-        let buffer = engine.bufferedTo
-        let heat = visible ? engine.heat : nil
-        let adjustable = PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.ready,duration:engine.duration)
+        let buffer = engine.surfaceBuffered
+        let heat = visible && !remote ? engine.heat : nil
+        let adjustable = canAdjust
+        let session = engine.dlna.sessionID
+        let key = engine.source?.key
         GeometryReader { geo in
             let width = max(1,geo.size.width)
             let bar = visible ? (dragging ? 7.0 : 4.0) : 2.0
@@ -165,7 +173,9 @@ private struct PlayerTimeline: View {
                     let a = x(segment.start)
                     line(a,min(width,max(a + 2,x(segment.end))),color)
                 }
-                LoopTrack(engine.abLoop,duration:engine.duration).paint(&context,width:width,mid:mid,thickness:bar,thin:!visible)
+                if !remote {
+                    LoopTrack(engine.abLoop,duration:engine.surfaceDuration).paint(&context,width:width,mid:mid,thickness:bar,thin:!visible)
+                }
                 if visible {
                     let r = dragging ? 8.0 : 5.0
                     let knob = CGRect(x:x(time)-r,y:mid-r,width:2*r,height:2*r)
@@ -176,41 +186,50 @@ private struct PlayerTimeline: View {
             .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
                 .updating($dragging) { _,state,_ in state = true }
                 .onChanged { event in
+                    guard canAdjust,session == engine.dlna.sessionID,let key,key == engine.source?.key else { return }
                     if targetKey == nil {
-                        targetKey = engine.source?.key
-                        drag = TimelineDrag(origin:engine.clock,x:event.startLocation.x,width:width,
-                                            duration:engine.duration,relative:relative)
+                        targetSession = session
+                        targetKey = key
+                        drag = TimelineDrag(origin:engine.surfaceClock,x:event.startLocation.x,width:width,
+                                            duration:engine.surfaceDuration,relative:relative)
                     }
-                    guard targetKey == engine.source?.key else { return }
-                    drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap,chapters:chapters,peaks:engine.highlights)
+                    guard targetKey == key,targetSession == session else { return }
+                    drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap && !remote,chapters:chapters,peaks:remote ? [] : engine.highlights)
                     if fine, let current = drag, !current.fine, current.chapter == nil { onFineGuide() }
                 }
                 .onEnded { event in
-                    if targetKey != nil,targetKey == engine.source?.key,engine.ready {
-                        drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap,chapters:chapters,peaks:engine.highlights)
+                    if targetKey != nil,targetKey == engine.source?.key,canAdjust,
+                       targetSession == engine.dlna.sessionID,session == targetSession {
+                        drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap && !remote,chapters:chapters,peaks:remote ? [] : engine.highlights)
                         if let target = drag?.commit {
-                            engine.seek(target)
+                            engine.surfaceSeek(target,session:targetSession)
                             if !fine,drag?.shouldOfferFineScrubbingOnRelease == true { offerFine = true }
                         }
                     }
                     drag = nil
                     targetKey = nil
+                    targetSession = nil
                     finished()
                 })
         }
         .onChange(of:dragging) {
-            if !dragging { drag = nil; targetKey = nil }
+            if !dragging { drag = nil; targetKey = nil; targetSession = nil }
         }
-        .onDisappear { drag = nil; targetKey = nil }
+        // Invalidate the preview, but keep the initial target until lift.
+        // A finger still down during disconnect must never seek the phone.
+        .onChange(of:session) { if targetKey != nil { drag = nil } }
+        .onChange(of:key) { if targetKey != nil { drag = nil } }
+        .onChange(of:adjustable) { if !adjustable { drag = nil } }
+        .onDisappear { drag = nil; targetKey = nil; targetSession = nil }
         .frame(height:visible ? 30 : 2)
         .allowsHitTesting(adjustable)
         .disabled(!adjustable)
         .accessibilityElement()
-        .accessibilityLabel("播放进度")
-        .accessibilityValue(Text(Format.clock(Int(time)) + " / " + Format.clock(Int(total)) + LoopTrack.voice(engine.abLoop)))
+        .accessibilityLabel(remote ? "电视播放进度" : "播放进度")
+        .accessibilityValue(Text(Format.clock(Int(time)) + " / " + Format.clock(Int(total)) + (remote ? "" : LoopTrack.voice(engine.abLoop))))
         .accessibilityAdjustableAction { direction in
-            guard PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.ready,duration:engine.duration) else { return }
-            engine.seek(time + (direction == .increment ? 10 : -10))
+            guard canAdjust,session == engine.dlna.sessionID,key == engine.source?.key else { return }
+            engine.surfaceSeek(time + (direction == .increment ? 10 : -10),session:session)
             finished()
         }
         .accessibilityHidden(!adjustable)
@@ -283,11 +302,13 @@ private struct SurfaceQualityMenu:View {
     var body:some View {
         if Self.available(engine) {
             let source = engine.source?.key
+            let session = engine.dlna.sessionID
             let title = Pai.quality[engine.quality] ?? "清晰度"
             Menu {
                 ForEach(engine.qualities,id:\.self) { code in
                     Button {
                         guard source != nil,source == engine.source?.key,Self.available(engine),
+                              session == engine.dlna.sessionID,!engine.dlna.busy,
                               engine.qualities.contains(code),!named || engine.inFullScreen else { return }
                         engine.changeQuality(code)
                         reveal()
@@ -321,7 +342,7 @@ private struct FullPlayerHeader:View {
 
     private var positionURL:URL? {
         guard !engine.offline,engine.ready,engine.source?.key == item.key else { return nil }
-        return PlayerHeaderItem.positionURL(item,parts:engine.parts,second:engine.clock)
+        return PlayerHeaderItem.positionURL(item,parts:engine.parts,second:engine.surfaceClock)
     }
     private var layout:PlayerHeaderItem.Layout {
         var items:Set<PlayerHeaderItem> = [.home,.sponsor,.style,.bullets,.cast]
@@ -336,6 +357,9 @@ private struct FullPlayerHeader:View {
                 if item.cid > 0,item.episodeHidesBullets != true { items.insert(.send) }
             }
             if positionURL != nil { items.insert(.handoff) }
+        }
+        if engine.dlna.active {
+            items.subtract([.audio,.sponsor,.pip,.send,.bullets,.style,.related])
         }
         return PlayerHeaderItem.layout(width:Double(size.width),portrait:size.height >= size.width,
             offline:engine.offline,ugc:item.episode == 0,available:items,visible:options.visible,
@@ -397,10 +421,10 @@ private struct FullPlayerHeader:View {
             .accessibilityIdentifier("pai-quick-" + entry.rawValue)
     }
     @ViewBuilder private var loopMenu:some View {
-        if engine.ready,!engine.live,let key = engine.source?.key {
+        if !engine.dlna.active,engine.ready,!engine.live,let key = engine.source?.key {
             let value = engine.abLoop
             let valid:() -> Bool = {
-                engine.source?.key == key && engine.abLoop == value && engine.inFullScreen && engine.ready &&
+                !engine.dlna.active && engine.source?.key == key && engine.abLoop == value && engine.inFullScreen && engine.ready &&
                 !engine.live && !engine.controlsLocked && engine.storyPrompt == nil && phase == .active &&
                 engine.duration.isFinite && engine.clock.isFinite
             }
@@ -420,37 +444,42 @@ private struct FullPlayerHeader:View {
         case .overflow:
             ForEach(layout.menu,id:\.self) { slot in control(slot) }
         case .chapters:
-            if !layout.row.contains(.related),!layout.menu.contains(.related),
+            if !engine.dlna.active,!layout.row.contains(.related),!layout.menu.contains(.related),
                !engine.chapters.isEmpty || (engine.canShowDrawer && !engine.upcoming.items.isEmpty) {
                 Button { reveal(); actions.perform(.related) } label: { Label("章节和待播队列",systemImage:"list.bullet") }
             }
         case .volume:
-            Button { reveal(); engine.setUserMute(!engine.userMuted) } label: {
-                Label(engine.userMuted ? "取消静音" : "静音",systemImage:engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            if !engine.dlna.active {
+                Button { reveal(); engine.setUserMute(!engine.userMuted) } label: {
+                    Label(engine.userMuted ? "取消静音" : "静音",systemImage:engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                }
             }
-        case .captions: Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
+        case .captions:
+            if !engine.dlna.active {
+                Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
+            }
         case .loop: loopMenu
         case .clip:
-            if let source = engine.clipSession {
+            if !engine.dlna.active,let source = engine.clipSession {
                 Button {
-                    guard phase == .active,source == engine.clipSession else { return }
+                    guard phase == .active,!engine.dlna.active,source == engine.clipSession else { return }
                     reveal()
                     actions.choose(.clip)
                 } label: { Label(entry.title,systemImage:"scissors") }
                 .accessibilityIdentifier("pai-clip-open")
             }
         case .info,.pool,.download,.cover: quickButton(entry)
-        case .timer: TimerAction(engine:engine)
+        case .timer: if !engine.dlna.active { TimerAction(engine:engine) }
         case .enhancement:
-            if item.kind == .video {
+            if !engine.dlna.active,item.kind == .video {
                 Button(action:actions.enhance) { Label(entry.title,systemImage:"wand.and.stars") }
                     .accessibilityIdentifier("pai-enhance")
             }
-        case .transform: MirrorMenu(engine:engine)
+        case .transform: if !engine.dlna.active { MirrorMenu(engine:engine) }
         case .chrome: PlayerChromeSettings()
         case .header: Button { actions.configure(false) } label: { Label("全屏顶部按钮",systemImage:"slider.horizontal.3") }
         case .quality: SurfaceQualityMenu(engine:engine,named:true,reveal:reveal)
-        case .speed: RateAction(engine:engine,named:true)
+        case .speed: if !engine.dlna.active { RateAction(engine:engine,named:true) }
         }
     }
     private func more(_ layout:PlayerHeaderItem.Layout) -> some View {
@@ -469,9 +498,20 @@ private struct FullPlayerHeader:View {
             Button(action:exit) { Image(systemName:"chevron.left").frame(width:40,height:40) }
                 .accessibilityLabel("退出全屏").accessibilityIdentifier("pai-back")
             if layout.clock,showing,phase == .active { PlayerHeaderStatus() }
-            Text(engine.sponsorMuted ? "片段静音" : item.title)
-                .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth:.infinity,alignment:.leading)
+            if engine.dlna.active {
+                let session = engine.dlna.sessionID
+                Button {
+                    guard engine.dlna.sessionID == session else { return }
+                    reveal()
+                    actions.perform(.cast)
+                } label: {
+                    CastSurfaceStatus(engine:engine)
+                }.accessibilityHint("打开电视遥控")
+            } else {
+                Text(engine.sponsorMuted ? "片段静音" : item.title)
+                    .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            }
             Spacer(minLength:4)
             ForEach(layout.row,id:\.self) { slot in
                 control(slot).labelStyle(.iconOnly).frame(width:40,height:40).contentShape(Rectangle())
@@ -486,6 +526,23 @@ private struct FullPlayerHeader:View {
     }
 }
 
+private struct CastSurfaceStatus:View {
+    let engine:Transport
+    var body:some View {
+        HStack(spacing:4) {
+            Image(systemName:"tv")
+            Text(engine.surfaceBuffering ? "电视缓冲中" : engine.surfacePlaying ? "正在投屏" : "投屏已暂停")
+                .layoutPriority(1)
+            if let name = engine.dlna.device?.name {
+                Text(verbatim:name).foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption.weight(.semibold)).lineLimit(1)
+        .accessibilityElement(children:.combine)
+        .accessibilityIdentifier("pai-tv-surface-status")
+    }
+}
+
 struct PlayerSurface: View {
     let engine: Transport
     let item: Media
@@ -497,7 +554,7 @@ struct PlayerSurface: View {
     @State private var dismissed = false
     @State private var hintVisible = true
     private var hasPanel:Bool {
-        expanded && (!engine.chapters.isEmpty ||
+        expanded && !engine.dlna.active && (!engine.chapters.isEmpty ||
             (engine.canShowDrawer && (!engine.upcoming.items.isEmpty || !engine.recommendations.isEmpty)))
     }
     let close: () -> Void
@@ -532,10 +589,12 @@ struct PlayerSurface: View {
     @State private var requestedShots = false
     @AccessibilityFocusState private var focus: Bool
     @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
-    private var preview: Double? { drag?.time ?? engine.dragPreview }
-    private var showing: Bool { visible || voiceOver || focus || !engine.playing || engine.customLoadingMessage != nil || preview != nil }
+    private var remote:Bool { engine.dlna.active }
+    private var preview: Double? { drag?.time ?? (remote ? nil : engine.dragPreview) }
+    private var loading:Bool { remote ? engine.surfaceBuffering : engine.customLoadingMessage != nil }
+    private var showing: Bool { visible || voiceOver || focus || !engine.surfacePlaying || loading || preview != nil }
     private var delay: Int? {
-        PlayerSurfacePolicy.hideDelay(timeout,playing:engine.playing && !engine.buffering,
+        PlayerSurfacePolicy.hideDelay(timeout,playing:engine.surfacePlaying && !engine.surfaceBuffering,
             accessible:voiceOver || focus,active:phase == .active && preview == nil)
     }
     private var backStep:Int { PlayerTap.seconds(backwardSeconds,legacy:step) }
@@ -554,7 +613,9 @@ struct PlayerSurface: View {
         return HStack(spacing:0) {
             button("chevron.left",expanded ? "退出全屏" : "返回",exit)
                 .accessibilityIdentifier("pai-back")
-            if engine.sponsorMuted {
+            if remote {
+                CastSurfaceStatus(engine:engine)
+            } else if engine.sponsorMuted {
                 Label("片段静音",systemImage:"speaker.slash.fill").font(.caption).lineLimit(1)
             } else if expanded {
                 Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
@@ -562,16 +623,18 @@ struct PlayerSurface: View {
                 Label("离线",systemImage:"arrow.down.circle.fill").font(.caption.weight(.semibold))
             }
             Spacer(minLength:4)
-            if let mini,!expanded {
+            if let mini,!expanded,!remote {
                 button("pip.enter",preferPicture ? "桌面画中画" : "应用内小窗",mini).accessibilityIdentifier("pai-mini")
                     #if DEBUG && targetEnvironment(simulator)
                     .accessibilityValue(engine.miniProof)
                     #endif
             }
             if !compact {
-                button(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                       engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
-                button("captions.bubble", "字幕与语言",captions)
+                if !remote {
+                    button(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                           engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
+                    button("captions.bubble", "字幕与语言",captions)
+                }
                 if let share = fullActions.share {
                     button("square.and.arrow.up","分享视频",share)
                 } else if let url = item.link {
@@ -581,35 +644,42 @@ struct PlayerSurface: View {
             }
             Menu {
                 if compact {
-                    Button(engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
-                    Button("字幕与语言",action:captions)
+                    if !remote {
+                        Button(engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
+                        Button("字幕与语言",action:captions)
+                    }
                     if let share = fullActions.share {
                         Button("分享视频",systemImage:"square.and.arrow.up",action:share)
                     } else if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
                 }
-                if item.kind == .video {
+                if !remote,item.kind == .video {
                     Button(action:fullActions.enhance) { Label("画质增强",systemImage:"wand.and.stars") }
                         .accessibilityIdentifier("pai-enhance")
                 }
-                MirrorMenu(engine:engine)
+                if !remote {
+                    MirrorMenu(engine:engine)
+                    Button(action:sponsor) { Label("标记社区片段",systemImage:"plus.rectangle.on.rectangle") }
+                    TimerAction(engine:engine)
+                }
                 PlayerChromeSettings()
-                Button(action:sponsor) { Label("标记社区片段",systemImage:"plus.rectangle.on.rectangle") }
                 Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
-                TimerAction(engine:engine)
                 if !expanded {
                     Button { portraitAction = true; expanded = true } label: { Label("竖屏全屏",systemImage:"iphone") }
                     Button("使用系统播放控件") { UserDefaults.standard.set(false,forKey:"paiSurface") }
-                        .disabled(engine.inPictureInPicture)
+                        .disabled(engine.inPictureInPicture || remote)
                 }
             } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
                 .accessibilityLabel("更多播放操作")
         }.padding(.horizontal,5)
     }
     private func playButton(centered:Bool) -> some View {
-        let pause = engine.toggleWillPause
+        let pause = engine.surfaceWillPause
+        let session = engine.dlna.sessionID
+        let key = engine.source?.key
         let side:CGFloat = centered ? 50 : 44
         return Button {
-            engine.toggle()
+            guard phase == .active,key == engine.source?.key else { return }
+            engine.surfaceToggle(session:session)
             reveal()
         } label: {
             Image(systemName:pause ? "pause.fill" : "play.fill")
@@ -618,17 +688,21 @@ struct PlayerSurface: View {
                 .background(.black.opacity(centered ? 0.5 : 0),in:.circle)
                 .contentShape(Rectangle())
         }.accessibilityLabel(pause ? "暂停" : "播放").accessibilityIdentifier("pai-play")
+            .disabled(remote && engine.dlna.busy)
             .accessibilityFocused($focus).transition(.identity)
     }
     private func skipButton(forward:Bool) -> some View {
+        let session = engine.dlna.sessionID
+        let key = engine.source?.key
         let delta = forward ? forwardStep : -backStep
         let title = forward ? "快进 \(forwardStep) 秒" : "快退 \(backStep) 秒"
         return Button {
+            guard phase == .active,key == engine.source?.key,engine.surfaceSeekable else { return }
             reveal()
-            engine.seek(engine.clock + Double(delta))
+            engine.surfaceSeek(engine.surfaceClock + Double(delta),session:session)
         } label: {
             Label(title,systemImage:forward ? "goforward" : "gobackward")
-        }.accessibilityLabel(title)
+        }.accessibilityLabel(title).disabled(!engine.surfaceSeekable)
     }
     private func transportRow(centered:Bool) -> some View {
         HStack(spacing:centered ? 32 : 0) {
@@ -652,7 +726,7 @@ struct PlayerSurface: View {
         if engine.episodeGuide.available {
             Button("选集",action:parts).font(.caption.bold()).frame(minHeight:34)
         }
-        if expanded {
+        if expanded,!remote {
             Button { danmaku.toggle(); reveal() } label: {
                 Text("弹").font(.callout.bold()).opacity(danmaku ? 1 : 0.55)
             }.accessibilityLabel(danmaku ? "关闭弹幕" : "开启弹幕")
@@ -662,8 +736,9 @@ struct PlayerSurface: View {
         let bar = PlayerSurfacePolicy.BottomBar(placement,width:width,largeType:controlType >= .xxLarge)
         let hasQuality = SurfaceQualityMenu.available(engine)
         let full = expanded ? fullMenu(bar) : nil
-        let elapsed = Format.clock(Int(preview ?? engine.clock))
-        let stamp = elapsed + " / " + Format.clock(Int(engine.duration))
+        let elapsed = Format.clock(Int(preview ?? engine.surfaceClock))
+        let duration = remote && engine.surfaceDuration <= 0 ? "--:--" : Format.clock(Int(engine.surfaceDuration))
+        let stamp = elapsed + " / " + duration
         return HStack(spacing:width < 480 ? 4 : 9) {
             if bar.inlineSkips { transportRow(centered:false) }
             else if placement == .bottom { playButton(centered:false) }
@@ -675,7 +750,8 @@ struct PlayerSurface: View {
                 .accessibilityValue(Text(engine.surfaceSeekState))
                 #endif
             Spacer(minLength:0)
-            if bar.menu(hasActions:expanded || engine.episodeGuide.available || hasQuality) {
+            if bar.menuSkips || (bar.menuRate && !expanded && !remote) ||
+                (bar.menuActions && ((expanded && !remote) || engine.episodeGuide.available || (!expanded && hasQuality))) {
                 Menu {
                     if bar.menuSkips {
                         skipButton(forward:false)
@@ -683,30 +759,30 @@ struct PlayerSurface: View {
                     }
                     if bar.menuActions {
                         if engine.episodeGuide.available { Button("选集",action:parts) }
-                        if expanded { Toggle("弹幕",isOn:$danmaku) }
+                        if expanded,!remote { Toggle("弹幕",isOn:$danmaku) }
                         if !expanded { quality }
                     }
-                    if bar.menuRate,!expanded { RateAction(engine:engine) }
+                    if bar.menuRate,!expanded,!remote { RateAction(engine:engine) }
                 } label: { Image(systemName:"slider.horizontal.3").frame(width:40,height:44) }
                     .accessibilityLabel(bar.menuActions ? "进度与播放选项" : "快退和快进")
                     .accessibilityIdentifier("pai-playback-options")
             }
             if !bar.menuActions { partAndBulletActions }
             if full?.bottomQuality ?? !bar.menuActions { quality }
-            if full?.bottomSpeed ?? !bar.menuRate { RateAction(engine:engine).font(.footnote).fixedSize() }
+            if !remote,full?.bottomSpeed ?? !bar.menuRate { RateAction(engine:engine).font(.footnote).fixedSize() }
             button(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                    expanded ? "退出全屏" : "全屏播放") { if !expanded { portraitAction = false }; expanded.toggle() }
                 .accessibilityIdentifier("pai-expand")
         }
     }
     private func bubble(_ target: Double, size: CGSize) -> some View {
-        let delta = Int((target - engine.clock).rounded())
-        let chapter = ChapterBar.current(at:target,chapters:engine.chapters)
+        let delta = Int((target - engine.surfaceClock).rounded())
+        let chapter = remote ? nil : ChapterBar.current(at:target,chapters:engine.chapters)
         return VStack(spacing:4) {
-            if showShots,!engine.offline,filmstrip,size.height >= 206,let shots {
+            if !remote,showShots,!engine.offline,filmstrip,size.height >= 206,let shots {
                 ShotFilmstrip(shots:shots,target:target,width:min(860,max(1,size.width - 48)),
                               aspect:engine.videoPresentationAspect,loop:engine.abLoop)
-            } else if showShots, !engine.offline, size.height >= 260, let image = shots?.frame(at:target) {
+            } else if !remote,showShots, !engine.offline, size.height >= 260, let image = shots?.frame(at:target) {
                 ShotTile(frame:image,aspect:engine.videoPresentationAspect,available:size)
             }
             HStack(spacing:8) {
@@ -719,7 +795,7 @@ struct PlayerSurface: View {
                 Text(chapter.text).lineLimit(1).font(.caption)
             }
         }
-        .frame(maxWidth:filmstrip && shots != nil && size.height >= 206 ? min(860,max(1,size.width-48)) : 186).padding(9)
+        .frame(maxWidth:!remote && filmstrip && shots != nil && size.height >= 206 ? min(860,max(1,size.width-48)) : 186).padding(9)
         .playerMaterial(RoundedRectangle(cornerRadius:18,style:.continuous))
         .allowsHitTesting(false)
     }
@@ -728,7 +804,7 @@ struct PlayerSurface: View {
         let next:Media
     }
     private func endCard(_ size:CGSize) -> EndCard? {
-        guard !dismissed,!drawerOpen,preview == nil,engine.lastSponsorSkip == nil,
+        guard !remote,!dismissed,!drawerOpen,preview == nil,engine.lastSponsorSkip == nil,
               engine.jumpSuggestion == nil,engine.sponsorMarker == nil,!engine.inPictureInPicture,
               engine.customLoadingMessage == nil,(!showing || size.height >= 160),
               let left = VideoUpNext.seconds(position:engine.clock,duration:engine.duration,style:prompt),
@@ -741,7 +817,7 @@ struct PlayerSurface: View {
         let top:CGFloat = position == 2 ? 70 : 48
         let bottom:CGFloat = position == 2 ? 50 : 72
         return HStack(spacing:5) {
-            Button { engine.playFromDrawer(card.next) } label: {
+            Button { if !remote { engine.playFromDrawer(card.next) } } label: {
                 HStack(spacing:9) {
                     if expanded && !compact {
                         Cover(card.next.cover).frame(width:76,height:46).clipShape(.rect(cornerRadius:7))
@@ -764,7 +840,7 @@ struct PlayerSurface: View {
         .padding(.bottom,prompt == 2 ? (showing ? bottom : 12) : 0)
     }
     private func timeline(_ active:Bool,width:CGFloat = 0) -> some View {
-        let slot = ChapterBar.buttonWidth(width:width,choice:position,hasChapters:!engine.chapters.isEmpty,
+        let slot = ChapterBar.buttonWidth(width:width,choice:position,hasChapters:!remote && !engine.chapters.isEmpty,
                                           large:controlType >= .xxLarge)
         return HStack(spacing:6) {
             if active,slot > 0 {
@@ -812,9 +888,9 @@ struct PlayerSurface: View {
     }
     private func display(_ size:CGSize) -> some View {
         let card = endCard(size)
-        let placement = PlayerSurfacePolicy.playButton(ready:engine.ready,
-            loading:engine.customLoadingMessage != nil,
-            preview:preview != nil,feedback:engine.feedback != nil,expanded:expanded,hideCenter:hideCenter,
+        let placement = PlayerSurfacePolicy.playButton(ready:remote || engine.ready,
+            loading:loading,
+            preview:preview != nil,feedback:!remote && engine.feedback != nil,expanded:expanded,hideCenter:hideCenter,
             width:Double(size.width),height:Double(size.height),nextCard:card != nil,largeType:controlType.isAccessibilitySize)
         return ZStack {
             if showing {
@@ -853,9 +929,9 @@ struct PlayerSurface: View {
             hintVisible = false
         }
         .overlay(alignment:.bottomTrailing) {
-            if let next = engine.jumpSuggestion,preview == nil,engine.lastSponsorSkip == nil,
+            if !remote,let next = engine.jumpSuggestion,preview == nil,engine.lastSponsorSkip == nil,
                !engine.inPictureInPicture,next.time > engine.clock {
-                Button { engine.acceptJump(next) } label: {
+                Button { if !remote { engine.acceptJump(next) } } label: {
                     Label(next.label,systemImage:"forward.end.fill").font(.caption.bold()).lineLimit(1)
                         .padding(.horizontal,13).frame(height:35).background(.black.opacity(0.78),in:.capsule)
                 }.padding(.trailing,14).padding(.bottom,expanded ? 84 : 62)
@@ -863,7 +939,7 @@ struct PlayerSurface: View {
         }
     }
     @ViewBuilder private var restoreButton:some View {
-        if PlayerZoom.zoomed(engine.zoomScale),preview == nil,!drawerOpen,!engine.controlsLocked,
+        if !remote,PlayerZoom.zoomed(engine.zoomScale),preview == nil,!drawerOpen,!engine.controlsLocked,
            !engine.inPictureInPicture,engine.storyPrompt == nil,engine.ready {
             Button {
                 if let key = engine.source?.key { engine.restoreVideoFrame(for:key) }
@@ -911,7 +987,9 @@ struct PlayerSurface: View {
                 }
             }
             .overlay {
-                if preview == nil {
+                if preview == nil,remote,engine.surfaceBuffering {
+                    ProgressView().tint(.white).accessibilityLabel("电视缓冲中").allowsHitTesting(false)
+                } else if preview == nil,!remote {
                     PlayerFeedbackLayer(engine:engine)
                         .offset(y:showing && geo.size.height > 250 ? -57 : 0)
                 }
@@ -920,18 +998,24 @@ struct PlayerSurface: View {
             .shadow(color:.black.opacity(0.45),radius:2,y:1)
             .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:showing)
             .onChange(of:engine.controlsPulse) {
-                if visible && engine.playing && !voiceOver { visible = false } else { reveal() }
+                if visible && engine.surfacePlaying && !voiceOver { visible = false } else { reveal() }
             }
             .onChange(of:engine.ready) { reveal() }
             .onChange(of:focus) { if focus { reveal() } }
-            .onChange(of:engine.playing) { reveal() }
+            .onChange(of:engine.surfacePlaying) { reveal() }
+            .onChange(of:engine.dlna.sessionID) {
+                drag = nil
+                fineGuideVisible = false
+                offerFine = false
+                reveal()
+            }
             .onChange(of:expanded) {
                 if !expanded && !engine.verticalVideo { engine.resetZoom() }
                 reveal()
             }
             .onChange(of:preview != nil) {
                 if preview == nil { reveal() }
-                else if geo.size.height >= (filmstrip ? 206 : 260) { requestedShots = true }
+                else if !remote,geo.size.height >= (filmstrip ? 206 : 260) { requestedShots = true }
             }
             .task(id:"\(revision)-\(delay ?? -1)") {
                 guard let delay else { return }
@@ -943,7 +1027,7 @@ struct PlayerSurface: View {
                 do { try await Task.sleep(for:.seconds(FineScrubGuide.duration)) } catch { return }
                 if !Task.isCancelled { fineGuideVisible = false }
             }
-            .task(id:requestedShots && showShots) { await loadShots() }
+            .task(id:requestedShots && showShots && !remote) { if !remote { await loadShots() } }
         }
         .confirmationDialog("开启上滑精准时间轴？",isPresented:$offerFine,titleVisibility:.visible) {
             Button("开启") {
@@ -962,22 +1046,30 @@ struct FoldedPlayer: View {
     let unfold: () -> Void
     let close: () -> Void
     var body: some View {
+        let session = engine.dlna.sessionID
+        let key = engine.source?.key
         HStack(spacing:12) {
             Button(action:close) { Image(systemName:"chevron.left").frame(width:26,height:44) }.accessibilityLabel("返回")
             Button(action:unfold) {
                 HStack {
                     Image(systemName:"chevron.down")
                     VStack(alignment:.leading,spacing:3) {
-                        Text(engine.source?.title ?? "视频").font(.subheadline.bold()).lineLimit(1)
-                        Text(Format.clock(Int(engine.clock)) + " / " + Format.clock(Int(engine.duration)))
+                        if engine.dlna.active { CastSurfaceStatus(engine:engine) }
+                        else { Text(engine.source?.title ?? "视频").font(.subheadline.bold()).lineLimit(1) }
+                        let duration = session != nil && engine.surfaceDuration <= 0 ? "--:--" : Format.clock(Int(engine.surfaceDuration))
+                        Text(Format.clock(Int(engine.surfaceClock)) + " / " + duration)
                             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     Spacer()
                 }.contentShape(Rectangle())
             }.accessibilityLabel("展开播放器").accessibilityIdentifier("pai-unfold")
-            Button { engine.toggle() } label: {
-                Image(systemName:engine.toggleWillPause ? "pause.fill" : "play.fill").frame(width:44,height:44)
-            }.accessibilityLabel(engine.toggleWillPause ? "暂停" : "播放").accessibilityIdentifier("pai-fold-play")
+            Button {
+                guard key == engine.source?.key else { return }
+                engine.surfaceToggle(session:session)
+            } label: {
+                Image(systemName:engine.surfaceWillPause ? "pause.fill" : "play.fill").frame(width:44,height:44)
+            }.accessibilityLabel(engine.surfaceWillPause ? "暂停" : "播放").accessibilityIdentifier("pai-fold-play")
+                .disabled(session != nil && engine.dlna.busy)
         }.buttonStyle(.plain).padding(.horizontal,14).frame(maxHeight:.infinity)
             .background(Color.canvas)
     }
@@ -989,8 +1081,21 @@ struct PlayerChapters: View {
     @ScaledMetric(relativeTo:.subheadline) private var stripHeight:CGFloat = 64
     let engine: Transport
     let chapters: [Chapter]
-    private var active: Double? { ChapterBar.current(at:engine.clock,chapters:chapters)?.id }
+    private var active: Double? { ChapterBar.current(at:engine.surfaceClock,chapters:chapters)?.id }
+    private func select(_ chapter:Chapter,key:String?,session:UUID?) {
+        guard key != nil,key == engine.source?.key,session == engine.dlna.sessionID,
+              engine.chapters.contains(chapter) else { return }
+        if session != nil {
+            guard engine.surfaceSeekable,chapter.seek.isFinite,chapter.seek >= 0,
+                  chapter.seek < engine.surfaceDuration else { return }
+            engine.surfaceSeek(chapter.seek,session:session)
+        } else {
+            engine.jumpChapter(chapter)
+        }
+    }
     var body: some View {
+        let session = engine.dlna.sessionID
+        let key = engine.source?.key
         VStack(alignment:.leading,spacing:8) {
             HStack {
                 Label("视频章节",systemImage:"list.bullet.rectangle").font(.subheadline.weight(.semibold))
@@ -1004,9 +1109,10 @@ struct PlayerChapters: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment:.top,spacing:9) {
                         ForEach(chapters) { chapter in
-                            Button { engine.jumpChapter(chapter) } label: {
+                            Button { select(chapter,key:key,session:session) } label: {
                                 card(chapter,playing:active == chapter.id)
                             }.buttonStyle(.plain).id(chapter.id)
+                                .disabled(session != nil && (!engine.surfaceSeekable || chapter.seek >= engine.surfaceDuration))
                                 .accessibilityIdentifier("pai-chapter-card-\(Int(chapter.seek))")
                                 .accessibilityAddTraits(active == chapter.id ? .isSelected : [])
                         }
@@ -1021,11 +1127,14 @@ struct PlayerChapters: View {
         }
     }
     private func step(_ forward:Bool) -> some View {
-        let next = Chapter.adjacent(engine.clock,in:chapters,forward:forward)
-        return Button { if let next { engine.jumpChapter(next) } } label: {
+        let next = Chapter.adjacent(engine.surfaceClock,in:chapters,forward:forward)
+        let session = engine.dlna.sessionID
+        let key = engine.source?.key
+        return Button { if let next { select(next,key:key,session:session) } } label: {
             Image(systemName:forward ? "forward.end.fill" : "backward.end.fill")
                 .font(.footnote).frame(width:32,height:32)
-        }.disabled(next == nil).accessibilityLabel(forward ? "下一章" : "上一章")
+        }.disabled(next == nil || (session != nil && (!engine.surfaceSeekable || (next?.seek ?? 0) >= engine.surfaceDuration)))
+            .accessibilityLabel(forward ? "下一章" : "上一章")
             .accessibilityIdentifier(forward ? "pai-chapter-next" : "pai-chapter-previous")
     }
     private func card(_ chapter:Chapter, playing:Bool) -> some View {
@@ -1045,7 +1154,7 @@ struct PlayerChapters: View {
         .background(playing ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.09),in:.rect(cornerRadius:12))
         .overlay(alignment:.bottom) {
             if playing {
-                ProgressView(value:chapter.fraction(engine.clock)).padding(.horizontal,9).accessibilityHidden(true)
+                ProgressView(value:chapter.fraction(engine.surfaceClock)).padding(.horizontal,9).accessibilityHidden(true)
             }
         }
     }

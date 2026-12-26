@@ -18,6 +18,9 @@
 
 - 对照 §VideoPlayerOverlay.resolveCastPlayUrl§、§VideoCastPolicy§、§LocalProxyServer§ 和 §LocalDashManifestBuilder§，在电视专用单文件线路之外增加 DASH 选轨、MPD 生成与手机中转。已播放且同时含音视频的合规单文件允许在明确的线路缺失或网络故障时中转。区域、预览、DRM、拒绝投屏和登录错误不启用中转。中转只面向选定电视和本机接口，路径随会话生成，关闭后撤销。iOS 后台挂起和切换网络可能中断中转。未验证电视端兼容性、Range 请求、进退后台或实际清晰度切换。
 
+- §VideoPlayerOverlay§ 投屏播放状态已接到自定义播放控件、拖动、手势、章节、键盘、手柄与时间点分享。同一播放页的有效电视会话跟随换源，地址不变时不重复投送，改变时沿用电视的时间与播放状态。按 §SsdpDevicePresentationPolicy§ 对已收到广播但未取得描述的电视显示重试入口，补全设备信息后仍需用户确认。
+- 按 §CastLiveUpdateCoordinator§、§LiveUpdateActionReceiver§ 和 §LiveUpdatePolicy§ 的会话隔离与状态更新规则接入 iOS「正在播放」和系统播放、暂停、切换、停止指令。系统能否展示并控制已暂停本机音频的投屏会话有待真机验证。未移植 Android 通知样式，未添加后台保活。终端适配、自动重投、遥控时序和断线处理均未经运行验证。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
