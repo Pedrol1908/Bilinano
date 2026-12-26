@@ -59,7 +59,7 @@ struct LandscapeComments:View {
                     Divider()
                     ScrollView {
                         Discussion(subject:page.subject,seek:engine.seek,initial:page,
-                                   duration:Int(engine.duration),panel:true)
+                                   duration:Int(engine.duration),panel:true,commentCreator:engine.source?.mid ?? 0)
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .modifier(DiscussionPosition(memory:page,section:1,mediaKey:mediaKey,wide:true))

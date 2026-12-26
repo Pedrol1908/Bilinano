@@ -2533,5 +2533,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/PlaybackResumeFeedback.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/PartResumeNoticeChip.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackResumeNoticePolicyTest.kt"
+  ],
+  "VideoCommentSearchPolicy.swift VideoCommentSearch.swift Social.swift Discussion.swift PlaybackUI.swift PortraitComments.swift LandscapeComments.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyComponents.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ResponseModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentSearchLoader.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentSearchWorkGate.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentSearchSheet.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentSearchLoaderTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentSearchWorkGateTest.kt"
   ]
 }

@@ -79,6 +79,9 @@ struct Remark: Identifiable {
     let id, name, face, text, date: String
     var threadParent,threadRoot,threadDialog:String
     let translationAvailable:Bool
+    let createdAt:Int
+    let charged:Bool
+    let searchChildren:[Remark]
     let mid:Int
     var replies:Int
     let pictures: [String]
@@ -94,7 +97,8 @@ struct Remark: Identifiable {
         replies = min(Int.max - 1,max(replies,previews.count)) + 1
         previews = Array(([preview] + previews).prefix(10))
     }
-    init?(_ raw: Wire) {
+    init?(_ raw: Wire) { self.init(raw,inline:true) }
+    private init?(_ raw:Wire,inline:Bool) {
         id = raw.first("rpid_str","rpid")
         threadParent = raw.first("parent_str","parent").trimmed
         threadRoot = raw.first("root_str","root").trimmed
@@ -116,6 +120,11 @@ struct Remark: Identifiable {
         pictures = photos.prefix(9).map { $0.0 }
         singleAspect = photos.first?.1 ?? (4.0/3)
         likes = raw["like"].int
+        createdAt = raw["ctime"].int
+        charged = !raw["reply_control"]["charged_desc"].text.trimmed.isEmpty ||
+            raw["card_label"].list.contains { $0["text_content"].text.contains("充电") }
+        // Keep only one level. Child previews cannot recursively expand the response.
+        searchChildren = inline ? raw["replies"].list.prefix(10).compactMap { Remark($0,inline:false) } : []
         liked = raw["action"].int == 1
         disliked = raw["action"].int == 2
         content = CommentContent(raw)

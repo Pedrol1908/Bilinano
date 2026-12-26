@@ -119,6 +119,8 @@
 
 - 按 `PlaybackResumeNoticePolicy`、`PlaybackResumeFeedback` 与 `PartResumeNoticeChip` 实现保存位置到达提示和上次观看分 P。仅在视频可播放且主轨实际时间接近恢复目标时提示，默认 2 秒。跨分 P 提示默认 5 秒，按播放令牌、账号、BV 与 CID 限制，关闭后迟到的元数据不能覆盖。云端历史账号分离时不从主账号读取分 P 提示。同步、辅助功能、遮挡与跳转待测。
 
+- 按 `CommentSearchLoader`、`CommentSearchWorkGate` 和 `CommentSearchSheet` 补视频评论搜索。沿用 iOS 的账号隔离 REST 页码，保留置顶、热评和内嵌回复，按屏蔽规则过滤。离开前台或查看结果时取消补拉，返回续读未完成页；关闭搜索释放结果。重复页、请求失败、计数不足和上限显示部分结果。上游 gRPC 游标、全部过滤折叠语义和动态变化中的评论总量仍有差异。未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

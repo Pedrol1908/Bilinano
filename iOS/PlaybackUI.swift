@@ -3695,7 +3695,7 @@ struct DetailPlayer: View {
                     if let page = fullscreenCommentPage {
                         ScrollView {
                             Discussion(subject:page.subject,seek:{ [session = engine.dlna.sessionID] time in engine.surfaceSeek(time,session:session) },initial:page,
-                                duration:Int(engine.duration),panel:true)
+                                duration:Int(engine.duration),panel:true,commentCreator:entry.mid)
                         }
                         .modifier(DiscussionPosition(memory:page,section:1,mediaKey:entry.key,wide:true))
                         .navigationTitle("视频评论").navigationBarTitleDisplayMode(.inline)
@@ -4399,7 +4399,7 @@ struct DetailPlayer: View {
                     if area == 1 && entry.aid > 0 && !engine.offline {
                         if !entryWork.stagger || (entryWork.commentsReady && currentDiscussion != nil) {
                             Discussion(subject:Subject(id:String(entry.aid),type:1),seek:{ [session = engine.dlna.sessionID] time in engine.surfaceSeek(time,session:session) },
-                                initial:currentDiscussion,duration:Int(engine.duration),picture:engine.inPictureInPicture)
+                                initial:currentDiscussion,duration:Int(engine.duration),picture:engine.inPictureInPicture,commentCreator:entry.mid)
                                 .id(entry.key + library.historyScope.session.uuidString)
                         } else if engine.error != nil && !engine.detailConfirmed {
                             Empty("无法获取视频信息")

@@ -435,6 +435,8 @@ struct Discussion: View {
         guard let dialogVisit else { return true }
         return dialogVisit.key.matches(floor) && dialogCurrent?() == true
     }
+    var commentCreator = 0
+    @State private var searchingComments = false
     @State private var openedThread: Remark?
     private func openThread(_ item:Remark) {
         guard canAct,!working,target == nil else { return }
@@ -763,7 +765,7 @@ struct Discussion: View {
     @FocusState private var editing: Bool
     private var blocksDetailReturn:Bool {
         editing || replyEditing || working || pictures.loading || !pictures.photos.isEmpty || !draft.trimmed.isEmpty ||
-            openedThread != nil || conversation != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
+            searchingComments || openedThread != nil || conversation != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
     }
     var body: some View {
         let filter = LocalCommentFilter(LocalCommentRules.read(commentRules))
@@ -792,6 +794,12 @@ struct Discussion: View {
                     else { Text("对话").font(.headline) }
                 } else if !panel { Text(root == nil ? "评论" : "回复").font(.headline) }
                 Spacer()
+                if videoActions,root == nil,videoPage != nil,!privateComments {
+                    Button { editing = false; searchingComments = true } label: {
+                        Image(systemName:"magnifyingglass").frame(width:34,height:34)
+                    }.disabled(working || picture || !canAct)
+                    .accessibilityLabel("搜索本视频评论").accessibilityIdentifier("video-comment-search")
+                }
                 Button { showRules = true } label: {
                     Image(systemName:"line.3.horizontal.decrease.circle").frame(width:34,height:34)
                 }.accessibilityLabel("评论屏蔽")
@@ -898,6 +906,19 @@ struct Discussion: View {
                 enhancedIDs = ids
             }
         }
+        .sheet(isPresented:$searchingComments) {
+            if let page = videoPage,root == nil,!privateComments {
+                VideoCommentSearch(page:page,creator:commentCreator,duration:duration,current:{
+                    searchingComments && !picture && canAct && videoPage === page
+                },seek:{ time in
+                    guard canAct,videoPage === page,!picture else { return }
+                    searchingComments = false
+                    seek?(time)
+                }).id(ObjectIdentifier(page))
+            }
+        }
+        .onChange(of:listKey) { searchingComments = false }
+        .onChange(of:picture || !canAct || privateComments) { if picture || !canAct || privateComments { searchingComments = false } }
         .sheet(item:$conversation) { visit in conversationSheet(visit) }
         .interactiveDismissDisabled(dialogVisit != nil && working)
         .onChange(of:privateComments) { conversation = nil }

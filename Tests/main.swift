@@ -13029,5 +13029,30 @@ private func checkResumeMessages() {
 }
 checkResumeMessages()
 
+
+
+func checkVideoCommentSearch() {
+    typealias Search = VideoCommentSearchPolicy
+    var search = Search(seed:[])
+    let child:[String:Any] = ["rpid":2,"root":1,"member":["mid":40,"uname":"Example"],
+        "content":["message":"第二条"],"ctime":9,"card_label":[["text_content":"充电"]]]
+    let parent:[String:Any] = ["rpid":1,"member":["mid":30,"uname":"UP"],
+        "content":["message":"example"],"ctime":4,"like":5,"count":1,"replies":[child]]
+    let raw = Wire(["top":["upper":parent],"replies":[parent],"page":["count":1,"size":20]])
+    search.accept(raw,for:.init(root:nil,page:1))
+    check(search.next == .init(root:"1",page:1) && search.count == 2,"search deduplicates pinned rows and keeps inline replies")
+    let filter = LocalCommentFilter(LocalCommentRules.read(Data()))
+    let result = search.results(" EXample ",scope:.all,sort:.recent,mid:30,filter:filter)
+    check(result.map(\.id) == ["2","1"] && result.first?.root.id == "1","body and author matches share stable floor anchors")
+    check(search.results("example",scope:.creator,sort:.likes,mid:30,filter:filter).map(\.id) == ["1"],"search only uploader")
+    check(search.results("example",scope:.charged,sort:.likes,mid:30,filter:filter).map(\.id) == ["2"],"charged card label")
+    search.accept(Wire(["replies":[child],"page":["count":1]]),for:.init(root:"1",page:1))
+    check(search.end == .finished && search.count == 2,"search deduplicates repeated inline reply")
+    var bounded = Search(seed:[],limit:1)
+    bounded.accept(raw,for:.init(root:nil,page:1))
+    check(bounded.end == .budget && bounded.count == 2,"bounded search leaves partial results intact")
+}
+checkVideoCommentSearch()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
