@@ -28,7 +28,34 @@ enum PortraitMainPlayerSyncPolicy {
         }
     }
 
-    // Standalone pager. The detail player has already relinquished its seat.
+    // One presentation at a time may borrow the detail player's transport.
+    // The renderer can change and the pager can load another video. On return,
+    // compare with the *committed* snapshot, not the original entry route.
+    struct Loan:Equatable,Sendable {
+        let id:UUID
+        let scope:HistoryScope
+        let seat:UUID
+        init(_ visit:Visit) { id = visit.id; scope = visit.scope; seat = visit.seat }
+        func owns(_ visit:Visit,scope current:HistoryScope,user:Int?,seat token:UUID) -> Bool {
+            id == visit.id && scope == visit.scope && token == seat &&
+                visit.accepts(current,user:user,seat:token)
+        }
+        func matches(_ snapshot:Snapshot,source:Media?) -> Bool {
+            guard let source,snapshot.item.cid > 0,snapshot.accepts(source),
+                  source.interactive != true,source.episodeRestriction == nil else { return false }
+            return snapshot.item.aid <= 0 || source.aid <= 0 || source.aid == snapshot.item.aid
+        }
+        // A feed recommendation may have no CID until the metadata arrives.
+        // A resolved part always takes precedence over the entry request.
+        static func ownsSlot(_ slot:Media,resolved:Int?,source:Media?,original:Media?) -> Bool {
+            guard let source,source.bv == slot.bv,!slot.bv.isEmpty,source.episode == 0 else { return false }
+            let expected = slot.cid > 0 ? slot.cid : (resolved ?? 0)
+            if expected > 0 { return source.cid == expected }
+            return original?.key == slot.key
+        }
+    }
+
+    // The detail player has already relinquished its seat.
     // Keeping this record non-observable avoids invalidating the entire detail
     // hierarchy on every AVPlayer tick. Each presentation owns a fresh record.
     final class Visit:Identifiable {
@@ -39,6 +66,8 @@ enum PortraitMainPlayerSyncPolicy {
         private(set) var author:Media?
         private(set) var finished = false
         private(set) var dismissed = false
+        private(set) var shared = false
+        func markShared() { if !finished { shared = true } }
         init?(_ item:Media,position:Double,play:Bool,scope:HistoryScope,seat:UUID) {
             guard let initial = Snapshot(item,position:position,play:play),initial.seconds != nil,
                   item.interactive != true else { return nil }

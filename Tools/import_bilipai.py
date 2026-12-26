@@ -356,6 +356,7 @@ ports["BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSetting
 ports["DanmakuComposerPolicy.swift LandscapeDanmakuComposer.swift PlayerTools.swift PlayerSurface.swift PlaybackUI.swift"] = "LandscapeDanmakuComposer PlainLandscapeDanmakuComposer DanmakuSendDialog DanmakuComposerPolicy VideoPlayerOverlay VideoPlaybackViewModel DanmakuRepository ApiClient SendDanmakuResponse"
 ports["EpisodeSheetPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift Network.swift"] = "EpisodeSheetLayoutPolicy PlayerEpisodeMenuPolicy EpisodeSelectionSheet PlayerEpisodeMenu CollectionSheet CollectionEpisodeAccessPolicy SharedContentRepository EpisodeListNavigationActions"
 ports["SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift Danmaku.swift Transport.swift"] = "SpecialDanmakuSource SpecialDanmakuIndexReader SpecialDanmakuWindow DanmakuProto DanmakuManager"
+ports["PortraitMainPlayerSyncPolicy.swift Transport.swift ShortVideo.swift PlaybackUI.swift"] = "PortraitDetailPresentationPolicy VideoDetailScreenStateHolder PortraitMainPlayerSyncPolicy PortraitVideoPager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -363,6 +364,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PortraitMainPlayerSyncPolicy.swift Transport.swift ShortVideo.swift PlaybackUI.swift": ["PortraitDetailPresentationPolicyTest", "PortraitMainPlayerSyncPolicyTest"],
     "SpecialDanmakuPolicy.swift SpecialDanmakuSource.swift Danmaku.swift Transport.swift": ["SpecialDanmakuIndexReaderTest", "SpecialDanmakuWindowTest"],
     "EpisodeSheetPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift Network.swift": ["EpisodeSheetLayoutPolicyTest", "PlayerEpisodeMenuPolicyTest", "PlayerEpisodeMenuUiTest"],
     "DanmakuComposerPolicy.swift LandscapeDanmakuComposer.swift PlayerTools.swift PlayerSurface.swift PlaybackUI.swift": ["DanmakuComposerPolicyTest", "DanmakuComposerUiRegressionTest"],

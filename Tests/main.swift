@@ -12159,5 +12159,49 @@ func specialSources890() {
 }
 specialSources890()
 
+
+// PortraitMainPlayerSyncPolicyTest / PortraitVideoPager shared-player entry.
+func checkPortraitHandoff891() {
+    typealias Sync = PortraitMainPlayerSyncPolicy
+    let scope = HistoryScope(primary:41),seat = UUID()
+    guard var a = Media(Wire(["bvid":"BV1234567890","cid":10,"aid":88] as [String:Any])),
+          var b = Media(Wire(["bvid":"BV1234567891","cid":20,"aid":89] as [String:Any])),
+          let visit = Sync.Visit(a,position:12.25,play:false,scope:scope,seat:seat),
+          let replacement = Sync.Visit(a,position:12.25,play:false,scope:scope,seat:seat) else {
+        check(false,"portrait shared player fixtures")
+        return
+    }
+    let loan = Sync.Loan(visit)
+    check(loan.owns(visit,scope:scope,user:41,seat:seat),"portrait exact presentation owns shared transport")
+    check(!loan.owns(replacement,scope:scope,user:41,seat:seat) &&
+          !loan.owns(visit,scope:scope,user:41,seat:UUID()) &&
+          !loan.owns(visit,scope:HistoryScope(primary:41),user:41,seat:seat) &&
+          !loan.owns(visit,scope:scope,user:42,seat:seat),"portrait late callback cannot release another visit or account")
+    visit.markShared()
+    check(visit.shared && loan.matches(visit.snapshot,source:a) && !visit.snapshot.play,
+          "portrait paused same video remains eligible")
+    var unbound = a
+    unbound.cid = 0
+    check(Sync.Loan.ownsSlot(a,resolved:10,source:a,original:unbound),
+          "portrait confirmed detail CID wins over original recommendation with no CID")
+    check(Sync.Loan.ownsSlot(unbound,resolved:nil,source:a,original:unbound) &&
+          !Sync.Loan.ownsSlot(unbound,resolved:11,source:a,original:unbound),
+          "portrait unresolved slot can acquire current media, conflicting part cannot")
+    a.cid = 11
+    check(!loan.matches(visit.snapshot,source:a),"portrait different part cannot reuse old snapshot")
+    visit.select(b,part:20,position:0,play:true)
+    visit.observe(b,position:4.75,play:true,final:true)
+    visit.dismiss()
+    check(loan.matches(visit.snapshot,source:b) && !loan.matches(visit.snapshot,source:a) &&
+          visit.snapshot.seconds == 4.75 && visit.snapshot.play,"portrait committed switched video returns without old seek")
+    b.aid = 90
+    check(!loan.matches(visit.snapshot,source:b),"portrait rejects contradictory video IDs")
+    unbound.bv = b.bv
+    if let unresolved = Sync.Snapshot(unbound,position:nil,play:true) {
+        check(!loan.matches(unresolved,source:b),"portrait unresolved exit requires exact recovery")
+    } else { check(false,"portrait unresolved fixture") }
+}
+checkPortraitHandoff891()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

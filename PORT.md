@@ -75,7 +75,7 @@
 
 - 按 `DanmakuTypeFilterPolicy`、`DanmakuComposerPolicy`、`DanmakuColorOptions` 和 `DanmakuViewportPolicy`，将渐变标记接入解码、显示、彩色过滤、发送面板和本地回显。新增竖屏弹幕区域选择。实际会员资格、渐变渲染、缩放后区域及真实发送均待测。
 
-- 对应 `PortraitMainPlayerSyncPolicy`、`PortraitProgressSyncPolicy` 和 `PortraitDetailSheet`，普通详情与竖屏流之间传递当前 BV、CID、秒级进度和播放意图。进出先释放当前双轨，再交给另一播放页。进度按切页、暂停和退出更新，账号改变时丢弃旧响应。采用独立播放实例，切换仍需重新加载。未实现共用 AVPlayer 的无缝接力，返回路径、画面和声音连续性待测。
+- 对应 `PortraitMainPlayerSyncPolicy`、`PortraitProgressSyncPolicy` 和 `PortraitDetailSheet`，普通详情与竖屏流之间传递当前 BV、CID、秒级进度和播放意图。对应 `PortraitDetailPresentationPolicy` 的共享路径，播放就绪且允许移动画面时，详情和竖屏复用同一 Transport 及现有音视频轨。用本次访问标识限制旧界面回调，返回时按最终 BV、CID、账号与播放归属决定是否可直接收回，无法移交时沿用快照恢复。独立竖屏入口保持原有流程。返回路径、画面首帧和声音连续性待测。
 
 - `BpxSandboxRuntime`、`BpxPlayerTrackMergePolicy` 与 `DanmakuManager` 的播放轨道入口已接入普通和竖屏视频。内置简介脚本默认关，每份结果至多读取 64 个章节标记、1500 条字幕和 2500 条弹幕。保留官方章节及用户字幕选择，不给插件弹幕赋予服务端互动身份。换分 P 或切换互动节点时取消旧任务，无痕和锁定时不启动扩展。仅支持本机离线元数据权限和节选的清单格式，联网弹幕和完整 BPX 宿主仍缺。尚未编译运行。
 

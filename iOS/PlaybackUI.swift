@@ -3453,7 +3453,9 @@ struct DetailPlayer: View {
             await engine.loadHeat(custom && playerHeat ? engine.heatKey : "")
         }
         .onReceive(NotificationCenter.default.publisher(for:.sponsorChanged)) { _ in engine.refreshSponsor() }
-        .onChange(of:editing) { engine.interacting = editing }
+        .onChange(of:editing) {
+            if portraitPending?.shared != true { engine.interacting = editing }
+        }
         .onChange(of:activeBulletWeight > 0) { engine.refreshBulletWeights() }
         .onChange(of:entry.id) {
             drawerOpen = false; relatedError = nil; area = 0
@@ -3474,6 +3476,15 @@ struct DetailPlayer: View {
             engine.recommendations = []
             commentsOpen = false
             departure.cancel()
+            if let visit = portraitPending,visit.shared {
+                visit.finish()
+                engine.discardPortrait(visit)
+                portraitCover = nil
+                portraitPending = nil
+                portraitSubject = nil
+                close()
+                return
+            }
             if heldParent != nil || !engine.reloadAfterLogin() { close() }
         }
         .onDisappear(perform:leavePlaybackSession)
@@ -3800,7 +3811,8 @@ struct DetailPlayer: View {
             .fullScreenCover(item:$portraitCover,onDismiss:portraitDidDismiss) { visit in
                 NavigationStack {
                     PrivacyGate {
-                        StoryFeed(seed:visit.snapshot.item,mainVisit:visit,finishMainVisit:{
+                        StoryFeed(seed:visit.snapshot.item,mainVisit:visit,
+                                  sharedPlayer:visit.shared ? engine : nil,finishMainVisit:{
                             guard portraitCover?.id == visit.id else { return }
                             portraitCover = nil
                         }).id(visit.id)
@@ -3816,7 +3828,11 @@ struct DetailPlayer: View {
                 }.interactiveDismissDisabled()
             }
             .onChange(of:library.privacy.locked) {
-                if !library.privacy.locked,portraitPending != nil { enterPlayback() }
+                if library.privacy.locked,let visit = portraitPending,visit.shared {
+                    visit.finish()
+                    engine.discardPortrait(visit)
+                    if portraitCover?.id == visit.id { portraitCover = nil }
+                } else if !library.privacy.locked,portraitPending != nil { enterPlayback() }
             }
             .onChange(of:phase) {
                 if phase == .active,portraitPending != nil { enterPlayback() }
@@ -3887,20 +3903,26 @@ struct DetailPlayer: View {
     @discardableResult private func enterPortraitFeed() -> Bool {
         guard canEnterPortraitFeed,let current = engine.source,
               let visit = PortraitMainPlayerSyncPolicy.Visit(current,position:engine.clock,
-                  play:engine.relatedPlaybackIntent,scope:library.historyScope,seat:token),
-              engine.seat.leave(token,to:nil) else { return false }
-        // Preserve the user's play/pause intent before relinquishing both tracks.
-        // Do not let the disappearing detail host route itself into a mini player.
+                  play:engine.relatedPlaybackIntent,scope:library.historyScope,seat:token) else { return false }
+        // Both paths relinquish the seat before the parent can disappear.
+        // Unstable, external or unsupported outputs retain the snapshot path.
+        if !engine.lendToPortrait(visit) {
+            guard engine.seat.leave(token,to:nil) else { return false }
+            engine.stop()
+        }
         portraitSubject = current
         portraitPending = visit
-        engine.stop()
         portraitCover = visit
         return true
     }
     private func portraitDidDismiss() {
         guard let visit = portraitPending,portraitCover == nil else { return }
         visit.dismiss()
+        if visit.author != nil || library.privacy.locked || phase != .active {
+            engine.discardPortrait(visit)
+        }
         guard visit.accepts(library.historyScope,user:library.account?.id,seat:token) else {
+            engine.discardPortrait(visit)
             portraitPending = nil
             portraitSubject = nil
             return
@@ -3947,20 +3969,27 @@ struct DetailPlayer: View {
     private func screen(_ landscape:Bool,covered:Bool) -> some View {
         ZStack {
             Color.black
-            NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded,portraitAction:portraitAction,
-                         bulletHost:BulletHostState(covered:covered,background:phase == .background,
-                                                   dragging:returningVideo,removing:leavingDetail),
-                         windowSwipe:windowGesture(landscape:landscape,covered:covered),windowMove:windowMove,
-                         inlineSpeed:allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
-                            !covered && !expanded && !returningVideo && phase == .active &&
-                            library.activeVideo === engine && engine.seat.detail == token,
-                         basInput:custom && !showingBas && allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
-                            !covered && !returningVideo && phase == .active && !drawerOpen &&
-                            library.activeVideo === engine && engine.seat.detail == token,askBas:askBas)
-                .id(custom)
-                .onGeometryChange(for:Bool.self) { $0.size.width > 1 && $0.size.height > 1 } action: {
-                    if $0 { entryPlayerPlaced = true }
-                }
+            // A covered SwiftUI host may stay mounted. Detach it completely
+            // during a loan so returning creates a fresh output coordinator.
+            if portraitPending?.shared != true {
+                NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded,portraitAction:portraitAction,
+                             bulletHost:BulletHostState(covered:covered,background:phase == .background,
+                                                       dragging:returningVideo,removing:leavingDetail),
+                             windowSwipe:windowGesture(landscape:landscape,covered:covered),windowMove:windowMove,
+                             inlineSpeed:allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
+                                !covered && !expanded && !returningVideo && phase == .active &&
+                                library.activeVideo === engine && engine.seat.detail == token,
+                             basInput:custom && !showingBas && allowsDetailInput && (area != 1 || !commentSuppressesReturn) &&
+                                !covered && !returningVideo && phase == .active && !drawerOpen &&
+                                library.activeVideo === engine && engine.seat.detail == token,askBas:askBas)
+                    .id(custom)
+                    .onGeometryChange(for:Bool.self) { $0.size.width > 1 && $0.size.height > 1 } action: {
+                        if $0 { entryPlayerPlaced = true }
+                    }
+            }
+            if portraitPending?.shared == true || engine.awaitingPortraitOutput {
+                Cover(entry.cover).allowsHitTesting(false)
+            }
             if custom && !engine.inPictureInPicture && !engine.controlsLocked && engine.storyPrompt == nil {
                 if engine.error == nil {
                     PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,
@@ -4427,6 +4456,7 @@ struct DetailPlayer: View {
             guard portraitCover == nil,visit.dismissed,phase == .active,!library.privacy.locked,
                   !library.showLogin,descriptionRoute == nil else { return }
             guard visit.accepts(library.historyScope,user:library.account?.id,seat:token) else {
+                engine.discardPortrait(visit)
                 portraitPending = nil
                 portraitSubject = nil
                 close()
@@ -4440,6 +4470,23 @@ struct DetailPlayer: View {
             }
             guard visit.canRestore(visible:entryShown,active:phase == .active,
                                    external:descriptionRoute != nil,locked:library.privacy.locked) else { return }
+            if visit.shared {
+                if engine.reclaimPortrait(visit,seat:token) {
+                    portraitSubject = engine.source ?? visit.snapshot.item
+                    portraitPending = nil
+                    miniRequest = nil
+                    engine.interacting = editing
+                    return
+                }
+                // Never take a newer detail, mini player or PiP away from
+                // another playback owner while falling back to exact resume.
+                engine.discardPortrait(visit)
+                if let active = library.activeVideo,active !== engine {
+                    portraitPending = nil
+                    close()
+                    return
+                }
+            }
             guard library.mini == nil,library.pictureOwner == nil,engine.seat.floating == nil,
                   engine.seat.detail == nil,engine.original == nil else {
                 portraitPending = nil

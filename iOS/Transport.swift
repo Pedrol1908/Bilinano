@@ -1858,6 +1858,76 @@ private final class StereoTap {
     // The standalone vertical pager owns its queue. Never dispatch a page
     // completion to the detail player's playlist or related-video drawer.
     @ObservationIgnored var portraitPager = false
+    private(set) var portraitLoan:PortraitMainPlayerSyncPolicy.Loan?
+    private(set) var awaitingPortraitOutput = false
+
+    private func shareablePortraitSession(_ visit:PortraitMainPlayerSyncPolicy.Visit,
+                                          loan:PortraitMainPlayerSyncPolicy.Loan) -> Bool {
+        guard let library,library.ready,library.activeVideo === self,library.mini == nil,
+              library.pictureOwner == nil,!library.privacy.locked,!library.showLogin,
+              historyScope == library.historyScope,owner == library.account?.id,
+              loan.owns(visit,scope:library.historyScope,user:owner,seat:visit.seat),
+              loan.matches(visit.snapshot,source:source),original != nil,seat.floating == nil,
+              detailConfirmed,ready,firstFrame,!busy,error == nil,!live,!offline,!audioOnly,
+              !storySwitching,storyPrompt == nil,!controlsLocked,!changingLanguage,
+              !awaitingSound,!interruption.active,displacedIntent == nil,
+              !inPictureInPicture,!requestingPicture,!inFullScreen,!usingProjection,
+              !player.isExternalPlaybackActive,!dlna.active,!dlna.busy,
+              !checkingMP4,choosingCDN == nil,canReplaceCDN,quality != 125,quality != 126,
+              playlist.isEmpty,!watchLater,countdown == nil,!afterCurrent else { return false }
+        return true
+    }
+    private func movePortraitOutput() {
+        // Only relinquish the old AVKit output. Retain the AVPlayerItem,
+        // auxiliary audio player, time observers and Now Playing session.
+        if let display,display.player === player { display.player = nil }
+        display = nil
+        surfaceWatch = SurfaceWatch()
+        awaitingPortraitOutput = true
+        releaseSpeed(force:true)
+        dragPreview = nil
+        selectedBullet = nil
+        portraitClean = false
+        portraitEnd = nil
+        interacting = false
+        invalidateFoldPause()
+        updateNowPlaying()
+    }
+    func lendToPortrait(_ visit:PortraitMainPlayerSyncPolicy.Visit) -> Bool {
+        let loan = PortraitMainPlayerSyncPolicy.Loan(visit)
+        guard !portraitPager,portraitLoan == nil,!visit.finished,!visit.shared,
+              shareablePortraitSession(visit,loan:loan),canMovePortraitOutput(for:visit.snapshot.item.key),
+              seat.leave(visit.seat,to:nil) else { return false }
+        cancelPreheat()
+        visit.markShared()
+        portraitLoan = loan
+        portraitPager = true
+        movePortraitOutput()
+        return true
+    }
+    func reclaimPortrait(_ visit:PortraitMainPlayerSyncPolicy.Visit,seat token:UUID) -> Bool {
+        guard visit.shared,visit.dismissed,let loan = portraitLoan,loan.id == visit.id,
+              token == loan.seat,seat.detail == nil,portraitPager,visit.author == nil,
+              shareablePortraitSession(visit,loan:loan),visit.snapshot.play == relatedPlaybackIntent else { return false }
+        portraitLoan = nil
+        stopPortraitWindow()
+        portraitPager = false
+        seat.enter(token)
+        movePortraitOutput()
+        // A new page may already have rendered in the pager. Its queue
+        // revision is still pending because the pager owns its own sequence.
+        confirmDrawerSelection()
+        return true
+    }
+    func discardPortrait(_ visit:PortraitMainPlayerSyncPolicy.Visit) {
+        guard portraitLoan?.id == visit.id else { return }
+        portraitLoan = nil
+        portraitPager = false
+        stopPortraitWindow()
+        guard seat.detail == nil,seat.floating == nil,!inPictureInPicture,!requestingPicture,
+              library?.pictureOwner?.delegate.engine !== self else { return }
+        stop()
+    }
     var portraitTap:UInt = 0
     var portraitClean = false
     var ownsVideoEnhancement:Bool {
@@ -3531,7 +3601,10 @@ private final class StereoTap {
                 (view?.bounds.width ?? 0) > 1 && (view?.bounds.height ?? 0) > 1 && view?.isHidden != true
             let attached = display.player === player
             let rendered = attached && main.status == .readyToPlay && size.width > 0 && size.height > 0 && display.isReadyForDisplay
-            if visible && rendered { updateBulletPlacement(display) }
+            if visible && rendered {
+                if awaitingPortraitOutput { awaitingPortraitOutput = false }
+                updateBulletPlacement(display)
+            }
             #if DEBUG && targetEnvironment(simulator)
             if surfaceProbeEnabled {
                 updateSurfaceProbe(rendered:visible && rendered)
@@ -5556,6 +5629,7 @@ private final class StereoTap {
         }
     }
     func stop() {
+        if portraitLoan != nil { portraitLoan = nil; portraitPager = false }
         stopPortraitWindow()
         missingMedia = MissingMediaFiles()
         backgroundChoices.clear()
@@ -5578,6 +5652,9 @@ private final class StereoTap {
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false) {
+        // A new committed page uses the ordinary firstFrame gate. Its loan
+        // survives start(), and is retired only by reclaim, discard or stop.
+        awaitingPortraitOutput = false
         clearPlayerExtensions()
         clearCastUpdate(keep:keepingReceiver)
         removeStereoTap()
