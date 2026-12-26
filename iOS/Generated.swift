@@ -164,6 +164,7 @@ struct Endpoint: Sendable {
     static let sendDanmaku = Endpoint(url: "https://api.bilibili.com/x/v2/dm/post", post: true)
     static let recallDanmaku = Endpoint(url: "https://api.bilibili.com/x/dm/recall", post: true)
     static let likeDanmaku = Endpoint(url: "https://api.bilibili.com/x/v2/dm/thumbup/add", post: true)
+    static let gradeDanmaku = Endpoint(url: "https://api.bilibili.com/x/v2/dm/command/grade/post", post: true)
     static let getDanmakuThumbupStats = Endpoint(url: "https://api.bilibili.com/x/v2/dm/thumbup/stats", post: false)
     static let reportDanmaku = Endpoint(url: "https://api.bilibili.com/x/dm/report/add", post: true)
     static let addDanmakuFilterRule = Endpoint(url: "https://api.bilibili.com/x/dm/filter/user/add", post: true)

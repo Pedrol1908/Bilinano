@@ -101,7 +101,7 @@ getReplyFeed getAtFeed getLikeFeed getSystemNotices getSessions fetchSessionMsgs
 getReplyReply addReply uploadCommentImage uploadPrivateMessageImage likeReply hateReply deleteReply getDynamicDetail getDynamicDetailFallback likeDynamic repostDynamic createFeedDynamic deleteDynamic getUserDynamicFeed getTopicFeed getTopicDetail
 getFollowings getFollowers getRelation getRelationStat getRelationBlacks modifyRelation getSpaceInfo getSpaceAggregate getUpowerRank getMemberGuard getSpaceMedalWall getSeasonsSeriesList getSeasonArchives getSeriesArchives getLikedVideos getCollectedFavFolders getMyFollowBangumi followBangumi unfollowBangumi updateBangumiFollowStatus updateBangumiFollowStatusBatch getBangumiShortReviews getBangumiLongReviews getTimeline getPopularPreciousVideos getWeeklySeriesList getWeeklySeriesVideos getLegacyRegionVideos getLiveAreaList getLiveSecondAreaList getFollowedLive getLiveMatchSchedule getMatchInfo getLiveMatchGames getPgcRanking getPgcSeasonRanking
 getFavoriteSeasonList favoriteSeason unfavoriteSeason
-reportHeartbeat reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo coinVideoApp getAiConclusion sendDanmaku recallDanmaku likeDanmaku getDanmakuThumbupStats reportDanmaku addDanmakuFilterRule getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
+reportHeartbeat reportHistory deleteHistoryItem getHistoryShadow setHistoryShadow getVideoRelation coinVideo coinVideoApp getAiConclusion sendDanmaku recallDanmaku likeDanmaku gradeDanmaku getDanmakuThumbupStats reportDanmaku addDanmakuFilterRule getLiveDanmakuHistory getDanmuInfoWbi sendLiveDanmaku clickLikeLiveRoom getLiveRoomInit getLiveVotePanel getLiveVoteHistory getVideoTags getOnlineCount getVideoshot getPbpData
 searchArticle searchTopic searchMentionUsers searchDynamicPublishTopics getEmotes getStoryFeed getSpaceArticleList getSpaceAudioList getSongInfo getSongStream getSongLyric getBgmMultipleMusic getBgmDetail getBgmRecommendList getArticleView getArticleInfo getCollection likeArticle addFavorite removeFavorite
 getSpacePrivacy updateSpacePrivacy createFavFolder editFavFolder deleteFavFolders getFavFolderInfo
 getMsgDnd getSessionPushSetting setMsgDnd setPushSetting setTop getReplyDetail
@@ -329,6 +329,8 @@ ports["PlayerDLNAProtocolPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel
 ports["InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift ChapterControls.swift Transport.swift Preferences.swift"] = "PortraitDetailPresentationPolicy LargeScreenVideoLayoutPolicy TabletVideoLayoutPolicy VideoDetailPhoneInlineLayout VideoDetailInlineCollapseState VideoDetailInlineCollapseMotion PlayerCollapseAutoPausePolicy PlayerCollapsePlaybackEffect VideoDetailTransitionPolicy CollapsedPlayerControls VideoDetailScreenStateHolder"
 ports["PlaybackUI.swift PlayerTools.swift Preferences.swift AdvancedDanmakuView.swift"] = "DanmakuSettingsPolicy DanmakuConfig DanmakuSettingsPanel AdvancedDanmakuOverlay BasDanmakuOverlay BasScenePainter BasScriptParser"
 ports["DetailMusicPolicy.swift DetailMusic.swift ContinuationPolicy.swift PlaybackUI.swift Account.swift"] = "VideoInfoSection VideoPlaybackViewModel ViewGrpcRepository PlayerInfoResponse BilibiliNavigationTargetParser AppNavigation"
+ports["CommandDanmakuPolicy.swift CommandDanmakuView.swift"] = "CommandDanmakuPolicy CommandDanmakuOverlay CommandDanmakuOverlayState DanmakuProto DanmakuManager VideoPlayerSection VideoPlayerSectionHosts DanmakuRepository DynamicVoteRepository SendDanmakuResponse DanmakuSettingsPanel ApiClient"
+ports["Transport.swift PlaybackUI.swift PlayerTools.swift Preferences.swift Danmaku.swift Network.swift"] = "CommandDanmakuPolicy CommandDanmakuOverlay CommandDanmakuOverlayState DanmakuProto DanmakuManager VideoPlayerSection VideoPlayerSectionHosts DanmakuRepository DynamicVoteRepository SendDanmakuResponse DanmakuSettingsPanel ApiClient"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -336,6 +338,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Transport.swift PlaybackUI.swift PlayerTools.swift Preferences.swift Danmaku.swift Network.swift": ["CommandDanmakuActionTouchUiRegressionTest", "CommandDanmakuVisibilityUiRegressionTest"],
+    "CommandDanmakuPolicy.swift CommandDanmakuView.swift": ["CommandDanmakuPolicyTest", "CommandDanmakuOverlayPolicyTest", "CommandDanmakuOverlayStateTest"],
     "DetailMusicPolicy.swift DetailMusic.swift ContinuationPolicy.swift PlaybackUI.swift Account.swift": ["VideoInfoDisplayPolicyTest", "BgmDetailPolicyTest"],
     "PlaybackUI.swift PlayerTools.swift Preferences.swift AdvancedDanmakuView.swift": ["DanmakuSettingsMappingPolicyTest", "DanmakuSettingsPanelPolicyTest"],
     "InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift ChapterControls.swift Transport.swift Preferences.swift": ["PortraitDetailPresentationPolicyTest", "LargeScreenVideoLayoutPolicyTest", "TabletVideoLayoutPolicyTest", "VideoDetailInlineCollapseStateTest", "VideoDetailInlineCollapseMotionTest", "PlayerCollapseAutoPausePolicyTest"],

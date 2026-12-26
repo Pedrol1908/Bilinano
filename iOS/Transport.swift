@@ -1297,6 +1297,44 @@ private final class StereoTap {
               storyPrompt == nil,!storySwitching,candidate.time > clock,candidate.time < duration else { return }
         seek(candidate.time)
     }
+    private(set) var commandCards = CommandDanmakuSession()
+    var commandSource:BulletWindow.Source? {
+        guard ready,firstFrame,!live,!audioOnly,!offline,!inPictureInPicture,!requestingPicture,
+              !controlsLocked,!storySwitching,storyPrompt == nil,!portraitClean,error == nil,
+              !usingProjection,!player.isExternalPlaybackActive,!bulletWindow.stopped,
+              let identity = activeBulletSource,!identity.offline,identity == commandCards.source,
+              !commandCards.items.isEmpty,let library,library.activeVideo === self,!library.privacy.locked,
+              UserDefaults.standard.object(forKey:"dmInteractiveCommands") as? Bool != false
+        else { return nil }
+        return identity
+    }
+    func dismissCommand(_ item:CommandDanmaku,source:BulletWindow.Source) {
+        guard commandSource == source,commandCards.contains(item) else { return }
+        commandCards.close(item)
+    }
+    func submitCommand(_ item:CommandDanmaku,option:CommandDanmaku.Option,
+                       origin:BulletWindow.Source,seek:UInt) async {
+        guard commandSource == origin,let scope = origin.scope,scope.primary > 0,seek == seekRevision,
+              !UserDefaults.standard.bool(forKey:"privateMode"),commandCards.begin(item,option) else { return }
+        do {
+            try await Service.shared.submitCommand(item,option:option,source:origin)
+        } catch {
+            guard commandCards.source == origin else { return }
+            commandCards.finish(item,accepted:nil)
+            if commandSource == origin,!(error is CancellationError) { notice = error.localizedDescription }
+            return
+        }
+        guard commandCards.source == origin else { return }
+        commandCards.finish(item,accepted:option)
+        guard item.kind == .grade,commandSource == origin else { return }
+        // The POST only acknowledges the score. Never reuse old totals or
+        // discard the accepted score if the authenticated reload fails.
+        let updated = try? await Service.shared.danmakuMetadata(cid:origin.cid,aid:origin.aid,scope:scope)
+        guard commandCards.source == origin else { return }
+        if !commandCards.refresh(item,from:updated?.cards ?? []),commandSource == origin {
+            notice = "已评分，暂时无法取得最新统计"
+        }
+    }
     private(set) var bullets = BulletSnapshot()
     var bulletChrome = BulletChrome()
     private(set) var bulletHits = BulletHitMap()
@@ -4281,6 +4319,7 @@ private final class StereoTap {
         poolGeneration = UUID()
         poolFocus = nil
         bulletWindow.reset(keeping:hidden)
+        if hidden == nil || commandCards.source != hidden { commandCards = CommandDanmakuSession() }
         bulletWeightStatus = ""
         bulletDurationGate = BulletDurationGate()
         bullets = BulletSnapshot()
@@ -4448,6 +4487,7 @@ private final class StereoTap {
     private func updateBulletWindow(_ identity:BulletWindow.Source) {
         let previous = bulletWindow.pending
         let metadata = bulletWindow.metadata
+        if let old = commandCards.source,old != identity { commandCards = CommandDanmakuSession() }
         let changed = bulletWindow.move(to:identity,time:bulletTime,duration:bulletDuration,
                                         requireWeights:wantsCloudWeights)
         if previous != bulletWindow.pending || metadata != bulletWindow.metadata { comments?.cancel(); comments = nil }
@@ -4471,12 +4511,12 @@ private final class StereoTap {
     private func readBulletMetadata(_ request:BulletWindow.Metadata) {
         comments = Task { [weak self] in
             let identity = request.source
-            var total:Int?
+            var metadata:Danmaku.Metadata?
             var reason:Danmaku.Restriction?
             var stop = false
             do {
                 guard let scope = identity.scope else { throw CancellationError() }
-                total = try await Service.shared.danmakuSegmentCount(cid:identity.cid,aid:identity.aid,scope:scope)
+                metadata = try await Service.shared.danmakuMetadata(cid:identity.cid,aid:identity.aid,scope:scope)
             } catch {
                 reason = Danmaku.restriction(error)
                 stop = reason != nil
@@ -4485,7 +4525,8 @@ private final class StereoTap {
             self.comments = nil
             guard self.activeBulletSource == identity else { self.resetInactiveBullets(); return }
             if let reason { self.bulletRestriction = (identity,reason) }
-            self.bulletWindow.finishMetadata(request,count:total,stop:stop)
+            self.bulletWindow.finishMetadata(request,count:metadata?.count,stop:stop)
+            if let metadata,!stop { self.commandCards.install(metadata.cards,for:identity) }
             if stop { self.publishBullets(); return }
             self.fetchBullets()
         }
@@ -4500,7 +4541,7 @@ private final class StereoTap {
     }
     private var bulletPlacement:DanmakuRenderPolicy.Placement?
     private func updateBulletPlacement(_ host:AVPlayerViewController) {
-        guard !bullets.isEmpty,host === display,host.player === player,let overlay = host.contentOverlayView,
+        guard !bullets.isEmpty || !commandCards.items.isEmpty,host === display,host.player === player,let overlay = host.contentOverlayView,
               let view = host.viewIfLoaded,view.window != nil,overlay.window === view.window else { return }
         let rect = overlay.convert(host.videoBounds,from:view)
         guard let next = DanmakuRenderPolicy.Placement(rect,overlay:overlay.bounds.size),

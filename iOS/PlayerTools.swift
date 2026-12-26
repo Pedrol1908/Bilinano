@@ -23,6 +23,7 @@ struct BulletPreferences: View {
     @AppStorage("dmCount") private var count = 2
     @AppStorage("dmSuppress") private var suppress = 0
     @AppStorage("dmAdvanced") private var advanced = true
+    @AppStorage("dmInteractiveCommands") private var interactivePrompts = true
     @AppStorage("dmWeight") private var weight = 0
     @AppStorage("dmOffset") private var offset = 0.0
     @AppStorage("dmTap") private var tap = true
@@ -36,6 +37,8 @@ struct BulletPreferences: View {
                     Text("省电 · 最高 60 FPS").tag(1)
                     Text("流畅 · 最高刷新率").tag(2)
                 }
+                Toggle("显示互动提示",isOn:$interactivePrompts)
+                    .accessibilityIdentifier("danmaku-interactive-commands")
                 Toggle("显示高级弹幕",isOn:$advanced)
                 if advanced {
                     Text("支持第 7 类高级弹幕、BAS 文字和矢量动画。遇到不支持的脚本或按钮时跳过整条弹幕。")

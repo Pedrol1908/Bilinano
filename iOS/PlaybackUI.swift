@@ -2525,6 +2525,68 @@ struct DetailPlayer: View {
             failed:engine.error != nil,size:readingSize)
         return DetailReadingHost(session:readingSession,content:content)
     }
+    @AppStorage("dmInteractiveCommands") private var interactivePrompts = true
+    private var commandVisit:BulletWindow.Source? {
+        guard danmaku,interactivePrompts,ownsEntry,allowsDetailInput,!showingBas,!returningVideo,
+              phase == .active,engine.seat.detail == token,!engine.busy else { return nil }
+        return engine.commandSource
+    }
+    @ViewBuilder private var commandOverlay:some View {
+        if let source = commandVisit {
+            let canFollow = showOwnerFollow && !privateOwnerMode && entry.mid > 0 && entry.mid != library.account?.id
+            CommandDanmakuOverlay(engine:engine,current:source,reactions:reactions,busy:actionBusy,
+                                   allowFollow:canFollow,confirmed:confirmCommand)
+        }
+    }
+    private func currentCommand(_ prompt:CommandDanmakuOverlay.Prompt) -> Bool {
+        commandVisit == prompt.source && engine.seekRevision == prompt.seek &&
+        engine.commandCards.contains(prompt.card) && prompt.source.scope == library.historyScope
+    }
+    private func confirmCommand(_ prompt:CommandDanmakuOverlay.Prompt) {
+        guard currentCommand(prompt) else { return }
+        let card = prompt.card
+        if case .link = prompt.action {
+            guard !card.bvid.isEmpty else { return }
+            Task {
+                do {
+                    let info = try await Service.shared.videoDetail(card.bvid)
+                    guard currentCommand(prompt),!Task.isCancelled,info.media.bv == card.bvid else { return }
+                    engine.dismissCommand(card,source:prompt.source)
+                    expanded = false
+                    descriptionRoute = .video(info.media,nil)
+                } catch {
+                    if currentCommand(prompt),!(error is CancellationError) { engine.notice = "无法打开关联视频" }
+                }
+            }
+            return
+        }
+        guard !privateOwnerMode,let user = library.account?.id,user == prompt.source.scope?.primary else { return }
+        if case .select(let option) = prompt.action {
+            Task {
+                guard currentCommand(prompt),!privateOwnerMode else { return }
+                await engine.submitCommand(card,option:option,origin:prompt.source,seek:prompt.seek)
+            }
+            return
+        }
+        guard card.kind == .attention,let request = target,!actionBusy,
+              request.owner == user,request.video.cid == prompt.source.cid else { return }
+        switch prompt.action {
+        case .coin: coinTarget = request
+        case .favorite: updatingFolders = request
+        case .follow:
+            Task {
+                guard currentCommand(prompt),reactions?.follows == false,!privateOwnerMode else { return }
+                await change(request,follow:true)
+            }
+        case .like:
+            Task {
+                // change(nil) toggles. Never turn a confirmed like into an unlike.
+                guard currentCommand(prompt),reactions?.liked == false,!privateOwnerMode else { return }
+                await change(request,follow:nil)
+            }
+        default: return
+        }
+    }
     @State private var basGate = BasNavigation.Gate()
     @State private var showingBas = false
     private var basOrigin:BasNavigation.Origin? {
@@ -3666,6 +3728,9 @@ struct DetailPlayer: View {
                         fullActions:headerActions)
                         .id(entry.key)
                 }
+            }
+            if !covered,!engine.inPictureInPicture,!engine.controlsLocked,engine.storyPrompt == nil {
+                commandOverlay
             }
             WindowSwipeOverlay(feedback:windowFeedback)
                 .onChange(of:windowGesture(landscape:landscape,covered:covered)) { windowFeedback.hint = nil }

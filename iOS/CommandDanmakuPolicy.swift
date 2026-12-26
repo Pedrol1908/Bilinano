@@ -1,0 +1,249 @@
+// GPL-3.0 · CommandDanmakuPolicy, CommandDanmakuOverlayState, SendDanmakuResponse.
+import Foundation
+import CoreFoundation
+import CoreGraphics
+
+struct CommandDanmaku:Identifiable,Equatable,Sendable {
+    enum Kind:Equatable,Sendable { case up,link,attention,text,vote,grade }
+    struct Option:Identifiable,Equatable,Sendable {
+        // The field sent to doVote is idx/opt_idx, never the option object id.
+        // For a grade, the corresponding field is the legal even score.
+        let id:Int
+        let label:String
+    }
+    struct Stats:Equatable,Sendable {
+        var count:Int?
+        var average:Double?
+    }
+    static let scores = [2,4,6,8,10]
+    let id:String
+    let kind:Kind
+    let title:String
+    let start:Int
+    let duration:Int
+    var attention = 0
+    var x = 0.0
+    var y = 0.0
+    var xRatio:Double?
+    var yRatio:Double?
+    var bvid = ""
+    var ballotID = 0
+    var options:[Option] = []
+    var selection:Int?
+    var stats = Stats()
+    var ballotKey:String { "\(kind == .grade ? "grade" : "vote")-\(ballotID)" }
+
+    func active(_ ms:Int) -> Bool { ms >= start && ms-start < duration }
+    static func time(_ seconds:Double) -> Int? {
+        guard seconds >= 0,seconds.isFinite else { return nil }
+        return Int(exactly:floor(seconds*1000 + 0.000001))
+    }
+    func accepts(_ option:Option) -> Bool {
+        (kind == .vote || kind == .grade) && ballotID > 0 && selection == nil &&
+        option.id > 0 && options.contains(option) && (kind != .grade || Self.scores.contains(option.id))
+    }
+
+    private static func number(_ row:Wire,_ key:String) -> String? {
+        guard let raw = row.valueMap?[key] else { return nil }
+        if let text = raw as? String { return text.trimmed }
+        guard let n = raw as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        return n.stringValue
+    }
+    private static func integer(_ row:Wire,_ key:String) -> Int? {
+        guard let raw = number(row,key) else { return nil }
+        return Int(raw)
+    }
+    private static func real(_ row:Wire,_ key:String) -> Double? {
+        guard let raw = number(row,key),let n = Double(raw),n.isFinite else { return nil }
+        return n
+    }
+    private static func clean(_ raw:String) -> String? {
+        let value = raw.split(whereSeparator:{ $0.isWhitespace }).joined(separator:" ")
+        let lower = value.lowercased()
+        guard !value.isEmpty,!lower.contains("upower_state"),!lower.contains("\"type\":"),
+              !lower.contains(".png\""),!value.unicodeScalars.contains(where:{
+                  (0x202a...0x202e).contains($0.value) || (0x2066...0x2069).contains($0.value)
+              }),value.count <= 32 || value.filter({ ":,\"".contains($0) }).count < 4 else { return nil }
+        return String(value.prefix(220))
+    }
+    private static func readable(_ text:String) -> String? {
+        let raw = text.trimmed
+        guard raw.hasPrefix("{") || raw.hasPrefix("[") else { return clean(raw) }
+        guard let root = try? Wire(data:Data(raw.utf8)) else { return nil }
+        let rows = [root,root["data"],root["extra"]] + Array(root.list.prefix(8))
+        for key in ["text","content","msg","message","title"] {
+            for row in rows {
+                if let value = clean(row[key].text) { return value }
+            }
+        }
+        return nil
+    }
+    private static func object(_ raw:String) -> Wire? {
+        guard raw.trimmed.hasPrefix("{"),let row = try? Wire(data:Data(raw.utf8)),
+              row.valueMap != nil else { return nil }
+        return row
+    }
+    private static func choices(_ row:Wire,grade:Bool,hasID:Bool) -> [Option] {
+        let raw = row["options"].exists ? row["options"] : row["choices"]
+        var result:[Option] = []
+        var seen = Set<Int>()
+        func append(_ index:Int?,_ label:String) {
+            guard let index,index > 0,index <= Int(Int32.max),!grade || scores.contains(index),
+                  let value = clean(label),seen.insert(index).inserted else { return }
+            result.append(Option(id:index,label:String(value.prefix(90))))
+        }
+        let array = raw.list
+        for (offset,element) in array.prefix(64).enumerated() {
+            let value = element.valueMap != nil
+            let score:Int?
+            if value { score = integer(element,"score") }
+            else if let rawValues = row.valueMap?[row["options"].exists ? "options" : "choices"] as? [Any],
+                    offset < rawValues.count,let raw = rawValues[offset] as? NSNumber,
+                    CFGetTypeID(raw) != CFBooleanGetTypeID() { score = Int(raw.stringValue) }
+            else { score = nil }
+            let explicit = [integer(element,"idx"),integer(element,"opt_idx")].compactMap { $0 }.first { $0 > 0 }
+            let label = value ? element.first("title","name","text","label","desc","opt_desc") : element.text
+            append(grade ? score : (explicit ?? offset+1),label.trimmed.or(score.map { String($0) } ?? ""))
+        }
+        if let values = raw.valueMap,!grade {
+            for key in values.keys.sorted().prefix(64) {
+                let n = Int(key) ?? 0
+                append(n > 0 ? n : result.count+1,raw[key].text)
+            }
+        }
+        // Only synthesize the upstream five defaults if the server supplied
+        // no option set. Missing or illegal slots in a supplied set stay inert.
+        if grade,hasID,array.isEmpty,(raw.valueMap?.isEmpty ?? true) {
+            for n in scores { append(n,String(n)) }
+        }
+        return result
+    }
+    static func parse(id:String,name:String,content:String,extra:String,progress:Int) -> Self? {
+        let command = name.trimmed.uppercased()
+        let kind:Kind
+        switch command {
+        case "UPOWER_STATE","UPGRADE_STATE","PANEL_STATE": return nil
+        case "#ATTENTION#": kind = .attention
+        case "#UP#": kind = .up
+        case "#LINK#": kind = .link
+        case "#VOTE#","VIDEO_VOTE_MSG": kind = .vote
+        case "#GRADE#","GRADE_MSG","VIDEO_GRADE_MSG": kind = .grade
+        default: kind = .text
+        }
+        let start = max(0,progress)
+        let ext = object(extra)
+        let row = ext ?? object(content) ?? Wire()
+        let length = integer(row,"duration") ?? 0
+        let plain = readable(content) ?? readable(extra)
+        if kind == .vote || kind == .grade {
+            let grade = kind == .grade
+            let keys = grade ? ["grade_id","id"] : ["vote_id","id","grade_id"]
+            let rawID = keys.lazy.compactMap { integer(row,$0) }.first(where:{ $0 > 0 })
+            let ballot = rawID ?? object(content).flatMap { integer($0,"grade_id") } ?? 0
+            let choices = Self.choices(row,grade:grade,hasID:ballot > 0)
+            let label = grade ? (clean(row.first("msg","title","question")) ?? plain) : clean(row.first("title","question"))
+            if ballot > 0 || !choices.isEmpty || label != nil {
+                var item = Self(id:id,kind:kind,title:label ?? (grade ? "打分" : "互动投票"),
+                                start:start,duration:length > 0 ? length : 8000)
+                item.ballotID = max(0,ballot)
+                item.options = choices
+                if grade {
+                    if let score = integer(row,"mid_score"),scores.contains(score) { item.selection = score }
+                    if let count = integer(row,"count"),count >= 0 { item.stats.count = count }
+                    if let average = real(row,"avg_score"),(0...10).contains(average) { item.stats.average = average }
+                } else if let prior = integer(row,"my_vote"),prior > 0 { item.selection = prior }
+                return item
+            }
+        }
+        let fallback:Kind = (kind == .vote || kind == .grade) ? .text : kind
+        let title = kind == .link ? clean(ext?["title"].text ?? "") : nil
+        let hint:String? = kind == .up ? "UP 主提示" : (kind == .attention ? "关注 UP" : nil)
+        guard let text = title ?? plain ?? hint else { return nil }
+        var item = Self(id:id,kind:fallback,title:text,start:start,
+                        duration:kind == .attention && length > 0 ? length : 3000)
+        if kind == .link,let ext {
+            let bv = ext["bvid"].text.trimmed
+            if !bv.isEmpty {
+                if bv.utf8.count == 12,bv.prefix(2).lowercased() == "bv",let card = CardVideoID(bv) {
+                    item.bvid = card.bvid
+                }
+            } else if let aid = integer(ext,"aid"),let card = CardVideoID("av\(aid)") {
+                item.bvid = card.bvid
+            }
+        }
+        if kind == .attention,let ext {
+            item.attention = integer(ext,"type") ?? 0
+            item.x = real(ext,"posX") ?? 0
+            item.y = real(ext,"posY") ?? 0
+            if let x = real(ext,"posX_2"),let y = real(ext,"posY_2") {
+                item.xRatio = min(1,max(0,x/100))
+                item.yRatio = min(1,max(0,y/100))
+            }
+        }
+        return item
+    }
+
+    func placement(in box:CGRect,card:CGSize) -> CGPoint {
+        let dx = max(0,box.width-card.width),dy = max(0,box.height-card.height)
+        func fit(_ space:CGFloat,_ ratio:Double) -> CGFloat {
+            let inset = min(12,space/2)
+            return inset+(space-2*inset)*CGFloat(ratio)
+        }
+        if kind == .attention,let xRatio,let yRatio {
+            return CGPoint(x:box.minX+fit(dx,xRatio),y:box.minY+fit(dy,yRatio))
+        }
+        if kind == .grade { return CGPoint(x:box.minX+dx/2,y:box.minY+dy/2) }
+        let u = kind == .attention ? max(0,min(0.82,(x-118)/431)) : (kind == .vote ? 0.49 : 0.08)
+        let v = kind == .attention ? max(0,min(0.78,(y-82)/211)) : (kind == .vote ? 0.12 : (kind == .link ? 0.18 : 0.10))
+        return CGPoint(x:box.minX+min(dx,CGFloat(u)*box.width),y:box.minY+min(dy,CGFloat(v)*box.height))
+    }
+    func viewport(video:CGRect,surface:CGSize,bottom:Double) -> CGRect {
+        let surfaceRect = CGRect(origin:.zero,size:surface)
+        let valid = !video.isEmpty && !video.isInfinite && video.intersects(surfaceRect)
+        let rect = valid ? video.intersection(surfaceRect) : surfaceRect
+        guard kind != .vote,bottom.isFinite else { return rect }
+        let overlap = max(0,CGFloat(bottom)-max(0,surface.height-rect.maxY))
+        return CGRect(x:rect.minX,y:rect.minY,width:rect.width,height:max(0,rect.height-overlap))
+    }
+}
+
+struct CommandDanmakuSession {
+    typealias Item = CommandDanmaku
+    private(set) var source:BulletWindow.Source?
+    private(set) var items:[Item] = []
+    private var dismissed = Set<String>()
+    private var selections:[String:Int] = [:]
+    private var stats:[String:Item.Stats] = [:]
+    private var pending = Set<String>()
+
+    mutating func install(_ rows:[Item],for identity:BulletWindow.Source) {
+        if source != identity { self = Self() }
+        source = identity
+        items = rows
+    }
+    func active(at seconds:Double) -> [Item] {
+        guard let ms = Item.time(seconds) else { return [] }
+        return items.filter { !dismissed.contains($0.id) && $0.active(ms) }
+    }
+    func contains(_ item:Item) -> Bool { !dismissed.contains(item.id) && items.contains(item) }
+    mutating func close(_ item:Item) { dismissed.insert(item.id) }
+    func selected(_ item:Item) -> Int? { selections[item.ballotKey] ?? item.selection }
+    func summary(_ item:Item) -> Item.Stats { stats[item.ballotKey] ?? item.stats }
+    func waiting(_ item:Item) -> Bool { pending.contains(item.ballotKey) }
+    mutating func begin(_ item:Item,_ option:Item.Option) -> Bool {
+        guard contains(item),selected(item) == nil,item.accepts(option) else { return false }
+        return pending.insert(item.ballotKey).inserted
+    }
+    mutating func finish(_ item:Item,accepted:Item.Option?) {
+        guard pending.remove(item.ballotKey) != nil,let option = accepted,item.accepts(option) else { return }
+        selections[item.ballotKey] = option.id
+        if item.kind == .grade { stats[item.ballotKey] = Item.Stats() }
+    }
+    mutating func refresh(_ item:Item,from rows:[Item]) -> Bool {
+        guard item.kind == .grade,let score = selections[item.ballotKey],
+              let fresh = rows.first(where:{ $0.kind == .grade && $0.ballotID == item.ballotID }),
+              fresh.selection == nil || fresh.selection == score else { return false }
+        stats[item.ballotKey] = fresh.stats
+        return fresh.stats.count != nil || fresh.stats.average != nil
+    }
+}

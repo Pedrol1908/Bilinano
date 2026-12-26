@@ -36,6 +36,8 @@
 
 - 按 `VideoInfoSection`、`VideoPlaybackViewModel` 和 `ViewGrpcRepository` 接入普通稿件的配乐区。优先展示分 P 多曲接口的结果，按播放器单曲信息及配乐标签兜底，按 ID 补封面。单曲可直达详情，多首显示选曲列表。账号、稿件或分 P 改变后忽略过期结果。网络响应、封面和播放切换尚待验证。
 
+- 按 `CommandDanmakuPolicy`、`CommandDanmakuOverlayState`、`VideoPlayerSectionHosts` 和 `DanmakuManager` 解析分段弹幕元数据内的指令，按原播放时间显示卡片。接入关联视频、UP、文本、关注、点赞、投币、收藏、投票和评分入口，沿用当前视频和账号约束。`gradeDanmaku` 由上游 `ApiClient` 生成。应用自定义全屏和详情页接入，独立竖屏信息流和 AVKit 原生独立全屏暂未接入。未执行真实投票、评分或其他账号写操作。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

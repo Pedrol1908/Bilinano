@@ -2040,5 +2040,38 @@
     "app/src/main/java/com/android/purebilibili/navigation/AppNavigation.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoInfoDisplayPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/bgm/BgmDetailPolicyTest.kt"
+  ],
+  "CommandDanmakuPolicy.swift CommandDanmakuView.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSettingsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SendDanmakuResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicVoteRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuProto.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/CommandDanmakuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayState.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/CommandDanmakuPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayStateTest.kt"
+  ],
+  "Transport.swift PlaybackUI.swift PlayerTools.swift Preferences.swift Danmaku.swift Network.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSettingsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SendDanmakuResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicVoteRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuProto.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/CommandDanmakuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayState.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/CommandDanmakuActionTouchUiRegressionTest.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/CommandDanmakuVisibilityUiRegressionTest.kt"
   ]
 }

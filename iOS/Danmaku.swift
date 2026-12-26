@@ -147,15 +147,52 @@ private struct Reader {
 enum Danmaku {
     // DanmakuProto.parseWebViewReply. Older replies use field 3, newer
     // replies use field 4. Text and flag messages can occupy the other slot.
-    static func metadataCount(_ data:Data) throws -> Int? {
+    static func metadataCount(_ data:Data) throws -> Int? { try metadata(data).count }
+    // DanmakuProto.parseCommandDm. A corrupt optional command must never
+    // discard a valid segment count, nor consume unbounded parser work.
+    struct Metadata:Sendable {
+        var count:Int?
+        var cards:[CommandDanmaku] = []
+    }
+    private static func command(_ bytes:Data,index:Int) throws -> CommandDanmaku? {
+        var reader = Reader(data:bytes)
+        var id = "",alternate = "",name = "",content = "",extra = ""
+        var progress = 0,fields = 0
+        while reader.available > 0 {
+            fields += 1
+            guard fields <= 64 else { return nil }
+            let f = try reader.field()
+            switch f.id {
+            case 1: if f.value > 0 { id = String(f.value) }
+            case 4: name = String(decoding:f.bytes,as:UTF8.self)
+            case 5: content = String(decoding:f.bytes,as:UTF8.self)
+            case 6: progress = Int(Int32(truncatingIfNeeded:f.value))
+            case 9: extra = String(decoding:f.bytes,as:UTF8.self)
+            case 10: alternate = Bullet.validID(String(decoding:f.bytes,as:UTF8.self))
+            default: break
+            }
+        }
+        let key = id.or(alternate).or("row_\(index)")
+        return CommandDanmaku.parse(id:"cmd_"+key,name:name,content:content,extra:extra,progress:progress)
+    }
+    static func metadata(_ data:Data) throws -> Metadata {
         try checkServiceReply(data)
         var reader = Reader(data:data)
-        var result:Int?
+        var result = Metadata()
+        var bytes = 2_000_000,seen = Set<String>(),index = 0
         while reader.available > 0 {
             try Task.checkCancellation()
             let field = try reader.field()
-            guard field.id == 3 || field.id == 4,!field.bytes.isEmpty else { continue }
-            if let count = try? segmentConfig(field.bytes) { result = count }
+            guard !field.bytes.isEmpty else { continue }
+            if field.id == 3 || field.id == 4 {
+                if let count = try? segmentConfig(field.bytes) { result.count = count }
+            } else if (7...9).contains(field.id),field.bytes.count <= min(65_536,bytes),index < 512 {
+                index += 1
+                bytes -= field.bytes.count
+                if let card = try? command(field.bytes,index:index),seen.insert(card.id).inserted {
+                    result.cards.append(card)
+                }
+            }
         }
         return result
     }

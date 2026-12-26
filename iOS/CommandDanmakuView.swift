@@ -1,0 +1,237 @@
+// GPL-3.0 · CommandDanmakuOverlay and VideoPlayerSectionHosts (BiliPai 697).
+import SwiftUI
+
+struct CommandDanmakuOverlay:View {
+    enum Action {
+        case link,like,coin,favorite,follow,select(CommandDanmaku.Option)
+        var title:String {
+            switch self {
+            case .link: return "打开关联视频"
+            case .like: return "点赞当前视频"
+            case .coin: return "选择投币数量"
+            case .favorite: return "选择收藏夹"
+            case .follow: return "关注当前视频的 UP 主"
+            case .select: return "提交"
+            }
+        }
+    }
+    struct Prompt:Identifiable {
+        let id = UUID()
+        let source:BulletWindow.Source
+        let seek:UInt
+        let card:CommandDanmaku
+        let action:Action
+        var question:String {
+            if case .select = action { return card.kind == .grade ? "确认提交评分？" : "确认提交投票？" }
+            return action.title+"？"
+        }
+        var detail:String {
+            switch action {
+            case .link: return card.title+"\n"+card.bvid
+            case .select(let option):
+                let choice = card.kind == .grade ? "\(option.id) 分（满分 10 分）" : option.label
+                return card.title+"\n你选择了 "+choice
+            default: return ""
+            }
+        }
+    }
+
+    let engine:Transport
+    let current:BulletWindow.Source
+    let reactions:VideoResponseState?
+    let busy:Bool
+    let allowFollow:Bool
+    let confirmed:(Prompt) -> Void
+    @Environment(Library.self) private var library
+    @AppStorage("dmScale") private var scale = 1.0
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var prompt:Prompt?
+    private func request(_ card:CommandDanmaku,_ action:Action) {
+        guard prompt == nil,engine.commandSource == current,
+              let ms = CommandDanmaku.time(engine.bulletMediaTime),card.active(ms),
+              engine.commandCards.contains(card) else { return }
+        if case .link = action {
+            guard !card.bvid.isEmpty else { return }
+        } else {
+            guard !privateMode else { engine.notice = "隐私模式下无法提交互动"; return }
+            guard library.account != nil else { library.showLogin = true; return }
+        }
+        prompt = Prompt(source:current,seek:engine.seekRevision,card:card,action:action)
+    }
+    var body:some View {
+        GeometryReader { geometry in
+            // Render the same window on pause; the player clock is never
+            // shifted by the user's ordinary danmaku time correction.
+            TimelineView(.animation(minimumInterval:0.08,paused:!engine.playing || engine.buffering)) { _ in
+                let _ = engine.seekRevision
+                let _ = engine.clock
+                let media = engine.bulletMediaTime
+                let cards = engine.commandCards.active(at:media)
+                ZStack(alignment:.topLeading) {
+                    ForEach(cards) { row in
+                        let box = row.viewport(video:engine.bulletBounds,surface:geometry.size,bottom:engine.bulletChrome.bottom)
+                        if box.width >= 96 && box.height >= 44 {
+                            CommandDanmakuCard(item:row,box:box,scale:scale.isFinite ? min(2,max(0.3,scale)) : 1,
+                                selected:engine.commandCards.selected(row),stats:engine.commandCards.summary(row),
+                                submitting:engine.commandCards.waiting(row),reactions:reactions,
+                                busy:busy,allowFollow:allowFollow,loggedIn:library.account != nil,
+                                choose:{ request(row,$0) },close:{ engine.dismissCommand(row,source:current) })
+                        }
+                    }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            }
+        }
+        .clipped()
+        .alert(item:$prompt) { value in
+            let name = engine.source?.name ?? ""
+            let label = value.detail.isEmpty ? (name.isEmpty ? "当前视频" : name) : value.detail
+            return Alert(title:Text(verbatim:value.question),message:Text(verbatim:label),
+                primaryButton:.default(Text(verbatim:value.action.title)) {
+                    guard engine.commandSource == value.source,engine.seekRevision == value.seek,
+                          engine.commandCards.contains(value.card) else { return }
+                    confirmed(value)
+                },secondaryButton:.cancel(Text("取消")))
+        }
+        .onChange(of:engine.seekRevision) { prompt = nil }
+        .onChange(of:current) { prompt = nil }
+        .onDisappear { prompt = nil }
+    }
+}
+
+private struct CommandDanmakuCard:View {
+    let item:CommandDanmaku
+    let box:CGRect
+    let scale:Double
+    let selected:Int?
+    let stats:CommandDanmaku.Stats
+    let submitting:Bool
+    let reactions:VideoResponseState?
+    let busy:Bool
+    let allowFollow:Bool
+    let loggedIn:Bool
+    let choose:(CommandDanmakuOverlay.Action) -> Void
+    let close:() -> Void
+    @State private var measured:CGFloat = 0
+    private var width:CGFloat {
+        let requested:CGFloat
+        switch item.kind {
+        case .grade: requested = 194
+        case .vote: requested = 144
+        case .attention:
+            let follow = 66+36*max(0,scale-1)
+            let actions = item.attention == 1 ? 132 : (item.attention == 2 ? 140+follow : 52+follow)
+            requested = CGFloat(actions+42)
+        default: requested = 220
+        }
+        return min(requested,box.width)
+    }
+    private var ballotHeight:CGFloat {
+        let required = item.kind == .vote ? CGFloat(38*item.options.count+34) : 102
+        return min(max(0,box.height-54),required)
+    }
+    private var location:CGPoint {
+        item.placement(in:box,card:CGSize(width:width,height:measured > 0 ? measured : box.height))
+    }
+    private func icon(_ symbol:String,_ name:String,_ action:CommandDanmakuOverlay.Action,
+                      active:Bool,blocked:Bool) -> some View {
+        Button { choose(action) } label: {
+            Image(systemName:symbol).frame(maxWidth:.infinity,minHeight:32).contentShape(Rectangle())
+                .foregroundStyle(active ? Color.pink : Color.white)
+        }
+        .disabled(busy || blocked)
+        .accessibilityLabel(Text(verbatim:name))
+    }
+    private var attention:some View {
+        HStack(spacing:3) {
+            if item.attention == 1 || item.attention == 2 {
+                icon("hand.thumbsup.fill",reactions?.liked == true ? "已点赞" : "点赞",.like,
+                     active:reactions?.liked == true,blocked:loggedIn && reactions?.liked != false)
+                icon("c.circle.fill","投币",.coin,active:(reactions?.coins ?? 0)>0,blocked:false)
+                icon("star.fill","收藏",.favorite,active:reactions?.favorite == true,blocked:false)
+            } else if !allowFollow {
+                Text(verbatim:item.title).lineLimit(2)
+            } else {
+                Image(systemName:"person.crop.circle.fill").accessibilityHidden(true)
+            }
+            if item.attention != 1,allowFollow {
+                Button(reactions?.follows == true ? "已关注" : "关注") { choose(.follow) }
+                    .padding(.horizontal,6).frame(minHeight:30)
+                    .background(Color.pink.opacity(0.8),in:.capsule)
+                    .disabled(busy || (loggedIn && reactions?.follows != false))
+            }
+        }
+    }
+    private var grade:some View {
+        VStack(alignment:.leading,spacing:2) {
+            HStack(spacing:0) {
+                ForEach(CommandDanmaku.scores,id:\.self) { value in
+                    let option = item.options.first { $0.id == value }
+                    Button { if let option { choose(.select(option)) } } label: {
+                        Image(systemName:(selected ?? 0) >= value ? "star.fill" : "star")
+                            .frame(maxWidth:.infinity,minHeight:32)
+                            .foregroundStyle(option == nil ? Color.gray : Color.yellow)
+                    }
+                    .disabled(submitting || selected != nil || item.ballotID <= 0 || option == nil)
+                    .accessibilityLabel("\(value) 分")
+                }
+            }
+            if let selected { Text("已评 \(selected) 分") }
+            if let count = stats.count { Text("\(count) 人评分") }
+            if let average = stats.average { Text("平均 \(average,specifier:"%.1f") 分") }
+        }
+    }
+    private var vote:some View {
+        VStack(alignment:.leading,spacing:3) {
+            ForEach(item.options) { option in
+                Button { choose(.select(option)) } label: {
+                    HStack(spacing:4) {
+                        if selected == option.id { Image(systemName:"checkmark.circle.fill") }
+                        Text(verbatim:option.label).lineLimit(3)
+                    }
+                    .frame(maxWidth:.infinity,minHeight:30,alignment:.leading)
+                    .padding(.horizontal,5)
+                    .background(selected == option.id ? Color.pink : Color.white.opacity(0.16),in:.rect(cornerRadius:7))
+                }.disabled(selected != nil || submitting || item.ballotID <= 0)
+            }
+            if selected != nil { Text("已投票") }
+            else if item.ballotID <= 0 || item.options.isEmpty { Text("暂无可选项") }
+        }
+    }
+    @ViewBuilder private var heading:some View {
+        if item.kind == .attention { attention }
+        else if item.kind == .link,!item.bvid.isEmpty {
+            Button { choose(.link) } label: {
+                Label { Text(verbatim:item.title).lineLimit(3) } icon: { Image(systemName:"play.rectangle.fill") }
+            }.accessibilityHint("确认后打开关联视频")
+        } else {
+            Text(verbatim:item.title).lineLimit(3).multilineTextAlignment(.leading)
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:2) {
+            HStack(spacing:2) {
+                heading.frame(maxWidth:.infinity,alignment:.leading)
+                    .frame(maxHeight:(item.kind == .grade || item.kind == .vote) ? 38 : nil)
+                Button(action:close) {
+                    Image(systemName:"xmark").font(.caption.bold()).frame(width:30,height:32).contentShape(Rectangle())
+                }.accessibilityLabel("关闭互动弹幕")
+            }
+            if item.kind == .grade || item.kind == .vote {
+                ScrollView {
+                    if item.kind == .grade { grade } else { vote }
+                    if submitting { Text("正在提交…") }
+                }.scrollBounceBehavior(.basedOnSize).frame(height:ballotHeight)
+            }
+        }
+        .font(.system(size:CGFloat(13*scale),weight:.semibold))
+        .padding(6).frame(width:width).frame(maxHeight:box.height,alignment:.top)
+        .fixedSize(horizontal:false,vertical:true)
+        .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
+        .background(Color.black.opacity(0.76),in:.rect(cornerRadius:13))
+        .contentShape(Rectangle()).clipped()
+        .simultaneousGesture(TapGesture().onEnded { })
+        .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { measured = $0 }
+        .offset(x:location.x,y:location.y)
+        .accessibilityIdentifier("command-danmaku-"+item.id)
+    }
+}

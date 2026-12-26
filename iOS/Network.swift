@@ -1021,7 +1021,7 @@ actor Service {
                   let csrf = session["bili_jct"],!csrf.trimmed.isEmpty,fields["csrf"] == csrf,
                   let json,!json.isEmpty,request.httpBody == json else { throw URLError(.badURL) }
         }
-        let (data, response) = try await http.data(for: request, delegate:(videoAction || publicSpace || videoShare) ? VideoActionSessionDelegate() : nil)
+        let (data, response) = try await http.data(for: request, delegate:(videoAction || publicSpace || videoShare || api.url == Endpoint.doVote.url) ? VideoActionSessionDelegate() : nil)
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse, response.url?.host == host else { throw URLError(.badServerResponse) }
@@ -1497,13 +1497,53 @@ actor Service {
               data.count <= 2_000_000 else { return nil }
         return try ProgressHeat(data:Wire(data:data),duration:duration)
     }
-    func danmakuSegmentCount(cid:Int,aid:Int,scope:HistoryScope) async throws -> Int? {
-        guard cid > 0,aid > 0 else { return nil }
+    func danmakuMetadata(cid:Int,aid:Int,scope:HistoryScope) async throws -> Danmaku.Metadata {
+        guard cid > 0,aid > 0 else { return .init() }
         let version = generation
         try validateSession(scope,version:version)
         let data = try await exchange(.getDanmakuView,["type":"1","oid":String(cid),"pid":String(aid)]).0
         try validateSession(scope,version:version)
-        return try Danmaku.metadataCount(data)
+        return try Danmaku.metadata(data)
+    }
+    // DynamicVoteRepository.submitVote and DanmakuRepository.submitGradeDanmaku.
+    // The only call site is the player's explicit confirmation. Authorize the
+    // primary login, not a secondary account assigned to watch history.
+    func submitCommand(_ item:CommandDanmaku,option:CommandDanmaku.Option,
+                       source:BulletWindow.Source) async throws {
+        let version = generation
+        guard let scope = source.scope,scope.primary > 0,source.aid > 0,source.cid > 0,
+              !source.offline,item.accepts(option),!UserDefaults.standard.bool(forKey:"privateMode")
+        else { throw CancellationError() }
+        try validateSession(scope,version:version,writing:true)
+        let profile = try SessionVault.read()
+        guard let csrf = cookies["bili_jct"],!csrf.isEmpty,profile.current["bili_jct"] == csrf,
+              profile.scope == scope else { throw Failure("请重新登录",-101) }
+        let lock = "command-\(scope.primary)-\(item.ballotKey)"
+        guard pendingDanmakuWrites.insert(lock).inserted else { throw Failure("正在提交，请勿重复操作") }
+        defer { pendingDanmakuWrites.remove(lock) }
+        let bytes:Data
+        if item.kind == .grade {
+            let api = Endpoint.gradeDanmaku
+            guard api.post,api.url == "https://api.bilibili.com/x/v2/dm/command/grade/post" else { throw CancellationError() }
+            let fields = ["aid":String(source.aid),"cid":String(source.cid),"progress":String(item.start),
+                          "grade_id":String(item.ballotID),"grade_score":String(option.id)]
+            bytes = try await exchange(api,fields,videoAction:true).0
+        } else {
+            let api = Endpoint.doVote
+            guard api.post,api.url == "https://api.bilibili.com/x/vote/do_vote" else { throw CancellationError() }
+            let request = DynamicVoteRequest.make(voteID:item.ballotID,options:[option.id],voter:scope.primary,
+                                                   dynamicID:"",anonymous:false,csrf:csrf)
+            let body = try JSONSerialization.data(withJSONObject:request.body(),options:[.sortedKeys])
+            bytes = try await exchange(api,[:],json:body).0
+        }
+        try validateSession(scope,version:version,writing:true)
+        let root = try Wire(data:bytes)
+        guard let code = VideoMutation.responseCode(root) else { throw Failure("无法确认提交结果") }
+        guard code == 0 else { throw Failure("互动提交未完成（\(code)）",code) }
+        if item.kind == .vote {
+            guard let result = DynamicVoteRules.payload(root.payload).resolved,result.voteID == item.ballotID,
+                  result.myVotes.isEmpty || result.myVotes.contains(option.id) else { throw Failure("无法确认投票结果") }
+        }
     }
     func segment(cid:Int,number:Int,wifi:Bool = false,scope:HistoryScope? = nil,
                  requireWeights:Bool = false) async throws -> Data {

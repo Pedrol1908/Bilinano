@@ -10970,5 +10970,76 @@ func checkDetailMusic() {
 }
 checkDetailMusic()
 
+
+func checkCommandDanmaku() {
+    typealias Item = CommandDanmaku
+    func parse(_ name:String,_ extra:String,_ content:String = "") -> Item? {
+        Item.parse(id:name,name:name,content:content,extra:extra,progress:1000)
+    }
+    check(parse("PANEL_STATE","{}","hidden") == nil && parse("UPGRADE_STATE","{}","hidden") == nil &&
+          parse("UPOWER_STATE","{}","hidden") == nil && parse("unknown",#"{"data":{"msg":"note"}}"#)?.title == "note",
+          "command state is never visual and a nested message can become a hint")
+    let link = parse("#LINK#",#"{"aid":170001,"title":"linked"}"#,"old")
+    check(link?.bvid == CardVideoID("av170001")?.bvid && link?.title == "linked" &&
+          parse("#LINK#",#"{"bvid":"https://example.invalid","title":"x"}"#)?.bvid.isEmpty == true,
+          "linked commands permit video identifiers only")
+    check(link?.active(999) == false && link?.active(1000) == true && link?.active(3999) == true &&
+          link?.active(4000) == false && Item.time(.nan) == nil && Item.time(1.001) == 1001,
+          "unshifted command time uses a half-open window and rejects invalid clocks")
+    let attention = parse("#ATTENTION#",#"{"duration":5500,"type":2,"posX_2":120,"posY_2":-10}"#)
+    let box = CGRect(x:10,y:20,width:360,height:180)
+    let origin = attention?.placement(in:box,card:CGSize(width:120,height:50))
+    check(attention?.duration == 5500 && attention?.attention == 2 && origin == CGPoint(x:238,y:32),
+          "attention ratios clamp inside the inset rather than overflowing the viewport")
+    guard let vote = parse("VIDEO_VOTE_MSG",#"{"vote_id":45,"options":[{"id":"different","idx":7,"desc":"A"},{"opt_idx":3,"label":"B"}]}"#),
+          let grade = parse("GRADE_MSG",#"{"grade_id":"81","count":0,"avg_score":4.8,"options":[{"score":6,"desc":"first"},{"score":6,"desc":"ignored"},4,7]}"#)
+    else { check(false,"command ballot fixtures"); return }
+    check(vote.options.map(\.id) == [7,3] && vote.duration == 8000 && vote.active(8999) && !vote.active(9000) &&
+          parse("#VOTE#",#"{"id":2,"choices":{"3":"ok"},"my_vote":3}"#)?.selection == 3,
+          "vote identifiers, alternate payloads, selection and duration follow the command response")
+    check(grade.options.map(\.id) == [6,4] && grade.options.first?.label == "first" &&
+          grade.stats.count == 0 && grade.stats.average == 4.8 &&
+          parse("#GRADE#",#"{"grade_id":1}"#)?.options.map(\.id) == Item.scores,
+          "legal grade slots preserve the first real option and missing choices use the upstream defaults")
+    check(grade.viewport(video:box,surface:CGSize(width:380,height:220),bottom:60).height == 140 &&
+          vote.viewport(video:box,surface:CGSize(width:380,height:220),bottom:60).height == 180,
+          "only the overlap above the letterbox is reserved and ordinary polls keep full height")
+    guard let option = grade.options.first,let answer = vote.options.first else { check(false,"grade and vote options"); return }
+    var state = CommandDanmakuSession()
+    var source = BulletWindow.Source(session:UUID(),key:"A",cid:1,offline:false,aid:8)
+    state.install([grade,vote],for:source)
+    let first = state.begin(grade,option)
+    let duplicate = state.begin(grade,option)
+    check(first && !duplicate && state.waiting(grade),"submission has a session-bound duplicate guard")
+    state.finish(grade,accepted:option)
+    let repeatGrade = state.begin(grade,option)
+    check(!repeatGrade && state.summary(grade).count == nil && state.selected(grade) == 6,
+          "accepted score survives a missing summary and clears stale aggregates")
+    let refresh = parse("VIDEO_GRADE_MSG",#"{"grade_id":81,"mid_score":6,"avg_score":7,"count":8}"#)
+    let refreshed = state.refresh(grade,from:[refresh].compactMap { $0 })
+    check(refreshed && state.summary(grade).count == 8 && state.summary(grade).average == 7,
+          "grade refresh matches the submitted ballot")
+    _ = state.begin(vote,answer)
+    state.finish(vote,accepted:nil)
+    let retry = state.begin(vote,answer)
+    state.finish(vote,accepted:answer)
+    state.close(vote)
+    state.install([grade,vote],for:source)
+    check(retry && state.active(at:1.2) == [grade] && state.selected(vote) == 7,
+          "same-source reload and a backwards seek retain a dismissal and an accepted vote")
+    source = BulletWindow.Source(session:UUID(),key:"B",cid:2,offline:false,aid:9)
+    state.install([grade,vote],for:source)
+    check(state.active(at:1).count == 2 && state.selected(vote) == nil,"a new CID cannot inherit old choices")
+    let encoded:[UInt8] = [8,12,34,4,35,85,80,35,42,1,65,48,1]
+    for tag:UInt8 in [58,66,74] {
+        let payload = Data([26,5,8,232,7,16,3,74,1,255,tag,UInt8(encoded.count)]+encoded)
+        let metadata = try? Danmaku.metadata(payload)
+        check(metadata?.count == 3 && metadata?.cards.first?.kind == .up &&
+              metadata?.cards.first?.title == "A" && metadata?.cards.first?.start == 1,
+              "legacy and current command fields coexist with segment counts and a bad optional command")
+    }
+}
+checkCommandDanmaku()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
