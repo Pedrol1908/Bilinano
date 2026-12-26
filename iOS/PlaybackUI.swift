@@ -2686,6 +2686,7 @@ struct DetailPlayer: View {
     }
     @State private var basGate = BasNavigation.Gate()
     @State private var showingBas = false
+    @State private var basWeb:BasNavigation.WebVisit?
     private var basOrigin:BasNavigation.Origin? {
         guard ownsEntry,phase == .active,custom,allowsDetailInput,!returningVideo,!engine.busy,
               engine.ready,engine.error == nil,!engine.controlsLocked,!engine.requestingPicture,
@@ -2698,7 +2699,7 @@ struct DetailPlayer: View {
         return .init(media:source.key,scope:library.historyScope,revision:engine.bullets.revision,seek:engine.seekRevision)
     }
     private func askBas(_ target:BasNavigation) {
-        guard !showingBas,let origin = basOrigin else { return }
+        guard !showingBas,basGate.approved == nil,let origin = basOrigin else { return }
         basGate.offer(target,from:origin)
         showingBas = true
     }
@@ -2710,8 +2711,23 @@ struct DetailPlayer: View {
         Color.clear.frame(width:0,height:0).allowsHitTesting(false)
             .alert("打开弹幕指向的站内视频？",isPresented:$showingBas,presenting:basGate.pending) { request in
                 Button("取消",role:.cancel) { clearBas() }
-                Button("确认打开") { basGate.accept(request,current:basOrigin) }
+                Button("应用内打开") { basGate.accept(request,current:basOrigin) }
+                Button("打开哔哩哔哩网页版") {
+                    guard let next = basGate.browser(request,current:basOrigin) else { return }
+                    engine.pause()
+                    basWeb = next
+                }
             } message: { request in Text(verbatim:request.target.prompt) }
+            .sheet(item:$basWeb) { site in
+                PrivacyGate {
+                    if site.accepts(scope:library.historyScope,media:engine.source?.key,locked:library.privacy.locked) {
+                        WebPage(url:site.url).ignoresSafeArea()
+                    }
+                }
+            }
+            .onChange(of:library.historyScope) { basWeb = nil }
+            .onChange(of:engine.source?.key) { basWeb = nil }
+            .onChange(of:library.privacy.locked) { if library.privacy.locked { basWeb = nil } }
             .onChange(of:basOrigin) { _,current in
                 if let request = basGate.pending ?? basGate.approved,request.origin != current { clearBas() }
             }
@@ -3405,7 +3421,7 @@ struct DetailPlayer: View {
     }
     private var acceptsInput:Bool { !editing && allowsDetailInput }
     private var allowsDetailInput:Bool {
-        portraitPending == nil && !detailModal && !showEnhancement && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
+        basWeb == nil && portraitPending == nil && !detailModal && !showEnhancement && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
         !sponsorCompose && !videoNotes && shot == nil && engine.selectedBullet == nil && !library.privacy.locked &&
         relatedRoute == nil && descriptionRoute == nil && !library.showLogin && !leavingDetail && !engine.inPictureInPicture &&
         engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary

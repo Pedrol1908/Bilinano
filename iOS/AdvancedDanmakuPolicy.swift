@@ -251,7 +251,43 @@ struct BasNavigation:Equatable,Sendable {
         case .bangumi(let season,let episode):
             label = "番剧" + (season.map { " ss\($0)" } ?? "") + (episode.map { " ep\($0)" } ?? " 首集")
         }
-        return "\(label)，从第 \(seconds) 秒开始。确认后会联网查询并打开站内播放页。"
+        return "\(label)，定位到 \(webSeconds) 秒。应用内按整秒打开，网页版保留毫秒。选择网页版会暂停当前播放。"
+    }
+    // BasDanmakuOverlay.activate and seconds(). Build the official site
+    // path only from validated typed fields. Never interpret a label as a URL.
+    var webSeconds:String {
+        var tail = String(1000 + milliseconds % 1000).dropFirst()
+        while tail.last == "0" { tail = tail.dropLast() }
+        return tail.isEmpty ? String(seconds) : "\(seconds).\(tail)"
+    }
+    var webAddress:URL? {
+        var address = URLComponents()
+        address.scheme = "https"
+        address.host = "www.bilibili.com"
+        var fields:[URLQueryItem] = []
+        switch destination {
+        case .video(let aid,let page):
+            address.path = "/video/av\(aid)"
+            fields.append(.init(name:"p",value:String(page)))
+        case .bvid(let code,let page):
+            address.path = "/video/" + code
+            fields.append(.init(name:"p",value:String(page)))
+        case .bangumi(let season,let episode):
+            if let episode { address.path = "/bangumi/play/ep\(episode)" }
+            else if let season { address.path = "/bangumi/play/ss\(season)" }
+            else { return nil }
+        }
+        fields.append(URLQueryItem(name:"t",value:webSeconds))
+        address.queryItems = fields
+        return address.url
+    }
+    struct WebVisit:Identifiable,Equatable,Sendable {
+        let id:UUID
+        let url:URL
+        let origin:Origin
+        func accepts(scope:HistoryScope,media:String?,locked:Bool) -> Bool {
+            !locked && scope == origin.scope && media == origin.media
+        }
     }
     private func playable(_ item:Media) -> Bool {
         item.kind == .video && item.cid > 0 && item.episodeRestriction == nil &&
@@ -321,6 +357,12 @@ struct BasNavigation:Equatable,Sendable {
         mutating func offer(_ link:BasNavigation,from origin:Origin) {
             approved = nil
             pending = Request(target:link,origin:origin)
+        }
+        mutating func browser(_ request:Request,current:Origin?) -> WebVisit? {
+            guard request == pending else { return nil }
+            pending = nil
+            guard request.origin == current,let address = request.target.webAddress else { return nil }
+            return WebVisit(id:request.id,url:address,origin:request.origin)
         }
         mutating func accept(_ request:Request,current:Origin?) {
             guard request == pending else { return }

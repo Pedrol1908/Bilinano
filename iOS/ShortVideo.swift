@@ -541,9 +541,10 @@ struct StoryFeed: View {
     }
     @State private var basGate = BasNavigation.Gate()
     @State private var showingBas = false
+    @State private var basWeb:BasNavigation.WebVisit?
     @State private var deferredBasEnd:UUID?
     private var basWaiting:Bool {
-        showingBas || basGate.pending != nil || basGate.approved != nil
+        basWeb != nil || showingBas || basGate.pending != nil || basGate.approved != nil
     }
     // Keep validation independent from the prompt's own interaction lock.
     // A page crossing, seek, new render snapshot or session change invalidates it.
@@ -576,8 +577,23 @@ struct StoryFeed: View {
         Color.clear.frame(width:0,height:0).allowsHitTesting(false)
             .alert("打开弹幕指向的站内视频？",isPresented:$showingBas,presenting:basGate.pending) { request in
                 Button("取消",role:.cancel) { clearBas() }
-                Button("确认打开") { basGate.accept(request,current:basOrigin) }
+                Button("应用内打开") { basGate.accept(request,current:basOrigin) }
+                Button("打开哔哩哔哩网页版") {
+                    guard let next = basGate.browser(request,current:basOrigin) else { return }
+                    player.pause()
+                    basWeb = next
+                }
             } message: { request in Text(verbatim:request.target.prompt) }
+            .sheet(item:$basWeb) { site in
+                PrivacyGate {
+                    if site.accepts(scope:library.historyScope,media:player.source?.key,locked:library.privacy.locked) {
+                        WebPage(url:site.url).ignoresSafeArea()
+                    }
+                }
+            }
+            .onChange(of:library.historyScope) { basWeb = nil }
+            .onChange(of:player.source?.key) { basWeb = nil }
+            .onChange(of:library.privacy.locked) { if library.privacy.locked { basWeb = nil } }
             .onChange(of:basOrigin) { _,next in
                 if let route = basGate.pending ?? basGate.approved,route.origin != next { clearBas() }
             }

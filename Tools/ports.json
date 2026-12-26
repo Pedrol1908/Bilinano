@@ -2470,5 +2470,12 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletVideoLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletSecondaryPanePolicyTest.kt"
+  ],
+  "AdvancedDanmakuPolicy.swift PlaybackUI.swift ShortVideo.swift Reading.swift": [
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/bas/BasModels.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/bas/BasScriptParser.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BasDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasScriptParserTest.kt"
   ]
 }

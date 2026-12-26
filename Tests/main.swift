@@ -12777,5 +12777,34 @@ private func checkLargeScreenDetailPolicy() {
 }
 checkLargeScreenDetailPolicy()
 
+
+
+func checkBasSiteLinks() {
+    typealias Link = BasNavigation
+    guard let video = Link("av",fields:["av":1700012345,"page":2],milliseconds:91050),
+          let code = video.videoCode,let vv = Link("av",fields:[:],milliseconds:7,bvid:code),
+          let show = Link("bangumi",fields:["seasonId":1699,"episodeId":80041],milliseconds:250),
+          let series = Link("bangumi",fields:["seasonId":1699],milliseconds:1000)
+    else { check(false,"BAS site links"); return }
+    check(video.webAddress?.absoluteString == "https://www.bilibili.com/video/av1700012345?p=2&t=91.05" &&
+          vv.webAddress?.absoluteString == "https://www.bilibili.com/video/\(code)?p=1&t=0.007",
+          "site links retain sub-second precision without decimal locale dependence")
+    check(show.webAddress?.absoluteString == "https://www.bilibili.com/bangumi/play/ep80041?t=0.25" &&
+          series.webAddress?.absoluteString == "https://www.bilibili.com/bangumi/play/ss1699?t=1",
+          "episode takes priority over season")
+    let origin = Link.Origin(media:"A",scope:HistoryScope(primary:0),revision:UUID(),seek:0)
+    var gate = Link.Gate()
+    gate.offer(show,from:origin)
+    guard let request = gate.pending else { check(false,"pending BAS site request"); return }
+    check(gate.browser(request,current:nil) == nil && gate.pending == nil,"reject after a seek")
+    gate.offer(video,from:origin)
+    guard let next = gate.pending,let web = gate.browser(next,current:origin) else { check(false,"confirmed site"); return }
+    check(gate.browser(next,current:origin) == nil && gate.approved == nil &&
+          web.accepts(scope:origin.scope,media:"A",locked:false) &&
+          !web.accepts(scope:origin.scope,media:"A",locked:true) &&
+          !web.accepts(scope:origin.scope,media:"B",locked:false),"web action is one-shot and bound to this part")
+}
+checkBasSiteLinks()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
