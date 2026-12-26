@@ -2253,5 +2253,17 @@
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPhoneContent.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailBackPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailBackPolicyTest.kt"
+  ],
+  "RelatedVideoCardPolicy.swift RelatedVideoCard.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoItem.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/WatchLaterRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/AiSummarySection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoActionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoCardLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoList.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoActionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoCardLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoItemPolicyTest.kt"
   ]
 }

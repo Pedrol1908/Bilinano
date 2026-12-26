@@ -2500,6 +2500,7 @@ struct DetailPlayer: View {
     @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
     @AppStorage("homeHiddenMids") private var hiddenMids = ""
     @AppStorage("homeHiddenKeywords") private var hiddenKeywords = ""
+    @Environment(\.displayScale) private var relatedScale
     @State private var relatedError:String?
     @AppStorage("relatedTagKeywords") private var relatedTagKeywords = ""
     @State private var relatedSource:[Media] = []
@@ -2974,15 +2975,16 @@ struct DetailPlayer: View {
                         .allowsHitTesting(!pane.folded)
                         .overlay { inlineToolbar(pane) }
                     if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }
-                    if !expanded && !split { details(pane) }
+                    if !expanded && !split { details(pane,relatedWidth:geo.size.width) }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
                 // Animate corrections only. Scroll deltas continue to track the finger.
                 .animation(correction,value:pane.layout.compact)
                 .animation(correction,value:pane.layout.enabled)
                 .animation(correction,value:theater)
                 if split {
-                    details(inlinePane(geo.size,expandedHeight:0,singleColumn:false))
-                        .frame(width:min(CGFloat(tabletPolicy.infoMaxWidthDp),infoWidth))
+                    let panelWidth = min(CGFloat(tabletPolicy.infoMaxWidthDp),infoWidth)
+                    details(inlinePane(geo.size,expandedHeight:0,singleColumn:false),relatedWidth:panelWidth)
+                        .frame(width:panelWidth)
                 }
             }
             .modifier(DetailDragTransform(motion:dragMotion))
@@ -3973,7 +3975,7 @@ struct DetailPlayer: View {
         return InlinePlayerPane(motion:inlinePlayer,layout:viewport,engine:engine,
                                 reduced:reduceReturnMotion || steadyPlayer)
     }
-    private func details(_ pane:InlinePlayerPane) -> some View {
+    private func details(_ pane:InlinePlayerPane,relatedWidth:CGFloat) -> some View {
         VStack(spacing:0) {
             controlBar(covered:pane.folded)
                 .onGeometryChange(for:CGFloat.self) { $0.frame(in:.global).maxY } action: { detailStartY = $0 }
@@ -4022,14 +4024,11 @@ struct DetailPlayer: View {
                                 }
                             }
                             if !related.isEmpty {
+                                let stacked = RelatedVideoCardPolicy.stacked(width:relatedWidth,listInset:16,
+                                    cardInset:RelatedVideoCardPolicy.cardInset,scale:relatedScale)
                                 LazyVStack(spacing: 8) {
                                     ForEach(related,id:\.key) { video in
-                                        HStack(spacing:4) {
-                                            VideoCard(item:video,compact:true,onOpen:{ chooseRelated(video) })
-                                            if engine.canShowDrawer,VideoUpNext.valid(video,current:entry) {
-                                                DrawerActions(engine:engine,item:video)
-                                            }
-                                        }
+                                        relatedRow(video,stacked:stacked)
                                         .readingFrame { DetailReadingFrames(rows:[video.key:$0]) }
                                         .id(video.key)
                                     }
@@ -4238,6 +4237,25 @@ struct DetailPlayer: View {
         await RelatedVideoLookup.shared.prefetch(missing) {
             guard !Task.isCancelled,batch == relatedBatch else { return }
             _ = projectRelatedTags(prefetch:false)
+        }
+    }
+    @ViewBuilder private func relatedRow(_ video:Media,stacked:Bool) -> some View {
+        if entry.episode == 0 {
+            RelatedVideoCard(engine:engine,item:video,parent:entry,seat:token,scope:library.historyScope,
+                stacked:stacked,followsOwner:reactions?.follows == true,open:{
+                    guard allowsDetailInput,canPublishRelated else { return }
+                    chooseRelated(video)
+                },visitOwner:{ author in
+                    guard allowsDetailInput,canPublishRelated,author.mid == video.mid else { return }
+                    descriptionRoute = .profile(author)
+                })
+        } else {
+            HStack(spacing:4) {
+                VideoCard(item:video,compact:true,onOpen:{ chooseRelated(video) })
+                if engine.canShowDrawer,VideoUpNext.valid(video,current:entry) {
+                    DrawerActions(engine:engine,item:video)
+                }
+            }
         }
     }
     private func chooseRelated(_ child:Media) {

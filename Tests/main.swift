@@ -11702,5 +11702,50 @@ do {
         canComment:true,showing:false,theater:true) == .exitTheater,"exit theater before leaving inline video")
 }
 
+
+// RelatedVideoCardLayoutPolicyTest, RelatedVideoItemPiliPlusStyleTest,
+// RelatedVideoActionPolicyTest and iOS confirmation behavior.
+func checkRelatedVideoCards884() {
+    typealias P = RelatedVideoCardPolicy
+    func stacked(_ pixels:Double,_ list:Double = 0,_ card:Double = 0,_ scale:Double = 1) -> Bool {
+        P.stacked(width:pixels/scale,listInset:list,cardInset:card,scale:scale)
+    }
+    check(stacked(319) && !stacked(320) && !stacked(480),"related horizontal threshold")
+    check(stacked(351,8,8) && !stacked(352,8,8),"related list and row padding")
+    check(stacked(933,8,10,2.625) && !stacked(934,8,10,2.625),"related fractional density edge rounding")
+    check(stacked(24,8,10) && stacked(0) && stacked(.nan),"related narrow or transient viewport")
+    guard let zone = TimeZone(secondsFromGMT:0),
+          let now = ISO8601DateFormatter().date(from:"2026-08-25T12:00:00Z"),
+          var row = Media(Wire(["bvid":"BV1234567890","cid":121,"mid":42,"title":"今天 游戏 Cooking2026",
+                                "tname":"生活"] as [String:Any])) else {
+        check(false,"related card fixtures")
+        return
+    }
+    func date(_ token:String) -> String {
+        guard let stamp = ISO8601DateFormatter().date(from:token) else { return "" }
+        return P.published(Int(stamp.timeIntervalSince1970),now:now,zone:zone)
+    }
+    check(date("2026-08-24T09:30:00Z") == "昨天 09:30","related local yesterday time")
+    check(date("2026-08-20T09:30:00Z") == "08-20","related same year")
+    check(date("2025-08-20T09:30:00Z") == "2025-08-20","related past year")
+    check(P.owner(row) == "UP主42","related owner fallback")
+    let words = P.keywords(row.title)
+    check(words == ["游戏","cooking2026"],"related normalized non-stop keywords")
+    check(P.keywords("一二 三四 五六 七八 九十 甲乙 丙丁 aaa bbb ccc ddd eee").count == 10,
+          "related keyword limits by language")
+    let hidden = P.Hidden(videos:"",authors:"",words:"")
+    check(hidden.applying(.creator(42),to:row,confirmed:false) == hidden,"related cancel leaves preferences intact")
+    check(hidden.applying(.creator(73),to:row,confirmed:true) == hidden,"related rejects stale uploader")
+    check(hidden.applying(.creator(42),to:row,confirmed:true).authors == "42","related local uploader filter")
+    let similar = hidden.applying(.similar(words),to:row,confirmed:true)
+    check(similar.videos == row.bv && HomeNotInterested.values(similar.words) == words,
+          "related confirmed similar-content filter also hides selected card")
+    check(hidden.applying(.video,to:row,confirmed:true) == P.Hidden(videos:row.bv,authors:"",words:""),
+          "related video-only filter")
+    row.mid = 0
+    check(!P.filters(row).contains(.creator(0)) && P.owner(row) == "UP主","related unknown owner unavailable")
+}
+checkRelatedVideoCards884()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

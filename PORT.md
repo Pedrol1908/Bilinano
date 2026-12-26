@@ -71,6 +71,8 @@
 
 - `VideoDetailBackPolicy` 和 `VideoDetailScreenStateHolder` 对应自定义播放器返回动作。可选横屏返回先显示评论，再次返回离开页面且不主动请求恢复方向。系统或下一页仍可改变方向。竖屏、切换阶段、无评论时仍退出全屏，独立的影院模式先收起。返回箭头、Esc、无障碍返回和拖动关闭的交互待测。
 
+- `RelatedVideoItem`、`RelatedVideoList` 和 `RelatedVideoCardLayoutPolicy` 对应相关推荐卡片。提供窄宽度布局、封面、发布日期、已知关注标记、复制 BV、稍后再看、队列和作者入口。独立总结绑定推荐的目标。原有本机筛选增加确认，不把本机隐藏冒充平台反馈。窄屏排版、真实账号和在推荐页切换总结待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
