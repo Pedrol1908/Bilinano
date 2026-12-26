@@ -160,6 +160,195 @@ private struct FileDestination:UIViewControllerRepresentable {
     }
 }
 
+
+// VideoClipStudioSheet. Own the temporary file only while this editor is open.
+// Save and share are separate, explicit system actions.
+extension CachedExport {
+    @MainActor static func clip(_ range:PlayerClipRange,mode:PlayerClipMode,title:String,
+                                engine:Transport,session:Transport.ClipSession,
+                                progress:@escaping @MainActor (Double) -> Void) async throws -> Self {
+        try Task.checkCancellation()
+        let id = UUID(),dir = folder(id)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        let output = dir.appendingPathComponent(range.filename(title:title,mode:mode))
+        let value = Self(id:id,files:[output],errors:[])
+        do {
+            guard output.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path
+            else { throw Failure("导出文件名无效") }
+            try await engine.exportClip(range,mode:mode,session:session,to:output,progress:progress)
+            try Task.checkCancellation()
+            return value
+        } catch {
+            value.discard()
+            throw error
+        }
+    }
+}
+
+struct PlayerClipStudio:View {
+    let engine:Transport
+    let session:Transport.ClipSession
+    let title:String
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var range:PlayerClipRange
+    @State private var mode = PlayerClipMode.mp4
+    @State private var attempt:UUID?
+    @State private var worker:Task<Void,Never>?
+    @State private var progress = 0.0
+    @State private var message = ""
+    @State private var prepared:CachedExport?
+    @State private var saving = false
+
+    init(engine:Transport,session:Transport.ClipSession,title:String) {
+        self.engine = engine
+        self.session = session
+        self.title = title
+        _range = State(initialValue:.initial(currentMS:PlayerClipRange.milliseconds(engine.clock) ?? 0,
+                                             totalMS:session.totalMS))
+    }
+    private var current:Bool { engine.clipSession == session }
+    private var allowed:Bool { phase == .active && current && attempt == nil && !saving }
+    private var canEdit:Bool { allowed && prepared == nil }
+    private func time(_ ms:Int64) -> String {
+        PlayerClipRange.label(ms) + String(format:".%03lld",ms % 1000)
+    }
+    private func adjust(_ start:Bool,_ value:Int64) {
+        guard canEdit else { return }
+        message = ""
+        range = start ? range.movingStart(value,totalMS:session.totalMS) : range.movingEnd(value,totalMS:session.totalMS)
+    }
+    private func endpoint(_ start:Bool) -> some View {
+        let name = start ? "起点" : "终点"
+        let value = start ? range.startMS : range.endMS
+        let editable = PlayerClipRange.canEdit(totalMS:session.totalMS)
+        return VStack(spacing:6) {
+            HStack {
+                Text(name)
+                Spacer()
+                Text(time(value)).monospacedDigit()
+            }
+            if editable {
+                Slider(value:Binding(get:{ Double(start ? range.startMS : range.endMS) },set:{ input in
+                    if let ms = Int64(exactly:input.rounded()) { adjust(start,ms) }
+                }),in:0...Double(session.totalMS))
+                .accessibilityLabel(Text("剪辑" + name))
+                .accessibilityValue(Text(time(value)))
+                HStack {
+                    Button("减一秒",systemImage:"minus.circle") { adjust(start,value-1000) }
+                        .labelStyle(.iconOnly).disabled(value <= 0)
+                    Spacer()
+                    Button("设为当前进度") {
+                        if let at = PlayerClipRange.milliseconds(engine.clock) { adjust(start,at) }
+                    }
+                    Spacer()
+                    Button("加一秒",systemImage:"plus.circle") {
+                        adjust(start,value + min(1000,session.totalMS-value))
+                    }.labelStyle(.iconOnly).disabled(value >= session.totalMS)
+                }.buttonStyle(.borderless)
+            }
+        }.disabled(!canEdit)
+    }
+    @ViewBuilder private var actions:some View {
+        if let prepared,let file = prepared.files.first {
+            Text(file.lastPathComponent).font(.footnote).textSelection(.enabled)
+            Button("存储到文件",systemImage:"folder") {
+                if allowed,self.prepared?.id == prepared.id { saving = true }
+            }.disabled(!allowed)
+            ShareLink(item:file) { Label("分享片段",systemImage:"square.and.arrow.up") }.disabled(!allowed)
+            Button("重新剪辑") { if allowed { discard() } }.disabled(!allowed)
+        } else if attempt != nil {
+            if progress > 0 {
+                ProgressView(value:progress) { Text("正在导出片段") }
+            } else { ProgressView("正在准备音视频轨道") }
+            Button("取消导出",role:.cancel) { discard() }
+        } else {
+            Button("导出片段",systemImage:"scissors") { begin() }
+                .disabled(!canEdit || !range.valid(totalMS:session.totalMS))
+                .accessibilityIdentifier("pai-clip-export")
+        }
+        if !message.isEmpty { Text(message).font(.footnote) }
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(title).lineLimit(2)
+                    Picker("格式",selection:$mode) {
+                        ForEach(PlayerClipMode.allCases,id:\.self) { Text($0.label).tag($0) }
+                    }.disabled(!canEdit)
+                }
+                Section {
+                    endpoint(true)
+                    endpoint(false)
+                } header: {
+                    Text("片段时长 " + time(range.durationMS)).monospacedDigit()
+                } footer: {
+                    Text("可选 1 至 60 秒。按原始音视频导出，播放器字幕、弹幕和音效不会写入文件。")
+                }
+                Section {
+                    actions
+                } footer: {
+                    Text("仅剪辑你有权使用的内容。在线剪辑可能消耗流量。关闭后会清除本次临时文件。")
+                }
+            }
+            .navigationTitle("剪辑片段").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button("关闭") { discard(); dismiss() }
+                }
+            }
+        }
+        .sheet(isPresented:$saving) {
+            if current,let prepared {
+                FileDestination(export:prepared) { count in
+                    saving = false
+                    guard current,self.prepared?.id == prepared.id else { return }
+                    message = count == 1 ? "片段已存储到所选位置" : "未存储片段"
+                }
+            }
+        }
+        .onChange(of:current,initial:true) { _,valid in
+            if !valid { discard(); dismiss() }
+        }
+        .onChange(of:phase) { _,next in
+            if next == .background,attempt != nil { discard(); message = "进入后台，已取消导出" }
+        }
+        .onDisappear { if !saving { discard() } }
+    }
+    private func begin() {
+        guard canEdit,range.valid(totalMS:session.totalMS) else { return }
+        let id = UUID(),cut = range,format = mode
+        attempt = id
+        progress = 0
+        message = ""
+        worker = Task { @MainActor in
+            defer { if attempt == id { worker = nil; attempt = nil } }
+            do {
+                let value = try await CachedExport.clip(cut,mode:format,title:title,engine:engine,session:session) { fraction in
+                    if attempt == id { progress = fraction }
+                }
+                guard !Task.isCancelled,current,attempt == id,phase != .background,
+                      cut == range,mode == format else { value.discard(); return }
+                prepared = value
+            } catch {
+                guard !Task.isCancelled,current,attempt == id else { return }
+                message = (error as? Failure)?.localizedDescription ?? "无法创建片段，请检查可用空间和媒体格式"
+            }
+        }
+    }
+    private func discard() {
+        attempt = nil
+        worker?.cancel()
+        worker = nil
+        saving = false
+        prepared?.discard()
+        prepared = nil
+        progress = 0
+        message = ""
+    }
+}
+
 struct CacheExportView:View {
     @Environment(Library.self) private var library
     @State private var mode = CachedExport.Mode.video
@@ -259,6 +448,157 @@ struct CacheExportView:View {
                 prepared = value
             } catch {
                 if !Task.isCancelled { result = error.localizedDescription }
+            }
+        }
+    }
+}
+
+// VideoClipTransformerEngine. The caller supplies the current playback assets,
+// including their resource loaders, and owns the final file after publication.
+@MainActor enum PlayerClipExporter {
+    static func export(video:AVAsset,audio:AVAsset?,clip:PlayerClipRange,
+                       audioOnly:Bool,destination:URL,progress:@escaping @MainActor (Double) -> Void) async throws {
+        do {
+            try Task.checkCancellation()
+            guard clip.startMS >= 0,clip.endMS > clip.startMS,
+                  clip.durationMS <= PlayerClipRange.maximumMS else { throw Failure("剪辑范围无效") }
+            let manager = FileManager.default
+            let suffix = audioOnly ? "m4a" : "mp4"
+            guard destination.isFileURL,!destination.hasDirectoryPath,
+                  destination.pathExtension.lowercased() == suffix,
+                  !manager.fileExists(atPath:destination.path) else { throw Failure("请为片段选择新的保存位置") }
+            let source = CMTimeRange(start:CMTime(value:clip.startMS,timescale:1000),
+                                     duration:CMTime(value:clip.endMS-clip.startMS,timescale:1000))
+            // The player's duration is rounded to milliseconds. Only the
+            // separate sound track may be shorter by a small encoder tail.
+            guard clip.durationMS >= PlayerClipRange.minimumMS else { throw Failure("片段至少需要一秒") }
+            _ = try await checkAsset(video,source:source,tolerance:0.0011)
+            let sound = audio ?? video
+            let separate = sound !== video
+            if separate {
+                _ = try await checkAsset(sound,source:source,tolerance:edgeTolerance(source.duration.seconds))
+            }
+            defer { withExtendedLifetime((video,sound)) {} }
+
+            let mix = AVMutableComposition()
+            if !audioOnly {
+                let pictures = try await video.loadTracks(withMediaType:.video)
+                guard pictures.count == 1,let picture = pictures.first else { throw Failure("无法确定剪辑的视频轨道") }
+                try await insert(picture,kind:.video,source:source,into:mix)
+            }
+            try Task.checkCancellation()
+            // A separate DASH audio selection replaces the main file's sound.
+            // Only a genuinely silent single-source MP4 may have no audio.
+            let sounds = try await sound.loadTracks(withMediaType:.audio)
+            guard sounds.count <= 1,(!audioOnly && !separate) || !sounds.isEmpty
+            else { throw Failure("无法确定剪辑的音频轨道") }
+            if let track = sounds.first { try await insert(track,kind:.audio,source:source,into:mix) }
+            try Task.checkCancellation()
+            let type:AVFileType = audioOnly ? .m4a : .mp4
+            // Re-encode to allow cuts between keyframes. Avoid copying the
+            // source asset's metadata or embedding its signed address.
+            let preset = audioOnly ? AVAssetExportPresetAppleM4A : AVAssetExportPresetHighestQuality
+            guard let session = AVAssetExportSession(asset:mix,presetName:preset),
+                  session.supportedFileTypes.contains(type) else { throw Failure("系统无法导出此格式的片段") }
+            session.metadata = []
+            let scratch = destination.deletingLastPathComponent().appendingPathComponent(
+                ".BiliPai-clip-" + UUID().uuidString,isDirectory:true)
+            try manager.createDirectory(at:scratch,withIntermediateDirectories:false)
+            defer { try? manager.removeItem(at:scratch) }
+            session.directoryForTemporaryFiles = scratch
+            let staged = scratch.appendingPathComponent("clip." + suffix)
+            // The async AVFoundation API observes cancellation of this task.
+            // Do not cancel the player's shared AVAsset loading or resource loader.
+            try Task.checkCancellation()
+            let monitor = Task { @MainActor in
+                for await state in session.states(updateInterval:0.25) {
+                    guard !Task.isCancelled else { break }
+                    if case .exporting(let value) = state,value.fractionCompleted.isFinite {
+                        progress(max(0,min(0.99,value.fractionCompleted)))
+                    }
+                }
+            }
+            defer { monitor.cancel() }
+            try await session.export(to:staged,as:type)
+            try Task.checkCancellation()
+            try await verify(staged,expected:source.duration.seconds,video:!audioOnly,audio:!sounds.isEmpty)
+            try Task.checkCancellation()
+            // Publish only complete output on the same volume. Never replace a
+            // file supplied by the user or clean up another export's destination.
+            try manager.moveItem(at:staged,to:destination)
+        } catch {
+            if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            if let reason = error as? Failure { throw reason }
+            // System errors can include a URL, authorization query or file path.
+            throw Failure("片段导出失败，请检查源文件、网络和可用存储空间")
+        }
+    }
+
+    private static func valid(_ time:CMTime) -> Bool {
+        time.isNumeric && time.epoch == 0 && time.seconds.isFinite
+    }
+    private static func checkAsset(_ asset:AVAsset,source:CMTimeRange,tolerance:Double) async throws -> Double {
+        try Task.checkCancellation()
+        let (protected,exportable) = try await asset.load(.hasProtectedContent,.isExportable)
+        guard !protected,exportable else { throw Failure("当前内容不允许导出") }
+        try Task.checkCancellation()
+        let total = try await asset.load(.duration)
+        let end = CMTimeRangeGetEnd(source)
+        guard valid(total),valid(end),total.seconds > 0,CMTimeCompare(source.start,total) < 0,
+              end.seconds-total.seconds <= tolerance
+        else { throw Failure("剪辑超出了可用媒体时长") }
+        return total.seconds
+    }
+    // AAC priming, edit lists and the last partial video frame can differ
+    // slightly between tracks. Do not silently shorten a missing section.
+    private static func edgeTolerance(_ seconds:Double) -> Double {
+        min(0.12,seconds*0.1)
+    }
+    private static func insert(_ input:AVAssetTrack,kind:AVMediaType,source:CMTimeRange,
+                               into mix:AVMutableComposition) async throws {
+        try Task.checkCancellation()
+        let range = try await input.load(.timeRange)
+        let last = CMTimeRangeGetEnd(range)
+        guard valid(range.start),valid(range.duration),valid(last),range.duration.seconds > 0
+        else { throw Failure("当前轨道时长不可用") }
+        let limit = CMTimeRangeGetEnd(source)
+        let first = CMTimeCompare(range.start,source.start) > 0 ? range.start : source.start
+        let end = CMTimeCompare(last,limit) < 0 ? last : limit
+        let offset = CMTimeSubtract(first,source.start)
+        let span = CMTimeSubtract(end,first)
+        guard valid(offset),valid(span),offset.seconds >= 0,span.seconds > 0,
+              abs(source.duration.seconds-span.seconds) <= edgeTolerance(source.duration.seconds),
+              let track = mix.addMutableTrack(withMediaType:kind,preferredTrackID:kCMPersistentTrackID_Invalid)
+        else { throw Failure("音视频轨道没有覆盖所选片段") }
+        if kind == .video {
+            let transform = try await input.load(.preferredTransform)
+            guard [transform.a,transform.b,transform.c,transform.d,transform.tx,transform.ty].allSatisfy({ $0.isFinite })
+            else { throw Failure("视频方向信息无效") }
+            track.preferredTransform = transform
+        }
+        try Task.checkCancellation()
+        // Clip against the same clock for both assets. Preserve any genuine
+        // delay at the start instead of independently sliding each track to 0.
+        try track.insertTimeRange(CMTimeRange(start:first,duration:span),of:input,at:offset)
+    }
+    private static func verify(_ url:URL,expected:Double,video:Bool,audio:Bool) async throws {
+        guard CacheTransfer.size(url) > 0 else { throw Failure("没有生成可用的剪辑文件") }
+        let result = AVURLAsset(url:url)
+        let (duration,playable) = try await result.load(.duration,.isPlayable)
+        let margin = min(0.25,expected*0.2)
+        guard playable,valid(duration),duration.seconds > 0,abs(duration.seconds-expected) <= margin
+        else { throw Failure("导出片段的时长校验失败") }
+        for (kind,required) in [(AVMediaType.video,video),(AVMediaType.audio,audio)] {
+            try Task.checkCancellation()
+            let tracks = try await result.loadTracks(withMediaType:kind)
+            guard tracks.count == (required ? 1 : 0) else { throw Failure("导出轨道数量不符") }
+            if let track = tracks.first {
+                let range = try await track.load(.timeRange)
+                let end = CMTimeRangeGetEnd(range)
+                guard valid(range.start),valid(range.duration),valid(end),range.duration.seconds > 0,
+                      abs(range.start.seconds) <= margin,abs(end.seconds-expected) <= margin,
+                      abs(range.duration.seconds-expected) <= margin
+                else { throw Failure("导出轨道未覆盖所选片段") }
             }
         }
     }

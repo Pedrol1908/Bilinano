@@ -9,6 +9,8 @@ struct Bullet: Sendable, Equatable {
     var color = 0xFFFFFF
     var text = ""
     var bold = false
+    // DanmakuProto field 6 and XML p[6] are opaque sender hashes, even
+    // when every character is a digit. Never put our MID into this field.
     var userID = ""
     var id = ""
     var likes = 0
@@ -24,17 +26,32 @@ struct Bullet: Sendable, Equatable {
     var basOverride:Int?
     // nil identifies HTTP, XML and legacy files. A missing gRPC field is zero.
     var weight:Int?
+    // Only PlayerTools' scoped send acknowledgement creates a local echo.
+    // This is transient. Cached protobuf/XML carries no local account ID.
+    var localMID:Int?
     var special:Bool { advanced != nil || bas != nil }
     var rawText:String { originalText ?? text }
-    func mine(_ mid:Int) -> Bool { isSelf || (mid > 0 && Int(userID.trimmed) == mid) }
+    func mine(_ mid:Int) -> Bool {
+        guard isSelf else { return false }
+        guard let localMID else { return true } // field 29, scoped to this response
+        return localMID > 0 && mid == localMID
+    }
     static func validID(_ raw:String) -> String {
         guard !raw.isEmpty,raw.utf8.count <= 20,let number = UInt64(raw),number > 0 else { return "" }
         return String(number)
     }
     static func confirmed(_ data:Wire,text:String,time:Double,mode:Int,size:Int,color:Int,uid:Int) -> Bullet {
-        let id = [data["dmid_str"],data["dmid"],data["idStr"],data["id"]].map { validID($0.text) }.first { !$0.isEmpty }
+        // Keep a successful send visible even when it has no reliable
+        // server ID. A temporary ID cannot acquire a write target.
+        let fields = [data["dmid_str"],data["dmid"],data["idStr"],data["id"]].filter(\.exists)
+        let id = fields.first.flatMap { first -> String? in
+            guard uid > 0,let value = first.actionCount.intValue,value > 0,
+                  fields.allSatisfy({ $0.actionCount.intValue == value && $0.text == String(value) })
+            else { return nil }
+            return String(value)
+        }
         return Bullet(start:time,mode:mode,size:size,color:color,text:"『 \(text) 』",
-            userID:String(uid),id:id ?? "local-" + UUID().uuidString,isSelf:true,originalText:text)
+            id:id ?? "local-" + UUID().uuidString,isSelf:uid > 0,originalText:text,localMID:uid > 0 ? uid : nil)
     }
     mutating func decodeContent(_ content:String) -> Bool {
         guard !content.isEmpty,start.isFinite,start >= 0,start <= Double(Int32.max)/1000 else { return false }
@@ -97,6 +114,7 @@ private struct Reader {
         if weighted { b.weight = 0 }
         var content = Data()
         var stringID = ""
+        var seenSelf = false
         while available > 0 {
             let f = try field()
             switch f.id {
@@ -111,7 +129,10 @@ private struct Reader {
             case 12: if f.bytes.count <= 20 { stringID = Bullet.validID(String(decoding:f.bytes,as:UTF8.self)) }
             case 15: b.likes = max(0,f.value)
             case 28: b.duplicateCount = max(1,f.value)
-            case 29: b.isSelf = f.value != 0
+            case 29:
+                // An invalid or repeated self marker cannot authorize recall.
+                b.isSelf = !seenSelf && f.value == 1
+                seenSelf = true
             default: break
             }
         }
@@ -467,6 +488,7 @@ struct BulletWindow {
         return true
     }
     @discardableResult mutating func add(_ entry:Bullet,for identity:Source) -> Bool {
+        if let scope = identity.scope,entry.localMID != nil,!entry.mine(scope.primary) { return false }
         guard source == identity,!stopped,!identity.offline,entry.isSelf,!entry.id.isEmpty,
               !recalled.contains(entry.id),!local.contains(where:{ $0.id == entry.id }) else { return false }
         local.append(entry)

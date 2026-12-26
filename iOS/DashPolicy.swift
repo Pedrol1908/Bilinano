@@ -162,6 +162,7 @@ struct Streams: Sendable {
     var audio:URL? { audioURLs.first }
     var ordinary:Sound? { sounds.first { $0.kind == .standard } }
 
+    private(set) var clipRestricted = false
     static func requireAccess(_ root:Wire) throws {
         // A successful envelope can still contain a rights refusal. Check it
         // before parsing tracks so a denial never triggers the legacy endpoint.
@@ -178,6 +179,7 @@ struct Streams: Sendable {
          requestedLanguage:String = "") throws {
         try Self.requireAccess(root)
         let info = root["video_info"].exists ? root["video_info"] : root
+        clipRestricted = PlayerClipPermission.restrictedStream(root) || PlayerClipPermission.restrictedStream(info)
         vibrationFile = OfficialVibration.Source.file(info["event"]["shake"]["file"].text)
         let dash = info["dash"]
         let formats = info["support_formats"].list
@@ -243,12 +245,22 @@ struct Streams: Sendable {
             codec = track.codec
         }
     }
+    func cacheMetadata(_ media:Media) -> Media {
+        var saved = media
+        if duration > 0 { saved.duration = duration }
+        // A fresh playback response can revoke the older detail permission.
+        if clipRestricted { saved.clipAllowed = nil }
+        return saved
+    }
     func addingVideos(_ extra:Self) -> Self {
         guard isDash,extra.isDash else { return self }
         var seen = Set<VariantKey>()
         let merged = (variants + extra.variants).filter { $0.id > 0 && seen.insert(VariantKey($0)).inserted }
         guard !merged.isEmpty else { return self }
         var result = self
+        // A merged directory can select either response's CDN tracks.
+        // Carry the strictest export permission through the entire ladder.
+        result.clipRestricted = clipRestricted || extra.clipRestricted
         result.discoveryFinished = true
         result.vibrationFile = vibrationFile ?? extra.vibrationFile
         result.variants = merged.sorted { $0.id > $1.id }

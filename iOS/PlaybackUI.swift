@@ -11,11 +11,13 @@ private struct FullscreenTool:Identifiable {
     let key:String
     let account:UUID
     let cover:URL?
+    let clip:Transport.ClipSession?
     @MainActor func current(_ engine:Transport,_ library:Library) -> Bool {
         guard let source = engine.source,source.key == key,library.historyScope.session == account,
               library.activeVideo === engine,engine.inFullScreen,!library.privacy.locked,
-              !engine.inPictureInPicture,!engine.controlsLocked,engine.storyPrompt == nil,
-              FullscreenMenu.supported(source,ready:engine.ready,offline:engine.offline,pool:engine.poolAvailable).contains(action)
+              !engine.inPictureInPicture,!engine.controlsLocked,engine.storyPrompt == nil else { return false }
+        if action == .clip { return clip != nil && clip == engine.clipSession }
+        guard FullscreenMenu.supported(source,ready:engine.ready,offline:engine.offline,pool:engine.poolAvailable).contains(action)
         else { return false }
         return action != .cover || (cover != nil && cover == CreatorAppearance.image(source.cover))
     }
@@ -119,7 +121,7 @@ private struct FullscreenPoolView:View {
         guard current(result),let page = result.page else { return }
         selection = engine.focusPoolRow(bullet,page:page)
     }
-    private func row(_ bullet:Bullet,_ result:Search,ownerHash:String?) -> some View {
+    private func row(_ bullet:Bullet,_ result:Search,ownerHash:String?,ownerID:Int) -> some View {
         let stamp = Format.clock(Int(bullet.start))
         let liked = votes[bullet.id]?.liked == true
         let mine = !engine.offline && library.account != nil && bullet.mine(library.account?.id ?? 0)
@@ -131,7 +133,7 @@ private struct FullscreenPoolView:View {
             } label: {
                 HStack(alignment:.firstTextBaseline,spacing:6) {
                     Text(stamp).monospacedDigit().font(.caption)
-                    if FullscreenBulletPool.isCreator(bullet,hash:ownerHash) {
+                    if FullscreenBulletPool.isCreator(bullet,hash:ownerHash,ownerID:ownerID) {
                         Text("UP").font(.caption2.bold()).foregroundStyle(.pink)
                             .padding(.horizontal,4).padding(.vertical,2)
                             .background(.pink.opacity(0.14),in:.rect(cornerRadius:4))
@@ -174,7 +176,8 @@ private struct FullscreenPoolView:View {
         let allowed = poolEnabled && tool.current(engine,library) && result.page != nil
         let busy = completed != result
         let resultRows = allowed && !busy ? rows : []
-        let hash = FullscreenBulletPool.ownerHash((engine.detailConfirmed || engine.offline) ? (engine.source?.mid ?? 0) : 0)
+        let ownerID = (engine.detailConfirmed || engine.offline) ? (engine.source?.mid ?? 0) : 0
+        let hash = FullscreenBulletPool.ownerHash(ownerID)
         NavigationStack {
             List {
                 Picker("排序",selection:$hot) {
@@ -192,7 +195,7 @@ private struct FullscreenPoolView:View {
                     else if resultRows.isEmpty {
                         Text(query.trimmed.isEmpty ? "当前片段暂无可显示的弹幕" : "没有匹配的弹幕")
                     } else {
-                        ForEach(resultRows.indices,id:\.self) { row(resultRows[$0],result,ownerHash:hash) }
+                        ForEach(resultRows.indices,id:\.self) { row(resultRows[$0],result,ownerHash:hash,ownerID:ownerID) }
                     }
                 } header: { Text("已加载片段 · \(resultRows.count) 条") } footer: {
                     Text("点按弹幕跳转。点右侧按钮查看详情、点赞、举报或撤回自己的弹幕。")
@@ -1997,6 +2000,10 @@ struct DetailPlayer: View {
                                 fullscreenTool = nil
                             }
                         }
+                    case .clip:
+                        if let clip = tool.clip {
+                            PrivacyGate { PlayerClipStudio(engine:engine,session:clip,title:entry.title) }
+                        }
                     case .cover: FullscreenCover(tool:tool,engine:engine)
                     case .download: PrivacyGate { CachePicker(item:entry,parts:engine.parts) }
                     default: EmptyView()
@@ -2053,7 +2060,8 @@ struct DetailPlayer: View {
                 guard key == engine.source?.key,session == library.historyScope.session,
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
                       phase == .active,engine.seat.detail == token else { return }
-                let tool = FullscreenTool(action:action,key:key,account:session,cover:CreatorAppearance.image(entry.cover))
+                let tool = FullscreenTool(action:action,key:key,account:session,cover:CreatorAppearance.image(entry.cover),
+                                          clip:action == .clip ? engine.clipSession : nil)
                 guard tool.current(engine,library) else { return }
                 if action == .info { showInformation = true }
                 else { fullscreenTool = tool }

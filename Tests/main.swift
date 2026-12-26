@@ -4528,7 +4528,8 @@ private func checkPoolActions() throws {
     let owner = Pool.ownerHash(scope.primary)
     let other = Bullet(start:4,text:"same",userID:"cbf43926",id:"11",likes:2)
     let duplicate = Bullet(start:5,text:"same",userID:"userB",id:"12",likes:3)
-    let mine = Bullet(start:6,text:"own",userID:"123456789",id:"13",likes:5)
+    var mine = Bullet.confirmed(Wire(["dmid":13]),text:"own",time:6,mode:1,size:25,color:0xffffff,uid:scope.primary)
+    mine.likes = 5
     let old = Bullet(start:361,text:"previous window",id:"14",likes:150)
     let snapshot = BulletSnapshot(rows:[other,duplicate,mine,old])
     let source = BulletWindow.Source(session:UUID(),key:"BV1234567890#7",cid:7,offline:false,scope:scope)
@@ -4576,6 +4577,71 @@ private func checkPoolActions() throws {
           "offline rows can be read but cannot acquire an online action target")
 }
 try checkPoolActions()
+
+private func checkDanmakuIdentitySources() throws {
+    typealias Pool = FullscreenBulletPool
+    let scope = HistoryScope(primary:71,history:89)
+    let source = BulletWindow.Source(session:UUID(),key:"BVfixture#1",cid:1,offline:false,scope:scope)
+    func target(_ row:Bullet) -> DanmakuActionTarget? {
+        DanmakuActionTarget(row:row,source:source,scope:scope)
+    }
+    // Field 6 = "71", field 7 = "X". A matching numeric hash has no
+    // bearing on the independent field 29, even in a weighted response.
+    func parse(_ suffix:[UInt8],weighted:Bool = false) throws -> Bullet {
+        let body:[UInt8] = [8,39,50,2,55,49,58,1,88] + suffix
+        let data = Data([10,UInt8(body.count)] + body)
+        guard let row = try Danmaku.parse(data,weighted:weighted).first else { throw Failure("弹幕身份样本缺失") }
+        return row
+    }
+    let raw = try parse([])
+    let xmlData = Data(#"<i><d p="1,1,25,16777215,0,0,71,40">X</d></i>"#.utf8)
+    guard let xml = try Danmaku.parseXML(xmlData).first else { throw Failure("XML 弹幕身份样本缺失") }
+    let unmarked = try parse([232,1,0],weighted:true)
+    let invalid = try parse([232,1,2])
+    let repeated = try parse([232,1,0,232,1,1])
+    for row in [raw,xml,unmarked,invalid,repeated] {
+        guard let untrusted = target(row) else { throw Failure("缺少弹幕只读身份") }
+        check(row.userID == "71" && row.localMID == nil && !row.mine(71) && !untrusted.mine &&
+              untrusted.senderRule == "hash:71" && (try? DanmakuAction.recall.request(untrusted)) == nil,
+              "a numeric midHash never enables recall without authoritative self evidence")
+    }
+    let marked = try parse([232,1,1],weighted:true)
+    guard let remote = target(marked) else { throw Failure("服务端本人标记丢失") }
+    check(remote.mine && remote.senderRule == nil && (try? DanmakuAction.recall.request(remote)) != nil,
+          "a single protocol self marker still authorizes the original comment")
+    let snapshot = BulletSnapshot(rows:[raw,xml])
+    let page = Pool.Page(source:source,generation:UUID(),revision:snapshot.revision,segments:[1])
+    let merged = Pool.rows(snapshot,options:BulletOptions(),query:"",hot:false,page:page)
+    guard let first = merged.first,let folded = target(first) else { throw Failure("缺少合并弹幕") }
+    check(merged.count == 1 && first.duplicateCount == 2 && first.id == raw.id &&
+          page.contains(first,in:snapshot) && !folded.mine && (try? DanmakuAction.recall.request(folded)) == nil,
+          "folding, forwarding and opening a numeric sender preserve representative identity")
+    var forged = first
+    forged.localMID = 71
+    check(!page.contains(forged,in:snapshot) && target(forged) == nil,"a modified sender origin cannot pass a snapshot")
+    func echo(_ data:Wire,_ uid:Int = 71) -> Bullet {
+        Bullet.confirmed(data,text:"X",time:1,mode:1,size:25,color:0xffffff,uid:uid)
+    }
+    let own = echo(Wire(["dmid_str":"41","dmid":41] as [String:Any]))
+    guard let mine = target(own) else { throw Failure("已确认的本机弹幕没有互动身份") }
+    check(own.userID.isEmpty && own.mine(71) && !own.mine(89) && mine.mine && mine.senderRule == nil &&
+          (try? DanmakuAction.recall.request(mine)) != nil,"a confirmed post belongs to its sending account only")
+    check(Pool.isCreator(own,hash:Pool.ownerHash(71),ownerID:71) && !Pool.isCreator(own,hash:"71",ownerID:89),
+          "local creator marks compare MIDs, never MID against a hash")
+    let wrong = echo(Wire(["dmid":42]),89)
+    var window = BulletWindow()
+    window.move(to:source,time:0,duration:60)
+    check(!window.add(wrong,for:source) && target(wrong) == nil && window.add(own,for:source),
+          "the history account cannot supply an echo for the active login")
+    let badIDs = [Wire(),Wire(["dmid":true]),Wire(["dmid":"041"]),Wire(["dmid":0]),
+                  Wire(["dmid_str":"41","id":"42"]),Wire(["dmid_str":"9223372036854775808"])]
+    for response in badIDs {
+        let local = echo(response)
+        check(local.id.hasPrefix("local-") && target(local) == nil,"no write target for an unconfirmed dmid")
+    }
+    check(target(echo(Wire(["dmid":41]),0)) == nil,"a missing login cannot produce a confirmed identity")
+}
+try checkDanmakuIdentitySources()
 
 private func checkMenuShortcuts() {
     typealias Item = FullscreenMenu.Item
@@ -6569,7 +6635,7 @@ do {
     let rules = DanmakuRules.appendUserHash("",userHash:"alpha")
     let afterBlock = BulletOptions(words:rules).visible(rows)
     check(afterBlock.first?.userID == "beta" && afterBlock.first?.text == "同文","blocking the first sender rebuilds the merge using raw rows")
-    check(!Bullet(userID:"12abc").mine(12) && Bullet(userID:"12").mine(12),"opaque hashes do not match numeric account IDs")
+    check(!Bullet(userID:"12abc").mine(12) && !Bullet(userID:"12").mine(12),"opaque hashes do not match numeric account IDs")
     check(!BulletOptions(advanced:false).visible(rows).contains { $0.mode == 7 },"advanced visibility is independent of the standard layer")
     let local = Bullet.confirmed(Wire(["dmid_str":"97"]),text:"本地",time:362,mode:1,size:25,color:0xffffff,uid:1)
     let inserted = cache.add(local,for:identity)
@@ -8373,7 +8439,8 @@ do {
     }
     let sender = action.sender(first,mid:123)!
     check(sender == "uid:aBc" && BulletOptions(words:sender).visible(rows) == [rows[1]],"trim opaque hash and rebuild from the remaining sender")
-    check(action.sender(rows[1],mid:123) == nil && action.sender(rows[1],mid:456) == "hash:123","do not block self, keep numeric hashes explicit")
+    check(action.sender(rows[1],mid:123) == "hash:123" && action.sender(rows[1],mid:456) == "hash:123",
+          "numeric protocol hashes remain explicit and independent of the viewer's MID")
     check(action.sender(Bullet(userID:"xx\nregex:.*"),mid:0) == nil && action.sender(Bullet(userID:"abc",isSelf:true),mid:0) == nil,"refuse line injection and local echoes")
 }
 
@@ -8437,13 +8504,13 @@ do {
     let scope = HistoryScope(primary:71,history:89)
     let source = BulletWindow.Source(session:UUID(),key:"BVfixture",cid:414,offline:false,scope:scope)
     let other = Bullet(text:"别人",userID:"aabbccdd",id:"123456789",likes:3)
-    let local = Bullet(text:"我的",userID:" 71 ",id:"123456790")
+    let local = Bullet.confirmed(Wire(["dmid_str":"123456790"]),text:"我的",time:2,mode:1,size:25,color:0xffffff,uid:71)
     let marked = Bullet(text:"服务端标记",userID:"e812f",id:"123456791",isSelf:true)
     guard let target = DanmakuActionTarget(row:other,source:source,scope:scope),
           let mine = DanmakuActionTarget(row:local,source:source,scope:scope),
           let claimed = DanmakuActionTarget(row:marked,source:source,scope:scope) else { throw Failure("弹幕身份构造失败") }
     check(!target.mine && target.sender == "aabbccdd" && target.senderRule != nil,"anonymous sender preserved without attempting to identify owner")
-    check(mine.mine && claimed.mine && mine.sender == nil && claimed.senderRule == nil,"numeric MID and protocol self flag authorize own menu")
+    check(mine.mine && claimed.mine && mine.sender == nil && claimed.senderRule == nil,"confirmed local MID and protocol self flag authorize own menu")
     check(!other.mine(89) && !Bullet(userID:"89").mine(scope.primary),"separate watch history owner cannot recall a danmaku")
     check(DanmakuActionTarget(row:other,source:source,scope:HistoryScope()) == nil,"guest cannot acquire a write target")
     let offline = BulletWindow.Source(session:source.session,key:source.key,cid:source.cid,offline:true,scope:scope)
@@ -9475,6 +9542,108 @@ do {
           Placement(rect,overlay:.zero) == nil,"D03 drop transient unplaced bounds")
     check(Placement(rect.offsetBy(dx:-150,dy:-20),overlay:wide) != nil,"D03 keep the full cropped frame origin")
 }
+
+// VideoClipStudioPolicyTest plus the start/end sliders from VideoClipStudioSheet.
+private func checkPlayerClipPermission() throws {
+    typealias Access = PlayerClipPermission
+    let bv = "BV1bY4y1v7Mb"
+    func detail(_ rights:[String:Any]) throws -> Media {
+        try VideoMetadata(Wire(["bvid":bv,"cid":714,"rights":rights] as [String:Any]),expected:bv).media
+    }
+    var allowed = try detail(["download":1,"pay":0,"no_share":0])
+    check(Access.eligible(allowed),"clip requires an explicit grant in video detail")
+    func tracks(_ preview:Bool,_ quality:Int) throws -> Streams {
+        let entry:[String:Any] = ["id":quality,"codecid":7,"codecs":"avc1","baseUrl":"https://example.com/video"]
+        let dash:[String:Any] = ["duration":42,"video":[entry]]
+        let data:[String:Any] = ["is_preview":preview,"dash":dash]
+        return try Streams(Wire(data),available:[.avc])
+    }
+    let normal = try tracks(false,80),preview = try tracks(true,112)
+    let merged = normal.addingVideos(preview)
+    check(!normal.clipRestricted && preview.clipRestricted && merged.clipRestricted &&
+          preview.addingVideos(normal).clipRestricted && !normal.addingVideos(normal).clipRestricted,
+          "supplementary tracks cannot lift an export restriction")
+    let cached = normal.cacheMetadata(allowed)
+    check(Access.eligible(cached) && cached.duration == 42 && !Access.eligible(preview.cacheMetadata(allowed)) &&
+          !Access.eligible(merged.cacheMetadata(cached)) && Access.eligible(allowed),
+          "saving restricted streams revokes the clip flag without changing video detail")
+    let previous = try detail([:])
+    check(!Access.eligible(normal.cacheMetadata(previous)),"caching cannot create a grant")
+    check(!Access.eligible(previous),"old media without an export flag must not expose editing")
+    for rights:[String:Any] in [["download":0],["download":true],["download":1,"pay":1],["download":1,"no_share":1],
+                               ["download":1,"ugc_pay":1],["download":1,"no_download":"?"],["download":1,"is_preview":1]] {
+        let denied = try detail(rights)
+        check(!Access.eligible(denied),"restrictions and malformed permissions override export")
+    }
+    allowed.episode = 77
+    check(!Access.eligible(allowed),"do not infer episode rights from ordinary video permissions")
+    allowed.episode = 0
+    allowed.interactive = true
+    check(!Access.eligible(allowed),"a branch is not a continuous exportable timeline")
+    check(!Access.restrictedStream(Wire(["is_drm":false,"is_preview":false])) &&
+          Access.permits(Wire(["download":1,"no_share":false] as [String:Any])),
+          "false boolean restrictions differ from a missing numeric permission")
+    let empty = Wire()
+    check(!Access.restrictedStream(empty) && Access.restrictedStream(Wire(["is_preview":1])) &&
+          Access.restrictedStream(Wire(["is_drm":1])) && Access.restrictedStream(Wire(["drm_tech_type":1])),
+          "exclude previews and protected streams before AVFoundation")
+    let old = FullscreenMenu.read("speed,volume|bottom|more")
+    check(old?.order.filter { $0 == .clip }.count == 1 && !FullscreenMenu.shortcuts.contains(.clip),
+          "append the editor to a custom menu once without changing its pinned item")
+}
+try checkPlayerClipPermission()
+private func checkPlayerClipRange() {
+    typealias Clip = PlayerClipRange
+    let mid = Clip.initial(currentMS:20_000,totalMS:120_000)
+    check(mid == Clip(startMS:20_000,endMS:35_000),"clip begins at the current playback time")
+    check(Clip.initial(currentMS:115_000,totalMS:120_000) == Clip(startMS:105_000,endMS:120_000),
+          "clip borrows backwards to fill the last fifteen seconds")
+    check(Clip.initial(currentMS:-10,totalMS:9_000) == Clip(startMS:0,endMS:9_000) &&
+          Clip.initial(currentMS:3,totalMS:0) == Clip(startMS:0,endMS:0),"short and unknown source durations")
+    let exact = Clip.initial(currentMS:970,totalMS:1_000)
+    check(!Clip.canEdit(totalMS:1_000) && exact.valid(totalMS:1_000) && Clip.canEdit(totalMS:1_001) &&
+          !Clip.initial(currentMS:30,totalMS:999).valid(totalMS:999),"one second can export but does not need sliders")
+    check(Clip.normalized(startMS:10_000,endMS:10_200,totalMS:50_000).durationMS == 1_000 &&
+          Clip.normalized(startMS:5_000,endMS:95_000,totalMS:120_000) == Clip(startMS:5_000,endMS:65_000),
+          "normalize duration bounds of one and sixty seconds")
+    check(mid.movingStart(50_000,totalMS:120_000) == Clip(startMS:50_000,endMS:51_000) &&
+          mid.movingStart(119_999,totalMS:120_000) == Clip(startMS:119_000,endMS:120_000),
+          "moving A through B pushes B and borrows a second at the end")
+    check(mid.movingEnd(11_000,totalMS:120_000) == Clip(startMS:10_000,endMS:11_000) &&
+          mid.movingEnd(99_000,totalMS:120_000) == Clip(startMS:39_000,endMS:99_000) &&
+          mid.movingEnd(25_000,totalMS:120_000) == Clip(startMS:20_000,endMS:25_000),
+          "moving B preserves it when the start must move to fit")
+    check(!Clip(startMS:-1,endMS:1_000).valid(totalMS:1_100) &&
+          !Clip(startMS:1,endMS:61_002).valid(totalMS:90_000) &&
+          !Clip(startMS:4_000,endMS:3_000).valid(totalMS:10_000) && !mid.valid(totalMS:34_999),
+          "reject forged and stale selections before export")
+    check(Clip.milliseconds(2.3456) == 2_346 && Clip.milliseconds(-1) == nil &&
+          Clip.milliseconds(.nan) == nil && Clip.milliseconds(.infinity) == nil &&
+          Clip.milliseconds(.greatestFiniteMagnitude) == nil,"only representable playback seconds become milliseconds")
+    check(Clip.label(-1) == "00:00" && Clip.label(3_612_997) == "60:12","labels use minutes, truncating fractions")
+    let name = Clip(startMS:80_000,endMS:95_000).filename(title:"教程/A:B*C?\"测试\"",mode:.mp4)
+    check(name == "教程_A_B_C_测试_01m20s-01m35s.mp4","replace runs of forbidden filename characters and preserve Chinese text")
+    let short = Clip(startMS:0,endMS:12_000)
+    check(short.filename(title:"   ",mode:.m4a) == "BiliPai_Clip_00m00s-00m12s.m4a" &&
+          short.filename(title:"../\\:\u{0}\n",mode:.mp4) == "BiliPai_Clip_00m00s-00m12s.mp4",
+          "blank and path-like titles use the fallback name")
+    let stem = String(repeating:"文",count:31)
+    check(short.filename(title:stem+"🍎Z",mode:.m4a) == stem+"_00m00s-00m12s.m4a",
+          "do not split a surrogate pair at the Android title limit")
+    check(PlayerClipMode.mp4.mimeType == "video/mp4" && PlayerClipMode.m4a.mimeType == "audio/mp4" &&
+          PlayerClipMode.allCases.map(\.rawValue) == ["mp4","m4a"],"native clip formats and MIME types")
+    for total in [Int64(1_000),1_001,15_000,60_000,60_001,180_000,.max] {
+        for point in [Int64.min,-1,0,1,999,1_000,55_000,total,.max] {
+            let input = Clip.initial(currentMS:point,totalMS:total)
+            let candidates = [input,mid.movingStart(point,totalMS:total),mid.movingEnd(point,totalMS:total),
+                              Clip.normalized(startMS:point,endMS:.max,totalMS:total)]
+            check(candidates.allSatisfy {
+                $0.valid(totalMS:total) && Clip.normalized(startMS:$0.startMS,endMS:$0.endMS,totalMS:total) == $0
+            },"clip adjustments stay bounded and idempotent at Int64 edges")
+        }
+    }
+}
+checkPlayerClipRange()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

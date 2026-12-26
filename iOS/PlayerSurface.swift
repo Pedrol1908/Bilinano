@@ -421,6 +421,15 @@ private struct FullPlayerHeader:View {
             }
         case .captions: Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
         case .loop: loopMenu
+        case .clip:
+            if let source = engine.clipSession {
+                Button {
+                    guard phase == .active,source == engine.clipSession else { return }
+                    reveal()
+                    actions.choose(.clip)
+                } label: { Label(entry.title,systemImage:"scissors") }
+                .accessibilityIdentifier("pai-clip-open")
+            }
         case .info,.pool,.download,.cover: quickButton(entry)
         case .timer: TimerAction(engine:engine)
         case .transform: MirrorMenu(engine:engine)

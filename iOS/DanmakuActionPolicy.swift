@@ -17,8 +17,9 @@ struct DanmakuActionTarget:Equatable,Sendable {
         self.source = source
         self.scope = scope
         dmid = row.id
-        // Only the server's self bit or an exact numeric MID matches. No
-        // assumption about who a nonnumeric anonymous sender might be.
+        // Neither a creator badge nor a numeric midHash is ownership.
+        // A stale local echo cannot become another account's report target.
+        if row.localMID != nil,!row.mine(scope.primary) { return nil }
         mine = row.mine(scope.primary)
         let hash = row.userID.trimmed
         let valid = !hash.isEmpty && hash.utf8.count <= 64 &&

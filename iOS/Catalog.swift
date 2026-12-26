@@ -382,6 +382,8 @@ struct VideoMetadata: Sendable {
         guard data["redirect_url"].text.trimmed.isEmpty else { throw Failure("该内容请在番剧详情页打开") }
         guard var item = Media(data), item.bv == expected else { throw Failure("视频信息不可用") }
         if data["stat"].valueMap != nil { item.actionStats = VideoActionStats(data["stat"]) }
+        // Never assume a feed item or an old cache authorizes media export.
+        item.clipAllowed = PlayerClipPermission.permits(data["rights"]) ? true : nil
         var seen = Set<Int>()
         let pages = data["pages"].list.compactMap { page -> Part? in
             let cid = page["cid"].int

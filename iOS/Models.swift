@@ -225,6 +225,7 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
     var portrait = false
     var interactive:Bool?
     var excludedFromBatch:Bool?
+    var clipAllowed:Bool?
     var pluginFields: [String:String]?
     var id: String {
         switch kind {

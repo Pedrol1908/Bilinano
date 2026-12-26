@@ -246,7 +246,7 @@ struct FullscreenMenu:Equatable,Sendable {
     static let key = "fullscreen_more_menu"
     enum Item:String,CaseIterable,Sendable {
         case overflow,chapters,volume,captions = "subtitle_settings",info = "playback_info"
-        case loop = "ab_loop"
+        case loop = "ab_loop",clip = "video_clip"
         case pool = "danmaku_list",download,cover = "save_cover"
         case timer = "sleep_timer",transform,chrome = "center_playback",header = "top_bar_items"
         case quality,speed
@@ -257,6 +257,7 @@ struct FullscreenMenu:Equatable,Sendable {
             case .volume:return "静音开关"
             case .captions:return "字幕与语言"
             case .loop:return "AB 区间循环"
+            case .clip:return "剪辑片段"
             case .pool:return "弹幕列表"
             case .download:return "离线缓存"
             case .cover:return "保存封面"
@@ -371,7 +372,8 @@ enum FullscreenBulletPool {
         guard mid > 0 else { return nil }
         return String(DownloadArchive.crc(0,Data(String(mid).utf8)),radix:16)
     }
-    static func isCreator(_ row:Bullet,hash:String?) -> Bool {
+    static func isCreator(_ row:Bullet,hash:String?,ownerID:Int = 0) -> Bool {
+        if row.localMID != nil { return row.mine(ownerID) }
         guard let hash,!hash.isEmpty else { return false }
         return row.userID == hash
     }
@@ -388,7 +390,7 @@ enum FullscreenBulletPool {
             // representative's sender, dmid, original content or timestamp.
             return snapshot.rows.contains {
                 $0.id == row.id && $0.start == row.start && $0.rawText == row.rawText &&
-                $0.userID == row.userID && $0.isSelf == row.isSelf
+                $0.userID == row.userID && $0.isSelf == row.isSelf && $0.localMID == row.localMID
             }
         }
         static func includes(_ row:Bullet,segments:[Int]?) -> Bool {

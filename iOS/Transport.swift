@@ -1683,6 +1683,40 @@ private final class StereoTap {
         default:return .other
         }
     }
+    // The track pair changes even for the same BV/CID when quality, audio
+    // language or the CDN changes. Never attach an old edit to a new pair.
+    struct ClipSession:Equatable {
+        let key:String
+        let visit,pair:UUID
+        let scope:HistoryScope
+        let totalMS:Int64
+    }
+    var clipSession:ClipSession? {
+        guard ready,inFullScreen,!busy,!audioOnly,!live,!controlsLocked,!inPictureInPicture,
+              !requestingPicture,!usingProjection,!externalVideo,error == nil,
+              !storySwitching,story == nil,storyPrompt == nil,
+              let library,library.activeVideo === self,!library.privacy.locked,
+              let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              let source,PlayerClipPermission.eligible(source),
+              offline ? (localCopy?.item.key == source.key && localCopy?.item.clipAllowed == true)
+                      : (detailConfirmed && streams?.clipRestricted == false),
+              player.currentItem?.status == .readyToPlay,hasSeparateAudio == separateSound,
+              !separateSound || sound.currentItem?.status == .readyToPlay,
+              let total = PlayerClipRange.milliseconds(duration),total >= PlayerClipRange.minimumMS
+        else { return nil }
+        return ClipSession(key:source.key,visit:iteration,pair:failurePair,scope:historyScope,totalMS:total)
+    }
+    func exportClip(_ range:PlayerClipRange,mode:PlayerClipMode,session:ClipSession,to url:URL,
+                    progress:@escaping @MainActor (Double) -> Void) async throws {
+        guard session == clipSession,range.valid(totalMS:session.totalMS),
+              let video = player.currentItem else { throw Failure("播放内容或剪辑范围已改变") }
+        let other = sound.currentItem
+        try await PlayerClipExporter.export(video:video.asset,audio:other?.asset,clip:range,
+                                            audioOnly:mode == .m4a,destination:url,progress:progress)
+        try Task.checkCancellation()
+        guard session == clipSession,video === player.currentItem,other === sound.currentItem
+        else { throw Failure("播放内容已切换，片段已作废") }
+    }
     private var bluetoothTarget:BluetoothPlaybackResume.Target? {
         guard ready,!busy,!live,!usingProjection,!player.isExternalPlaybackActive,!interruption.active,error == nil,
               !storySwitching,storyPrompt == nil,let library,!library.privacy.locked,ownsMute(library),

@@ -53,8 +53,7 @@ enum CacheTransfer {
         resources.audioLabel = audio?.label
         resources.codecLabel = VideoCodec.family(video.codec)?.title
         resources.videoQuality = video.id
-        var saved = job.item
-        if streams.duration > 0 { saved.duration = streams.duration }
+        let saved = streams.cacheMetadata(job.item)
         return SavedVideo(item:saved,separateAudio:audio != nil,bytes:count + resources.size,resources:resources)
     }
 
