@@ -236,7 +236,8 @@ struct VideoUpNext:Sendable {
         return related.first(where:{ Self.valid($0,current:current) })
     }
     static func seconds(position:Double,duration:Double,style:Int) -> Int? {
-        guard duration.isFinite,position.isFinite,duration >= 30,style == 1 || style == 2 else { return nil }
+        guard duration.isFinite,position.isFinite,position >= 0,
+              (style == 1 && duration > 5) || (style == 2 && duration >= 30) else { return nil }
         let remaining = duration-position
         guard remaining > 0,remaining <= (style == 1 ? 5 : 8) else { return nil }
         return Int(ceil(remaining))

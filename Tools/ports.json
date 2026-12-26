@@ -2488,5 +2488,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/CommunityDanmakuPackPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommunityDanmakuPackDialog.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/CommunityDanmakuPackPolicyTest.kt"
+  ],
+  "NextWatchPolicy.swift VideoQueuePolicy.swift Transport.swift PlaybackUI.swift PlayerSurface.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestion.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/EndScreenNextPromptPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/NextWatchOverlay.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestionTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/store/EndScreenNextPromptPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/NextWatchPollDelayPolicyTest.kt"
   ]
 }

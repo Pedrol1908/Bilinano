@@ -1677,7 +1677,9 @@ private final class StereoTap {
         let configured = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
         let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
         guard mode != .stop,mode != .repeatOne else { return nil }
-        let entries = playlist.isEmpty && !watchLater ? episodeGuide.continuation(source,reversed:reversedSeason) : playlist
+        // Display sorting must not reverse the publication order used for
+        // end-of-video continuation, the preview card and preheating.
+        let entries = playlist.isEmpty && !watchLater ? episodeGuide.continuation(source) : playlist
         let index = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
         let action = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:index,count:entries.count,
             autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:"continueList"))
@@ -1796,6 +1798,76 @@ private final class StereoTap {
         var item = input
         if let part { item.cid = part }
         return item.key == prepared.key.target ? prepared : nil
+    }
+
+    private(set) var nextWatch = NextWatchPolicy()
+    private func watchTarget(style:Int,source:Media,mode:CompletionChoice) -> NextWatchPolicy.Target? {
+        let queued = upcoming.queued(after:source,mode:mode)
+        if style == 2 {
+            // The independent eight-second card only advertises an existing
+            // automatic continuation. It cannot turn on related autoplay.
+            guard let next = nextSuggestion else { return nil }
+            return .init(kind:queued?.key == next.key ? .queue : .related,item:next)
+        }
+        let external = !playlist.isEmpty || watchLater
+        let entries = external ? playlist : episodeGuide.continuation(source)
+        // Detail already applies tag and sponsor filters. Re-check the
+        // lightweight user exclusions on tap, even before the next UI pass.
+        let defaults = UserDefaults.standard
+        let related = HomeNotInterested.filter(recommendations,
+            bvids:HomeNotInterested.values(defaults.string(forKey:"homeHiddenBvids") ?? ""),
+            mids:HomeNotInterested.mids(defaults.string(forKey:"homeHiddenMids") ?? ""),
+            keywords:HomeNotInterested.values(defaults.string(forKey:"homeHiddenKeywords") ?? ""))
+        return NextWatchPolicy.hint(source:source,mode:mode,parts:parts,entries:entries,external:external,
+                                    queued:queued,related:related)
+    }
+    func watchSample(style:Int,allowed:Bool) -> NextWatchPolicy.Sample {
+        let visit = NextWatchPolicy.Visit(token:iteration,key:source?.key ?? "",style:style)
+        let seconds = VideoUpNext.seconds(position:clock,duration:duration,style:style)
+        guard seconds != nil,allowed,ready,playing,!busy,!buffering,firstFrame,error == nil,
+              !audioOnly,!live,!portraitPager,!offline,!inPictureInPicture,!requestingPicture,
+              !controlsLocked,!usingProjection,!player.isExternalPlaybackActive,!dlna.active,!dlna.busy,
+              player.timeControlStatus == .playing,player.rate > 0,pendingSeek == nil,
+              !interruption.active,displacedIntent == nil,!storySwitching,story == nil,storyPrompt == nil,
+              !afterCurrent,countdown == nil,!interacting,!abLoop.isActive,
+              let source,source.interactive != true,source.episode == 0,let library,
+              library.activeVideo === self,!library.privacy.locked,let scope = historyScope,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              UIApplication.shared.applicationState == .active else {
+            return .init(visit:visit,seconds:seconds,eligible:false,offer:nil)
+        }
+        let mode = CompletionChoice(rawValue:UserDefaults.standard.integer(forKey:"completionChoice")) ?? .automatic
+        let target = watchTarget(style:style,source:source,mode:mode)
+        return .init(visit:visit,seconds:seconds,eligible:true,
+                     offer:target.map { .init(visit:visit,mode:mode,target:$0) })
+    }
+    func observeWatch(_ sample:NextWatchPolicy.Sample) {
+        guard sample.visit.token == iteration,sample.visit.key == source?.key else { return }
+        var state = nextWatch
+        state.observe(sample)
+        if nextWatch != state { nextWatch = state }
+    }
+    func closeWatch(_ offer:NextWatchPolicy.Offer) {
+        nextWatch.close(offer)
+    }
+    func playWatch(_ offer:NextWatchPolicy.Offer,allowed:Bool) {
+        let style = UserDefaults.standard.object(forKey:"nextVideoPrompt") as? Int ?? 2
+        let sample = watchSample(style:style,allowed:allowed)
+        let fresh = nextWatch.visible(sample) == offer
+        nextWatch.close(offer)
+        guard fresh,let source,let library,
+              VideoUpNext.seconds(position:player.currentTime().seconds,duration:duration,style:style) != nil
+        else { return }
+        let row = offer.target.item
+        switch offer.target.kind {
+        case .part:
+            start(original ?? source,library:library,jump:0,part:row.cid,continuing:true,forcedPlay:true,
+                  online:onlineRequested,selectedEpisode:true)
+        case .collection,.playlist:
+            start(row,library:library,jump:0,part:row.cid > 0 ? row.cid : nil,continuing:true,forcedPlay:true)
+        case .queue,.related:
+            playFromDrawer(row)
+        }
     }
 
     var nextSuggestion:Media? {
@@ -5698,7 +5770,7 @@ private final class StereoTap {
         }
         let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
         let entries = playlist.isEmpty && !offline && !watchLater && source.interactive != true
-            ? episodeGuide.continuation(source,reversed:reversedSeason) : playlist
+            ? episodeGuide.continuation(source) : playlist
         let current = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
         let advance = source.episode > 0 ? "continueParts" : "continueList"
         let next = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:current,count:entries.count,

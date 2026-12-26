@@ -12843,5 +12843,70 @@ func danmakuPack905() {
 }
 danmakuPack905()
 
+
+
+func checkNextWatch906() {
+    typealias Policy = NextWatchPolicy
+    check(VideoUpNext.seconds(position:1,duration:6,style:1) == 5 &&
+          VideoUpNext.seconds(position:5.01,duration:6,style:1) == 1 &&
+          VideoUpNext.seconds(position:0,duration:5,style:1) == nil &&
+          VideoUpNext.seconds(position:1,duration:6,style:2) == nil &&
+          VideoUpNext.seconds(position:22,duration:30,style:2) == 8 &&
+          VideoUpNext.seconds(position:30,duration:30,style:1) == nil &&
+          VideoUpNext.seconds(position:.nan,duration:30,style:1) == nil,
+          "next watch uses separate top five and bottom eight second windows")
+    guard let source = Media(Wire(["bvid":"BV1234567890","cid":11,"title":"first"])),
+          let next = Media(Wire(["bvid":"BV1234567891","cid":21,"title":"second"])),
+          let other = Media(Wire(["bvid":"BV1234567892","cid":31,"title":"third"])) else {
+        check(false,"next watch source fixtures"); return
+    }
+    let parts = [Part(id:11,title:"a",duration:35),Part(id:12,title:"b",duration:42)]
+    func hint(_ mode:CompletionChoice = .automatic,pages:[Part] = [],entries:[Media] = [],
+              external:Bool = false,queued:Media? = nil) -> Policy.Target? {
+        Policy.hint(source:source,mode:mode,parts:pages,entries:entries,external:external,
+                    queued:queued,related:[source,other])
+    }
+    let first = hint(pages:parts,entries:[source,next],external:true,queued:other)
+    check(first?.kind == .part(1) && first?.item.cid == 12 && first?.item.title == "b",
+          "next watch part precedes playlist and explicit queue")
+    check(hint(entries:[source,next],queued:other)?.kind == .collection(1) &&
+          hint(entries:[source,next],external:true)?.kind == .playlist(1) &&
+          hint(entries:[next,source],external:true) == nil &&
+          hint(.loop,entries:[next,source],external:true)?.item.key == next.key &&
+          hint(entries:[next,other],external:true) == nil,
+          "next watch blocks unadopted lists and never falls through a completed collection")
+    check(hint(.repeatOne,pages:parts) == nil && hint(.ordered) == nil &&
+          hint(.stop)?.kind == .related && hint(queued:next)?.kind == .queue &&
+          hint()?.item.key == other.key,"next watch recommendation is a click offer independent of auto advance")
+    let visit = Policy.Visit(token:UUID(),key:source.key,style:1)
+    let offer = Policy.Offer(visit:visit,mode:.automatic,target:.init(kind:.related,item:other))
+    let changed = Policy.Offer(visit:visit,mode:.ordered,target:.init(kind:.queue,item:next))
+    let sample = Policy.Sample(visit:visit,seconds:5,eligible:true,offer:offer)
+    let paused = Policy.Sample(visit:visit,seconds:4,eligible:false,offer:nil)
+    let outside = Policy.Sample(visit:visit,seconds:nil,eligible:false,offer:nil)
+    let replaced = Policy.Sample(visit:visit,seconds:3,eligible:true,offer:changed)
+    var state = Policy()
+    state.observe(sample)
+    state.observe(paused)
+    check(state.visible(paused) == nil && state.visible(sample) == offer,"next watch pause hides without losing the offer")
+    state.observe(replaced)
+    check(state.retired && state.visible(replaced) == nil && state.visible(sample) == nil,
+          "next watch cannot silently swap a card or accept a stale click")
+    state = Policy()
+    state.observe(sample)
+    state.observe(outside)
+    state.observe(sample)
+    check(state.visible(sample) == nil,"next watch seek away retires this hint")
+    let visit2 = Policy.Visit(token:UUID(),key:source.key,style:1)
+    let newer = Policy.Offer(visit:visit2,mode:.automatic,target:offer.target)
+    let fresh = Policy.Sample(visit:visit2,seconds:4,eligible:true,offer:newer)
+    state.observe(fresh)
+    state.close(offer)
+    check(state.visible(fresh) == newer,"next watch delayed close cannot dismiss a new visit")
+    state.close(newer)
+    check(state.visible(fresh) == nil,"next watch one-shot dismissal")
+}
+checkNextWatch906()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

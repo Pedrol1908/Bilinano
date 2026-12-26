@@ -371,6 +371,7 @@ ports["HotDanmakuBar.swift HotDanmakuPolicy.swift HotDanmakuCountView.swift Play
 ports["LargeScreenDetailPolicy.swift PlaybackUI.swift ChapterControls.swift Preferences.swift"] = "LargeScreenVideoLayoutPolicy LargeScreenVideoLayout TabletVideoLayoutPolicy TabletVideoLayout"
 ports["AdvancedDanmakuPolicy.swift PlaybackUI.swift ShortVideo.swift Reading.swift"] = "BasDanmakuOverlay BasModels BasScriptParser VideoPlayerSectionHosts"
 ports["DanmakuPackPolicy.swift DanmakuPackView.swift Danmaku.swift PlayerTools.swift Transport.swift CacheExport.swift"] = "DanmakuExportCodec CommunityDanmakuPackPolicy CommunityDanmakuPackDialog DanmakuSettingsPanel DanmakuManager VideoPlayerSectionSuccessOverlay DanmakuCloudRuleSyncPolicy DanmakuProto"
+ports["NextWatchPolicy.swift VideoQueuePolicy.swift Transport.swift PlaybackUI.swift PlayerSurface.swift"] = "NextWatchOverlay VideoPlayerSection VideoPlaybackViewModel NextWatchSuggestion EndScreenNextPromptPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -378,6 +379,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "NextWatchPolicy.swift VideoQueuePolicy.swift Transport.swift PlaybackUI.swift PlayerSurface.swift": ["NextWatchSuggestionTest", "EndScreenNextPromptPolicyTest", "NextWatchPollDelayPolicyTest"],
     "DanmakuPackPolicy.swift DanmakuPackView.swift Danmaku.swift PlayerTools.swift Transport.swift CacheExport.swift": ["CommunityDanmakuPackPolicyTest"],
     "AdvancedDanmakuPolicy.swift PlaybackUI.swift ShortVideo.swift Reading.swift": ["BasScriptParserTest"],
     "LargeScreenDetailPolicy.swift PlaybackUI.swift ChapterControls.swift Preferences.swift": ["LargeScreenVideoLayoutPolicyTest", "TabletVideoLayoutPolicyTest", "TabletSecondaryPanePolicyTest"],

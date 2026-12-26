@@ -571,7 +571,6 @@ struct PlayerSurface: View {
     @AppStorage("playerDrawerHint") private var hintEnabled = true
     @AppStorage(PlayerHeaderItem.send.rawValue) private var showComposer = true
     @AppStorage("nextVideoPrompt") private var prompt = 2
-    @State private var dismissed = false
     @State private var hintVisible = true
     private var hasPanel:Bool {
         expanded && !engine.dlna.active && (!engine.chapters.isEmpty ||
@@ -587,6 +586,7 @@ struct PlayerSurface: View {
     let info: () -> Void
     let fullActions:PlayerHeaderActions
     var openPortraitFeed:(() -> Void)? = nil
+    var watchCovered = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.dynamicTypeSize) private var controlType
     @Environment(\.scenePhase) private var phase
@@ -838,45 +838,54 @@ struct PlayerSurface: View {
         .playerMaterial(RoundedRectangle(cornerRadius:18,style:.continuous))
         .allowsHitTesting(false)
     }
-    private struct EndCard {
-        let left:Int
-        let next:Media
+    private func canShowWatch(_ size:CGSize) -> Bool {
+        guard !remote,!watchCovered,!drawerOpen,phase == .active,preview == nil,
+              engine.lastSponsorSkip == nil,engine.jumpSuggestion == nil,engine.sponsorMarker == nil,
+              engine.customLoadingMessage == nil,engine.feedback == nil,!engine.inPictureInPicture,
+              item.key == engine.source?.key,size.width >= 170,size.height >= 100 else { return false }
+        return prompt == 1 ? !showing : (!showing || size.height >= 160)
     }
-    private func endCard(_ size:CGSize) -> EndCard? {
-        guard !remote,!dismissed,!drawerOpen,preview == nil,engine.lastSponsorSkip == nil,
-              engine.jumpSuggestion == nil,engine.sponsorMarker == nil,!engine.inPictureInPicture,
-              engine.customLoadingMessage == nil,(!showing || size.height >= 160),
-              let left = VideoUpNext.seconds(position:engine.clock,duration:engine.duration,style:prompt),
-              let next = engine.nextSuggestion else { return nil }
-        return EndCard(left:left,next:next)
-    }
-    private func nextCard(_ card:EndCard,size:CGSize) -> some View {
-        let compact = size.height < 200 || size.width < 360 || controlType.isAccessibilitySize
-        let caption = prompt == 2 ? "下一条 · \(card.left) 秒" : "接下来播放"
-        let top:CGFloat = position == 2 ? 70 : 48
+    private func nextCard(_ offer:NextWatchPolicy.Offer,left:Int,size:CGSize) -> some View {
+        let next = offer.target.item
+        let upper = offer.visit.style == 1
+        let compact = size.height < 280 || size.width < 360 || controlType.isAccessibilitySize
+        let caption = upper ? "\(offer.target.kind.label) · 剩 \(left) 秒" : "下一条 · \(left) 秒"
         let bottom:CGFloat = position == 2 ? 50 : 72
-        return HStack(spacing:5) {
-            Button { if !remote { engine.playFromDrawer(card.next) } } label: {
-                HStack(spacing:9) {
-                    if expanded && !compact {
-                        Cover(card.next.cover).frame(width:76,height:46).clipShape(.rect(cornerRadius:7))
-                            .overlay { SponsorFeedBadge(bvid:card.next.bv,offline:engine.offline,inScroll:false) }
+        let width = min(max(0,size.width-24),compact ? 236 : 300)
+        return HStack(spacing:0) {
+            Button {
+                engine.playWatch(offer,allowed:canShowWatch(size))
+            } label: {
+                HStack(spacing:8) {
+                    if width >= 224 && (upper || expanded) && !controlType.isAccessibilitySize {
+                        Cover(next.cover).frame(width:56,height:36).clipShape(.rect(cornerRadius:6))
+                            .overlay { SponsorFeedBadge(bvid:next.bv,offline:engine.offline,inScroll:false) }
                     }
-                    VStack(alignment:.leading,spacing:4) {
-                        Text(caption).font(.caption2.bold()).lineLimit(1).foregroundStyle(.white.opacity(0.8))
-                        if !compact { Text(card.next.title).font(.caption.bold()).lineLimit(1) }
-                    }.frame(maxWidth:expanded ? 150 : 128,alignment:.leading)
-                }.padding(.leading,10).padding(.vertical,compact ? 0 : 8)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(caption).font(.caption2.bold()).monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.85))
+                        Text(next.title).font(.caption.bold())
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                }
+                .frame(minHeight:46).padding(.leading,10)
+                .contentShape(Rectangle())
             }
-            .accessibilityLabel(caption + "，" + card.next.title)
-            Button { dismissed = true } label: {
-                Image(systemName:"xmark").font(.caption.bold()).frame(width:34,height:40)
-            }.accessibilityLabel("关闭片尾提示")
+            .accessibilityLabel(caption + "，" + next.title)
+            .accessibilityIdentifier("player-next-watch-play")
+            Button { engine.closeWatch(offer) } label: {
+                Image(systemName:"xmark").font(.caption.bold()).frame(width:46,height:46)
+            }
+            .accessibilityLabel("关闭片尾提示")
+            .accessibilityIdentifier("player-next-watch-close")
         }
-        .background(.black.opacity(0.8),in:.rect(cornerRadius:12))
+        .frame(width:width)
+        .foregroundStyle(.white)
+        .background(.black.opacity(0.82),in:.rect(cornerRadius:12))
         .padding(.trailing,expanded && size.height < 360 ? 64 : 12)
-        .padding(.top,prompt == 1 ? top : 0)
-        .padding(.bottom,prompt == 2 ? (showing ? bottom : 12) : 0)
+        .padding(.top,upper ? (compact ? 8 : 20) : 0)
+        .padding(.bottom,upper ? 0 : (showing ? bottom : 12))
     }
     private func timeline(_ active:Bool,width:CGFloat = 0) -> some View {
         let slot = ChapterBar.buttonWidth(width:width,choice:position,hasChapters:!remote && !engine.chapters.isEmpty,
@@ -926,7 +935,8 @@ struct PlayerSurface: View {
         }
     }
     private func display(_ size:CGSize) -> some View {
-        let card = endCard(size)
+        let sample = engine.watchSample(style:prompt,allowed:canShowWatch(size))
+        let card = engine.nextWatch.visible(sample)
         let placement = PlayerSurfacePolicy.playButton(ready:remote || engine.ready,
             loading:loading,
             preview:preview != nil,feedback:!remote && engine.feedback != nil,expanded:expanded,hideCenter:hideCenter,
@@ -946,9 +956,13 @@ struct PlayerSurface: View {
             }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
+        .onChange(of:sample,initial:true) { engine.observeWatch(sample) }
         .overlay(alignment:prompt == 1 ? .topTrailing : .bottomTrailing) {
-            if let card { nextCard(card,size:size) }
+            if let card,let left = sample.seconds {
+                nextCard(card,left:left,size:size).transition(.opacity)
+            }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:card != nil)
         .overlay(alignment:.bottom) {
             if hasPanel,hintEnabled,showing,hintVisible,size.width > 650,
                engine.canShowDrawer,preview == nil,!drawerOpen {

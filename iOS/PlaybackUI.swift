@@ -4063,7 +4063,9 @@ struct DetailPlayer: View {
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
                         sponsor:{ sponsorCompose = true },info:{ showInformation = true },
-                        fullActions:headerActions,openPortraitFeed:canEnterPortraitFeed ? { _ = enterPortraitFeed() } : nil)
+                        fullActions:headerActions,openPortraitFeed:canEnterPortraitFeed ? { _ = enterPortraitFeed() } : nil,
+                        watchCovered:covered || detailModal || returningVideo || leavingDetail ||
+                            portraitPending?.shared == true || engine.awaitingPortraitOutput || showingBas)
                         .id(entry.key)
                 }
             }
