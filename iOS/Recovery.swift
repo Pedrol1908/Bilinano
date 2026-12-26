@@ -83,6 +83,162 @@ struct MissingMediaFiles {
     }
 }
 
+// CdnTransferRuntime: a failed transfer puts the node on a 30 s cooldown.
+// Manual choices do not probe the network, revive retired mirrors, or reset
+// the separate MissingMediaFiles and SourceRecovery retry limits.
+struct PlaybackCDNHealth {
+    private var scope:UUID?
+    private var item:String?
+    private var until:[String:TimeInterval] = [:]
+    mutating func failed(_ url:URL?,item:String,session:UUID,now:TimeInterval) {
+        guard let host = url?.host?.lowercased(),!host.isEmpty,now.isFinite else { return }
+        if self.item != item || scope != session {
+            until.removeAll()
+            self.item = item
+            scope = session
+        }
+        until = until.filter { $0.value > now }
+        if until.count >= 16,let first = until.min(by:{ $0.value < $1.value }) { until[first.key] = nil }
+        until[host] = now+30
+    }
+    func cooling(_ url:URL,item:String,session:UUID,now:TimeInterval) -> Bool {
+        guard item == self.item,session == scope,let host = url.host?.lowercased(),
+              let deadline = until[host] else { return false }
+        return now < deadline
+    }
+}
+
+// PiliPlayerMenuSession.applyCdn and CdnRegionPolicy.buildPlaybackCdnCandidates.
+// The view carries only indices, fixed labels and the identity of this exact
+// pair of player items. Rebuild the plan before committing any selection.
+struct PlaybackCDN {
+    struct Identity:Equatable,Sendable {
+        let item:String
+        let session,iteration,response,pair:UUID
+    }
+    struct Option:Identifiable,Equatable,Sendable {
+        let id:Int
+        let identity:Identity
+        let title:String
+        let current:Bool
+    }
+    struct Change {
+        let video:[URL]
+        let audio:[URL]
+        let soundOnly:Bool
+    }
+    private struct Pair:Equatable {
+        let video:URL
+        let audio:URL?
+    }
+    private(set) var options:[Option] = []
+    private var candidates:[Int:Pair] = [:]
+    private let picture:[URL],sound:[URL]
+    private let currentVideo:URL
+
+    // Mirror the projection allowlist. Never reconstruct a signed URL or
+    // expose a query, path, arbitrary host name or account token to the UI.
+    static func allowed(_ url:URL,now:TimeInterval) -> Bool {
+        guard now.isFinite,url.scheme?.lowercased() == "https",url.user == nil,url.password == nil,
+              url.fragment == nil,url.port == nil || url.port == 443,!MediaRoute.isPeer(url),
+              let host = url.host?.lowercased(),
+              ["bilivideo.com","bilivideo.cn","hdslb.com","bilibili.com","akamaized.net"].contains(where:{
+                  host == $0 || host.hasSuffix("." + $0)
+              }),let parts = URLComponents(url:url,resolvingAgainstBaseURL:false),
+              !parts.percentEncodedPath.isEmpty,parts.percentEncodedPath != "/" else { return false }
+        for field in parts.queryItems ?? [] {
+            let name = field.name.lowercased()
+            if ["access_key","mobile_access_key","access_token","sessdata","bili_jct","cookie","refresh_token"].contains(name) { return false }
+            if name == "os",field.value?.lowercased() == "mcdn" { return false }
+            if name == "deadline" {
+                guard let raw = field.value,let deadline = Int64(raw),Double(deadline) > now else { return false }
+            }
+        }
+        return true
+    }
+    private static func label(_ url:URL) -> String? {
+        let host = url.host?.lowercased() ?? ""
+        if host.hasSuffix(".akamaized.net") { return "Akamai" }
+        guard host.hasSuffix(".bilivideo.com") else { return nil }
+        if host.hasPrefix("upos-sz-mirrorali") { return "阿里云" }
+        if host.hasPrefix("upos-sz-mirrorcos") || host == "upos-tf-all-tx.bilivideo.com" { return "腾讯云" }
+        if host.hasPrefix("upos-sz-mirrorhw") || host.hasPrefix("upos-sz-mirror08") ||
+            host == "upos-tf-all-hw.bilivideo.com" { return "华为云" }
+        if host == "upos-sz-mirrorcf1ov.bilivideo.com" { return "Cloudflare" }
+        return nil
+    }
+    init?(item:Media,scope:HistoryScope,iteration:UUID,pair:UUID,streams:Streams,
+          track:Streams.Track,voice:Streams.Sound?,video:[URL],audio:[URL],
+          missing:MissingMediaFiles,health:PlaybackCDNHealth,uptime:TimeInterval,now:TimeInterval) {
+        guard item.kind == .video,CacheJob.validBV(item.bv),item.cid > 0,item.episode == 0,
+              item.episodeRestriction == nil,item.interactive != true,streams.variants.contains(track),
+              let playing = video.first,track.urls.contains(playing),uptime.isFinite else { return nil }
+        let voices = voice?.track.urls ?? []
+        if let voice {
+            guard streams.sounds.contains(voice),let first = audio.first,voices.contains(first) else { return nil }
+        } else if streams.isDash || !audio.isEmpty { return nil }
+        let identity = Identity(item:item.key,session:scope.session,iteration:iteration,response:streams.response,pair:pair)
+        let videos = missing.alternatives(video.filter { track.urls.contains($0) })
+        let audios = missing.alternatives(audio.filter { voices.contains($0) })
+        currentVideo = playing
+        func available(_ list:[URL],_ live:[URL]) -> [Int] {
+            list.indices.filter { i in
+                let url = list[i]
+                return live.contains(url) && Self.allowed(url,now:now) &&
+                    !health.cooling(url,item:item.key,session:scope.session,now:uptime)
+            }
+        }
+        let v = available(track.urls,videos),a = available(voices,audios)
+        guard let defaultVideo = v.first,voice == nil || !a.isEmpty else { return nil }
+        // The fallback list is a playback input too. Keep transport order,
+        // excluding the same expired and cooling routes as the picker.
+        picture = videos.filter { url in v.contains { track.urls[$0] == url } }
+        sound = audios.filter { url in a.contains { voices[$0] == url } }
+        let active = Pair(video:playing,audio:audio.first)
+        // A missing audio mirror uses the first safe sound, never a muted
+        // replacement. An extra audio mirror can keep the same picture.
+        let indices = v + a.filter { !v.contains($0) }
+        var pairs:[(Int,Int?)] = []
+        for i in indices {
+            let vi = v.contains(i) ? i : defaultVideo
+            let ai:Int? = a.contains(i) ? i : a.first
+            pairs.append((vi,ai))
+        }
+        // Voice changes and recovery can leave the active pair on different
+        // mirror indices. Display that exact pair once as the checked row.
+        if let vi = v.first(where:{ track.urls[$0] == playing }),
+           let current = audio.first,let ai = a.first(where:{ voices[$0] == current }) {
+            pairs.append((vi,ai))
+        }
+        for (vi,ai) in pairs {
+            let target = Pair(video:track.urls[vi],audio:ai.map { voices[$0] })
+            let id = vi*4 + ((ai ?? -1)+1)
+            guard candidates[id] == nil else { continue }
+            candidates[id] = target
+            let videoTitle = vi == 0 ? "基础线路" : "备用线路 \(vi)"
+            var title = videoTitle
+            if let ai,ai != vi {
+                title += ai == 0 ? " · 基础音频" : " · 备用音频 \(ai)"
+            }
+            if let provider = Self.label(target.video) { title += " · " + provider }
+            options.append(Option(id:id,identity:identity,title:title,current:target == active))
+        }
+        guard options.contains(where:{ !$0.current }) else { return nil }
+    }
+    func change(_ option:Option) -> Change? {
+        guard !option.current,options.contains(option),let target = candidates[option.id] else { return nil }
+        func prioritizing(_ selected:URL,_ list:[URL]) -> [URL] {
+            [selected]+list.filter { $0 != selected }
+        }
+        return Change(video:prioritizing(target.video,picture),
+                      audio:target.audio.map { prioritizing($0,sound) } ?? [],
+                      soundOnly:target.video == currentVideo)
+    }
+    static func resume(paused:Bool,requested:Bool,running:Bool,buffering:Bool) -> Bool {
+        !paused && (requested || running || buffering)
+    }
+}
+
 struct SourceRecovery {
     enum Action:Equatable { case refresh,lower(Int),stop }
     enum Fault:Equatable { case network,denied,other }

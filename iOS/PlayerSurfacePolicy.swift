@@ -238,6 +238,68 @@ enum PlayerHeaderItem:String, CaseIterable, Sendable {
 }
 
 enum PlayerSurfacePolicy {
+    // A single placement owns the transport button. Leave loading feedback
+    // in the middle and keep the bottom row usable during rebuffering.
+    enum PlayButton:Equatable { case none,center,bottom }
+    static func playButton(ready:Bool,loading:Bool,preview:Bool,feedback:Bool,
+                           expanded:Bool,hideCenter:Bool,width:Double,height:Double,
+                           nextCard:Bool = false,largeType:Bool = false) -> PlayButton {
+        guard ready,!preview,width.isFinite,height.isFinite,width > 0,height > 0 else { return .none }
+        // 194 pt transport row. The expanded end card can occupy 348 pt on
+        // the right or 134 pt from the bottom, before the center row offset.
+        guard !hideCenter,!loading,width >= 220,height > 164,
+              !expanded || width > height,!feedback || height > 250,
+              !nextCard || (!largeType && (width >= 900 || height >= 360)) else { return .bottom }
+        return .center
+    }
+    struct BottomBar {
+        let inlineSkips,menuSkips,menuActions,menuRate,shortClock:Bool
+        init(_ placement:PlayButton,width:CGFloat,largeType:Bool) {
+            // Keep the same overflow items during scrubbing and buffering.
+            // Only the skip buttons follow the current transport placement.
+            let skips = placement == .bottom && width >= 560 && !largeType
+            inlineSkips = skips
+            menuSkips = placement == .bottom && !skips
+            menuActions = width < 430 || largeType
+            menuRate = width < 300 || largeType
+            shortClock = width < 300 || largeType
+        }
+        func menu(hasActions:Bool) -> Bool {
+            menuSkips || menuRate || (menuActions && hasActions)
+        }
+    }
+    static func canAdjustTimeline(visible:Bool,ready:Bool,duration:Double) -> Bool {
+        visible && ready && duration.isFinite && duration > 0
+    }
+    static func loadingMessage(recovery:String?,busy:Bool,buffering:Bool,requestingPicture:Bool,
+                               checkingMP4:Bool,waitingForFrame:Bool,playing:Bool) -> String? {
+        if let recovery { return recovery }
+        if requestingPicture { return "正在进入画中画" }
+        if checkingMP4 { return "正在检查兼容播放" }
+        if busy { return "正在准备播放" }
+        if buffering { return "正在缓冲" }
+        return waitingForFrame && playing ? "正在等待首帧" : nil
+    }
+    enum BottomProgress:Int,CaseIterable {
+        case always = 0,hidden = 1,fullscreen = 2,inline = 3
+        var title:String {
+            switch self {
+            case .always:return "始终显示"
+            case .hidden:return "始终隐藏"
+            case .fullscreen:return "仅全屏显示"
+            case .inline:return "仅非全屏显示"
+            }
+        }
+        static func visible(_ code:Int,expanded:Bool,controls:Bool) -> Bool {
+            guard !controls else { return false }
+            switch BottomProgress(rawValue:code) ?? .hidden {
+            case .always:return true
+            case .hidden:return false
+            case .fullscreen:return expanded
+            case .inline:return !expanded
+            }
+        }
+    }
     // Native full-screen tools and the lock shield have different defaults,
     // but must both respect the timeout selected in the player settings.
     static func controlDelay(_ selection:Int,defaultSeconds:Int) -> Int? {

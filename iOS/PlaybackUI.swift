@@ -1674,7 +1674,12 @@ struct DetailPlayer: View {
                     ProgressView().tint(.white)
                     Text(hint).font(.caption).foregroundStyle(.white)
                 }.padding().background(.black.opacity(0.75),in:.rect(cornerRadius:12)).allowsHitTesting(false)
-            } else if engine.requestingPicture || engine.busy || engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
+                    .accessibilityElement(children:.ignore).accessibilityLabel(hint)
+            } else if custom,let message = engine.customLoadingMessage {
+                ProgressView().tint(.white).allowsHitTesting(false).accessibilityLabel(message)
+            } else if !custom && (engine.requestingPicture || engine.busy || engine.buffering) {
+                ProgressView().tint(.white).allowsHitTesting(false)
+            }
             if let prompt = engine.storyPrompt, engine.ready, !engine.inFullScreen {
                 BranchOverlay(engine:engine,question:prompt).id(prompt.id)
             }
@@ -2429,8 +2434,8 @@ struct Listen: View {
                             HStack(spacing: 24) {
                                 RateAction(engine: engine)
                                 Button { library.next(-1) } label: { Image(systemName: "backward.end.fill") }.accessibilityLabel("上一首")
-                                Button { engine.toggle() } label: { Image(systemName: engine.playing ? "pause.circle.fill" : "play.circle.fill").font(.largeTitle) }
-                                    .accessibilityLabel(engine.playing ? "暂停" : "播放").disabled(!engine.ready)
+                                Button { engine.toggle() } label: { Image(systemName: engine.toggleWillPause ? "pause.circle.fill" : "play.circle.fill").font(.largeTitle) }
+                                    .accessibilityLabel(engine.toggleWillPause ? "暂停" : "播放").disabled(!engine.ready)
                                 Button { library.next(1) } label: { Image(systemName: "forward.end.fill") }.accessibilityLabel("下一首")
                                 TimerAction(engine: engine).labelStyle(.iconOnly)
                             }.buttonStyle(.borderless).font(.body)

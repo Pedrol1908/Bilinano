@@ -78,6 +78,14 @@ import SwiftUI
             gesture.cancelsTouchesInView = false
             host.addGestureRecognizer(gesture)
         }
+        NotificationCenter.default.addObserver(self,selector:#selector(voiceOverChanged(_:)),
+            name:UIAccessibility.voiceOverStatusDidChangeNotification,object:nil)
+        showTools()
+    }
+    @objc private func voiceOverChanged(_ note:Notification) {
+        guard button.superview != nil else { return }
+        // If VoiceOver starts after the timeout, restore the actual UIButton.
+        // Turning it off restarts the ordinary hide timer.
         showTools()
     }
     func suppressSingleFinger(_ active:Bool) {
@@ -92,6 +100,7 @@ import SwiftUI
         reveal.isEnabled = !active
     }
     func unmount() {
+        NotificationCenter.default.removeObserver(self,name:UIAccessibility.voiceOverStatusDidChangeNotification,object:nil)
         cancelEpisode()
         engine.dragPreview = nil
         finishPress(force:true)
@@ -152,6 +161,12 @@ import SwiftUI
             if !engine.qualities.isEmpty {
                 result.append(UIMenu(title:"清晰度",children:engine.qualities.map { id in
                     action(engine.qualityTitle(id),checked:engine.quality == id) { $0.changeQuality(id) }
+                }))
+            }
+            let cdn = engine.cdnOptions
+            if !cdn.isEmpty {
+                result.append(UIMenu(title:"播放线路 · CDN",children:cdn.map { row in
+                    action(row.title,checked:row.current) { $0.chooseCDN(row) }
                 }))
             }
             if engine.codecOptions.count > 1 {

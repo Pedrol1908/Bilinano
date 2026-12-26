@@ -111,6 +111,7 @@ private struct PlayerTimeline: View {
         let fill = Color.accentColor
         let buffer = engine.bufferedTo
         let heat = visible ? engine.heat : nil
+        let adjustable = PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.ready,duration:engine.duration)
         GeometryReader { geo in
             let width = max(1,geo.size.width)
             let bar = visible ? (dragging ? 7.0 : 4.0) : 2.0
@@ -190,14 +191,17 @@ private struct PlayerTimeline: View {
         }
         .onDisappear { drag = nil; targetKey = nil }
         .frame(height:visible ? 30 : 2)
-        .allowsHitTesting(visible && engine.ready && engine.duration > 0)
+        .allowsHitTesting(adjustable)
+        .disabled(!adjustable)
         .accessibilityElement()
         .accessibilityLabel("播放进度")
         .accessibilityValue(Format.clock(Int(time)) + " / " + Format.clock(Int(total)))
         .accessibilityAdjustableAction { direction in
+            guard PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.ready,duration:engine.duration) else { return }
             engine.seek(time + (direction == .increment ? 10 : -10))
             finished()
         }
+        .accessibilityHidden(!adjustable)
     }
 }
 
@@ -312,6 +316,7 @@ private struct FullPlayerHeader:View {
             Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
             Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
             TimerAction(engine:engine)
+            PlayerChromeSettings()
             Button(action:actions.configure) { Label("全屏顶部按钮",systemImage:"slider.horizontal.3") }
         } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
             .accessibilityLabel("更多播放操作")
@@ -360,6 +365,7 @@ struct PlayerSurface: View {
     let info: () -> Void
     let fullActions:PlayerHeaderActions
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.dynamicTypeSize) private var controlType
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("playerControlsTimeout") private var timeout = 0
@@ -367,6 +373,8 @@ struct PlayerSurface: View {
     @AppStorage("playerFilmstrip") private var filmstrip = true
     @AppStorage("chapterPosition") private var position = 1
     @AppStorage("danmaku") private var danmaku = true
+    @AppStorage("hideCenterPlayback") private var hideCenter = true
+    @AppStorage("bottomProgressBehavior") private var bottomProgress = PlayerSurfacePolicy.BottomProgress.hidden.rawValue
     @AppStorage("jumpSeconds") private var step = 10
     @AppStorage("doubleTapBackwardSeconds") private var backwardSeconds = 0
     @AppStorage("doubleTapForwardSeconds") private var forwardSeconds = 0
@@ -381,7 +389,7 @@ struct PlayerSurface: View {
     @AccessibilityFocusState private var focus: Bool
     @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
     private var preview: Double? { drag?.time ?? engine.dragPreview }
-    private var showing: Bool { visible || voiceOver || focus || !engine.playing || engine.buffering || preview != nil }
+    private var showing: Bool { visible || voiceOver || focus || !engine.playing || engine.customLoadingMessage != nil || preview != nil }
     private var delay: Int? {
         PlayerSurfacePolicy.hideDelay(timeout,playing:engine.playing && !engine.buffering,
             accessible:voiceOver || focus,active:phase == .active && preview == nil)
@@ -397,8 +405,9 @@ struct PlayerSurface: View {
             Image(systemName:symbol).font(.system(size:17,weight:.semibold)).frame(width:40,height:40)
         }.accessibilityLabel(label)
     }
-    private var header: some View {
-        HStack(spacing:0) {
+    private func header(width:CGFloat) -> some View {
+        let compact = width < 270 || controlType.isAccessibilitySize
+        return HStack(spacing:0) {
             button("chevron.left",expanded ? "退出全屏" : "返回",exit)
                 .accessibilityIdentifier("pai-back")
             if engine.sponsorMuted {
@@ -415,14 +424,22 @@ struct PlayerSurface: View {
                     .accessibilityValue(engine.miniProof)
                     #endif
             }
-            button(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                   engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
-            button("captions.bubble", "字幕与语言",captions)
-            if let url = item.link {
-                ShareLink(item:url) { Image(systemName:"square.and.arrow.up").frame(width:40,height:40) }
-                    .accessibilityLabel("分享视频")
+            if !compact {
+                button(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                       engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
+                button("captions.bubble", "字幕与语言",captions)
+                if let url = item.link {
+                    ShareLink(item:url) { Image(systemName:"square.and.arrow.up").frame(width:40,height:40) }
+                        .accessibilityLabel("分享视频")
+                }
             }
             Menu {
+                if compact {
+                    Button(engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
+                    Button("字幕与语言",action:captions)
+                    if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
+                }
+                PlayerChromeSettings()
                 Button(action:sponsor) { Label("标记社区片段",systemImage:"plus.rectangle.on.rectangle") }
                 Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
                 TimerAction(engine:engine)
@@ -435,22 +452,39 @@ struct PlayerSurface: View {
                 .accessibilityLabel("更多播放操作")
         }.padding(.horizontal,5)
     }
-    private var center: some View {
-        HStack(spacing:32) {
-            button("gobackward","快退 \(backStep) 秒") { engine.seek(engine.clock - Double(backStep)) }
-                .background(.black.opacity(0.36),in:.circle)
-            Button {
-                engine.toggle()
-                reveal()
-            } label: {
-                Image(systemName:engine.playing ? "pause.fill" : "play.fill").font(.title2)
-                    .frame(width:50,height:50).background(.black.opacity(0.5),in:.circle)
-                    .contentShape(Rectangle())
-            }.accessibilityLabel(engine.playing ? "暂停" : "播放").accessibilityIdentifier("pai-play")
-                .accessibilityFocused($focus)
-            button("goforward","快进 \(forwardStep) 秒") { engine.seek(engine.clock + Double(forwardStep)) }
-                .background(.black.opacity(0.36),in:.circle)
-        }
+    private func playButton(centered:Bool) -> some View {
+        let pause = engine.toggleWillPause
+        let side:CGFloat = centered ? 50 : 44
+        return Button {
+            engine.toggle()
+            reveal()
+        } label: {
+            Image(systemName:pause ? "pause.fill" : "play.fill")
+                .font(centered ? .title2 : .headline)
+                .frame(width:side,height:side)
+                .background(.black.opacity(centered ? 0.5 : 0),in:.circle)
+                .contentShape(Rectangle())
+        }.accessibilityLabel(pause ? "暂停" : "播放").accessibilityIdentifier("pai-play")
+            .accessibilityFocused($focus).transition(.identity)
+    }
+    private func skipButton(forward:Bool) -> some View {
+        let delta = forward ? forwardStep : -backStep
+        let title = forward ? "快进 \(forwardStep) 秒" : "快退 \(backStep) 秒"
+        return Button {
+            reveal()
+            engine.seek(engine.clock + Double(delta))
+        } label: {
+            Label(title,systemImage:forward ? "goforward" : "gobackward")
+        }.accessibilityLabel(title)
+    }
+    private func transportRow(centered:Bool) -> some View {
+        HStack(spacing:centered ? 32 : 0) {
+            skipButton(forward:false).frame(width:40,height:40).contentShape(Rectangle())
+                .background(.black.opacity(centered ? 0.36 : 0),in:.circle)
+            playButton(centered:centered)
+            skipButton(forward:true).frame(width:40,height:40).contentShape(Rectangle())
+                .background(.black.opacity(centered ? 0.36 : 0),in:.circle)
+        }.labelStyle(.iconOnly).font(.system(size:17,weight:.semibold))
     }
     @ViewBuilder private var quality: some View {
         if !engine.qualities.isEmpty && !engine.compatible && !engine.usingProjection && !engine.checkingMP4 {
@@ -470,25 +504,50 @@ struct PlayerSurface: View {
             }.accessibilityLabel("选择清晰度")
         }
     }
-    private var bottom: some View {
-        HStack(spacing:9) {
-            Text(Format.clock(Int(preview ?? engine.clock)) + " / " + Format.clock(Int(engine.duration)))
+    @ViewBuilder private var partAndBulletActions:some View {
+        if engine.episodeGuide.available {
+            Button("选集",action:parts).font(.caption.bold()).frame(minHeight:34)
+        }
+        if expanded {
+            Button { danmaku.toggle(); reveal() } label: {
+                Text("弹").font(.callout.bold()).opacity(danmaku ? 1 : 0.55)
+            }.accessibilityLabel(danmaku ? "关闭弹幕" : "开启弹幕")
+        }
+    }
+    private func bottom(_ placement:PlayerSurfacePolicy.PlayButton,width:CGFloat) -> some View {
+        let bar = PlayerSurfacePolicy.BottomBar(placement,width:width,largeType:controlType.isAccessibilitySize)
+        let hasQuality = !engine.qualities.isEmpty && !engine.compatible && !engine.usingProjection && !engine.checkingMP4
+        let elapsed = Format.clock(Int(preview ?? engine.clock))
+        let stamp = elapsed + " / " + Format.clock(Int(engine.duration))
+        return HStack(spacing:width < 480 ? 4 : 9) {
+            if bar.inlineSkips { transportRow(centered:false) }
+            else if placement == .bottom { playButton(centered:false) }
+            Text(bar.shortClock ? elapsed : stamp)
+                .accessibilityLabel(stamp)
                 .font(.caption.weight(.medium).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.78)
                 .layoutPriority(1).accessibilityIdentifier("pai-clock")
                 #if DEBUG && targetEnvironment(simulator)
                 .accessibilityValue(Text(engine.surfaceSeekState))
                 #endif
             Spacer(minLength:0)
-            if engine.episodeGuide.available {
-                Button("选集",action:parts).font(.caption.bold()).frame(minHeight:34)
+            if bar.menu(hasActions:expanded || engine.episodeGuide.available || hasQuality) {
+                Menu {
+                    if bar.menuSkips {
+                        skipButton(forward:false)
+                        skipButton(forward:true)
+                    }
+                    if bar.menuActions {
+                        if engine.episodeGuide.available { Button("选集",action:parts) }
+                        if expanded { Toggle("弹幕",isOn:$danmaku) }
+                        quality
+                    }
+                    if bar.menuRate { RateAction(engine:engine) }
+                } label: { Image(systemName:"slider.horizontal.3").frame(width:40,height:44) }
+                    .accessibilityLabel(bar.menuActions ? "进度与播放选项" : "快退和快进")
+                    .accessibilityIdentifier("pai-playback-options")
             }
-            if expanded {
-                Button { danmaku.toggle(); reveal() } label: {
-                    Text("弹").font(.callout.bold()).opacity(danmaku ? 1 : 0.55)
-                }.accessibilityLabel(danmaku ? "关闭弹幕" : "开启弹幕")
-            }
-            quality
-            RateAction(engine:engine).font(.footnote).fixedSize()
+            if !bar.menuActions { partAndBulletActions; quality }
+            if !bar.menuRate { RateAction(engine:engine).font(.footnote).fixedSize() }
             button(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                    expanded ? "退出全屏" : "全屏播放") { if !expanded { portraitAction = false }; expanded.toggle() }
                 .accessibilityIdentifier("pai-expand")
@@ -518,33 +577,45 @@ struct PlayerSurface: View {
         .playerMaterial(RoundedRectangle(cornerRadius:18,style:.continuous))
         .allowsHitTesting(false)
     }
-    @ViewBuilder private var nextCard:some View {
-        if !dismissed,!drawerOpen,preview == nil,engine.lastSponsorSkip == nil,
-           engine.jumpSuggestion == nil,engine.sponsorMarker == nil,!engine.inPictureInPicture,
-           let left = VideoUpNext.seconds(position:engine.clock,duration:engine.duration,style:prompt),
-           let next = engine.nextSuggestion {
-            HStack(spacing:5) {
-                Button { engine.playFromDrawer(next) } label: {
-                    HStack(spacing:9) {
-                        if expanded {
-                            Cover(next.cover).frame(width:76,height:46).clipShape(.rect(cornerRadius:7))
-                                .overlay { SponsorFeedBadge(bvid:next.bv,offline:engine.offline,inScroll:false) }
-                        }
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(prompt == 2 ? "下一条 · \(left) 秒" : "接下来播放")
-                                .font(.caption2.bold()).foregroundStyle(.white.opacity(0.8))
-                            Text(next.title).font(.caption.bold()).lineLimit(1)
-                        }.frame(maxWidth:expanded ? 150 : 128,alignment:.leading)
-                    }.padding(.leading,10).padding(.vertical,8)
-                }
-                Button { dismissed = true } label: {
-                    Image(systemName:"xmark").font(.caption.bold()).frame(width:34,height:40)
-                }.accessibilityLabel("关闭片尾提示")
+    private struct EndCard {
+        let left:Int
+        let next:Media
+    }
+    private func endCard(_ size:CGSize) -> EndCard? {
+        guard !dismissed,!drawerOpen,preview == nil,engine.lastSponsorSkip == nil,
+              engine.jumpSuggestion == nil,engine.sponsorMarker == nil,!engine.inPictureInPicture,
+              engine.customLoadingMessage == nil,(!showing || size.height >= 160),
+              let left = VideoUpNext.seconds(position:engine.clock,duration:engine.duration,style:prompt),
+              let next = engine.nextSuggestion else { return nil }
+        return EndCard(left:left,next:next)
+    }
+    private func nextCard(_ card:EndCard,size:CGSize) -> some View {
+        let compact = size.height < 200 || size.width < 360 || controlType.isAccessibilitySize
+        let caption = prompt == 2 ? "下一条 · \(card.left) 秒" : "接下来播放"
+        let top:CGFloat = position == 2 ? 70 : 48
+        let bottom:CGFloat = position == 2 ? 50 : 72
+        return HStack(spacing:5) {
+            Button { engine.playFromDrawer(card.next) } label: {
+                HStack(spacing:9) {
+                    if expanded && !compact {
+                        Cover(card.next.cover).frame(width:76,height:46).clipShape(.rect(cornerRadius:7))
+                            .overlay { SponsorFeedBadge(bvid:card.next.bv,offline:engine.offline,inScroll:false) }
+                    }
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(caption).font(.caption2.bold()).lineLimit(1).foregroundStyle(.white.opacity(0.8))
+                        if !compact { Text(card.next.title).font(.caption.bold()).lineLimit(1) }
+                    }.frame(maxWidth:expanded ? 150 : 128,alignment:.leading)
+                }.padding(.leading,10).padding(.vertical,compact ? 0 : 8)
             }
-            .background(.black.opacity(0.8),in:.rect(cornerRadius:12))
-            .padding(.trailing,12).padding(.top,prompt == 1 ? 48 : 0)
-            .padding(.bottom,prompt == 2 ? (showing ? 72 : 12) : 0)
+            .accessibilityLabel(caption + "，" + card.next.title)
+            Button { dismissed = true } label: {
+                Image(systemName:"xmark").font(.caption.bold()).frame(width:34,height:40)
+            }.accessibilityLabel("关闭片尾提示")
         }
+        .background(.black.opacity(0.8),in:.rect(cornerRadius:12))
+        .padding(.trailing,expanded && size.height < 360 ? 64 : 12)
+        .padding(.top,prompt == 1 ? top : 0)
+        .padding(.bottom,prompt == 2 ? (showing ? bottom : 12) : 0)
     }
     private func timeline(_ active:Bool) -> some View {
         PlayerTimeline(engine:engine,drag:$drag,offerFine:$offerFine,visible:active,finished:reveal,onFineGuide:beginFineGuide)
@@ -554,11 +625,11 @@ struct PlayerSurface: View {
         guard fine,!fineGuideVisible,FineScrubGuide.claim() else { return }
         fineGuideVisible = true
     }
-    private var chrome: some View {
+    private func chrome(_ placement:PlayerSurfacePolicy.PlayButton,width:CGFloat) -> some View {
         VStack(spacing:0) {
             VStack(spacing:-6) {
                 if expanded { Color.clear.frame(height:40).allowsHitTesting(false) }
-                else { header }
+                else { header(width:width) }
                 if position == 2 { timeline(true) }
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
@@ -567,7 +638,7 @@ struct PlayerSurface: View {
             Spacer(minLength:0)
             VStack(spacing:-6) {
                 if position != 2 { timeline(true) }
-                bottom.padding(.leading,13).padding(.trailing,3)
+                bottom(placement,width:width).padding(.leading,placement == .bottom ? 3 : 13).padding(.trailing,3)
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
                 engine.bulletChrome.bottom = height
@@ -575,24 +646,29 @@ struct PlayerSurface: View {
         }
     }
     private func display(_ size:CGSize) -> some View {
-        ZStack {
+        let card = endCard(size)
+        let placement = PlayerSurfacePolicy.playButton(ready:engine.ready,
+            loading:engine.customLoadingMessage != nil,
+            preview:preview != nil,feedback:engine.feedback != nil,expanded:expanded,hideCenter:hideCenter,
+            width:Double(size.width),height:Double(size.height),nextCard:card != nil,largeType:controlType.isAccessibilitySize)
+        return ZStack {
             if showing {
-                chrome.onDisappear { engine.bulletChrome = BulletChrome() }
+                chrome(placement,width:size.width).onDisappear { engine.bulletChrome = BulletChrome() }
                 if let preview { bubble(preview,size:size).offset(y:position == 2 ? 12 : -12) }
-                else if engine.ready && !engine.busy && !engine.buffering && size.height > 164 &&
-                         (engine.feedback == nil || size.height > 250) {
-                    center.offset(y:position == 2 ? 10 : -10)
+                else if placement == .center {
+                    transportRow(centered:true).offset(y:position == 2 ? 10 : -10)
                 }
-            } else {
+            } else if PlayerSurfacePolicy.BottomProgress.visible(bottomProgress,expanded:expanded,controls:showing) {
                 VStack(spacing:0) {
-                    if position != 2 { Spacer(minLength:0) }
+                    Spacer(minLength:0)
                     timeline(false)
-                    if position == 2 { Spacer(minLength:0) }
-                }.allowsHitTesting(false)
+                }.allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity)
-        .overlay(alignment:prompt == 1 ? .topTrailing : .bottomTrailing) { nextCard }
+        .overlay(alignment:prompt == 1 ? .topTrailing : .bottomTrailing) {
+            if let card { nextCard(card,size:size) }
+        }
         .overlay(alignment:.bottom) {
             if hasPanel,hintEnabled,showing,hintVisible,size.width > 650,
                engine.canShowDrawer,preview == nil,!drawerOpen {
@@ -735,8 +811,8 @@ struct FoldedPlayer: View {
                 }.contentShape(Rectangle())
             }.accessibilityLabel("展开播放器").accessibilityIdentifier("pai-unfold")
             Button { engine.toggle() } label: {
-                Image(systemName:engine.playing ? "pause.fill" : "play.fill").frame(width:44,height:44)
-            }.accessibilityLabel(engine.playing ? "暂停" : "播放").accessibilityIdentifier("pai-fold-play")
+                Image(systemName:engine.toggleWillPause ? "pause.fill" : "play.fill").frame(width:44,height:44)
+            }.accessibilityLabel(engine.toggleWillPause ? "暂停" : "播放").accessibilityIdentifier("pai-fold-play")
         }.buttonStyle(.plain).padding(.horizontal,14).frame(maxHeight:.infinity)
             .background(Color.canvas)
     }

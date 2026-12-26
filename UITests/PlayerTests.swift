@@ -122,7 +122,7 @@ final class PlayerTests:XCTestCase {
     @MainActor func testPlayerSurface() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","--surface-check","-playerControlsTimeout","30","-videoFreeDragReturn","YES","-speedGesture","2","-screenDrags","YES","-pinchZoomSnapAndBadgeEnabled","YES",
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","--ci-preview","-hideCenterPlayback","NO","--surface-check","-playerControlsTimeout","30","-videoFreeDragReturn","YES","-speedGesture","2","-screenDrags","YES","-pinchZoomSnapAndBadgeEnabled","YES",
                                "-danmaku","YES","-dmAdvanced","YES","-dmColor","NO","-dmScroll","NO",
                                "-dmDuration","7","-dmOffset","0","-dmMerge","YES","-dmSuppress","0"]
         app.launch()
@@ -499,6 +499,14 @@ final class PlayerTests:XCTestCase {
             expect(compact,"播放",step)
         }
         expect(play,"播放","initial",timeout:35)
+        let row = app.buttons["pai-expand"]
+        XCTAssertTrue(row.waitForExistence(timeout:6))
+        XCTAssertEqual(app.buttons.matching(identifier:"pai-play").count,1)
+        let initialButton = play.frame
+        XCTAssertGreaterThanOrEqual(initialButton.width,44)
+        XCTAssertGreaterThanOrEqual(initialButton.height,44)
+        XCTAssertLessThanOrEqual(abs(initialButton.midY - row.frame.midY),4)
+        XCTAssertLessThan(initialButton.maxX,row.frame.minX)
         play.tap()
         expect(play,"暂停","started")
         XCTAssertEqual(app.state,.runningForeground)

@@ -1048,6 +1048,108 @@ check(peerRoute.urls.compactMap(\.host) == ["media.bilivideo.com","mirror.bilivi
 check(MediaRoute.isPeer(URL(string:"https://test.bilivideo.com/audio?os=mcdn&ts=1")!),"mcdn query")
 check(MediaRoute.isPeer(URL(string:"https://test.bilivideo.com:9090/audio")!) && !MediaRoute.isPeer(URL(string:"https://test.bilivideo.com:443/audio")!),"nonstandard media ports")
 check(!MediaRoute.isPeer(URL(string:"https://mountaintoys.cn.example.org/audio")!),"suffix boundary")
+// 0.8.45 · PiliPlayerMenuSession, CdnRegionPolicy and CdnTransferRuntime.
+do {
+    let primary = "https://upos-sz-mirrorali.bilivideo.com/v.m4s?deadline=3000&tag=secret"
+    let second = "https://upos-sz-mirrorcos.bilivideo.com/v.m4s?deadline=3000&tag=other"
+    let third = "https://edge.bilivideo.cn/v.m4s"
+    let sound = "https://sound.bilivideo.com/a.m4s"
+    let spare = "https://backup.bilivideo.com/a.m4s"
+    let authored:[String:Any] = ["id":80,"baseUrl":primary,"backupUrl":[second,third]]
+    let voice:[String:Any] = ["id":30280,"baseUrl":sound,"backupUrl":[spare]]
+    let raw = Wire(["dash":["video":[authored],"audio":[voice]]])
+    let streams = try Streams(raw)
+    let video = streams.select(80).urls,audio = streams.audioURLs
+    let item = Media(Wire(["bvid":"BV1234567890","cid":73]))!
+    let scope = HistoryScope(primary:17),iteration = UUID(),pair = UUID()
+    func menu(media:Media? = nil,owner:HistoryScope? = nil,player:UUID? = nil,items:UUID? = nil,
+              source:Streams? = nil,picture:[URL]? = nil,sound:[URL]? = nil,missing:MissingMediaFiles = MissingMediaFiles(),
+              health:PlaybackCDNHealth = PlaybackCDNHealth(),time:TimeInterval = 100) -> PlaybackCDN? {
+        let response = source ?? streams
+        let track = response.select(80)
+        return PlaybackCDN(item:media ?? item,scope:owner ?? scope,iteration:player ?? iteration,
+            pair:items ?? pair,streams:response,track:track,voice:response.ordinary,
+            video:picture ?? track.urls,audio:sound ?? response.audioURLs,
+            missing:missing,health:health,uptime:time,now:1000)
+    }
+    if let menuPlan = menu(),menuPlan.options.count == 3 {
+        let rows = menuPlan.options,selection = rows[1]
+        check(rows[0].current && menuPlan.change(rows[0]) == nil,"opening CDN choices or reselecting the active pair is a no-op")
+        check(rows[0].title.contains("阿里云") && rows[1].title.contains("腾讯云") &&
+              rows.allSatisfy { !$0.title.contains("?") && !$0.title.contains("secret") && !$0.title.contains("m4s") },
+              "display labels contain neither source URLs nor query parameters")
+        let moved = menuPlan.change(selection)
+        check(moved?.video == [video[1],video[0],video[2]] && moved?.audio == [audio[1],audio[0]] && moved?.soundOnly == false,
+              "prioritize existing signed pair and retain both ordered fallback lists")
+        check(menuPlan.change(rows[2])?.audio.first == audio.first,"missing second backup sound falls back to the first authorized voice")
+        let mixed = menu(picture:[video[1],video[0]],sound:[audio[0],audio[1]])
+        let checked = mixed?.options.filter { $0.current } ?? []
+        check(checked.count == 1 && checked.first?.title.contains("基础音频") == true &&
+              checked.first.flatMap { mixed?.change($0) } == nil,
+              "unchanged video plus a newly selected base voice is the unique read-only active pair")
+        let switched = menu(picture:moved?.video,sound:moved?.audio)
+        check(switched?.options.first(where:{ $0.current })?.id == selection.id &&
+              switched?.change(rows[0]) == nil,"a snapshot cannot be reused after its current line changed")
+        var next = item
+        next.cid += 1
+        check(menu(media:next)?.change(selection) == nil && menu(owner:HistoryScope(primary:17))?.change(selection) == nil,
+              "CID and account session bind manual CDN callbacks")
+        let refreshed = try Streams(raw)
+        check(menu(player:UUID())?.change(selection) == nil && menu(items:UUID())?.change(selection) == nil &&
+              menu(source:refreshed)?.change(selection) == nil,"player, installed pair and response identity are all required")
+        check(menu(picture:[video[0],video[2]])?.change(selection) == nil,"do not revive an exhausted mirror after recovery")
+        var files = MissingMediaFiles()
+        files.begin(part:item.key,session:scope.session)
+        files.record(main:.init(code:403,uri:video[1].absoluteString),separate:nil,video:video[1],audio:nil,listen:false)
+        check(menu(missing:files)?.change(selection) == nil,"expired media-file aliases stay blocked even after URL reordering")
+        var health = PlaybackCDNHealth()
+        health.failed(video[1],item:item.key,session:scope.session,now:100)
+        check(menu(health:health,time:129.99)?.change(selection) == nil && menu(health:health,time:130)?.change(selection) != nil,
+              "failed hosts cool for thirty monotonic seconds")
+        health.failed(audio[1],item:item.key,session:scope.session,now:100)
+        if let cool = menu(health:health,time:110),let pick = cool.options.last,let move = cool.change(pick) {
+            check(move.video == [video[2],video[0]] && move.audio == [audio[0]],
+                  "both fallback lists exclude cooling hosts, not just visible choices")
+        } else { check(false,"one safe video mirror remains during cooldown") }
+        let expired:[String:Any] = ["id":80,"baseUrl":primary,"backupUrl":[second,third+"?deadline=999"]]
+        let unsafe:[String:Any] = ["id":30280,"baseUrl":sound,"backupUrl":[spare+"?access_key=fixture"]]
+        let guarded = try Streams(Wire(["dash":["video":[expired],"audio":[unsafe]]]))
+        if let plan = menu(source:guarded),let pick = plan.options.last,let move = plan.change(pick) {
+            check(move.video == [video[1],video[0]] && move.audio == [audio[0]],
+                  "expired or credential-bearing backups are absent from manual switch recovery")
+        } else { check(false,"signed video with one allowed alternative remains selectable") }
+        check(!health.cooling(video[1],item:next.key,session:scope.session,now:110) &&
+              !health.cooling(video[1],item:item.key,session:UUID(),now:110),"cooldown is isolated by episode and account")
+    } else { check(false,"three current DASH CDN pairs expected") }
+    let mux = try Streams(Wire(["durl":[["url":primary,"backup_url":[second]]]]))
+    if let plan = menu(source:mux),let option = plan.options.last {
+        let change = plan.change(option)
+        check(change?.video.first?.absoluteString == second && change?.audio.isEmpty == true,"muxed media stays single-file")
+    } else { check(false,"muxed CDN menu") }
+    let one:[String:Any] = ["id":80,"baseUrl":primary]
+    let audioMirrors = try Streams(Wire(["dash":["video":[one],"audio":[voice]]]))
+    if let plan = menu(source:audioMirrors),let option = plan.options.last {
+        let change = plan.change(option)
+        check(change?.soundOnly == true && change?.video.first == video.first && change?.audio.first == audio.last,
+              "an extra sound mirror keeps the current picture")
+    } else { check(false,"audio-only CDN switch missing") }
+    var restricted = item
+    restricted.episodeRestriction = "不可播放"
+    check(menu(media:restricted) == nil && menu(sound:[]) == nil && menu(picture:[URL(string:third+"?injected=1")!]) == nil,
+          "restricted, mismatched and unpaired DASH input never becomes a menu")
+    check(menu(picture:[video[0]],sound:[audio[0]]) == nil,"omit a menu with only the installed pair")
+    let rejected = ["http://media.bilivideo.com/v","https://user@media.bilivideo.com/v","https://media.bilivideo.com:9090/v",
+                    "https://media.bilivideo.com.invalid/v","https://media.bilivideo.com/v#tag",
+                    "https://media.bilivideo.com/v?os=mcdn","https://mcdn.bilivideo.com/v",
+                    "https://media.bilivideo.com/v?access_key=invalid","https://media.bilivideo.com/v?SESSDATA=invalid",
+                    "https://media.bilivideo.com/v?deadline=1000","https://media.bilivideo.com/v?deadline=invalid"]
+    check(rejected.allSatisfy { !PlaybackCDN.allowed(URL(string:$0)!,now:1000) } &&
+          PlaybackCDN.allowed(video[0],now:1000),"validate authorized URL shape, expiry, credentials and peer exclusions")
+    check(!PlaybackCDN.resume(paused:true,requested:true,running:false,buffering:true) &&
+          PlaybackCDN.resume(paused:false,requested:true,running:false,buffering:true) &&
+          !PlaybackCDN.resume(paused:false,requested:false,running:false,buffering:false),
+          "a native pause wins over stale playback intent, while buffering preserves play")
+}
 let storyVars = ["score":75.0,"flag":1.0,"a":3.0,"b":4.0,"threshold":4.0]
 check(StoryExpression.allows("",[:]) && StoryExpression.allows("  ",[:]),"blank story condition")
 check(StoryExpression.allows("$score>=70 && $score<=80",storyVars),"story range expression")
@@ -3820,6 +3922,103 @@ do {
     media.interactive = true
     check(Item.positionURL(media,parts:[],second:1) == nil,"a timestamp cannot identify an interactive story branch")
 }
+private func checkPlayerChrome() throws {
+    typealias Progress = PlayerSurfacePolicy.BottomProgress
+    func placement(_ width:Double = 390,_ height:Double = 220,expanded:Bool = false,
+                   hidden:Bool = false,ready:Bool = true,loading:Bool = false,
+                   dragging:Bool = false,feedback:Bool = false) -> PlayerSurfacePolicy.PlayButton {
+        PlayerSurfacePolicy.playButton(ready:ready,loading:loading,preview:dragging,feedback:feedback,
+            expanded:expanded,hideCenter:hidden,width:width,height:height)
+    }
+    check(placement() == .center && placement(844,390,expanded:true) == .center,
+          "enabled center control fits inline and landscape fullscreen")
+    check(placement(hidden:true) == .bottom && placement(844,390,expanded:true,hidden:true) == .bottom,
+          "hidden center always leaves the bottom control")
+    check(placement(390,844,expanded:true) == .bottom && placement(390,844) == .center,
+          "only portrait fullscreen forces the bottom control")
+    check(placement(390,164) == .bottom && placement(390,165) == .center && placement(200,240) == .bottom,
+          "short and narrow windows keep the control reachable")
+    check(placement(390,250,feedback:true) == .bottom && placement(390,251,feedback:true) == .center,
+          "temporary gesture feedback cannot cover play")
+    check(placement(loading:true) == .bottom && placement(ready:false,loading:true) == .none,
+          "rebuffering leaves pause available after initial preparation")
+    func cardButton(_ width:Double,_ height:Double,large:Bool = false) -> PlayerSurfacePolicy.PlayButton {
+        PlayerSurfacePolicy.playButton(ready:true,loading:false,preview:false,feedback:false,expanded:true,
+            hideCenter:false,width:width,height:height,nextCard:true,largeType:large)
+    }
+    check(cardButton(375,200) == .bottom && cardButton(667,320) == .bottom &&
+          placement(375,200,expanded:true) == .center,"end card leaves the play target outside its hit area")
+    check(cardButton(844,320) == .bottom && cardButton(900,320) == .center &&
+          cardButton(844,390) == .center && cardButton(844,390,large:true) == .bottom,
+          "allow space for a large-type end card")
+    check(placement(.infinity,200) == .none && placement(320,.nan) == .none,"invalid viewport cannot host controls")
+    typealias Bar = PlayerSurfacePolicy.BottomBar
+    for placement in [PlayerSurfacePolicy.PlayButton.center,.bottom,.none] {
+        let narrow = Bar(placement,width:375,largeType:false)
+        check(narrow.menuActions && narrow.menu(hasActions:true) && !narrow.inlineSkips &&
+              narrow.menuSkips == (placement == .bottom),"narrow actions remain in overflow while play moves or scrub starts")
+    }
+    let tiny = Bar(.bottom,width:200,largeType:false)
+    check(tiny.shortClock && tiny.menuRate && tiny.menu(hasActions:false),"tiny windows keep transport and expansion reachable")
+    let accessible = Bar(.bottom,width:844,largeType:true)
+    check(accessible.menuActions && accessible.menuRate && accessible.menuSkips && !accessible.inlineSkips,
+          "accessibility text sizes avoid packing all actions into a single row")
+    let wide = Bar(.bottom,width:560,largeType:false)
+    check(wide.inlineSkips && !wide.menuSkips && !wide.menuActions && !wide.menuRate,
+          "normal wide bottom row retains the two skip targets")
+    check(!Bar(.center,width:375,largeType:false).menu(hasActions:false),"no empty overflow menu")
+    func canAdjust(_ ready:Bool,_ duration:Double,visible:Bool = true) -> Bool {
+        PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:ready,duration:duration)
+    }
+    check(canAdjust(true,30) && !canAdjust(false,30) && !canAdjust(true,0) &&
+          !canAdjust(true,.infinity) && !canAdjust(true,30,visible:false),"touch and VoiceOver require a visible, seekable timeline")
+    func loading(_ hint:String? = nil,busy:Bool = false,buffering:Bool = false,picture:Bool = false,
+                 checking:Bool = false,first:Bool = false,playing:Bool = true) -> String? {
+        PlayerSurfacePolicy.loadingMessage(recovery:hint,busy:busy,buffering:buffering,requestingPicture:picture,
+            checkingMP4:checking,waitingForFrame:first,playing:playing)
+    }
+    check(loading(first:true) == "正在等待首帧" && loading(first:true,playing:false) == nil,
+          "only an actual first-frame spinner reserves the center")
+    check(loading(checking:true) == "正在检查兼容播放" && loading(buffering:true,first:true) == "正在缓冲" &&
+          loading(busy:true) == "正在准备播放" && loading(picture:true) == "正在进入画中画",
+          "each loading state has an accessible label")
+    check(loading("正在更换线路",busy:true,buffering:true,checking:true) == "正在更换线路" && loading() == nil,
+          "only one recovery indicator owns the center")
+    check(placement(dragging:true) == .none && placement(hidden:true,dragging:true) == .none,
+          "do not overlap the active scrub preview")
+    check(PlayerTap.shouldPause(intended:true,playing:false,buffering:true) &&
+          PlayerTap.shouldPause(intended:true,playing:true,buffering:false),
+          "requested playback can be paused during playback or rebuffering")
+    check(!PlayerTap.shouldPause(intended:false,playing:false,buffering:true) &&
+          !PlayerTap.shouldPause(intended:false,playing:true,buffering:false) &&
+          !PlayerTap.shouldPause(intended:true,playing:false,buffering:false),
+          "stale clock, interrupted buffering and ended playback all offer play")
+    for code in 0...3 {
+        for full in [false,true] {
+            let expected = code == 0 || (code == 2 && full) || (code == 3 && !full)
+            check(Progress.visible(code,expanded:full,controls:false) == expected,
+                  "collapsed timeline behavior \(code) fullscreen \(full)")
+            check(!Progress.visible(code,expanded:full,controls:true),"expanded controls never duplicate the timeline")
+        }
+    }
+    check(!Progress.visible(4,expanded:true,controls:false) && !Progress.visible(-1,expanded:false,controls:false),
+          "invalid progress preferences are hidden")
+    let suite = "bilipai.chrome." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName:suite) else { throw Failure("无法新建播放器测试偏好") }
+    defer { defaults.removePersistentDomain(forName:suite) }
+    for code in 0...3 {
+        let hidden = code.isMultiple(of:2)
+        defaults.set(hidden,forKey:"hideCenterPlayback")
+        defaults.set(code,forKey:"bottomProgressBehavior")
+        let restored = try ConfigProfile.inspect(ConfigProfile.make(defaults))
+        check(restored["hideCenterPlayback"] as? Bool == hidden && restored["bottomProgressBehavior"] as? Int == code,
+              "center and thin progress preferences survive backup \(code)")
+    }
+    let rejected = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"playerHeat":true,"bottomProgressBehavior":2.5,"hideCenterPlayback":7}}}"#.utf8))
+    check(rejected["bottomProgressBehavior"] == nil && rejected["hideCenterPlayback"] == nil,
+          "malformed control preferences cannot override local settings")
+}
+try checkPlayerChrome()
 check(PlayerSurfacePolicy.position(x:-1,width:20,duration:5) == 0 && PlayerSurfacePolicy.position(x:30,width:20,duration:5) == 5,"scrubbing clamps")
 check(PlayerSurfacePolicy.position(x:5,width:20,duration:20) == 5 && PlayerSurfacePolicy.position(x:0,width:0,duration:1) == nil,"scrub maps actual usable width")
 for code in 0...8 {
@@ -5013,6 +5212,146 @@ do {
         }
         return message(1,fields)
     }
+    // BasScriptParserTest / BasDurationTest · expressions never execute.
+    do {
+        let templated = #"""
+        def text T(c="default" alias=c; x0=10% lifetime=2s shade=0xff00ff) {
+            content=alias x=x0 duration=lifetime color=shade
+        }
+        let first=T(50%, c="首条", alias="优先命名", lifetime=1s250ms,)
+        let second=T("后续")
+        let copy=(first { content="副本" x=20% })
+        set second {x=60%} 5s
+        """#
+        let scene = BasScene.parse(templated)
+        check(scene?.elements.map(\.name) == ["first","second","copy"] && scene?.content == "优先命名\n后续\n副本",
+              "named arguments reserve their slots, references resolve recursively and only objects add captions")
+        check(scene?.elements.first?.duration == 1250 && scene?.duration == 2000 &&
+              scene?.elements.last?.duration == 1250 && scene?.colorful == true,
+              "template units survive a copy and explicit lifetimes win over sets")
+        check(scene?.elements.first?.frame(0,width:300,height:100,stage:300)?.x == 150 &&
+              scene?.elements.last?.frame(0,width:300,height:100,stage:300)?.x == 60,
+              "instance overrides never modify the original attributes")
+        let parsed = try Danmaku.parse(Data(entry(851,templated,mode:9)))
+        check(parsed.count == 1 && parsed.first?.bas?.duration == 2000 && parsed.first?.rawText == scene?.content &&
+              BulletOptions(words:"后续").visible(parsed).isEmpty && BulletOptions(words:"default").visible(parsed).count == 1,
+              "mode 9 filtering sees only instantiated captions, not defaults or commands")
+
+        let anonymous = BasScene.parse(#"""
+        def text @bas_0 {content="keep" duration=1s}
+        def text T(c="default") {content=c}
+        set (T("animated")) {alpha=0} 1s
+        set (text {content="inline"}) {x=20%} 2s
+        let copy=(T("copy") {x=30% duration=3s})
+        """#)
+        check(anonymous?.elements.map(\.name) == ["@bas_0","@bas_1","@bas_2","copy"] &&
+              anonymous?.content == "keep\nanimated\ninline\ncopy","anonymous set targets skip existing identifiers")
+        check(anonymous?.elements.map(\.duration) == [1000,1000,2000,3000] &&
+              anonymous?.elements.dropFirst().first?.frame(500,width:100,height:100,stage:100)?.alpha == 0.5,
+              "inline constructor and template animations keep independent lifetimes")
+        let path = BasScene.parse(#"""
+        def path T(lifetime=2s image="M0 0 L1 1") {duration=lifetime d=image}
+        let a=T(5s)
+        let b=(T(lifetime=9s) {duration=7500ms})
+        set a {} 30s
+        set b {} 40s
+        """#)
+        check(path?.duration == 7500 && path?.elements.count == 2 &&
+              path?.elements.allSatisfy { $0.vector != nil } == true,"typed geometry templates obey explicit lifetime overrides")
+        let escaped = BasScene.parse(#"def text T(c="unused"){content=c duration=250ms} let a=T("duration=30s \" set a {} 88s // \t") set a {} 1s"#)
+        check(escaped?.content == "duration=30s \" set a {} 88s // \t" && escaped?.duration == 250,
+              "quoted arguments cannot inject timing or statements")
+        let nested = BasScene.parse(#"def text T(parentName="root"){parent=parentName} def text root{} let kid=((T() {x=1}) {x=2 y=3})"#)
+        check(nested?.elements.first?.children == [1] && nested?.elements.last?.number("x") == 2,
+              "nested overrides preserve the resolved parent")
+        let replaced = BasScene.parse(#"def text a {content="old"} set a {} 9s let b=(a {}) def text a {content="new" x=1 x=2}"#)
+        check(replaced?.content == "new\nold" && replaced?.duration == 9000 && replaced?.elements.first?.number("x") == 2,
+              "redefinition preserves references by name and snapshots earlier copies")
+        let hidden = BasScene.parse(#"def text old {} set old {} 20s def text old(label="unused") {content=label} let fresh=old()"#)
+        check(hidden?.duration == 4000 && hidden?.elements.map(\.name) == ["fresh"],
+              "a template replaces an existing object without inheriting its timeline")
+        let immutable = BasScene.parse(#"def text t {duration=1s} set t {duration=20s parent="ghost" zIndex=9 x=50%} 2s"#)
+        check(immutable?.elements.first?.events.map(\.key) == ["x"] && immutable?.duration == 1000,
+              "immutable definition properties cannot turn into animation tracks")
+        let invalidCalls = [
+            "let a=Missing()", "def text T(x=1){x=x} let a=T(y=2)", "def text T(x=1){x=x} let a=T(1,2)",
+            "def text T(x=1){x=missing} let a=T()", "def text T(x=1,y=2) {} let a=T()",
+            "def text T(a=b b=a){x=a} let a=T()", "def text T(x=1){x=x} let a=T(x)",
+            "def text T(x=1){x=x} let a=T(2s)", "def text T(t=1s){duration=t} let a=T(1)",
+            "def text T(x=1){x=x} let a=T(-0xff)", "def text t {} set (t) {} 1s",
+            "def text t {} apply t(x=1)", "def text t {} clone t", "def button T(){} let a=T()",
+            "def text T(){target=seek {time=1s}} let a=T()", "def text T(){} set T {} 1s",
+            "def text T(){} let a=T() run()"
+        ]
+        check(invalidCalls.allSatisfy { BasScene.parse($0) == nil },"reject malformed calls, cycles and actions as entire rows")
+        let nestedLimit = "let a=" + String(repeating:"(",count:64) + "text{}" + String(repeating:")",count:64)
+        let parameters = (0..<33).map { "x\($0)=1" }.joined(separator:" ")
+        let objects = "def text T() {} " + (0..<25).map { "let a\($0)=T()" }.joined(separator:" ")
+        let chain = (0..<31).map { "x\($0)=x\($0+1)" }.joined(separator:" ")
+        let cost = "def text T(" + chain + " x31=1){x=x0 y=x0} " + (0..<18).map { "let a\($0)=T()" }.joined(separator:" ")
+        check(BasScene.parse(nestedLimit) == nil && BasScene.parse("def text T("+parameters+"){} let a=T()") == nil &&
+              BasScene.parse(objects) == nil && BasScene.parse(cost) == nil,
+              "bounded expression depth, parameters, live object count and total reference work")
+        let afterInvalid = try Danmaku.parse(Data(entry(852,cost,mode:9) + entry(853,"下一条")))
+        check(afterInvalid.map(\.text) == ["下一条"],"a failed expansion never leaks a partial overlay or drops the next row")
+    }
+    // BasTimelineTest and BasDanmakuFilterPolicyTest, including BPX styling.
+    do {
+        let branches = BasScene.parse(#"""
+        def text T(owner="missing"){parent=owner content="child"}
+        let a=T()
+        def text b {parent=a content="descendant"}
+        def text c {content="visible"}
+        def path shape {d="M0 0L2 3"}
+        let invalid=T("shape")
+        let valid=T("c")
+        """#)
+        check(branches?.roots == [2,3] && branches?.elements.count == 6,
+              "missing and non-text parents hide only their subtrees, without promoting them to roots")
+        check(branches?.elements.first?.children == [1] && branches?.elements.dropFirst(2).first?.children == [5] &&
+              branches?.content.contains("descendant") == true,
+              "detached descendants and the visible branch retain their own parents and filter text")
+        let cycle = "def text a {parent=b} def text b {parent=a} def text visible {}"
+        let tooDeep = "def text t0 {} " + (1...7).map { "def text t\($0) {parent=t\($0-1)}" }.joined(separator:" ")
+        check(BasScene.parse(cycle) == nil && BasScene.parse(tooDeep) == nil,
+              "a valid sibling cannot excuse a parent cycle or excessive depth")
+
+        let changed = BasScene.parse(#"""
+        def text a {}
+        set a {x=80 alpha=0.5} 2s
+        set a {scale=0 rotateZ=90 color=0xff0000} 3s
+        def path a {d="M0 0 L10 10"}
+        """#)
+        let frame = changed?.elements.first?.frame(1000,width:100,height:50,stage:100)
+        check(changed?.duration == 3000 && changed?.elements.first?.events.map(\.key).sorted() == ["alpha","x"],
+              "retyping retains the original timeline length and only legal path channels")
+        check(frame?.x == 40 && frame?.scale == 1 && frame?.degrees == 0 && frame?.alpha == 0.75,
+              "discard incompatible transforms before overlap resolution")
+        check(changed?.colorful == true && changed?.isColorful(base:0xff0000,tint:0xffffff) == false,
+              "source transition colors count until the plugin replaces them")
+        let same = BasScene.parse(#"def text a {} set a {scale=3} 2s def text a {content="new"}"#)
+        check(same?.elements.first?.frame(1000,width:100,height:50,stage:100)?.scale == 2,
+              "same-type replacement preserves valid animations")
+
+        let rule = try PaiRules(#"{"id":"bas.white","name":"white","type":"danmaku","rules":[{"field":"type","op":"eq","value":"9","action":"highlight","style":{"color":"ffffff"}}]}"#)
+        func styled(_ id:Int,_ paint:String) throws -> Bullet {
+            let script = "def path p {d=\"M0 0L10 10\" fillColor=0xff0000 " + paint + "}"
+            let parsed = try Danmaku.parse(Data(entry(id,script,mode:9)))
+            guard let raw = parsed.first,let row = rule.bullet(raw),row.basOverride == 0xffffff else {
+                throw Failure("BAS 插件样式测试数据不可用")
+            }
+            return row
+        }
+        let outlined = try styled(854,"borderWidth=2 borderColor=0x102030")
+        let transparent = try styled(855,"borderWidth=2 borderAlpha=0 borderColor=0x102030")
+        let thin = try styled(856,"borderWidth=0 borderColor=0x102030")
+        let white = try styled(857,"borderWidth=2 borderColor=0xffffff")
+        let hiddenColors = BulletOptions(color:true,merge:false)
+        check(hiddenColors.visible([outlined]).isEmpty && BulletOptions().visible([outlined]) == [outlined],
+              "a white BPX fill cannot erase a visible authored colored border")
+        check(hiddenColors.visible([transparent,thin,white]) == [transparent,thin,white],
+              "transparent, zero-width and white borders stay visible after a white override")
+    }
     // BasScriptParserTest / BasTimelineTest / BasDanmakuFilterPolicyTest.
     do {
         let script = #"def text blocked { content = "开头" x = 10% color = 0xffffff } set blocked { x = 50% color = 0x000000 } 1s then set blocked { content = "后续" alpha = 0 } 2s"#
@@ -5049,6 +5388,71 @@ do {
         let vector = try Danmaku.parseXML(Data(xml.utf8))
         check(vector.first?.bas?.elements.first?.vector?.box?.height == 20 && vector.first?.bas?.duration == 4000 &&
               BulletOptions(color:true).visible(vector).isEmpty,"legacy BAS path and authored fill color")
+        // 0.8.45 · BasScenePainter, PathParser and BasPathFrameTest.
+        do {
+            typealias Shape = BasScene.Vector
+            let relative = Shape.makePath("m1 2 3 4h2v-1z l-2-1")
+            check(relative?.currentPoint == CGPoint(x:-1,y:1),"relative moves, implicit lines and the close-point origin")
+            let compact = Shape.makePath("M.5-.25 L1e1+2.5e-1")
+            check(compact?.currentPoint == CGPoint(x:10,y:0.25),"numbers may touch a sign and use signed exponents")
+            let curve = Shape.makePath("M0 0c2 0 4 2 6 2s4 2 6 2q3 2 6 0t6 0")
+            var cubic:[CGPoint] = [],quad:[CGPoint] = []
+            curve?.applyWithBlock { element in
+                switch element.pointee.type {
+                case .addCurveToPoint:cubic.append(element.pointee.points[0])
+                case .addQuadCurveToPoint:quad.append(element.pointee.points[0])
+                default:break
+                }
+            }
+            check(cubic == [CGPoint(x:2,y:0),CGPoint(x:8,y:2)] &&
+                  quad == [CGPoint(x:15,y:6),CGPoint(x:21,y:2)],"smooth relative cubic and quadratic controls reflect independently")
+            let upper = Shape.makePath("M0 0 A10 10 0 0 1 20 0")
+            let lower = Shape.makePath("M0 0 a2 2 0 00 20 0")
+            check(abs((upper?.boundingBoxOfPath.minY ?? 0)+10) < 0.001 &&
+                  abs((lower?.boundingBoxOfPath.maxY ?? 0)-10) < 0.001,"arc sweep, compact flags and radii correction")
+            let rotated = Shape.makePath("M3 5 a16 6 30 1 1 12 3 16 6 -30 0 0 10 -2")
+            check(rotated?.currentPoint == CGPoint(x:25,y:6),"rotated relative arc and implicit second destination")
+            let degenerate = Shape.makePath("M0 0 A0 4 0 0 0 8 0 A2 2 0 1 1 8 0")
+            check(degenerate?.currentPoint == CGPoint(x:8,y:0),"zero radius becomes a line and a repeated endpoint is a no-op")
+            let malformed = ["","L1 1","M0 0L","M0 0A2 2 0 2 0 1 1","M0 0a2 2 0 01 1",
+                             "M0 0,,1 1","M0 0z 1 1","M0 0h99999h2","M0 NaN","M1e999 0","M1e- 0",
+                             "M0 0"+String(repeating:"h1",count:512),
+                             "M0 0"+String(repeating:"a2 2 0 1 1 1 0",count:80),
+                             "M0 0"+String(repeating:" ",count:8192)]
+            check(malformed.allSatisfy { Shape.makePath($0) == nil },"reject invalid flags, numbers, separators and over-budget expanded paths")
+            let longPath = Shape.makePath("M0 0"+String(repeating:"h1",count:511))
+            if let longPath {
+                let shape = Shape(path:longPath,box:nil)
+                check(shape.cost(fill:true,stroke:true) == 16 && shape.cost(fill:false,stroke:false) == 0,
+                      "frame budget charges both passes without rescanning the path")
+            } else { check(false,"512-command path accepted") }
+            if let natural = Shape.makePath("M-20 -4L10 -4") {
+                let shape = Shape(path:natural,box:nil)
+                let original = shape.layout(width:200,height:100)
+                check(original?.size == CGSize(width:30,height:0) && original?.factor == 1 && original?.clip == false,
+                      "a horizontal stroke retains its negative origin and ignores dimensions without a viewBox")
+                let boxed = Shape(path:natural,box:CGRect(x:-5,y:2,width:20,height:10))
+                let fitted = boxed.layout(width:100,height:100)
+                check(fitted?.clip == true && fitted?.factor == 5 && fitted?.offset == CGPoint(x:25,y:15),
+                      "centered meet transform accounts for nonzero viewBox origin")
+                check(boxed.layout(width:nil,height:30)?.size == CGSize(width:60,height:30) &&
+                      boxed.layout(width:60,height:nil)?.size == CGSize(width:60,height:30),
+                      "one supplied dimension preserves aspect ratio")
+                check(boxed.layout(width:0,height:nil) == nil && boxed.layout(width:.infinity,height:nil) == nil,
+                      "invalid and unbounded layouts skip drawing")
+            } else { check(false,"negative coordinates in an open path") }
+            let authored = #"def path frame { d="M0 0a10 10 0 0 1 20 0" alpha=0 fillAlpha=0.25 borderAlpha=0.5 borderWidth=3 borderColor=0x102030 } set frame { alpha=1 } 2s"#
+            if let part = BasScene.parse(authored)?.elements.first,let geometry = part.vector {
+                let opacity = part.frame(1000,width:100,height:100,stage:100)?.alpha ?? -1
+                let paint = BasScene.VectorPaint(part,tint:0xabcdef,opacity:opacity)
+                check(paint.fill == 0xabcdef && paint.border == 0x102030 && paint.width == 3 && paint.drawsBorder,
+                      "tint affects only fill and preserves independent authored border")
+                check(paint.fillAlpha == 0.125 && paint.borderAlpha == 0.25 && geometry.segments >= 5,
+                      "timeline opacity multiplies independent style alpha exactly once")
+                check(part.frame(0,width:100,height:100,stage:100)?.alpha == 0 &&
+                      part.frame(2000,width:100,height:100,stage:100) == nil,"path seek and exclusive end")
+            } else { check(false,"BAS path with arc reaches retained geometry") }
+        }
         let parallel = #"def text a { content = "A" duration = 3s } def text b { parent = a content = "B" } { set a { x = 100 alpha = 0.5 } 1s set a { y = 50 } 1s } then set b { fontSize = [5%, "ease"] } 2s"#
         let group = BasScene.parse(parallel)
         let first = group?.elements.first?.frame(500,width:200,height:200,stage:200)

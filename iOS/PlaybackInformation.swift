@@ -25,6 +25,13 @@ struct PlaybackInformationPanel:View {
     var body:some View {
         NavigationStack {
             Form {
+                if !engine.cdnOptions.isEmpty {
+                    Section {
+                        PlaybackCDNMenu(engine:engine)
+                    } header: { Text("播放线路") } footer: {
+                        Text("仅列出当前分集可用的线路。切换保留进度、倍速和暂停状态，线路失败时仍会自动尝试其他可用地址。")
+                    }
+                }
                 if engine.codecOptions.count > 1 || engine.canTryMP4 || engine.compatible || engine.checkingMP4 {
                     Section {
                         VideoCodecMenu(engine:engine)

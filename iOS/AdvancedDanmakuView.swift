@@ -14,7 +14,6 @@ private extension BasScene {
               frame.alpha > 0,abs(frame.scale) > 0.0001,abs(frame.scale * world) <= 16,
               abs(frame.x) < 100000,abs(frame.y) < 100000 else { return }
         var layer = context
-        layer.opacity *= min(1,frame.alpha)
         layer.translateBy(x:CGFloat(frame.x),y:CGFloat(frame.y))
         layer.rotate(by:.degrees(frame.degrees))
         layer.scaleBy(x:CGFloat(frame.scale),y:CGFloat(frame.scale))
@@ -24,29 +23,26 @@ private extension BasScene {
         }
         let width = length("width",container.width),height = length("height",container.height)
         if let shape = node.vector {
-            if let box = shape.box {
-                var w = width ?? box.width,h = height ?? box.height
-                if width != nil && height == nil { h = w * box.height/box.width }
-                if height != nil && width == nil { w = h * box.width/box.height }
-                let factor = min(w/box.width,h/box.height)
-                guard w > 0,h > 0,w <= 16384,h <= 16384,factor > 0,factor < 4096 else { return }
-                layer.clip(to:Path(CGRect(x:0,y:0,width:w,height:h)))
-                layer.translateBy(x:(w-box.width*factor)/2-box.minX*factor,
-                                  y:(h-box.height*factor)/2-box.minY*factor)
-                layer.scaleBy(x:factor,y:factor)
+            let paint = VectorPaint(node,tint:tint,opacity:frame.alpha)
+            let cost = shape.cost(fill:paint.fillAlpha > 0,stroke:paint.drawsBorder)
+            guard cost > 0,cost <= budget,let layout = shape.layout(width:width,height:height) else { return }
+            budget -= cost
+            if layout.clip {
+                layer.clip(to:Path(CGRect(origin:.zero,size:layout.size)))
+                layer.translateBy(x:layout.offset.x,y:layout.offset.y)
+                layer.scaleBy(x:layout.factor,y:layout.factor)
             }
-            budget -= 1
             let path = Path(shape.path)
-            let fill = Color(pai:tint ?? Int(node.number("fillColor",16777215)))
-            layer.fill(path,with:.color(fill.opacity(min(1,max(0,node.number("fillAlpha",1))))))
-            let border = node.number("borderWidth")
-            if border > 0 {
-                let stroke = Color(pai:Int(node.number("borderColor")))
-                let alpha = min(1,max(0,node.number("borderAlpha",1)))
-                layer.stroke(path,with:.color(stroke.opacity(alpha)),lineWidth:CGFloat(min(64,border)))
+            if paint.fillAlpha > 0 {
+                layer.fill(path,with:.color(Color(pai:paint.fill).opacity(paint.fillAlpha)))
+            }
+            if paint.drawsBorder,paint.width*layout.factor*CGFloat(abs(frame.scale*world)) <= 4096 {
+                let style = StrokeStyle(lineWidth:paint.width,lineCap:.butt,lineJoin:.miter,miterLimit:4)
+                layer.stroke(path,with:.color(Color(pai:paint.border).opacity(paint.borderAlpha)),style:style)
             }
             return
         }
+        layer.opacity *= min(1,frame.alpha)
         let size = min(256,max(0.01,frame.font * fontScale))
         let font = Font.system(size:CGFloat(size),weight:node.number("bold",1) != 0 ? .bold : .medium)
         let text = Text(verbatim:frame.text).font(font)

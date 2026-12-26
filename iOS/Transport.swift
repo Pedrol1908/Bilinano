@@ -537,6 +537,65 @@ import Network
     }
     var codecName:String? { currentVideo.flatMap { VideoCodec.family($0.codec)?.title } ?? localCopy?.resources?.codecLabel }
     var audioName:String? { currentAudio?.label ?? localCopy?.resources?.audioLabel }
+    private var cdnHealth = PlaybackCDNHealth()
+    @ObservationIgnored private var choosingCDN:UUID?
+    private var playbackCDN:PlaybackCDN? {
+        guard ready,!busy,!audioOnly,!offline,!live,!compatible,!checkingMP4,!usingProjection,
+              !inPictureInPicture,!requestingPicture,!player.isExternalPlaybackActive,!portraitPager,
+              !storySwitching,storyPrompt == nil,!changingLanguage,!controlsLocked,!awaitingSound,
+              error == nil,!interruption.active,displacedIntent == nil,
+              let library,library.activeVideo === self,!library.privacy.locked,
+              let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id,let source,let streams,let currentVideo else { return nil }
+        return PlaybackCDN(item:source,scope:historyScope,iteration:iteration,pair:failurePair,streams:streams,
+                           track:currentVideo,voice:currentAudio,video:videoHosts,audio:audioHosts,
+                           missing:missingMedia,health:cdnHealth,uptime:ProcessInfo.processInfo.systemUptime,
+                           now:Date.now.timeIntervalSince1970)
+    }
+    var cdnOptions:[PlaybackCDN.Option] { playbackCDN?.options ?? [] }
+    private var canReplaceCDN:Bool {
+        pendingSeek == nil && audioSeek == nil && qualitySwitch.pending == nil && audioSwitch.pending == nil &&
+        player.status != .failed && player.currentItem?.status == .readyToPlay &&
+        (currentAudio == nil ? sound.currentItem == nil : sound.currentItem?.status == .readyToPlay) &&
+        sound.status != .failed && UIApplication.shared.applicationState == .active
+    }
+    func chooseCDN(_ option:PlaybackCDN.Option) {
+        guard !option.current,choosingCDN == nil,playbackCDN?.change(option) != nil else { return }
+        guard canReplaceCDN,let main = player.currentItem else {
+            showFeedback(.message("请等当前音画切换完成后再试","clock"))
+            return
+        }
+        let other = sound.currentItem
+        let token = UUID()
+        choosingCDN = token
+        Task { @MainActor [weak self] in
+            let videoStatus = await Self.mediaStatus(main)
+            let audioStatus = await Self.mediaStatus(other)
+            guard let self,self.choosingCDN == token else { return }
+            self.choosingCDN = nil
+            guard self.player.currentItem === main,self.sound.currentItem === other,
+                  let change = self.playbackCDN?.change(option),let video = change.video.first,
+                  !self.stopForRefusal(videoStatus:videoStatus.code,audioStatus:audioStatus.code),
+                  self.canReplaceCDN else { return }
+            // Read the clock and AVKit intent *after* the two asynchronous
+            // log checks. A native pause can precede the next transport tick.
+            self.samplePosition()
+            let at = self.clock
+            let resume = PlaybackCDN.resume(paused:self.player.timeControlStatus == .paused,
+                                             requested:self.requestedPlay,running:self.player.rate > 0,buffering:self.buffering)
+            self.videoHosts = change.video
+            self.audioHosts = change.audio
+            self.warmSound = nil
+            if change.soundOnly,let audio = change.audio.first {
+                self.recoveryHint = "正在更换音频线路"
+                self.replaceAudio(audio,main:main)
+            } else {
+                self.warmPicture = nil
+                self.recoveryHint = "正在更换播放线路"
+                self.install(video:video,audio:change.audio.first,jump:at,autoplay:resume)
+            }
+        }
+    }
     @ObservationIgnored private var videoHosts = [URL]()
     @ObservationIgnored private var audioHosts = [URL]()
     // Repaint a paused overlay on both seek request and completion. Some
@@ -1331,7 +1390,7 @@ import Network
     @ObservationIgnored private var audioRecovery = AudioRecovery()
     @ObservationIgnored private var finishToken: NSObjectProtocol?
     @ObservationIgnored private var failureTokens:[NSObjectProtocol] = []
-    @ObservationIgnored private var failurePair = UUID()
+    private var failurePair = UUID()
     @ObservationIgnored private var reportedDenial:NSError?
     @ObservationIgnored private var videoWatch = StallWatch()
     @ObservationIgnored private var audioWatch = StallWatch()
@@ -2061,6 +2120,7 @@ import Network
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
         failurePair = UUID()
+        choosingCDN = nil
         reportedDenial = nil
     }
 
@@ -2080,6 +2140,11 @@ import Network
         guard !offline,!live,!usingProjection,!storySwitching,storyPrompt == nil,
               let library,owner == library.account?.id,historyScope == library.historyScope else { return }
         missingMedia.record(main:main,separate:separate,video:videoHosts.first,audio:audioHosts.first,listen:audioOnly)
+        if !audioOnly,let item = source?.key,let scope = historyScope {
+            let now = ProcessInfo.processInfo.systemUptime
+            if main != nil { cdnHealth.failed(videoHosts.first,item:item,session:scope.session,now:now) }
+            if separate != nil { cdnHealth.failed(audioHosts.first,item:item,session:scope.session,now:now) }
+        }
     }
 
     private func stopForRefusal(videoStatus:Int,audioStatus:Int) -> Bool {
@@ -3614,8 +3679,11 @@ import Network
         updateHeartbeat(flush:true)
         save()
     }
+    var toggleWillPause:Bool {
+        PlayerTap.shouldPause(intended:tapPlaybackIntent,playing:playing,buffering:buffering)
+    }
     func toggle() {
-        if playing {
+        if toggleWillPause {
             pause()
             #if DEBUG && targetEnvironment(simulator)
             if inlineProbe { manualPosition = player.currentTime().seconds }
@@ -4181,6 +4249,7 @@ import Network
         data.add("阶段",stageName)
         data.add("错误码",errorCode == 0 ? nil : String(errorCode))
         data.add("线路",missingVideoSound ? "DASH · 未选择音轨" : route)
+        data.add("当前 CDN",cdnOptions.first(where:{ $0.current })?.title)
         if display != nil && !live && !audioOnly { data.add("首帧",firstFrame ? "已显示" : "等待画面") }
         if let soundSource = audio ?? main {
             let active = soundSource.tracks.contains { $0.isEnabled && $0.assetTrack?.mediaType == .audio }

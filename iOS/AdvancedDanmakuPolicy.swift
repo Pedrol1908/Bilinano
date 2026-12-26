@@ -4,9 +4,186 @@ import Foundation
 import CoreGraphics
 
 
+// BasScenePainter uses AndroidX PathParser for BAS d strings. Keep these
+// commands local to BAS: do not expand the XML mask parser's accepted input.
+private struct BasPathData {
+    enum Invalid:Error { case path }
+    let bytes:[UInt8]
+    var i = 0
+    var remaining = 512
+    let path = CGMutablePath()
+    var byte:UInt8 { i < bytes.count ? bytes[i] : 0 }
+    var digit:Bool { byte >= 48 && byte <= 57 }
+    mutating func spaces() {
+        while byte == 32 || byte == 9 || byte == 10 || byte == 13 { i += 1 }
+    }
+    mutating func separator() {
+        spaces()
+        if byte == 44 { i += 1; spaces() }
+    }
+    mutating func number() throws -> CGFloat {
+        separator()
+        let start = i
+        if byte == 43 || byte == 45 { i += 1 }
+        let whole = i
+        while digit { i += 1 }
+        let integer = i > whole
+        if byte == 46 {
+            i += 1
+            let part = i
+            while digit { i += 1 }
+            guard integer || i > part else { throw Invalid.path }
+        } else if !integer { throw Invalid.path }
+        if byte == 69 || byte == 101 {
+            i += 1
+            if byte == 43 || byte == 45 { i += 1 }
+            guard digit else { throw Invalid.path }
+            while digit { i += 1 }
+        }
+        guard i-start <= 32,let value = Double(String(decoding:bytes[start..<i],as:UTF8.self)),
+              value.isFinite,abs(value) <= 100000 else { throw Invalid.path }
+        return CGFloat(value)
+    }
+    mutating func flag() throws -> Bool {
+        separator()
+        guard byte == 48 || byte == 49 else { throw Invalid.path }
+        let result = byte == 49
+        i += 1
+        return result
+    }
+    func checked(_ point:CGPoint) throws -> CGPoint {
+        guard abs(point.x) <= 100000,abs(point.y) <= 100000 else { throw Invalid.path }
+        return point
+    }
+    mutating func point(_ base:CGPoint) throws -> CGPoint {
+        let x = try number(),y = try number()
+        return try checked(CGPoint(x:base.x+x,y:base.y+y))
+    }
+    func reflected(_ control:CGPoint?,at current:CGPoint) throws -> CGPoint {
+        guard let control else { return current }
+        return try checked(CGPoint(x:2*current.x-control.x,y:2*current.y-control.y))
+    }
+    mutating func build() throws -> CGPath {
+        var command:UInt8 = 0
+        var p = CGPoint.zero,origin = CGPoint.zero
+        var lastCubic:CGPoint?,lastQuad:CGPoint?
+        var started = false
+        while true {
+            spaces()
+            if i == bytes.count { break }
+            guard remaining > 0,!Task.isCancelled else { throw Invalid.path }
+            remaining -= 1
+            if (65...90).contains(byte) || (97...122).contains(byte) {
+                command = byte
+                i += 1
+                spaces()
+                guard byte != 44 else { throw Invalid.path }
+            }
+            let relative = command >= 97
+            let base = relative ? p : CGPoint.zero
+            let name = relative ? command - 32 : command
+            guard started || name == 77 else { throw Invalid.path }
+            let c = lastCubic,q = lastQuad
+            lastCubic = nil
+            lastQuad = nil
+            switch name {
+            case 77: // M, subsequent pairs are implicit L/l
+                p = try point(base)
+                origin = p
+                path.move(to:p)
+                started = true
+                command = relative ? 108 : 76
+            case 76: // L
+                p = try point(base)
+                path.addLine(to:p)
+            case 72,86: // H V
+                let value = try number()
+                if name == 72 { p.x = base.x+value } else { p.y = base.y+value }
+                path.addLine(to:try checked(p))
+            case 67,83: // C S
+                let a:CGPoint
+                if name == 67 { a = try point(base) } else { a = try reflected(c,at:p) }
+                let b = try point(base)
+                p = try point(base)
+                path.addCurve(to:p,control1:a,control2:b)
+                lastCubic = b
+            case 81,84: // Q T
+                let control:CGPoint
+                if name == 81 { control = try point(base) } else { control = try reflected(q,at:p) }
+                p = try point(base)
+                path.addQuadCurve(to:p,control:control)
+                lastQuad = control
+            case 65: // A, only the destination can be relative
+                let rx = try number(),ry = try number(),angle = try number()
+                let large = try flag(),sweep = try flag()
+                let end = try point(base)
+                try arc(from:p,to:end,rx:abs(Double(rx)),ry:abs(Double(ry)),
+                        rotation:Double(angle),large:large,sweep:sweep)
+                p = end
+            case 90: // Z
+                path.closeSubpath()
+                p = origin
+                command = 0
+            default:throw Invalid.path
+            }
+        }
+        guard started,!path.isEmpty else { throw Invalid.path }
+        let box = path.boundingBox
+        guard [box.minX,box.minY,box.maxX,box.maxY].allSatisfy({ $0.isFinite && abs($0) <= 100000 }) else {
+            throw Invalid.path
+        }
+        guard let frozen = path.copy() else { throw Invalid.path }
+        return frozen
+    }
+    // SVG endpoint-to-center conversion. Split ellipses into at most eight
+    // cubic segments, charging every generated curve against the path limit.
+    mutating func arc(from start:CGPoint,to end:CGPoint,rx:Double,ry:Double,
+                      rotation:Double,large:Bool,sweep:Bool) throws {
+        guard start != end else { return }
+        guard rx > 0,ry > 0 else { path.addLine(to:end);return }
+        let phi = rotation.truncatingRemainder(dividingBy:360) * .pi/180
+        let cs = cos(phi),sn = sin(phi)
+        let dx = Double(start.x-end.x)/2,dy = Double(start.y-end.y)/2
+        let x = cs*dx+sn*dy,y = cs*dy-sn*dx
+        let length = hypot(x/rx,y/ry)
+        guard length > 0,length.isFinite else { throw Invalid.path }
+        let a = rx*max(1,length),b = ry*max(1,length)
+        guard a > 0,b > 0,a <= 200000,b <= 200000 else { throw Invalid.path }
+        let u = x/a,v = y/b
+        let norm = min(1,length)
+        let k = sqrt(max(0,1-norm*norm)) * (large == sweep ? -1.0 : 1.0)
+        let cx = (v/norm)*k,cy = -(u/norm)*k
+        let centerX = (Double(start.x)+Double(end.x))/2 + cs*a*cx - sn*b*cy
+        let centerY = (Double(start.y)+Double(end.y))/2 + sn*a*cx + cs*b*cy
+        let begin = atan2(v-cy,u-cx)
+        var delta = atan2(-v-cy,-u-cx)-begin
+        if sweep && delta < 0 { delta += 2 * .pi }
+        if !sweep && delta > 0 { delta -= 2 * .pi }
+        guard delta.isFinite else { throw Invalid.path }
+        let steps = max(1,Int(ceil(abs(delta) / (.pi/4))))
+        guard steps <= 8,steps-1 <= remaining else { throw Invalid.path }
+        remaining -= steps-1
+        let step = delta/Double(steps)
+        let t = tan(step/2)
+        let alpha = sin(step)*(sqrt(4+3*t*t)-1)/3
+        func sample(_ angle:Double,_ tangent:Double) -> CGPoint {
+            let x = a*(cos(angle)-tangent*sin(angle))
+            let y = b*(sin(angle)+tangent*cos(angle))
+            return CGPoint(x:centerX+cs*x-sn*y,y:centerY+sn*x+cs*y)
+        }
+        for j in 0..<steps {
+            let first = begin+Double(j)*step,second = first+step
+            let p = try checked(j+1 == steps ? end : sample(second,0))
+            let c1 = try checked(sample(first,alpha))
+            let c2 = try checked(sample(second,-alpha))
+            path.addCurve(to:p,control1:c1,control2:c2)
+        }
+    }
+}
+
 // BiliPai 697 · BasModels / BasLexer / BasScriptParser / BasTimeline.
 // Only retained text and vector data enter this subset. Unknown commands,
-// targets, templates and unsupported transforms fail the whole row.
+// targets and unsupported transforms fail the whole row. Templates bind typed data.
 struct BasScene:Sendable,Equatable {
     struct Budget {
         private var rows = 256
@@ -78,10 +255,71 @@ struct BasScene:Sendable,Equatable {
             }
         }
     }
-    // A fresh immutable path is copied out of the bounded SVG scanner.
+    // BasScenePainter.Node retains an immutable path across resizes, seeks
+    // and animation frames. Parser.paths also shares equal d strings.
     struct Vector:@unchecked Sendable {
         let path:CGPath
         let box:CGRect?
+        let bounds:CGRect
+        let segments:Int
+        init(path:CGPath,box:CGRect?) {
+            self.path = path
+            self.box = box
+            self.bounds = path.boundingBox
+            var count = 0
+            path.applyWithBlock { _ in count += 1 }
+            self.segments = count
+        }
+        static func makePath(_ source:String) -> CGPath? {
+            guard !source.isEmpty,source.utf8.count <= 8192,!Task.isCancelled else { return nil }
+            var reader = BasPathData(bytes:Array(source.utf8))
+            return try? reader.build()
+        }
+        struct Layout {
+            let size:CGSize
+            let offset:CGPoint
+            let factor:CGFloat
+            let clip:Bool
+        }
+        func layout(width:CGFloat?,height:CGFloat?) -> Layout? {
+            guard let box else {
+                // No viewBox means natural authored coordinates, even for
+                // negative bounds and open horizontal/vertical strokes.
+                let w = max(0,bounds.maxX,bounds.width)
+                let h = max(0,bounds.maxY,bounds.height)
+                return Layout(size:CGSize(width:w,height:h),offset:.zero,factor:1,clip:false)
+            }
+            guard box.width > 0,box.height > 0 else { return nil }
+            var w = width ?? box.width,h = height ?? box.height
+            if width != nil && height == nil { h = w * box.height/box.width }
+            if height != nil && width == nil { w = h * box.width/box.height }
+            let factor = min(w/box.width,h/box.height)
+            guard w > 0,h > 0,w <= 16384,h <= 16384,factor > 0,factor < 4096 else { return nil }
+            let dx = (w-box.width*factor)/2-box.minX*factor
+            let dy = (h-box.height*factor)/2-box.minY*factor
+            let projected = [dx,dy,dx+bounds.minX*factor,dx+bounds.maxX*factor,
+                             dy+bounds.minY*factor,dy+bounds.maxY*factor]
+            guard projected.allSatisfy({ $0.isFinite && abs($0) <= 1e7 }) else { return nil }
+            return Layout(size:CGSize(width:w,height:h),offset:CGPoint(x:dx,y:dy),factor:factor,clip:true)
+        }
+        // Bound both passes without walking the CGPath on the drawing thread.
+        func cost(fill:Bool,stroke:Bool) -> Int {
+            let passes = (fill ? 1 : 0) + (stroke ? 1 : 0)
+            return (max(1,segments)*passes + 63)/64
+        }
+    }
+    struct VectorPaint {
+        let fill,border:Int
+        let fillAlpha,borderAlpha:Double
+        let width:CGFloat
+        init(_ node:Element,tint:Int?,opacity:Double) {
+            fill = tint ?? Int(node.number("fillColor",16777215))
+            border = Int(node.number("borderColor"))
+            fillAlpha = min(1,max(0,opacity * node.number("fillAlpha",1)))
+            borderAlpha = min(1,max(0,opacity * node.number("borderAlpha",1)))
+            width = CGFloat(min(64,max(0,node.number("borderWidth"))))
+        }
+        var drawsBorder:Bool { width > 0 && borderAlpha > 0 }
     }
     struct Event:Sendable {
         let key:String
@@ -107,12 +345,14 @@ struct BasScene:Sendable,Equatable {
         var children:[Int] = []
         func number(_ key:String,_ fallback:Double = 0) -> Double { attributes[key]?.number ?? fallback }
         var content:String { attributes["content"]?.text ?? "请输入内容" }
+        var coloredBorder:Bool {
+            vector != nil && number("borderWidth") > 0 && number("borderAlpha",1) > 0 && number("borderColor") != 16777215
+        }
         var colorful:Bool {
             if vector != nil {
-                return (number("fillAlpha",1) > 0 && number("fillColor",16777215) != 16777215) ||
-                    (number("borderWidth") > 0 && number("borderAlpha",1) > 0 && number("borderColor") != 16777215)
+                return coloredBorder || (number("fillAlpha",1) > 0 && number("fillColor",16777215) != 16777215)
             }
-            return number("color",16777215) != 16777215 || events.contains { $0.key == "color" && $0.value.number != 16777215 }
+            return number("color",16777215) != 16777215
         }
         struct Frame {
             var x,y,scale,alpha,degrees,font:Double
@@ -162,6 +402,12 @@ struct BasScene:Sendable,Equatable {
     let duration:Int
     let content:String
     let colorful:Bool
+    private let coloredBorder:Bool
+    // BasDanmakuFilterPolicy. The plugin replaces text and path fills only.
+    func isColorful(base:Int,tint:Int?) -> Bool {
+        if let tint { return (tint & 0xffffff) != 0xffffff || coloredBorder }
+        return (base & 0xffffff) != 0xffffff || colorful
+    }
     static func == (lhs:Self,rhs:Self) -> Bool { lhs.source == rhs.source }
     func window(_ start:Double) -> (Double,Double) {
         (start,(start+Double(duration)/1000).nextDown)
@@ -172,7 +418,7 @@ struct BasScene:Sendable,Equatable {
     }
     private enum Invalid:Error { case script }
     private enum Token:Equatable {
-        case word(String),string(String),number(Double),time(Int),symbol(UInt8),end
+        case word(String),string(String),number(Double),hex(Double),time(Int),symbol(UInt8),end
     }
     private final class Lexer {
         let data:[UInt8]
@@ -211,7 +457,7 @@ struct BasScene:Sendable,Equatable {
                 while digit || (65...70).contains(current) || (97...102).contains(current) { i += 1 }
                 guard i-first <= 8,let value = UInt32(String(decoding:data[first..<i],as:UTF8.self),radix:16),
                       value <= 0xffffff else { throw Invalid.script }
-                return .number(Double(value))
+                return .hex(Double(value))
             }
             var n = try decimal()
             var last = -1,total = 0.0
@@ -270,7 +516,7 @@ struct BasScene:Sendable,Equatable {
                 }
                 if digit || current == 46 { return try numeric() }
                 let c = current
-                guard "=[]{},;%+-".utf8.contains(c) else { throw Invalid.script }
+                guard "=()[]{},;%+-".utf8.contains(c) else { throw Invalid.script }
                 i += 1
                 return .symbol(c)
             }
@@ -283,7 +529,28 @@ struct BasScene:Sendable,Equatable {
         var elements:[Element] = []
         var paths:[String:CGPath] = [:]
         var indices:[String:Int] = [:]
-        var ends:[Int:Int] = [:]
+        // Keep source order independently of a dictionary. Replacing an
+        // object keeps its slot; turning it into a template removes that slot.
+        enum Argument {
+            case number(Double,Bool),time(Int),string(String),reference(String)
+        }
+        struct Definition {
+            let vector:Bool
+            var fields:[String:Argument]
+        }
+        struct Template {
+            let names:[String]
+            let defaults:[String:Argument]
+            let body:Definition
+        }
+        var names:[String] = []
+        var objects:[String:Definition] = [:]
+        var templates:[String:Template] = [:]
+        var generated = 0
+        var statements = 0
+        var bindingBudget = 1024
+        var tracks:[String:[Event]] = [:]
+        var ends:[String:Int] = [:]
         var order = 0
         var animated:[String] = []
         static let transforms:Set<String> = ["x","y","scale","alpha","rotateZ","content","fontSize","color"]
@@ -315,22 +582,42 @@ struct BasScene:Sendable,Equatable {
             try advance()
             return ms
         }
-        func value(_ key:String) throws -> Value {
-            if key == "duration" { return Value(number:Double(try duration())) }
+        func argument(references:Bool) throws -> Argument {
+            switch token {
+            case .string(let label):
+                try advance()
+                return .string(label)
+            case .word where references: return .reference(try name())
+            case .time: return .time(try duration())
+            case .hex(let n):
+                try advance()
+                return .number(n,false)
+            default:
+                let negative = try take(.symbol(45))
+                if !negative { _ = try take(.symbol(43)) }
+                guard case let .number(n) = token else { throw Invalid.script }
+                try advance()
+                return .number(negative ? -n : n,try take(.symbol(37)))
+            }
+        }
+        // Validate after binding. A caption containing BAS syntax is always
+        // one literal, and numeric, percent and duration units stay distinct.
+        func checked(_ input:Argument,key:String) throws -> Value {
+            if key == "duration" {
+                guard case let .time(ms) = input else { throw Invalid.script }
+                return Value(number:Double(ms))
+            }
             if Self.labels.contains(key) {
                 let label:String
-                if case let .string(value) = token { label = value;try advance() }
-                else { label = try name() }
+                switch input {
+                case .string(let text),.reference(let text): label = text
+                default: throw Invalid.script
+                }
                 guard label.utf8.count <= (key == "d" ? 8192 : 768),
                       key != "content" || label.filter({ $0.isNewline }).count < 16 else { throw Invalid.script }
                 return Value(number:0,text:label)
             }
-            let negative = try take(.symbol(45))
-            if !negative { _ = try take(.symbol(43)) }
-            guard case let .number(raw) = token else { throw Invalid.script }
-            try advance()
-            let percent = try take(.symbol(37))
-            let n = negative ? -raw : raw
+            guard case let .number(n,percent) = input else { throw Invalid.script }
             if ["color","fillColor","borderColor","strokeColor"].contains(key) {
                 guard !percent,n >= 0,n.rounded() == n else { throw Invalid.script }
             } else if abs(n) > 100000 { throw Invalid.script }
@@ -339,60 +626,178 @@ struct BasScene:Sendable,Equatable {
             }
             return Value(number:n,percent:percent)
         }
-        func block(vector:Bool,animation:Bool) throws -> [String:Value] {
+        static func keys(vector:Bool) -> Set<String> {
+            if vector { return base.union(["fillColor","fillAlpha","borderColor","borderAlpha","borderWidth","viewBox","d"]) }
+            return base.union(transforms).union(["anchorX","anchorY","parent","fontFamily","bold","textShadow","strokeWidth","strokeColor","rotateX","rotateY"])
+        }
+        static let pathTransforms:Set<String> = ["x","y","alpha"]
+        static func mutableKeys(vector:Bool) -> Set<String> {
+            vector ? pathTransforms : transforms
+        }
+        func animation(vector:Bool) throws -> [String:Value] {
             try expect(.symbol(123))
-            var keys = Self.base
-            if vector { keys.formUnion(["fillColor","fillAlpha","borderColor","borderAlpha","borderWidth","viewBox","d"]) }
-            else {
-                keys.formUnion(Self.transforms)
-                keys.formUnion(["anchorX","anchorY","parent","fontFamily","bold","textShadow","strokeWidth","strokeColor","rotateX","rotateY"])
-            }
-            if animation { keys = vector ? ["x","y","alpha"] : Self.transforms }
+            let keys = Self.keys(vector:vector)
+            let mutable = Self.mutableKeys(vector:vector)
             var result:[String:Value] = [:]
             while try !take(.symbol(125)) {
                 let key = try name()
                 guard keys.contains(key) else { throw Invalid.script }
                 try expect(.symbol(61))
                 let array = try take(.symbol(91))
-                var item = try value(key)
+                var item = try checked(argument(references:!array),key:key)
                 if array {
-                    guard animation else { throw Invalid.script }
                     try expect(.symbol(44))
                     item.ease = try ease()
                     try expect(.symbol(93))
                 }
-                result[key] = item
+                if mutable.contains(key) { result[key] = item }
                 _ = try take(.symbol(59))
             }
             return result
         }
-        func define() throws {
-            let binding = try take(.word("let"))
-            let type:String
-            let id:String
-            if binding {
-                id = try name()
+        // Parameters use the same optional semicolon separators as definitions.
+        // Only call sites use commas. Repeated parameter names retain their order.
+        func fields(close:UInt8,keys:Set<String>?) throws -> (order:[String],values:[String:Argument]) {
+            var ordered:[String] = []
+            var values:[String:Argument] = [:]
+            while try !take(.symbol(close)) {
+                let key = try name()
+                guard keys?.contains(key) != false,!Task.isCancelled else { throw Invalid.script }
                 try expect(.symbol(61))
-                type = try name()
+                if values[key] == nil {
+                    guard ordered.count < 32 else { throw Invalid.script }
+                    ordered.append(key)
+                }
+                values[key] = try argument(references:true)
+                _ = try take(.symbol(59))
+            }
+            return (ordered,values)
+        }
+        func body(vector:Bool) throws -> Definition {
+            try expect(.symbol(123))
+            let attrs = try fields(close:125,keys:Self.keys(vector:vector))
+            return Definition(vector:vector,fields:attrs.values)
+        }
+        func call(_ template:Template) throws -> Definition {
+            var positional:[Argument] = []
+            var named:[String:Argument] = [:]
+            var count = 0
+            while try !take(.symbol(41)) {
+                count += 1
+                guard count <= 64,!Task.isCancelled else { throw Invalid.script }
+                if case .word = token {
+                    let key = try name()
+                    guard template.defaults[key] != nil else { throw Invalid.script }
+                    try expect(.symbol(61))
+                    named[key] = try argument(references:false)
+                } else {
+                    positional.append(try argument(references:false))
+                }
+                if try !take(.symbol(44)) { try expect(.symbol(41)); break }
+            }
+            // Named values win even if a positional argument came first.
+            var slot = 0
+            for key in template.names where named[key] == nil {
+                if slot < positional.count { named[key] = positional[slot]; slot += 1 }
+                else { named[key] = template.defaults[key] }
+            }
+            guard slot == positional.count else { throw Invalid.script }
+            var result = template.body
+            for (key,original) in template.body.fields {
+                var value = original
+                var visited = Set<String>()
+                while case let .reference(parameter) = value {
+                    guard bindingBudget > 0,visited.insert(parameter).inserted,
+                          let replacement = named[parameter] else { throw Invalid.script }
+                    bindingBudget -= 1
+                    value = replacement
+                }
+                result.fields[key] = value
+            }
+            return result
+        }
+        func object(_ depth:Int) throws -> Definition {
+            guard depth < 8,!Task.isCancelled else { throw Invalid.script }
+            if try take(.symbol(40)) {
+                var result = try object(depth+1)
+                if token == .symbol(123) {
+                    let extra = try body(vector:result.vector)
+                    result.fields.merge(extra.fields) { _,fresh in fresh }
+                }
+                try expect(.symbol(41))
+                return result
+            }
+            let base = try name()
+            if try take(.symbol(40)) {
+                guard let template = templates[base] else { throw Invalid.script }
+                return try call(template)
+            }
+            if base == "text" || base == "path" { return try body(vector:base == "path") }
+            guard var value = objects[base] else { throw Invalid.script }
+            let extra = try body(vector:value.vector)
+            value.fields.merge(extra.fields) { _,fresh in fresh }
+            return value
+        }
+        func freshName() -> String {
+            while true {
+                let key = "@bas_\(generated)"
+                generated += 1
+                if objects[key] == nil,templates[key] == nil { return key }
+            }
+        }
+        func store(_ value:Definition,as id:String) throws {
+            if objects[id] == nil {
+                guard names.count < 24 else { throw Invalid.script }
+                names.append(id)
+            }
+            templates[id] = nil
+            objects[id] = value
+        }
+        func define() throws {
+            statements += 1
+            guard statements <= 64 else { throw Invalid.script }
+            if try take(.word("let")) {
+                let id = try name()
+                try expect(.symbol(61))
+                let value = try object(0)
+                _ = freshName() // BAS allocates a temporary for each binding.
+                try store(value,as:id)
             } else {
                 try expect(.word("def"))
-                type = try name()
-                id = try name()
+                let type = try name()
+                guard type == "text" || type == "path" else { throw Invalid.script }
+                let id = try name()
+                let vector = type == "path"
+                if try take(.symbol(40)) {
+                    guard templates[id] != nil || templates.count < 24 else { throw Invalid.script }
+                    let parameters = try fields(close:41,keys:nil)
+                    let definition = try body(vector:vector)
+                    templates[id] = Template(names:parameters.order,defaults:parameters.values,body:definition)
+                    objects[id] = nil
+                    names.removeAll { $0 == id }
+                } else {
+                    try store(body(vector:vector),as:id)
+                }
             }
-            guard indices[id] == nil,elements.count < 24 else { throw Invalid.script }
+            _ = try take(.symbol(59))
+        }
+        func target() throws -> String {
+            guard try take(.symbol(40)) else { return try name() }
+            let value = try object(0)
+            try expect(.symbol(41))
+            let id = freshName()
+            try store(value,as:id)
+            return id
+        }
+        func materialize(_ id:String) throws {
+            guard let definition = objects[id],!Task.isCancelled else { throw Invalid.script }
+            let vector = definition.vector
             var attributes:[String:Value] = [:]
-            var vector = type == "path"
-            if !vector && type != "text" {
-                guard binding,let original = indices[type] else { throw Invalid.script }
-                attributes = elements[original].attributes
-                vector = elements[original].vector != nil
-            }
-            let local = try block(vector:vector,animation:false)
-            attributes.merge(local) { _,replacement in replacement }
+            for (key,raw) in definition.fields { attributes[key] = try checked(raw,key:key) }
             var element = Element(name:id,attributes:attributes)
             if vector {
                 guard let d = attributes["d"]?.text,
-                      let path = paths[d] ?? MaskDrawing.basPath(d) else { throw Invalid.script }
+                      let path = paths[d] ?? Vector.makePath(d) else { throw Invalid.script }
                 paths[d] = path
                 var box:CGRect?
                 if let view = attributes["viewBox"]?.text {
@@ -405,8 +810,11 @@ struct BasScene:Sendable,Equatable {
                 element.vector = Vector(path:path,box:box)
             }
             indices[id] = elements.count
+            // BasTimeline.Node checks against the final type before resolving
+            // overlapping channels. A stale scale must never suppress a path's x.
+            let mutable = Self.mutableKeys(vector:vector)
+            element.events = (tracks[id] ?? []).filter { mutable.contains($0.key) }
             elements.append(element)
-            _ = try take(.symbol(59))
         }
         func sequence(_ start:Int,_ depth:Int) throws -> Int {
             guard depth < 8 else { throw Invalid.script }
@@ -421,20 +829,20 @@ struct BasScene:Sendable,Equatable {
                     try advance()
                 } else {
                     try expect(.word("set"))
-                    let id = try name()
-                    guard let i = indices[id],order < 96 else { throw Invalid.script }
-                    let attrs = try block(vector:elements[i].vector != nil,animation:true)
+                    let id = try target()
+                    guard let definition = objects[id],order < 96 else { throw Invalid.script }
+                    let attrs = try animation(vector:definition.vector)
                     let end = cursor + (try duration())
                     guard end <= 300000 else { throw Invalid.script }
                     var easing:Ease = .linear
                     if try take(.symbol(44)) { easing = try ease() }
                     if let value = attrs["content"]?.text { animated.append(value) }
-                    guard elements[i].events.count + attrs.count <= 128 else { throw Invalid.script }
+                    guard (tracks[id]?.count ?? 0) + attrs.count <= 128 else { throw Invalid.script }
                     for (key,value) in attrs {
-                        elements[i].events.append(Event(key:key,value:value,first:cursor,end:end,
-                                                       order:order,ease:value.ease ?? easing))
+                        tracks[id,default:[]].append(Event(key:key,value:value,first:cursor,end:end,
+                                                         order:order,ease:value.ease ?? easing))
                     }
-                    ends[i] = max(ends[i] ?? 0,end)
+                    ends[id] = max(ends[id] ?? 0,end)
                     order += 1
                     cursor = end
                 }
@@ -448,15 +856,23 @@ struct BasScene:Sendable,Equatable {
                 if token == .word("def") || token == .word("let") { try define() }
                 else { _ = try sequence(0,0) }
             }
+            for id in names { try materialize(id) }
             var roots:[Int] = [],texts:[String] = []
-            let colorful = elements.contains { $0.colorful }
+            // Color filtering includes the original transitions even if a
+            // later definition or a simultaneous event masks them at render time.
+            let coloredBorder = elements.contains { $0.coloredBorder }
+            let colorful = elements.contains { $0.colorful } || tracks.values.contains { events in
+                events.contains { $0.key == "color" && $0.value.number != 16777215 }
+            }
             let ordered = elements.indices.sorted { a,b in
                 let za = elements[a].number("zIndex"),zb = elements[b].number("zIndex")
                 return za == zb ? a < b : za < zb
             }
             for i in ordered {
                 if let parent = elements[i].attributes["parent"]?.text {
-                    guard let j = indices[parent],elements[j].vector == nil else { throw Invalid.script }
+                    // BasTimeline leaves an orphan and its descendants unreachable.
+                    // Keep the other roots and retain the original filter text.
+                    guard let j = indices[parent],elements[j].vector == nil else { continue }
                     elements[j].children.append(i)
                 } else { roots.append(i) }
             }
@@ -466,11 +882,13 @@ struct BasScene:Sendable,Equatable {
                 var ancestor = element.attributes["parent"]?.text
                 var depth = 0
                 while let id = ancestor {
-                    guard let j = indices[id],depth < 6 else { throw Invalid.script }
+                    guard depth < 6 else { throw Invalid.script }
+                    guard let j = indices[id],elements[j].vector == nil else { break }
+                    guard j != i else { throw Invalid.script }
                     ancestor = elements[j].attributes["parent"]?.text
                     depth += 1
                 }
-                element.duration = element.attributes["duration"].map { Int($0.number) } ?? ends[i] ?? 4000
+                element.duration = element.attributes["duration"].map { Int($0.number) } ?? ends[element.name] ?? 4000
                 let events = element.events
                 element.events = events.filter { candidate in !events.contains { $0.masks(candidate) } }
                     .sorted { a,b in a.first == b.first ? a.order < b.order : a.first < b.first }
@@ -478,7 +896,8 @@ struct BasScene:Sendable,Equatable {
             }
             let text = (texts+animated).joined(separator:"\n")
             guard let duration = elements.map(\.duration).max(),duration > 0,text.utf8.count <= 8192 else { throw Invalid.script }
-            return BasScene(source:source,elements:elements,roots:roots,duration:duration,content:text,colorful:colorful)
+            return BasScene(source:source,elements:elements,roots:roots,duration:duration,content:text,
+                            colorful:colorful,coloredBorder:coloredBorder)
         }
     }
 }

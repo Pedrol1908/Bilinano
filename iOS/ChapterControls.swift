@@ -195,6 +195,21 @@ struct PlayerHeaderSettings:View {
     }
 }
 
+// Shared by playback settings and the inline/full-screen menus.
+struct PlayerChromeSettings:View {
+    @AppStorage("hideCenterPlayback") private var hidden = true
+    @AppStorage("bottomProgressBehavior") private var progress = PlayerSurfacePolicy.BottomProgress.hidden.rawValue
+    var body:some View {
+        Toggle("显示中央播放按钮",isOn:Binding(get:{ !hidden },set:{ hidden = !$0 }))
+            .accessibilityHint("关闭时播放按钮位于底栏。竖屏全屏、缓冲和小窗口也使用底栏。")
+        Picker("控件收起后的底部细进度条",selection:$progress) {
+            ForEach(PlayerSurfacePolicy.BottomProgress.allCases,id:\.rawValue) { mode in
+                Text(mode.title).tag(mode.rawValue)
+            }
+        }
+    }
+}
+
 struct PlaybackGestures: View {
     @AppStorage("chapterPosition") private var position = 1
     @AppStorage("paiSurface") private var custom = true
@@ -277,6 +292,7 @@ struct PlaybackGestures: View {
                     }
                     Toggle("拖动时预览画面",isOn:$showShots)
                     if showShots { Toggle("连续缩略图",isOn:$filmstrip) }
+                    PlayerChromeSettings()
                     Picker("自动隐藏控件",selection:$timeout) {
                         Text("默认").tag(0)
                         ForEach([8,15,30],id:\.self) { Text("\($0) 秒").tag($0) }
@@ -538,6 +554,14 @@ struct PlayerFeedbackLayer:View {
 
 // AVKit keeps contentOverlayView with the video when it changes presentation.
 // Layout of these non-interactive views is independent of the inline detail page.
+extension Transport {
+    var customLoadingMessage:String? {
+        guard error == nil else { return nil }
+        return PlayerSurfacePolicy.loadingMessage(recovery:recoveryHint,busy:busy,buffering:buffering,
+            requestingPicture:requestingPicture,checkingMP4:checkingMP4,waitingForFrame:waitingForFrame,playing:playing)
+    }
+}
+
 private struct PlaybackLayers:View {
     let engine:Transport
     let nativeFeedback:Bool
@@ -579,13 +603,14 @@ private struct PlaybackLayers:View {
                     if let poster = engine.source?.cover ?? engine.entryPoster,!poster.isEmpty,!engine.offline {
                         Cover(poster).opacity(0.65)
                     }
-                    if !engine.busy && !engine.buffering && engine.playing {
+                    if nativeFeedback,!engine.busy,!engine.buffering,engine.playing,
+                       engine.recoveryHint == nil,!engine.checkingMP4,!engine.requestingPicture {
                         ProgressView().tint(.white).accessibilityLabel("正在等待首帧")
                     }
                 }
                 .transition(.opacity)
             }
-            if engine.inFullScreen,engine.error == nil {
+            if nativeFeedback,engine.inFullScreen,engine.error == nil {
                 if let hint = engine.recoveryHint {
                     HStack {
                         ProgressView().tint(.white)
@@ -1182,9 +1207,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 intended:engine.tapPlaybackIntent,playing:engine.playing,buffering:engine.buffering,
                 backward:settings.integer(forKey:"doubleTapBackwardSeconds"),
                 forward:settings.integer(forKey:"doubleTapForwardSeconds"),legacy:settings.integer(forKey:"jumpSeconds")) {
-            case .toggle:
-                if engine.tapPlaybackIntent && engine.buffering { engine.pause() }
-                else { engine.toggle() }
+            case .toggle: engine.toggle()
             case .seek(let seconds):
                 engine.doubleTapSeek(seconds,custom:tap.view != nil)
                 engine.showFeedback(.message("\(seconds > 0 ? "+" : "")\(seconds) 秒",

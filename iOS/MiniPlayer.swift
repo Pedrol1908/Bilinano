@@ -301,7 +301,7 @@ private struct MiniOverlay:View {
         }.accessibilityLabel(title).accessibilityIdentifier("mini-" + id)
     }
     private var playButton:some View {
-        icon(engine.playing ? "pause.fill" : "play.fill",engine.playing ? "暂停" : "播放","play") {
+        icon(engine.toggleWillPause ? "pause.fill" : "play.fill",engine.toggleWillPause ? "暂停" : "播放","play") {
             engine.toggle()
         }.disabled(!engine.ready || engine.error != nil)
             #if DEBUG && targetEnvironment(simulator)
@@ -319,7 +319,7 @@ private struct MiniOverlay:View {
             Button { action { restore(false) } } label: { Label("返回播放详情",systemImage:"pip.exit") }
                 .accessibilityIdentifier("mini-detail")
             Button { action { restore(true) } } label: { Label("展开到全屏",systemImage:"arrow.up.left.and.arrow.down.right") }
-            Button(engine.playing ? "暂停" : "播放") { action { engine.toggle() } }.disabled(!engine.ready)
+            Button(engine.toggleWillPause ? "暂停" : "播放") { action { engine.toggle() } }.disabled(!engine.ready)
             if canSeek {
                 Button("快退 10 秒") { action { skip(-10) } }
                 Button("快进 10 秒") { action { skip(10) } }

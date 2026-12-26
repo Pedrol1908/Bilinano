@@ -71,10 +71,28 @@ struct VideoCodecMenu:View {
     }
 }
 
+struct PlaybackCDNMenu:View {
+    let engine:Transport
+    var body:some View {
+        let rows = engine.cdnOptions
+        if !rows.isEmpty {
+            Menu {
+                ForEach(rows) { row in
+                    Button { engine.chooseCDN(row) } label: {
+                        if row.current { Label(row.title,systemImage:"checkmark") }
+                        else { Text(row.title) }
+                    }
+                }
+            } label: { Label("播放线路 · CDN",systemImage:"network") }
+        }
+    }
+}
+
 struct TrackControls:View {
     let engine:Transport
     var body:some View {
         VideoCodecMenu(engine:engine)
+        PlaybackCDNMenu(engine:engine)
         if !engine.audioOptions.isEmpty {
             Menu {
                 if engine.ordinaryAudio { selection("自动",id:Pai.autoAudio) }

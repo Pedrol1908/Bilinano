@@ -365,9 +365,13 @@ enum PlayerTap:Equatable {
     static func route(custom:Bool,full:Bool,seekEnabled:Bool) -> Bool {
         custom || (full && seekEnabled)
     }
+    // VideoPlaybackUseCase.shouldPauseForPlaybackToggle and FullscreenDoubleTapPolicy.
+    static func shouldPause(intended:Bool,playing:Bool,buffering:Bool) -> Bool {
+        intended && (playing || buffering)
+    }
     static func action(x:Double,seekEnabled:Bool,intended:Bool,playing:Bool,buffering:Bool,
                        backward:Int,forward:Int,legacy:Int) -> Self {
-        guard seekEnabled,intended,playing || buffering,x.isFinite else { return .toggle }
+        guard seekEnabled,shouldPause(intended:intended,playing:playing,buffering:buffering),x.isFinite else { return .toggle }
         if x < 0.3 { return .seek(-seconds(backward,legacy:legacy)) }
         if x > 0.7 { return .seek(seconds(forward,legacy:legacy)) }
         return .toggle
