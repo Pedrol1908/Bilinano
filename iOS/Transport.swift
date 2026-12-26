@@ -106,6 +106,13 @@ private final class StereoTap {
     private(set) var player = AVPlayer()
     private var sound = AVPlayer()
     @ObservationIgnored private weak var display:AVPlayerViewController?
+    @ObservationIgnored private weak var landscapeExitOwner:AVPlayerViewController?
+    func retainLandscapeOnBack() { landscapeExitOwner = display }
+    func consumeLandscapeBack(_ view:AVPlayerViewController?) -> Bool {
+        guard let view,view === landscapeExitOwner else { return false }
+        landscapeExitOwner = nil
+        return true
+    }
     @ObservationIgnored private var surfaceWatch = SurfaceWatch()
     @ObservationIgnored private var trackWatch = AudioTrackWatch()
     private(set) var firstFrame = false

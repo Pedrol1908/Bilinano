@@ -8,6 +8,7 @@ struct LandscapeComments:View {
     let count:Int?
     @Binding var left:Bool
     let close:() -> Void
+    let back:(() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("reduceMotion") private var steady = false
     @GestureState private var drag = CGSize.zero
@@ -24,7 +25,14 @@ struct LandscapeComments:View {
     }
     private var header:some View {
         HStack(spacing:6) {
-            Image(systemName:"text.bubble.fill").foregroundStyle(.tint).accessibilityHidden(true)
+            if let back {
+                Button(action:back) { Image(systemName:"chevron.left").frame(width:38,height:44) }
+                    .accessibilityLabel("横屏返回上一页")
+                    .accessibilityIdentifier("pai-comments-back")
+                    .keyboardShortcut(.escape,modifiers:[])
+            } else {
+                Image(systemName:"text.bubble.fill").foregroundStyle(.tint).accessibilityHidden(true)
+            }
             Text(count.map { "评论 " + Format.count($0) } ?? "视频评论")
                 .font(.headline).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength:0)
@@ -33,10 +41,10 @@ struct LandscapeComments:View {
                     .frame(width:44,height:44)
             }.accessibilityLabel(left ? "移到右侧" : "移到左侧")
                 .accessibilityIdentifier("pai-comments-side")
-            Button(action:close) {
+            let dismiss = Button(action:close) {
                 Image(systemName:"xmark.circle.fill").font(.title3).frame(width:44,height:44)
             }.accessibilityLabel("关闭评论").accessibilityIdentifier("pai-comments-close")
-                .keyboardShortcut(.escape,modifiers:[])
+            if back == nil { dismiss.keyboardShortcut(.escape,modifiers:[]) } else { dismiss }
         }.padding(.leading,14).padding(.trailing,4).frame(minHeight:48)
     }
     var body:some View {
@@ -65,7 +73,7 @@ struct LandscapeComments:View {
                 .animation(animation,value:drag == .zero)
                 .simultaneousGesture(dismissGesture(width))
                 .accessibilityAddTraits(.isModal)
-                .accessibilityAction(.escape) { close() }
+                .accessibilityAction(.escape) { (back ?? close)() }
             }
         }
     }

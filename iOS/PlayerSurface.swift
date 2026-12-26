@@ -350,6 +350,7 @@ private struct FullPlayerHeader:View {
     let hasPanel,mini,preferPicture,showing:Bool
     let ordered:FullscreenMenu.Layout
     let actions:PlayerHeaderActions
+    let backLabel:String
     let exit,reveal,captions:() -> Void
     @Environment(\.scenePhase) private var phase
     @AppStorage("danmaku") private var bullets = true
@@ -514,7 +515,7 @@ private struct FullPlayerHeader:View {
         let layout = self.layout
         HStack(spacing:0) {
             Button(action:exit) { Image(systemName:"chevron.left").frame(width:40,height:40) }
-                .accessibilityLabel("退出全屏").accessibilityIdentifier("pai-back")
+                .accessibilityLabel(backLabel).accessibilityIdentifier("pai-back")
             if layout.clock,showing,phase == .active { PlayerHeaderStatus() }
             if engine.dlna.active {
                 let session = engine.dlna.sessionID
@@ -576,6 +577,7 @@ struct PlayerSurface: View {
             (engine.canShowDrawer && (!engine.upcoming.items.isEmpty || !engine.recommendations.isEmpty)))
     }
     let close: () -> Void
+    let backLabel:String
     let mini:(() -> Void)?
     let preferPicture:Bool
     let captions: () -> Void
@@ -620,7 +622,8 @@ struct PlayerSurface: View {
     private var forwardStep:Int { PlayerTap.seconds(forwardSeconds,legacy:step) }
     private func reveal() { visible = true; revision &+= 1 }
     private func exit() {
-        if expanded { expanded = false; reveal() } else { close() }
+        reveal()
+        close()
     }
     private func button(_ symbol:String,_ label:String,_ action:@escaping () -> Void) -> some View {
         Button { reveal(); action() } label: {
@@ -630,7 +633,7 @@ struct PlayerSurface: View {
     private func header(width:CGFloat) -> some View {
         let compact = width < 270 || controlType.isAccessibilitySize
         return HStack(spacing:0) {
-            button("chevron.left",expanded ? "退出全屏" : "返回",exit)
+            button("chevron.left",backLabel,exit)
                 .accessibilityIdentifier("pai-back")
             if remote {
                 CastSurfaceStatus(engine:engine)
@@ -996,7 +999,7 @@ struct PlayerSurface: View {
                 if expanded {
                     FullPlayerHeader(engine:engine,item:item,size:geo.size,hasPanel:hasPanel,
                         mini:mini != nil,preferPicture:preferPicture,showing:showing,ordered:fullEntries(geo.size),actions:fullActions,
-                        exit:exit,reveal:reveal,captions:captions)
+                        backLabel:backLabel,exit:exit,reveal:reveal,captions:captions)
                         .opacity(showing ? 1 : 0).allowsHitTesting(showing).accessibilityHidden(!showing)
                 }
             }

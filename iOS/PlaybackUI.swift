@@ -2462,6 +2462,8 @@ struct DetailPlayer: View {
     @State private var drawerOpen = false
     @State private var commentsOpen = false
     @State private var commentsLeft = false
+    @State private var landscapeBounds = false
+    @AppStorage("landscapeBackShowsComments") private var commentsOnBack = false
     @AppStorage("phoneExpansion") private var phoneMode = 0
     private var segments:[Chapter] { engine.chapters }
     @State private var storyRetry = 0
@@ -2997,6 +2999,7 @@ struct DetailPlayer: View {
             }
         }
         .background(Color.canvas)
+        .onGeometryChange(for:Bool.self) { $0.size.width > $0.size.height } action: { landscapeBounds = $0 }
         .accessibilityHidden(drawerOpen || commentsOpen)
         .overlay {
             if drawerOpen {
@@ -3004,7 +3007,8 @@ struct DetailPlayer: View {
                     .transition(.move(edge:.trailing).combined(with:.opacity))
             } else if commentsOpen,let page = landscapePage {
                 LandscapeComments(engine:engine,page:page,mediaKey:entry.key,count:commentTotal,
-                                  left:$commentsLeft,close:{ commentsOpen = false })
+                                  left:$commentsLeft,close:{ commentsOpen = false },
+                                  back:backTarget == .keepLandscape ? { playerBack() } : nil)
                     .id(entry.key)
                     .transition(reduceReturnMotion || steadyPlayer ? .identity :
                         .move(edge:commentsLeft ? .leading : .trailing).combined(with:.opacity))
@@ -3097,7 +3101,7 @@ struct DetailPlayer: View {
                     touchX:Double(anchor.x-host.minX),touchY:Double(anchor.y-host.minY),
                     width:Double(host.width),height:Double(host.height))
             case .ended:
-                if sample.shouldCommit { leaveVideo() }
+                if sample.shouldCommit { playerBack() }
                 cancelReturn(velocity:sample.velocity)
             default: cancelReturn()
             }
@@ -3331,7 +3335,7 @@ struct DetailPlayer: View {
 
     private var playbackBindings:some View {
         playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput,expanded:expanded,custom:custom,
-            escapeEnabled:expanded && acceptsInput,exitExpanded:{ expanded = false },pageAction:keyboardAction))
+            escapeEnabled:expanded && acceptsInput,exitExpanded:playerBack,pageAction:keyboardAction))
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
         .background {
@@ -3774,7 +3778,7 @@ struct DetailPlayer: View {
         switch hint.action {
         case .back:
             guard !expanded else { return }
-            leaveVideo()
+            playerBack()
         case .exit:
             guard expanded else { return }
             expanded = false
@@ -3804,7 +3808,8 @@ struct DetailPlayer: View {
                 }
             if custom && !engine.inPictureInPicture && !engine.controlsLocked && engine.storyPrompt == nil {
                 if engine.error == nil {
-                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,close:{ leaveVideo() },
+                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,
+                        close:playerBack,backLabel:backTarget.title,
                         mini:engine.supportsMini ? { requestWindow() } : nil,preferPicture:preferPicture,
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
@@ -3881,7 +3886,7 @@ struct DetailPlayer: View {
         .overlay(alignment:.topLeading) {
             if custom && (engine.error != nil || engine.storyPrompt != nil || engine.inPictureInPicture) {
                 Button {
-                    if expanded { expanded = false } else { leaveVideo() }
+                    playerBack()
                 } label: {
                     Image(systemName:"chevron.left").frame(width:40,height:40)
                         .foregroundStyle(.white).background(.black.opacity(0.55),in:.circle)
@@ -3923,6 +3928,25 @@ struct DetailPlayer: View {
         guard !engine.offline,engine.detailConfirmed,entry.aid > 0,
               page.subject == Subject(id:String(entry.aid),type:1) else { return nil }
         return page
+    }
+    private var backTarget:DetailBackPolicy {
+        DetailBackPolicy.target(expanded:expanded,landscape:landscapeBounds && !portraitAction,
+            stable:engine.inFullScreen && !returningVideo && !leavingDetail && !engine.requestingPicture,
+            enabled:commentsOnBack,canComment:landscapePage != nil && !drawerOpen,
+            showing:commentsOpen,theater:theater)
+    }
+    private func playerBack() {
+        guard !leavingDetail,phase == .active else { return }
+        switch backTarget {
+        case .comments:openLandscapeComments()
+        case .keepLandscape:
+            guard engine.seat.detail == token,library.activeVideo === engine,!library.privacy.locked else { return }
+            engine.retainLandscapeOnBack()
+            leaveVideo()
+        case .exitFull:expanded = false
+        case .exitTheater:theater = false
+        case .back:leaveVideo()
+        }
     }
     private func openLandscapeComments() {
         guard landscapePage != nil,!drawerOpen else { return }

@@ -2245,5 +2245,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentMentionInsertPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentTranslationPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/data/model/response/MentionSearchResponseParsingTest.kt"
+  ],
+  "DetailBackPolicy.swift PlaybackUI.swift ChapterControls.swift PlayerSurface.swift LandscapeComments.swift Transport.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPhoneContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailBackPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailBackPolicyTest.kt"
   ]
 }

@@ -378,6 +378,7 @@ struct PlaybackGestures: View {
     @AppStorage("playerGlass") private var glassFeedback = true
     @AppStorage("playerControlsTimeout") private var timeout = 0
     @AppStorage("playerCollapseMode") private var collapseMode = 0
+    @AppStorage("landscapeBackShowsComments") private var commentsOnBack = false
     @AppStorage("pauseOnPlayerCollapse") private var pauseOnFold = false
     @AppStorage("playerShowShots") private var showShots = true
     @AppStorage("playerFilmstrip") private var filmstrip = true
@@ -441,6 +442,8 @@ struct PlaybackGestures: View {
                     Button("全屏更多菜单") { editMoreMenu = true }
                         .sheet(isPresented:$editMoreMenu) { FullscreenMenuEditor() }
                     NavigationLink("全屏顶部按钮") { PlayerHeaderSettings() }
+                    Toggle("横屏全屏返回先显示评论",isOn:$commentsOnBack)
+                        .accessibilityHint("再次返回时保留横屏并离开播放页。关闭评论请点叉号。")
                     Toggle("全屏显示上滑推荐入口",isOn:$drawerHint)
                     Picker("片尾下一条提示",selection:$nextPrompt) {
                         Text("关闭").tag(0)
@@ -1554,6 +1557,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         private func restoreOrientation() {
             defer { restoreMask = nil; expandedScene = nil }
+            if engine.consumeLandscapeBack(controller) { return }
             if let scene = expandedScene,let mask = restoreMask {
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations:mask)) { _ in }
             }

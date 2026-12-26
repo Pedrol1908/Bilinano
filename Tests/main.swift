@@ -11688,5 +11688,19 @@ func checkVideoCommentActions() {
 }
 checkVideoCommentActions()
 
+do {
+    func back(landscape:Bool = true,stable:Bool = true,comments:Bool = true,enabled:Bool = true,shown:Bool = false) -> DetailBackPolicy {
+        DetailBackPolicy.target(expanded:true,landscape:landscape,stable:stable,enabled:enabled,
+                                canComment:comments,showing:shown,theater:true)
+    }
+    check(back() == .comments && back(shown:true) == .keepLandscape,
+          "landscape return can show comments before leaving the page")
+    check(back(landscape:false) == .exitFull && back(stable:false) == .exitFull &&
+          back(comments:false) == .exitFull && back(enabled:false) == .exitFull,
+          "portrait, transition and unavailable comments always collapse fullscreen")
+    check(DetailBackPolicy.target(expanded:false,landscape:true,stable:true,enabled:true,
+        canComment:true,showing:false,theater:true) == .exitTheater,"exit theater before leaving inline video")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
