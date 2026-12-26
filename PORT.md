@@ -85,6 +85,8 @@
 
 - 按 `SpecialDanmakuSource` 和 `SpecialDanmakuIndexReader` 接入独立高级弹幕源。按当前播放窗口取数，限制来源、文件大小和服务器不支持范围请求时的回退读取，和普通分段去重合并。`DownloadDanmakuAssetService` 对应的新下载可选保存独立高级弹幕，缓存清单区分普通分段和独立文件，离线只读本机。原有缓存不自动补档。尚未验证 CDN 范围响应、实际弹幕时间、设备开销与下载中断。
 
+- 按 `SubReplyDetailComponents`、`VideoCommentViewModel` 与 `CommentGrpcRepository` 接入「查看对话」。使用上游 `DialogList` 的只读 gRPC 请求，独立游标、跨页去重并保留本地回复，沿用播放器评论屏蔽和相关操作。未请求真实评论数据，分页、回复回写和返回位置待验。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

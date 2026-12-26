@@ -430,7 +430,11 @@ struct Discussion: View {
     var picture = false
     var portrait:PortraitCommentVisit? = nil
     var portraitCurrent:(() -> Bool)? = nil
-    private var canAct:Bool { portrait == nil || portraitCurrent?() == true }
+    private var canAct:Bool {
+        guard portrait == nil || portraitCurrent?() == true else { return false }
+        guard let dialogVisit else { return true }
+        return dialogVisit.key.matches(floor) && dialogCurrent?() == true
+    }
     @State private var openedThread: Remark?
     private func openThread(_ item:Remark) {
         guard canAct,!working,target == nil else { return }
@@ -499,7 +503,7 @@ struct Discussion: View {
     @State private var focusToken:UUID?
     @State private var focusBlur = false
     @State private var styleFeedback:UInt = 0
-    private var canStyleReplies:Bool { floor != nil && highlighted == nil }
+    private var canStyleReplies:Bool { floor != nil && highlighted == nil && dialogVisit == nil }
     private var threading:Bool { canStyleReplies && (departingStyle ?? threadedPreference) }
     private var reduceStyle:Bool { reduceReplies || steadyReplies }
     private func finishStyle() {
@@ -581,11 +585,89 @@ struct Discussion: View {
     }
     @State private var sentReplies = VideoCommentPolicy.Sent()
     var parentComments:VideoCommentPage? = nil
+    var dialogVisit:VideoConversationPolicy.Visit? = nil
+    var dialogCurrent:(() -> Bool)? = nil
+    var dialogChange:((VideoConversationPolicy.Change) -> Void)? = nil
+    @State private var conversation:VideoConversationPolicy.Visit?
+    @State private var dialogFallback:[Remark] = []
+    @State private var dialogOffsets = VideoConversationPolicy.Offsets()
+    @State private var dialogTotal:Int?
+    @State private var dialogDisabled = false
+    @State private var removedInFloor = Set<String>()
+    @Environment(\.dismiss) private var dismissConversation
     private var floor:VideoCommentPolicy.Floor? {
         guard let root,subject.type == 1,seek != nil else { return nil }
         return .init(subject:subject,root:root.id,scope:library.historyScope)
     }
-    private var displayedRows:[Remark] { sentReplies.rows(for:floor,after:page.items) }
+    private var displayedRows:[Remark] {
+        if dialogVisit != nil && !canAct { return [] }
+        let source = dialogVisit != nil && page.items.isEmpty ? dialogFallback : page.items
+        let rows = sentReplies.rows(for:floor,after:source)
+        return removedInFloor.isEmpty ? rows : rows.filter { !removedInFloor.contains($0.id) }
+    }
+    private func openConversation(_ item:Remark,key:VideoConversationPolicy.Key) {
+        guard canAct,canStyleReplies,!working,!picture,target == nil,conversation == nil,
+              VideoConversationPolicy.Key(floor:floor,anchor:item) == key,
+              displayedRows.contains(where:{ $0.id == item.id }) else { return }
+        editing = false
+        conversation = .init(key:key,anchor:item,rows:displayedRows,sent:sentReplies.rows(for:floor,after:[]))
+    }
+    private func ownsConversation(_ visit:VideoConversationPolicy.Visit) -> Bool {
+        canAct && !picture && conversation?.id == visit.id && visit.key.matches(floor)
+    }
+    private func reflectConversation(_ change:VideoConversationPolicy.Change,from visit:VideoConversationPolicy.Visit) {
+        guard ownsConversation(visit),let floor else { return }
+        switch change {
+        case .sent(let item):
+            if !page.items.contains(where:{ $0.id == item.id }) { sentReplies.include(item,for:floor) }
+        case .updated(let item):
+            if let i = page.items.firstIndex(where:{ $0.id == item.id }) { page.items[i] = item }
+            else if displayedRows.contains(where:{ $0.id == item.id }) { sentReplies.include(item,for:floor) }
+        case .deleted(let id):
+            removedInFloor.insert(id)
+            page.items.removeAll { $0.id == id }
+            sentReplies.acknowledge([id],for:floor)
+        }
+    }
+    private func conversationSheet(_ visit:VideoConversationPolicy.Visit) -> some View {
+        NavigationStack {
+            ScrollView {
+                Discussion(subject:subject,root:root,seek:{ time in
+                    guard ownsConversation(visit) else { return }
+                    conversation = nil
+                    seek?(time)
+                },duration:duration,portrait:portrait,portraitCurrent:portraitCurrent,
+                parentComments:parentComments,dialogVisit:visit,dialogCurrent:{ ownsConversation(visit) },
+                dialogChange:{ reflectConversation($0,from:visit) })
+                .id(visit.id)
+            }
+            .navigationTitle("查看对话")
+            .navigationBarTitleDisplayMode(.inline)
+            .destinations()
+        }
+        .presentationDetents([.medium,.large])
+        .presentationBackground(Color.paper)
+    }
+    private func loadConversation(_ visit:VideoConversationPolicy.Visit,reset:Bool) async {
+        guard canAct,!privateComments,!working,!standalone.busy,target == nil else { return }
+        let current = standalone
+        await current.fetch(reset) { cursor in
+            let previous = cursor["offset"]
+            let batch = try await Service.shared.videoConversation(visit.key,offset:previous)
+            try Task.checkCancellation()
+            guard current === standalone,canAct,!privateComments,visit.id == dialogVisit?.id else {
+                throw CancellationError()
+            }
+            var offsets = reset ? VideoConversationPolicy.Offsets() : dialogOffsets
+            try offsets.accept(batch,after:previous)
+            dialogOffsets = offsets
+            dialogDisabled = dialogDisabled || batch.disabled
+            if let total = batch.total { dialogTotal = total }
+            if !batch.items.isEmpty { dialogFallback = [] }
+            return Batch(items:batch.items.filter { !removedInFloor.contains($0.id) },
+                         next:batch.next.map { ["offset":$0] })
+        }
+    }
     private func updateFloor(added:CommentPreview? = nil,deleted:String? = nil) {
         guard let root else { return }
         if let portrait {
@@ -681,7 +763,7 @@ struct Discussion: View {
     @FocusState private var editing: Bool
     private var blocksDetailReturn:Bool {
         editing || replyEditing || working || pictures.loading || !pictures.photos.isEmpty || !draft.trimmed.isEmpty ||
-            openedThread != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
+            openedThread != nil || conversation != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
     }
     var body: some View {
         let filter = LocalCommentFilter(LocalCommentRules.read(commentRules))
@@ -694,7 +776,7 @@ struct Discussion: View {
             shown.map { .init(id:$0.id,parent:$0.threadParent) },root:root?.id ?? "",
             threaded:threading,collapsed:foldedBranches) : []
         LazyVStack(alignment: .leading, spacing: 16) {
-            if let root {
+            if let root,dialogVisit == nil {
                 if filter.blocks(root.content,root:true) {
                     placeholder
                 } else {
@@ -705,22 +787,32 @@ struct Discussion: View {
                 Divider()
             }
             HStack {
-                if !panel { Text(root == nil ? "评论" : "回复").font(.headline) }
+                if dialogVisit != nil {
+                    if let dialogTotal { Text("对话 · \(dialogTotal)").font(.headline) }
+                    else { Text("对话").font(.headline) }
+                } else if !panel { Text(root == nil ? "评论" : "回复").font(.headline) }
                 Spacer()
                 Button { showRules = true } label: {
                     Image(systemName:"line.3.horizontal.decrease.circle").frame(width:34,height:34)
                 }.accessibilityLabel("评论屏蔽")
                 if canStyleReplies { styleButton }
-                Picker("排序", selection:sortBinding) {
-                    Text("最热").tag(1); Text("最新").tag(0)
-                    if root == nil { Text("回复最多").tag(2) }
-                }.pickerStyle(.menu).disabled(working || (canStyleReplies && page.busy)).accessibilityIdentifier("comment-sort")
+                if dialogVisit == nil {
+                    Picker("排序", selection:sortBinding) {
+                        Text("最热").tag(1); Text("最新").tag(0)
+                        if root == nil { Text("回复最多").tag(2) }
+                    }.pickerStyle(.menu).disabled(working || (canStyleReplies && page.busy)).accessibilityIdentifier("comment-sort")
+                } else {
+                    Button("返回楼层") { dismissConversation() }.disabled(working)
+                        .accessibilityIdentifier("comment-dialog-return")
+                }
             }
             if hidden > 0 {
                 Button("本页隐藏了 \(hidden) 条评论，管理规则") { showRules = true }
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            composer
+            if dialogVisit == nil { composer }
+            else if privateComments { Text("无痕模式下仅显示本地已有的对话").font(.footnote).foregroundStyle(.secondary) }
+            else if dialogDisabled { Text("此对话已关闭回复").font(.footnote).foregroundStyle(.secondary) }
             if let highlighted,!removedHighlight {
                 VStack(alignment:.leading,spacing:8) {
                     Label("定位到的回复",systemImage:"scope").font(.caption).foregroundStyle(.tint)
@@ -782,7 +874,12 @@ struct Discussion: View {
             foldedBranches.removeAll()
             if focusToken != nil { finishStyle() }
             previews.removeAll()
-            if let videoPage {
+            if let dialogVisit {
+                guard canAct,let floor,!standalone.started,!standalone.busy else { return }
+                dialogFallback = dialogVisit.local
+                for row in dialogVisit.sent { sentReplies.include(row,for:floor) }
+                if !privateComments { await loadConversation(dialogVisit,reset:true) }
+            } else if let videoPage {
                 let selected = videoPage.selected
                 if selected === videoPage.page { await videoPage.load() }
                 else if !selected.started,!selected.busy,selected.error == nil { await load(false) }
@@ -801,15 +898,24 @@ struct Discussion: View {
                 enhancedIDs = ids
             }
         }
+        .sheet(item:$conversation) { visit in conversationSheet(visit) }
+        .interactiveDismissDisabled(dialogVisit != nil && working)
+        .onChange(of:privateComments) { conversation = nil }
+        .onChange(of:canAct) { if !canAct { conversation = nil } }
         .sheet(item:$target,onDismiss:clearReply) { item in
             replyEditor(item)
         }
         .onChange(of:videoPage?.previewRevision) { previews.removeAll() }
-        .onChange(of:floor) { _,next in sentReplies.retain(next) }
+        .onChange(of:floor) { _,next in
+            sentReplies.retain(next)
+            removedInFloor.removeAll()
+            dialogFallback = []
+            conversation = nil
+        }
         .onChange(of:sentReplies.pending(floor) ? page.items.map(\.id) : []) { _,ids in
             if !ids.isEmpty { sentReplies.acknowledge(Set(ids),for:floor) }
         }
-        .onChange(of:picture) { if picture { openedThread = nil } }
+        .onChange(of:picture) { if picture { conversation = nil; openedThread = nil } }
         .sheet(item:$openedThread) { item in
             NavigationStack {
                 ScrollView {
@@ -853,6 +959,7 @@ struct Discussion: View {
         }
         .problem($failure)
         .onChange(of:listKey) { _,_ in
+            conversation = nil
             if target != nil { publishing?.cancel(); target = nil }
         }
         .onChange(of:library.historyScope) {
@@ -907,7 +1014,8 @@ struct Discussion: View {
         }.presentationDetents([.medium,.large]).interactiveDismissDisabled(working)
     }
     private func beginReply(_ item:Remark) {
-        guard canAct,!working,target == nil,openedThread == nil else { return }
+        guard canAct,!working,target == nil,openedThread == nil,conversation == nil,
+              !dialogDisabled,dialogVisit == nil || !page.busy else { return }
         let action = ReplyPrimaryTap.resolve(canReply:item.canReply && root?.canReply != false,
             hasThread:root == nil && (item.replies > 0 || !item.previews.isEmpty))
         editing = false
@@ -997,10 +1105,17 @@ struct Discussion: View {
                         Image(systemName: item.disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                     }.accessibilityLabel("踩")
                     Button("回复") { beginReply(item) }.accessibilityIdentifier("reply-button-\(item.id)")
+                        .disabled(dialogDisabled)
                     if item.mid == library.account?.id {
                         Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("删除")
                     }
-                }.font(.caption).disabled(working)
+                }.font(.caption).disabled(working || (dialogVisit != nil && page.busy))
+                if canStyleReplies,let key = VideoConversationPolicy.Key(floor:floor,anchor:item) {
+                    Button("查看对话",systemImage:"bubble.left.and.bubble.right") {
+                        openConversation(item,key:key)
+                    }.font(.caption).disabled(working || picture)
+                        .accessibilityIdentifier("comment-dialog-"+item.id)
+                }
                 if root == nil && (item.replies > 0 || !item.snippets.isEmpty) {
                     replies(item) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -1019,7 +1134,9 @@ struct Discussion: View {
                 }
             }
         }.contextMenu {
-            if item.canReply { Button("回复",systemImage:"arrowshape.turn.up.left") { beginReply(item) } }
+            if item.canReply && !dialogDisabled {
+                Button("回复",systemImage:"arrowshape.turn.up.left") { beginReply(item) }
+            }
             Button("复制正文",systemImage:"doc.on.doc") { UIPasteboard.general.string = item.text }
             blockActions(item)
         }
@@ -1033,6 +1150,7 @@ struct Discussion: View {
             .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
     }
     private func load(_ reset: Bool) async {
+        if let dialogVisit { await loadConversation(dialogVisit,reset:reset); return }
         let key = listKey
         let cursorPage = page
         await cursorPage.fetch(reset) { cursor in
@@ -1044,7 +1162,8 @@ struct Discussion: View {
         }
     }
     private func post(reply recipient:Remark? = nil) async {
-        guard !Task.isCancelled,canAct,!working,target?.id == recipient?.id else { return }
+        guard !Task.isCancelled,canAct,!working,target?.id == recipient?.id,
+              !dialogDisabled,dialogVisit == nil || recipient != nil else { return }
         if portrait?.uncertain == true {
             if recipient != nil { replyFailure = "上次发布结果未知，请先刷新评论核对" }
             else { failure = "上次发布结果未知，请先刷新评论核对" }
@@ -1093,7 +1212,10 @@ struct Discussion: View {
             if var fresh = Remark(data["reply"]) {
                 // The reply service sometimes omits parent. The confirmed
                 // composer target is authoritative for this local echo.
-                if let root { fresh.threadParent = child?.id ?? root.id }
+                if let root {
+                    if floor != nil { VideoConversationPolicy.confirm(&fresh,root:root.id,child:child) }
+                    else { fresh.threadParent = child?.id ?? root.id }
+                }
                 if fresh.mid == library.account?.id && UserDefaults.standard.bool(forKey:"logComments") {
                     library.saveReceipt(PostReceipt(id:fresh.id,oid:subject.id,type:subject.type,root:thread?.id ?? fresh.id,
                                                     text:fresh.text,when:Int(Date.now.timeIntervalSince1970)))
@@ -1112,6 +1234,7 @@ struct Discussion: View {
                     previews[nextKey] = CommentPreview.merge([preview],with:existing,excluding:recipient.id,limit:nextKey.count)
                 } else if let floor {
                     if !page.items.contains(where:{ $0.id == fresh.id }) { sentReplies.include(fresh,for:floor) }
+                    dialogChange?(.sent(fresh))
                 } else {
                     if !existingReply { videoPage?.changed(by:1) }
                     page.items.removeAll { $0.id == fresh.id }
@@ -1152,6 +1275,9 @@ struct Discussion: View {
                 if root != nil {
                     updateFloor(deleted:item.id)
                     sentReplies.acknowledge([item.id],for:floor)
+                    if floor != nil { removedInFloor.insert(item.id) }
+                    dialogFallback.removeAll { $0.id == item.id }
+                    dialogChange?(.deleted(item.id))
                 } else { videoPage?.changed(by:-1) }
                 if highlighted?.id == item.id { removedHighlight = true }
                 page.items.removeAll { $0.id == item.id }
@@ -1164,7 +1290,13 @@ struct Discussion: View {
             copy.likes = max(0, item.likes + (copy.liked ? 1 : 0) - (item.liked ? 1 : 0))
             if let i = page.items.firstIndex(where:{ $0.id == item.id }) { page.items[i] = copy }
             else if highlighted?.id == item.id { page.items.insert(copy,at:0) }
-            else if let floor,displayedRows.contains(where:{ $0.id == item.id }) { sentReplies.include(copy,for:floor) }
+            else if let i = dialogFallback.firstIndex(where:{ $0.id == item.id }) {
+                dialogFallback[i] = copy
+                if let floor,sentReplies.rows(for:floor,after:[]).contains(where:{ $0.id == item.id }) {
+                    sentReplies.include(copy,for:floor)
+                }
+            } else if let floor,displayedRows.contains(where:{ $0.id == item.id }) { sentReplies.include(copy,for:floor) }
+            dialogChange?(.updated(copy))
         } catch {
             if canAct,!Task.isCancelled,scope == library.historyScope,current === page { failure = error.localizedDescription }
         }

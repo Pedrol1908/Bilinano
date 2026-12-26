@@ -423,6 +423,27 @@ private enum MessageCardRPC {
         body.int(2,key.oid)
         packed.varint(key.rpid)
         body.bytes(3,packed.data)
+        return try readComment(url,body:body,buvid:buvid)
+    }
+    static func dialogRequest(_ key:VideoConversationPolicy.Key,offset:String?,buvid:String?) throws -> URLRequest {
+        let endpoint = "https://grpc.biliapi.net/bilibili.main.community.reply.v1.Reply/DialogList"
+        guard let url = URL(string:endpoint) else { throw Fault.invalid }
+        var body = Writer()
+        body.int(1,key.oid)
+        body.int(2,1)
+        body.int(3,key.root)
+        body.int(4,key.dialog)
+        if let offset {
+            guard !offset.trimmed.isEmpty,offset.utf8.count <= 8192 else { throw Fault.invalid }
+            var page = Writer()
+            page.int(1,20)
+            page.string(2,offset)
+            page.int(3,0)
+            body.bytes(6,page.data)
+        }
+        return try readComment(url,body:body,buvid:buvid)
+    }
+    private static func readComment(_ url:URL,body:Writer,buvid:String?) throws -> URLRequest {
         var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:8)
         request.httpMethod = "POST"
         request.httpBody = try frame(body.data)
@@ -466,6 +487,103 @@ private enum MessageCardRPC {
         request.setValue(device.base64,forHTTPHeaderField:"x-bili-device-bin")
         request.setValue(locale.base64,forHTTPHeaderField:"x-bili-locale-bin")
         return request
+    }
+    // Decode only fields consumed by the existing video comment row. Keep
+    // nested replies out of the result set and never follow arbitrary links.
+    private struct DialogFields {
+        private var numbers:[Int:Int] = [:]
+        private var blobs:[Int:[Data]] = [:]
+        private var dimensions:[Int:Double] = [:]
+        init(_ data:Data,picture:Bool = false) throws {
+            var reader = Reader(data:data)
+            var count = 0
+            while reader.left > 0 {
+                count += 1
+                guard count <= 4096 else { throw Fault.invalid }
+                if count % 128 == 0 { try Task.checkCancellation() }
+                var before = reader
+                let field = try reader.next()
+                if let bytes = field.bytes { blobs[field.id,default:[]].append(bytes) }
+                else if let value = field.number { numbers[field.id] = value }
+                else if picture,field.id == 2 || field.id == 3 {
+                    guard try before.integer() & 7 == 1 else { continue }
+                    let data = try before.block(8)
+                    let bits = data.withUnsafeBytes { $0.loadUnaligned(as:UInt64.self) }
+                    let value = Double(bitPattern:UInt64(littleEndian:bits))
+                    if value.isFinite,value > 0 { dimensions[field.id] = value }
+                }
+            }
+        }
+        func number(_ field:Int) -> Int { numbers[field] ?? 0 }
+        func dimension(_ field:Int) -> Double { dimensions[field] ?? 0 }
+        func all(_ field:Int) -> [Data] { blobs[field] ?? [] }
+        func raw(_ field:Int) -> Data { blobs[field]?.last ?? Data() }
+        func child(_ field:Int) throws -> DialogFields { try DialogFields(raw(field)) }
+        func string(_ field:Int) -> String { VideoConversationPolicy.text(raw(field)) }
+    }
+    private static func dialogContent(_ content:DialogFields) throws -> [String:Any] {
+        var result:[String:Any] = ["message":CommentTranslationPolicy.unescape(content.string(1))]
+        var pictures = [[String:Any]]()
+        for bytes in content.all(9).prefix(9) {
+            let item = try DialogFields(bytes,picture:true)
+            pictures.append(["img_src":item.string(1),"img_width":item.dimension(2),"img_height":item.dimension(3)])
+        }
+        result["pictures"] = pictures
+        if !content.all(6).isEmpty { result["vote"] = true }
+        var emotes = [String:Bool](),urls = [String:[String:Int]]()
+        for bytes in content.all(3) {
+            let entry = try DialogFields(bytes)
+            let name = entry.string(1)
+            if !name.isEmpty { emotes[name] = true }
+        }
+        for bytes in content.all(5) {
+            let entry = try DialogFields(bytes)
+            let extra = try entry.child(2).child(10)
+            if !extra.all(1).isEmpty || !extra.all(2).isEmpty ||
+                extra.number(1) > 0 || extra.number(2) > 0 || extra.number(5) == 1 {
+                urls[entry.string(1)] = ["is_goods":1]
+            }
+        }
+        result["emote"] = emotes
+        result["urls"] = urls
+        return result
+    }
+    private static func dialogRow(_ bytes:Data,key:VideoConversationPolicy.Key) throws -> Remark {
+        let row = try DialogFields(bytes)
+        let id = row.number(2)
+        guard id > 0,id != key.root,[0,key.oid].contains(row.number(3)),[0,1].contains(row.number(4)),
+              [0,key.root].contains(row.number(6)),id == key.dialog || [0,key.dialog].contains(row.number(8)) else {
+            throw Fault.invalid
+        }
+        let member = try row.child(13),control = try row.child(14)
+        let author:[String:Any] = ["mid":member.number(1),"uname":member.string(2),"avatar":member.string(4)]
+        let flags:[String:Any] = ["location":control.string(25),"translation_switch":control.number(37)]
+        let raw:[String:Any] = [
+            "rpid":id,"root":key.root,"parent":row.number(7),"dialog":key.dialog,
+            "mid":row.number(5),"like":min(row.number(9),Int(Int32.max)),
+            "ctime":min(row.number(10),253402300799),"count":row.number(11),
+            "member":author,"action":control.number(1),"reply_control":flags,
+            "content":try dialogContent(row.child(12))
+        ]
+        guard let reply = Remark(Wire(raw)) else { throw Fault.invalid }
+        return reply
+    }
+    static func dialogResponse(_ bytes:Data,key:VideoConversationPolicy.Key) throws -> VideoConversationPolicy.Page {
+        guard !bytes.isEmpty,bytes.count <= limit else { throw Fault.invalid }
+        let root = try DialogFields(bytes)
+        let cursor = try root.child(1),control = try root.child(2),page = try root.child(5)
+        let ended = cursor.number(4) != 0
+        let raw = page.raw(1)
+        guard root.all(3).count <= 200,raw.count <= 8192,let offset = String(data:raw,encoding:.utf8),
+              ended || !offset.trimmed.isEmpty else { throw Fault.invalid }
+        var seen = Set<String>(),rows = [Remark]()
+        for data in root.all(3) {
+            try Task.checkCancellation()
+            let item = try dialogRow(data,key:key)
+            if seen.insert(item.id).inserted { rows.append(item) }
+        }
+        let total = control.number(16)
+        return .init(items:rows,next:ended ? nil : offset,total:total > 0 ? total : nil,disabled:control.number(13) != 0)
     }
     static func commentResponse(_ bytes:Data,rpid:Int) throws -> String? {
         guard rpid > 0,bytes.count <= limit else { throw Fault.invalid }
@@ -721,6 +839,15 @@ private enum MessageCardRPC {
             guard data.count <= limit else { throw Fault.invalid }
             return data
         },onCancel:{ task.cancel() })
+    }
+}
+
+extension VideoConversationPolicy {
+    static func request(_ key:Key,offset:String?,buvid:String?) throws -> URLRequest {
+        try MessageCardRPC.dialogRequest(key,offset:offset,buvid:buvid)
+    }
+    static func response(_ bytes:Data,key:Key) throws -> Page {
+        try MessageCardRPC.dialogResponse(bytes,key:key)
     }
 }
 
@@ -1532,6 +1659,19 @@ actor Service {
         try await scopedRequest(api,fields,scope:scope)
     }
     // Story recommendations and their signed HOME fallback are bound to this same login.
+    func videoConversation(_ key:VideoConversationPolicy.Key,offset:String?) async throws -> VideoConversationPolicy.Page {
+        let version = generation
+        try validateSession(key.scope,version:version)
+        guard !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        do {
+            let request = try VideoConversationPolicy.request(key,offset:offset,buvid:cookies["buvid3"])
+            let bytes = try await MessageCardRPC.fetch(request,using:http)
+            try validateSession(key.scope,version:version)
+            guard !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+            return try VideoConversationPolicy.response(bytes,key:key)
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw Failure("对话加载失败，请重试") }
+    }
     func translateReply(_ key:CommentTranslationPolicy.Key) async throws -> String {
         let version = generation
         guard !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }

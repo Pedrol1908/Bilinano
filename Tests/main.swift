@@ -12254,5 +12254,67 @@ func testOfflineSpecial892() {
 }
 testOfflineSpecial892()
 
+func checkVideoConversation() {
+    typealias Policy = VideoConversationPolicy
+    func row(_ id:Int,_ parent:Int,_ dialog:Int,_ root:Int = 777) -> Remark {
+        Remark(Wire(["rpid":id,"parent":parent,"dialog":dialog,"root":root]))!
+    }
+    let scope = HistoryScope(primary:12)
+    let floor = VideoCommentPolicy.Floor(subject:Subject(id:"100",type:1),root:"777",scope:scope)
+    let anchor = row(901,902,999)
+    guard let key = Policy.Key(floor:floor,anchor:anchor) else { check(false,"nested dialog key"); return }
+    check(Policy.Key(floor:floor,anchor:row(999,777,999)) == nil &&
+          Policy.Key(floor:floor,anchor:row(901,902,0)) == nil &&
+          Policy.Key(floor:floor,anchor:row(901,902,999,888)) == nil,
+          "only nested replies with a server dialog in this floor can open the conversation")
+    check(key.matches(floor) && !key.matches(.init(subject:floor.subject,root:floor.root,scope:HistoryScope(primary:12))) &&
+          !key.matches(.init(subject:Subject(id:"101",type:1),root:floor.root,scope:scope)),
+          "same uid after login and different video reject stale conversations")
+    let rows = [row(999,777,0),row(902,999,0),anchor,anchor,row(903,902,0),row(904,444,999,888),row(905,333,33)]
+    let visit = Policy.Visit(key:key,anchor:anchor,rows:rows,sent:[row(906,901,0),row(907,333,22)])
+    check(visit.local.map(\.id) == ["999","902","901","903"] && visit.sent.map(\.id) == ["906"],
+          "match dialog root, parent and siblings without crossing floors, duplicating ids or leaking unrelated sends")
+    check(Policy.Visit(key:key,anchor:anchor,rows:[],sent:[]).local.map(\.id) == ["901"],
+          "empty local recovery retains the selected reply")
+    var fresh = row(931,0,0,0)
+    Policy.confirm(&fresh,root:"777",child:anchor)
+    check(fresh.threadRoot == "777" && fresh.threadParent == "901" && fresh.threadDialog == "999",
+          "confirmed local reply inherits its selected descendant's conversation")
+    fresh = row(932,0,0,0)
+    Policy.confirm(&fresh,root:"777",child:row(999,777,999))
+    check(fresh.threadDialog == "0","direct root child cannot infer the server's dialog id")
+    check(Policy.text(Data([65,237,160,189,237,184,128,66])) == "A😀B","paired CESU-8 in dialog text")
+    do {
+        let request = try Policy.request(key,offset:nil,buvid:nil)
+        let expected = Data([8,100,16,1,24,137,6,32,231,7])
+        check(request.url?.path == "/bilibili.main.community.reply.v1.Reply/DialogList" &&
+              request.httpBody == Data([0,0,0,0,10]) + expected && !request.httpShouldHandleCookies &&
+              request.value(forHTTPHeaderField:"Authorization") == nil,
+              "first DialogList request has no cursor or account credentials")
+        let after = try Policy.request(key,offset:"A",buvid:nil)
+        let expectedAfter = expected + Data([50,7,8,20,18,1,65,24,0])
+        check(after.httpBody == Data([0,0,0,0,19]) + expectedAfter,"continue with field six and the exact server offset")
+        let reply = Data([26,15,16,133,7,98,3,10,1,65,106,5,8,45,18,1,85])
+        let stream = Data([18,5,104,1,128,1,23]) + reply + reply + Data([42,3,10,1,65])
+        let first = try Policy.response(stream,key:key)
+        check(first.next == "A" && first.disabled && first.total == 23 && first.items.map(\.id) == ["901"],
+              "parse DialogList control and opaque cursor with one row per rpid")
+        check(first.items.first?.name == "U" && first.items.first?.text == "A" && first.items.first?.mid == 45 &&
+              first.items.first?.threadRoot == "777","wire author, message and missing request identity")
+        let end = try Policy.response(Data([10,2,32,1,42,3,10,1,66]),key:key)
+        check(end.next == nil && end.items.isEmpty,"end flag wins over stale token")
+        check((try? Policy.response(reply,key:key)) == nil &&
+              (try? Policy.response(Data([10,2,32,1,26,4,16,42,24,101]),key:key)) == nil,
+              "unfinished page without cursor and foreign subject both rejected")
+        var offsets = Policy.Offsets()
+        try offsets.accept(first,after:nil)
+        try offsets.accept(.init(items:[],next:"B",total:nil,disabled:false),after:"A")
+        do { try offsets.accept(first,after:"B"); check(false,"cyclic dialog cursor") } catch {
+            check(true,"cyclic dialog cursor rejected")
+        }
+    } catch { check(false,"valid conversation request and reply fixture") }
+}
+checkVideoConversation()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -2368,5 +2368,20 @@
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuIndexReaderTest.kt",
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuWindowTest.kt",
     "app/src/test/java/com/android/purebilibili/data/repository/DanmakuRepositoryPolicyTest.kt"
+  ],
+  "VideoConversationPolicy.swift Network.swift Social.swift Discussion.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ResponseModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/network/grpc/ProtoWire.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/network/grpc/BiliGrpcClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentGrpcRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/comment/CommentPagingSession.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentGrpcRepositoryTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentGrpcPaginationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt"
   ]
 }
