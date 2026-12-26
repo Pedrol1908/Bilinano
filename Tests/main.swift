@@ -3741,10 +3741,10 @@ do {
 // VideoDetailInlineCollapseStateTest / InlineCollapseMotionTest and
 // PlayerCollapseAutoPausePolicyTest. Y is positive towards later rows.
 do {
-    func pane(_ key:String = "A",height:Double = 258,visible:Bool = true,enabled:Bool = true) -> InlineViewport {
+    func pane(_ key:String = "A",height:Double = 256,visible:Bool = true,enabled:Bool = true) -> InlineViewport {
         InlineViewport(key:key,width:400,height:800,expanded:height,enabled:enabled,visible:visible)
     }
-    let wide = pane(),tall = pane(height:458)
+    let wide = pane(),tall = pane(height:456)
     check(wide.range == 200 && pane(height:37).range == 0 && pane(enabled:false).range == 0,"inline compact height is bounded")
     check(InlineViewport.scrim(0.5) == 0.21 && InlineViewport.scrim(5) == 0.42,"darken the picture without washing it out")
     check(InlineViewport.toolbar(0.55) == 0 && abs(InlineViewport.toolbar(1)-1) < 0.001,"toolbar begins late")
@@ -10814,6 +10814,66 @@ func checkGoogleCastPolicy() {
           "Google Cast exposes the controlled session and honors seekability or a known duration")
 }
 checkGoogleCastPolicy()
+
+
+// PortraitDetailPresentationPolicyTest, LargeScreenVideoLayoutPolicyTest,
+// VideoDetailInlineCollapseStateTest, VideoDetailInlineCollapseMotionTest,
+// TabletVideoLayoutPolicyTest and PlayerCollapseAutoPausePolicyTest.
+func checkInlinePresentation() {
+    typealias P = InlinePresentationPolicy
+    let vertical = P(aspect:9.0/16,portrait:false)
+    let square = P(aspect:1,portrait:false)
+    let fourThirds = P(aspect:4.0/3,portrait:true)
+    let wide = P(aspect:21.0/9,portrait:true)
+    check(vertical.vertical && vertical.tall && !square.vertical && square.tall,"portrait and square use the tall rule")
+    check(fourThirds.tall && !fourThirds.vertical && !wide.tall && !wide.vertical,"current part aspect replaces old card orientation")
+    check(P(aspect:.nan,portrait:true).vertical && !P(aspect:nil,portrait:false).tall,"inline fallback while resolving a part")
+    check(vertical.base(width:400,height:800) == 520 && vertical.base(width:800,height:1200) == 624,
+          "portrait preview respects phone and wide portrait bounds")
+    check(fourThirds.base(width:400,height:800) == 300 && square.base(width:400,height:800) == 400 &&
+          wide.base(width:400,height:800) == 225,"landscape and square height follows content up to 16:9")
+    check(vertical.base(width:800,height:400) == 200 && fourThirds.base(width:800,height:400) == 200,
+          "short single-column windows leave room for the details")
+    check(abs(P.theater(base:225,height:800)-319.5) < 0.001 && P.theater(base:520,height:800) == 520,
+          "theater grows up to its cap without shrinking a tall picture")
+    func target(_ media:P,_ paused:Bool,_ tab:Int) -> Double {
+        media.compact(width:400,height:800,expanded:media.base(width:400,height:800),paused:paused,section:tab)
+    }
+    check(target(vertical,false,0) == 225 && target(fourThirds,false,1) == 225 && target(square,false,2) == 225,
+          "tall playing preview remains 16:9 on every tab")
+    check(target(vertical,true,0) == 56 && target(vertical,true,1) == 56 && target(vertical,true,2) == 225 &&
+          target(wide,false,1) == 56,"paused introduction and comments expose the playback toolbar")
+    check(P.paused(playing:false,buffering:false,autoPaused:false) &&
+          !P.paused(playing:false,buffering:false,autoPaused:true) &&
+          !P.paused(playing:false,buffering:true,autoPaused:false),"automatic pause does not resize the collapsed player")
+    check(P.stage(progress:1,compact:225,blocked:false) == .hidden &&
+          P.stage(progress:1,compact:56,blocked:true) == .hidden,"compact and fullscreen keep native controls")
+    check(P.stage(progress:0.979,compact:56,blocked:false) == .fading &&
+          P.stage(progress:0.98,compact:56,blocked:false) == .covered,"fading controls cannot intercept video input")
+    check(P.action(willPause:false,position:0,duration:60) == .start &&
+          P.action(willPause:false,position:33,duration:60) == .resume &&
+          P.action(willPause:true,position:59.9,duration:60) == .replay &&
+          P.action(willPause:true,position:15,duration:60) == .pause,"folded video action matches playback intent")
+    let compact = InlineViewport(key:"A",width:400,height:800,expanded:520,enabled:true,visible:true,compact:225)
+    let paused = InlineViewport(key:"A",width:400,height:800,expanded:520,enabled:true,visible:true,compact:56)
+    var motion = InlineTravel()
+    motion.attach(compact)
+    let first = motion.begin(at:0)
+    _ = motion.finish(first,y:295)
+    motion.attach(paused)
+    check(motion.travel == 295,"pausing alone cannot jump from compact to toolbar")
+    let next = motion.begin(at:295)
+    _ = motion.finish(next,y:464)
+    motion.attach(compact)
+    check(motion.travel == 295 && motion.finish(next,y:464) == nil,"returning to a short range clamps and rejects stale settle")
+}
+checkInlinePresentation()
+do {
+    let settings = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"playerCollapseMode":7,"pauseOnPlayerCollapse":true}}}"#.utf8))
+    check(settings["pauseOnPlayerCollapse"] as? Bool == true && settings["playerCollapseMode"] as? Int == 7,
+          "playback profile preserves independent collapse and auto-pause choices")
+}
+
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

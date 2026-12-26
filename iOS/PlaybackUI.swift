@@ -2709,10 +2709,21 @@ struct DetailPlayer: View {
     @AppStorage("pauseOnPlayerCollapse") private var pauseOnFold = false
     @AppStorage("reduceMotion") private var steadyPlayer = false
     private var custom: Bool { useSurface && item.kind != .live && !engine.live }
+    private var inlinePresentation:InlinePresentationPolicy {
+        // While changing parts, AVKit may still have the previous picture.
+        let aspect = engine.ready && engine.firstFrame && engine.source?.key == entry.key
+            ? engine.videoPresentationAspect : nil
+        return InlinePresentationPolicy(aspect:custom ? aspect : nil,portrait:custom && entry.portrait)
+    }
+    private var inlinePaused:Bool {
+        if engine.dlna.active { return !engine.surfaceWillPause }
+        return InlinePresentationPolicy.paused(playing:engine.playing,buffering:engine.buffering,
+            autoPaused:pauseOnFold && engine.autoPausedByInlineCollapse)
+    }
     private var canFold: Bool {
-        custom && engine.ready && !engine.inPictureInPicture &&
-        engine.error == nil && engine.storyPrompt == nil &&
-        PlayerSurfacePolicy.allowCollapse(collapseMode,tall:entry.portrait,paused:!engine.playing && !engine.buffering)
+        custom && engine.ready && !engine.inPictureInPicture && !engine.requestingPicture &&
+        engine.error == nil && engine.storyPrompt == nil && !engine.storySwitching &&
+        PlayerSurfacePolicy.allowCollapse(collapseMode,tall:inlinePresentation.tall,paused:inlinePaused)
     }
     @State private var sendingDM = false
     @AppStorage("danmaku") private var danmaku = true
@@ -2725,6 +2736,7 @@ struct DetailPlayer: View {
     private func leaveVideo(mini:Bool = false) {
         guard !leavingDetail else { return }
         if mini && !engine.supportsMini { return }
+        inlinePlayer.holdForNavigation()
         miniRequest = mini
         leavingDetail = true
         close()
@@ -2755,20 +2767,44 @@ struct DetailPlayer: View {
             phone:phone,portrait:direction == .vertical || direction == nil,
             reduced:reduceReturnMotion || steadyPlayer,shared:engine.canMovePortraitOutput(for:entry.key))
     }
+    private func inlineHeight(_ size:CGSize,tablet:TabletVideoLayoutPolicy) -> CGFloat {
+        let width = Double(size.width),height = Double(size.height)
+        let standard = custom ? inlinePresentation.base(width:width,height:height) : min(height * 0.48,width * 9 / 16)
+        guard theater else { return CGFloat(standard) }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            return CGFloat(InlinePresentationPolicy.theater(base:standard,height:height))
+        }
+        let wide = TabletVideoLayoutPolicy.theaterPlayerSize(availableWidthDp:width,
+            screenHeightDp:Int(height),theater:true,tabletop:false,maxWidthDp:tablet.playerMaxWidthDp)
+        return CGFloat(max(standard,min(wide.height,height*0.68)))
+    }
+    @ViewBuilder private func inlineToolbar(_ pane:InlinePlayerPane) -> some View {
+        if pane.toolbar != .hidden {
+            Color.black.opacity(InlineViewport.scrim(pane.progress)).allowsHitTesting(false)
+            if pane.progress > 0.55 {
+                FoldedPlayer(engine:engine,unfold:{
+                    inlinePlayer.expand(engine:engine,reduced:pane.reduced)
+                },close:{ leaveVideo() },home:{ headerAction(.home) }) {
+                    playbackSettingsMenu
+                }
+                .opacity(pane.folded ? 1 : InlineViewport.toolbar(pane.progress))
+                .allowsHitTesting(pane.folded && allowsDetailInput && phase == .active)
+                .accessibilityHidden(!pane.folded)
+            }
+        }
+    }
     private var playbackLayout:some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height * 1.15
             let tabletPolicy = TabletVideoLayoutPolicy.resolve(widthDp: Int(geo.size.width), heightDp: Int(geo.size.height))
             let infoWidth = geo.size.width * CGFloat(1 - tabletPolicy.primaryRatio)
             let split = !expanded && !theater && landscape && geo.size.height >= 320 && infoWidth >= 280 && widePanel
+            let preferred = inlineHeight(geo.size,tablet:tabletPolicy)
+            let pane = inlinePane(geo.size,expandedHeight:preferred,singleColumn:!split)
+            let correction:Animation? = pane.reduced || expanded || split || returningVideo
+                ? nil : .easeInOut(duration:0.22)
             HStack(spacing:0) {
                 VStack(spacing:0) {
-                    let tall = custom && entry.portrait
-                    let standard = min(geo.size.height * (tall ? 0.56 : 0.48),geo.size.width * (tall ? 1.28 : 9/16))
-                    let wide = TabletVideoLayoutPolicy.theaterPlayerSize(availableWidthDp:Double(geo.size.width),
-                        screenHeightDp:Int(geo.size.height),theater:true,tabletop:false,maxWidthDp:tabletPolicy.playerMaxWidthDp)
-                    let preferred = theater ? max(standard,min(CGFloat(wide.height),geo.size.height*0.68)) : standard
-                    let pane = inlinePane(geo.size,expandedHeight:preferred,portrait:!landscape)
                     let height = expanded || split ? geo.size.height : preferred - CGFloat(pane.travel)
                     let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty || engine.abLoop.hasAnyPoint)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
@@ -2777,22 +2813,16 @@ struct DetailPlayer: View {
                                              expanded:expanded,height:max(1,height - (bar ? 23 : 0)))
                         .accessibilityHidden(pane.folded)
                         .allowsHitTesting(!pane.folded)
-                        .overlay {
-                            Color.black.opacity(InlineViewport.scrim(pane.progress)).allowsHitTesting(false)
-                            if pane.progress > 0.55 {
-                                FoldedPlayer(engine:engine,unfold:{
-                                    inlinePlayer.expand(engine:engine,reduced:pane.reduced)
-                                },close:{ leaveVideo() })
-                                .opacity(InlineViewport.toolbar(pane.progress))
-                                .allowsHitTesting(pane.folded)
-                                .accessibilityHidden(!pane.folded)
-                            }
-                        }
+                        .overlay { inlineToolbar(pane) }
                     if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }
                     if !expanded && !split { details(pane) }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+                // Animate corrections only. Scroll deltas continue to track the finger.
+                .animation(correction,value:pane.layout.compact)
+                .animation(correction,value:pane.layout.enabled)
+                .animation(correction,value:theater)
                 if split {
-                    details(inlinePane(geo.size,expandedHeight:0,portrait:false))
+                    details(inlinePane(geo.size,expandedHeight:0,singleColumn:false))
                         .frame(width:min(CGFloat(tabletPolicy.infoMaxWidthDp),infoWidth))
                 }
             }
@@ -3031,8 +3061,8 @@ struct DetailPlayer: View {
             expanded.toggle()
         case .theater:
             guard !expanded else { return }
+            // Preserve the current collapse fraction when theater changes height.
             theater.toggle()
-            inlinePlayer.expand(engine:engine,reduced:reduceReturnMotion || steadyPlayer)
             engine.showFeedback(.message(theater ? "影院模式" : "普通模式","rectangle.expand.vertical"))
         case .screenshot:
             guard capturing == nil else { return }
@@ -3692,16 +3722,18 @@ struct DetailPlayer: View {
               warmDiscussion.subject == Subject(id:String(entry.aid),type:1) else { return nil }
         return warmDiscussion
     }
-    private func inlinePane(_ size:CGSize,expandedHeight:CGFloat,portrait:Bool) -> InlinePlayerPane {
+    private func inlinePane(_ size:CGSize,expandedHeight:CGFloat,singleColumn:Bool) -> InlinePlayerPane {
+        let compact = inlinePresentation.compact(width:Double(size.width),height:Double(size.height),
+            expanded:Double(expandedHeight),paused:inlinePaused,section:area)
         let viewport = InlineViewport(key:entry.key + library.historyScope.session.uuidString,
             width:Double(size.width),height:Double(size.height),expanded:Double(expandedHeight),
-            enabled:canFold,visible:portrait && !expanded)
+            enabled:canFold,visible:singleColumn && !expanded && !engine.inFullScreen,compact:compact)
         return InlinePlayerPane(motion:inlinePlayer,layout:viewport,engine:engine,
                                 reduced:reduceReturnMotion || steadyPlayer)
     }
     private func details(_ pane:InlinePlayerPane) -> some View {
         VStack(spacing:0) {
-            controlBar
+            controlBar(covered:pane.folded)
                 .onGeometryChange(for:CGFloat.self) { $0.frame(in:.global).maxY } action: { detailStartY = $0 }
             Divider()
             InlineScrollingContent(pane:pane,tracker:DiscussionPosition(memory:currentDiscussion,section:area,
@@ -3970,6 +4002,7 @@ struct DetailPlayer: View {
         guard relatedRoute == nil,engine.detailConfirmed,let parent = engine.source,
               let row = related.firstIndex(where:{ $0.key == child.key }),!engine.inPictureInPicture else { return }
         readingSession.selectRow(child.key,y:departure.scrollY,current:readingScope)
+        inlinePlayer.holdForNavigation()
         departure.select(child,row:row,parent:parent,session:library.historyScope)
         restoreScroll = nil
         relatedRoute = child
@@ -4010,7 +4043,7 @@ struct DetailPlayer: View {
         }.accessibilityAddTraits(area == id ? .isSelected : [])
             .accessibilityIdentifier("pai-tab-\(id)")
     }
-    private var controlBar: some View {
+    private func controlBar(covered:Bool) -> some View {
         HStack(spacing: 12) {
             if !engine.live {
                 pageTab("简介",0)
@@ -4037,6 +4070,10 @@ struct DetailPlayer: View {
                 }.foregroundStyle(danmaku ? Color.accentColor : Color.secondary).accessibilityLabel(danmaku ? "关闭弹幕" : "开启弹幕")
                 if !custom { RateAction(engine:engine) }
             }
+            if !covered { playbackSettingsMenu }
+        }.padding(.horizontal,14).font(.subheadline)
+    }
+    private var playbackSettingsMenu:some View {
             Menu {
                 SessionBackgroundControls(engine:engine)
                 if engine.canRequestPicture {
@@ -4096,7 +4133,6 @@ struct DetailPlayer: View {
                 TimerAction(engine: engine)
                 if let url = entry.link { Link("在哔哩哔哩打开", destination: url) }
             } label: { Image(systemName: "slider.horizontal.3").frame(width: 32,height: 40) }.accessibilityLabel("播放设置")
-        }.padding(.horizontal,14).font(.subheadline)
     }
     @AppStorage("videoDetailShowOwnerFollow") private var showOwnerFollow = true
     @ViewBuilder private var ownerFollow:some View {

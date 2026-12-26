@@ -6,9 +6,11 @@ struct InlineViewport:Hashable {
     let key:String
     let width,height,expanded:Double
     let enabled,visible:Bool
+    var compact = InlinePresentationPolicy.bar
     var range:Double {
-        guard enabled,visible,expanded.isFinite,width > 0,height > 0 else { return 0 }
-        return max(0,expanded - 58)
+        guard enabled,visible,expanded.isFinite,width.isFinite,height.isFinite,width > 0,height > 0,
+              compact.isFinite,compact >= 0 else { return 0 }
+        return max(0,expanded - compact)
     }
     static func toolbar(_ progress:Double) -> Double { min(1,max(0,(progress-0.55)/0.45)) }
     static func scrim(_ progress:Double) -> Double { min(1,max(0,progress))*0.42 }

@@ -71,6 +71,12 @@ import SwiftUI
             engine.settledInlinePlayer(collapsed:collapsed,command:captured)
         }
     }
+    // Invalidate a pending snap before pushing a related detail. The old
+    // completion must not pause or resume the player now owned by that page.
+    func holdForNavigation() {
+        travel.interrupt()
+        command = nil
+    }
     func expand(engine:Transport,reduced:Bool) {
         let key = engine.currentInlineCommand
         withAnimation(reduced ? nil : .easeOut(duration:0.18)) {
@@ -90,7 +96,11 @@ import SwiftUI
     var travel:Double { motion.visible.display(layout) }
     var progress:Double { layout.range > 0 ? travel/layout.range : 0 }
     var remaining:Double { max(0,layout.range-travel) }
-    var folded:Bool { layout.range > 10 && remaining <= 10 }
+    var toolbar:InlinePresentationPolicy.Stage {
+        InlinePresentationPolicy.stage(progress:progress,compact:layout.compact,
+                                       blocked:!layout.visible || !layout.enabled)
+    }
+    var folded:Bool { toolbar == .covered }
 }
 
 // Reserve the entire travel inside the scroll view. Its viewport height remains

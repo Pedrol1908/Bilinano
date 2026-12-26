@@ -1047,6 +1047,7 @@ private final class StereoTap {
         }
     }
     func discardInlinePause() { invalidateFoldPause() }
+    var autoPausedByInlineCollapse:Bool { foldOwner != nil && foldOwner == currentInlineCommand }
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {

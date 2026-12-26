@@ -1041,15 +1041,45 @@ struct PlayerSurface: View {
     }
 }
 
-struct FoldedPlayer: View {
+struct FoldedPlayer<Settings:View>: View {
     let engine: Transport
     let unfold: () -> Void
     let close: () -> Void
+    let home: () -> Void
+    @ViewBuilder let settings: () -> Settings
+    private var action:InlinePresentationPolicy.Action {
+        if engine.dlna.active { return engine.surfaceWillPause ? .pause : .resume }
+        return InlinePresentationPolicy.action(willPause:engine.surfaceWillPause,
+            position:engine.surfaceClock,duration:engine.surfaceDuration)
+    }
+    private var playLabel:String {
+        switch action {
+        case .pause:return "暂停"
+        case .resume:return "继续播放"
+        case .replay:return "重新播放"
+        case .start:return "立即播放"
+        }
+    }
+    private func perform(_ session:UUID?,key:String?) {
+        guard let key,key == engine.source?.key,session == engine.dlna.sessionID,
+              engine.ready,!engine.controlsLocked,!engine.storySwitching,engine.storyPrompt == nil,
+              !engine.inPictureInPicture,!engine.requestingPicture,!engine.inFullScreen else { return }
+        if session != nil || action == .pause {
+            engine.surfaceToggle(session:session)
+        } else {
+            // This explicit command owns playback. Expansion must not also
+            // issue a delayed automatic resume for the previous fold.
+            engine.discardInlinePause()
+            unfold()
+            engine.play()
+        }
+    }
     var body: some View {
         let session = engine.dlna.sessionID
         let key = engine.source?.key
-        HStack(spacing:12) {
-            Button(action:close) { Image(systemName:"chevron.left").frame(width:26,height:44) }.accessibilityLabel("返回")
+        HStack(spacing:3) {
+            Button(action:close) { Image(systemName:"chevron.backward").frame(width:44,height:44) }.accessibilityLabel("返回")
+            Button(action:home) { Image(systemName:"house").frame(width:44,height:44) }.accessibilityLabel("首页")
             Button(action:unfold) {
                 HStack {
                     Image(systemName:"chevron.down")
@@ -1063,15 +1093,18 @@ struct FoldedPlayer: View {
                     Spacer()
                 }.contentShape(Rectangle())
             }.accessibilityLabel("展开播放器").accessibilityIdentifier("pai-unfold")
-            Button {
-                guard key == engine.source?.key else { return }
-                engine.surfaceToggle(session:session)
-            } label: {
-                Image(systemName:engine.surfaceWillPause ? "pause.fill" : "play.fill").frame(width:44,height:44)
-            }.accessibilityLabel(engine.surfaceWillPause ? "暂停" : "播放").accessibilityIdentifier("pai-fold-play")
-                .disabled(session != nil && engine.dlna.busy)
-        }.buttonStyle(.plain).padding(.horizontal,14).frame(maxHeight:.infinity)
-            .background(Color.canvas)
+            Button { perform(session,key:key) } label: {
+                Image(systemName:action == .pause ? "pause.fill" : (action == .replay ? "arrow.counterclockwise" : "play.fill"))
+                    .frame(width:44,height:44)
+            }
+            .accessibilityLabel(playLabel).accessibilityIdentifier("pai-fold-play")
+            .disabled(session != nil && engine.dlna.busy)
+            settings().frame(width:44,height:44)
+        }
+        .buttonStyle(.plain).padding(.horizontal,6)
+        .frame(height:InlinePresentationPolicy.bar)
+        .background(Color.canvas)
+        .frame(maxHeight:.infinity,alignment:.top)
     }
 }
 
