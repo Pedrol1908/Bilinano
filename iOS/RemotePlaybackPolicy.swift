@@ -2,6 +2,96 @@
 // iOS delivers a completed command, without the Android key-down/key-up pair.
 import Foundation
 
+// MonoDownmixAudioSink + LoudnessNormalizationAudioProcessor. Keep a single
+// block's gain across both planes. No heap buffers, locks or dispatch in render.
+struct StereoPCM {
+    struct Mode:Equatable,Sendable {
+        var mono = false
+        var normalize = false
+        var enabled:Bool { mono || normalize }
+        static let monoKey = "playerMonoDownmix"
+        static let normalizeKey = "playerLoudnessNormalization"
+        static func read(_ defaults:UserDefaults = .standard) -> Self {
+            Self(mono:defaults.bool(forKey:monoKey),normalize:defaults.bool(forKey:normalizeKey))
+        }
+    }
+    struct Startup {
+        private var last:Double?
+        private var played = 0.0
+        mutating func expired(status:Int,time:Double,playing:Bool) -> Bool {
+            if status < 0 { return true }
+            if status > 0 { self = Self(); return false }
+            guard playing,time.isFinite,time >= 0 else { last = nil; return false }
+            defer { last = time }
+            guard let last else { return false }
+            let delta = time-last
+            if delta > 0,delta < 2 { played += delta }
+            return played >= 4
+        }
+    }
+    let mode:Mode
+    private(set) var gain:Float = 1
+    init(_ mode:Mode) { self.mode = mode }
+    static func allowed(_ url:URL?,live:Bool,external:Bool) -> Bool {
+        guard !live,!external,let url,url.isFileURL || url.scheme == "https" else { return false }
+        return ["mp4","m4a","m4s","mov","aac","flac"].contains(url.pathExtension.lowercased())
+    }
+    private mutating func adjust(_ power:Double,_ frames:Int) {
+        let rms = Float(sqrt(power/(Double(frames)*2)))
+        if rms.isFinite,rms > 0.0001 {
+            let target:Float = min(2.4,max(0.4,0.1/rms))
+            gain += (target-gain)*0.08
+        }
+    }
+    // The caller checks buffer lengths and packing before binding the pointers.
+    mutating func render(_ a:UnsafeMutablePointer<Int16>,_ b:UnsafeMutablePointer<Int16>,frames:Int,step:Int) {
+        guard frames > 0,mode.enabled else { return }
+        var sum = 0.0
+        for frame in 0..<frames {
+            let i = frame*step
+            if mode.mono {
+                let sample = Int16((Int(a[i])+Int(b[i]))/2)
+                a[i] = sample
+                b[i] = sample
+            }
+            if mode.normalize {
+                let l = Double(a[i])/32768,r = Double(b[i])/32768
+                sum += l*l+r*r
+            }
+        }
+        guard mode.normalize else { return }
+        adjust(sum,frames)
+        for frame in 0..<frames {
+            let i = frame*step
+            a[i] = Int16(clamping:Int(Float(a[i])*gain))
+            b[i] = Int16(clamping:Int(Float(b[i])*gain))
+        }
+    }
+    mutating func render(_ a:UnsafeMutablePointer<Float>,_ b:UnsafeMutablePointer<Float>,frames:Int,step:Int) {
+        guard frames > 0,mode.enabled else { return }
+        var sum = 0.0
+        for frame in 0..<frames {
+            let i = frame*step
+            let left:Float = a[i].isFinite ? a[i] : 0
+            let right:Float = b[i].isFinite ? b[i] : 0
+            let mono = left*0.5 + right*0.5
+            a[i] = mode.mono ? mono : left
+            b[i] = mode.mono ? mono : right
+            if mode.normalize {
+                let l = Double(a[i]),r = Double(b[i])
+                sum += l*l+r*r
+            }
+        }
+        guard mode.normalize else { return }
+        adjust(sum,frames)
+        for frame in 0..<frames {
+            let i = frame*step
+            a[i] = min(1,max(-1,a[i]*gain))
+            b[i] = min(1,max(-1,b[i]*gain))
+        }
+    }
+}
+
 // BluetoothDisconnectRewindTracker. No device identifier is persisted.
 // A route change can pause, but it never starts playback on a different output.
 struct BluetoothPlaybackResume {

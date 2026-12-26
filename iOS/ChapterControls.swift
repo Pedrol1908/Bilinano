@@ -167,6 +167,74 @@ struct PlayerHeaderOptions:DynamicProperty {
     var visible:Set<PlayerHeaderItem> { Set(PlayerHeaderItem.allCases.filter { binding($0).wrappedValue }) }
 }
 
+struct FullscreenMenuEditor:View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(FullscreenMenu.key) private var stored = ""
+    @State private var original:FullscreenMenu
+    @State private var draft:FullscreenMenu
+    @State private var discarding = false
+    init() {
+        let current = FullscreenMenu.read(UserDefaults.standard.string(forKey:FullscreenMenu.key) ?? "") ?? FullscreenMenu()
+        _original = State(initialValue:current)
+        _draft = State(initialValue:current)
+    }
+    private var dirty:Bool { original != draft }
+    private func row(_ item:FullscreenMenu.Item) -> some View {
+        let slot = (draft.order.firstIndex(of:item) ?? 0) + 1
+        return HStack {
+            Text(item.title)
+            Spacer()
+            Text(String(slot)).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children:.combine)
+        .accessibilityLabel(Text(item.title))
+        .accessibilityValue(Text("第 \(slot) 项，共 \(draft.order.count) 项"))
+        .accessibilityAction(named:Text("上移")) { draft.shift(item,up:true) }
+        .accessibilityAction(named:Text("下移")) { draft.shift(item,up:false) }
+        .accessibilityIdentifier("fullscreen-menu-" + item.rawValue)
+    }
+    var body:some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("画质位置",selection:$draft.quality) {
+                        Text("底栏和更多").tag(FullscreenMenu.Position.both)
+                        Text("仅底栏").tag(FullscreenMenu.Position.bottom)
+                        Text("仅更多").tag(FullscreenMenu.Position.more)
+                    }.accessibilityIdentifier("fullscreen-quality-position")
+                    Picker("倍速位置",selection:$draft.speed) {
+                        Text("仅底栏").tag(FullscreenMenu.Position.bottom)
+                        Text("仅更多").tag(FullscreenMenu.Position.more)
+                    }.accessibilityIdentifier("fullscreen-speed-position")
+                } footer: {
+                    Text("仅调整全屏底栏与顶栏更多菜单。底栏空间不足时，画质和倍速会移到顶栏更多菜单。右侧播放设置保留独立入口。")
+                }
+                Section {
+                    ForEach(draft.order,id:\.self) { row($0) }
+                        .onMove { draft.move($0,to:$1) }
+                } header: { Text("拖动调整顺序") } footer: { Text("菜单只显示当前可用的操作。顶栏溢出的按钮按原顺序一起移动。") }
+                Button("恢复默认顺序和位置") { draft = FullscreenMenu() }.disabled(draft == FullscreenMenu())
+            }
+            .environment(\.editMode,.constant(.active))
+            .navigationTitle("全屏更多菜单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button("取消") { if dirty { discarding = true } else { dismiss() } }
+                }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("保存") { stored = draft.encoded; original = draft; dismiss() }
+                        .disabled(!dirty).accessibilityIdentifier("fullscreen-menu-save")
+                }
+            }
+            .alert("放弃未保存的修改？",isPresented:$discarding) {
+                Button("继续编辑",role:.cancel) {}
+                Button("放弃修改",role:.destructive) { dismiss() }
+            }
+        }.interactiveDismissDisabled(dirty)
+    }
+}
+
 struct PlayerHeaderSettings:View {
     private var options = PlayerHeaderOptions()
     private func toggles(_ items:[PlayerHeaderItem]) -> some View {
@@ -211,6 +279,7 @@ struct PlayerChromeSettings:View {
 }
 
 struct PlaybackGestures: View {
+    @State private var editMoreMenu = false
     @AppStorage("chapterPosition") private var position = 1
     @AppStorage("paiSurface") private var custom = true
     @AppStorage("playerGlass") private var glassFeedback = true
@@ -276,6 +345,8 @@ struct PlaybackGestures: View {
                             ForEach(PhoneExpansion.allCases,id:\.rawValue) { Text($0.label).tag($0.rawValue) }
                         }
                     }
+                    Button("全屏更多菜单") { editMoreMenu = true }
+                        .sheet(isPresented:$editMoreMenu) { FullscreenMenuEditor() }
                     NavigationLink("全屏顶部按钮") { PlayerHeaderSettings() }
                     Toggle("全屏显示上滑推荐入口",isOn:$drawerHint)
                     Picker("片尾下一条提示",selection:$nextPrompt) {

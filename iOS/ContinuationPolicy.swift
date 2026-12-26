@@ -965,6 +965,59 @@ struct CreatorBroadcastCache {
     }
 }
 
+// VideoCatalogRepository.getCreatorCardStats + OwnerDecoratedAvatar.
+// A verified role takes the avatar corner. The owner's separate live-room
+// button stays next to the name, so it never replaces or covers this mark.
+struct CreatorAppearance:Equatable,Sendable {
+    enum Mark:String,Sendable {
+        case personal = "个人认证",organization = "机构认证",vip = "大会员"
+    }
+    let owner:Int
+    let mark:Mark?
+    let annual:Bool
+    let pendant:URL?
+    var description:String {
+        var words:[String] = []
+        if let mark,mark != .vip || !annual { words.append(mark.rawValue) }
+        if annual { words.append("年度大会员") }
+        return words.joined(separator:"，")
+    }
+    // Card imagery is public. Keep protocol-relative Bilibili CDN paths
+    // working while rejecting credentials, custom ports and look-alike hosts.
+    static func image(_ path:String) -> URL? {
+        guard path.utf8.count <= 2048,let url = path.trimmed.secureURL,
+              let host = url.host?.lowercased(),url.port == nil || url.port == 443,
+              url.fragment == nil,url.path.count > 1,
+              ["hdslb.com","biliimg.com","bilibili.com"].contains(where:{ host == $0 || host.hasSuffix("."+$0) })
+        else { return nil }
+        return url
+    }
+    static func card(_ data:Wire,owner:Int) -> Self? {
+        Self(data["card"],owner:owner,card:true)
+    }
+    static func staff(_ row:Wire,owner:Int) -> Self? {
+        Self(row,owner:owner,card:false)
+    }
+    static func current(_ card:Self?,fallback:Self?,owner:Int) -> Self? {
+        if let card,card.owner == owner { return card }
+        return fallback?.owner == owner ? fallback : nil
+    }
+    private init?(_ row:Wire,owner:Int,card:Bool) {
+        guard owner > 0,row["mid"].actionCount.intValue == owner else { return nil }
+        self.owner = owner
+        let active = (row["vip"]["status"].actionCount.intValue ?? 0) > 0
+        annual = active && row["vip"]["type"].actionCount.intValue == 2
+        let type = row[card ? "Official" : "official"]["type"].actionCount
+        // Wire.int defaults to zero. Here zero is an actual personal
+        // verification, so never coerce an absent or malformed role to zero.
+        if type.intValue == 0 { mark = .personal }
+        else if type.intValue == 1 { mark = .organization }
+        else if active,type.kind == .missing || type.kind == .negative { mark = .vip }
+        else { mark = nil }
+        pendant = card ? Self.image(row["pendant"]["image"].text) : nil
+    }
+}
+
 enum VideoInfoPolicy {
     static func initialExpanded(hasDescription: Bool, hasTags: Bool, defaultExpanded: Bool) -> Bool { defaultExpanded && (hasDescription || hasTags) }
     static func ownerStats(followers: Int?, videos: Int?, format: (Int) -> String = { String($0) }) -> [String] {

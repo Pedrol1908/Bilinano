@@ -6,6 +6,99 @@ import AVFAudio
 import MediaPlayer
 import Network
 
+import AVFoundation
+import AudioToolbox
+import MediaToolbox
+import Synchronization
+
+// Each tap owns one processor. Its mutable sample state is accessed only by
+// MediaToolbox. The UI observes an atomic flag, never the backing buffers.
+private final class StereoTap {
+    private var pcm:StereoPCM
+    private var layout:AudioStreamBasicDescription?
+    private let state = Atomic<Int>(0)
+    private let running = Atomic<Bool>(true)
+    init(_ mode:StereoPCM.Mode) { pcm = StereoPCM(mode) }
+    var status:Int { state.load(ordering:.relaxed) }
+    func disable() { running.store(false,ordering:.releasing) }
+    private static func instance(_ tap:MTAudioProcessingTap) -> StereoTap {
+        Unmanaged<StereoTap>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    }
+    private func prepare(_ f:AudioStreamBasicDescription) {
+        layout = nil
+        // MediaToolbox may prepare the same tap again after a flush or
+        // sample-rate change. Keep the gain reached by the previous block.
+        let flags = f.mFormatFlags
+        let planar = flags & kAudioFormatFlagIsNonInterleaved != 0
+        let floating = flags & kAudioFormatFlagIsFloat != 0
+        guard f.mFormatID == kAudioFormatLinearPCM,f.mChannelsPerFrame == 2,
+              flags & kAudioFormatFlagIsBigEndian == 0,flags & kAudioFormatFlagIsPacked != 0,
+              floating ? f.mBitsPerChannel == 32 : (f.mBitsPerChannel == 16 && flags & kAudioFormatFlagIsSignedInteger != 0),
+              f.mBytesPerFrame == (f.mBitsPerChannel/8)*(planar ? 1 : 2) else {
+            state.store(-1,ordering:.relaxed)
+            return
+        }
+        layout = f
+        state.store(0,ordering:.relaxed)
+    }
+    private func process(_ list:UnsafeMutablePointer<AudioBufferList>,frames:Int) {
+        guard frames > 0,frames <= 1_048_576,running.load(ordering:.acquiring),let layout else { return }
+        let planar = layout.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
+        let buffers = UnsafeMutableAudioBufferListPointer(list)
+        let bytes = Int(layout.mBitsPerChannel)/8
+        let step = planar ? 1 : 2
+        let needed = frames*step*bytes
+        guard buffers.count == (planar ? 2 : 1),Int(buffers[0].mNumberChannels) == step,
+              Int(buffers[0].mDataByteSize) >= needed,let left = buffers[0].mData,
+              Int(bitPattern:left) % bytes == 0 else { state.store(-1,ordering:.relaxed); return }
+        let right:UnsafeMutableRawPointer
+        if planar {
+            guard buffers[1].mNumberChannels == 1,Int(buffers[1].mDataByteSize) >= needed,
+                  let second = buffers[1].mData,second != left,Int(bitPattern:second) % bytes == 0 else {
+                state.store(-1,ordering:.relaxed)
+                return
+            }
+            right = second
+        } else { right = left.advanced(by:bytes) }
+        if bytes == 4 {
+            pcm.render(left.assumingMemoryBound(to:Float.self),right.assumingMemoryBound(to:Float.self),frames:frames,step:step)
+        } else {
+            pcm.render(left.assumingMemoryBound(to:Int16.self),right.assumingMemoryBound(to:Int16.self),frames:frames,step:step)
+        }
+        state.store(1,ordering:.relaxed)
+    }
+    func create() -> MTAudioProcessingTap? {
+        let retained = Unmanaged.passRetained(self)
+        var callbacks = MTAudioProcessingTapCallbacks(
+            version:kMTAudioProcessingTapCallbacksVersion_0,clientInfo:retained.toOpaque(),
+            init:{ _,info,storage in storage.pointee = info },
+            finalize:{ tap in
+                Unmanaged<StereoTap>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
+            },prepare:{ tap,_,format in
+                StereoTap.instance(tap).prepare(format.pointee)
+            },unprepare:{ tap in
+                let value = StereoTap.instance(tap)
+                value.layout = nil
+                value.state.store(0,ordering:.relaxed)
+            },process:{ tap,count,_,buffers,frames,flags in
+                let result = MTAudioProcessingTapGetSourceAudio(tap,count,buffers,flags,nil,frames)
+                guard result == noErr,frames.pointee >= 0,frames.pointee <= count else {
+                    frames.pointee = 0
+                    flags.pointee = .init()
+                    StereoTap.instance(tap).state.store(-2,ordering:.relaxed)
+                    return
+                }
+                guard frames.pointee > 0 else { return } // retain the end-of-stream flags
+                StereoTap.instance(tap).process(buffers,frames:frames.pointee)
+            })
+        var tap:Unmanaged<MTAudioProcessingTap>?
+        let status = MTAudioProcessingTapCreate(kCFAllocatorDefault,&callbacks,
+            kMTAudioProcessingTapCreationFlag_PostEffects,&tap)
+        guard status == noErr,let tap else { retained.release(); return nil }
+        return tap.takeRetainedValue()
+    }
+}
+
 @MainActor @Observable final class Transport {
     private struct AudioChoiceState: Equatable { let request:Int; let sound:Streams.Sound? }
     private(set) var player = AVPlayer()
@@ -1664,6 +1757,7 @@ import Network
         return true
     }
     private func updateRoute(_ session:AVAudioSession) {
+        removeStereoTap()
         lastAudioOutput = Self.bluetoothRoute(session.currentRoute)
         // Use only a route class, never a personal device name or identifier.
         let port = session.currentRoute.outputs.first?.portType
@@ -2305,7 +2399,108 @@ import Network
         failureTokens.append(observer)
     }
 
+    @ObservationIgnored private var stereoTask:Task<Void,Never>?
+    @ObservationIgnored private var stereoGeneration = UUID()
+    @ObservationIgnored private var stereoTap:StereoTap?
+    @ObservationIgnored private var stereoProcessor:MTAudioProcessingTap?
+    @ObservationIgnored private weak var stereoItem:AVPlayerItem?
+    @ObservationIgnored private var stereoMode = StereoPCM.Mode()
+    @ObservationIgnored private var stereoStartup = StereoPCM.Startup()
+    private(set) var stereoMessage = ""
+    private func removeStereoTap() {
+        stereoTask?.cancel()
+        stereoTask = nil
+        stereoGeneration = UUID()
+        stereoStartup = StereoPCM.Startup()
+        stereoTap?.disable()
+        if let item = stereoItem,let tap = stereoProcessor,
+           let params = item.audioMix?.inputParameters,params.count == 1,params.first?.audioTapProcessor === tap {
+            item.audioMix = nil
+        }
+        stereoItem = nil
+        stereoProcessor = nil
+        stereoTap = nil
+        stereoMode = StereoPCM.Mode()
+        if !stereoMessage.isEmpty { stereoMessage = "" }
+    }
+    private var stereoAllowed:Bool {
+        guard let library,ready,error == nil,ownsMute(library),!library.privacy.locked,
+              !live,!usingProjection,!player.isExternalPlaybackActive else { return false }
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        return !outputs.isEmpty && !outputs.contains { $0.portType == .airPlay || $0.portType == .HDMI }
+    }
+    func refreshStereo() {
+        let mode = StereoPCM.Mode.read()
+        guard mode.enabled else {
+            if stereoItem != nil || !stereoMessage.isEmpty { removeStereoTap() }
+            return
+        }
+        guard stereoAllowed,let item = sound.currentItem ?? player.currentItem else {
+            if stereoItem != nil { removeStereoTap() }
+            if stereoMessage != "当前输出使用原声" { stereoMessage = "当前输出使用原声" }
+            return
+        }
+        if item === stereoItem,mode == stereoMode {
+            if let tap = stereoTap {
+                let status = tap.status
+                let output = item === sound.currentItem ? sound : player
+                if stereoStartup.expired(status:status,time:item.currentTime().seconds,
+                    playing:output.timeControlStatus == .playing && pendingSeek == nil && !interruption.active) {
+                    // Leave this item in bypass until the user changes mode,
+                    // the route changes, or the playback engine replaces it.
+                    removeStereoTap()
+                    stereoItem = item
+                    stereoMode = mode
+                    stereoMessage = "当前音频格式使用原声"
+                    return
+                }
+                let message = status == 1 ? "已处理双声道音频" : "等待解码音频"
+                if message != stereoMessage { stereoMessage = message }
+            }
+            return
+        }
+        removeStereoTap()
+        guard item.status == .readyToPlay else { return }
+        stereoItem = item
+        stereoMode = mode
+        guard let asset = item.asset as? AVURLAsset,item.audioMix == nil,
+              StereoPCM.allowed(asset.url,live:live,external:usingProjection) else {
+            stereoMessage = "当前媒体使用原声"
+            return
+        }
+        stereoMessage = "正在检查音轨"
+        let token = stereoGeneration,visit = iteration,pair = failurePair
+        stereoTask = Task { @MainActor [weak self,weak item] in
+            do {
+                let restricted = try await asset.load(.hasProtectedContent)
+                guard !restricted,!Task.isCancelled else { throw CancellationError() }
+                let tracks = try await asset.loadTracks(withMediaType:.audio)
+                guard let self,let item,!Task.isCancelled,self.stereoGeneration == token,
+                      self.iteration == visit,self.failurePair == pair,self.stereoItem === item,
+                      (self.sound.currentItem ?? self.player.currentItem) === item,
+                      self.stereoAllowed,StereoPCM.Mode.read() == mode else { throw CancellationError() }
+                guard tracks.count == 1,let track = tracks.first,item.audioMix == nil,
+                      item.tracks.contains(where:{ $0.isEnabled && $0.assetTrack?.trackID == track.trackID }),
+                      item.status == .readyToPlay else { self.stereoMessage = "当前音轨使用原声"; return }
+                let processor = StereoTap(mode)
+                guard let tap = processor.create() else { self.stereoMessage = "音频处理不可用，继续播放原声"; return }
+                let input = AVMutableAudioMixInputParameters(track:track)
+                input.audioTapProcessor = tap
+                let mix = AVMutableAudioMix()
+                mix.inputParameters = [input]
+                self.stereoTap = processor
+                self.stereoProcessor = tap
+                self.stereoMessage = "等待解码音频"
+                item.audioMix = mix
+            } catch {
+                guard let self,!Task.isCancelled,self.stereoGeneration == token else { return }
+                self.stereoMessage = "无法处理此音轨，继续播放原声"
+            }
+        }
+    }
+
     private func clearFailureObservers() {
+        removeStereoTap()
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
         failurePair = UUID()
@@ -3171,6 +3366,7 @@ import Network
         if offline,pendingSeek != nil || audioSeek != nil,
            inspectLocalSeek(main,now:ProcessInfo.processInfo.systemUptime) { return false }
         if inFullScreen || zoomScale > 1.01 || requestedFlip.enabled || displayedFlip.enabled { applyFrame() }
+        refreshStereo()
         checkWeakPlayback(main)
         if inspectOutput(main) || switchStalledTrack(main) { return false }
         syncVibration()
@@ -4455,6 +4651,7 @@ import Network
         #endif
     }
     private func resetPlayback(keepingPicture:Bool = false) {
+        removeStereoTap()
         stopWeakPlayback()
         cachedAdvance?.cancel(); cachedAdvance = nil
         cancelPreheat()

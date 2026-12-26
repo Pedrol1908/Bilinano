@@ -3141,6 +3141,80 @@ check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.updates,pinn
 check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.unread,pinned:[],hidden:[1,46],showHidden:false,living:[45],activity:authorReadProbe).map(\.id) == [33,45],"hide self and prefer unread over live in updates-only sorting")
 check(FollowedAuthor.sorted(authorListProbe,me:authorProbeMe,order:.recent,pinned:[],hidden:[1,46],showHidden:true,living:[45],activity:authorReadProbe).map(\.id) == [1,45,33,46],"reveal hidden users without losing settings")
 
+// MonoDownmixAudioSinkTest + LoudnessNormalizationAudioProcessorTest.
+private func checkStereoPCM() {
+    typealias Mode = StereoPCM.Mode
+    let mono = Mode(mono:true),normalize = Mode(normalize:true)
+    var startup = StereoPCM.Startup()
+    check(!startup.expired(status:0,time:0,playing:false) && !startup.expired(status:0,time:60,playing:true)
+          && !startup.expired(status:0,time:500,playing:true),"pausing or seeking does not consume tap startup time")
+    for tick in 1...3 {
+        check(!startup.expired(status:0,time:500+Double(tick),playing:true),"allow sample delivery to settle")
+    }
+    check(startup.expired(status:0,time:504,playing:true) && !startup.expired(status:1,time:505,playing:true)
+          && startup.expired(status:-2,time:505,playing:false),"silent taps time out and source errors bypass immediately")
+    check(!Mode().enabled && mono.enabled && normalize.enabled,"each PCM stage defaults to off")
+    let mp4 = URL(fileURLWithPath:"/offline/a.mp4")
+    check(StereoPCM.allowed(mp4,live:false,external:false) &&
+          StereoPCM.allowed(URL(string:"https://example.invalid/x.m4s?key=a"),live:false,external:false),
+          "file-backed MP4 and progressive audio use the already loaded asset")
+    check(!StereoPCM.allowed(mp4,live:true,external:false) && !StereoPCM.allowed(mp4,live:false,external:true) &&
+          !StereoPCM.allowed(URL(string:"https://example.invalid/x.m3u8"),live:false,external:false),
+          "do not install a tap on live streams, HLS or external playback")
+    var p = StereoPCM(mono)
+    var integers:[Int16] = [3000,-1000,500,500,.min,.max,.max,.max,.min,.min,27]
+    integers.withUnsafeMutableBufferPointer { data in
+        guard let base = data.baseAddress else { return }
+        p.render(base,base.advanced(by:1),frames:data.count/2,step:2)
+    }
+    check(integers == [1000,1000,500,500,0,0,.max,.max,.min,.min,27],
+          "mono widens signed samples, rounds toward zero and ignores an unmatched tail")
+    var left:[Float] = [1,0.25,-1],right:[Float] = [-1,0.75,0]
+    left.withUnsafeMutableBufferPointer { l in
+        right.withUnsafeMutableBufferPointer { r in
+            guard let a = l.baseAddress,let b = r.baseAddress else { return }
+            p.render(a,b,frames:3,step:1)
+        }
+    }
+    check(left == [0,0.5,-0.5] && left == right,"independent Float planes downmix before output")
+    var a = StereoPCM(normalize)
+    func block(_ samples:[Float]) -> [Float] {
+        var values = samples
+        values.withUnsafeMutableBufferPointer { data in
+            guard let base = data.baseAddress else { return }
+            a.render(base,base.advanced(by:1),frames:data.count/2,step:2)
+        }
+        return values
+    }
+    let quiet = block([0.01,-0.01])
+    check(abs(a.gain-1.112) < 0.00001 && abs(quiet[0]-0.01112) < 0.00001 && quiet[0] == -quiet[1],
+          "both channels use one eight-percent gain step")
+    let before = a.gain
+    check(block([0,0]) == [0,0] && a.gain == before,"silence leaves the previous gain intact")
+    check(block([1,-1]) == [1,-1] && a.gain < before,"clip the amplified sample without corrupting channel polarity")
+    for _ in 0..<200 { _ = block([1,1]) }
+    check(a.gain >= 0.4 && a.gain < 0.401,"loud audio converges toward the minimum gain")
+    var loud = StereoPCM(normalize)
+    func attenuated() -> Int16 {
+        var samples:[Int16] = [26000,26000]
+        samples.withUnsafeMutableBufferPointer { data in
+            guard let p = data.baseAddress else { return }
+            loud.render(p,p.advanced(by:1),frames:1,step:2)
+        }
+        return samples[0]
+    }
+    for _ in 0..<30 { _ = attenuated() }
+    check(attenuated() < 18000 && attenuated() < 18000,"converged attenuation continues on the next signed block")
+    loud = StereoPCM(Mode())
+    check(attenuated() == 26000,"turning off normalization restores the original signed samples")
+    check(block([.nan,.infinity]) == [0,0],"non-finite input cannot corrupt the active gain")
+    a = StereoPCM(Mode(mono:true,normalize:true))
+    check(block([1,-1]) == [0,0] && a.gain == 1,"mono precedes RMS analysis and a new item resets history")
+    a = StereoPCM(Mode())
+    check(block([0.001,-0.2]) == [0.001,-0.2],"disabled processing is transparent")
+}
+checkStereoPCM()
+
 let frameOptions = FrameMode.allCases
 check(frameOptions.count == 9 && frameOptions.allSatisfy { $0.gravity(full:false,pip:false,width:900,height:410,videoWidth:90,videoHeight:160) == .fit },"always fit when returning inline")
 check(frameOptions.allSatisfy { $0.gravity(full:true,pip:true,width:900,height:410,videoWidth:90,videoHeight:160) == .fit },"never force a crop in system picture in picture")
@@ -4249,6 +4323,67 @@ do {
     media.interactive = true
     check(Item.positionURL(media,parts:[],second:1) == nil,"a timestamp cannot identify an interactive story branch")
 }
+// FullscreenMenuCustomizationTest and PlayerMenuEditor. No AVKit or account.
+private func checkFullscreenMenu() throws {
+    typealias Item = FullscreenMenu.Item
+    var menu = FullscreenMenu()
+    let wide = PlayerSurfacePolicy.BottomBar(.center,width:844,largeType:false)
+    let regular = menu.layout(wide,available:true)
+    check(regular.bottomQuality && regular.bottomSpeed && regular.menu.contains(.quality) &&
+          !regular.menu.contains(.speed),"quality defaults to both surfaces and speed to the bottom")
+    check(FullscreenMenu.read("speed,unknown,volume,speed|bottom|more")?.order ==
+          [.speed,.volume] + Item.allCases.filter { $0 != .speed && $0 != .volume },
+          "restore known choices once and append newly supported menu items")
+    check(FullscreenMenu.read("speed|more|both") == nil && FullscreenMenu.read("unknown|both|more") == nil &&
+          FullscreenMenu.read(String(repeating:"x",count:2049)) == nil,"corrupt preferences cannot remove controls")
+    menu.shift(.overflow,up:true)
+    menu.shift(.speed,up:false)
+    check(menu.order == Item.allCases,"moving past either end is a no-op")
+    menu.move(IndexSet(integer:menu.order.count-1),to:0)
+    menu.shift(.quality,up:true)
+    check(menu.order.first == .speed && menu.order.last == .header && Set(menu.order) == Set(Item.allCases),
+          "drag sorting and VoiceOver moves retain every entry")
+    menu.move(IndexSet([0,1]),to:menu.order.count)
+    check(Array(menu.order.suffix(2)) == [.speed,.overflow],"multi-row move preserves relative order")
+    menu.quality = .bottom
+    menu.speed = .bottom
+    let both = menu.layout(wide,available:true)
+    check(both.bottomQuality && both.bottomSpeed && !both.menu.contains(.speed) && !both.menu.contains(.quality),
+          "a wide bar respects bottom-only placements")
+    let compact = menu.layout(.init(.bottom,width:390,largeType:false),available:true)
+    check(!compact.bottomQuality && compact.bottomSpeed && compact.menu.contains(.quality) &&
+          !compact.menu.contains(.speed),"only quality overflows first")
+    for width in [CGFloat(280),844] {
+        let result = menu.layout(.init(.bottom,width:width,largeType:width == 844),available:true)
+        check(!result.bottomQuality && !result.bottomSpeed && result.menu == menu.order,
+              "small widths and accessibility sizes never make either action unreachable")
+    }
+    menu.speed = .more
+    menu.quality = .more
+    let more = menu.layout(wide,available:true)
+    check(!more.bottomQuality && !more.bottomSpeed && more.menu == menu.order,
+          "more-only controls follow the saved order")
+    let missing = menu.layout(wide,available:false)
+    check(!missing.bottomQuality && !missing.menu.contains(.quality) && missing.menu.contains(.speed),
+          "a missing quality ladder cannot hide speed")
+    let suite = "bilipai.fullmenu." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName:suite) else { throw Failure("无法创建菜单偏好测试") }
+    defer { defaults.removePersistentDomain(forName:suite) }
+    defaults.set(menu.encoded,forKey:FullscreenMenu.key)
+    defaults.set(true,forKey:StereoPCM.Mode.monoKey)
+    defaults.set(false,forKey:StereoPCM.Mode.normalizeKey)
+    defaults.set(false,forKey:"weakPlaybackPrompt")
+    defaults.set(MediaButtonMode.smart.rawValue,forKey:MediaButtonMode.key)
+    defaults.set("private-stats",forKey:"weakPlayback.wifi")
+    let saved = try ConfigProfile.inspect(ConfigProfile.make(defaults))
+    check(saved[StereoPCM.Mode.monoKey] as? Bool == true && saved[StereoPCM.Mode.normalizeKey] as? Bool == false &&
+          saved["weakPlaybackPrompt"] as? Bool == false && saved[MediaButtonMode.key] as? String == MediaButtonMode.smart.rawValue &&
+          saved["weakPlayback.wifi"] == nil,"export media preferences without per-network learning history")
+    check(FullscreenMenu.read(saved[FullscreenMenu.key] as? String ?? "") == menu,
+          "fullscreen layout survives saving and profile export/import")
+}
+try checkFullscreenMenu()
+
 private func checkPlayerChrome() throws {
     typealias Progress = PlayerSurfacePolicy.BottomProgress
     func placement(_ width:Double = 390,_ height:Double = 220,expanded:Bool = false,
@@ -5318,6 +5453,41 @@ do {
     check(ProfileScroll.parallax(offset:100,height:300) == -35 && ProfileScroll.parallax(offset:1000,height:300) == -135,"profile parallax clamps at 45 percent")
     check(ProfileScroll.parallax(offset:-10,height:300) == 0 && ProfileScroll.parallax(offset:100,height:0) == 0,"profile no pull overshoot")
 }
+
+// VideoInfoSection and UserAvatarCornerMarkTest. Upper-case Official for
+// the card, lower-case official for video staff. Do not infer roles from names.
+private func checkCreatorAppearance() {
+    typealias Look = CreatorAppearance
+    func card(_ official:Any,_ active:Any = 1,_ type:Any = 2,_ mid:Any = "9") -> Look? {
+        let fields:[String:Any] = ["mid":mid,"Official":["type":official],"vip":["status":active,"type":type],
+                                    "pendant":["image":"//i0.hdslb.com/bfs/garb/a.png"]]
+        return Look.card(Wire(["card":fields]),owner:9)
+    }
+    check(card(0)?.mark == .personal && card(1)?.mark == .organization,"verified creator takes priority over VIP")
+    check(card(0)?.annual == true && card(0)?.description == "个人认证，年度大会员",
+          "verification does not cancel annual name color or VoiceOver membership")
+    check(card(-1)?.mark == .vip && card(-1)?.description == "年度大会员","annual member without verification")
+    check(card(-1,1,1)?.mark == .vip && card(-1,1,1)?.annual == false,"monthly VIP uses normal name")
+    check(card(-1,0,2)?.mark == nil && card(-1,0,2)?.annual == false,"expired annual membership is hidden")
+    check(card(5)?.mark == nil && card("unknown")?.mark == nil && card(false)?.mark == nil,
+          "unknown roles and booleans never manufacture verification")
+    check(card(-1,true)?.mark == nil && card(-1,1,true)?.annual == false,"membership fields are integers")
+    check(Look.card(Wire(["card":["mid":9]]),owner:9)?.mark == nil,"missing official type is not personal")
+    check(card(1,1,2,7) == nil && Look.card(Wire(["card":["mid":true]]),owner:1) == nil &&
+          Look.card(Wire(["card":["vip":["status":1]]]),owner:9) == nil,"require the correct numeric owner")
+    let row:[String:Any] = ["mid":9,"official":["type":1],"vip":["type":2,"status":1]]
+    let staff = Look.staff(Wire(row),owner:9)
+    check(staff?.mark == .organization && staff?.annual == true && staff?.pendant == nil,"matching staff fallback")
+    check(Look.current(nil,fallback:staff,owner:9) == staff && Look.current(card(0),fallback:staff,owner:9)?.mark == .personal &&
+          Look.current(card(0),fallback:staff,owner:42) == nil,"fresh card supersedes own staff, never another creator")
+    check(card(0)?.pendant?.absoluteString == "https://i0.hdslb.com/bfs/garb/a.png" &&
+          Look.image("http://i2.biliimg.com/a.webp")?.scheme == "https","normalize official pendant hosts")
+    for path in ["//i0.hdslb.com.example.org/a","https://example.org/a","https://a@i0.hdslb.com/a",
+                 "https://i0.hdslb.com:1234/a","file:///tmp/a","data:image/png,abc","https://i0.hdslb.com/"] {
+        check(Look.image(path) == nil,"reject external or unusable creator image")
+    }
+}
+checkCreatorAppearance()
 
 // VideoInfoDisplayPolicy, VideoInfoSection and RelatedVideoNavigationReturnPolicyTest.
 do {

@@ -21,6 +21,8 @@ struct PlaybackInformationPanel:View {
     @Environment(\.dismiss) private var close
     @State private var copied = false
     @State private var snapshot = PlaybackInformation()
+    @AppStorage(StereoPCM.Mode.monoKey) private var mono = false
+    @AppStorage(StereoPCM.Mode.normalizeKey) private var normalize = false
     @AppStorage(BluetoothPlaybackResume.key) private var rewind = true
     @AppStorage(MediaButtonMode.key) private var mediaKeys = MediaButtonMode.queue.rawValue
     var body:some View {
@@ -44,6 +46,17 @@ struct PlaybackInformationPanel:View {
                     } header: { Text("画面异常") } footer: {
                         Text("出现黑屏、花屏或偏色时，可尝试其他可用编码或公开 MP4。切换编码会更新首选，兼容播放只在本次生效。")
                     }
+                }
+                Section {
+                    Toggle("单耳模式",isOn:$mono).onChange(of:mono) { engine.refreshStereo() }
+                    Toggle("响度均衡",isOn:$normalize).onChange(of:normalize) { engine.refreshStereo() }
+                    if (mono || normalize) && !engine.stereoMessage.isEmpty {
+                        Text(engine.stereoMessage).font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("playback-stereo-state")
+                    }
+                } header: { Text("音频处理") } footer: {
+                    Text("单耳模式把左右声道混合，让两边听到相同内容。响度均衡会调高轻声、降低过响的声音，建议先调低耳机音量。")
+                    Text("仅处理可解码的双声道点播音轨。直播、投屏、受保护内容和不支持的格式使用原声。")
                 }
                 Section {
                     Toggle("蓝牙断开后续播回退",isOn:$rewind)

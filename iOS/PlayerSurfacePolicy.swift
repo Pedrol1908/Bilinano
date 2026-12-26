@@ -237,6 +237,84 @@ enum PlayerHeaderItem:String, CaseIterable, Sendable {
     }
 }
 
+// VideoPlayerMenuEntries, PlayerMenuEditor and PlayerMenuStore. Keep
+// order and both placements in one preference so a draft commits together.
+struct FullscreenMenu:Equatable,Sendable {
+    static let key = "fullscreen_more_menu"
+    enum Item:String,CaseIterable,Sendable {
+        case overflow,chapters,volume,captions = "subtitle_settings",info = "playback_info"
+        case timer = "sleep_timer",transform,chrome = "center_playback",header = "top_bar_items"
+        case quality,speed
+        var title:String {
+            switch self {
+            case .overflow:return "顶栏放不下的按钮"
+            case .chapters:return "章节和待播队列"
+            case .volume:return "静音开关"
+            case .captions:return "字幕与语言"
+            case .info:return "播放信息与同步"
+            case .timer:return "定时关闭"
+            case .transform:return "画面翻转"
+            case .chrome:return "中央播放按钮与细进度条"
+            case .header:return "全屏顶部按钮"
+            case .quality:return "选择清晰度"
+            case .speed:return "播放倍速"
+            }
+        }
+    }
+    enum Position:String,Sendable { case both,bottom,more }
+    private(set) var order = Item.allCases
+    var quality:Position = .both
+    var speed:Position = .bottom
+    var encoded:String {
+        [order.map(\.rawValue).joined(separator:","),quality.rawValue,speed.rawValue].joined(separator:"|")
+    }
+    static func read(_ raw:String) -> Self? {
+        guard raw.utf8.count <= 2048 else { return nil }
+        let fields = raw.components(separatedBy:"|")
+        guard fields.count == 3,let quality = Position(rawValue:fields[1]),
+              let speed = Position(rawValue:fields[2]),speed != .both else { return nil }
+        let known = fields[0].split(separator:",").compactMap { Item(rawValue:String($0)) }
+        guard !known.isEmpty else { return nil }
+        var result = Self()
+        var seen = Set<Item>()
+        result.order = (known + Item.allCases).filter { seen.insert($0).inserted }
+        result.quality = quality
+        result.speed = speed
+        return result
+    }
+    mutating func move(_ source:IndexSet,to destination:Int) {
+        guard let end = source.last,end < order.count,(0...order.count).contains(destination) else { return }
+        let picked = source.map { order[$0] }
+        let target = destination - source.filter { $0 < destination }.count
+        for index in source.reversed() { order.remove(at:index) }
+        order.insert(contentsOf:picked,at:target)
+    }
+    mutating func shift(_ item:Item,up:Bool) {
+        guard let index = order.firstIndex(of:item) else { return }
+        let target = index + (up ? -1 : 1)
+        guard order.indices.contains(target) else { return }
+        order.swapAt(index,target)
+    }
+    struct Layout {
+        let bottomQuality,bottomSpeed:Bool
+        let menu:[Item]
+    }
+    func layout(_ bar:PlayerSurfacePolicy.BottomBar,available:Bool) -> Layout {
+        // BottomBar uses the same thresholds for the top and bottom views.
+        // Overflow always wins over a bottom-only preference.
+        let q = available && quality != .more && !bar.menuActions
+        let s = speed != .more && !bar.menuRate
+        let menu = order.filter { item in
+            switch item {
+            case .quality: return available && (quality == .both || !q)
+            case .speed: return !s
+            default: return true
+            }
+        }
+        return Layout(bottomQuality:q,bottomSpeed:s,menu:menu)
+    }
+}
+
 enum PlayerSurfacePolicy {
     // A single placement owns the transport button. Leave loading feedback
     // in the middle and keep the bottom row usable during rebuffering.

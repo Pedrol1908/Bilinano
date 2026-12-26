@@ -374,11 +374,15 @@ struct WeakPlaybackBanner:View {
 
 struct RateAction: View {
     let engine: Transport
+    var named = false
     @AppStorage("rateOptions") private var options = ""
     var body: some View {
+        let source = engine.source?.key
         Menu {
             ForEach(RateChoices.display(RateChoices.options(options),current:engine.rate), id: \.self) { value in
                 Button {
+                    guard source != nil,engine.source?.key == source,!named || engine.inFullScreen,
+                          engine.ready,!engine.controlsLocked,engine.storyPrompt == nil else { return }
                     engine.speed(value)
                 } label: {
                     if engine.rate == value { Label(String(format: "%g×", value), systemImage: "checkmark") }
@@ -386,8 +390,10 @@ struct RateAction: View {
                 }.disabled(engine.rate == value)
             }
         } label: {
-            Text(String(format: "%g×", engine.rate)).monospacedDigit().fontWeight(.semibold)
-        }.accessibilityLabel("播放倍速")
+            let value = String(format: "%g×", engine.rate)
+            if named { Label("播放倍速 · " + value,systemImage:"speedometer") }
+            else { Text(value).monospacedDigit().fontWeight(.semibold) }
+        }.accessibilityLabel("播放倍速").accessibilityValue(Text(String(format:"%g×",engine.rate)))
     }
 }
 
@@ -812,6 +818,91 @@ private struct DetailEntryClock:UIViewControllerRepresentable {
     }
 }
 
+private struct VideoOwnerName:View {
+    let name:String
+    let appearance:CreatorAppearance?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    var body:some View {
+        let annual = appearance?.annual == true
+        HStack(spacing:3) {
+            Text(name).font(.subheadline.bold()).lineLimit(1)
+                .foregroundStyle(annual && contrast != .increased ?
+                                 Color(pai:scheme == .dark ? 0xD44E7D : 0xFF6699) : Color.primary)
+            if annual && (differentiate || contrast == .increased) {
+                Text("年").font(.caption2.bold()).foregroundStyle(.primary)
+                    .padding(.horizontal,3).overlay { RoundedRectangle(cornerRadius:3).stroke() }
+            }
+        }
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(Text(name))
+        .accessibilityValue(Text(appearance?.description ?? ""))
+    }
+}
+
+private struct VideoOwnerFace:View {
+    let face:URL?
+    let appearance:CreatorAppearance?
+    let allowPendant:Bool
+    let cachedOnly:Bool
+    private struct FaceKey:Equatable {
+        let url:URL?
+        let cachedOnly:Bool
+    }
+    @Environment(\.colorScheme) private var scheme
+    @State private var portrait:(URL,UIImage)?
+    @State private var frameImage:(URL,UIImage)?
+    private var pendant:URL? { allowPendant ? appearance?.pendant : nil }
+    @ViewBuilder private func badge(_ mark:CreatorAppearance.Mark) -> some View {
+        ZStack {
+            Circle().fill(Color.paper)
+            if mark == .vip {
+                Circle().fill(Color(pai:scheme == .dark ? 0xD44E7D : 0xFF6699)).padding(1)
+                Text("大").font(.system(size:9,weight:.bold)).foregroundStyle(.white)
+            } else {
+                Image(systemName:"bolt.fill").font(.system(size:12,weight:.bold))
+                    .foregroundStyle(Color(pai:mark == .personal ? 0xFFCC00 : 0x40C4FF))
+            }
+        }.frame(width:15,height:15)
+    }
+    var body:some View {
+        // Scale the face only after a frame has actually decoded. A failed,
+        // cancelled or stale download must leave a full-size avatar.
+        let frame = frameImage.flatMap { $0.0 == pendant && portrait?.0 == face && face != nil ? $0.1 : nil }
+        let side:CGFloat = frame == nil ? 38 : 38 * 0.72
+        ZStack {
+            Circle().fill(.quaternary)
+                .overlay {
+                    if let portrait,portrait.0 == face {
+                        Image(uiImage:portrait.1).resizable().scaledToFill()
+                    } else {
+                        Image(systemName:"person.fill").font(.body).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width:side,height:side).clipShape(Circle())
+            if let frame { Image(uiImage:frame).resizable().scaledToFit() }
+        }
+        .frame(width:38,height:38)
+        .overlay(alignment:.bottomTrailing) { if let mark = appearance?.mark { badge(mark) } }
+        .frame(width:44,height:44).contentShape(Rectangle())
+        .task(id:FaceKey(url:face,cachedOnly:cachedOnly)) {
+            guard let face else { portrait = nil; return }
+            guard portrait?.0 != face else { return }
+            if let picture = await CardImages.shared.image(face,pixels:128,creator:true,cachedOnly:cachedOnly),!Task.isCancelled {
+                portrait = (face,picture)
+            }
+        }
+        .task(id:pendant) {
+            guard let pendant else { frameImage = nil; return }
+            guard frameImage?.0 != pendant else { return }
+            if let picture = await CardImages.shared.image(pendant,pixels:128,creator:true),!Task.isCancelled {
+                frameImage = (pendant,picture)
+            }
+        }
+    }
+}
+
 struct DetailPlayer: View {
     let item: Media
     var jump: Int? = nil
@@ -988,12 +1079,33 @@ struct DetailPlayer: View {
             .padding(.horizontal,5).padding(.vertical,3)
             .foregroundStyle(.white).background(Color.accentColor,in:.capsule)
     }
+    @State private var ownerCard:CreatorAppearance?
+    private var ownerAppearance:CreatorAppearance? {
+        guard !ownerKey.isEmpty,!library.privacy.locked else { return nil }
+        return CreatorAppearance.current(statsKey == ownerKey ? ownerCard : nil,
+                                         fallback:engine.episodeGuide.creatorAppearance,owner:entry.mid)
+    }
+    @ViewBuilder private var creatorFace:some View {
+        let face = CreatorAppearance.image(entry.avatar)
+        let canLoad = ownsEntry && !hideBroadcast && phase == .active
+        let avatar = VideoOwnerFace(face:library.privacy.locked ? nil : face,
+                                    appearance:ownerAppearance,
+                                    allowPendant:canLoad && face != nil,cachedOnly:!canLoad)
+        if let user = Media.author(entry.mid,entry.name,entry.avatar) {
+            NavigationLink(value:user) { avatar }.buttonStyle(.plain)
+                // The neighbouring name already exposes the same link and its
+                // verification text to VoiceOver. Keep live-room focus separate.
+                .accessibilityHidden(true)
+        } else { avatar.accessibilityHidden(true) }
+    }
     private var creatorRow:some View {
         let visit = broadcastVisit
         return HStack(spacing:5) {
             if let user = Media.author(entry.mid, entry.name, entry.avatar) {
-                NavigationLink(value:user) { Text(entry.name.or("UP 主空间")).font(.subheadline.bold()).lineLimit(1) }
-            } else { Text(entry.name.or("BiliPai")).font(.subheadline.bold()).lineLimit(1) }
+                NavigationLink(value:user) {
+                    VideoOwnerName(name:entry.name.or("UP 主空间"),appearance:ownerAppearance)
+                }.accessibilityIdentifier("pai-video-creator")
+            } else { VideoOwnerName(name:entry.name.or("BiliPai"),appearance:ownerAppearance) }
             if let visit,let display = broadcast,display.visit == visit,case .live = display.status {
                 if let room = display.room(for:visit,author:entry.name) {
                     Button {
@@ -1020,13 +1132,15 @@ struct DetailPlayer: View {
     @State private var statsForOwner:[String] = []
     @State private var statsKey = ""
     private var ownerKey:String {
-        guard engine.detailConfirmed,!engine.offline,entry.episode == 0,entry.mid > 0 else { return "" }
+        guard ownsEntry,phase == .active,!hideBroadcast,engine.detailConfirmed,
+              entry.episode == 0,entry.mid > 0 else { return "" }
         return "\(entry.bv)/\(entry.mid)/\(library.historyScope.session)"
     }
     @State private var coinTarget:ActionTarget?
     @State private var tripleTarget:ActionTarget?
     @State private var pickingCache = false
     @State private var portraitDiscussion = false
+    @State private var editingMoreMenu = false
     @State private var headerSettings = false
     @State private var showingCaptions = false
     @State private var projectionPanel = false
@@ -1499,7 +1613,8 @@ struct DetailPlayer: View {
             let key = ownerKey, mid = entry.mid
             guard !key.isEmpty,key != statsKey else { return }
             if let card = try? await Service.shared.request(.getUserCard,["mid":String(mid),"photo":"false"]),
-               !Task.isCancelled,key == ownerKey {
+               !Task.isCancelled,key == ownerKey,let appearance = CreatorAppearance.card(card,owner:mid) {
+                ownerCard = appearance
                 statsForOwner = VideoInfoPolicy.cardLabels(card,owner:mid)
                 statsKey = key
             }
@@ -1539,8 +1654,11 @@ struct DetailPlayer: View {
     private var headerPanels:some View {
         playbackData
             .sheet(isPresented:$headerSettings) {
-                NavigationStack {
-                    PlayerHeaderSettings().toolbar { Button("完成") { headerSettings = false } }
+                if editingMoreMenu { FullscreenMenuEditor() }
+                else {
+                    NavigationStack {
+                        PlayerHeaderSettings().toolbar { Button("完成") { headerSettings = false } }
+                    }
                 }
             }
             .sheet(isPresented:$portraitDiscussion) {
@@ -1572,8 +1690,10 @@ struct DetailPlayer: View {
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
                       phase == .active,engine.seat.detail == token else { return }
                 headerAction(item)
-            },configure:{
-                guard expanded,acceptsInput,phase == .active else { return }
+            },configure:{ more in
+                guard key == engine.source?.key,session == library.historyScope.session,
+                      expanded,custom,acceptsInput,phase == .active,engine.seat.detail == token else { return }
+                editingMoreMenu = more
                 headerSettings = true
             })
     }
@@ -2301,7 +2421,7 @@ struct DetailPlayer: View {
     private var summary: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Cover(entry.avatar, symbol: "person.fill").frame(width: 38,height: 38).clipShape(Circle())
+                creatorFace
                 VStack(alignment:.leading,spacing:3) {
                     creatorRow
                     if !ownerKey.isEmpty,statsKey == ownerKey,!statsForOwner.isEmpty {

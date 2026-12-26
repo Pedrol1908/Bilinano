@@ -231,7 +231,7 @@ struct PlayerHeaderActions {
     let reactions:VideoResponseState?
     let logged,busy,comments:Bool
     let perform:(PlayerHeaderItem) -> Void
-    let configure:() -> Void
+    let configure:(Bool) -> Void
 }
 
 private struct MirrorMenu:View {
@@ -257,11 +257,46 @@ private struct MirrorMenu:View {
     }
 }
 
+private struct SurfaceQualityMenu:View {
+    let engine:Transport
+    let named:Bool
+    let reveal:() -> Void
+    @MainActor static func available(_ engine:Transport) -> Bool {
+        !engine.qualities.isEmpty && !engine.compatible && !engine.usingProjection && !engine.checkingMP4
+    }
+    var body:some View {
+        if Self.available(engine) {
+            let source = engine.source?.key
+            let title = Pai.quality[engine.quality] ?? "清晰度"
+            Menu {
+                ForEach(engine.qualities,id:\.self) { code in
+                    Button {
+                        guard source != nil,source == engine.source?.key,Self.available(engine),
+                              engine.qualities.contains(code),!named || engine.inFullScreen else { return }
+                        engine.changeQuality(code)
+                        reveal()
+                    } label: {
+                        let text = engine.qualityTitle(code)
+                        if engine.quality == code { Label(text,systemImage:"checkmark") } else { Text(text) }
+                    }
+                }
+            } label: {
+                if named { Label("选择清晰度 · " + title,systemImage:"display") }
+                else {
+                    Text(title).font(.caption.bold()).lineLimit(1)
+                        .minimumScaleFactor(0.7).frame(maxWidth:86,minHeight:34)
+                }
+            }.accessibilityLabel("选择清晰度").accessibilityValue(Text(title))
+        }
+    }
+}
+
 private struct FullPlayerHeader:View {
     let engine:Transport
     let item:Media
     let size:CGSize
     let hasPanel,mini,preferPicture,showing:Bool
+    let ordered:[FullscreenMenu.Item]
     let actions:PlayerHeaderActions
     let exit,reveal,captions,info:() -> Void
     @Environment(\.scenePhase) private var phase
@@ -326,23 +361,36 @@ private struct FullPlayerHeader:View {
                 .accessibilityIdentifier(slot == .comment ? "pai-comments" : slot == .related ? "pai-drawer" : "pai-" + slot.rawValue)
         }
     }
-    private func more(_ layout:PlayerHeaderItem.Layout) -> some View {
-        Menu {
+    @ViewBuilder private func moreItem(_ entry:FullscreenMenu.Item,_ layout:PlayerHeaderItem.Layout) -> some View {
+        switch entry {
+        case .overflow:
             ForEach(layout.menu,id:\.self) { slot in control(slot) }
+        case .chapters:
             if !layout.row.contains(.related),!layout.menu.contains(.related),
                !engine.chapters.isEmpty || (engine.canShowDrawer && !engine.upcoming.items.isEmpty) {
                 Button { reveal(); actions.perform(.related) } label: { Label("章节和待播队列",systemImage:"list.bullet") }
             }
+        case .volume:
             Button { reveal(); engine.setUserMute(!engine.userMuted) } label: {
                 Label(engine.userMuted ? "取消静音" : "静音",systemImage:engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
             }
-            Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
-            Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
-            TimerAction(engine:engine)
-            MirrorMenu(engine:engine)
-            PlayerChromeSettings()
-            Button(action:actions.configure) { Label("全屏顶部按钮",systemImage:"slider.horizontal.3") }
+        case .captions: Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
+        case .info: Button(action:info) { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
+        case .timer: TimerAction(engine:engine)
+        case .transform: MirrorMenu(engine:engine)
+        case .chrome: PlayerChromeSettings()
+        case .header: Button { actions.configure(false) } label: { Label("全屏顶部按钮",systemImage:"slider.horizontal.3") }
+        case .quality: SurfaceQualityMenu(engine:engine,named:true,reveal:reveal)
+        case .speed: RateAction(engine:engine,named:true)
+        }
+    }
+    private func more(_ layout:PlayerHeaderItem.Layout) -> some View {
+        Menu {
+            ForEach(ordered,id:\.self) { moreItem($0,layout) }
+            Button { actions.configure(true) } label: { Label("编辑更多菜单",systemImage:"list.bullet.indent") }
+                .accessibilityIdentifier("pai-edit-more")
         } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
+            .menuOrder(.fixed)
             .accessibilityLabel("更多播放操作")
             .accessibilityIdentifier("pai-top-more")
     }
@@ -511,24 +559,14 @@ struct PlayerSurface: View {
                 .background(.black.opacity(centered ? 0.36 : 0),in:.circle)
         }.labelStyle(.iconOnly).font(.system(size:17,weight:.semibold))
     }
-    @ViewBuilder private var quality: some View {
-        if !engine.qualities.isEmpty && !engine.compatible && !engine.usingProjection && !engine.checkingMP4 {
-            Menu {
-                ForEach(engine.qualities,id:\.self) { code in
-                    Button {
-                        engine.changeQuality(code)
-                        reveal()
-                    } label: {
-                        let text = engine.qualityTitle(code)
-                        if engine.quality == code { Label(text,systemImage:"checkmark") } else { Text(text) }
-                    }
-                }
-            } label: {
-                Text(Pai.quality[engine.quality] ?? "清晰度").font(.caption.bold()).lineLimit(1)
-                    .minimumScaleFactor(0.7).frame(maxWidth:86,minHeight:34)
-            }.accessibilityLabel("选择清晰度")
-        }
+    @AppStorage(FullscreenMenu.key) private var savedMenu = ""
+    private func fullMenu(_ bar:PlayerSurfacePolicy.BottomBar) -> FullscreenMenu.Layout {
+        (FullscreenMenu.read(savedMenu) ?? FullscreenMenu()).layout(bar,available:SurfaceQualityMenu.available(engine))
     }
+    private func fullEntries(_ size:CGSize) -> [FullscreenMenu.Item] {
+        fullMenu(.init(.none,width:size.width,largeType:controlType >= .xxLarge)).menu
+    }
+    private var quality:some View { SurfaceQualityMenu(engine:engine,named:false,reveal:reveal) }
     @ViewBuilder private var partAndBulletActions:some View {
         if engine.episodeGuide.available {
             Button("选集",action:parts).font(.caption.bold()).frame(minHeight:34)
@@ -540,8 +578,9 @@ struct PlayerSurface: View {
         }
     }
     private func bottom(_ placement:PlayerSurfacePolicy.PlayButton,width:CGFloat) -> some View {
-        let bar = PlayerSurfacePolicy.BottomBar(placement,width:width,largeType:controlType.isAccessibilitySize)
-        let hasQuality = !engine.qualities.isEmpty && !engine.compatible && !engine.usingProjection && !engine.checkingMP4
+        let bar = PlayerSurfacePolicy.BottomBar(placement,width:width,largeType:controlType >= .xxLarge)
+        let hasQuality = SurfaceQualityMenu.available(engine)
+        let full = expanded ? fullMenu(bar) : nil
         let elapsed = Format.clock(Int(preview ?? engine.clock))
         let stamp = elapsed + " / " + Format.clock(Int(engine.duration))
         return HStack(spacing:width < 480 ? 4 : 9) {
@@ -564,15 +603,16 @@ struct PlayerSurface: View {
                     if bar.menuActions {
                         if engine.episodeGuide.available { Button("选集",action:parts) }
                         if expanded { Toggle("弹幕",isOn:$danmaku) }
-                        quality
+                        if !expanded { quality }
                     }
-                    if bar.menuRate { RateAction(engine:engine) }
+                    if bar.menuRate,!expanded { RateAction(engine:engine) }
                 } label: { Image(systemName:"slider.horizontal.3").frame(width:40,height:44) }
                     .accessibilityLabel(bar.menuActions ? "进度与播放选项" : "快退和快进")
                     .accessibilityIdentifier("pai-playback-options")
             }
-            if !bar.menuActions { partAndBulletActions; quality }
-            if !bar.menuRate { RateAction(engine:engine).font(.footnote).fixedSize() }
+            if !bar.menuActions { partAndBulletActions }
+            if full?.bottomQuality ?? !bar.menuActions { quality }
+            if full?.bottomSpeed ?? !bar.menuRate { RateAction(engine:engine).font(.footnote).fixedSize() }
             button(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                    expanded ? "退出全屏" : "全屏播放") { if !expanded { portraitAction = false }; expanded.toggle() }
                 .accessibilityIdentifier("pai-expand")
@@ -757,7 +797,7 @@ struct PlayerSurface: View {
             .overlay(alignment:.top) {
                 if expanded {
                     FullPlayerHeader(engine:engine,item:item,size:geo.size,hasPanel:hasPanel,
-                        mini:mini != nil,preferPicture:preferPicture,showing:showing,actions:fullActions,
+                        mini:mini != nil,preferPicture:preferPicture,showing:showing,ordered:fullEntries(geo.size),actions:fullActions,
                         exit:exit,reveal:reveal,captions:captions,info:info)
                         .opacity(showing ? 1 : 0).allowsHitTesting(showing).accessibilityHidden(!showing)
                 }

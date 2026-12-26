@@ -163,6 +163,7 @@ struct EpisodeGuide:Sendable {
     private(set) var published:[Row] = []
     var title = ""
     var intro = ""
+    private(set) var creatorAppearance:CreatorAppearance?
     var team:[Contributor] = []
     var badges:[String] = []
     private var publication:VideoPublication?
@@ -190,6 +191,10 @@ struct EpisodeGuide:Sendable {
         if raw["rights"]["is_cooperation"].yes || !staff.isEmpty { badges.append("联合投稿") }
         if !staff.isEmpty {
             let owner = staff.first { $0["mid"].int == media.mid }
+            if let owner,media.kind == .video,media.episode == 0,
+               !raw["owner"]["mid"].exists || raw["owner"]["mid"].actionCount.intValue == media.mid {
+                creatorAppearance = CreatorAppearance.staff(owner,owner:media.mid)
+            }
             if let author = Media.author(media.mid,media.name,media.avatar) {
                 team.append(Contributor(author:author,role:(owner?["title"].text.trimmed ?? "").or("UP 主")))
             }
