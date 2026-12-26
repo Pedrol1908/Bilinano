@@ -13209,5 +13209,37 @@ func checkVideoPageHeader() {
 }
 checkVideoPageHeader()
 
+
+
+func playbackCDN915() {
+    typealias P = PlaybackCDNSample
+    check(P.valid(status:206,range:"bytes 0-32767/80000",encoding:"identity",length:32768) &&
+          P.valid(status:206,range:"bytes 0-32767/80000",encoding:nil,length:-1),"915 exact bounded transfer")
+    check(!P.valid(status:200,range:"bytes 0-32767/80000",encoding:nil,length:32768) &&
+          !P.valid(status:206,range:"bytes 1-32768/80000",encoding:nil,length:32768) &&
+          !P.valid(status:206,range:"bytes 0-32767/80000",encoding:"gzip",length:32768) &&
+          !P.valid(status:206,range:"bytes 0-32767/80000",encoding:nil,length:48000),"915 no redirect, full body or transformed bytes")
+    let result = P.finish(status:206,http:.h2,received:P.bytes,first:0.125,elapsed:0.25,complete:true)
+    check(result.kbps == 1048 && result.latencyMS == 125 && result.description.contains("HTTP/2"),"915 first data and sample speed")
+    check(P.HTTP.observed("h3") == .h3 && P.HTTP.observed("quic") == nil && P.HTTP.observed(nil) == nil &&
+          P.HTTP.observed("http/1.1") == .h1,"915 report only observed probe protocols")
+    check(P.finish(status:206,http:.h3,received:32767,first:0.1,elapsed:0.2,complete:true).kbps == nil &&
+          P.finish(status:206,http:.h3,received:32768,first:0.1,elapsed:0.2,complete:false).kbps == nil &&
+          P.finish(status:206,http:nil,received:32768,first:nil,elapsed:0.2,complete:true).kbps == nil,
+          "915 no throughput invented on truncated, failed or missing samples")
+    let record = P.Record(at:50,result:result)
+    check(record.remaining(49) == 0 && record.remaining(50) == 600 && record.remaining(649.8) == 1 &&
+          record.remaining(650) == 0,"915 cooldown measured by uptime")
+    let id = PlaybackCDN.Identity(item:"item",session:UUID(),iteration:UUID(),response:UUID(),pair:UUID())
+    let base = PlaybackCDN.Option(id:1,identity:id,title:"a",current:true)
+    let backup = PlaybackCDN.Option(id:2,identity:id,title:"b",current:false)
+    let measured = P.Row(option:backup,record:record)
+    let current = P.Row(option:base,record:record)
+    let failed = P.Row(option:base,record:P.Record(at:50,result:.init(status:403)))
+    check(P.fastest([failed]) == nil && P.fastest([failed,measured]) == backup &&
+          P.fastest([measured,current]) == base,"915 preserve current on speed tie, skip failures")
+}
+playbackCDN915()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

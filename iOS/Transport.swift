@@ -986,6 +986,56 @@ private final class StereoTap {
                            now:Date.now.timeIntervalSince1970)
     }
     var cdnOptions:[PlaybackCDN.Option] { playbackCDN?.options ?? [] }
+    @ObservationIgnored private let cdnMeasurements = PlaybackCDNMeasurements()
+    var canMeasureCDN:Bool {
+        !dlna.active && !dlna.busy && choosingCDN == nil && canReplaceCDN && playbackCDN != nil
+    }
+    func cdnMeasurementsForDisplay(path:NWPath,now:TimeInterval) -> [PlaybackCDNSample.Row] {
+        guard let plan = playbackCDN,!dlna.active,!dlna.busy else { return [] }
+        return cdnMeasurements.rows(plan,path:path,now:now)
+    }
+    func measureCDN(_ identity:PlaybackCDN.Identity,path:NWPath) async {
+        await cdnMeasurements.measure(identity,path:path) { [weak self] in
+            guard let self,self.canMeasureCDN else { return nil }
+            return self.playbackCDN
+        }
+    }
+
+    // PlaybackNetworkDiagnostics. An AVPlayer access log is optional (for
+    // example progressive files may have none). Never substitute probe speeds.
+    var logPair:UUID? {
+        guard !offline,!usingProjection,!dlna.active,source != nil,player.currentItem != nil,
+              let library,!library.privacy.locked,owner == library.account?.id,
+              let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id)
+        else { return nil }
+        return failurePair
+    }
+    private static func diagnosticEvent(_ item:AVPlayerItem) async -> PlaybackLogEvent? {
+        await withCheckedContinuation { reply in
+            item.fetchAccessLog { log in
+                guard let event = log?.events.last else { reply.resume(returning:nil); return }
+                reply.resume(returning:PlaybackLogEvent(bytes:event.numberOfBytesTransferred,
+                    bitrate:event.observedBitrate,requests:event.numberOfMediaRequests,
+                    stalls:event.numberOfStalls,dropped:event.numberOfDroppedVideoFrames))
+            }
+        }
+    }
+    func networkLog(_ pair:UUID) async -> PlaybackInformation {
+        guard logPair == pair,let main = player.currentItem else { return .init() }
+        let audio = sound.currentItem
+        var output = PlaybackInformation()
+        for (label,item) in [("主轨",main as AVPlayerItem?),("音轨",audio)] {
+            guard let item else { continue }
+            let event = await Self.diagnosticEvent(item)
+            guard !Task.isCancelled,logPair == pair else { return .init() }
+            let status = await Self.mediaStatus(item)
+            guard !Task.isCancelled,logPair == pair,main === player.currentItem,audio === sound.currentItem else { return .init() }
+            if let event { event.append(to:&output,label:label,video:main === item && !audioOnly) }
+            if status.code != 0 { output.add(label+"最近错误码",String(status.code)) }
+        }
+        return output
+    }
+
     private var canReplaceCDN:Bool {
         pendingSeek == nil && audioSeek == nil && qualitySwitch.pending == nil && audioSwitch.pending == nil &&
         player.status != .failed && player.currentItem?.status == .readyToPlay &&

@@ -77,11 +77,43 @@ private struct PlayerSoundControls:View {
     }
 }
 
+// Only numeric data leaves AVFoundation. Never carry URIs, IP addresses,
+// session identifiers or raw error messages to the panel or clipboard.
+struct PlaybackLogEvent:Sendable {
+    let bytes:Int64
+    let bitrate:Double
+    let requests,stalls,dropped:Int
+    func append(to info:inout PlaybackInformation,label:String,video:Bool) {
+        if bytes >= 0 {
+            info.add(label+"已传输",ByteCountFormatter.string(fromByteCount:bytes,countStyle:.file))
+        }
+        if bitrate.isFinite,bitrate > 0 {
+            info.add(label+"观测速率",String(format:"%.0f kbps",bitrate/1000))
+        }
+        if requests >= 0 { info.add(label+"请求数",String(requests)) }
+        if stalls >= 0 { info.add(label+"卡顿次数",String(stalls)) }
+        if video,dropped >= 0 { info.add(label+"掉帧数",String(dropped)) }
+    }
+}
+
 struct PlaybackInformationPanel:View {
     let engine:Transport
     @Environment(\.dismiss) private var close
     @State private var copied = false
     @State private var snapshot = PlaybackInformation()
+    @State private var networkEvents = PlaybackInformation()
+    @State private var loggedPair:UUID?
+    @Environment(\.scenePhase) private var logPhase
+    private var logRows:[PlaybackInformation.Row] {
+        guard logPhase == .active,let loggedPair,loggedPair == engine.logPair else { return [] }
+        return networkEvents.rows
+    }
+    private var report:String {
+        let rows = logRows
+        guard !rows.isEmpty else { return snapshot.summary }
+        return snapshot.summary + "\nAVPlayer 最近访问记录\n" +
+            rows.map { $0.id + "  " + $0.value }.joined(separator:"\n")
+    }
     @AppStorage(BluetoothPlaybackResume.key) private var rewind = true
     @AppStorage(MediaButtonMode.key) private var mediaKeys = MediaButtonMode.queue.rawValue
     var body:some View {
@@ -90,6 +122,7 @@ struct PlaybackInformationPanel:View {
                 if !engine.cdnOptions.isEmpty {
                     Section {
                         PlaybackCDNMenu(engine:engine)
+                        PlaybackCDNDiagnostics(engine:engine)
                     } header: { Text("播放线路") } footer: {
                         Text("仅列出当前分集可用的线路。切换保留进度、倍速和暂停状态，线路失败时仍会自动尝试其他可用地址。")
                     }
@@ -145,11 +178,32 @@ struct PlaybackInformationPanel:View {
                 } header: { Text("播放信息") } footer: {
                     Text("时间差来自两个播放时钟，未包含耳机和扬声器的实际输出延迟。复制的信息不含播放地址、视频名称、设备名称和账号。")
                 }
+                if !logRows.isEmpty {
+                    Section {
+                        ForEach(logRows) { row in
+                            LabeledContent(row.id,value:row.value).monospacedDigit()
+                        }
+                    } header: { Text("AVPlayer 最近访问记录") } footer: {
+                        Text("按当前轨道的最近一条访问记录统计。观测速率来自媒体传输，切换线路或音轨后数据可能重置。")
+                    }
+                }
                 Button(copied ? "已复制播放信息" : "复制播放信息") {
-                    UIPasteboard.general.string = snapshot.summary
+                    UIPasteboard.general.string = report
                     copied = true
                 }
                 .disabled(snapshot.rows.isEmpty)
+            }
+            .task(id:logPhase == .active ? engine.logPair : nil) {
+                loggedPair = nil
+                copied = false
+                guard logPhase == .active,let pair = engine.logPair else { return }
+                while !Task.isCancelled,engine.logPair == pair {
+                    let next = await engine.networkLog(pair)
+                    guard !Task.isCancelled,engine.logPair == pair,logPhase == .active else { return }
+                    networkEvents = next
+                    loggedPair = pair
+                    do { try await Task.sleep(for:.seconds(2)) } catch { return }
+                }
             }
             .navigationTitle("播放信息与同步")
             .navigationBarTitleDisplayMode(.inline)

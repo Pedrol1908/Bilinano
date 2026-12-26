@@ -225,6 +225,28 @@ struct PlaybackCDN {
         }
         guard options.contains(where:{ !$0.current }) else { return nil }
     }
+    // resolveCdnProbeCandidates. Multiple sound variants can share a video node.
+    struct ProbeTarget {
+        let option:Option
+        let video:URL
+        let host:String
+    }
+    var probeTargets:[ProbeTarget] {
+        var seen = Set<String>()
+        var rows:[ProbeTarget] = []
+        for row in options {
+            guard let video = candidates[row.id]?.video,let host = video.host?.lowercased(),
+                  !host.isEmpty,seen.insert(host).inserted else { continue }
+            // Never recommend a sound-only switch using a video speed sample.
+            let representative = options.first(where:{ candidate in
+                candidate.current && candidates[candidate.id]?.video.host?.lowercased() == host
+            }) ?? row
+            guard let actual = candidates[representative.id]?.video else { continue }
+            rows.append(ProbeTarget(option:representative,video:actual,host:host))
+            if rows.count == 3 { break }
+        }
+        return rows
+    }
     func change(_ option:Option) -> Change? {
         guard !option.current,options.contains(option),let target = candidates[option.id] else { return nil }
         func prioritizing(_ selected:URL,_ list:[URL]) -> [URL] {
@@ -236,6 +258,75 @@ struct PlaybackCDN {
     }
     static func resume(paused:Bool,requested:Bool,running:Bool,buffering:Bool) -> Bool {
         !paused && (requested || running || buffering)
+    }
+}
+
+// CdnRegionPolicy, CdnRangeRequest, CdnLineDiagnostic and PlaybackCdnDiagnostics.
+enum PlaybackCDNSample {
+    static let bytes = 32 * 1024
+    static let cooldown:TimeInterval = 600
+    enum HTTP:String,Sendable,Equatable {
+        case h1 = "HTTP/1.1",h2 = "HTTP/2",h3 = "HTTP/3"
+        static func observed(_ token:String?) -> Self? {
+            switch token?.lowercased() {
+            case "http/1.1": return .h1
+            case "h2": return .h2
+            case "h3": return .h3
+            default: return nil
+            }
+        }
+    }
+    struct Result:Sendable,Equatable {
+        var status:Int? = nil
+        var http:HTTP? = nil
+        var latencyMS:Int? = nil
+        var kbps:Int? = nil
+        var description:String {
+            guard let latencyMS,let kbps else {
+                if let status,status != 206 { return "未取得完整分段 · HTTP \(status)" }
+                return "未取得完整分段"
+            }
+            let suffix = http.map { " · 测速协议 "+$0.rawValue } ?? ""
+            return "首字节 \(latencyMS) ms · \(kbps) kbps" + suffix
+        }
+    }
+    struct Record {
+        let at:TimeInterval
+        let result:Result
+        func remaining(_ now:TimeInterval) -> Int {
+            guard at.isFinite,now.isFinite,now >= at,now-at < cooldown else { return 0 }
+            return Int(ceil(cooldown-(now-at)))
+        }
+    }
+    struct Row:Identifiable {
+        let option:PlaybackCDN.Option
+        let record:Record?
+        var id:Int { option.id }
+    }
+    static func fastest(_ rows:[Row]) -> PlaybackCDN.Option? {
+        var selected:PlaybackCDN.Option?
+        var top = 0
+        for row in rows {
+            guard let speed = row.record?.result.kbps,speed > 0 else { continue }
+            if speed > top || (speed == top && row.option.current) {
+                top = speed
+                selected = row.option
+            }
+        }
+        return selected
+    }
+    static func valid(status:Int,range:String?,encoding:String?,length:Int64) -> Bool {
+        guard status == 206,length == -1 || length == Int64(bytes),
+              (encoding ?? "identity").lowercased() == "identity" else { return false }
+        return (try? ChunkRange.parse(range,offset:0,bytes:Int64(bytes))) != nil
+    }
+    static func finish(status:Int?,http:HTTP?,received:Int,first:Double?,elapsed:Double,complete:Bool) -> Result {
+        var result = Result(status:status,http:http)
+        guard complete,status == 206,received == bytes,let first,first.isFinite,first >= 0,
+              elapsed.isFinite,elapsed >= first,elapsed <= 120 else { return result }
+        result.latencyMS = max(1,Int(first*1000))
+        result.kbps = max(1,bytes*8/max(1,Int(elapsed*1000)))
+        return result
     }
 }
 

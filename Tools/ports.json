@@ -2586,5 +2586,18 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentVoteCard.kt",
     "app/src/test/java/com/android/purebilibili/data/model/response/DynamicVoteModelsTest.kt"
+  ],
+  "Recovery.swift PlaybackCDNDiagnostics.swift Transport.swift PlaybackInformation.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRegionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRegionPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRangeRequest.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/PlaybackCdnPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlaybackCdnDiagnostics.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlaybackNetworkDiagnostics.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRangeRequestTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRegionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlaybackNetworkDiagnosticsTest.kt"
   ]
 }

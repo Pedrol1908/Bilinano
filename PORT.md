@@ -129,6 +129,8 @@
 
 - 对照 `ReplyPageControl`、`VideoCommentVoteCard` 和 `DynamicVoteDialog` 读取主楼投票卡、置顶与页面控制。按排序保留卡片，已投票优先于预选。限定主账号、同一投票和非无痕模式，提交仅在用户点确认后进行，不自动重发。依赖 REST 返回可选字段，尚无 gRPC 独有卡片支持。没有执行真实投票、编译或测试。
 
+- 对照 `PlaybackCdnDiagnostics`、`CdnRegionPlugin` 和 `CdnRangeRequest`，手动按顺序测量不同视频节点各 32 KiB，仅接收有效分段响应，十分钟内复用结果。显示 AVPlayer 访问与错误日志中的数值，复制时不带媒体地址。测速协议仅指 URLSession 请求，无法据此推断播放协议。未运行测速、编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
