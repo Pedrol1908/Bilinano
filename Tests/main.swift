@@ -24591,5 +24591,23 @@ private func checkPicturePreparationE5() {
 }
 checkPicturePreparationE5()
 
+private func checkWindowEntryE5() {
+    typealias Exit = PlaybackExitBehavior
+    for mode in [Exit.picture,.both] {
+        let action = mode.miniMode.entry(supported:true,ready:false)
+        check(action == .unavailable && action.showsSystem &&
+              mode.miniMode.entry(supported:true,ready:true) == .picture,
+              "同一桌面画中画按钮暂不可用时留在播放页，就绪后再交给 AVKit")
+        check(mode.miniMode.entry(supported:false,ready:true) == .mini,
+              "设备本身不支持系统画中画时保留应用内小窗")
+    }
+    for mode in [Exit.stop,.audio,.mini] {
+        check(mode.miniMode.entry(supported:true,ready:true) == .mini &&
+              !mode.miniMode.entry(supported:true,ready:false).showsSystem,
+              "手动小窗选择仍遵守后台和退出偏好")
+    }
+}
+checkWindowEntryE5()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

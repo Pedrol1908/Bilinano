@@ -209,6 +209,16 @@ enum MiniPlayerMode: Int, CaseIterable {
     func preferSystem(supported:Bool) -> Bool {
         supported && (self == .system || self == .both)
     }
+    // PlayerPipEntryAction uses device capability when resolving the
+    // button. Temporary loss of readiness must not pop the detail page.
+    enum Entry:Equatable {
+        case mini,picture,unavailable
+        var showsSystem:Bool { self != .mini }
+    }
+    func entry(supported:Bool,ready:Bool) -> Entry {
+        guard preferSystem(supported:supported) else { return .mini }
+        return ready ? .picture : .unavailable
+    }
     func allowsSystem(active:Bool,stop:Bool,background:Bool) -> Bool {
         active && !stop && background && preferSystem(supported:true)
     }

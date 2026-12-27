@@ -374,8 +374,23 @@ private final class StereoTap {
         }
     }
 
+    func explainPictureDelay() {
+        guard validPictureOwner,!requestingPicture,!inPictureInPicture,library?.showLogin == false else { return }
+        if interruption.active || audioHandoff != nil || bluetoothResume.pending || manualAudio != nil {
+            pictureFailure = "请先确认声音输出和播放状态，再开启画中画"
+        } else if preparingSelection || storySwitching || checkingMP4 || awaitingPartOutput {
+            pictureFailure = "正在切换播放内容，请稍后再开启画中画"
+        } else if interacting || dragPreview != nil || bulletScrubbing || heldRate.pressing {
+            pictureFailure = "请先结束当前手势，再开启画中画"
+        } else {
+            pictureFailure = "画中画暂时不可用，请稍后重试，或在播放菜单选择应用内小窗"
+        }
+    }
     func requestPicture() {
-        guard canRequestPicture,pictureDriver == nil,let startup = pictureStartup else { return }
+        guard canRequestPicture,pictureDriver == nil,let startup = pictureStartup else {
+            explainPictureDelay()
+            return
+        }
         guard let display,display.player === player,display.viewIfLoaded?.window != nil else {
             pictureFailure = "当前窗口暂时不能启动画中画，请返回播放页重试"
             return

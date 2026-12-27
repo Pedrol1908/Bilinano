@@ -602,6 +602,7 @@ ports["Recovery.swift PlaybackResumeFeedback.swift PlaybackUI.swift Transport.sw
 ports["ShortVideo.swift PortraitProgressBar.swift PortraitProgressPolicy.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift"] = "PortraitVideoPager PortraitProgressSyncPolicy PortraitPagerSwitchPolicy PortraitMainPlayerSyncPolicy PlaybackSeekController"
 ports["SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift"] = "SponsorBlockPlugin SponsorBlockPlaybackSession VideoPlaybackViewModel"
 ports["MiniPlayerPolicy.swift SystemPicture.swift Transport.swift ChapterControls.swift PlaybackUI.swift MiniPlayer.swift"] = "MiniPlayerManager VideoDetailScreenStateHolder PlayerPipEntryAction MainActivity PlaybackTransitionPolicy PlayerLifecyclePlaybackPolicy"
+ports["MiniPlayerPolicy.swift Transport.swift PlaybackUI.swift"] = "VideoDetailScreenStateHolder PlayerPipEntryAction MiniPlayerManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -609,6 +610,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "MiniPlayerPolicy.swift Transport.swift PlaybackUI.swift": ["PlayerPipEntryActionTest", "BackgroundPlaybackPolicyTest"],
     "MiniPlayerPolicy.swift SystemPicture.swift Transport.swift ChapterControls.swift PlaybackUI.swift MiniPlayer.swift": ["PlayerPipEntryActionTest", "VideoDetailPipParamsPolicyTest", "MainActivityPipRenderPolicyTest", "PlaybackTransitionPolicyTest", "BackgroundPlaybackPolicyTest"],
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift": ["SponsorBlockPluginPolicyTest", "SponsorBlockPlaybackSessionTest", "VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "ShortVideo.swift PortraitProgressBar.swift PortraitProgressPolicy.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift": ["PortraitProgressSyncPolicyTest", "PlaybackSeekControllerTest", "PortraitVideoPagerPolicyTest"],

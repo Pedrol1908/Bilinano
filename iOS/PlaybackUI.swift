@@ -2625,12 +2625,18 @@ struct DetailPlayer: View {
     @State private var entryPlayerPlaced = false
     @State private var miniRequest:Bool?
     private var exitSelection = PlaybackExitSelection()
-    private var preferPicture:Bool {
-        engine.sessionExit(exitSelection.value).miniMode.preferSystem(supported:engine.canRequestPicture)
+    private var windowEntry:MiniPlayerMode.Entry {
+        engine.sessionExit(exitSelection.value).miniMode.entry(
+            supported:AVPictureInPictureController.isPictureInPictureSupported(),ready:engine.canRequestPicture)
     }
+    private var preferPicture:Bool { windowEntry.showsSystem }
     private func requestWindow() {
-        if preferPicture { engine.requestPicture() }
-        else { leaveVideo(mini:true) }
+        guard engine.seat.detail == token,engine.supportsMini,!leavingDetail else { return }
+        switch windowEntry {
+        case .picture:engine.requestPicture()
+        case .unavailable:engine.explainPictureDelay()
+        case .mini:leaveVideo(mini:true)
+        }
     }
     private let exactEntry:Bool
     private let portraitCursor:PortraitMainPlayerSyncPolicy.Cursor?

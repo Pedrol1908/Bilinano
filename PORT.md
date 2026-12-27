@@ -575,6 +575,8 @@
 
 - 对照 MiniPlayerManager 的待进入和已激活状态、VideoDetailScreenStateHolder 和 PlaybackTransitionPolicy。显式画中画先用原播放器完成定位及音画确认，最长等 4 秒，再交给独立的 AVPlayerLayer 和 AVKit。准备期间可取消，后续拖动、选线、换设备及来电使旧请求失效。原生入口在当前输出就绪后开放，已开启的窗口沿用原还原和切集逻辑。系统时序和后台策略尚未在设备上验证。
 
+- PlayerPipEntryAction 根据硬件支持与会话退出设置选择系统画中画或应用内小窗。系统画中画暂时无法启动时按当前音频、切换进度和手势给出提示。播放页保持原位，不自动切换成应用内小窗。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
