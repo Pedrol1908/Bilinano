@@ -380,6 +380,8 @@ struct StoryFeed: View {
     @State private var trackingPage = false
     @State private var lastRecenter:PortraitSwitchPolicy.Recenter?
     @State private var pageGeneration:UInt = 0
+    @State private var visiblePages:PortraitProgressPolicy.Viewport?
+    @State private var heatMemory = PortraitHeatMemory.Store()
     @State private var shownDetail:UUID?
     @State private var deck = PortraitDeck()
     @State private var focus:Focus?
@@ -504,6 +506,11 @@ struct StoryFeed: View {
         .scrollPosition(id:$selected,anchor:.center)
         .scrollTargetBehavior(.paging)
         .scrollDisabled(!portraitUserScroll)
+        .onScrollTargetVisibilityChange(idType:String.self,threshold:0.001) { slots in
+            guard generation == pageGeneration else { return }
+            let next = PortraitProgressPolicy.Viewport(generation:generation,slots:Set(slots))
+            if visiblePages != next { visiblePages = next }
+        }
         .onScrollGeometryChange(for:PagePosition.self) {
             PagePosition(generation:generation,height:Double($0.contentSize.height),
                          offset:Double($0.contentOffset.y + $0.contentInsets.top),keys:layoutKeys,
@@ -605,7 +612,10 @@ struct StoryFeed: View {
             }
             else { refreshID = UUID(); enrich() }
         }
-        .onChange(of:privateMode) { portraitComposer = .init() }
+        .onChange(of:privateMode) {
+            portraitComposer = .init()
+            heatMemory = PortraitHeatMemory.Store()
+        }
         .sheet(isPresented:$showIntroduction,onDismiss:finishIntroduction) {
             if let visit = introVisit {
                 PortraitDetailSheet(visit:visit,engine:player,current:{
@@ -1102,6 +1112,7 @@ struct StoryFeed: View {
     // page can start or receive player-info or heatmap requests.
     private var supplementOwner:PortraitPageOwner? {
         guard active,let settled,settled.matches(keys,generation:pageGeneration),settled.centered == pager.committed,
+              let key = pager.committed,inViewport(key),
               player.ownsVideoEnhancement,!player.awaitingPortraitOutput,player.firstFrame,!player.busy else { return nil }
         return presentedPage
     }
@@ -1176,7 +1187,7 @@ struct StoryFeed: View {
         guard let request,!Task.isCancelled,request == portraitHeatRequest else { return }
         // Recheck the live page on each suspension. The borrowed player can
         // outlive the entire feed, including a complete offscreen round trip.
-        await player.loadHeat(request.enabled ? request.key : "",portraitOwner:{
+        await player.loadHeat(request.enabled ? request.key : "",portraitCache:privateMode ? nil : heatMemory,portraitOwner:{
             request == portraitHeatRequest
         })
     }
@@ -1405,13 +1416,34 @@ struct StoryFeed: View {
             if let sharing,sharing.draft.key != player.source?.key { self.sharing = nil; loginAfterShare = nil }
         }
     }
+    private func inViewport(_ key:String) -> Bool {
+        if let visiblePages,visiblePages.generation == pageGeneration {
+            return visiblePages.contains(key,generation:pageGeneration)
+        }
+        // A filter reset can keep exactly the same visible IDs, in which
+        // case SwiftUI need not send another visibility callback.
+        return !scrolling && settled?.generation == pageGeneration && settled?.centered == key
+    }
+    private func overlayState(for row:Media) -> PortraitProgressPolicy.Overlay {
+        let obstructed = choosing || showEnhancement || showBulletPreferences || chromeModal ||
+            engagementModal || authorPreview != nil || chapterVisit != nil || sharing != nil ||
+            loginAfterShare != nil || player.selectedBullet != nil || basWaiting
+        let matching = pager.committed == row.key && progressSource != nil &&
+            library.activeVideo === player && !player.awaitingPortraitOutput && player.firstFrame &&
+            player.error == nil && !player.inPictureInPicture && !player.requestingPicture
+        return .init(active:active && pendingDetail == nil && !library.showLogin,
+            visible:inViewport(row.key),ready:matching,chrome:showChrome,
+            detail:introVisit != nil || showIntroduction,other:obstructed,comments:comments != nil)
+    }
     private func page(_ row:Media,current:Bool) -> some View {
         ZStack(alignment:.bottomLeading) {
             Color.black
             if current {
-                NativePlayer(engine:player,landscape:false,custom:true,
-                    basInput:!basWaiting && basOrigin != nil,portraitInput:acceptsPortrait && !scrubbing && ownsSlot(row),
-                    portraitControls:showChrome,portraitClean:player.portraitClean,portraitComments:comments != nil,
+                let overlay = overlayState(for:row)
+                NativePlayer(engine:player,landscape:false,custom:true,bulletHost:overlay.host,
+                    basInput:!overlay.host.covered && !basWaiting && basOrigin != nil,
+                    portraitInput:acceptsPortrait && !scrubbing && ownsSlot(row) && !overlay.host.covered,
+                    portraitControls:overlay.controls,portraitClean:player.portraitClean,portraitComments:overlay.compactComments,
                     portraitManipulating:{ inUse in
                         guard pager.committed == row.key else { return }
                         manipulating = inUse
@@ -1509,6 +1541,8 @@ struct StoryFeed: View {
         request = nil
         pager = PortraitSwitchPolicy()
         pageGeneration &+= 1
+        visiblePages = nil
+        heatMemory = PortraitHeatMemory.Store()
         settled = nil
         swipeStart = nil
         trackingPage = false

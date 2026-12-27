@@ -2372,7 +2372,8 @@ private final class StereoTap {
     @ObservationIgnored private var suggestionTimer:Task<Void,Never>?
     // PortraitPageSupplement. Keep one successful curve in the current transport,
     // separate from whether the current host is displaying it.
-    @ObservationIgnored private var heatCache:(key:String,scope:HistoryScope,curve:ProgressHeat,density:BulletWindow.Source?)?
+    @ObservationIgnored private var heatCache:(key:String,scope:HistoryScope,curve:ProgressHeat,density:BulletWindow.Source?,milliseconds:Int?)?
+    @ObservationIgnored private var heatDensitySource:BulletWindow.Source?
     @ObservationIgnored private var heatOperation = UUID()
     var heatKey:String {
         guard ready,!audioOnly,!live,!storySwitching,let item = source,
@@ -2385,7 +2386,8 @@ private final class StereoTap {
     private func canReadDensity(_ identity:BulletWindow.Source) -> Bool {
         identity == permittedBulletSource && !(bulletWindow.source == identity && bulletWindow.stopped)
     }
-    func loadHeat(_ key:String,portraitOwner:(@MainActor @Sendable () -> Bool)? = nil) async {
+    func loadHeat(_ key:String,portraitCache:PortraitHeatMemory.Store? = nil,
+                  portraitOwner:(@MainActor @Sendable () -> Bool)? = nil) async {
         // A detail task may finish while this player is on loan to the pager.
         // Neither host may invalidate the next owner's load, even on disable.
         guard !Task.isCancelled,portraitOwner?() ?? !portraitPager,
@@ -2394,7 +2396,12 @@ private final class StereoTap {
         heatOperation = operation
         if !key.isEmpty,let cached = heatCache,cached.key == key,
            cached.scope == historyScope,cached.scope == library?.historyScope,
-           cached.density.map({ canReadDensity($0) }) ?? true {
+           cached.density.map({ canReadDensity($0) && cached.milliseconds == PortraitHeatMemory.milliseconds(duration) }) ?? true {
+            heatDensitySource = cached.density
+            if let portraitCache,let item = source,!offline,localCopy == nil,
+               let part = PortraitHeatMemory.Key(scope:cached.scope,bv:item.bv,cid:item.cid,aid:item.aid) {
+                portraitCache.curves.remember(cached.curve,key:part,duration:duration,density:cached.density != nil,complete:true)
+            }
             heat = cached.curve
             refreshHighlights()
             return
@@ -2402,6 +2409,7 @@ private final class StereoTap {
         if let jumpSuggestion,highlights.contains(jumpSuggestion.time) { clearJumpSuggestion() }
         heat = nil
         highlights = []
+        heatDensitySource = nil
         guard !key.isEmpty,let item = source,let scope = historyScope,scope == library?.historyScope else { return }
         heatCache = nil
         #if DEBUG && targetEnvironment(simulator)
@@ -2415,6 +2423,21 @@ private final class StereoTap {
         let total = duration
         let copy = localCopy
         guard !offline || copy != nil else { return }
+        let part = !offline && copy == nil && portraitCache != nil
+            ? PortraitHeatMemory.Key(scope:scope,bv:item.bv,cid:item.cid,aid:item.aid) : nil
+        if let part,let portraitCache,current() {
+            let currentSource = bulletSource
+            let allowed = currentSource.map { $0.cid == item.cid && canReadDensity($0) } ?? false
+            if let hit = portraitCache.curves.lookup(part,duration:total,allowDensity:allowed) {
+                // The cache contains no old segment/request tokens. Attach
+                // fallback density to this visit's read permission only.
+                heatDensitySource = hit.density ? currentSource : nil
+                heatCache = (key,scope,hit.curve,heatDensitySource,hit.densityMS)
+                heat = hit.curve
+                refreshHighlights()
+                return
+            }
+        }
         // Give the player and its current segment priority.
         do { try await Task.sleep(for:.milliseconds(750)) } catch { return }
         guard current() else { return }
@@ -2443,7 +2466,14 @@ private final class StereoTap {
             guard canReadDensity(identity) else { return }
         }
         guard current(),let result else { return }
-        if complete { heatCache = (key,scope,result,densitySource) }
+        heatDensitySource = densitySource
+        if complete {
+            let ms = densitySource == nil ? nil : PortraitHeatMemory.milliseconds(total)
+            heatCache = (key,scope,result,densitySource,ms)
+            if let part {
+                portraitCache?.curves.remember(result,key:part,duration:total,density:densitySource != nil,complete:true)
+            }
+        }
         heat = result
         refreshHighlights()
     }
@@ -3910,7 +3940,16 @@ private final class StereoTap {
         if message != bulletWeightStatus { bulletWeightStatus = message }
     }
     private var postDisabledFor:BulletWindow.Source?
-    private var bulletRestriction:(source:BulletWindow.Source,reason:Danmaku.Restriction)?
+    private var bulletRestriction:(source:BulletWindow.Source,reason:Danmaku.Restriction)? {
+        didSet {
+            guard let denied = bulletRestriction?.source,denied == heatDensitySource else { return }
+            if let jumpSuggestion,highlights.contains(jumpSuggestion.time) { clearJumpSuggestion() }
+            heatDensitySource = nil
+            heatCache = nil
+            heat = nil
+            highlights = []
+        }
+    }
     func noteBulletRefusal(_ error:Error,target:BulletWindow.Source) {
         guard target == bulletSource,let reason = Danmaku.restriction(error) else { return }
         if reason == .postingDisabled {
@@ -10879,6 +10918,7 @@ private final class StereoTap {
         recommendations = []
         heatOperation = UUID()
         heatCache = nil
+        heatDensitySource = nil
         heat = nil; highlights = []
         cancelSpeedGuide()
         if let saved = heldRate.release(force:true) { rate = saved; player.defaultRate = saved }

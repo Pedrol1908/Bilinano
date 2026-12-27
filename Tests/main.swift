@@ -24639,5 +24639,65 @@ private func checkPartLog392() {
 }
 checkPartLog392()
 
+// PortraitPageSupplementUiTest + PortraitVideoPagerPolicyTest.
+private func checkPortraitHeatAndOverlay701() {
+    typealias Memory = PortraitHeatMemory
+    typealias Overlay = PortraitProgressPolicy.Overlay
+    let visible = PortraitProgressPolicy.Viewport(generation:4,slots:["slotA","slotB"])
+    check(visible.contains("slotA",generation:4) && !visible.contains("slotC",generation:4) &&
+          !visible.contains("slotA",generation:5),"701 翻页时仅当前轮次且实际进入视口的页面可更新叠层")
+    let current = Overlay(active:true,visible:true,ready:true,chrome:true,detail:false,other:false,comments:false)
+    let offscreen = Overlay(active:true,visible:false,ready:true,chrome:true,detail:false,other:false,comments:false)
+    let foreign = Overlay(active:true,visible:true,ready:false,chrome:true,detail:false,other:false,comments:false)
+    let background = Overlay(active:false,visible:true,ready:true,chrome:true,detail:false,other:false,comments:false)
+    check(current.host.work(visible:true,firstFrame:true,playing:true,buffering:false,picture:false,audio:false) == .running &&
+          [offscreen,foreign,background].allSatisfy {
+              $0.host.work(visible:true,firstFrame:true,playing:true,buffering:false,picture:false,audio:false) == .hidden
+          },"701 离屏、未匹配实际播放分集和后台页面不显示弹幕")
+    let detail = Overlay(active:true,visible:true,ready:true,chrome:true,detail:true,other:false,comments:false)
+    let comments = Overlay(active:true,visible:true,ready:true,chrome:true,detail:false,other:false,comments:true)
+    let sheet = Overlay(active:true,visible:true,ready:true,chrome:true,detail:false,other:true,comments:false)
+    check(current.controls && !detail.controls && !sheet.controls && !comments.controls &&
+          comments.compactComments && !detail.compactComments && !sheet.compactComments &&
+          !comments.host.covered,"701 简介和弹层撤去底栏占位，仅评论和子回复使用紧凑字幕")
+    let scope = HistoryScope(primary:73)
+    func part(_ cid:Int,aid:Int = 11) -> Memory.Key? {
+        Memory.Key(scope:scope,bv:"BV1xx411c7mD",cid:cid,aid:aid)
+    }
+    guard let a = part(1),let b = part(2),let c = part(3),let d = part(4),let e = part(5),
+          let other = part(1,aid:12),
+          let account = Memory.Key(scope:HistoryScope(primary:73),bv:a.bv,cid:a.cid,aid:a.aid),
+          let density = ProgressHeat(step:2,values:[1,3,1],duration:6),
+          let official = ProgressHeat(step:4,values:[2,1,4],duration:6) else {
+        check(false,"701 竖屏曲线构造"); return
+    }
+    var cache = Memory()
+    cache.remember(density,key:a,duration:6,density:true,complete:false)
+    check(cache.lookup(a,duration:6,allowDensity:true) == nil && part(0) == nil,
+          "701 未读取完的弹幕密度及未解析的 CID 不进入缓存")
+    cache.remember(density,key:a,duration:6,density:true,complete:true)
+    check(cache.lookup(a,duration:6,allowDensity:false) == nil &&
+          cache.lookup(a,duration:7,allowDensity:true) == nil &&
+          cache.lookup(a,duration:6,allowDensity:true)?.density == true,
+          "701 仅当前允许读取弹幕且时长匹配时复用弹幕密度")
+    check(cache.lookup(b,duration:6,allowDensity:true) == nil &&
+          cache.lookup(other,duration:6,allowDensity:true) == nil &&
+          cache.lookup(account,duration:6,allowDensity:true) == nil,
+          "701 同 BV 的不同分集、不同稿件和重新登录均不借用旧热度")
+    cache.remember(official,key:a,duration:6,density:false,complete:true)
+    cache.remember(density,key:a,duration:6,density:true,complete:true)
+    let replay = cache.lookup(a,duration:10,allowDensity:false)
+    check(replay?.density == false && replay?.curve.trace(width:100,duration:10).last?.position == 8,
+          "701 官方曲线优先且按最终时长重新映射，迟到的密度不覆盖官方数据")
+    for key in [b,c,d] { cache.remember(official,key:key,duration:6,density:false,complete:true) }
+    _ = cache.lookup(a,duration:6,allowDensity:true)
+    cache.remember(official,key:e,duration:6,density:false,complete:true)
+    check(cache.lookup(a,duration:6,allowDensity:true) != nil &&
+          cache.lookup(b,duration:6,allowDensity:true) == nil &&
+          cache.lookup(e,duration:6,allowDensity:true) != nil,
+          "701 连翻仅保留近期页面，折返重用的曲线优先保留")
+}
+checkPortraitHeatAndOverlay701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

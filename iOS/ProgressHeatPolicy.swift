@@ -70,6 +70,59 @@ struct ProgressHeat:Sendable {
     }
 }
 
+// PortraitPageSupplement remembers the two PBP sources across a short
+// round trip. Retain normalized numbers only, never signed URLs, account
+// credentials, loaded comments or a reference to the old transport.
+struct PortraitHeatMemory:Sendable {
+    @MainActor final class Store {
+        var curves = PortraitHeatMemory()
+    }
+    struct Key:Hashable,Sendable {
+        let scope:HistoryScope
+        let bv:String
+        let cid,aid:Int
+        init?(scope:HistoryScope,bv:String,cid:Int,aid:Int) {
+            guard !bv.trimmed.isEmpty,cid > 0,aid >= 0 else { return nil }
+            self.scope = scope
+            self.bv = bv
+            self.cid = cid
+            self.aid = aid
+        }
+    }
+    struct Entry:Sendable {
+        let curve:ProgressHeat
+        let densityMS:Int?
+        var density:Bool { densityMS != nil }
+    }
+    private var entries:[Key:Entry] = [:]
+    private var order:[Key] = []
+    static func milliseconds(_ duration:Double) -> Int? {
+        guard duration.isFinite,duration > 0,duration <= 86400 else { return nil }
+        let ms = Int((duration * 1000).rounded())
+        return ms > 0 ? ms : nil
+    }
+    mutating func lookup(_ key:Key,duration:Double,allowDensity:Bool) -> Entry? {
+        guard let ms = Self.milliseconds(duration),let entry = entries[key],
+              !entry.density || (allowDensity && entry.densityMS == ms) else { return nil }
+        order.removeAll { $0 == key }
+        order.append(key)
+        return entry
+    }
+    mutating func remember(_ curve:ProgressHeat,key:Key,duration:Double,density:Bool,complete:Bool) {
+        guard complete,let ms = Self.milliseconds(duration),curve.points.count > 1,
+              curve.points.count <= 100_000 else { return }
+        // An official time series can be reprojected to the final duration.
+        // Density bins depend on the actual duration used to build them.
+        if density,let previous = entries[key],!previous.density { return }
+        entries[key] = Entry(curve:curve,densityMS:density ? ms : nil)
+        order.removeAll { $0 == key }
+        order.append(key)
+        while order.count > 4 || entries.values.reduce(0,{ $0 + $1.curve.points.count }) > 120_000 {
+            entries[order.removeFirst()] = nil
+        }
+    }
+}
+
 struct DanmakuDensity:Sendable {
     let step:Int
     let duration:Double

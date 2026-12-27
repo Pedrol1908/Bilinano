@@ -4804,5 +4804,13 @@
     "app/src/test/java/com/android/purebilibili/core/cache/PlayUrlCachePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackStallRecoveryPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt"
+  ],
+  "ShortVideo.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPageSupplement.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/PortraitPageSupplementUiTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicyTest.kt"
   ]
 }

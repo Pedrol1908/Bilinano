@@ -3,6 +3,27 @@
 import Foundation
 
 enum PortraitProgressPolicy {
+    // PortraitVideoPager.portraitPageInViewport. The current slot can stay
+    // committed long after its lazy page has left the visible scroll window.
+    struct Viewport:Equatable,Sendable {
+        let generation:UInt
+        let slots:Set<String>
+        func contains(_ slot:String,generation:UInt) -> Bool {
+            self.generation == generation && !slot.isEmpty && slots.contains(slot)
+        }
+    }
+    struct Overlay:Equatable,Sendable {
+        let host:BulletHostState
+        let controls,compactComments:Bool
+        init(active:Bool,visible:Bool,ready:Bool,chrome:Bool,detail:Bool,other:Bool,comments:Bool) {
+            // A partially visible committed page may continue playback.
+            // A prepared neighbour must never borrow its subtitle timeline.
+            host = BulletHostState(covered:!visible || !ready,background:!active)
+            controls = chrome && !detail && !other && !comments
+            compactComments = comments
+        }
+    }
+
     // PortraitSubtitleOverlay.resolvePortraitSubtitleBelongsToPage and
     // BottomControlBar.resolveSubtitlePanelTrackOptions. A CID-less feed
     // row must be resolved by the player before it can own a subtitle menu.
