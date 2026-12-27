@@ -24877,5 +24877,27 @@ private func checkPartSelectionStage392() {
 }
 checkPartSelectionStage392()
 
+private func checkManifestWindow392() {
+    typealias Lookup = VideoPartSwitchPolicy.Lookup
+    var request = Lookup(began:12)
+    check(request.remainingMS(at:12) == 15000 && request.remainingMS(at:25) == 2000 &&
+          request.remainingMS(at:27) == nil && request.remainingMS(at:11) == nil &&
+          request.remainingMS(at:.infinity) == nil,"准备分 P 的网络等待和重试共用首次读取期限")
+    func urlError(_ code:Int) -> NSError { .init(domain:NSURLErrorDomain,code:code) }
+    check(!request.retry(urlError(NSURLErrorTimedOut),changed:false,now:13) &&
+          !request.retry(urlError(NSURLErrorUserAuthenticationRequired),changed:true,now:13) &&
+          !request.retry(urlError(NSURLErrorCancelled),changed:true,now:13) &&
+          !request.retry(Failure("账户受限",-352) as NSError,changed:true,now:13),
+          "相同网络超时、认证失败、主动取消和平台限制不重读")
+    check(request.retry(urlError(NSURLErrorTimedOut),changed:true,now:18) &&
+          !request.retry(urlError(NSURLErrorNetworkConnectionLost),changed:true,now:19) &&
+          request.remainingMS(at:20) == 7000,"换网后的读取只重试一次且不延长原期限")
+    var dropped = Lookup(began:10)
+    check(!dropped.retry(urlError(NSURLErrorNotConnectedToInternet),changed:true,now:25) &&
+          dropped.retry(urlError(NSURLErrorNetworkConnectionLost),changed:false,now:14),
+          "断开连接的系统错误可先于路径通知，重连仍须在期限内")
+}
+checkManifestWindow392()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

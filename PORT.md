@@ -587,6 +587,8 @@
 
 - 对照 VideoPlaybackViewModel.switchPage 和 MiniPlayerManager.cancelSleepAfterCurrentForSwitch，在有效选集时解除上一分 P 的播完暂停，保留按分钟定时。详情、选集面板与原生全屏显示准备进度。取消按请求编号和原会话判断，同一 CID 重新发起后不接受旧菜单的取消。细分进度文案为 iOS 适配。
 
+- 普通分 P 获取清单借用 VideoPlaybackViewModel 初始加载的 15 秒限制，包括等待联网与一次断线重读。重读沿用 BV、CID、配音与账号，按实际新网络选请求档位。自选云进度额外限制为 3 秒，失败时走本地续播。后续媒体准备仍单列 10 秒，过期地址刷新共享剩余时间。上述时间为取消请求的界限，底层服务结束可能更晚。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

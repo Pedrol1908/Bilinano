@@ -4834,5 +4834,17 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerSleepTimerPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt"
+  ],
+  "VideoPartSwitchPolicy.swift Transport.swift Network.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/policy/PlaybackQualityMode.kt",
+    "app/src/main/java/com/android/purebilibili/core/util/NetworkUtils.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/loader/PlaybackRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackStallRecoveryPolicyTest.kt"
   ]
 }

@@ -73,6 +73,32 @@ enum VideoPartSwitchPolicy {
             return pending ? .wait : .recover
         }
     }
+    // VideoPlaybackViewModel caps an initial load at 15 seconds. Keep
+    // that same budget across a path transition, independently of media
+    // preroll. Retry the read only after a real loss/change of connectivity.
+    struct Lookup:Sendable {
+        let began:TimeInterval
+        private(set) var retried = false
+        init(began:TimeInterval) { self.began = began }
+        func remainingMS(at now:TimeInterval) -> Int? {
+            let elapsed = now - began
+            guard elapsed.isFinite,elapsed >= 0,elapsed < 15 else { return nil }
+            return max(1,Int(((15 - elapsed)*1000).rounded(.down)))
+        }
+        mutating func retry(_ error:NSError,changed:Bool,now:TimeInterval) -> Bool {
+            guard !retried,remainingMS(at:now) != nil,error.domain == NSURLErrorDomain,
+                  SourceRecovery.classify(status:0,error:error) == .network else { return false }
+            switch error.code {
+            case NSURLErrorNetworkConnectionLost,NSURLErrorNotConnectedToInternet:break
+            case NSURLErrorCannotFindHost,NSURLErrorCannotConnectToHost,
+                 NSURLErrorDNSLookupFailed,NSURLErrorTimedOut:
+                guard changed else { return false }
+            default:return false
+            }
+            retried = true
+            return true
+        }
+    }
     struct Path:Sendable {
         enum Action:Equatable { case wait,prepare,restart,expired }
         let began:TimeInterval
@@ -106,6 +132,7 @@ enum VideoPartSwitchPolicy {
         enum Stage:String,Sendable {
             case path = "正在连接网络"
             case manifest = "正在获取播放地址"
+            case reconnect = "正在重新连接"
             case history = "正在读取续播位置"
             case offline = "等待网络恢复"
             case saver = "正在获取省流画质"

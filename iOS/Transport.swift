@@ -5167,6 +5167,68 @@ private final class StereoTap {
             self.recover(video:held.picture,sound:held.sound,error:held.reason)
         }
     }
+    private nonisolated static func partRead<Value:Sendable>(_ milliseconds:Int,
+        operation:@escaping @Sendable () async throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        return try await withThrowingTaskGroup(of:Value.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for:.milliseconds(milliseconds))
+                throw Failure("获取分 P 信息超时，请稍后重试")
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CancellationError() }
+            return first
+        }
+    }
+    // A slow optional history request must not hold up a usable media
+    // response. The existing progress endpoint also uses a 3 second timeout.
+    private nonisolated static func partHistory(_ fields:[String:String],scope:HistoryScope) async -> Wire? {
+        try? await partRead(3000) {
+            try await Service.shared.historyCall(.progress,fields,scope:scope)
+        }
+    }
+    private func preparePartManifest(_ item:Media,probe:NWPathMonitor,selected:VideoPartSwitchPolicy.Selection,
+                                     inherited:AdaptiveVideoPolicy.Part?,voice:String,preference:TrackPreference,
+                                     revision:Int,began:TimeInterval) async throws -> (Streams,Int) {
+        var lookup = VideoPartSwitchPolicy.Lookup(began:began)
+        let scope = selected.origin.scope
+        while !Task.isCancelled,selected.current(partSelection,at:partOrigin) {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let left = lookup.remainingMS(at:now) else { throw Failure("获取分 P 播放地址超时，请稍后重试") }
+            let path = probe.currentPath
+            if path.status != .satisfied {
+                partStage(.offline,for:selected)
+                try await Task.sleep(for:.milliseconds(min(100,left)))
+                continue
+            }
+            let normal = Self.playbackConnection(path).initial(.standard,portrait:false,video:true)
+            let mode = inherited?.effectiveRequest(saving:normal.saving) ?? normal
+            let quality = mode.discoveryQuality
+            partStage(lookup.retried ? .reconnect : .manifest,for:selected)
+            do {
+                let result = try await Self.partRead(left) {
+                    try await Self.partStreams(item,quality:quality,language:voice,preference:preference,
+                                               discovering:true,revision:revision,scope:scope)
+                }
+                guard lookup.remainingMS(at:ProcessInfo.processInfo.systemUptime) != nil else {
+                    throw Failure("获取分 P 播放地址超时，请稍后重试")
+                }
+                return (result,quality)
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                guard !Task.isCancelled,selected.current(partSelection,at:partOrigin) else { throw CancellationError() }
+                let latest = probe.currentPath
+                guard lookup.retry(error as NSError,changed:latest.status != .satisfied || latest != path,
+                                   now:ProcessInfo.processInfo.systemUptime) else { throw error }
+                partStage(.reconnect,for:selected)
+                // Let the monitor deliver the new path before requesting
+                // the same CID and voice with the new network's policy.
+                try await Task.sleep(for:.milliseconds(150))
+            }
+        }
+        throw CancellationError()
+    }
     private func preparePartItems(_ target:Media,streams initialStreams:Streams,progress:Wire?,jump:Int?,
                                   inherited:AdaptiveVideoPolicy.Part?,library:Library,
                                   probe:NWPathMonitor,initialQuality:Int,codecs:VideoCodecSession,
@@ -5270,8 +5332,13 @@ private final class StereoTap {
                 partStage(.renew,for:selected)
                 showFeedback(.message("分 P 地址已过期，正在重新获取","arrow.clockwise"))
                 let voice = streams.language
-                let fresh = try await Service.shared.replacementStreams(for:target,quality:policy.discoveryQuality,
-                    language:voice,preference:TrackPreference.saved(defaults),discovering:true,scope:scope,revision:revision)
+                let left = 10 - (ProcessInfo.processInfo.systemUptime - began)
+                guard left > 0 else { throw Failure("刷新分 P 播放地址超时") }
+                let preference = TrackPreference.saved(defaults)
+                let fresh = try await Self.partRead(max(1,Int(left * 1000))) {
+                    try await Service.shared.replacementStreams(for:target,quality:policy.discoveryQuality,
+                        language:voice,preference:preference,discovering:true,scope:scope,revision:revision)
+                }
                 guard !Task.isCancelled,selected.current(partSelection,at:partOrigin),self.library === library else {
                     throw CancellationError()
                 }
@@ -5467,6 +5534,7 @@ private final class StereoTap {
             let probe = NWPathMonitor()
             var transferred = false
             defer { if !transferred { probe.cancel() } }
+            let began = ProcessInfo.processInfo.systemUptime
             let initial = await self.startupNetwork(probe)
             let revision = await Service.shared.playbackRevision
             guard owns() else { return }
@@ -5474,20 +5542,24 @@ private final class StereoTap {
             let mode = inherited?.effectiveRequest(saving:normal.saving) ?? normal
             self.partStage(.manifest,for:selected)
             do {
-                async let history:Wire? = remote ?
-                    (try? Service.shared.historyCall(.progress,fields,scope:origin.scope)) : nil
+                async let history:Wire? = remote ? Self.partHistory(fields,scope:origin.scope) : nil
                 let result:Streams
+                let fetchedQuality:Int
                 let key = NextContinuation.Key(scope:origin.scope,source:prepared?.key.source ?? "",
                     target:target.key,quality:mode.key,preference:preference,speed:self.rate,
                     saving:mode.saving,continuingPart:mode.continuingPart)
                 if let prepared,prepared.part == target.key,voice.isEmpty,initial.canReusePreheat,
+                   Self.canPreheat(probe.currentPath),
                    self.source?.key == prepared.key.source,!defaults.bool(forKey:"privateMode"),
                    prepared.key.reusable(for:key,revision:prepared.revision,currentRevision:revision,
                                          created:prepared.created,now:ProcessInfo.processInfo.systemUptime) {
                     result = prepared.streams
+                    fetchedQuality = mode.discoveryQuality
                 } else {
-                    result = try await Self.partStreams(target,quality:mode.discoveryQuality,language:voice,
-                        preference:preference,discovering:true,revision:revision,scope:origin.scope)
+                    let response = try await self.preparePartManifest(target,probe:probe,selected:selected,
+                        inherited:inherited,voice:voice,preference:preference,revision:revision,began:began)
+                    result = response.0
+                    fetchedQuality = response.1
                 }
                 guard owns() else { return }
                 if remote { self.partStage(.history,for:selected) }
@@ -5497,7 +5569,7 @@ private final class StereoTap {
                     throw Failure("所选分 P 没有可用的画质或编码")
                 }
                 let (items,network,preparedStreams) = try await self.preparePartItems(target,streams:available,progress:progress,
-                    jump:jump,inherited:inherited,library:library,probe:probe,initialQuality:mode.discoveryQuality,
+                    jump:jump,inherited:inherited,library:library,probe:probe,initialQuality:fetchedQuality,
                     codecs:partCodecs,selected:selected,revision:revision)
                 guard owns(),let latest = self.partSelection,!self.expireSleepTimer() else { return }
                 let resolved = PreparedPart(items:items,detail:detail,item:target,streams:preparedStreams,revision:revision,
