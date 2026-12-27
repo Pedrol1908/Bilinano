@@ -482,6 +482,7 @@ struct StoryFeed: View {
                 synchronizePortraitPage()
                 refreshID = UUID()
             } else { suspend() }
+            publishPortraitCommands()
         }
         .onChange(of:library.ready) { if library.ready { prepare() } }
         .onChange(of:library.historyScope) {
@@ -492,6 +493,9 @@ struct StoryFeed: View {
         }
         .onChange(of:onlyVertical) { if externalList == nil { prepare() } }
         .onChange(of:ratio) { if onlyVertical,externalList == nil { prepare() } }
+        .onReceive(player.portraitCommand) { command in receivePortraitCommand(command) }
+        .onChange(of:portraitCommandBlocked) { publishPortraitCommands() }
+        .onChange(of:completion) { publishPortraitCommands() }
         .onReceive(player.portraitDidEnd) { event in
             if phase != .active || UIApplication.shared.applicationState == .background {
                 receivePortraitEnd(event)
@@ -1135,7 +1139,8 @@ struct StoryFeed: View {
               let index = deck.rows.firstIndex(where:{ $0.key == key }) else { return }
         let row = deck.rows[index]
         if ownsSlot(row) {
-            if pager.resume(key:key) == true && player.error == nil && library.activeVideo === player {
+            if pager.resume(key:key,pause:player.portraitRemotePause) == true &&
+                player.error == nil && library.activeVideo === player {
                 player.play()
             }
         } else {
@@ -1153,6 +1158,7 @@ struct StoryFeed: View {
             #endif
             if externalList == nil { feed.visit(row.id) }
         }
+        publishPortraitCommands()
         if externalList == nil,deck.rows.count-index-1 <= (onlyVertical ? 4 : 1),!feed.exhausted,!feed.busy,
            feed.message == nil,request == nil { request = UUID() }
     }
@@ -1179,7 +1185,7 @@ struct StoryFeed: View {
         if let current = player.source,let slot = deck.rows.first(where:{ $0.key == key }) {
             deck.confirm(current,slot:slot)
         }
-        let play = pager.resume(key:key) ?? player.relatedPlaybackIntent
+        let play = pager.resume(key:key,pause:player.portraitRemotePause) ?? player.relatedPlaybackIntent
         pager.remember(key:key,position:player.clock,play:play)
     }
     private func suspend() {
@@ -1191,7 +1197,8 @@ struct StoryFeed: View {
             // Keep the original intent on the second inactive/background event,
             // but never inherit another queue row's pause or play selection.
             let previous = mainVisit.snapshot
-            let play = previous.accepts(source) && !keepsPortraitAudio ? previous.play : player.relatedPlaybackIntent
+            let prior = pager.suspendedIntent(key:key,pause:player.portraitRemotePause)
+            let play = prior ?? (previous.accepts(source) && !keepsPortraitAudio ? previous.play : player.relatedPlaybackIntent)
             mainVisit.observe(source,position:player.clock,play:play,final:true)
         }
         player.stopPortraitWindow()
@@ -1209,7 +1216,7 @@ struct StoryFeed: View {
             if phase == .background { player.flushPortraitHistory() }
             return
         }
-        pager.suspend(key:key,play:player.relatedPlaybackIntent)
+        pager.suspend(key:key,play:player.relatedPlaybackIntent,pause:player.portraitRemotePause)
         player.pause()
     }
     private func leave() {
@@ -1219,6 +1226,7 @@ struct StoryFeed: View {
         captureForDetail()
         player.stopPortraitWindow()
         guard !player.inFullScreen else { return }
+        if let mainVisit { player.unbindPortraitCommands(mainVisit) }
         lockedPortrait = nil
         visible = false
         scrolling = false
@@ -1412,6 +1420,56 @@ struct StoryFeed: View {
             mainVisit.select(row,part:part,position:0,play:player.relatedPlaybackIntent)
         }
         if externalList == nil { feed.visit(row.id) }
+        publishPortraitCommands()
+    }
+    private var portraitCommandBlocked:Bool {
+        !currentStory || pendingDetail != nil || portraitBlocked || portraitLocked || scrolling ||
+            scrubbing || manipulating || focus != nil || player.inFullScreen
+    }
+    private func publishPortraitCommands() {
+        guard let mainVisit,!mainVisit.finished,mainVisit.scope == library.historyScope,
+              visible,ownsPlayer,let slot = currentSlot,ownsSlot(slot),library.activeVideo === player else { return }
+        player.bindPortraitCommands(mainVisit,route:.init(slot:slot,inherited:deck.inherited,
+            foreground:phase == .active,blocked:portraitCommandBlocked))
+    }
+    private func receivePortraitCommand(_ command:Transport.PortraitCommand) {
+        guard let mainVisit,mainVisit.id == command.visit,!mainVisit.finished,
+              !portraitCommandBlocked,let slot = currentSlot,slot.key == command.slot,
+              ownsSlot(slot),let source = player.source,source.key == command.source,
+              library.activeVideo === player,player.acceptsPortraitCommand(command) else { return }
+        let background = phase != .active || UIApplication.shared.applicationState == .background
+        if background {
+            guard keepsPortraitAudio,player.permitsPortraitBackgroundTarget(command.row) else { return }
+        }
+        var pages = deck
+        pages.confirm(source,slot:slot)
+        let key:String
+        if let list = externalList {
+            guard list.adjacent(from:slot.key,next:command.next,wrap:CompletionChoice.current() == .loop) == command.row
+                else { return }
+            key = command.row.key
+        } else {
+            guard let series = playbackSeries,series.identity == command.source,
+                  let destination = pages.select(command.row,from:slot.key,series:series) else { return }
+            key = destination
+        }
+        guard let row = pages.rows.first(where:{ $0.key == key }),
+              row.bv != source.bv || (pages.cid(row) != nil && pages.cid(row) != source.cid) else { return }
+        var next = pager
+        guard next.remote(from:slot.key,to:key,keys:pages.rows.map(\.key),position:player.clock,
+                          play:player.relatedPlaybackIntent) else { return }
+        // MiniPlayerManager direct skip starts at zero with play intent. An
+        // intervening Pause, expired timer or obsolete visit invalidates the
+        // command before this point. A later Pause owns the new loading item.
+        mainVisit.observe(source,position:player.clock,play:player.relatedPlaybackIntent,final:true)
+        let part = pages.cid(row)
+        deck = pages
+        pager = next
+        player.start(row,library:library,jump:0,part:part,continuing:true,forcedPlay:true)
+        mainVisit.select(row,part:part,position:0,play:player.relatedPlaybackIntent)
+        if externalList == nil { feed.visit(row.id) }
+        if !background { synchronizePortraitPage() }
+        publishPortraitCommands()
     }
     private func finish() {
         if phase != .active || UIApplication.shared.applicationState == .background {

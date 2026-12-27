@@ -2394,6 +2394,8 @@ private final class StereoTap {
         return true
     }
     private func movePortraitOutput() {
+        portraitCommandVisit = nil
+        portraitCommandRoute = nil
         // Only relinquish the old AVKit output. Retain the AVPlayerItem,
         // auxiliary audio player, time observers and Now Playing session.
         if let display,display.player === player { display.player = nil }
@@ -7101,6 +7103,8 @@ private final class StereoTap {
             library.resetListenOrder()
         }
         if portraitLoan != nil { portraitLoan = nil; portraitPager = false }
+        portraitCommandVisit = nil
+        portraitCommandRoute = nil
         stopPortraitWindow()
         missingMedia = MissingMediaFiles()
         backgroundChoices.clear()
@@ -7305,7 +7309,63 @@ private final class StereoTap {
         return data
     }
 
+    struct PortraitCommand:Equatable {
+        let session:UUID
+        let visit:UUID
+        let source:String
+        let slot:String
+        let row:Media
+        let next:Bool
+        let pause:UInt
+    }
+    let portraitCommand = PassthroughSubject<PortraitCommand,Never>()
+    @ObservationIgnored private(set) var portraitRemotePause:UInt = 0
+    @ObservationIgnored private weak var portraitCommandVisit:PortraitMainPlayerSyncPolicy.Visit?
+    @ObservationIgnored private var portraitCommandRoute:PortraitRemoteRoute?
+    func bindPortraitCommands(_ visit:PortraitMainPlayerSyncPolicy.Visit,route:PortraitRemoteRoute) {
+        guard portraitPager,ownsVideoEnhancement,!visit.finished,visit.scope == historyScope,
+              visit.shared ? portraitLoan?.id == visit.id : portraitLoan == nil else { return }
+        portraitCommandVisit = visit
+        portraitCommandRoute = route
+        updateNowPlaying()
+    }
+    func unbindPortraitCommands(_ visit:PortraitMainPlayerSyncPolicy.Visit) {
+        guard portraitCommandVisit === visit else { return }
+        portraitCommandVisit = nil
+        portraitCommandRoute = nil
+        updateNowPlaying()
+    }
+    private func portraitStep(next:Bool) -> PortraitCommand? {
+        guard portraitPager,controlsThisSession,ownsVideoEnhancement,ready,!busy,!offline,
+              !interacting,!controlsLocked,!inPictureInPicture,!requestingPicture,!inFullScreen,
+              !dlna.active,!dlna.busy,!usingProjection,!externalVideo,!player.isExternalPlaybackActive,
+              !interruption.active,!bluetoothResume.pending,!storySwitching,storyPrompt == nil,
+              pendingSeek == nil,error == nil,let source,let library,!library.showLogin,
+              library.sleepFinished == nil,library.mini == nil,library.pictureOwner == nil,
+              let visit = portraitCommandVisit,!visit.finished,
+              visit.accepts(library.historyScope,user:library.account?.id,seat:visit.seat),
+              visit.shared ? portraitLoan?.id == visit.id : portraitLoan == nil,
+              let route = portraitCommandRoute,route.matches(source) else { return nil }
+        let series = visit.external == nil
+            ? PortraitSeries(source:source,guide:episodeGuide,inherited:route.inherited) : nil
+        let reverse = series.map { library.descending($0.season.collectionID) } ?? false
+        guard let target = route.target(source,list:visit.external,series:series,next:next,
+                                        loop:CompletionChoice.current() == .loop,reverse:reverse) else { return nil }
+        let background = UIApplication.shared.applicationState == .background
+        if background || !route.foreground {
+            guard route.permits(systemBackground:background,currentAudio:sessionExit(.read()).background,
+                                destinationAudio:permitsPortraitBackgroundTarget(target)) else { return nil }
+        }
+        return .init(session:iteration,visit:visit.id,source:source.key,slot:route.slot.key,
+                     row:target,next:next,pause:portraitRemotePause)
+    }
+    func acceptsPortraitCommand(_ command:PortraitCommand) -> Bool {
+        guard command == portraitStep(next:command.next) else { return false }
+        return !expireSleepTimer()
+    }
+
     private enum TrackDestination {
+        case portrait(PortraitCommand)
         case listen
         case part(Int)
         case video(Media,back:Bool)
@@ -7414,7 +7474,8 @@ private final class StereoTap {
     }
 
     private func adjacentTrack(next:Bool) -> TrackDestination? {
-        guard !portraitPager,let library,let source,controlsThisSession,!library.privacy.locked,
+        if portraitPager { return portraitStep(next:next).map { .portrait($0) } }
+        guard let library,let source,controlsThisSession,!library.privacy.locked,
               ready,!busy,!storySwitching,storyPrompt == nil,source.interactive != true,
               !usingProjection,!externalVideo,!interruption.active,error == nil else { return nil }
         if audioOnly {
@@ -7453,6 +7514,11 @@ private final class StereoTap {
         case .track:
             guard let target,let library,let source else { return false }
             switch target {
+            case .portrait(let command):
+                // Only StoryFeed can resolve aliases, update the return visit
+                // and install the playing slot. Never move the detail queue here.
+                portraitCommand.send(command)
+                return true
             case .listen: return library.next(next ? 1 : -1)
             case .part(let cid):
                 start(original ?? source,library:library,jump:0,part:cid,continuing:true,forcedPlay:true,cacheOnly:offline)
@@ -7488,6 +7554,10 @@ private final class StereoTap {
             if shouldPause {
                 // A system Pause can arrive when both tracks are already at
                 // rest because we suspended them. It still revokes resume.
+                if portraitPager {
+                    portraitRemotePause &+= 1
+                    if !interruption.active,!requestedPlay,!moving,!waiting { return true }
+                }
                 if windowPause.pending { discardWindowPause(); return true }
                 guard interruption.active || !PlaybackRemoteIntent.pauseIsNoop(requested:requestedPlay,
                     playing:moving,buffering:waiting) else { return false }
@@ -7685,6 +7755,12 @@ private final class StereoTap {
             MPNowPlayingInfoPropertyDefaultPlaybackRate:rate
         ]
         if !hidden { info[MPMediaItemPropertyArtist] = source?.name ?? "" }
+        if !hidden,portraitPager,let source,let visit = portraitCommandVisit,!visit.finished,
+           let route = portraitCommandRoute,route.matches(source),let list = visit.external,
+           let index = list.rows.firstIndex(where:{ $0.key == route.slot.key }) {
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = index
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = list.rows.count
+        }
         if !live,duration.isFinite,duration > 0,clock.isFinite {
             info[MPMediaItemPropertyPlaybackDuration] = duration
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = min(duration,max(0,clock))

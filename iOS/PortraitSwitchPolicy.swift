@@ -212,6 +212,50 @@ struct PortraitDeck {
     }
 }
 
+// A remote button is relative to the playing item, even if a later page
+// is already being laid out. The picker and remote buttons use the same row
+// identities. No traversal of an unrelated recommendation is permitted.
+struct PortraitRemoteRoute {
+    let slot:Media
+    let inherited:EpisodeGuide?
+    let foreground:Bool
+    let blocked:Bool
+    func matches(_ source:Media) -> Bool {
+        !blocked && source.kind == .video && source.episode == 0 && source.cid > 0 &&
+            !source.bv.isEmpty && source.bv == slot.bv && (slot.cid == 0 || slot.cid == source.cid) &&
+            (slot.aid <= 0 || source.aid <= 0 || source.aid == slot.aid) &&
+            source.interactive != true && source.episodeRestriction == nil
+    }
+    func target(_ source:Media,list:PortraitMainPlayerSyncPolicy.External?,series:PortraitSeries?,
+                next:Bool,loop:Bool,reverse:Bool) -> Media? {
+        guard matches(source) else { return nil }
+        let destination:Media
+        if let list {
+            guard let item = list.adjacent(from:slot.key,next:next,wrap:loop) else { return nil }
+            destination = item
+        } else {
+            guard let series,series.identity == source.key,series.available else { return nil }
+            let part = series.parts.firstIndex { $0.item.cid == source.cid }
+            let episode = series.episodes.firstIndex { $0.item.bv == source.bv }
+            if let index = PlayerRemoteSession.adjacent(current:part,count:series.parts.count,
+                next:next,wrap:loop && series.episodes.count < 2) {
+                destination = series.video(series.parts[index])
+            } else if let index = PlayerRemoteSession.adjacent(current:episode,count:series.episodes.count,
+                next:next != reverse,wrap:loop) {
+                destination = series.video(series.episodes[index])
+            } else { return nil }
+            guard series.includes(destination) else { return nil }
+        }
+        guard destination.bv != source.bv || (destination.cid > 0 && destination.cid != source.cid),
+              destination.kind == .video,!destination.bv.isEmpty,destination.episode == 0,
+              destination.interactive != true,destination.episodeRestriction == nil else { return nil }
+        return destination
+    }
+    func permits(systemBackground:Bool,currentAudio:Bool,destinationAudio:Bool) -> Bool {
+        !blocked && ((foreground && !systemBackground) || (currentAudio && destinationAudio))
+    }
+}
+
 // One value per feed session. Keys are Media.key (BV and CID), not array indices.
 struct PortraitSwitchPolicy {
     struct Snapshot:Equatable {
@@ -221,6 +265,7 @@ struct PortraitSwitchPolicy {
 
     private(set) var committed:String?
     private var suspended:Bool?
+    private var suspendedPause:UInt = 0
     private var snapshots:[String:Snapshot] = [:]
     private var order:[String] = []
     private var advanceTarget:String?
@@ -305,15 +350,32 @@ struct PortraitSwitchPolicy {
 
     // Capture once, before pausing the player. A subsequent background
     // notification must not replace the user's intent with the system pause.
-    mutating func suspend(key:String,play:Bool) {
+    mutating func suspend(key:String,play:Bool,pause:UInt = 0) {
         guard committed == key,suspended == nil else { return }
+        suspendedPause = pause
         suspended = play
     }
-
-    mutating func resume(key:String) -> Bool? {
+    func suspendedIntent(key:String,pause:UInt) -> Bool? {
+        guard committed == key,let suspended else { return nil }
+        return suspended && suspendedPause == pause
+    }
+    mutating func resume(key:String,pause:UInt = 0) -> Bool? {
         guard committed == key else { return nil }
         defer { suspended = nil }
-        return suspended
+        return suspendedIntent(key:key,pause:pause)
+    }
+
+    // An explicit remote step starts the destination at zero, but retains
+    // the interrupted source for a later manual swipe back to that page.
+    mutating func remote(from old:String,to key:String,keys:[String],position:Double,play:Bool) -> Bool {
+        guard suspended == nil,advanceTarget == nil,committed == old,key != old,
+              !key.isEmpty,keys.contains(old),keys.contains(key) else { return false }
+        advancedFrom = nil
+        remember(key:old,position:position,play:play)
+        forget(key)
+        committed = key
+        pendingPresentation = key
+        return true
     }
 
     private mutating func forget(_ key:String) {

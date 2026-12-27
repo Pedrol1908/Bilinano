@@ -14786,5 +14786,93 @@ func checkPlaybackQualityMode963() throws {
 }
 try checkPlaybackQualityMode963()
 
+
+
+func checkPortraitRemoteNavigation() {
+    guard let payload = try? Wire(data:Data(#"""
+    {"bvid":"BV0000000012","cid":201,
+     "pages":[{"cid":201,"page":1,"part":"One"},{"cid":202,"page":2,"part":"Two"}],
+     "ugc_season":{"id":701,"sections":[
+       {"episodes":[{"bvid":"BV0000000011","cid":100,"arc":{"pubdate":10}},
+                    {"bvid":"BV0000000012","cid":201,"arc":{"pubdate":20}},
+                    {"bvid":"BV0000000013","cid":300,"arc":{"pubdate":30}}]}]}}
+    """#.utf8)),let info = try? VideoMetadata(payload,expected:"BV0000000012") else {
+        check(false,"portrait remote fixture")
+        return
+    }
+    let one = info.media
+    var two = one
+    two.cid = 202
+    var outside = one
+    outside.bv = "BV0000000014"
+    outside.cid = 401
+    var generic = outside
+    generic.cid = 0
+    guard let start = PortraitSeries(source:one,guide:info.guide),
+          let end = PortraitSeries(source:two,guide:info.guide),
+          let list = PortraitMainPlayerSyncPolicy.External([generic,one,two],current:one,watchLater:true) else {
+        check(false,"portrait remote queue setup")
+        return
+    }
+    let route = PortraitRemoteRoute(slot:one,inherited:nil,foreground:true,blocked:false)
+    let last = PortraitRemoteRoute(slot:two,inherited:nil,foreground:false,blocked:false)
+    let alias = PortraitRemoteRoute(slot:generic,inherited:nil,foreground:false,blocked:false)
+    check(route.target(one,list:nil,series:nil,next:true,loop:true,reverse:false) == nil,
+          "standalone recommendation has no managed track")
+    check(route.target(one,list:nil,series:start,next:true,loop:false,reverse:false)?.cid == 202,
+          "remote next chooses a part before a season episode")
+    check(last.target(two,list:nil,series:end,next:false,loop:false,reverse:false)?.cid == 201,
+          "remote previous chooses the previous part")
+    check(last.target(two,list:nil,series:end,next:true,loop:false,reverse:false)?.cid == 300,
+          "next at last part enters following episode")
+    check(last.target(two,list:nil,series:end,next:true,loop:false,reverse:true)?.cid == 100,
+          "manual episode navigation respects reversed display")
+    check(route.target(one,list:list,series:start,next:false,loop:false,reverse:false) == generic,
+          "watch-later queue has priority over the season")
+    check(route.target(one,list:list,series:start,next:true,loop:false,reverse:true) == two,
+          "external queue preserves explicit CID order")
+    check(last.target(two,list:list,series:end,next:true,loop:false,reverse:false) == nil,
+          "no wrap or recommendation at last queue row")
+    check(last.target(two,list:list,series:end,next:true,loop:true,reverse:false) == generic,
+          "explicit queue loop wraps")
+    check(alias.target(outside,list:list,series:nil,next:true,loop:false,reverse:false) == one,
+          "resolved CID keeps a generic row as its queue cursor")
+    check(!route.matches(two) && !last.matches(one),"stale part cannot claim a command")
+    let busy = PortraitRemoteRoute(slot:one,inherited:nil,foreground:true,blocked:true)
+    check(!busy.matches(one) && !busy.permits(systemBackground:false,currentAudio:true,destinationAudio:true),
+          "blocked presentation will not bind navigation")
+    check(route.permits(systemBackground:false,currentAudio:false,destinationAudio:false),
+          "visible controls do not require background permission")
+    check(!route.permits(systemBackground:true,currentAudio:true,destinationAudio:false),
+          "system background vetoes a stale visible route")
+    check(!last.permits(systemBackground:false,currentAudio:false,destinationAudio:true) &&
+          !last.permits(systemBackground:true,currentAudio:true,destinationAudio:false) &&
+          last.permits(systemBackground:true,currentAudio:true,destinationAudio:true),
+          "background navigation requires both source and target permission")
+    var pager = PortraitSwitchPolicy()
+    let keys = list.rows.map(\.key)
+    _ = pager.seed(keys:keys,at:one.key)
+    pager.suspend(key:one.key,play:true,pause:4)
+    pager.suspend(key:one.key,play:false,pause:5)
+    check(pager.suspendedIntent(key:one.key,pause:5) == false,"lock-screen pause revokes foreground resume")
+    check(!pager.remote(from:one.key,to:two.key,keys:keys,position:13,play:true),
+          "a suspended tab cannot skip")
+    check(pager.resume(key:one.key,pause:5) == false && pager.resume(key:one.key,pause:5) == nil,
+          "revocation is consumed once")
+    pager.suspend(key:one.key,play:true,pause:5)
+    check(pager.resume(key:one.key,pause:5) == true,"uninterrupted lifecycle can resume")
+    pager.remember(key:two.key,position:55,play:false)
+    check(pager.remote(from:one.key,to:two.key,keys:keys,position:17.9,play:false),"remote step commits player first")
+    check(pager.restore(key:two.key) == nil,"explicit command clears the old destination cursor")
+    check(!pager.remote(from:one.key,to:generic.key,keys:keys,position:19,play:true),"stale second command cannot jump")
+    check(pager.remote(from:two.key,to:generic.key,keys:keys,position:6,play:true),"second step before foreground")
+    check(pager.pendingPresentation == generic.key,"foreground follows the last requested row")
+    _ = pager.settle(candidate:generic.key,keys:keys,scrolling:false,offset:0,height:640)
+    _ = pager.cross(1,keys:keys)
+    check(pager.restore(key:one.key) == PortraitSwitchPolicy.Snapshot(position:17,play:false),
+          "manual return preserves the interrupted page's prior pause and position")
+}
+checkPortraitRemoteNavigation()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

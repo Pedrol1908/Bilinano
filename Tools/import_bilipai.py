@@ -431,6 +431,7 @@ ports["PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift PlaybackUI.
 ports["ChapterPolicy.swift ChapterControls.swift Transport.swift FullscreenTools.swift PlaybackUI.swift ShortVideo.swift Preferences.swift"] = "VideoPlayerSection VideoPlayerSectionPolicy VideoPlayerGestureFeedback SettingsManager BangumiPlayerComponents OfflineVideoPlayerScreen PortraitVideoPager"
 ports["MiniPlayerPolicy.swift SystemPicture.swift Transport.swift ChapterControls.swift PlaybackUI.swift"] = "MiniPlayerManager VideoDetailPlatformEffectsHost PlayerPipEntryAction"
 ports["DashPolicy.swift PlaybackSessionPolicy.swift Account.swift Preferences.swift ShortVideo.swift Transport.swift PlaybackIssuePolicy.swift"] = "PlaybackQualityMode NetworkUtils QualityManager VideoPlaybackUseCase VideoPlaybackViewModel VideoPlaybackPolicies SettingsManager PlaybackSettingsScreen NextContinuationPreheater VideoResponse SelectionUtils"
+ports["PortraitSwitchPolicy.swift Transport.swift ShortVideo.swift"] = "MiniPlayerManager BluetoothAudioExperiencePolicy PortraitVideoPager PlaylistManager PortraitMainPlayerSyncPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -438,6 +439,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PortraitSwitchPolicy.swift Transport.swift ShortVideo.swift": ["MiniPlayerMediaControlPolicyTest", "MediaQueueSyncPolicyTest", "BluetoothAudioExperiencePolicyTest", "PortraitVideoPagerPolicyTest", "PortraitMainPlayerSyncPolicyTest", "PortraitCollectionPolicyTest"],
     "DashPolicy.swift PlaybackSessionPolicy.swift Account.swift Preferences.swift ShortVideo.swift Transport.swift PlaybackIssuePolicy.swift": ["PlaybackQualityModeTest", "PlaybackDefaultQualityPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest", "VideoLoadRequestPolicyTest", "PlaybackSettingsSelectionPolicyTest", "NextContinuationPreheaterTest", "SelectionUtilsTest"],
     "MiniPlayerPolicy.swift SystemPicture.swift Transport.swift ChapterControls.swift PlaybackUI.swift": ["BackgroundPlaybackPolicyTest", "PlayerPipEntryActionTest", "VideoDetailPipParamsPolicyTest"],
     "ChapterPolicy.swift ChapterControls.swift Transport.swift FullscreenTools.swift PlaybackUI.swift ShortVideo.swift Preferences.swift": ["VideoPlayerSectionPolicyTest", "LongPressSpeedHintClosePolicyTest", "LongPressSpeedHintSettingsPolicyTest"],
