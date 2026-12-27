@@ -19,6 +19,7 @@ extension LocalSponsorLibrary {
 struct SponsorFeedGate: Equatable, Sendable {
     let bvid:String
     let server:String
+    let backups:[String]
     let local:Bool
     let remoteRevision:Int
     let localRevision:Int
@@ -28,6 +29,7 @@ struct SponsorFeedGate: Equatable, Sendable {
         guard config.enabled,config.feedBadgeEnabled != false,let videoID = CardVideoID(bvid) else { return nil }
         self.bvid = videoID.bvid
         server = offline ? "" : config.activeServer
+        backups = offline ? [] : Array(config.readServers.dropFirst())
         local = config.localEnabled
         guard local || !server.isEmpty else { return nil }
         self.remoteRevision = server.isEmpty ? 0 : remoteRevision
@@ -172,8 +174,12 @@ actor SponsorSegmentLoader {
     static let shared = SponsorSegmentLoader()
 
     private struct Key:Hashable {
-        let server:String
+        let servers:[String]
         let bvid:String
+        init(server:String,bvid:String,backups:[String]) {
+            servers = SponsorBlockConfig.readPool(primary:server,backups:backups)
+            self.bvid = bvid
+        }
     }
     struct Badge:Sendable {
         let present:Bool
@@ -217,7 +223,7 @@ actor SponsorSegmentLoader {
     private var probing:[RequestKey:Task<Bool,Error>] = [:]
     private var cooldowns:[String:TimeInterval] = [:]
     private var nodes:[String:Node] = [:]
-    private var active:[String:String] = [:]
+    private var active:[[String]:String] = [:]
     private struct BadgeJob {
         let task:Task<Badge,Error>
         let id:UUID
@@ -325,13 +331,11 @@ actor SponsorSegmentLoader {
 
     private func hashed(_ bvid:String,primary:String,bases:[String],stamp:Int,wifi:Bool) async throws -> SponsorBucket {
         let prefix = SponsorBlockClient.hashPrefix(bvid)
-        var pool = [primary]
-        for base in bases {
-            if let value = SponsorBlock.normalizeServerURL(base),!pool.contains(value) { pool.append(value) }
-        }
-        if pool.count == 1,primary == SponsorBlock.defaultBase { pool.append(SponsorBlock.backupBase) }
-        if let preferred = active[primary],let index = pool.firstIndex(of:preferred) {
-            pool.swapAt(0,index)
+        let configured = bases.isEmpty ? [primary] : bases
+        var pool = configured
+        if let preferred = active[configured],let index = pool.firstIndex(of:preferred) {
+            pool.remove(at:index)
+            pool.insert(preferred,at:0)
         }
         let available = pool.filter { (nodes[$0]?.retryAt ?? 0) <= now }
         if !available.isEmpty { pool = available }
@@ -342,7 +346,7 @@ actor SponsorSegmentLoader {
                 let value = try await query(url,server:server,directID:nil,stamp:stamp,wifi:wifi)
                 try check(stamp)
                 nodes[server] = nil
-                active[primary] = server
+                active[configured] = server
                 return value
             } catch {
                 try check(stamp)
@@ -355,7 +359,7 @@ actor SponsorSegmentLoader {
                     node.failures = min(delays.count - 1,node.failures + 1)
                     nodes[server] = node
                 }
-                active[primary] = nil
+                active = active.filter { $0.value != server }
             }
         }
         throw SponsorLoadError.invalid
@@ -367,7 +371,7 @@ actor SponsorSegmentLoader {
 
     func download(_ item:Media,config:SponsorBlockConfig,wifi:Bool) async throws -> Data? {
         guard OfflineSponsorPolicy.eligible(item,config:config),
-              let value = try await resolve(bases:[config.activeServer],bvid:item.bv,cid:item.cid,
+              let value = try await resolve(bases:config.readServers,bvid:item.bv,cid:item.cid,
                                             categories:SponsorBlock.categories.map(\.key),wifi:wifi),
               value.storable else { return nil }
         return OfflineSponsorPolicy.encode(value.rows,for:item,config:config)
@@ -379,26 +383,40 @@ actor SponsorSegmentLoader {
               let server = SponsorBlock.normalizeServerURL(base) else { return nil }
         let stamp = generation
         try check(stamp)
-        let grouped = try await supportsHash(server,stamp:stamp,wifi:wifi)
-        try check(stamp)
+        let pool = SponsorBlockConfig.readPool(primary:server,backups:bases)
+        var grouped = false
         let value:SponsorBucket
-        if grouped {
-            value = try await hashed(bvid,primary:server,bases:bases,stamp:stamp,wifi:wifi)
-        } else {
-            guard let url = SponsorBlockClient.directURL(base:server,bvid:bvid,cid:cid,categories:categories) else { return nil }
-            value = try await query(url,server:server,directID:bvid,stamp:stamp,wifi:wifi)
+        do {
+            grouped = try await supportsHash(server,stamp:stamp,wifi:wifi)
+            try check(stamp)
+            if grouped {
+                value = try await hashed(bvid,primary:server,bases:pool,stamp:stamp,wifi:wifi)
+            } else {
+                guard let url = SponsorBlockClient.directURL(base:server,bvid:bvid,cid:cid,categories:categories) else { return nil }
+                value = try await query(url,server:server,directID:bvid,stamp:stamp,wifi:wifi)
+            }
+        } catch {
+            try check(stamp)
+            // A legacy address is the only endpoint that received a direct
+            // BV query. A fallback never receives the BV or CID in the clear.
+            guard !grouped,pool.count > 1,!(error is CancellationError),
+                  (error as? URLError)?.code != .cancelled,
+                  (error as? SponsorLoadError)?.canFailOver != false else { throw error }
+            let rest = Array(pool.dropFirst())
+            value = try await hashed(bvid,primary:rest[0],bases:rest,stamp:stamp,wifi:wifi)
+            grouped = true
         }
         try check(stamp)
         if grouped || (cid == 0 && categories.contains("sponsor")) {
             let badge = Badge(present:value.badge(bvid),expires:value.expires)
-            badges.put(Key(server:server,bvid:bvid),badge.expires > now ? badge : nil)
+            badges.put(Key(server:server,bvid:bvid,backups:bases),badge.expires > now ? badge : nil)
         }
         return (value.rows(bvid,cid:cid,categories:categories),value.expires > now)
     }
 
-    func peek(_ bvid:String,server:String) -> Badge? {
+    func peek(_ bvid:String,server:String,backups:[String] = []) -> Badge? {
         guard let base = SponsorBlock.normalizeServerURL(server),
-              let badge = badges.get(Key(server:base,bvid:bvid)),badge.expires > now else { return nil }
+              let badge = badges.get(Key(server:base,bvid:bvid,backups:backups)),badge.expires > now else { return nil }
         return badge
     }
 
@@ -410,11 +428,11 @@ actor SponsorSegmentLoader {
         } else { jobs[key] = job }
     }
 
-    func badge(_ bvid:String,server:String) async throws -> Badge {
+    func badge(_ bvid:String,server:String,backups:[String] = []) async throws -> Badge {
         try Task.checkCancellation()
-        if let cached = peek(bvid,server:server) { return cached }
+        if let cached = peek(bvid,server:server,backups:backups) { return cached }
         guard let base = SponsorBlock.normalizeServerURL(server) else { throw SponsorLoadError.invalid }
-        let key = Key(server:base,bvid:bvid)
+        let key = Key(server:base,bvid:bvid,backups:backups)
         let consumer = UUID()
         let task:Task<Badge,Error>
         if var current = jobs[key] {
@@ -426,7 +444,7 @@ actor SponsorSegmentLoader {
             let id = UUID()
             task = Task {
                 defer { if jobs[key]?.id == id { jobs[key] = nil } }
-                return try await loadBadge(bvid,server:base,stamp:stamp)
+                return try await loadBadge(bvid,server:base,backups:backups,stamp:stamp)
             }
             jobs[key] = BadgeJob(task:task,id:id,consumers:[consumer])
         }
@@ -440,7 +458,7 @@ actor SponsorSegmentLoader {
     }
 
     // The player never waits behind the three background badge permits.
-    private func loadBadge(_ bvid:String,server:String,stamp:Int) async throws -> Badge {
+    private func loadBadge(_ bvid:String,server:String,backups:[String],stamp:Int) async throws -> Badge {
         try check(stamp)
         if occupied < 3 { occupied += 1 }
         else { await withCheckedContinuation { waiting.append($0) } }
@@ -449,9 +467,9 @@ actor SponsorSegmentLoader {
             else { waiting.removeFirst().resume() }
         }
         try check(stamp)
-        if let cached = peek(bvid,server:server) { return cached }
-        let rows = try await load(bases:[server],bvid:bvid,cid:0,categories:["sponsor"])
+        if let cached = peek(bvid,server:server,backups:backups) { return cached }
+        let rows = try await load(bases:[server] + backups,bvid:bvid,cid:0,categories:["sponsor"])
         try check(stamp)
-        return peek(bvid,server:server) ?? Badge(present:!rows.isEmpty,expires:0)
+        return peek(bvid,server:server,backups:backups) ?? Badge(present:!rows.isEmpty,expires:0)
     }
 }

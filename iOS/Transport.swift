@@ -6280,8 +6280,7 @@ private final class StereoTap {
                 guard self?.postLoad == plan,self?.draftTarget == context,self?.sponsorConfig == config else { return }
             }
             if fetch {
-                var bases = [config.activeServer]
-                if config.activeServer == SponsorBlock.defaultBase { bases.append(SponsorBlock.backupBase) }
+                let bases = config.readServers
                 let rows = await SponsorBlockClient.fetch(bases:bases,bvid:item.bv,cid:item.cid,categories:categories)
                 guard !Task.isCancelled,self?.iteration == token,self?.draftTarget == context else { return }
                 self?.remoteSegments = rows

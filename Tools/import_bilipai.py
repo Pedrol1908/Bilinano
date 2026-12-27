@@ -418,6 +418,7 @@ ports["SponsorLibraryPolicy.swift Transport.swift"] = "VideoPlaybackPolicies Vid
 ports["SponsorInsightPolicy.swift SponsorInsightView.swift SponsorBlockSettings.swift Library.swift Transport.swift"] = "SponsorBlockInsightPolicy SponsorBlockInsightSection VideoPlaybackViewModel"
 ports["SponsorBlockPolicy.swift SponsorInsightPolicy.swift SponsorInsightView.swift SponsorDaily.swift SponsorBlockSettings.swift Library.swift App.swift"] = "SponsorBlockInsightPolicy SponsorBlockDailySummaryWorker SponsorBlockPlugin SponsorBlockInsightSection"
 ports["SponsorBlockPolicy.swift SponsorBlockSettings.swift ChapterControls.swift PlayerSurface.swift Transport.swift"] = "SponsorBlockPlugin SponsorBlockCommunityPolicy SponsorBlockModels PlayerOverlayModels SponsorBlockPlaybackSession"
+ports["SponsorBlockPolicy.swift SponsorFeedPolicy.swift SponsorFeedBadge.swift SponsorBlockSettings.swift Transport.swift"] = "SponsorBlockPlugin SponsorBlockServerRouter SponsorBlockRepository SponsorBlockPlaybackSession SponsorFeedBadge"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -425,6 +426,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SponsorBlockPolicy.swift SponsorFeedPolicy.swift SponsorFeedBadge.swift SponsorBlockSettings.swift Transport.swift": ["SponsorBlockPluginPolicyTest", "SponsorFeedBadgePolicyTest"],
     "SponsorBlockPolicy.swift SponsorBlockSettings.swift ChapterControls.swift PlayerSurface.swift Transport.swift": ["SponsorBlockPluginPolicyTest"],
     "SponsorBlockPolicy.swift SponsorInsightPolicy.swift SponsorInsightView.swift SponsorDaily.swift SponsorBlockSettings.swift Library.swift App.swift": ["SponsorBlockPluginPolicyTest"],
     "SponsorInsightPolicy.swift SponsorInsightView.swift SponsorBlockSettings.swift Library.swift Transport.swift": ["SponsorBlockPluginPolicyTest"],

@@ -69,14 +69,14 @@ struct SponsorFeedBadge:View {
         let remote = !gate.server.isEmpty
         var failures = 0
         if remote {
-            let cached = await loader.peek(gate.bvid,server:gate.server)
+            let cached = await loader.peek(gate.bvid,server:gate.server,backups:gate.backups)
             if cached == nil { try? await Task.sleep(for:.milliseconds(180)) }
         }
         while !Task.isCancelled {
             var badge:SponsorSegmentLoader.Badge?
             var failed = false
             if remote {
-                do { badge = try await loader.badge(gate.bvid,server:gate.server) }
+                do { badge = try await loader.badge(gate.bvid,server:gate.server,backups:gate.backups) }
                 catch { failed = true }
             }
             guard !Task.isCancelled else { return }

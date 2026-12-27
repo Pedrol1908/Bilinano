@@ -136,6 +136,28 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
 
     var enabled = false
     var serverURL = SponsorBlock.defaultBase
+    var fallbackServerBaseUrls:[String]?
+    static func normalizedFallbacks(_ values:[String],primary:String) -> [String] {
+        var seen:Set<String> = [SponsorBlock.resolveServerURL(primary)]
+        var result = [String]()
+        for raw in values {
+            guard let url = SponsorBlock.normalizeServerURL(raw) else { continue }
+            let resolved = SponsorBlock.resolveServerURL(url)
+            if seen.insert(resolved).inserted { result.append(resolved) }
+            if result.count == 8 { break }
+        }
+        return result
+    }
+    static func readPool(primary:String,backups:[String]) -> [String] {
+        guard let primary = SponsorBlock.normalizeServerURL(primary) else { return [] }
+        let first = SponsorBlock.resolveServerURL(primary)
+        let custom = normalizedFallbacks(backups,primary:first)
+        if custom.isEmpty,first == SponsorBlock.defaultBase { return [first,SponsorBlock.backupBase] }
+        return [first] + custom
+    }
+    var readServers:[String] {
+        Self.readPool(primary:activeServer,backups:fallbackServerBaseUrls ?? [])
+    }
     var userID = ""
     var behaviors: [String: String] = SponsorBlock.defaults().mapValues { $0.rawValue }
 

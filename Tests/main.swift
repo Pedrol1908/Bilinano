@@ -14179,5 +14179,23 @@ func checkSponsorColors952() {
 }
 checkSponsorColors952()
 
+
+
+func checkSponsorPool953() {
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.userID = "12345678901234567890123456789012"
+    check(config.readServers == [SponsorBlock.defaultBase,SponsorBlock.backupBase],"default pair")
+    config.fallbackServerBaseUrls = [config.serverURL,"https://one.example/","https://one.example/api","https://two.example","invalid"]
+    check(config.readServers == [SponsorBlock.defaultBase,"https://one.example/api","https://two.example/api"],"explicit fallback order and normalization")
+    config.serverURL = "https://one.example"
+    check(config.readServers == ["https://one.example/api","https://two.example/api"],"deduplicate primary")
+    config.fallbackServerBaseUrls = (1...12).map { "https://node\($0).example" }
+    check(config.readServers.count == 9,"eight user backups")
+    config.dataSourceMode = .localOnly
+    check(config.readServers.isEmpty,"local-only excludes custom nodes")
+}
+checkSponsorPool953()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

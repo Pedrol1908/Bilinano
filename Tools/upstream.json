@@ -144,6 +144,7 @@
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt": "fb29b472ed513a815ea2256a11fc5e83e06f1e2a0abdfd29298ee9a606d581ca",
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockSegmentLoader.kt": "03fa4e6b765f34d0001674aab66687a4e5b62e4b4f5bc83f1f39837055aa4797",
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockServerCooldown.kt": "33f8486b7cc6add597667c28b71b25254766e6b1033c53a12abd1b2fc6dba734",
+    "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockServerRouter.kt": "4d817b4b7851efec839e69d8ac91e813c33115140e5c30509c19404819c0938d",
     "app/src/main/java/com/android/purebilibili/data/repository/StoryRepository.kt": "1d598251339bca4450f55a93c83909111552a79f6db98b0bc04cf9696a8b4f23",
     "app/src/main/java/com/android/purebilibili/data/repository/TopicRepository.kt": "45dccff21423d7400a0809078b932d916892e205e3f634b532c99c252f0c6206",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoCastPolicy.kt": "2b314519e86adde86fc7b828459f813f7e2ae8d5b750b4992e62a594dbf2f0f6",

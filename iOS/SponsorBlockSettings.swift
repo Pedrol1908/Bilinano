@@ -54,6 +54,7 @@ private struct SponsorColors:View {
 struct SponsorBlockSettings: View {
     @State private var config = SponsorBlock.config()
     @State private var server = ""
+    @State private var backups = ""
     @State private var userID = ""
     @State private var message: String?
 
@@ -127,6 +128,15 @@ struct SponsorBlockSettings: View {
                         Text("需要 http(s) 地址，不能带查询、锚点或账号").font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                Section {
+                    TextField("每行一个服务器地址",text:$backups,axis:.vertical)
+                        .lineLimit(2...8).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("清空自定义备用地址") { backups = "" }.disabled(backups.isEmpty)
+                } header: {
+                    Text("空降助手备用服务器")
+                } footer: {
+                    Text("最多 8 个，按顺序尝试。默认主站未指定备用地址时使用上游内置备站。备用查询只发送视频哈希前缀。")
+                }
                 Section("用户 ID") {
                     TextField("至少 30 位字母数字", text: $userID)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -168,14 +178,27 @@ struct SponsorBlockSettings: View {
         }
         .navigationTitle("社区片段")
         .onAppear {
-            if server.isEmpty { server = config.serverURL }
+            if server.isEmpty {
+                server = config.serverURL
+                backups = (config.fallbackServerBaseUrls ?? []).joined(separator:"\n")
+            }
             if userID.isEmpty { userID = config.userID.isEmpty ? SponsorBlock.generateUserID() : config.userID }
         }
         .toolbar { ToolbarItem(placement:.confirmationAction) { Button("保存") { save() } } }
     }
 
     private func save() {
-        config.serverURL = SponsorBlock.normalizeServerURL(server) ?? SponsorBlock.defaultBase
+        let candidates = backups.components(separatedBy:.newlines).map(\.trimmed).filter { !$0.isEmpty }
+        guard candidates.allSatisfy({ SponsorBlock.normalizeServerURL($0) != nil }) else {
+            message = "备用地址无效，请每行填写一个完整的服务器地址。"
+            return
+        }
+        let primary = SponsorBlock.normalizeServerURL(server) ?? SponsorBlock.defaultBase
+        let distinct = Set(candidates.map { SponsorBlock.resolveServerURL($0) }).subtracting([SponsorBlock.resolveServerURL(primary)])
+        guard distinct.count <= 8 else { message = "最多可设置 8 个不同的备用服务器。"; return }
+        config.serverURL = primary
+        config.fallbackServerBaseUrls = SponsorBlockConfig.normalizedFallbacks(candidates,primary:primary)
+        backups = (config.fallbackServerBaseUrls ?? []).joined(separator:"\n")
         config.userID = userID.trimmed
         if config.enabled, config.mode != .localOnly, SponsorBlock.validateUserID(config.userID) != nil {
             message = "用户 ID 格式不正确，已保存但不启用服务器"
@@ -186,7 +209,7 @@ struct SponsorBlockSettings: View {
         config.categoryColorHex = config.markerColors
         SponsorBlock.save(config)
         Task {
-            if previous.activeServer != config.activeServer {
+            if previous.readServers != config.readServers {
                 await SponsorSegmentLoader.shared.clear()
             }
             NotificationCenter.default.post(name:.sponsorChanged,object:nil)
