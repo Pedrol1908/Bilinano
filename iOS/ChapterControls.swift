@@ -1690,6 +1690,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             requested = enabled
             let ticket = UUID()
             expansionID = ticket
+            let move = engine.beginScreenMove(controller)
             viewport?.transition(to:enabled)
             Task { @MainActor [weak self] in
                 guard let self,self.expansionID == ticket,let controller = self.controller,self.requested == enabled,
@@ -1705,6 +1706,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                     self.restoreOrientation()
                     self.leaveFullScreen()
                 }
+                self.engine.finishScreenMove(move)
             }
         }
         var askBas:((BasNavigation) -> Void)?
@@ -1925,20 +1927,26 @@ struct NativePlayer: UIViewControllerRepresentable {
         func playerViewController(_ playerViewController:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
             guard engine.ownsDisplay(playerViewController) else { return }
             stopInlineHold()
+            let move = engine.beginScreenMove(playerViewController)
             engine.inFullScreen = true
             let target = coordinator.viewController(forKey:.to) ?? playerViewController
             let scheduled = coordinator.animate(alongsideTransition:nil) { [weak self,weak target] context in
-                guard let self, self.full else { return }
+                guard let self,self.full,self.engine.ownsDisplay(self.controller) else { return }
+                self.engine.finishScreenMove(move,cancelled:context.isCancelled)
                 if context.isCancelled { self.leaveFullScreen() }
                 else if let target { self.attachChoices(target) }
             }
-            if !scheduled { attachChoices(target) }
+            if !scheduled { engine.finishScreenMove(move); attachChoices(target) }
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,willEndFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
+            guard engine.ownsDisplay(playerViewController) else { return }
+            let move = engine.beginScreenMove(playerViewController)
             let scheduled = coordinator.animate(alongsideTransition:nil) { [weak self] context in
-                if !context.isCancelled { self?.leaveFullScreen() }
+                guard let self,self.engine.ownsDisplay(self.controller) else { return }
+                self.engine.finishScreenMove(move,cancelled:context.isCancelled)
+                if !context.isCancelled { self.leaveFullScreen() }
             }
-            if !scheduled { leaveFullScreen() }
+            if !scheduled { engine.finishScreenMove(move); leaveFullScreen() }
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
             if gestureRecognizer === inlineHold && gestureRecognizer.numberOfTouches > 0 {

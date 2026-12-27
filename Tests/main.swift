@@ -13940,5 +13940,27 @@ func checkExternalSelection941() {
 }
 checkExternalSelection941()
 
+
+
+func checkFullscreenProgress942() {
+    func start(_ position:Double = 42,playing:Bool = true,ready:Bool = true,buffering:Bool = false,ended:Bool = false) -> FullscreenProgress? {
+        FullscreenProgress(position:position,duration:216,playing:playing,ready:ready,buffering:buffering,ended:ended,seek:4,now:10)
+    }
+    check(start(216) == nil && start(ended:true) == nil,"never carry end position into replay")
+    check(start(0) == nil && start(.nan) == nil && start(playing:false) == nil,"invalid or paused position")
+    check(start(ready:false) == nil && start(ready:false,buffering:true) != nil,"allow buffering but not idle")
+    guard let saved = start() else { check(false,"active fullscreen snapshot"); return }
+    func decision(_ current:Double,ready:Bool = true,settled:Bool = true,seek:UInt = 4,now:Double = 11,
+                  playing:Bool = true,ended:Bool = false) -> FullscreenProgress.Decision {
+        saved.decide(current:current,settled:settled,ready:ready,playing:playing,ended:ended,seek:seek,now:now)
+    }
+    check(decision(0) == .restore(42) && decision(41.24) == .restore(42),"recover a regression")
+    check(decision(41.25) == .discard && decision(48) == .discard,"leave jitter and progress alone")
+    check(decision(0,ready:false) == .wait && decision(0,settled:false) == .wait,"wait through transition")
+    check(decision(0,seek:5) == .discard && decision(0,now:13) == .discard,"new scrub and timeout win")
+    check(decision(0,playing:false) == .discard && decision(0,ended:true) == .discard,"pause and end win")
+}
+checkFullscreenProgress942()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

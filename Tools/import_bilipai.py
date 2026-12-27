@@ -407,6 +407,7 @@ ports["MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift
 ports["LargeScreenDetailPolicy.swift PlayerViewport.swift PlaybackUI.swift"] = "LargeScreenInWindowFullscreenMotion LargeScreenVideoLayout TabletVideoLayout VideoDetailPlayerTransitionHost"
 ports["VideoQueuePolicy.swift Preferences.swift ChapterControls.swift PlaybackUI.swift PlayerSurface.swift PlayerDrawer.swift"] = "DetailRelatedVisibility FullscreenRelatedVisibility VideoDetailSettingsCache SettingsManager VideoPlayerSection TabletVideoLayout PlaylistManager"
 ports["VideoQueuePolicy.swift Transport.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift"] = "FullscreenRelatedVisibility PlayerUpNextAndDrawerOverlays PlaylistManager VideoPlayerSection"
+ports["PlayerSurfacePolicy.swift ChapterControls.swift Transport.swift"] = "VideoDetailPlatformPolicy VideoDetailScreenStateHolder"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -414,6 +415,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlayerSurfacePolicy.swift ChapterControls.swift Transport.swift": ["FullscreenPlaybackPositionPolicyTest"],
     "VideoQueuePolicy.swift Transport.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift": ["FullscreenRelatedVisibilityPolicyTest", "PlaylistUiStatePolicyTest", "ExternalPlaylistSyncPolicyTest"],
     "VideoQueuePolicy.swift Preferences.swift ChapterControls.swift PlaybackUI.swift PlayerSurface.swift PlayerDrawer.swift": ["DetailRelatedVisibilityTest", "FullscreenRelatedVisibilityPolicyTest", "TabletVideoLayoutPolicyTest"],
     "LargeScreenDetailPolicy.swift PlayerViewport.swift PlaybackUI.swift": ["LargeScreenVideoLayoutPolicyTest", "TabletPortraitFullscreenStructureTest"],

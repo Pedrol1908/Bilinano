@@ -16,6 +16,28 @@ struct PlayerMuteSession {
     }
 }
 
+// VideoDetailPlatformPolicy / VideoDetailScreenStateHolder.
+// Seconds on the AVPlayer timeline. Only repair an unexpected regression,
+// never regular progress or a small discrepancy between adjacent samples.
+struct FullscreenProgress:Sendable {
+    enum Decision:Equatable { case wait,discard,restore(Double) }
+    let position,started:Double
+    let seek:UInt
+    init?(position:Double,duration:Double,playing:Bool,ready:Bool,buffering:Bool,
+          ended:Bool,seek:UInt,now:Double) {
+        guard playing,!ended,ready || buffering,position.isFinite,position > 0,now.isFinite,
+              duration <= 0 || position < duration else { return nil }
+        self.position = position
+        self.seek = seek
+        started = now
+    }
+    func decide(current:Double,settled:Bool,ready:Bool,playing:Bool,ended:Bool,seek:UInt,now:Double) -> Decision {
+        guard playing,!ended,self.seek == seek,now >= started,now-started < 3 else { return .discard }
+        guard settled,ready,current.isFinite,current >= 0 else { return .wait }
+        return current+0.75 < position ? .restore(position) : .discard
+    }
+}
+
 struct PlayerShots: Sendable {
     struct Frame: Hashable, Sendable {
         let url: URL

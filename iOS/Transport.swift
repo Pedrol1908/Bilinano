@@ -10,6 +10,7 @@ import AVFoundation
 import AudioToolbox
 import MediaToolbox
 import Synchronization
+import Combine
 
 // Each tap owns one processor. Its mutable sample state is accessed only by
 // MediaToolbox. The UI observes an atomic flag, never the backing buffers.
@@ -2351,6 +2352,70 @@ private final class StereoTap {
             guard !Task.isCancelled else { return }
             self?.feedback = nil
         }
+    }
+    private struct ScreenMove {
+        let id,session,route:UUID
+        let item,host:ObjectIdentifier
+        let progress:FullscreenProgress
+        var settled = false
+    }
+    @ObservationIgnored private var screenMove:ScreenMove?
+    @ObservationIgnored private var screenJump:AnyCancellable?
+    private func clearScreenMove() {
+        screenMove = nil
+        screenJump = nil
+    }
+    private var canKeepScreenPosition:Bool {
+        guard let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              owner == library.account?.id,historyScope == library.historyScope else { return false }
+        return !live && !audioOnly && !portraitPager && !inPictureInPicture && !requestingPicture &&
+            !dlna.active && !dlna.busy && !usingProjection && !player.isExternalPlaybackActive &&
+            !interruption.active && !storySwitching && storyPrompt == nil && displacedIntent == nil &&
+            pendingSeek == nil && dragPreview == nil && previewOwner == nil && error == nil &&
+            UIApplication.shared.applicationState == .active && seat.floating == nil
+    }
+    func beginScreenMove(_ controller:AVPlayerViewController?) -> UUID? {
+        guard let controller,ownsDisplay(controller) else { return nil }
+        clearScreenMove()
+        guard canKeepScreenPosition,let main = player.currentItem,controller.player === player,
+              let progress = FullscreenProgress(position:main.currentTime().seconds,duration:duration,
+                  playing:requestedPlay || player.rate > 0,ready:ready && main.status == .readyToPlay,
+                  buffering:buffering || player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+                  ended:duration > 0 && clock >= duration,seek:seekRevision,now:ProcessInfo.processInfo.systemUptime)
+        else { return nil }
+        let id = UUID()
+        screenMove = ScreenMove(id:id,session:iteration,route:outputRevision,item:ObjectIdentifier(main),
+                                host:ObjectIdentifier(controller),progress:progress)
+        // AVKit's own scrubber can seek without calling Transport.seek.
+        // A time jump on that host supersedes the pre-transition snapshot.
+        if controller.showsPlaybackControls {
+            screenJump = NotificationCenter.default.publisher(for:AVPlayerItem.timeJumpedNotification,object:main)
+                .sink { [weak self] _ in
+                    Task { @MainActor in
+                        if self?.screenMove?.id == id { self?.clearScreenMove() }
+                    }
+                }
+        }
+        return id
+    }
+    func finishScreenMove(_ id:UUID?,cancelled:Bool = false) {
+        guard let id,id == screenMove?.id else { return }
+        if cancelled { clearScreenMove() }
+        else { screenMove?.settled = true }
+    }
+    private func restoreScreenMove(_ main:AVPlayerItem) {
+        guard let move = screenMove else { return }
+        guard canKeepScreenPosition,move.session == iteration,move.route == outputRevision,
+              move.item == ObjectIdentifier(main),let display,move.host == ObjectIdentifier(display),
+              display.player === player else { clearScreenMove(); return }
+        let position = main.currentTime().seconds
+        let decision = move.progress.decide(current:position,settled:move.settled,
+            ready:ready && !busy && main.status == .readyToPlay && player.timeControlStatus == .playing,
+            playing:requestedPlay || player.rate > 0,ended:duration > 0 && position >= duration,
+            seek:seekRevision,now:ProcessInfo.processInfo.systemUptime)
+        guard decision != .wait else { return }
+        clearScreenMove()
+        if case let .restore(target) = decision { seek(target) }
     }
     var inFullScreen = false {
         didSet {
@@ -4752,6 +4817,7 @@ private final class StereoTap {
             recover(video:failedVideo,sound:failedAudio,error:failure)
             return false
         }
+        restoreScreenMove(main)
         if onlineSeek != nil { observeOnlineSeek(main) }
         if offline,pendingSeek != nil || audioSeek != nil,
            inspectLocalSeek(main,now:ProcessInfo.processInfo.systemUptime) { return false }
@@ -5824,6 +5890,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        clearScreenMove()
         previewOwner = nil
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
@@ -6349,6 +6416,7 @@ private final class StereoTap {
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool) {
+        clearScreenMove()
         if !automatic { previewOwner = nil }
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
@@ -6450,6 +6518,7 @@ private final class StereoTap {
         lastSaved = Int(clock)
     }
     private func ended() {
+        clearScreenMove()
         if previewOwner != nil {
             pendingSeek = nil
             clock = duration
@@ -6586,6 +6655,7 @@ private final class StereoTap {
     }
     private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false,
                                retiringWith release:PlaybackRelease? = nil) {
+        clearScreenMove()
         discardWindowPause()
         playbackIssues.clear()
         // A new committed page uses the ordinary firstFrame gate. Its loan
