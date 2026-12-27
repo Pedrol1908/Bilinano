@@ -260,6 +260,11 @@ struct SponsorPlaybackClock {
         let expired = protectedUntil != nil && !protected
         if expired { protectedUntil = nil }
         let before = anchor ?? position
+        // Unlike the upstream forward-only index, update() scans every row.
+        // Ignore a decoder rollback during grace so a stale sample cannot
+        // jump into an earlier, previously unvisited segment. seek() clears
+        // this protection immediately for an explicit rewind or replay.
+        if protected && position < before - 2 { return (false,false) }
         let rewind = !protected && position < before - 2
         if !protected || position > before { anchor = position }
         let backward = lastSample.map { position < $0 } ?? false
@@ -307,6 +312,25 @@ struct SponsorSkipTransition {
 
 struct SponsorCursor {
     private var playback = SponsorPlaybackClock()
+    private var target:SponsorDraftTarget?
+    private var pendingMutes = Set<String>()
+    // SponsorBlockPlaybackSession.applyResolvedSegments keeps both skip
+    // sets until the playback changes, even across an empty refresh.
+    mutating func prepareRefresh(for next:SponsorDraftTarget) {
+        if target != next {
+            self = Self()
+            target = next
+        }
+        pendingMutes.formUnion(muted)
+        muted.removeAll()
+        playback.invalidateRows()
+    }
+    mutating func replaceRows(at time:Double,rows:[SponsorSegment],config:SponsorBlockConfig) {
+        muted.formUnion(pendingMutes)
+        pendingMutes.removeAll()
+        retainMutes(at:time,rows:rows)
+        muted = muted.filter { id in rows.contains { $0.identity == id && config.behavior($0).skips } }
+    }
     mutating func relocate(_ position:Double,afterAutomaticSkipAt now:Double? = nil) {
         playback.relocate(position,afterAutomaticSkipAt:now)
     }
@@ -322,12 +346,19 @@ struct SponsorCursor {
     private var consumed = Set<String>()
     private var once = Set<String>()
     private(set) var muted = Set<String>()
-    mutating func endMute() { muted.removeAll() }
+    mutating func endMute() { muted.removeAll(); pendingMutes.removeAll() }
     var shouldMute:Bool { !muted.isEmpty }
     mutating func seek(_ time:Double,rows:[SponsorSegment]) {
         playback.relocate(time)
+        pendingMutes.removeAll()
         for row in rows where time <= row.end { consumed.remove(row.identity) }
         retainMutes(at:time,rows:rows)
+    }
+    // Treat undo as a user seek everywhere except for the exact segment
+    // the viewer has chosen to watch. Skip-once history survives replay.
+    mutating func jumpBack(_ row:SponsorSegment,rows:[SponsorSegment],config:SponsorBlockConfig) {
+        seek(row.start,rows:rows)
+        consume(row,behavior:config.behavior(row))
     }
     mutating func retainMutes(at time:Double,rows:[SponsorSegment]) {
         playback.invalidateRows()
@@ -336,6 +367,7 @@ struct SponsorCursor {
     mutating func consume(_ row:SponsorSegment,behavior:SponsorBehavior) {
         consumed.insert(row.identity)
         if behavior == .skipOnce { once.insert(row.identity) }
+        playback.invalidateRows()
     }
     mutating func update(_ time:Double,rows:[SponsorSegment],config:SponsorBlockConfig,advancing:Bool = true) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
         var active = Set<String>()
@@ -370,6 +402,24 @@ struct SponsorCursor {
         playback.setNextBoundary(boundary)
         muted = active
         return (skip, skip == nil ? marker : nil)
+    }
+}
+
+// Freeze the displayed action, including its playback and seek. The same
+// community UUID may occur on another part or after a replay.
+struct SponsorPlaybackPrompt:Equatable {
+    enum Kind:Equatable { case offer,undo }
+    enum Action:Equatable { case skip,watch,undo,vote(Bool) }
+    let target:SponsorDraftTarget
+    let playback:UUID
+    let seek:UInt
+    let row:SponsorSegment
+    let kind:Kind
+    func accepts(_ action:Action,current:Self?,position:Double) -> Bool {
+        guard self == current else { return false }
+        if kind == .undo { return action == .undo }
+        return action != .undo && row.coversRange && position.isFinite &&
+            position >= row.start && position < row.end
     }
 }
 

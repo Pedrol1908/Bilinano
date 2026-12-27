@@ -558,6 +558,7 @@ ports["Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Tran
 ports["DanmakuInteractionPolicy.swift ChapterControls.swift PlaybackUI.swift DanmakuActions.swift Transport.swift"] = "DanmakuTapAnchor DanmakuActionToolbar DanmakuToolbarBubbleShape DanmakuManager DanmakuContextMenu"
 ports["VideoPartSwitchPolicy.swift VideoQualityStandby.swift Recovery.swift Transport.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoPlaybackUseCase PlaybackFirstFrameTracker PlayUrlCachePolicy"
 ports["AdaptiveVideoPolicy.swift Catalog.swift Transport.swift VideoQualityStandby.swift"] = "VideoPlaybackViewModel VideoRepository PlaybackQualityDiscovery AudioStreamSelectionPolicy PlayUrlCachePolicy"
+ports["SponsorLibraryPolicy.swift SponsorLibraryView.swift PlaybackUI.swift Transport.swift"] = "SponsorSkipUI SponsorBlockPlaybackSession SponsorBlockPlugin VideoPlaybackViewModel"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -565,6 +566,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SponsorLibraryPolicy.swift SponsorLibraryView.swift PlaybackUI.swift Transport.swift": ["SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest", "VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "AdaptiveVideoPolicy.swift Catalog.swift Transport.swift VideoQualityStandby.swift": ["PlaybackQualityDiscoveryTest", "AudioStreamSelectionPolicyTest", "PlayUrlCachePolicyTest", "PlaybackCdnFallbackPolicyTest"],
     "VideoPartSwitchPolicy.swift VideoQualityStandby.swift Recovery.swift Transport.swift": ["PlaybackCdnFallbackPolicyTest", "PlayerErrorRecoveryPolicyTest", "PlayUrlCachePolicyTest", "PlaybackFirstFrameTrackerTest"],
     "DanmakuInteractionPolicy.swift ChapterControls.swift PlaybackUI.swift DanmakuActions.swift Transport.swift": ["DanmakuActionToolbarPolicyTest", "DanmakuToolbarBubbleUiTest", "DanmakuContextMenuPolicyTest"],

@@ -479,6 +479,8 @@
 
 - 对照 changeAudioLanguage、getInitialPlayback 和 PlaybackQualityDiscovery。新配音从目标语言的清单补查档位，在旧音轨仍可用时静音准备新音轨，兼顾手动选择、设备音质和倍速。使用同一份候选线路准备和安装，遇到明确过期时只重取一次。失败恢复时使用原请求音质。
 
+- 对照 SponsorSkipUI 和 SponsorBlockPlaybackSession，手动跳过提示可以关闭。跳回时只保留当前片段的观看选择，恢复后续片段。刷新同一分 P 的列表时保留仅跳一次的记录。限制迟到的回执操作其他分 P。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

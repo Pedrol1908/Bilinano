@@ -698,6 +698,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewBubble.kt": "f400a3b38f6618ec4863ebcc836b5b175a3f679650d21415fd2313ff70f096e9",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewFilmstrip.kt": "47bad3ead612b31db5b9dff5751f1528cd3daceedc6b601fec9924e6b1699d83",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SleepTimerWindDownComponents.kt": "2a2ccf6208d6573f39bc196ca4aeeb7bf3aca2ddaccffbc24c41e39801ee73ac",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SponsorSkipUI.kt": "9a2eca813d0ba1a9410f401bbad4d00be6948984ff367e7a55111ec52e4d7899",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt": "01aafb8d924fa1901a15525403d850afab6206ddd99c3bc367bb161b43c6896a",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplySheet.kt": "0ae6453d0e85c22dceae6527b949530ea08f08411d6ee450877610e7f5cd77cc",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowContent.kt": "2575969af125030cf544549458b91b35b7a56563538fca2fc93ecb0a5bead01d",

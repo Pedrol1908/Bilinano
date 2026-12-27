@@ -2,6 +2,59 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+// SponsorSkipUI.SponsorSkipButton and VideoPlaybackViewModel.dismissSponsorSkipButton.
+struct SponsorPlaybackBanner:View {
+    let engine:Transport
+    let custom:Bool
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private func button(_ symbol:String,_ title:String,action:@escaping () -> Void) -> some View {
+        Button(action:action) {
+            Image(systemName:symbol).frame(width:36,height:40).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(Text(verbatim:title))
+    }
+    private func offer(_ prompt:SponsorPlaybackPrompt) -> some View {
+        let row = prompt.row
+        return HStack(spacing:4) {
+            Text(verbatim:row.chapter ? "章节 · " + row.title : row.title)
+                .font(.caption.weight(.medium)).lineLimit(2).minimumScaleFactor(0.85)
+            Button("跳过") { engine.performSponsor(.skip,prompt:prompt) }
+                .buttonStyle(.borderedProminent).fixedSize()
+                .accessibilityIdentifier("sponsor-offer-skip")
+            if row.allowsFeedback(offline:engine.offline) {
+                button("hand.thumbsup","片段有帮助") { engine.performSponsor(.vote(true),prompt:prompt) }
+                button("hand.thumbsdown","片段没有帮助") { engine.performSponsor(.vote(false),prompt:prompt) }
+            }
+            button("xmark","关闭提示，继续观看此片段") { engine.performSponsor(.watch,prompt:prompt) }
+                .accessibilityIdentifier("sponsor-offer-dismiss")
+        }
+        .padding(.leading,10).padding(.trailing,3).padding(.vertical,3)
+        .foregroundStyle(.white).background(.black.opacity(0.76),in:.rect(cornerRadius:12))
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing)
+        .padding(.trailing,12).padding(.top,custom ? 44 : 10)
+    }
+    var body:some View {
+        let prompt = engine.sponsorPlaybackPrompt
+        Group {
+            if phase == .active,let prompt {
+                switch prompt.kind {
+                case .undo:
+                    Button { engine.performSponsor(.undo,prompt:prompt) } label: {
+                        Label("已跳过\(prompt.row.title) · 撤销",systemImage:"arrow.uturn.backward")
+                            .font(.caption.weight(.medium)).padding(.horizontal,12).frame(height:36)
+                            .foregroundStyle(.white).background(.black.opacity(0.72),in:.capsule)
+                    }.buttonStyle(.plain).accessibilityIdentifier("sponsor-skip-undo")
+                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                        .padding(.leading,12).padding(.bottom,62)
+                case .offer:
+                    offer(prompt)
+                        .transition(reduced ? .opacity : .move(edge:.trailing).combined(with:.opacity))
+                }
+            }
+        }.animation(reduced ? nil : .easeInOut(duration:0.2),value:prompt)
+    }
+}
+
 struct SponsorLibraryView: View {
     var current: Media? = nil
     @State private var library = LocalSponsorLibrary()

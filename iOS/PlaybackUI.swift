@@ -4658,28 +4658,8 @@ struct DetailPlayer: View {
             if let prompt = engine.storyPrompt, engine.ready, !engine.inFullScreen {
                 BranchOverlay(engine:engine,question:prompt).id(prompt.id)
             }
-            if let recent = engine.lastSponsorSkip,!engine.controlsLocked,engine.storyPrompt == nil,engine.error == nil {
-                Button { engine.undoSponsorSkip() } label: {
-                    Label("已跳过\(recent.title) · 撤销",systemImage:"arrow.uturn.backward")
-                        .font(.caption.weight(.medium)).padding(.horizontal,12).frame(height:36)
-                        .foregroundStyle(.white).background(.black.opacity(0.72),in:.capsule)
-                }.buttonStyle(.plain)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
-                    .padding(.leading,12).padding(.bottom,62)
-            } else if let marker = engine.sponsorMarker,!engine.controlsLocked,engine.storyPrompt == nil,engine.error == nil {
-                HStack(spacing: 10) {
-                    Text(marker.chapter ? "章节 · " + marker.title : marker.title)
-                        .font(.caption).foregroundStyle(.white)
-                    Button("跳过") { engine.skipSponsorNow() }.buttonStyle(.bordered)
-                    if marker.allowsFeedback(offline:engine.offline) {
-                        Button { engine.voteSponsor(true) } label: { Image(systemName:"hand.thumbsup") }
-                            .buttonStyle(.borderless).foregroundStyle(.white).accessibilityLabel("片段有帮助")
-                        Button { engine.voteSponsor(false) } label: { Image(systemName:"hand.thumbsdown") }
-                            .buttonStyle(.borderless).foregroundStyle(.white).accessibilityLabel("片段没有帮助")
-                    }
-                }.padding(8).background(.black.opacity(0.72),in:.rect(cornerRadius:10))
-                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing)
-                    .padding(.trailing,12).padding(.top,custom ? 44 : 10)
+            if !covered,!returningVideo,engine.seat.detail == token {
+                SponsorPlaybackBanner(engine:engine,custom:custom)
             }
             if let error = engine.error, !expanded {
                 VStack(spacing: 12) {

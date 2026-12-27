@@ -21827,5 +21827,88 @@ private func checkVoiceDirectory701() {
 }
 checkVoiceDirectory701()
 
+private func checkSponsorRefreshC6() {
+    let target = SponsorDraftTarget(session:UUID(),bv:"BV-demo",cid:1)
+    let second = SponsorDraftTarget(session:target.session,bv:target.bv,cid:2)
+    let once = SponsorSegment(start:10,end:15,category:"sponsor",action:"skip",uuid:"once")
+    let mute = SponsorSegment(start:20,end:25,category:"sponsor",action:"mute",uuid:"mute")
+    let manual = SponsorSegment(start:30,end:35,category:"intro",action:"skip",uuid:"offer")
+    let rows = [once,mute,manual]
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.behaviors["sponsor"] = SponsorBehavior.skipOnce.rawValue
+    config.behaviors["intro"] = SponsorBehavior.manual.rawValue
+    var cursor = SponsorCursor()
+    cursor.prepareRefresh(for:target)
+    check(cursor.update(10,rows:rows,config:config).skip == once,"initial community segment skips once")
+    cursor.prepareRefresh(for:target)
+    cursor.replaceRows(at:12,rows:[],config:config)
+    config.skipToast = false
+    cursor.prepareRefresh(for:target)
+    cursor.replaceRows(at:12,rows:rows,config:config)
+    cursor.seek(0,rows:rows)
+    check(cursor.update(11,rows:rows,config:config).skip == nil,
+          "same-part refresh, empty results and replay preserve once history")
+    _ = cursor.update(21,rows:rows,config:config)
+    cursor.prepareRefresh(for:target)
+    check(!cursor.shouldMute,"no stale mute while the playback rows are detached")
+    cursor.replaceRows(at:22,rows:rows,config:config)
+    check(cursor.shouldMute,"a refreshed one-time mute can finish its current interval")
+    cursor.prepareRefresh(for:target)
+    cursor.replaceRows(at:25,rows:rows,config:config)
+    check(!cursor.shouldMute,"a late refresh never restores an expired mute")
+    check(cursor.update(31,rows:rows,config:config).marker == manual,"manual segment presents a choice")
+    cursor.consume(manual,behavior:.manual)
+    cursor.prepareRefresh(for:target)
+    cursor.replaceRows(at:32,rows:rows,config:config)
+    let watched = cursor.update(32,rows:rows,config:config)
+    check(watched.skip == nil && watched.marker == nil,"closing a manual offer does not jump or immediately reopen")
+    cursor.seek(30,rows:rows)
+    check(cursor.update(31,rows:rows,config:config).marker == manual,"explicit return rearms a dismissed manual segment")
+    cursor.prepareRefresh(for:second)
+    check(cursor.update(11,rows:rows,config:config).skip == once,"a different CID has its own skip history")
+    cursor.prepareRefresh(for:.init(session:UUID(),bv:second.bv,cid:second.cid))
+    check(cursor.update(11,rows:rows,config:config).skip == once,"a different login session has its own skip history")
+}
+checkSponsorRefreshC6()
+
+private func checkSponsorReturnC6() {
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    let first = SponsorSegment(start:0,end:3,category:"sponsor",action:"skip",uuid:"early")
+    let current = SponsorSegment(start:10,end:18,category:"sponsor",action:"skip",uuid:"current")
+    let later = SponsorSegment(start:22,end:26,category:"sponsor",action:"skip",uuid:"later")
+    let rows = [first,current,later]
+    var cursor = SponsorCursor()
+    cursor.consume(current,behavior:.automatic)
+    cursor.relocate(18,afterAutomaticSkipAt:10)
+    let stale = cursor.online(0.149,now:10.2,rows:rows,config:config,advancing:true)
+    check(stale?.skip == nil,"decoder rollback during grace cannot fire a previously unvisited intro")
+    cursor.seek(0,rows:rows)
+    check(cursor.online(0.149,now:10.3,rows:rows,config:config,advancing:true)?.skip == first,
+          "explicit replay immediately cancels the automatic skip grace")
+    cursor.consume(later,behavior:.automatic)
+    cursor.jumpBack(current,rows:rows,config:config)
+    check(cursor.update(11,rows:rows,config:config).skip == nil &&
+          cursor.update(22,rows:rows,config:config).skip == later,
+          "undo keeps only the returned segment consumed and rearms later automatic rows")
+    let target = SponsorDraftTarget(session:UUID(),bv:"BV-demo",cid:7)
+    let playback = UUID()
+    typealias Prompt = SponsorPlaybackPrompt
+    let prompt = Prompt(target:target,playback:playback,seek:2,row:current,kind:.offer)
+    let another = Prompt(target:.init(session:target.session,bv:target.bv,cid:8),playback:playback,
+                         seek:2,row:current,kind:.offer)
+    let moved = Prompt(target:target,playback:playback,seek:3,row:current,kind:.offer)
+    let undo = Prompt(target:target,playback:playback,seek:2,row:current,kind:.undo)
+    check(prompt.accepts(.watch,current:prompt,position:10) && !prompt.accepts(.skip,current:prompt,position:18) &&
+          !prompt.accepts(.vote(false),current:another,position:11) && !prompt.accepts(.watch,current:moved,position:11),
+          "actions belong to one part, seek and half-open interval")
+    check(undo.accepts(.undo,current:undo,position:19) && !undo.accepts(.skip,current:undo,position:11) &&
+          !prompt.accepts(.undo,current:prompt,position:12) && !undo.accepts(.undo,current:nil,position:19),
+          "only the displayed undo action can return to a previously skipped span")
+}
+checkSponsorReturnC6()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

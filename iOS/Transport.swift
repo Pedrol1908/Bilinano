@@ -2074,12 +2074,38 @@ private final class StereoTap {
         sponsorMessage = nil
         lastSponsorSkip = nil
     }
+    var sponsorPlaybackPrompt:SponsorPlaybackPrompt? {
+        guard let target = draftTarget,sponsorConfig.enabled,ready,!busy,!live,!audioOnly,
+              previewOwner == nil,!storySwitching,storyPrompt == nil,error == nil,!controlsLocked,
+              !usingProjection,!dlna.active,!dlna.busy,!inPictureInPicture,!requestingPicture,
+              let library,!library.privacy.locked,!library.showLogin,library.activeVideo === self,
+              owner == library.account?.id else { return nil }
+        if let row = lastSponsorSkip,sponsorSegments.contains(row) {
+            return .init(target:target,playback:iteration,seek:seekRevision,row:row,kind:.undo)
+        }
+        guard pendingSeek == nil,let row = sponsorMarker,sponsorSegments.contains(row),
+              sponsorConfig.behavior(row) == .manual else { return nil }
+        return .init(target:target,playback:iteration,seek:seekRevision,row:row,kind:.offer)
+    }
+    func performSponsor(_ action:SponsorPlaybackPrompt.Action,prompt:SponsorPlaybackPrompt) {
+        guard UIApplication.shared.applicationState == .active,
+              prompt.accepts(action,current:sponsorPlaybackPrompt,position:player.currentTime().seconds) else { return }
+        switch action {
+        case .undo:undoSponsorSkip()
+        case .skip:skipSponsorNow()
+        case .watch:
+            // Closing the offer is local. Do not seek, record a skip, vote or send a view ping.
+            sponsorCursor.consume(prompt.row,behavior:.manual)
+            sponsorMarker = nil
+        case .vote(let up):
+            guard prompt.row.allowsFeedback(offline:offline) else { return }
+            voteSponsor(up,row:prompt.row)
+        }
+    }
     func undoSponsorSkip() {
         guard let lastSponsorSkip,sponsorSegments.contains(lastSponsorSkip) else { return }
-        // A normal seek re-arms automatic skips. Consume this one until the next user seek.
-        sponsorCursor.relocate(lastSponsorSkip.start)
+        sponsorCursor.jumpBack(lastSponsorSkip,rows:sponsorSegments,config:sponsorConfig)
         movePlayhead(lastSponsorSkip.start,automatic:true)
-        sponsorCursor.consume(lastSponsorSkip,behavior:sponsorConfig.behavior(lastSponsorSkip))
         dismissSponsorSkip()
     }
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
@@ -9290,7 +9316,7 @@ private final class StereoTap {
         let changed = sponsorConfig != config
         sponsorConfig = config
         sponsorInput = nil
-        if changed { resetSponsorInference(); sponsorCursor = SponsorCursor(); applySponsorMute() }
+        if changed { resetSponsorInference() }
         sponsorBehaviors = Dictionary(uniqueKeysWithValues:SponsorBlock.categories.map { ($0.key,config.behavior($0.key)) })
         sponsorMarker = nil
         sponsorTracks = []
@@ -9300,6 +9326,8 @@ private final class StereoTap {
             applySponsorMute()
             return
         }
+        sponsorCursor.prepareRefresh(for:context)
+        applySponsorMute()
         let categories = SponsorBlock.categories.map(\.key).filter { config.behavior($0) != .disabled }
         let readRemote = config.canReadServer(offline:offline) && !categories.isEmpty
         let fetch = readRemote && (reloadRemote || changed)
@@ -9346,8 +9374,7 @@ private final class StereoTap {
         if let lastSponsorSkip,!rows.contains(lastSponsorSkip) { dismissSponsorSkip() }
         sponsorColors = sponsorConfig.markerColors
         sponsorTracks = sponsorConfig.progressRows(rows)
-        if rows.isEmpty { sponsorCursor = SponsorCursor() }
-        else { sponsorCursor.retainMutes(at:clock,rows:rows) }
+        sponsorCursor.replaceRows(at:clock,rows:rows,config:sponsorConfig)
         applySponsorMute()
     }
     // VideoAbLoopPolicy: A/B points survive track switches but not a new video.
@@ -9471,10 +9498,14 @@ private final class StereoTap {
         guard let body = SponsorBlockClient.voteBody(userID:config.userID,segmentID:marker.uuid,
                                                      voteType:voteType,category:nil) else { return }
         let base = marker.server ?? config.activeServer
+        let reviewed = sponsorPlaybackPrompt
         notice = up ? "正在提交好评" : "正在提交差评"
         Task { [weak self] in
             let ok = await SponsorBlockClient.vote(base:base,body:body)
             guard let self,self.draftTarget == target,config == self.sponsorConfig else { return }
+            if ok,!up,let reviewed,reviewed.kind == .offer,reviewed.row == marker {
+                self.performSponsor(.watch,prompt:reviewed)
+            }
             self.notice = ok ? (up ? "已提交好评" : "已提交差评") : "投票失败，稍后再试"
         }
     }
