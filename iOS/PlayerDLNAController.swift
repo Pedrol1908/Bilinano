@@ -41,6 +41,10 @@ private enum PlayerDLNAExchange {
     private(set) var relaying = false
     @ObservationIgnored private let google = PlayerGoogleCast()
     @ObservationIgnored private var relay:PlayerCastRelay?
+    // LocalProxyServer.preparingCast: keep the confirmed source available
+    // while the candidate is being negotiated. Both are owned on disconnect.
+    private var preparingRelay:PlayerCastRelay?
+    var hasLocalRelay:Bool { relaying || preparingRelay != nil }
     private(set) var busy = false
     private(set) var isPlaying = false
     private(set) var isBuffering = false
@@ -65,10 +69,29 @@ private enum PlayerDLNAExchange {
     private(set) var acceptedRequest:UUID?
     @ObservationIgnored private var track:ReceiverTrack?
     private static let missingStatus = "暂时无法获取电视状态，请确认两端仍在同一局域网"
+    private static let replacementPending = "暂时无法确认电视是否换片，已保留原投屏，等待重新连接"
 
     private static let receiverFailure = "电视报告播放错误，请检查设备是否支持当前线路，或重新投送"
     private func failure(_ error:Error,for action:PlayerDLNAProtocol.Action,or fallback:String) -> String {
         (error as? PlayerDLNAProtocol.Rejection)?.message(for:action) ?? fallback
+    }
+    private func installRelay(_ next:PlayerCastRelay?) {
+        let previous = relay
+        relay = next
+        preparingRelay = nil
+        relaying = next != nil
+        if previous !== next { previous?.stop() }
+    }
+    private func relayLost(_ ended:PlayerCastRelay) {
+        if relay === ended {
+            disconnect()
+            issue = "局域网中转已中断，请重新选择电视"
+        } else if preparingRelay === ended {
+            // A failed candidate cannot tear down an earlier working source.
+            cancelCommand()
+            issue = "新中转连接已中断，请检查本地网络后重试"
+            if active { beginPolling(delayFirst:background) }
+        }
     }
     // A previous renderer might be playing something started by somebody
     // else. Do not pause it without a fresh, matching TrackURI.
@@ -91,7 +114,13 @@ private enum PlayerDLNAExchange {
               start:Double = 0,autoplay:Bool = true,relay:PlayerCastRelay? = nil,
               requestID:UUID,replacing previous:UUID? = nil,
               moving:Bool = false,permitted:@escaping @MainActor () -> Bool = { true }) async -> Bool {
-        defer { if let relay,self.relay !== relay { relay.stop() } }
+        if let relay,self.relay === relay || preparingRelay === relay { return false }
+        defer {
+            if let relay {
+                if preparingRelay === relay { preparingRelay = nil }
+                if self.relay !== relay { relay.stop() }
+            }
+        }
         guard !busy,!Task.isCancelled,permitted() else { return false }
         let old = self.device
         if let previous {
@@ -108,6 +137,13 @@ private enum PlayerDLNAExchange {
         }
         let label = title.trimmed.or("BiliPai Video")
         let initial = start.isFinite && start > 0 && start <= 31_536_000 ? start : 0
+        if let relay {
+            let watching = relay.observeLoss { [weak self,weak relay] in
+                if let relay { self?.relayLost(relay) }
+            }
+            guard watching else { issue = "本机中转已失效，请重新投送"; return false }
+            preparingRelay = relay
+        }
         return await run { [self] ticket in
             guard permitted() else { return false }
             let setURL = PlayerDLNAProtocol.Action.setURL(url,label,creator)
@@ -116,10 +152,11 @@ private enum PlayerDLNAExchange {
                     let request = GoogleCastPolicy.Request(url:url,title:label,creator:creator,
                         contentType:relay?.contentType ?? "video/mp4",startMS:Int(initial*1000),autoplay:autoplay)
                     let session = try await google.load(request,on:device,replacing:previous)
-                    guard current(ticket) else { google.disconnect(); return false }
-                    self.relay?.stop()
-                    self.relay = relay
-                    self.relaying = relay != nil
+                    guard current(ticket) else {
+                        if google.snapshot(session)?.sessionID == session { google.disconnect() }
+                        return false
+                    }
+                    installRelay(relay)
                     self.device = device
                     self.title = request.title
                     self.sessionID = session
@@ -146,6 +183,42 @@ private enum PlayerDLNAExchange {
             }
             guard current(ticket) else { return false }
             var positioned = false
+            var started = false
+            var playFailed = false
+            if let previous,!moving {
+                // SsdpCastClient.attachSession follows the requested playback
+                // action. Never repeat a Play whose reply might have been lost.
+                guard sessionID == previous,self.device == device,let prior = track,permitted() else { return false }
+                if autoplay {
+                    do {
+                        _ = try await PlayerDLNAExchange.send(.play,to:device)
+                        started = true
+                    } catch {
+                        guard current(ticket),sessionID == previous else { return false }
+                        playFailed = true
+                        issue = failure(error,for:.play,or:"电视未确认新视频的播放，请查看设备状态")
+                    }
+                }
+                guard current(ticket),sessionID == previous,permitted() else { return false }
+                let change = await replacement(on:device,session:previous,ticket:ticket,
+                    from:prior,to:identity,acknowledged:!playFailed)
+                guard current(ticket),sessionID == previous,permitted() else { return false }
+                switch change {
+                case .adopt:break
+                case .keepPrevious:
+                    issue = "电视仍在使用原视频，已保留原投屏"
+                    return false
+                case .unconfirmed:
+                    confirmedPosition = nil
+                    canSeek = false
+                    issue = Self.replacementPending
+                    return false
+                case .detach:
+                    reset()
+                    issue = "电视已改播其他内容，已断开本机控制"
+                    return false
+                }
+            }
             if moving,let previous,let old {
                 // Keep the old session and relay usable until the replacement
                 // has accepted the requested state. Never retry a lost Play.
@@ -183,10 +256,12 @@ private enum PlayerDLNAExchange {
             }
             // The device already accepted the URI. Even if Play is rejected,
             // keep Stop and manual Play available for this exact session.
-            self.relay?.stop()
-            self.relay = relay
-            self.relaying = relay != nil
-            isPlaying = moving && autoplay
+            guard relay?.allows(url,for:device) ?? true else {
+                issue = "本机中转已中断，请重新投送"
+                return false
+            }
+            installRelay(relay)
+            isPlaying = started || (moving && autoplay)
             isBuffering = false
             pendingPosition = !positioned && initial >= 1 ? initial.rounded(.down) : nil
             confirmedPosition = nil
@@ -202,7 +277,8 @@ private enum PlayerDLNAExchange {
             acceptedRequest = requestID
             monitor = PlayerDLNAMonitorPolicy()
             track = identity
-            if autoplay && !moving {
+            if playFailed { return false }
+            if autoplay && previous == nil {
                 guard permitted() else { return false }
                 do {
                     _ = try await PlayerDLNAExchange.send(.play,to:device)
@@ -245,11 +321,16 @@ private enum PlayerDLNAExchange {
 
     // Called on privacy lock, account changes, permission revocation or when
     // the user chooses to leave the TV playing and detach local controls.
-    func disconnect() {
+    private func cancelCommand() {
         commandID = UUID()
         command?.cancel()
         command = nil
+        preparingRelay?.stop()
+        preparingRelay = nil
         busy = false
+    }
+    func disconnect() {
+        cancelCommand()
         reset()
         issue = nil
     }
@@ -266,6 +347,8 @@ private enum PlayerDLNAExchange {
     private func reset() {
         cancelPolling()
         google.disconnect()
+        preparingRelay?.stop()
+        preparingRelay = nil
         relay?.stop()
         relay = nil
         relaying = false
@@ -305,7 +388,16 @@ private enum PlayerDLNAExchange {
         command = work
         let success = await withTaskCancellationHandler(operation:{
             await work.value
-        },onCancel:{ work.cancel() })
+        },onCancel:{ [weak self] in
+            work.cancel()
+            Task { @MainActor [weak self] in
+                // Revoke only this request's uncommitted listener. An
+                // accepted session can outlive the device picker.
+                guard let self,self.commandID == ticket else { return }
+                self.preparingRelay?.stop()
+                self.preparingRelay = nil
+            }
+        })
         guard ticket == commandID else { return false }
         command = nil
         busy = false
@@ -397,6 +489,23 @@ private enum PlayerDLNAExchange {
             return PlayerDLNAProtocol.Reply()
         } catch { return nil }
     }
+    private func replacement(on device:PlayerDLNADevice,session:UUID,ticket:UUID,
+                             from prior:ReceiverTrack,to candidate:ReceiverTrack,
+                             acknowledged:Bool) async -> ReceiverTrack.Replacement {
+        for attempt in 0...1 {
+            let info = await Self.readPosition(device)
+            guard current(ticket),sessionID == session,self.device == device else { return .unconfirmed }
+            let change = candidate.replacement(of:prior,uri:info?.trackURI,acknowledged:acknowledged)
+            // Some TVs report the previous TrackURI for the first response.
+            // Repeat only a read, never SetAVTransportURI, Play or Seek.
+            if attempt == 1 || !acknowledged || info == nil || change == .adopt || change == .detach {
+                return change
+            }
+            do { try await Task.sleep(for:.milliseconds(350)) } catch { return .unconfirmed }
+            guard current(ticket),sessionID == session else { return .unconfirmed }
+        }
+        return .unconfirmed
+    }
     private func inspectReceiver(_ device:PlayerDLNADevice,id:UUID,ticket:UUID,requireIdentity:Bool) async -> Bool {
         let info = await Self.readPosition(device)
         guard current(ticket),sessionID == id,self.device == device else { return false }
@@ -425,7 +534,7 @@ private enum PlayerDLNAExchange {
                     confirmedPosition = ReceiverTrack.returnPosition(time,duration:duration)
                 }
             }
-            if proof == .same,issue == Self.unconfirmedTrack { issue = nil }
+            if proof == .same,issue == Self.unconfirmedTrack || issue == Self.replacementPending { issue = nil }
             if confirmedPosition != nil,issue == Self.noReturnTime { issue = nil }
         }
         return proof

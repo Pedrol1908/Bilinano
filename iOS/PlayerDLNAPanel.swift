@@ -209,11 +209,22 @@ struct PlayerDLNAPanel:View {
         .disabled(!available || reading || retryID != nil)
         .accessibilityIdentifier(row.device == nil ? "pai-dlna-candidate" : "pai-dlna-device")
     }
+    @ViewBuilder private var cancelSubmission:some View {
+        if let ticket = requestID {
+            Button("取消等待",role:.cancel) {
+                guard pending,requestID == ticket,phase == .active else { return }
+                cancelRequest()
+            }.accessibilityIdentifier("pai-dlna-cancel-submission")
+            Text("取消后会关闭尚未确认的中转。电视已收到的操作无法撤回。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
     @ViewBuilder private var targets:some View {
         if engine.offline {
             Text("离线视频请使用 AirPlay。局域网投屏不会上传本机缓存。")
         } else if pending {
             ProgressView("正在取得线路并等待电视确认…")
+            cancelSubmission
         } else {
             if search != nil {
                 HStack {
@@ -277,9 +288,13 @@ struct PlayerDLNAPanel:View {
                         .disabled(pending)
                     targets
                 } else {
-                    PlayerDLNAControls(engine:engine,id:id,device:device).id(id).disabled(pending || otherBusy)
+                    PlayerDLNAControls(engine:engine,id:id,device:device,submitting:pending) {
+                        cancelRequest()
+                        cast.disconnect()
+                    }.id(id).disabled(otherBusy)
                     if pending {
                         ProgressView("正在取得投屏线路…")
+                        cancelSubmission
                     } else {
                         if let selection = engine.televisionSelection(.move) {
                             Button("切换到其他 DLNA 电视",systemImage:"tv.and.mediabox") {
@@ -336,16 +351,19 @@ private struct PlayerDLNAControls:View {
     let engine:Transport
     let id:UUID
     let device:PlayerDLNADevice
+    let submitting:Bool
+    let disconnect:() -> Void
     @State private var preview:Double?
     @State private var dragging = false
     @State private var askDisconnect = false
     @Environment(\.scenePhase) private var phase
     @Environment(Library.self) private var library
     private var cast:PlayerDLNAController { engine.dlna }
-    private var current:Bool {
+    private var attached:Bool {
         phase == .active && !library.privacy.locked && engine.seat.ownsDetail &&
-        cast.sessionID == id && cast.device == device && !cast.busy
+        cast.sessionID == id && cast.device == device
     }
+    private var current:Bool { attached && !submitting && !cast.busy }
     private func jump(_ time:Double) {
         guard current,cast.canSeek,time.isFinite else { return }
         Task { @MainActor in
@@ -452,11 +470,17 @@ private struct PlayerDLNAControls:View {
                 await engine.stopTelevision(id)
             }
         }.disabled(!current)
-        Button(cast.relaying ? "断开控制并关闭中转" : "仅断开控制") { askDisconnect = true }.disabled(!current)
-            .confirmationDialog(cast.relaying ? "断开后电视将无法继续读取中转视频。" : "断开后电视可能继续播放。",isPresented:$askDisconnect,titleVisibility:.visible) {
-                Button("断开控制",role:.destructive) { if current { cast.disconnect() } }
+        let command = cast.commandID
+        Button(cast.hasLocalRelay ? "断开控制并关闭中转" : "仅断开控制") {
+            if attached,command == cast.commandID { askDisconnect = true }
+        }.disabled(!attached)
+            .confirmationDialog(cast.hasLocalRelay ? "断开后将关闭当前和准备中的中转，电视无法继续读取中转视频。" : "断开后电视可能继续播放。",isPresented:$askDisconnect,titleVisibility:.visible) {
+                Button("断开控制",role:.destructive) {
+                    if attached,command == cast.commandID { disconnect() }
+                }
                 Button("取消",role:.cancel) {}
             }
+            .onChange(of:cast.commandID) { askDisconnect = false }
             .onChange(of:phase) { if phase != .active { dragging = false; preview = nil; askDisconnect = false } }
             .onChange(of:cast.canSeek) { if !cast.canSeek { dragging = false; preview = nil } }
     }

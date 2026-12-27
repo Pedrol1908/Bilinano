@@ -45,6 +45,11 @@ final class PlayerCastRelay:@unchecked Sendable {
     func allows(_ url:URL,for device:PlayerDLNADevice) -> Bool {
         self.device == device && url.absoluteString == mediaURL.absoluteString && server.running
     }
+    func observeLoss(_ callback:@escaping @MainActor @Sendable () -> Void) -> Bool {
+        server.observeLoss {
+            Task { @MainActor in callback() }
+        }
+    }
     func stop() { server.stop() }
     deinit { server.stop() }
 }
@@ -58,13 +63,14 @@ private final class CastRelayServer:@unchecked Sendable {
     private let link:PlayerDLNALink
     private let local:String
     private let receiver:String
-    private let allowed:Set<URL>
+    private var allowed:Set<URL>
     private var waiting:CheckedContinuation<PlayerCastRelayPolicy,Error>?
     private var source:PlayerCastRelayPolicy.Source?
     private var listener:NWListener?
     private var policy:PlayerCastRelayPolicy?
     private var clients:[UUID:CastRelayPeer] = [:]
     private var closed = false
+    private var lost:(@Sendable () -> Void)?
 
     init(link:PlayerDLNALink,receiver:String,allowed:Set<URL>) {
         self.link = link
@@ -79,6 +85,13 @@ private final class CastRelayServer:@unchecked Sendable {
     }
     var running:Bool {
         serialized { !closed && policy != nil && sameLink() }
+    }
+    func observeLoss(_ callback:@escaping @Sendable () -> Void) -> Bool {
+        serialized {
+            guard !closed,policy != nil,sameLink() else { return false }
+            lost = callback
+            return true
+        }
     }
     private func sameLink() -> Bool {
         PlayerDLNALink.interfaces().contains {
@@ -104,7 +117,7 @@ private final class CastRelayServer:@unchecked Sendable {
     }
     private func update(_ path:NWPath) {
         guard !closed else { return }
-        guard sameLink(),let address = IPv4Address(local),
+        guard path.status != .unsatisfied,sameLink(),let address = IPv4Address(local),
               let interface = path.availableInterfaces.first(where:{
                   Int($0.index) == Int(link.index) && ($0.type == .wifi || $0.type == .wiredEthernet)
               }) else {
@@ -170,11 +183,17 @@ private final class CastRelayServer:@unchecked Sendable {
         listener = nil
         policy = nil
         source = nil
+        allowed.removeAll()
         let peers = Array(clients.values)
         clients.removeAll()
         for peer in peers { peer.close() }
         waiting?.resume(throwing:error)
         waiting = nil
+        let signal = lost
+        lost = nil
+        // Never synchronously enter the controller from this queue. Its
+        // disconnect path can be waiting for all peer requests to close.
+        if !(error is CancellationError) { signal?() }
     }
 }
 
@@ -423,7 +442,11 @@ private final class CastRelayPeer:NSObject,URLSessionDataDelegate,@unchecked Sen
         connection.stateUpdateHandler = nil
         connection.pathUpdateHandler = nil
         connection.cancel()
+        route = nil
+        remaining = nil
+        headers.removeAll()
         pending.removeAll()
+        pendingBytes = 0
         release()
     }
 }

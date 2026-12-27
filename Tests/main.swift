@@ -19848,5 +19848,35 @@ private func checkPortraitHeatAndSwipe701() {
 }
 checkPortraitHeatAndSwipe701()
 
+do {
+    typealias Track = PlayerCastContinuationPolicy.ReceiverTrack
+    let first = URL(string:"http://192.168.1.2:8888/dash/first.mpd")!
+    let second = URL(string:"http://192.168.1.2:8889/dash/second.mpd")!
+    let signed = URL(string:"https://x.bilivideo.com/v.mp4?cid=4&deadline=1")!
+    let renewed = URL(string:"https://x.bilivideo.com/v.mp4?deadline=2&cid=4")!
+    if let original = Track(first),let candidate = Track(second),
+       let direct = Track(signed),let refreshed = Track(renewed) {
+        check(candidate.replacement(of:original,uri:first.absoluteString,acknowledged:false) == .keepPrevious,
+              "a rejected same-TV Play leaves the previous relay serving its original route")
+        check(candidate.replacement(of:original,uri:first.absoluteString,acknowledged:true) == .keepPrevious,
+              "a SOAP acknowledgement cannot override an old TrackURI")
+        check(candidate.replacement(of:original,uri:second.absoluteString,acknowledged:true) == .adopt,
+              "a confirmed change retires the previous relay")
+        check(candidate.replacement(of:original,uri:second.absoluteString,acknowledged:false) == .adopt,
+              "if Play lost its response but the new URI is active, keep the new relay for manual controls")
+        check(candidate.replacement(of:original,uri:nil,acknowledged:true) == .unconfirmed &&
+              candidate.replacement(of:original,uri:"NOT_IMPLEMENTED",acknowledged:false) == .unconfirmed,
+              "missing ownership evidence cannot commit a replacement")
+        check(candidate.replacement(of:original,uri:signed.absoluteString,acknowledged:true) == .detach,
+              "a third video on the TV retires both routes without commanding that video")
+        check(refreshed.replacement(of:direct,uri:signed.absoluteString,acknowledged:false) == .keepPrevious &&
+              refreshed.replacement(of:direct,uri:renewed.absoluteString,acknowledged:true) == .adopt,
+              "the same content with a refreshed signature needs the requested action to be acknowledged")
+        check(direct.replacement(of:original,uri:signed.absoluteString,acknowledged:true) == .adopt &&
+              candidate.replacement(of:direct,uri:signed.absoluteString,acknowledged:false) == .keepPrevious,
+              "switching between a direct stream and a local relay preserves the receiver's actual source")
+    } else { check(false,"same-TV replacement fixtures must be valid cast URI identities") }
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

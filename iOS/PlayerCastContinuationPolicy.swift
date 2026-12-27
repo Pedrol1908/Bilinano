@@ -75,6 +75,16 @@ enum PlayerCastContinuationPolicy {
             guard let raw,let url = URL(string:raw) else { return false }
             return Self.fingerprint(url) == identity
         }
+        // SetAVTransportURI alone does not retire a previous relay. Play
+        // can fail with either the old or the new media still on the TV.
+        enum Replacement:Equatable,Sendable { case adopt,keepPrevious,unconfirmed,detach }
+        func replacement(of previous:Self,uri:String?,acknowledged:Bool) -> Replacement {
+            guard let uri,let url = URL(string:uri),let current = Self.fingerprint(url) else {
+                return .unconfirmed
+            }
+            if current == identity && (acknowledged || current != previous.identity) { return .adopt }
+            return current == previous.identity ? .keepPrevious : .detach
+        }
         mutating func observe(uri:String?,received:Bool,now:ContinuousClock.Instant = ContinuousClock().now) -> Proof {
             guard received else { requiresURI = true; return .unavailable }
             // ContinuousClock includes device sleep. Even if no poll ran
