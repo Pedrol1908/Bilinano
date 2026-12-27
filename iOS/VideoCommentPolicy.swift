@@ -78,6 +78,86 @@ enum VideoCommentPolicy {
         let root:String
         let scope:HistoryScope
     }
+    // SubReplyDetailComponents: an entry request is consumed once. Unlike
+    // a reading position it must not replay on refresh, resort or return.
+    struct Entry {
+        struct Key:Hashable {
+            let subject:Subject
+            let scope:HistoryScope
+            let root,id:String
+            init?(subject:Subject,scope:HistoryScope,root:Remark,target:Remark) {
+                guard subject.type == 1,(Int(subject.id) ?? 0) > 0,root.canReply,target.canReply,
+                      root.id != target.id,!target.content.invisible,!root.content.invisible,
+                      root.threadRoot.isEmpty || root.threadRoot == "0" || root.threadRoot == root.id,
+                      root.content.replyType == 0 || root.content.replyType == subject.type,
+                      target.content.replyType == 0 || target.content.replyType == subject.type,
+                      root.content.objectID.isEmpty || root.content.objectID == "0" || root.content.objectID == subject.id,
+                      target.threadRoot.isEmpty || target.threadRoot == "0" || target.threadRoot == root.id,
+                      target.content.objectID.isEmpty || target.content.objectID == "0" ||
+                        target.content.objectID == subject.id else { return nil }
+                self.subject = subject
+                self.scope = scope
+                self.root = root.id
+                id = target.id
+            }
+        }
+        enum State:Equatable { case idle,searching,ready,paused,missing,retained,consumed }
+        private(set) var key:Key?
+        private(set) var state = State.idle
+        private var sort = 0
+        private var seen = Set<[String:String]>()
+        private var remaining = 0
+        mutating func enter(_ requested:Key?,sort:Int) {
+            guard requested != key else {
+                if self.sort != sort { cancel() }
+                return
+            }
+            self = Self()
+            guard let requested else { return }
+            key = requested
+            self.sort = sort
+            state = .searching
+            remaining = PageTrail.pageBudget - 1
+        }
+        func matches(_ requested:Key,sort:Int) -> Bool {
+            key == requested && self.sort == sort && state != .consumed
+        }
+        // Bound automatic pagination per user action. A long floor can
+        // continue from the last accepted server cursor without restarting.
+        mutating func more(_ requested:Key,sort:Int,found:Bool,cursor:[String:String]?) -> Bool {
+            guard matches(requested,sort:sort),state == .searching else { return false }
+            if found { state = .ready; return false }
+            guard let cursor,!cursor.isEmpty,!seen.contains(cursor) else { state = .missing; return false }
+            guard remaining > 0 else { state = .paused; return false }
+            seen.insert(cursor)
+            remaining -= 1
+            return true
+        }
+        mutating func resume(_ requested:Key,sort:Int) -> Bool {
+            guard matches(requested,sort:sort),state == .paused else { return false }
+            remaining = PageTrail.pageBudget
+            state = .searching
+            return true
+        }
+        mutating func consume(_ requested:Key,sort:Int,visible:Bool) -> Bool {
+            guard matches(requested,sort:sort),state == .ready else { return false }
+            cancel()
+            return visible
+        }
+        mutating func cancel() {
+            guard key != nil else { return }
+            seen.removeAll()
+            state = .consumed
+        }
+        mutating func interrupt() {
+            // Keep the verified excerpt under the user's finger. A tap or
+            // drag stops navigation without removing that view mid-action.
+            if state == .searching || state == .paused {
+                seen.removeAll()
+                state = .retained
+            } else if state == .ready { cancel() }
+        }
+    }
     // A sort change discards the remote cursor, not accepted replies for
     // this floor. Keep local rows separate until the server emits their ids.
     struct Sent {

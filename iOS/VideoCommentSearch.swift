@@ -128,7 +128,8 @@ struct VideoCommentSearch:View {
         let range = scope
         let order = sort
         let valid = {
-            active && published?.id == snapshot.id && query == text && scope == range && sort == order
+            active && published?.id == snapshot.id && query == text && scope == range && sort == order &&
+                !page.confirmed.deleted(hit.root.id) && !page.confirmed.deleted(hit.id)
         }
         return CommentExcerpt(row:hit.row,parent:hit.child == nil ? nil : hit.root,
                               filter:snapshot.filter,subject:page.subject,scope:snapshot.owner.scope,
@@ -191,7 +192,8 @@ struct VideoCommentSearch:View {
             if query.trimmed.isEmpty {
                 ContentUnavailableView("输入正文或作者昵称",systemImage:"text.magnifyingglass")
             } else if let snapshot = published {
-                let hits = data.results(query,scope:scope,sort:sort,mid:creator,filter:snapshot.filter)
+                let hits = data.results(query,scope:scope,sort:sort,mid:creator,filter:snapshot.filter,
+                                        confirmed:page.confirmed)
                 List {
                     Section("匹配 \(hits.count) 条") {
                         ForEach(hits) { hit in result(hit,snapshot:snapshot) }
@@ -203,16 +205,17 @@ struct VideoCommentSearch:View {
     }
     private func detail(_ hit:Search.Match) -> some View {
         NavigationStack {
-            ScrollView {
+            LocatedReplyScroll { viewport in
                 if let snapshot = published,selection?.id == hit.id,
                    !snapshot.filter.blocks(hit.root.content),!snapshot.filter.blocks(hit.row.content) {
-                    Discussion(subject:page.subject,root:hit.root,highlighted:hit.child,seek:{ seconds in
+                    Discussion(subject:page.subject,root:hit.root,highlighted:hit.child,replyViewport:viewport,seek:{ seconds in
                         guard published?.id == snapshot.id,selection?.id == hit.id else { return }
                         selection = nil
                         seek(seconds)
                     },duration:duration,commentCreator:creator,parentComments:page)
                 }
             }
+            .id(hit.id)
             .navigationTitle(hit.child == nil ? "评论详情" : "定位到的回复")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("返回搜索") { selection = nil } }
@@ -233,6 +236,11 @@ struct VideoCommentSearch:View {
         }
         .presentationDetents([.large])
         .onChange(of:rules) { selection = nil }
+        .onChange(of:page.confirmed.revision) {
+            if let selection,page.confirmed.deleted(selection.id) || page.confirmed.deleted(selection.root.id) {
+                self.selection = nil
+            }
+        }
         .onChange(of:library.historyScope) { dismiss() }
         .onChange(of:hidden) { if hidden { dismiss() } }
         .onChange(of:library.privacy.locked || library.showLogin) {

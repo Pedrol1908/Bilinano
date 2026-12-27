@@ -13,12 +13,16 @@ struct LocatedDiscussion:View {
         let anchor:CommentAnchor
         let attempt:Int
     }
+    @State private var loaded:Request?
+    private var request:Request { Request(scope:library.historyScope,anchor:anchor,attempt:attempt) }
 
     var body:some View {
         Group {
-            if let result {
+            if let result,loaded == request {
                 if let root = result.root {
-                    ScrollView { Discussion(subject:anchor.subject,root:root,highlighted:result.highlighted) }
+                    LocatedReplyScroll { viewport in
+                        Discussion(subject:anchor.subject,root:root,highlighted:result.highlighted,replyViewport:viewport)
+                    }.id(request)
                 } else if let single = result.highlighted {
                     ScrollView {
                         VStack(alignment:.leading,spacing:12) {
@@ -35,20 +39,23 @@ struct LocatedDiscussion:View {
                         }.frame(maxWidth:.infinity,alignment:.leading).padding()
                     }
                 }
-            } else if let error { Empty(error) { attempt += 1 } }
+            } else if let error,loaded == request { Empty(error) { attempt += 1 } }
             else { ProgressView("正在定位评论") }
         }
         .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
-        .task(id:Request(scope:library.historyScope,anchor:anchor,attempt:attempt)) {
-            let scope = library.historyScope
+        .task(id:request) {
+            let expected = request
             let me = library.account?.id
-            error = nil; result = nil
+            loaded = nil; error = nil; result = nil
             do {
-                let thread = try await Service.shared.locate(anchor,user:me)
+                let thread = try await Service.shared.locate(expected.anchor,user:me)
                 try Task.checkCancellation()
-                if me == library.account?.id,scope == library.historyScope { result = thread }
+                if me == library.account?.id,expected == request { result = thread; loaded = expected }
             } catch {
-                if !Task.isCancelled,me == library.account?.id,scope == library.historyScope { self.error = error.localizedDescription }
+                if !Task.isCancelled,me == library.account?.id,expected == request {
+                    self.error = error.localizedDescription
+                    loaded = expected
+                }
             }
         }
     }

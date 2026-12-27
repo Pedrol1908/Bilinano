@@ -487,6 +487,8 @@ ports["ShortVideo.swift PortraitChrome.swift PortraitSwitchPolicy.swift Portrait
 ports["Social.swift Discussion.swift"] = "SentCommentReplyStore VideoCommentViewModel VideoCommentPagePreparation ReplyPreviewReactionViewModel"
 ports["CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift CommentExcerpt.swift VideoCommentSearch.swift PlaybackUI.swift App.swift"] = "ContentFilterHistory ContentFilterRules GoodsReplyFilter AiReplyFilter RepeatedReplyDetector CommentContentProjection ReplyPreviewState ContentFilterHistoryScreen CommentSearchSheet CommentSearchLoader TabletVideoLayout"
 ports["ChapterPolicy.swift ChapterControls.swift PlayerSurface.swift PlaybackUI.swift SubtitleUI.swift CaptionPlacementPolicy.swift Transport.swift Preferences.swift"] = "ViewPointSegmentBar ViewPointSegmentBarPolicy VideoPlayerOverlay VideoPlayerProgressContent VideoPlayerSection VideoPlayerSectionPolicy PortraitSubtitleOverlay SettingsModels SettingsManager"
+ports["Discussion.swift LocatedDiscussion.swift ReplyThreadView.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift"] = "SubReplyDetailComponents SubReplySortPolicy VideoCommentViewModel CommentSearchSheet"
+ports["CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift"] = "HeuristicScorer CommentFilterEngine DualEngineReplyDetector DualEngineFilterConfig DualEngineAiStore DualEngineModelPack DualEngineModelStore DualEngineOrtLoader DualEngineLocalOnnx"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -494,6 +496,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift": ["DualEngineFilterTest"],
+    "Discussion.swift LocatedDiscussion.swift ReplyThreadView.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift": ["SubReplyDetailPresentationPolicyTest", "SubReplySortPolicyTest"],
     "ChapterPolicy.swift ChapterControls.swift PlayerSurface.swift PlaybackUI.swift SubtitleUI.swift CaptionPlacementPolicy.swift Transport.swift Preferences.swift": ["ViewPointSegmentBarPolicyTest", "VideoPlayerSectionPolicyTest"],
     "CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift CommentExcerpt.swift VideoCommentSearch.swift PlaybackUI.swift App.swift": ["AiReplyFilterTest", "RepeatedReplyDetectorTest", "GoodsReplyFilterTest", "TabletVideoLayoutPolicyTest", "CommentSearchLoaderTest"],
     "Social.swift Discussion.swift": ["VideoCommentViewModelTest", "VideoCommentThreadRecoveryTest"],

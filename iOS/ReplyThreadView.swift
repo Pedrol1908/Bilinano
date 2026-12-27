@@ -2,6 +2,28 @@
 // Attach this layer to each reply, never a sheet, video or navigation host.
 import SwiftUI
 
+// Search hits and routed replies have their own scroll view. Never send
+// their entry jumps to the underlying video, search list or conversation.
+struct ReplyThreadViewport {
+    let reader:ScrollViewProxy
+    let motion:Binding<UInt>
+}
+
+struct LocatedReplyScroll<Content:View>:View {
+    @State private var motion:UInt = 0
+    @ViewBuilder let content:(ReplyThreadViewport) -> Content
+    var body:some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                content(ReplyThreadViewport(reader:reader,motion:$motion))
+            }
+            .onScrollPhaseChange { _,phase in
+                if phase == .interacting { motion &+= 1 }
+            }
+        }
+    }
+}
+
 struct ReplyRowFocus:ViewModifier,Animatable {
     let index:Int
     let tree:Bool

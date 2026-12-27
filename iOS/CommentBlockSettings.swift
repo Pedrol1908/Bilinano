@@ -114,6 +114,10 @@ struct CommentBlockSettings: View {
         Section {
             Toggle("识别疑似 AI 评论",isOn:setting(\.detection.ai))
             if options.ai {
+                Picker("识别方式",selection:setting(\.detection.perReply)) {
+                    Text("作者规则（默认）").tag(false)
+                    Text("逐条评分（仅规则）").tag(true)
+                }.accessibilityIdentifier("comment-ai-engine")
                 Picker("处理方式",selection:setting(\.detection.hide)) {
                     Text("折叠").tag(false)
                     Text("隐藏").tag(true)
@@ -132,7 +136,12 @@ struct CommentBlockSettings: View {
         } header: {
             Text("视频评论识别")
         } footer: {
-            Text("在本机结合昵称、签名、正文与楼内回复判断，可能误判。可在评论菜单中按 UID 标记或排除。隐藏时仍保留已打开的楼中楼根评论。")
+            if options.ai && options.perReply {
+                Text("按每条评论的正文、排版、作者资料和点赞数在本机评分。此版本未提供离线模型，只有达到规则阈值的评论才会自动标记，其余不做模型判断。")
+            } else {
+                Text("在本机结合昵称、签名、正文与楼内回复判断，可能误判。")
+            }
+            Text("可在评论菜单中按 UID 标记或排除。隐藏时仍保留已打开的楼中楼根评论。")
         }
         Section {
             Toggle("折叠短时间内的重复长评",isOn:Binding(get:{ rules.detection.scansRepeated },set:{ enabled in

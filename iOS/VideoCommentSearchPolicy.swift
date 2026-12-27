@@ -156,7 +156,8 @@ struct VideoCommentSearchPolicy {
         }
         return rows
     }
-    func results(_ query:String,scope:Scope,sort:Sort,mid:Int,filter:LocalCommentFilter) -> [Match] {
+    func results(_ query:String,scope:Scope,sort:Sort,mid:Int,filter:LocalCommentFilter,
+                 confirmed:CommentWritePolicy? = nil) -> [Match] {
         let key = query.trimmed
         guard !key.isEmpty else { return [] }
         var found:[Match] = []
@@ -169,10 +170,13 @@ struct VideoCommentSearchPolicy {
             }
         }
         for id in order {
-            guard let root = roots[id],!filter.blocks(root.content) else { continue }
+            guard let original = roots[id],confirmed?.deleted(id) != true,!filter.blocks(original.content) else { continue }
+            let root = confirmed?.reaction(original) ?? original
             include(root,under:root)
             for child in ids[id] ?? [] {
-                if let row = children[child],!filter.blocks(row.content) { include(row,under:root) }
+                if let row = children[child],confirmed?.deleted(child) != true,!filter.blocks(row.content) {
+                    include(confirmed?.reaction(row) ?? row,under:root)
+                }
             }
         }
         return found.sorted {

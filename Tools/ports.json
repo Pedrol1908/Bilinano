@@ -3682,5 +3682,25 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitSubtitleOverlay.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
+  ],
+  "Discussion.swift LocatedDiscussion.swift ReplyThreadView.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentSearchSheet.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicyTest.kt"
+  ],
+  "CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/dualengine/HeuristicScorer.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/dualengine/CommentFilterEngine.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/dualengine/DualEngineReplyDetector.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/dualengine/DualEngineFilterConfig.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/dualengine/DualEngineAiStore.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/dualengine/DualEngineModelPack.kt",
+    "app/src/main/java/com/android/purebilibili/feature/comment/dualengine/DualEngineModelStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/comment/dualengine/DualEngineOrtLoader.kt",
+    "app/src/main/java/com/android/purebilibili/feature/comment/dualengine/DualEngineLocalOnnx.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/dualengine/DualEngineFilterTest.kt"
   ]
 }

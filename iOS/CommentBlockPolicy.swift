@@ -9,6 +9,8 @@ struct CommentContent: Equatable, Sendable {
     let replyID, parentID, objectID:String
     private(set) var rootID:String
     let replyType, created, author, level:Int
+    let likeCount:Int
+    let senior:Bool
     let invisible, verified, vip:Bool
     let signature:String
     let mentioned:[String:Int]
@@ -33,6 +35,8 @@ struct CommentContent: Equatable, Sendable {
         created = row["ctime"].int
         invisible = row["invisible"].yes
         level = author["level_info"]["current_level"].int
+        likeCount = max(0,row["like"].int)
+        senior = author["is_senior_member"].int != 0
         let identity = author["official_verify"]["type"]
         verified = Int(identity.text).map { $0 == 0 || $0 == 1 } ?? false
         vip = author["vip"]["vipStatus"].int > 0 || author["vip"]["vip_status"].int > 0

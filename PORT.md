@@ -343,6 +343,10 @@
 
 - 按 ViewPointSegmentBar 与 VideoPlayerProgressContent 加入带标题的分段章节、播放进度填充和可选的常驻条。自定义控件按空间决定是否展示分段标题。常驻条底部按实测高度向字幕预留空间，置顶时避开提示。系统播放器沿用章节面板与原有内嵌标记。字幕位置锁定后仍保留可见区域，点到字幕不选中下层弹幕。布局和手势均待真机确认。
 
+- 按 SubReplyDetailComponents、SubReplySortPolicy 和 VideoCommentViewModel，在搜索与深链的目标回复实际出现后只定位一次，高亮 1.4 秒。每轮最多读取 3 个分页批次，之后由用户决定是否继续。手动滚动、切换排序、刷新或账号切换取消旧定位。未接入定向回复 RPC 和折叠树自动展开。
+
+- 按 HeuristicScorer 和 DualEngineReplyDetector 加入可选的逐条评分，沿用上游确定性规则、前缀清理与保护条件。得分达到 3 时按回复编号标记，默认保留原作者规则。上游未随仓提供模型包和词表，Android 的 ONNX Runtime 与 JNI 不能直接用于 iOS。没有模型推理、下载或外部评论分析，未达阈值的评论不会被该评分拦截。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

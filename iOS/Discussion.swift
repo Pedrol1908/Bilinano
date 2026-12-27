@@ -163,7 +163,7 @@ struct PictureStrip: View {
     private(set) var positions:PlaybackCommentPositions
     var current:CommentScrollMemory.Session { positions.current }
     private(set) var authoritativeCount:Int?
-    fileprivate private(set) var confirmed:CommentWritePolicy
+    private(set) var confirmed:CommentWritePolicy
     private var headers:[Int:VideoCommentHeaderPolicy] = [:]
     var header:VideoCommentHeaderPolicy? { headers[current.sort] }
     func updateCard(_ vote:DynamicVote) {
@@ -702,7 +702,12 @@ struct Discussion: View {
     let subject: Subject
     var root: Remark? = nil
     var highlighted: Remark? = nil
+    var replyViewport:ReplyThreadViewport? = nil
     @State private var removedHighlight = false
+    @State private var location = VideoCommentPolicy.Entry()
+    @State private var flash:VideoCommentPolicy.Entry.Key?
+    @State private var continueLocation:UUID?
+    private enum ReplyTop:Hashable { case head }
     var seek: ((Double)->Void)? = nil
     var initial:VideoCommentPage? = nil
     var duration = 0
@@ -1075,6 +1080,10 @@ struct Discussion: View {
     private var sortBinding:Binding<Int> {
         Binding(get:{ sort },set:{ value in
             guard !working,canAct,value != sort,VideoCommentPolicy.supports(value,thread:root != nil) else { return }
+            if let replyViewport {
+                stopLocating()
+                replyViewport.reader.scrollTo(ReplyTop.head,anchor:.top)
+            }
             if let videoPage { videoPage.select(value) }
             else {
                 // Invalidate requests before SwiftUI starts the next list task.
@@ -1087,12 +1096,66 @@ struct Discussion: View {
         let scope:HistoryScope
         let subject:Subject
         let root:String?
+        let highlighted:String?
         let sort:Int
         let owner:ObjectIdentifier?
     }
     private var listKey:ListKey {
-        ListKey(scope:library.historyScope,subject:subject,root:root?.id,sort:sort,
+        ListKey(scope:library.historyScope,subject:subject,root:root?.id,highlighted:highlighted?.id,sort:sort,
             owner:videoPage.map { ObjectIdentifier($0.current) })
+    }
+    private var entryKey:VideoCommentPolicy.Entry.Key? {
+        guard replyViewport != nil,dialogVisit == nil,let root,let highlighted,
+              !removedHighlight,!confirmed.deleted(root.id),!confirmed.deleted(highlighted.id) else { return nil }
+        return .init(subject:subject,scope:library.historyScope,root:root,target:highlighted)
+    }
+    private var retainedTarget:Remark? {
+        guard let highlighted,!removedHighlight,!confirmed.deleted(highlighted.id) else { return nil }
+        if replyViewport == nil || subject.type != 1 {
+            return displayedRows.first(where:{ $0.id == highlighted.id }) ?? highlighted
+        }
+        guard let entryKey,location.matches(entryKey,sort:sort),
+              location.state != .ready,!displayedRows.contains(where:{ $0.id == entryKey.id }) else { return nil }
+        return highlighted
+    }
+    private func stopLocating(keepExcerpt:Bool = false) {
+        guard location.key != nil else { return }
+        if keepExcerpt { location.interrupt() }
+        else { location.cancel() }
+        flash = nil
+        continueLocation = nil
+    }
+    private struct Arrival:Equatable {
+        let key:VideoCommentPolicy.Entry.Key
+        let cursor:ObjectIdentifier
+        let visible:Bool
+    }
+    private func arrival(_ shown:[Remark],classified:Bool) -> Arrival? {
+        guard location.state == .ready,classified,let key = entryKey,location.matches(key,sort:sort),
+              !page.busy,page.started,page.error == nil else { return nil }
+        return Arrival(key:key,cursor:ObjectIdentifier(page),visible:shown.contains { $0.id == key.id })
+    }
+    private func reveal(_ arrival:Arrival?) async {
+        guard let arrival,let replyViewport else { return }
+        // Let the LazyVStack register the new row before consuming the
+        // one-shot request. A finger drag or another sheet wins the race.
+        await Task.yield()
+        guard !Task.isCancelled,entryKey == arrival.key,ObjectIdentifier(page) == arrival.cursor,
+              canAct,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
+              replyViewport.motion.wrappedValue == 0,!page.busy,
+              location.consume(arrival.key,sort:sort,visible:arrival.visible) else { return }
+        replyViewport.reader.scrollTo(arrival.key.id,anchor:.center)
+        flash = arrival.key
+    }
+    private func locate(_ key:VideoCommentPolicy.Entry.Key,cursor:CursorPage<Remark>) async {
+        guard let replyViewport else { return }
+        while !Task.isCancelled,canAct,entryKey == key,location.matches(key,sort:sort),
+              page === cursor,cursor.started,!cursor.busy,cursor.error == nil,readBlock == nil,
+              !blocksDetailReturn,!library.privacy.locked,!library.showLogin,replyViewport.motion.wrappedValue == 0 {
+            let found = displayedRows.contains { $0.id == key.id }
+            guard location.more(key,sort:sort,found:found,cursor:privateComments ? nil : cursor.more) else { return }
+            await readPage(false)
+        }
     }
     private typealias Projection = CommentProjectionPolicy
     private struct ProjectionInput:Equatable {
@@ -1151,7 +1214,7 @@ struct Discussion: View {
                 for item in parentComments.selected.items { append(item,under:nil,evidenceOnly:true) }
             }
         }
-        if let highlighted,!removedHighlight { append(highlighted,under:root?.id) }
+        if let retainedTarget { append(retainedTarget,under:root?.id) }
         return ProjectionInput(key:listKey,rules:rules,creator:commentCreator,
                                viewer:library.account?.id ?? 0,rows:rows,visits:visits,privacy:privateComments)
     }
@@ -1257,7 +1320,28 @@ struct Discussion: View {
                     ]))
                 }.allowsHitTesting(false)
             }
+            if flash?.id == item.id,flash == entryKey {
+                RoundedRectangle(cornerRadius:12).fill(Color.accentColor.opacity(0.14))
+                    .padding(-6).allowsHitTesting(false)
+            }
         }
+    }
+    @ViewBuilder private func targetPreview(_ row:Remark,filter:LocalCommentFilter) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            if location.state == .missing {
+                Label("当前楼层列表未返回这条回复，保留定位内容",systemImage:"info.circle")
+            } else if location.state == .paused,let key = entryKey {
+                Button("继续定位这条回复",systemImage:"scope") {
+                    guard entryKey == key,!page.busy,location.resume(key,sort:sort) else { return }
+                    continueLocation = UUID()
+                }.disabled(working || !canAct)
+            } else {
+                Label(location.state == .searching && page.busy ? "正在定位楼层中的回复" : "定位到的回复",
+                      systemImage:"scope").font(.caption).foregroundStyle(.tint)
+            }
+            if filter.blocks(row.content) { placeholder }
+            else { self.row(confirmed.reaction(row),filter:filter) }
+        }.padding(12).background(Color.accentColor.opacity(0.09),in:.rect(cornerRadius:12))
     }
     @FocusState private var editing: Bool
     private var blocksDetailReturn:Bool {
@@ -1274,21 +1358,25 @@ struct Discussion: View {
         let summaries = canSummarize ? visible.filter { filter.projection?.decision($0.content).label == nil } : []
         let ids = summaries.map(\.id)
         let hidden = combined.count - visible.count
-        let shown = visible.filter { $0.id != highlighted?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }
+        let retained = retainedTarget
+        let shown = visible.filter { $0.id != retained?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }
+        let destination = arrival(shown,classified:detection == nil || projected?.input == detection)
         let branches = canStyleReplies ? ReplyThreadPolicy.build(
             shown.map { .init(id:$0.id,parent:$0.threadParent) },root:root?.id ?? "",
             threaded:threading,collapsed:foldedBranches) : []
         LazyVStack(alignment: .leading, spacing: 16) {
             if let root,dialogVisit == nil {
-                if filter.blocks(root.content,root:true) {
-                    placeholder
-                } else {
-                    foldable(root,filter:filter,root:true) {
-                        Text(root.name).font(.subheadline.bold())
-                        message(root,allowReply:false)
-                        PictureStrip(images:root.pictures,replyAspect:root.singleAspect)
+                Group {
+                    if filter.blocks(root.content,root:true) {
+                        placeholder
+                    } else {
+                        foldable(root,filter:filter,root:true) {
+                            Text(root.name).font(.subheadline.bold())
+                            message(root,allowReply:false)
+                            PictureStrip(images:root.pictures,replyAspect:root.singleAspect)
+                        }
                     }
-                }
+                }.id(ReplyTop.head)
                 Divider()
             }
             HStack {
@@ -1334,14 +1422,7 @@ struct Discussion: View {
             }
             else if privateComments { Text("无痕模式下仅显示本地已有的对话").font(.footnote).foregroundStyle(.secondary) }
             else if inputDisabled { Text("此对话已关闭回复").font(.footnote).foregroundStyle(.secondary) }
-            if let highlighted,!removedHighlight,!confirmed.deleted(highlighted.id) {
-                VStack(alignment:.leading,spacing:8) {
-                    Label("定位到的回复",systemImage:"scope").font(.caption).foregroundStyle(.tint)
-                    let match = combined.first(where:{ $0.id == highlighted.id }) ?? confirmed.reaction(highlighted)
-                    if filter.blocks(match.content) { placeholder }
-                    else { row(match,filter:filter) }
-                }.padding(12).background(Color.accentColor.opacity(0.09),in:.rect(cornerRadius:12))
-            }
+            if let retained { targetPreview(retained,filter:filter) }
             if rep && enhancedIDs == ids && !pins.isEmpty, let seek {
                 GroupBox("热评指路速览") {
                     ForEach(pins.indices,id:\.self) { idx in
@@ -1377,7 +1458,7 @@ struct Discussion: View {
                 }
             }
         }
-        .scrollTargetLayout(isEnabled:videoPage != nil)
+        .scrollTargetLayout(isEnabled:videoPage != nil || replyViewport != nil)
         .preference(key:DetailCommentSuppression.self,value:blocksDetailReturn)
         .background {
             if videoPage != nil,let commentOwner {
@@ -1394,6 +1475,19 @@ struct Discussion: View {
             if canStyleReplies { indentLimit = limit }
         }
         .task(id:focusToken) { await animateStyle(focusToken) }
+        .task(id:destination) { await reveal(destination) }
+        .task(id:continueLocation) {
+            guard continueLocation != nil,let entryKey else { return }
+            await locate(entryKey,cursor:page)
+        }
+        .task(id:flash) {
+            guard let key = flash else { return }
+            do { try await Task.sleep(for:.milliseconds(1400)) } catch { return }
+            if !Task.isCancelled,flash == key { flash = nil }
+        }
+        .onChange(of:replyViewport?.motion.wrappedValue) { stopLocating(keepExcerpt:true) }
+        .onChange(of:blocksDetailReturn) { if blocksDetailReturn { stopLocating(keepExcerpt:true) } }
+        .onChange(of:library.privacy.locked || library.showLogin) { if library.privacy.locked || library.showLogin { stopLocating() } }
         .onChange(of:reduceStyle) { if reduceStyle { finishStyle() } }
         .onChange(of:threadedPreference) { _,next in
             foldedBranches.removeAll()
@@ -1403,6 +1497,9 @@ struct Discussion: View {
         .task(id:detection) { await refreshDetection(detection) }
         .onChange(of:listKey) { revealedComments.removeAll() }
         .task(id:listKey) {
+            let entry = entryKey
+            location.enter(entry,sort:sort)
+            if entry != nil,standalone.started,location.state == .consumed || location.state == .retained { return }
             childHeader = nil
             foldedBranches.removeAll()
             if focusToken != nil { finishStyle() }
@@ -1417,7 +1514,9 @@ struct Discussion: View {
                 if !selected.started,!selected.busy,selected.error == nil { await load(false) }
             } else {
                 standalone = CursorPage()
-                await load(true)
+                let cursor = standalone
+                await readPage(true)
+                if let entry { await locate(entry,cursor:cursor) }
             }
         }
         .task(id:ids) {
@@ -1794,6 +1893,12 @@ struct Discussion: View {
             .avoidAudioBar()
     }
     private func load(_ reset: Bool) async {
+        // Explicit pagination, retry and refresh are user navigation.
+        // Neither should replay an entry jump from a previous page.
+        stopLocating()
+        await readPage(reset)
+    }
+    private func readPage(_ reset:Bool) async {
         if let dialogVisit { await loadConversation(dialogVisit,reset:reset); return }
         let key = listKey
         let cursor = page
@@ -1953,7 +2058,7 @@ struct Discussion: View {
             }
             guard record(.reaction(copy),under:root) else { return }
             if let i = page.items.firstIndex(where:{ $0.id == item.id }) { page.items[i] = copy }
-            else if highlighted?.id == item.id { page.items.insert(copy,at:0) }
+            else if highlighted?.id == item.id,replyViewport == nil { page.items.insert(copy,at:0) }
             else if let i = dialogFallback.firstIndex(where:{ $0.id == item.id }) {
                 dialogFallback[i] = copy
                 if let floor,sentReplies.rows(for:floor,after:[]).contains(where:{ $0.id == item.id }) {

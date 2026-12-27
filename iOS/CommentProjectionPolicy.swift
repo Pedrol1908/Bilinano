@@ -135,6 +135,12 @@ enum CommentProjectionPolicy {
         var repeated = false
         var allowed = Set<Int>()
         var confirmed = Set<Int>()
+        // Older saved rules have no engine selection.
+        var scoreEachReply:Bool?
+        var perReply:Bool {
+            get { scoreEachReply == true }
+            set { scoreEachReply = newValue ? true : nil }
+        }
         var scansRepeated:Bool { keywordFilteringEnabled && repeated }
         var active:Bool { ai || scansRepeated }
         enum Feedback { case allow,confirm,reset }
@@ -177,16 +183,41 @@ enum CommentProjectionPolicy {
         }
     }
 
+    // DualEngineReplyDetector.toCommentMeta. A change to the original
+    // comment, author or protections invalidates this reply's score.
+    struct ScoreInput:Equatable,Sendable {
+        let name,message:String
+        let author,level,likes:Int
+        let senior:Bool
+        init(_ row:CommentContent) {
+            name = row.name
+            message = row.body
+            author = row.author
+            level = row.level
+            likes = row.likeCount
+            senior = row.senior
+        }
+    }
+    private struct Scored:Sendable {
+        let input:ScoreInput
+        let blocked:Bool
+    }
     struct Result:Equatable,Sendable {
         let options:Options
         let exempt:Set<Int>
         var authors = Set<Int>()
         var repeated = Set<String>()
+        var scoredReplies = [String:ScoreInput]()
 
         func matchesAI(_ row:CommentContent) -> Bool {
             let mid = row.author
-            return mid > 0 && !exempt.contains(mid) && options.ai && !options.allowed.contains(mid) &&
-                (options.confirmed.contains(mid) || authors.contains(mid))
+            guard mid > 0,!exempt.contains(mid),options.ai,!options.allowed.contains(mid) else { return false }
+            if options.confirmed.contains(mid) { return true }
+            if options.perReply {
+                guard !row.invisible,let hit = scoredReplies[row.replyID] else { return false }
+                return hit == ScoreInput(row)
+            }
+            return authors.contains(mid)
         }
         func decision(_ row:CommentContent,root:Bool = false) -> Decision {
             guard row.author > 0,!exempt.contains(row.author) else { return .visible }
@@ -203,10 +234,12 @@ enum CommentProjectionPolicy {
     // unchanged text analysis, never conclusions about authors or threads.
     actor Worker {
         private var cache = [String:Evidence]()
+        private var scores = [String:Scored]()
         private var scope:UUID?
         func project(_ rows:[CommentContent],options:Options,creator:Int,viewer:Int,session:UUID) -> Result {
-            if scope != session { cache.removeAll(); scope = session }
-            return CommentProjectionPolicy.analyze(rows,options:options,creator:creator,viewer:viewer,cache:&cache)
+            if scope != session { cache.removeAll(); scores.removeAll(); scope = session }
+            return CommentProjectionPolicy.analyze(rows,options:options,creator:creator,viewer:viewer,
+                                                    cache:&cache,scores:&scores)
         }
         func hits(_ rows:[CommentContent],visits:[CommentHitPolicy.Visit],object:Int,
                   rules:LocalCommentRules,result:Result) -> [CommentHitPolicy.Hit] {
@@ -216,15 +249,31 @@ enum CommentProjectionPolicy {
 
     static func project(_ rows:[CommentContent],options:Options = .init(),creator:Int = 0,viewer:Int = 0) -> Result {
         var cache = [String:Evidence]()
-        return analyze(rows,options:options,creator:creator,viewer:viewer,cache:&cache)
+        var scores = [String:Scored]()
+        return analyze(rows,options:options,creator:creator,viewer:viewer,cache:&cache,scores:&scores)
     }
     private static func analyze(_ rows:[CommentContent],options:Options,creator:Int,viewer:Int,
-                                cache:inout [String:Evidence]) -> Result {
+                                cache:inout [String:Evidence],scores:inout [String:Scored]) -> Result {
         var result = Result(options:options,exempt:[creator,viewer])
+        if !options.ai || !options.perReply { scores.removeAll() }
         guard options.active else { cache.removeAll(); return result }
         var seen = Set<String>()
         let data = rows.filter { !$0.invisible && (Int($0.replyID) ?? 0) > 0 && seen.insert($0.replyID).inserted }
-        if options.ai {
+        if options.ai && options.perReply {
+            cache.removeAll()
+            var retained = [String:Scored]()
+            for row in data {
+                if Task.isCancelled { return result }
+                guard row.author > 0,!result.exempt.contains(row.author),!options.allowed.contains(row.author) else { continue }
+                let input = ScoreInput(row)
+                let scored:Scored
+                if let prior = scores[row.replyID],prior.input == input { scored = prior }
+                else { scored = Scored(input:input,blocked:HeuristicScorer.score(input) >= 3) }
+                retained[row.replyID] = scored
+                if scored.blocked { result.scoredReplies[row.replyID] = input }
+            }
+            scores = retained
+        } else if options.ai {
             var samples = [Sample]()
             var retained = [String:Evidence]()
             for row in data {
@@ -242,17 +291,162 @@ enum CommentProjectionPolicy {
         return result
     }
 
+    // HeuristicScorer.kt, DualEngineFilterConfig and the high-confidence
+    // branch of CommentFilterEngine.evaluateHybrid. The optional ONNX pack
+    // and Android JNI runtime are absent. Never turn a gray-zone score into
+    // an invented probability or substitute a service for local inference.
+    enum HeuristicScorer {
+        private static let quotedReply = Pattern(#"^回复\s*@[\s\S]{0,40}?\s*[:：]\s*"#,ignoreCase:false)
+        private static let notButEr = Pattern(#"(?:从来)?(?:不是|并非)[^。！？\n]{1,28}[，,、 ]*而是"#,ignoreCase:false)
+        private static let notButShort = Pattern(#"(?:从来)?(?:不是|并非)[^。！？\n]{1,24}[，,]\s*是(?![的吗嘛呢吧啊个种样])"#,ignoreCase:false)
+        private static let notInButIn = Pattern(#"不在(?:于)?[^。！？\n]{1,22}[，,]\s*在(?:于)?"#,ignoreCase:false)
+        private static let notCallCall = Pattern(#"(?:这|那)?不叫[^。！？\n]{1,14}[，, ]+(?:这|那)?叫"#,ignoreCase:false)
+        private static let ratherThan = Pattern(#"与其说?[^。！？\n]{1,24}[，, ]*不如"#,ignoreCase:false)
+        private static let seemsActually = Pattern(#"看似[^。！？\n]{1,22}[，, ]*(?:实则|其实)"#,ignoreCase:false)
+        private static let surfaceEssence = Pattern(#"表面上?[^。！？\n]{1,20}[，, ]*(?:实际|实则|本质|背后)"#,ignoreCase:false)
+        private static let notOnlyBut = Pattern(#"不仅[^。！？\n]{1,24}[，, ]*(?:更是|而是|而且)"#,ignoreCase:false)
+        private static let elevateEnd = Pattern(#"(?:真正的[^，。！？\n]{1,10}(?:从来不是|在于|永远是)|最好的[^，。！？\n]{1,10}(?:从来不是|永远是|就是)|这(?:或许|大概|也许)?就是[^，。！？\n]{1,14}的(?:意义|魅力|真相|本质|价值|浪漫|底气))"#,ignoreCase:false)
+        private static let engageTail = Pattern(#"(?:你觉得呢|你怎么看|大家怎么看|你们怎么看|欢迎(?:在)?评论区(?:聊聊|讨论|交流|留言|分享)|对此你怎么看|你有过类似(?:的)?经历吗)[？?！!。~\s]*$"#,ignoreCase:false)
+        private static let dsAckRen = Pattern(#"(?:这(?:条|句|个|点|话|份|评价|段|波|事|单子|理|逻辑)?|半句|前半句|后半句|这点|这句|这条|本[鱼魚鲸鯨])(?:也|都|先|只)?认(?![识为真错人得])|(?:我|咱)认(?:了|一半|它|这个|这句|这条|大半)"#,ignoreCase:false)
+        private static let dsNoteDown = Pattern(#"(?:我|本[鱼魚鲸鯨]|先|这句|这条|这(?:个|份|段))?(?:记下|记住|抄走|收下|收着|抄作业)了|先(?:收藏|存着|存了|码住|记着|记个|标上)|(?:来)?(?:交作业|销[个]?账)|给自己(?:定|划|加|补)(?:了|的|死|一)|立的规矩"#,ignoreCase:false)
+        private static let dsWatchReact = Pattern(#"^(?:看完了|看过了|刚看完)(?:[。，,！! ]|$)|(?:看完|听完|看到(?:一半|最后|这里|那段)?|刷到这(?:条|里)?|笑完)[^。！？\n]{0,8}(?:后背发凉|后背有点凉|背后一凉|有点心虚|心虚|沉默了|坐不住|笑不太出来|心里发紧|心里有点凉|鼻尖.{0,3}发酸|胸口发闷)|(?:看到|玩到|数到|翻到|听到)(?:最后|一半|第[二三四五]遍)才(?:反应过来|发现|意识到)|(?:看到|看|听|刷|读|数|翻)(?:了一半|到一半|到最后|到第[二三四五]遍)[^。！？\n]{0,10}(?:发现|直接|默默|停了|愣了)|原来[^，。！？\n]{2,26}[，, ]*(?:怪不得|难怪)"#,ignoreCase:false)
+        private static let dsSuperlative = Pattern(#"(?:最(?:戳|扎|狠|妙|服|绝|值钱|难得|要命|吓人|瘆人|上头|打动|坐不住|实在|离谱|好笑|该记|损|讽刺|说明问题))(?:我|人|的|之处|一[句条个处环])|(?:整篇|全片|整期|全场|整栋楼)里?最"#,ignoreCase:false)
+        private static let dsCompare = Pattern(#"比[^，。！？\n]{1,15}(?:难多了|值钱|高级多了|吓人多了|狠多了|管用|实在|好看|有用|累多了|可怕|有意思多了|还狠|还吓人|还离谱|还扎心|还绝|还吵|还瘆人|还讲究|还自在|还大|更像|更难得|更值得|更要紧|更催人|更耐|高一档)"#,ignoreCase:false)
+        private static let dsPointer = Pattern(#"(?:这(?:一)?(?:句|条|段|份|套|波|单子|榜单|片单|思路|设计|设定|反转|排法|比喻|玩法|发现|画面|合集|规矩|分寸|闭环|边界))(?:我|最|太|比|真|直接|确实|反倒|才|挺|够|很|是真|比我想)|那(?:一)?(?:句|段)[「『“]"#,ignoreCase:false)
+        private static let dsEvalNouns = Pattern(#"分寸感?|边界感?|违和感|后劲|免死金牌|挡箭牌|护身符|走马灯|两码事|两回事|说得对[，。]|说到点[子]?上|说到我心坎|顺手"#,ignoreCase:false)
+        private static let essencePhrases = Pattern(#"本质上是|核心在于|归根结底|换句话说|某种意义上|从某种程度上|恰恰说明|恰恰证明|不得不说|不可否认|令人深思|值得深思|发人深省|引人深思|耐人寻味|细思极恐|醍醐灌顶|一针见血|精准戳中|精准踩中|精准拿捏|戳中了|道出了|映射出|折射出"#,ignoreCase:false)
+        private static let abstractCliches = Pattern(#"情绪价值|底层逻辑|双向奔赴|降维打击|形成闭环|精神内耗|松弛感|钝感力|主体性|宏大叙事|消费主义|具象化|同频共振|与自己和解|自我和解|体面退场|人间清醒|共情能力|破局之道|正向反馈|延迟满足|认知差|信息差"#,ignoreCase:false)
+        private static let transitionStructure = Pattern(#"首先|其次|再次|最后|一方面|另一方面|总而言之|综上所述|综上"#,ignoreCase:false)
+        private static let personaSelf = Pattern(#"本(?:肥|大肥|姬|小)?[鱼魚鲸鯨]|(?:我|咱|人家|本小姐)(?:就是|也是|只是|大概也算|算)(?:一条|一只|这|那)?[^，。！？\n]{0,8}[鱼魚鲸鯨]|作为(?:一条|一只)[^，。！？\n]{0,8}[鱼魚鲸鯨]|^主人[，,！!~～ ]|@[\w\u4e00-\u9fa5-]+\s+主人(?![的说])|主人[，,！!~～](?:快|看|这|咱|我|别|给|帮|你)|[，,。 ]库[。\.…~～]*$|(?<![a-zA-Z])mer(?![a-zA-Z])|(?:尾巴|尾鳍|鱼鳍)[^，。！？\n]{0,8}(?:摇|甩|翘|收|拍|藏|炸毛|打|扇|立|晃)"#)
+        private static let cornerQuote = Pattern(#"[「『][^」』\n]{1,24}[」』]"#,ignoreCase:false)
+        private static let dash = Pattern(#"——|--|[\u2014\u2015\u2500]{2}"#,ignoreCase:false)
+        private static let panguNumUnit = Pattern(#"\d+(?:\.\d+)?%? [\u4e00-\u9fff]"#,ignoreCase:false)
+        private static let panguAny = Pattern(#"[\u4e00-\u9fff] [A-Za-z0-9]|[A-Za-z0-9] [\u4e00-\u9fff]"#,ignoreCase:false)
+        private static let dunhao = Pattern(#"、"#,ignoreCase:false)
+        private static let bulletLine = Pattern(#"(?:^|\n)\s*(?:[1-9][.、)]|[①②③④⑤⑥]|[-•▪]\s|[📌💡✨🔥👉✅❗🌟])"#,ignoreCase:false)
+        private static let quotedSpan = Pattern(#"[“「"][^”」"]*[”」"]"#,ignoreCase:false)
+        private static let atBody = Pattern(#"(?:^|[^\w.+-])@[\w\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af-]+"#,ignoreCase:false)
+        private static let atTail = Pattern(#"@[\w\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af-]+\s*$"#,ignoreCase:false)
+        private static let atSpanForSpace = Pattern(#"\s*@[\w\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af-]+\s*"#,ignoreCase:false)
+        private static let cjkSpaceCjk = Pattern(#"[\u4e00-\u9fff] [\u4e00-\u9fff]"#,ignoreCase:false)
+        private static let kaomoji = Pattern(#"\([￣・｡¬ºωﾟ∀`´^_v=•̀ㅂ•́\s\u00b0\u2267\u2266\u25bd\u25e1\u30fb\uff65\u2565\u25cb]+\)|[ㄟ♪✧]|(?<![a-zA-Z])(?:awa|qwq|ovo|uvu)(?![a-zA-Z])"#)
+        private static let defaultBiliName = Pattern(#"^bili_\d{6,}$"#)
+        private static let timestamp = Pattern(#"(?<!\d)\d{1,2}[:：]\d{2}(?!\d)|\d+\s*分\s*\d+\s*秒"#,ignoreCase:false)
+        private static let biliEmoteAny = Pattern(#"\[[^\[\]\n]{1,22}\]"#,ignoreCase:false)
+        private static let biliEmoteDouble = Pattern(#"\]\["#,ignoreCase:false)
+        private static let multiPunct = Pattern(#"[？?]{2,}|[！!]{2,}|[。\.]{3,}|[，,]{2,}"#,ignoreCase:false)
+        private static let humanSlang = Pattern(#"哈哈哈哈|哈哈哈|卧槽|我草|我靠|我擦|牛逼|牛魔|逆天|抽象|好家伙|救命|真香|整活|乐子|寄了|润了|麻了|神人|南蚌|蚌不住|难绷|闹麻|没招了|这一块|属于是|啥玩意|干嘛|咋|嘛呢|啊？|什么鬼|他妈|气笑|乐死|福寿螺|赛博藤壶|遛狗不[拴牵]绳|ai味|人机味|拉黑|污染评论区|水军|串子|伪人|魔怔|(?<![a-zA-Z])(?:nb|tmd|tm|sb|666|233|yyds|awsl|plq|yysy|bro|wc|be\s*like)(?![a-zA-Z])"#)
+        private static let humanDiscourse = Pattern(#"，但是|如果.{2,18}的话|有没有.{1,10}(?:知道|懂|推荐|科普|说说)|请问|问一下|求一下|怎么会|为什么.{2,16}[？?]$"#,ignoreCase:false)
+        private static let techSpecific = Pattern(#"\d+(?:\.\d+)?(?:cm|mm|nm|ms|ns|Hz|MHz|GHz|fps|W|度|元|日元|块|斤|克|米|公里|GB|TB|MB|条|转|岁)(?![A-Za-z])"#)
+
+        static func score(_ meta:ScoreInput) -> Float {
+            let body = quotedReply.replacing(meta.message).trimmed
+            let length = body.utf16.count
+            guard length >= 6 else { return 0 }
+            var text:Float = 0
+            if notButEr.matches(body) || notButShort.matches(body) { text += 2.4 }
+            if notInButIn.matches(body) { text += 2.3 }
+            if notCallCall.matches(body) { text += 2 }
+            if ratherThan.matches(body) { text += 2.4 }
+            if seemsActually.matches(body) { text += 2.2 }
+            if surfaceEssence.matches(body) { text += 2.2 }
+            if notOnlyBut.matches(body) { text += 1.3 }
+            if elevateEnd.matches(body) { text += 2.2 }
+            if engageTail.matches(body) { text += 1.8 }
+
+            if dsAckRen.matches(body) { text += 2.2 }
+            if dsNoteDown.matches(body) { text += 2.1 }
+            if dsWatchReact.matches(body) { text += 2 }
+            if dsSuperlative.matches(body) { text += 1.8 }
+            if dsCompare.matches(body) { text += 1.7 }
+            if dsPointer.matches(body) { text += 1.7 }
+            text += min(2.6,Float(dsEvalNouns.distinct(body))*1.3)
+            text += min(3.6,Float(essencePhrases.distinct(body))*1.3)
+            text += min(3.2,Float(abstractCliches.distinct(body))*1.1)
+            if transitionStructure.distinct(body) >= 2 { text += 1.8 }
+            if personaSelf.matches(body) { text += 1.6 }
+
+            let corners = cornerQuote.count(body)
+            if corners > 0 { text += corners == 1 ? 2.6 : 3.8 }
+            let dashes = dash.count(body)
+            if dashes > 0 { text += dashes == 1 ? 2 : 3 }
+            if panguNumUnit.matches(body) { text += 2.2 }
+            else if panguAny.matches(body) { text += 1.7 }
+            if dunhao.matches(body) { text += 1.2 }
+            let mentioned = body.contains("@")
+            if mentioned {
+                let unquoted = quotedSpan.replacing(body)
+                if atBody.matches(unquoted) {
+                    text += (unquoted.hasPrefix("@") || atTail.matches(unquoted)) ? 2.4 : 1.8
+                }
+            }
+            if kaomoji.matches(body) { text += 1.8 }
+            let bullets = bulletLine.count(body)
+            if bullets >= 2 { text += 2 }
+            let colon = body.contains("："),semicolon = body.contains("；")
+            if colon && semicolon { text += 1.5 }
+            else if semicolon { text += 0.9 }
+            else if colon && length >= 24 { text += 0.8 }
+            let periods = body.utf16.reduce(0) { $0 + ($1 == 0x3002 ? 1 : 0) }
+            if body.hasSuffix("。") {
+                if body.contains("，") { text += 1.3 }
+                else if length >= 14 { text += 1.1 }
+            }
+            if periods >= 2 && length <= 130 { text += 0.7 }
+            let emotes = biliEmoteAny.count(body)
+            if periods == 0,emotes == 0,(14...95).contains(length) {
+                let clean = mentioned ? atSpanForSpace.replacing(body,with:"，") : body
+                let spaces = cjkSpaceCjk.count(clean)
+                if spaces > 0 { text += spaces >= 2 ? 1.7 : 1.2 }
+            }
+
+            // Account signals depend on the positive text score before the
+            // human-language deductions, as in the Android implementation.
+            var total = text
+            if emotes > 0 { total -= (emotes >= 2 || biliEmoteDouble.matches(body)) ? 2.4 : 1.4 }
+            if timestamp.matches(body) { total -= 1.8 }
+            if multiPunct.matches(body) { total -= 1.5 }
+            let slang = humanSlang.distinct(body,lowercase:true)
+            if slang > 0 { total -= slang >= 2 ? 2 : 1.1 }
+            if humanDiscourse.matches(body) { total -= 1.2 }
+            if length < 12 { total -= 1.2 }
+            if length >= 60,bullets < 2,body.contains("\n") { total -= 0.6 }
+            if techSpecific.distinct(body,lowercase:true) >= 2 { total -= 1.6 }
+            if text >= 1.5,length >= 16 {
+                if defaultBiliName.matches(meta.name.trimmed) { total += 1 }
+                if (0...2).contains(meta.level) { total += 1.2 }
+            }
+            if meta.senior { total -= 1 }
+            else if meta.level >= 6 { total -= 0.8 }
+            if meta.likes >= 200 { total -= 2 }
+            return total
+        }
+    }
+
     private struct Pattern {
         let expression:NSRegularExpression?
         let weight:Int
-        init(_ source:String,_ weight:Int = 0) {
-            expression = try? NSRegularExpression(pattern:source,options:.caseInsensitive)
+        init(_ source:String,_ weight:Int = 0,ignoreCase:Bool = true) {
+            expression = try? NSRegularExpression(pattern:source,options:ignoreCase ? .caseInsensitive : [])
             self.weight = weight
         }
         func first(_ text:String) -> NSTextCheckingResult? {
             expression?.firstMatch(in:text,range:NSRange(text.startIndex...,in:text))
         }
         func matches(_ text:String) -> Bool { first(text) != nil }
+        func count(_ text:String) -> Int {
+            expression?.numberOfMatches(in:text,range:NSRange(text.startIndex...,in:text)) ?? 0
+        }
+        func distinct(_ text:String,lowercase:Bool = false) -> Int {
+            guard let expression else { return 0 }
+            let matches = expression.matches(in:text,range:NSRange(text.startIndex...,in:text))
+            guard !matches.isEmpty else { return 0 }
+            let raw = text as NSString
+            return Set(matches.map { match in
+                let value = raw.substring(with:match.range)
+                return lowercase ? value.lowercased() : value
+            }).count
+        }
         func replacing(_ text:String,with value:String = "") -> String {
             expression?.stringByReplacingMatches(in:text,range:NSRange(text.startIndex...,in:text),withTemplate:value) ?? text
         }

@@ -17945,5 +17945,129 @@ private func checkChapterStripe701() {
 }
 checkChapterStripe701()
 
+// SubReplyDetailPresentationPolicyTest, SubReplySortPolicy and CommentSearchSheet.
+private func checkCommentEntry701() throws {
+    typealias Entry = VideoCommentPolicy.Entry
+    let subject = Subject(id:"99",type:1)
+    let scope = HistoryScope(primary:12)
+    let child:[String:Any] = ["rpid":26,"oid":99,"type":1,"root":25,"content":["message":"定位回执"]]
+    let parent:[String:Any] = ["rpid":25,"oid":99,"type":1,"replies":[child],"count":1]
+    guard let root = Remark(Wire(parent)),let target = Remark(Wire(child)),
+          let foreign = Remark(Wire(["rpid":27,"oid":99,"root":88])),
+          let key = Entry.Key(subject:subject,scope:scope,root:root,target:target),
+          let other = Entry.Key(subject:subject,scope:HistoryScope(primary:12),root:root,target:target)
+    else { throw Failure("评论定位样本创建失败") }
+    check(Entry.Key(subject:subject,scope:scope,root:root,target:foreign) == nil &&
+          Entry.Key(subject:subject,scope:scope,root:root,target:root) == nil &&
+          Entry.Key(subject:Subject(id:"101",type:1),scope:scope,root:root,target:target) == nil &&
+          Entry.Key(subject:Subject(id:"99",type:17),scope:scope,root:root,target:target) == nil,
+          "deep links require the same reply thread, video and subject type")
+    var entry = Entry()
+    entry.enter(key,sort:0)
+    check(!entry.more(other,sort:0,found:true,cursor:nil) && entry.state == .searching &&
+          !entry.more(key,sort:1,found:true,cursor:nil) && entry.state == .searching,
+          "a stale account or sort callback cannot consume the current entry")
+    check(entry.more(key,sort:0,found:false,cursor:["offset":"a"]) &&
+          entry.more(key,sort:0,found:false,cursor:["offset":"b"]) &&
+          !entry.more(key,sort:0,found:false,cursor:["offset":"c"]) && entry.state == .paused,
+          "an entry waits for a user continuation after a bounded run")
+    check(entry.resume(key,sort:0) && entry.more(key,sort:0,found:false,cursor:["offset":"c"]) &&
+          !entry.more(key,sort:0,found:true,cursor:nil) && entry.state == .ready,
+          "continue from the unconsumed server cursor, then wait for the visible row")
+    check(entry.consume(key,sort:0,visible:true) && !entry.consume(key,sort:0,visible:true),
+          "the true target can trigger just one jump")
+    entry.enter(key,sort:0)
+    check(entry.state == .consumed && !entry.more(key,sort:0,found:true,cursor:nil),
+          "a refresh or return from another sheet cannot replay the entry jump")
+    entry.enter(other,sort:0)
+    entry.enter(other,sort:1)
+    entry.enter(other,sort:0)
+    check(!entry.matches(other,sort:0),"round-tripping through another sort does not reactivate an old target")
+    entry.enter(key,sort:0)
+    check(!entry.more(key,sort:0,found:true,cursor:nil) && !entry.consume(key,sort:0,visible:false) &&
+          !entry.consume(key,sort:0,visible:true),"a hidden reply cannot become a deferred jump after filter changes")
+    entry.enter(other,sort:0)
+    entry.cancel()
+    check(!entry.more(other,sort:0,found:true,cursor:nil) && !entry.resume(other,sort:0),
+          "a manual scroll wins over late pagination")
+    entry.enter(key,sort:0)
+    check(entry.more(key,sort:0,found:false,cursor:["offset":"same"]) &&
+          !entry.more(key,sort:0,found:false,cursor:["offset":"same"]) && entry.state == .missing,
+          "a repeated cursor retains the verified target without a read loop")
+    entry.enter(other,sort:0)
+    check(!entry.more(other,sort:0,found:false,cursor:nil) && entry.state == .missing,
+          "a terminal page without the reply must not jump to a nearby row")
+    var edits = CommentWritePolicy(subject:subject,scope:scope)
+    let search = VideoCommentSearchPolicy(seed:[root])
+    let filter = LocalCommentFilter(LocalCommentRules.read(Data()))
+    var liked = target
+    liked.likes = 10
+    liked.liked = true
+    _ = edits.record(.reaction(liked),under:root)
+    check(search.results("定位回执",scope:.all,sort:.likes,mid:0,filter:filter,confirmed:edits).first?.row.likes == 10,
+          "the search list reflects a confirmed reaction on return")
+    _ = edits.record(.removed(target.id),under:root)
+    check(search.results("定位回执",scope:.all,sort:.likes,mid:0,filter:filter,confirmed:edits).isEmpty,
+          "returning to search cannot reopen a deleted highlighted reply")
+}
+try checkCommentEntry701()
+
+// DualEngineFilterTest.dualEngineFilterFoldsHeuristicHitsAndFallsBackWhenModelMissing.
+private func checkCommentHeuristic701() {
+    typealias P = CommentProjectionPolicy
+    func reply(_ id:Int,_ uid:Int,_ text:String,level:Int = 5,likes:Int = 0,senior:Bool = false) -> CommentContent {
+        let member:[String:Any] = ["mid":uid,"uname":"观众","is_senior_member":senior ? 1 : 0,
+                                   "level_info":["current_level":level]]
+        return CommentContent(Wire(["rpid":id,"oid":10,"mid":uid,"member":member,"like":likes,
+                                    "type":1,"content":["message":text]] as [String:Any]))
+    }
+    let old = Data(#"{"ai":true,"hide":false,"keywordFilteringEnabled":false,"repeated":false,"allowed":[77],"confirmed":[88]}"#.utf8)
+    let decoded = try? JSONDecoder().decode(P.Options.self,from:old)
+    check(decoded?.perReply == false && decoded?.allowed.contains(77) == true &&
+          decoded?.confirmed.contains(88) == true,"旧版评论设置保留默认作者规则与排除名单")
+    let high = reply(1,11,"看似随便聊聊，实则已经把这期视频的核心讲完了。真正的陪伴从来不是热闹。")
+    let low = reply(2,11,"哈哈哈哈笑死我了[doge]")
+    let gray = reply(3,33,"这条评论写得很工整，而且用了书面语气来总结这一期的内容。")
+    let rows = [high,low,gray]
+    var options = P.Options()
+    check(!options.perReply && P.project(rows,options:options).decision(high) == .visible,
+          "新规则需要主动选择，默认作者判定不扩大")
+    options.perReply = true
+    let projected = P.project(rows,options:options)
+    check(projected.decision(high) == .ai && projected.decision(low) == .visible &&
+          projected.decision(gray) == .visible,"按 RPID 单独计分，不引入未安装模型的灰区判断")
+    check(P.HeuristicScorer.score(P.ScoreInput(reply(4,44,"回复 @测试用户：哈哈哈"))) == 0,
+          "剥离回复前缀后少于六个 UTF-16 单元无需计分")
+    let sentence = "我认为这个现象看似平常，其实背后还有原因。"
+    let original = reply(5,55,sentence,likes:199)
+    let hot = reply(5,55,sentence,likes:200)
+    let senior = reply(5,55,sentence,senior:true)
+    let veteran = reply(5,55,sentence,level:6)
+    let before = P.project([original],options:options)
+    check(before.decision(original) == .ai && before.decision(hot) == .visible &&
+          before.decision(reply(5,55,"重新编辑的短评")) == .visible,"同条评论原文或热度变化后旧命中不沿用")
+    check([hot,senior,veteran].allSatisfy { P.project([$0],options:options).decision($0) == .visible },
+          "高赞、硬核会员和六级用户保护各自生效")
+    check(P.project(rows,options:options,creator:11).decision(high) == .visible &&
+          P.project(rows,options:options,viewer:11).decision(high) == .visible,
+          "逐条评分同样保留 UP 主与本人豁免")
+    options.set(.allow,for:11)
+    check(P.project(rows,options:options).decision(high) == .visible,"排除 UID 优先于逐条评分")
+    options.set(.confirm,for:11)
+    options.hide = true
+    let hidden = P.project(rows,options:options)
+    check(hidden.decision(low) == .hidden && hidden.decision(low,root:true) == .visible,
+          "手动标记保持 UID 语义，隐藏时保留楼中楼根评论")
+    options.set(.reset,for:11)
+    var rules = LocalCommentRules()
+    rules.detection = options
+    let results = P.project(rows,options:options)
+    let hits = CommentHitPolicy.hits(rows,visits:rows.indices.map { .init(index:$0) },
+                                     object:10,rules:rules,result:results)
+    check(hits.map(\.id) == ["1"] && hits.first?.reason == .ai,
+          "命中记录只收录规则达到阈值的评论")
+}
+checkCommentHeuristic701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
