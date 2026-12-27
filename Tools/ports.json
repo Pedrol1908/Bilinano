@@ -2700,5 +2700,20 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliCollectionMenuSession.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlayInOrderNextPolicyTest.kt"
+  ],
+  "ChapterPolicy.swift PlayerSurfacePolicy.swift PlayerSurface.swift FullscreenTools.swift Transport.swift ChapterControls.swift ShortVideo.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoPlayerMenuEntries.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackOrderDisplayPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackOrderSelectionSheetPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackOrderSelectionSheet.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/PlaybackCompletionBehaviorSyncPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackOrderDisplayPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackOrderSelectionSheetPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/store/PlaybackCompletionBehaviorSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicyTest.kt"
   ]
 }

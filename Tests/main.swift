@@ -13587,5 +13587,26 @@ func checkPartOrder926() {
 }
 checkPartOrder926()
 
+
+
+func checkCompletionChoice927() {
+    let options = CompletionChoice.displayOrder
+    check(options.map(\.rawValue) == [1,2,3,4,0],"show user order independently of saved ids")
+    check(options.map(\.compact) == ["暂停","顺播","单循","列循","连播"],"order button compact labels")
+    check(options.map(\.title) == ["播完暂停","顺序播放","单个循环","列表循环","自动连播"],"full order menu labels")
+    for parts in [false,true] {
+        for list in [false,true] {
+            check(CompletionChoice.autoList(external:false,parts:parts,list:list) == parts,"same-season and part switch")
+            check(CompletionChoice.autoList(external:true,parts:parts,list:list) == list,"external queue switch")
+        }
+    }
+    for mode in options where mode != .automatic {
+        let on = mode.next(current:11,parts:[11,22],index:0,count:2,autoParts:true,autoList:true)
+        let off = mode.next(current:11,parts:[11,22],index:0,count:2,autoParts:false,autoList:false)
+        check(on == off,"explicit orders ignore automatic switches")
+    }
+}
+checkCompletionChoice927()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

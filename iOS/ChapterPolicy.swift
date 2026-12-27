@@ -388,12 +388,36 @@ struct EpisodeCut:Hashable,Codable,Sendable {
 // PlaybackCompletionPolicy and FullscreenDoubleTapPolicy, with independent playlist and multipart preferences.
 enum CompletionChoice:Int,CaseIterable {
     case automatic, stop, ordered, repeatOne, loop
+    static let displayOrder:[Self] = [.stop,.ordered,.repeatOne,.loop,.automatic]
+    static let key = "completionChoice"
+    static func current(_ prefs:UserDefaults = .standard) -> Self {
+        Self(rawValue:prefs.integer(forKey:key)) ?? .automatic
+    }
+    var compact:String {
+        switch self {
+        case .stop:return "暂停"
+        case .ordered:return "顺播"
+        case .repeatOne:return "单循"
+        case .loop:return "列循"
+        case .automatic:return "连播"
+        }
+    }
+    var symbol:String {
+        switch self {
+        case .stop:return "pause.circle"
+        case .ordered:return "text.line.first.and.arrowtriangle.forward"
+        case .repeatOne:return "repeat.1"
+        case .loop:return "repeat"
+        case .automatic:return "play.rectangle.on.rectangle"
+        }
+    }
+    static func autoList(external:Bool,parts:Bool,list:Bool) -> Bool { external ? list : parts }
     var title:String {
         switch self {
-        case .automatic: return "跟随续播设置"
+        case .automatic: return "自动连播"
         case .stop: return "播完暂停"
         case .ordered: return "顺序播放"
-        case .repeatOne: return "单集循环"
+        case .repeatOne: return "单个循环"
         case .loop: return "列表循环"
         }
     }

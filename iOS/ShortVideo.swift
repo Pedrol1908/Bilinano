@@ -184,7 +184,6 @@ struct StoryFeed: View {
     @State private var returnedKey:String?
     @AppStorage("collectionSwipeSwitchEnabled") private var expandCollections = true
     @AppStorage("continueParts") private var continueParts = false
-    @AppStorage("continueList") private var continueList = false
     private struct Choice {
         let source:String
         let target:Media
@@ -502,11 +501,10 @@ struct StoryFeed: View {
             Toggle("允许蜂窝网络预取下一条播放信息",isOn:$mobileMetadata)
                 .accessibilityHint("只请求视频资料和播放地址，不在蜂窝网络预缓冲音视频。")
             if completion == CompletionChoice.automatic.rawValue {
-                Toggle("自动播放下一 P",isOn:$continueParts)
-                Toggle("自动播放合集下一集",isOn:$continueList)
+                Toggle("自动播放下一 P 或合集下一集",isOn:$continueParts)
             }
             Picker("播完后",selection:$completion) {
-                ForEach(CompletionChoice.allCases,id:\.rawValue) { option in
+                ForEach(CompletionChoice.displayOrder,id:\.rawValue) { option in
                     Text(option.title).tag(option.rawValue)
                 }
             }
@@ -1168,7 +1166,7 @@ struct StoryFeed: View {
               !player.requestingPicture,canAdvancePortrait,!manipulating,!scrubbing,library.activeVideo === player else { return }
         let mode = CompletionChoice(rawValue:completion) ?? .automatic
         if let current = series,current.available {
-            switch current.end(mode:mode,autoParts:continueParts,autoList:continueList) {
+            switch current.end(mode:mode,autoParts:continueParts,autoList:continueParts) {
             case .target(let target):navigate(target,series:current,completed:true);return
             case .stop:return
             case .replay:player.replayPortrait();return

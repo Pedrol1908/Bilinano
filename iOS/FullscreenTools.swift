@@ -186,6 +186,15 @@ import SwiftUI
         if engine.heldRate.locked,let prior = engine.heldRate.previous {
             result.append(action(String(format:"解除锁速 · 恢复 %g×",prior)) { $0.releaseSpeed(force:true) })
         }
+        if !engine.audioOnly,!engine.usingProjection,!engine.dlna.active {
+            let selected = CompletionChoice.current()
+            let modes:[UIMenuElement] = CompletionChoice.displayOrder.map { mode in
+                let option = action(mode.title,checked:selected == mode) { $0.chooseCompletion(mode) }
+                if selected == mode { option.attributes.insert(.disabled) }
+                return option
+            }
+            result.append(UIMenu(title:"播完后 · " + selected.compact,children:modes))
+        }
         let rates = RateChoices.display(RateChoices.menu(),current:engine.rate)
         result.append(UIMenu(title:"播放倍速",children:rates.map { speed in
             let item = action(String(format:"%g×",speed),checked:engine.rate == speed) { $0.speed(speed) }

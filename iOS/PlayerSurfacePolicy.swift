@@ -250,6 +250,7 @@ struct FullscreenMenu:Equatable,Sendable {
         case pool = "danmaku_list",download,cover = "save_cover"
         case timer = "sleep_timer",transform,chrome = "center_playback",header = "top_bar_items"
         case quality,speed
+        case finishOrder = "playback_order"
         var title:String {
             switch self {
             case .overflow:return "顶栏放不下的按钮"
@@ -269,6 +270,7 @@ struct FullscreenMenu:Equatable,Sendable {
             case .header:return "全屏顶部按钮"
             case .quality:return "选择清晰度"
             case .speed:return "播放倍速"
+            case .finishOrder:return "播完后行为"
             }
         }
     }

@@ -632,6 +632,27 @@ private struct FullPlayerHeader:View {
             .accessibilityLabel(Text(entry.title))
             .accessibilityIdentifier("pai-quick-" + entry.rawValue)
     }
+    @AppStorage(CompletionChoice.key) private var completionRaw = 0
+    @ViewBuilder private var playbackOrderMenu:some View {
+        if engine.ready,!engine.live,!engine.audioOnly,!engine.usingProjection,!engine.dlna.active,
+           let key = engine.source?.key {
+            let selected = CompletionChoice(rawValue:completionRaw) ?? .automatic
+            Menu {
+                ForEach(CompletionChoice.displayOrder,id:\.rawValue) { value in
+                    Button {
+                        guard phase == .active,engine.source?.key == key,engine.inFullScreen,
+                              !engine.controlsLocked,engine.storyPrompt == nil else { return }
+                        engine.chooseCompletion(value)
+                    } label: {
+                        Label(value.title,systemImage:value == selected ? "checkmark" : value.symbol)
+                    }.disabled(value == selected)
+                }
+            } label: {
+                Label("播完后 · " + selected.compact,systemImage:selected.symbol)
+            }.accessibilityLabel("播完后行为").accessibilityValue(selected.title)
+            .accessibilityIdentifier("pai-playback-order")
+        }
+    }
     @ViewBuilder private var loopMenu:some View {
         if !engine.dlna.active,engine.ready,!engine.live,let key = engine.source?.key {
             let value = engine.abLoop
@@ -671,6 +692,7 @@ private struct FullPlayerHeader:View {
                 Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
             }
         case .loop: loopMenu
+        case .finishOrder: playbackOrderMenu
         case .clip:
             if !engine.dlna.active,let source = engine.clipSession {
                 Button {

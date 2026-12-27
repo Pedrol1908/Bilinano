@@ -488,11 +488,11 @@ struct PlaybackGestures: View {
             MiniPlaybackSettings()
             Section {
                 Picker("播放结束时",selection:$completion) {
-                    ForEach(CompletionChoice.allCases,id:\.rawValue) { choice in Text(choice.title).tag(choice.rawValue) }
+                    ForEach(CompletionChoice.displayOrder,id:\.rawValue) { choice in Text(choice.title).tag(choice.rawValue) }
                 }
                 if completion == 0 {
-                    Toggle("自动续播分 P 与番剧",isOn:$parts)
-                    Toggle("自动续播合集、稍后再看和收藏列表",isOn:$list)
+                    Toggle("自动续播分 P、合集和番剧",isOn:$parts)
+                    Toggle("自动续播稍后再看和外部列表",isOn:$list)
                 }
                 if completion != 1 && completion != 3 {
                     Toggle("自动续播相关推荐",isOn:$related)

@@ -1958,8 +1958,7 @@ private final class StereoTap {
               NextContinuation.allowed(enabled:prefs.bool(forKey:"prefetchVideo"),privateMode:prefs.bool(forKey:"privateMode"),
                   lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled,audioOnly:audioOnly,portrait:portraitPager,slow:buffering)
         else { return nil }
-        let configured = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
-        let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
+        let mode = CompletionChoice.current(prefs)
         guard mode != .stop,mode != .repeatOne else { return nil }
         // Display sorting must not reverse the publication order used for
         // end-of-video continuation, the preview card and preheating.
@@ -1967,7 +1966,9 @@ private final class StereoTap {
         let index = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
         let orderedParts = playbackParts
         let action = mode.next(current:source.cid,parts:watchLater ? [] : orderedParts.map(\.id),index:index,count:entries.count,
-            autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:"continueList"))
+            autoParts:prefs.bool(forKey:"continueParts"),
+            autoList:CompletionChoice.autoList(external:source.episode == 0 && (!playlist.isEmpty || watchLater),
+                parts:prefs.bool(forKey:"continueParts"),list:prefs.bool(forKey:"continueList")))
         let queueEligible = canShowDrawer && entries.isEmpty && (orderedParts.isEmpty || orderedParts.last?.id == source.cid)
         let queued = queueEligible && upcoming.queued(after:source,mode:mode) != nil ? nextSuggestion : nil
         let plan = NextContinuation.planned(action,queued:queued)
@@ -2086,6 +2087,19 @@ private final class StereoTap {
     }
 
     private(set) var nextWatch = NextWatchPolicy()
+    func chooseCompletion(_ value:CompletionChoice) {
+        guard ready,!live,!usingProjection,!audioOnly,!dlna.active,!controlsLocked,
+              storyPrompt == nil,CompletionChoice.current() != value else { return }
+        let defaults = UserDefaults.standard
+        defaults.set(value.rawValue,forKey:CompletionChoice.key)
+        nextWatch = NextWatchPolicy()
+        cancelPreheat()
+        if defaults.object(forKey:OfficialVibration.master) as? Bool != false {
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+        showFeedback(.message(afterCurrent ? "本次仍按定时设置播完暂停" : value.title,value.symbol))
+        updateNowPlaying()
+    }
     private func watchTarget(style:Int,source:Media,mode:CompletionChoice) -> NextWatchPolicy.Target? {
         let queued = upcoming.queued(after:source,mode:mode)
         if style == 2 {
@@ -6161,20 +6175,20 @@ private final class StereoTap {
     }
     private func continuePlayback(_ source:Media,library:Library) {
         let prefs = UserDefaults.standard
-        let configured = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
+        let mode = CompletionChoice.current(prefs)
         if portraitPager {
             if !interacting,historyScope == library.historyScope,library.activeVideo === self {
                 portraitEnd = UUID()
             }
             return
         }
-        let mode:CompletionChoice = watchLater && configured == .automatic ? .ordered : configured
         let entries = playlist.isEmpty && !offline && !watchLater && source.interactive != true
             ? episodeGuide.continuation(source) : playlist
         let current = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
-        let advance = source.episode > 0 ? "continueParts" : "continueList"
+        let advance = CompletionChoice.autoList(external:source.episode == 0 && (!playlist.isEmpty || watchLater),
+            parts:prefs.bool(forKey:"continueParts"),list:prefs.bool(forKey:"continueList"))
         let next = mode.next(current:source.cid,parts:watchLater ? [] : playbackParts.map(\.id),index:current,count:entries.count,
-                             autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:advance),
+                             autoParts:prefs.bool(forKey:"continueParts"),autoList:advance,
                              interacting:interacting)
         if let candidate = nextSuggestion,
            upcoming.queued(after:source,mode:mode) != nil || next == .stop {
