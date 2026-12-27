@@ -449,6 +449,7 @@ ports["VideoCompanion.swift PlaybackUI.swift CompanionChatPolicy.swift Companion
 ports["CompanionModelPolicy.swift CompanionModel.swift CompanionImage.swift VideoCompanion.swift"] = "AiImageEncoder AiModelProtocol VideoFreeAiChatController VideoFreeAiChatSheet VideoPlayerSectionHosts"
 ports["CompanionSkillPolicy.swift CompanionSkillSettings.swift CompanionChatPolicy.swift VideoCompanion.swift"] = "AiSkillEngine AiSkillStore AiSkillSettingsComponents VideoFreeAiChatController VideoFreeAiChatSheet"
 ports["CompanionModel.swift CompanionStreamPolicy.swift VideoCompanion.swift"] = "AiModelProtocol AiModelConfigStore VideoFreeAiChatController VideoFreeAiChatSheet"
+ports["PlayerCastContinuationPolicy.swift Transport.swift"] = "VideoPlayerOverlay CastPluginApi"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -456,6 +457,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlayerCastContinuationPolicy.swift Transport.swift": ["VideoPlayerOverlayCastPolicyTest"],
     "CompanionModel.swift CompanionStreamPolicy.swift VideoCompanion.swift": ["SettingsAssistantProtocolTest", "VideoFreeAiChatPolicyTest"],
     "CompanionSkillPolicy.swift CompanionSkillSettings.swift CompanionChatPolicy.swift VideoCompanion.swift": ["AiSkillAndCapabilitiesTest", "VideoFreeAiChatPolicyTest"],
     "CompanionModelPolicy.swift CompanionModel.swift CompanionImage.swift VideoCompanion.swift": ["AiModelEndpointAndImportTest", "VideoFreeAiChatPolicyTest"],

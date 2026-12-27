@@ -3276,5 +3276,10 @@
     "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatSheet.kt",
     "app/src/test/java/com/android/purebilibili/feature/settings/SettingsAssistantProtocolTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
+  ],
+  "PlayerCastContinuationPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
   ]
 }

@@ -71,6 +71,34 @@ enum PlayerCastContinuationPolicy {
         }
     }
 
+    // A local player may still be playing while a TV accepts the URI.
+    // Bind the right to pause to the original tracks and output, not the sheet.
+    struct Handoff:Equatable,Sendable {
+        struct Owner:Equatable,Sendable {
+            let scope:HistoryScope
+            let detail,iteration,pair,route:UUID
+            let player,item:ObjectIdentifier
+            let audio:ObjectIdentifier?
+            let key:String
+            let aid,cid,episode,quality:Int
+            let seek:UInt
+        }
+        enum Decision:Equatable,Sendable { case wait,discard,pauseLocal }
+        let request:UUID
+        let owner:Owner
+
+        func decision(current:Owner?,accepted:UUID?,active:Bool,busy:Bool,
+                      playing:Bool,googleSession:Bool) -> Decision {
+            guard current == owner else { return .discard }
+            guard active else { return busy && accepted == nil ? .wait : .discard }
+            guard accepted == request else { return .discard }
+            // Google publishes an active receiver only after Load and its
+            // matching snapshot. DLNA publishes earlier, at SetAVTransportURI.
+            // A DLNA transition or a URI alone is not proof of Play.
+            return playing || googleSession ? .pauseLocal : .wait
+        }
+    }
+
     enum Action:Equatable,Sendable {
         case ignore
         case update

@@ -789,6 +789,26 @@ private final class StereoTap {
     @ObservationIgnored private var castUpdate:Task<Void,Never>?
     @ObservationIgnored private var castAttempt:UUID?
     @ObservationIgnored private var observedSource:CastObservation?
+    @ObservationIgnored private var receiverHandoff:CastLink.Handoff?
+    private var localCastOwner:CastLink.Handoff.Owner? {
+        guard eligibleForDLNA,!interruption.active,displacedIntent == nil,
+              let scope = historyScope,let detail = seat.detail,
+              let source,let item = player.currentItem else { return nil }
+        return .init(scope:scope,detail:detail,iteration:iteration,pair:failurePair,route:outputRevision,
+                     player:ObjectIdentifier(player),item:ObjectIdentifier(item),
+                     audio:sound.currentItem.map { ObjectIdentifier($0) },key:source.key,
+                     aid:source.aid,cid:source.cid,episode:source.episode,quality:quality,seek:seekRevision)
+    }
+    private func reconcileReceiverHandoff() {
+        guard let pending = receiverHandoff else { return }
+        let decision = pending.decision(current:localCastOwner,accepted:dlna.acceptedRequest,
+            active:dlna.active,busy:dlna.busy,playing:dlna.isPlaying,googleSession:dlna.device?.googleRoute != nil)
+        guard decision != .wait else { return }
+        // Consume before pause() changes the remote command binding. Later
+        // polls must not repeatedly pause, flush or overwrite local intent.
+        receiverHandoff = nil
+        if decision == .pauseLocal { pause() }
+    }
     private struct CastObservation:Equatable {
         let player:ObjectIdentifier
         let video:URL
@@ -821,6 +841,7 @@ private final class StereoTap {
         castState = .init(context:context,signature:signature,destination:stream.destination)
     }
     private func clearCastUpdate(keep:Bool) {
+        receiverHandoff = nil
         castUpdate?.cancel()
         castUpdate = nil
         castAttempt = nil
@@ -951,7 +972,7 @@ private final class StereoTap {
     func sendDLNA(_ device:PlayerDLNADevice,key:String) async throws {
         try Task.checkCancellation()
         guard canStartDLNA,UIApplication.shared.applicationState == .active,let source,source.key == key,
-              let item = player.currentItem else { throw CancellationError() }
+              let item = player.currentItem,let origin = localCastOwner else { throw CancellationError() }
         let token = iteration,scope = historyScope,revision = seekRevision,request = UUID()
         guard let detail = seat.detail,let tracks = castTracks(item,media:source,session:request) else {
             throw CancellationError()
@@ -963,7 +984,7 @@ private final class StereoTap {
                   let latest = self.source,item === player.currentItem else { return false }
             return castTracks(item,media:latest,session:request) == tracks
         }
-        func current() -> Bool { canStartDLNA && ownsSource() }
+        func current() -> Bool { canStartDLNA && ownsSource() && localCastOwner == origin }
         let stream = try await resolveTelevision(source,item:item)
         guard current() else { throw CancellationError() }
         let url:URL,relay:PlayerCastRelay?
@@ -978,16 +999,17 @@ private final class StereoTap {
             url = session.mediaURL
         }
         let start = duration > 0 && clock >= duration - 0.2 ? 0 : clock
-        let started = await dlna.cast(to:device,url:url,title:source.title,creator:source.name,
-                                      start:start,relay:relay,requestID:request)
+        // Permission to launch still requires an active, uncancelled picker.
+        // Once sent, the TV can acknowledge Play before its initial seek has
+        // finished or after the picker has been dismissed.
+        receiverHandoff = .init(request:request,owner:origin)
+        _ = await dlna.cast(to:device,url:url,title:source.title,creator:source.name,
+                            start:start,relay:relay,requestID:request)
+        if receiverHandoff?.request == request { reconcileReceiverHandoff() }
         guard dlna.active,dlna.acceptedRequest == request,dlna.device == device,token == iteration,
               scope == historyScope,detail == seat.detail else { return }
         rememberCast(stream,signature:signature,tracks:tracks)
         refreshTelevisionRemote()
-        // Never pause a new player, part, audio route or quality on a late
-        // acknowledgement. A prepared URI alone also does not imply Play.
-        guard started,eligibleForDLNA,ownsSource() else { return }
-        pause()
     }
     var usingProjection:Bool { projectionQuality != nil }
     var separateSound:Bool { ready && !audioOnly && !usingProjection && (offline ? localCopy?.separateAudio == true : currentAudio != nil) }
@@ -6354,6 +6376,7 @@ private final class StereoTap {
     }
     func play() { startPlaying(restartAtEnd:true) }
     private func startPlaying(restartAtEnd:Bool,restoringAudio:Bool = false) {
+        receiverHandoff = nil
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard displacedIntent == nil else { return }
@@ -6408,6 +6431,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        receiverHandoff = nil
         portraitEndIntent = false
         clearScreenMove()
         previewOwner = nil
@@ -7697,6 +7721,8 @@ private final class StereoTap {
     // publishes state and on the playback clock. No new audio session or
     // background entitlement is requested for a suspended application.
     func refreshTelevisionRemote() {
+        // Includes the isPlaying observation and polls after an uncertain Play reply.
+        reconcileReceiverHandoff()
         guard controlsThisSession else {
             if televisionRemoteID != nil { releaseRemote() }
             return

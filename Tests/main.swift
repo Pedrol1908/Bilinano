@@ -15811,5 +15811,40 @@ private func checkCompanionStreaming() throws {
 }
 try checkCompanionStreaming()
 
+
+
+func checkReceiverHandoff98x() {
+    typealias Handoff = PlayerCastContinuationPolicy.Handoff
+    final class Track {}
+    let main = Track(),video = Track(),sound = Track()
+    let request = UUID(),detail = UUID(),iteration = UUID(),pair = UUID(),route = UUID()
+    let scope = HistoryScope(primary:27)
+    func local(_ active:HistoryScope? = nil,output:UUID? = nil,seek:UInt = 5,part:Int = 81,
+               quality:Int = 80,tracks:UUID? = nil,seat:UUID? = nil) -> Handoff.Owner {
+        Handoff.Owner(scope:active ?? scope,detail:seat ?? detail,iteration:iteration,pair:tracks ?? pair,
+            route:output ?? route,player:ObjectIdentifier(main),item:ObjectIdentifier(video),
+            audio:ObjectIdentifier(sound),key:"video",aid:21,cid:part,episode:0,quality:quality,seek:seek)
+    }
+    let handoff = Handoff(request:request,owner:local())
+    func result(_ owner:Handoff.Owner?,accepted:UUID?,active:Bool = true,busy:Bool = false,
+                playing:Bool = false,google:Bool = false) -> Handoff.Decision {
+        handoff.decision(current:owner,accepted:accepted,active:active,busy:busy,playing:playing,googleSession:google)
+    }
+    check(result(local(),accepted:nil,active:false,busy:true) == .wait,"电视仍在接收请求")
+    check(result(local(),accepted:nil,active:false) == .discard,"取消投屏后不暂停手机")
+    check(result(local(),accepted:request,busy:true) == .wait,"仅收到 DLNA 地址不交接")
+    check(result(local(),accepted:request) == .wait,"DLNA 暂未确认播放")
+    check(result(local(),accepted:request,busy:true,playing:true) == .pauseLocal,"DLNA 播放后立即交接，无需等待跳转")
+    check(result(local(),accepted:request,playing:true) == .pauseLocal,"面板关闭后收到同一电视播放确认")
+    check(result(local(),accepted:request,google:true) == .pauseLocal,"已激活 Google Cast 会话接管")
+    check(result(local(),accepted:UUID(),playing:true) == .discard,"其他投屏请求不能暂停本机")
+    check(result(nil,accepted:request,playing:true) == .discard,"失去页面或隐私授权后忽略投屏回执")
+    for changed in [local(HistoryScope(primary:27)),local(output:UUID()),local(seek:6),
+                    local(part:82),local(quality:64),local(tracks:UUID()),local(seat:UUID())] {
+        check(result(changed,accepted:request,playing:true) == .discard,"投屏旧回执不能改变新页面或输出")
+    }
+}
+checkReceiverHandoff98x()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
