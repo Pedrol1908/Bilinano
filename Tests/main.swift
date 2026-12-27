@@ -23482,5 +23482,110 @@ private func checkNoteSelectionE1() throws {
 }
 try checkNoteSelectionE1()
 
+// SponsorBlockPlugin.resolvePlaybackSponsorSegments, SponsorBlockPlaybackSession,
+// LocalSponsorDetectorTest and VideoPlaybackViewModel's SkipAction.Mute.
+private func checkSponsorConflictsE1() {
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.dataSourceMode = .hybrid
+    config.minimumSeconds = 8
+    config.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    config.behaviors["intro"] = SponsorBehavior.disabled.rawValue
+    func candidate(_ id:String,_ source:SponsorInference.Source?,_ score:Double) -> SponsorSegment {
+        SponsorSegment(start:5,end:25,category:"sponsor",action:"skip",uuid:id,
+            local:true,inferred:source,confidence:score)
+    }
+    let manual = candidate("manual",nil,1)
+    var rule = candidate("rule",nil,1)
+    rule.rule = true
+    var chapter = candidate("chapter",nil,0.72)
+    chapter.chapter = true
+    let summary = candidate("summary",.summary,0.85)
+    let comment = candidate("comment",.comments,0.87)
+    let bullet = candidate("bullet",.bullets,0.94)
+    let subtitle = candidate("subtitle",.subtitles,0.98)
+    func resolve(_ local:[SponsorSegment],_ remote:[SponsorSegment] = []) -> [SponsorSegment] {
+        SponsorResolution.segments(remote:remote,local:local,config:config,duration:60)
+    }
+    let priority = [manual,rule,chapter,summary,comment,bullet,subtitle]
+    for i in 0..<(priority.count-1) {
+        check(resolve(Array(priority[i...].reversed())) == [priority[i]],
+              "source priority precedes raw confidence when inferred rules overlap")
+    }
+    var short = manual
+    short.start = 10
+    short.end = 15
+    var disabled = rule
+    disabled.category = "intro"
+    check(resolve([disabled,short,chapter]) == [chapter],"a disabled UP rule and a short manual mark cannot hide a useful chapter")
+    var remote = chapter
+    remote.local = false
+    remote.chapter = false
+    remote.uuid = "community"
+    var tail = subtitle
+    tail.start = 40
+    tail.end = 55
+    check(resolve([manual,rule,tail],[remote]) == [remote,tail],"community coverage wins and distinct local time remains")
+    var locked = candidate("locked",.summary,0.61)
+    locked.locked = 1
+    var voted = candidate("voted",.summary,0.85)
+    voted.votes = 12
+    check(resolve([summary,voted,locked]) == [locked] && resolve([summary,voted]) == [voted],
+          "equivalent evidence uses lock, confidence and votes before time")
+
+    config.minimumSeconds = 0
+    config.behaviors["intro"] = SponsorBehavior.manual.rawValue
+    config.behaviors["sponsor"] = SponsorBehavior.skipOnce.rawValue
+    let offer = SponsorSegment(start:1,end:8,category:"intro",action:"skip",uuid:"manual")
+    let once = SponsorSegment(start:2,end:11,category:"sponsor",action:"skip",uuid:"later")
+    let silent = SponsorSegment(start:3,end:9,category:"sponsor",action:"mute",uuid:"silent")
+    var cursor = SponsorCursor()
+    let conflict = [offer,once,silent]
+    let step = cursor.update(4,rows:conflict,config:config)
+    check(step.marker == offer && step.skip == nil && !cursor.shouldMute,
+          "manual first means no overlapping auto skip, mute or skip-once consumption")
+    cursor.consume(offer,behavior:.manual)
+    let released = cursor.update(4.25,rows:conflict,config:config)
+    check(released.skip == once && released.marker == nil && !cursor.shouldMute,
+          "dismissing the manual prompt exposes the next pending action in time order")
+    cursor.seek(1,rows:conflict)
+    check(cursor.update(2,rows:conflict,config:config).marker == offer,"explicit return offers the manual segment again")
+    cursor.consume(offer,behavior:.manual)
+    check(cursor.update(2.5,rows:conflict,config:config).skip == nil,"the subsequent one-time skip stays spent")
+    var timed = SponsorCursor()
+    let pair = [offer,once]
+    _ = timed.online(4,now:1,rows:pair,config:config,advancing:true)
+    check(timed.online(8,now:1.1,rows:pair,config:config,advancing:true,polling:false)?.skip == once,
+          "the end of a manual interval releases a pending auto action without waiting for a poll")
+
+    config.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    let second = SponsorSegment(start:6,end:12,category:"sponsor",action:"mute",uuid:"overlap")
+    let mutes = [silent,second]
+    var sound = SponsorCursor()
+    let part = SponsorDraftTarget(session:UUID(),bv:"BVdemo",cid:1)
+    sound.prepareRefresh(for:part)
+    _ = sound.update(4,rows:mutes,config:config,advancing:false)
+    check(sound.shouldMute && sound.muteNotice(rows:mutes,advancing:false,enabled:true) == nil,
+          "a paused scrub cannot consume the temporary mute notice")
+    _ = sound.update(4,rows:mutes,config:config)
+    check(sound.muteNotice(rows:mutes,advancing:true,enabled:true) == silent,"show the mute reason when playback starts")
+    _ = sound.update(7,rows:mutes,config:config)
+    sound.prepareRefresh(for:part)
+    sound.replaceRows(at:7,rows:mutes,config:config)
+    _ = sound.update(10,rows:mutes,config:config)
+    check(sound.shouldMute && sound.muteNotice(rows:mutes,advancing:true,enabled:true) == nil,
+          "overlap and a same-session refresh do not repeat the active mute notice")
+    _ = sound.update(12,rows:mutes,config:config)
+    check(!sound.shouldMute,"the last mute tail restores volume")
+    sound.seek(4,rows:mutes)
+    _ = sound.update(4,rows:mutes,config:config)
+    check(sound.muteNotice(rows:mutes,advancing:true,enabled:false) == nil &&
+          sound.muteNotice(rows:mutes,advancing:true,enabled:true) == nil,"opting out cannot queue a late toast")
+    sound.prepareRefresh(for:.init(session:part.session,bv:part.bv,cid:2))
+    _ = sound.update(4,rows:mutes,config:config)
+    check(sound.muteNotice(rows:mutes,advancing:true,enabled:true) == silent,"a new part can independently announce the same mute ID")
+}
+checkSponsorConflictsE1()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

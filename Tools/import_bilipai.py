@@ -588,6 +588,7 @@ ports["BpxMenuPolicy.swift BpxDetailPanel.swift VideoBookmarkSheet.swift PlayerS
 ports["Recovery.swift Transport.swift ContinuationPolicy.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies CdnUrlClassifier CdnMirrorPoolPolicy"
 ports["ContinuationPolicy.swift Transport.swift Recovery.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies PlayUrlCachePolicy VideoPlaybackUseCase"
 ports["VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift FrameNotePolicy.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteModels VideoNoteTagPolicy VideoNoteEditorStatePolicy"
+ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "SponsorBlockPlugin SponsorBlockPlaybackSession VideoPlaybackViewModel"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -595,6 +596,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest"],
     "VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift FrameNotePolicy.swift": ["VideoNoteContentCodecTest", "VideoNoteEditorStatePolicyTest", "VideoNoteTagPolicyTest", "VideoNoteTimestampRoundTripTest"],
     "ContinuationPolicy.swift Transport.swift Recovery.swift DashPolicy.swift": ["PlaybackCdnFallbackPolicyTest", "PlayUrlCachePolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "Recovery.swift Transport.swift ContinuationPolicy.swift DashPolicy.swift": ["PlaybackCdnFallbackPolicyTest", "CdnUrlClassifierTest", "PremiumAudioPlaybackFailurePolicyTest"],

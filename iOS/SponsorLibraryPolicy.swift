@@ -189,6 +189,31 @@ extension Notification.Name {
 }
 
 enum SponsorResolution {
+    // SponsorBlockPlugin.resolvePlaybackSponsorSegments ranks the evidence
+    // source before comparing confidence. Community rows are accepted first.
+    private static func priority(_ row:SponsorSegment) -> Int {
+        if row.rule { return 90 }
+        if row.chapter { return 70 }
+        switch row.inferred {
+        case .summary:return 60
+        case .comments:return 55
+        case .bullets:return 50
+        case .subtitles:return 45
+        case nil:return row.server == nil ? 100 : 80
+        }
+    }
+    private static func precedes(_ a:SponsorSegment,_ b:SponsorSegment,minimum:Double) -> Bool {
+        let eligibleA = !a.coversRange || a.end-a.start >= minimum
+        let eligibleB = !b.coversRange || b.end-b.start >= minimum
+        if eligibleA != eligibleB { return eligibleA }
+        let sourceA = priority(a),sourceB = priority(b)
+        if sourceA != sourceB { return sourceA > sourceB }
+        if a.locked != b.locked { return a.locked > b.locked }
+        if a.localConfidence != b.localConfidence { return a.localConfidence > b.localConfidence }
+        if a.votes != b.votes { return a.votes > b.votes }
+        return a.startMs < b.startMs
+    }
+
     static func segments(remote:[SponsorSegment],local:[SponsorSegment],
                          config:SponsorBlockConfig,duration:Double) -> [SponsorSegment] {
         guard config.enabled,duration > 0,duration.isFinite else { return [] }
@@ -211,16 +236,8 @@ enum SponsorResolution {
             }
         }
         if config.localEnabled {
-            let candidates = local.compactMap(normalized).sorted { a,b in
-                let longA = !a.coversRange || a.end-a.start >= config.minimum
-                let longB = !b.coversRange || b.end-b.start >= config.minimum
-                if longA != longB { return longA }
-                let inferredA = a.chapter || a.inferred != nil
-                let inferredB = b.chapter || b.inferred != nil
-                if inferredA != inferredB { return !inferredA }
-                if inferredA,a.localConfidence != b.localConfidence { return a.localConfidence > b.localConfidence }
-                if a.rule != b.rule { return !a.rule }
-                return a.start < b.start
+            let candidates = local.compactMap(normalized).sorted {
+                precedes($0,$1,minimum:config.minimum)
             }
             for row in candidates where row.local && !accepted.contains(where:{ overlaps($0,row) }) {
                 accepted.append(row)
@@ -346,7 +363,20 @@ struct SponsorCursor {
     private var consumed = Set<String>()
     private var once = Set<String>()
     private(set) var muted = Set<String>()
-    mutating func endMute() { muted.removeAll(); pendingMutes.removeAll() }
+    private var muteAnnounced = false
+    mutating func endMute() {
+        muted.removeAll()
+        pendingMutes.removeAll()
+        muteAnnounced = false
+    }
+    // VideoPlaybackViewModel shows one reason when the original volume
+    // is captured. Pre-muting while paused must not spend that announcement.
+    mutating func muteNotice(rows:[SponsorSegment],advancing:Bool,enabled:Bool) -> SponsorSegment? {
+        guard advancing,!muteAnnounced,!muted.isEmpty,
+              let row = rows.first(where:{ $0.action == "mute" && muted.contains($0.identity) }) else { return nil }
+        muteAnnounced = true
+        return enabled ? row : nil
+    }
     var shouldMute:Bool { !muted.isEmpty }
     mutating func seek(_ time:Double,rows:[SponsorSegment]) {
         playback.relocate(time)
@@ -363,6 +393,7 @@ struct SponsorCursor {
     mutating func retainMutes(at time:Double,rows:[SponsorSegment]) {
         playback.invalidateRows()
         muted = muted.filter { id in rows.contains { $0.action == "mute" && $0.identity == id && time >= $0.start && time < $0.end } }
+        if muted.isEmpty { muteAnnounced = false }
     }
     mutating func consume(_ row:SponsorSegment,behavior:SponsorBehavior) {
         consumed.insert(row.identity)
@@ -387,9 +418,12 @@ struct SponsorCursor {
                 if advancing && behavior == .skipOnce { once.insert(id) }
                 continue
             }
-            guard !consumed.contains(id), !once.contains(id) else { continue }
+            // SponsorBlockPlaybackSession.onPositionUpdate leaves a manual
+            // candidate at the head until it is skipped, dismissed or ends.
+            // Continue scanning for mute tails and the next boundary only.
+            guard marker == nil,skip == nil,!consumed.contains(id),!once.contains(id) else { continue }
             if behavior == .manual {
-                if marker == nil { marker = row }
+                marker = row
             } else if row.action == "mute" {
                 // Pre-mute both tracks before resume without spending a one-time action.
                 active.insert(id)
@@ -400,6 +434,7 @@ struct SponsorCursor {
             }
         }
         playback.setNextBoundary(boundary)
+        if active.isDisjoint(with:muted) { muteAnnounced = false }
         muted = active
         return (skip, skip == nil ? marker : nil)
     }

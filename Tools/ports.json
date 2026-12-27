@@ -2742,10 +2742,8 @@
   ],
   "SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerSponsorSegmentsPanel.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlayerSponsorSegmentsPanelTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorStoreTest.kt"

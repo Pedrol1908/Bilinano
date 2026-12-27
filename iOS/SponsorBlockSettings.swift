@@ -107,7 +107,7 @@ struct SponsorBlockSettings: View {
                     Text("隐藏").tag("off")
                 }
                 NavigationLink("片段标记颜色") { SponsorColors(config:$config) }
-                Toggle("跳过后显示撤销按钮",isOn:Binding(get:{config.skipToast != false},set:{config.skipToast = $0}))
+                Toggle("显示跳过撤销按钮和片段静音提示",isOn:Binding(get:{config.skipToast != false},set:{config.skipToast = $0}))
                 Stepper("最短跳过时长 \(config.minimumSeconds ?? 0) 秒",
                         value:Binding(get:{Int(config.minimum)},set:{config.minimumSeconds = $0}),in:0...300)
             } footer: {
@@ -179,7 +179,11 @@ struct SponsorBlockSettings: View {
             } header: {
                 Text("片段类别")
             } footer: {
-                Text("拖回重播时，只有“总是跳过”会再次生效。静音片段只临时降低应用音量，整段标签和精彩时刻不会自动跳转。")
+                Text("手动跳过提示出现时，后续重叠的自动操作会等到你选择或片段结束。拖回重播不会重置“跳过一次”。")
+                if config.localEnabled {
+                    Text("本地片段冲突时，先保留达到最短时长的片段，再按手动标记、UP 规则、章节、AI 总结、评论、弹幕和字幕的顺序取舍。")
+                }
+                Text("静音片段只临时降低应用音量，整段标签和精彩时刻不会自动跳转。")
             }
             if let message {
                 Section { Text(message).font(.footnote).foregroundStyle(.secondary) }

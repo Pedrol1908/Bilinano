@@ -8114,6 +8114,13 @@ private final class StereoTap {
             if let step {
                 applySponsorMute()
                 if let row = step.skip { seekPastSponsor(row,fromPlayback:true) }
+                else if let muted = sponsorCursor.muteNotice(rows:sponsorSegments,advancing:advancing,
+                    enabled:sponsorConfig.skipToast != false),
+                    UIApplication.shared.applicationState == .active,!inPictureInPicture,!requestingPicture,
+                    !usingProjection,!dlna.active,!audioOnly,let library,library.activeVideo === self,
+                    !library.privacy.locked,!library.showLogin,historyScope == library.historyScope {
+                    showFeedback(.message("已静音 · " + muted.title,"speaker.slash.fill"))
+                }
                 if sponsorMarker != step.marker { sponsorMarker = step.marker }
             }
         }
