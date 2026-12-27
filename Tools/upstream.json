@@ -371,6 +371,7 @@
     "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyDevicesPanel.kt": "10e8aeda2c61bf3bec5ec22482d4d53125865fbd2c4bc9ab08ef673b0e0a7903",
     "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyDiscovery.kt": "843e7e7c0e28f6be278483fb838885dd7f0659531a9298f34dd64671cbf52450",
     "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyDuplexConnection.kt": "dd4942f78ab8248cd0ac788e05e207df2e93ea3234026f8f75343504484380c2",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyFlightMotion.kt": "77c4cfdf8f6a053274f35c5f221ba0d5a3082dedf61ed386bf61d941c3ad2e32",
     "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyHandoffFeatureGate.kt": "7dec041946b8293189b099955f37014f0e5f3b756c0e4970e81b9797f4a20cf5",
     "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyHandoffHost.kt": "1fea0c85d6039ff15bbbf6df621a5d84a47ae3c16543cda2a9f801ea6245b8e2",
     "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyHandoffRuntime.kt": "cf7f7447cc19dca1816f6a99e572c7886c36d48886d18727e50fa1a712a7e118",

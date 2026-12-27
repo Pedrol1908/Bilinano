@@ -20415,5 +20415,20 @@ private func checkNearbyLiveTier701() {
 }
 checkNearbyLiveTier701()
 
+do {
+    typealias Flight = NearbyPolicy.Flight
+    check(Flight.action(distance:-98,velocity:0,height:900) == .send &&
+          Flight.action(distance:-97,velocity:0,height:900) == .stay &&
+          Flight.action(distance:-48,velocity:0,height:300) == .send,
+          "上滑达到 98 点或较矮窗口的 16% 触发接力")
+    check(Flight.action(distance:-28,velocity:-750,height:800) == .send &&
+          Flight.action(distance:-27,velocity:-2000,height:800) == .stay &&
+          Flight.action(distance:78,velocity:100,height:800) == .cancel &&
+          Flight.action(distance:-300,velocity:0,height:.nan) == .stay,
+          "甩出需最小距离和速度，下滑取消发送")
+    check(Flight.seconds(velocity:nil) == 0.31 && Flight.seconds(velocity:0) == 0.30 &&
+          Flight.seconds(velocity:-5000) == 0.21,"飞出时长跟随速度，点击按固定时长")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

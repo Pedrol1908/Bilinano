@@ -54,7 +54,7 @@ struct PlayerNearbyButton:View {
         .buttonStyle(.borderless)
         .disabled(!enabled)
         .accessibilityIdentifier(listener == nil ? "pai-settings-nearby" : "pai-listen-nearby")
-        .sheet(isPresented:$presented) { NearbyPanel().environment(library) }
+        .sheet(isPresented:$presented) { NearbyPanel(preferSend:listener != nil).environment(library) }
         .onChange(of:library.historyScope) { presented = false }
         .onChange(of:library.privacy.locked) { if library.privacy.locked { presented = false } }
         .onChange(of:privateMode) { if privateMode { presented = false } }

@@ -49,6 +49,19 @@ enum NearbyPolicy {
         }
         return value.trimmingCharacters(in:.whitespacesAndNewlines)
     }
+    enum Flight {
+        enum Action { case send,cancel,stay }
+        static func action(distance:Double,velocity:Double,height:Double) -> Action {
+            guard height.isFinite,height > 0,distance.isFinite,velocity.isFinite else { return .stay }
+            if distance >= 78 { return .cancel }
+            if distance <= -min(98,height*0.16) || (distance <= -28 && velocity <= -750) { return .send }
+            return .stay
+        }
+        static func seconds(velocity:Double?) -> Double {
+            guard let velocity,velocity.isFinite else { return 0.31 }
+            return (300 - 90 * min(3600,abs(velocity))/3600).rounded()/1000
+        }
+    }
     struct Peer:Codable,Equatable,Identifiable,Sendable {
         var id,name,pin,host:String
         var port:Int

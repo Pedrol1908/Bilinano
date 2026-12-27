@@ -10,6 +10,14 @@ struct NearbyPanel:View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privateMode = false
     private let session = NearbySession.shared
+    let preferSend:Bool
+    init(preferSend:Bool = true) { self.preferSend = preferSend }
+    private struct SendCard {
+        let peer:Peer
+        let item:Video
+    }
+    @State private var card:SendCard?
+    @State private var presented = false
     @State private var editing = false
     @State private var name = ""
     @State private var manual = false
@@ -188,7 +196,7 @@ struct NearbyPanel:View {
                 if connected,let local = session.current,local.valid {
                     Button("发送当前播放",systemImage:"arrow.up.to.line") {
                         guard ready,session.online.contains(peer.pin),session.current?.key == local.key else { return }
-                        session.send(peer)
+                        card = SendCard(peer:peer,item:local)
                     }.buttonStyle(.borderedProminent).disabled(!ready)
                 } else if !connected {
                     Button("连接",systemImage:"link") {
@@ -275,8 +283,7 @@ struct NearbyPanel:View {
         resetEntry()
         dismiss()
     }
-    var body:some View {
-        NavigationStack {
+    private var management:some View {
             ScrollViewReader { proxy in
                 Form {
                     if available {
@@ -302,6 +309,14 @@ struct NearbyPanel:View {
                 }
             }
             .navigationTitle("设备接力").navigationBarTitleDisplayMode(.inline)
+    }
+    var body:some View {
+        NavigationStack {
+            Group {
+                if let card,available,session.decision == nil {
+                    NearbySendStage(peer:card.peer,item:card.item) { self.card = nil }
+                } else { management }
+            }
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { close() } } }
         }
         .privacySensitive()
@@ -323,7 +338,16 @@ struct NearbyPanel:View {
         } message: { peer in
             Text(verbatim:"将移除对「" + peer.name + "」的信任。再次接力前需要重新配对。")
         }
-        .onAppear { session.showPanel(true) }
+        .onAppear {
+            session.showPanel(true)
+            defer { presented = true }
+            guard preferSend,!presented,ready,session.online.count == 1,let video = session.current,
+                  let peer = trusted.first(where:{ session.online.contains($0.pin) }) else { return }
+            card = SendCard(peer:peer,item:video)
+        }
+        .onChange(of:session.decision?.id) { if session.decision != nil { card = nil } }
+        .onChange(of:session.busy) { if !session.busy,card != nil,session.working == nil { card = nil } }
+        .onChange(of:session.enabled) { if !session.enabled { card = nil } }
         .onDisappear { resetEntry(); session.showPanel(false) }
         .onChange(of:session.receiving,initial:true) { _,receiving in if receiving { close() } }
         .onChange(of:session.enabled) { if !session.enabled { resetEntry() } }

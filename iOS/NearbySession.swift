@@ -156,7 +156,10 @@ private final class NearbyAdmission:Sendable {
     }
     func showPanel(_ visible:Bool) {
         panel = visible
-        if visible { refresh() }
+        if visible {
+            refresh()
+            if allowed,let library { current = NearbyPlayback.presence(library:library) }
+        }
         else {
             revokeCode()
             if decision?.verification != nil { answer(false) }
@@ -514,11 +517,13 @@ private final class NearbyAdmission:Sendable {
         online.insert(peer.pin)
         status = "已与 \(peer.name) 配对"
     }
-    func send(_ peer:Peer) {
+    func send(_ peer:Peer,expected:Video) {
         execute(peer) { [weak self] in
             guard let self,let library = self.library,let sender = NearbyPlayback(library:library) else { throw Issue.unavailable }
             let channel = try await self.channel(peer)
-            guard self.trusted(channel),let video = sender.latest(),!Task.isCancelled else { throw Issue.unavailable }
+            guard self.trusted(channel),let video = sender.latest(),!Task.isCancelled,
+                  video.key == expected.key,video.audioOnly == expected.audioOnly,
+                  video.playing == expected.playing,video.speed == expected.speed else { throw Issue.unavailable }
             let key = NearbyPolicy.token()
             self.transfer = Transfer(id:key,link:channel.id,source:sender,pull:false,start:self.now)
             defer { if self.transfer?.id == key { self.transfer = nil } }
