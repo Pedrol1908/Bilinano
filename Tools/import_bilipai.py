@@ -559,6 +559,7 @@ ports["DanmakuInteractionPolicy.swift ChapterControls.swift PlaybackUI.swift Dan
 ports["VideoPartSwitchPolicy.swift VideoQualityStandby.swift Recovery.swift Transport.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoPlaybackUseCase PlaybackFirstFrameTracker PlayUrlCachePolicy"
 ports["AdaptiveVideoPolicy.swift Catalog.swift Transport.swift VideoQualityStandby.swift"] = "VideoPlaybackViewModel VideoRepository PlaybackQualityDiscovery AudioStreamSelectionPolicy PlayUrlCachePolicy"
 ports["SponsorLibraryPolicy.swift SponsorLibraryView.swift PlaybackUI.swift Transport.swift"] = "SponsorSkipUI SponsorBlockPlaybackSession SponsorBlockPlugin VideoPlaybackViewModel"
+ports["PlayerSurfacePolicy.swift PlayerSurface.swift PortraitProgressBar.swift"] = "VideoPlaybackPolicies PlayerOverlayModels VideoProgressBar VideoProgressScrubbingPolicy SeekTickHapticPolicy SeekPreviewBubble SeekPreviewFilmstrip"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -566,6 +567,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlayerSurfacePolicy.swift PlayerSurface.swift PortraitProgressBar.swift": ["VideoLoadRequestPolicyTest", "SeekPreviewBubblePolicyTest", "VideoProgressBarPolicyTest", "VideoProgressScrubbingPolicyTest", "SeekTickHapticPolicyTest", "VideoshotDataTest"],
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift PlaybackUI.swift Transport.swift": ["SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest", "VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "AdaptiveVideoPolicy.swift Catalog.swift Transport.swift VideoQualityStandby.swift": ["PlaybackQualityDiscoveryTest", "AudioStreamSelectionPolicyTest", "PlayUrlCachePolicyTest", "PlaybackCdnFallbackPolicyTest"],
     "VideoPartSwitchPolicy.swift VideoQualityStandby.swift Recovery.swift Transport.swift": ["PlaybackCdnFallbackPolicyTest", "PlayerErrorRecoveryPolicyTest", "PlayUrlCachePolicyTest", "PlaybackFirstFrameTrackerTest"],

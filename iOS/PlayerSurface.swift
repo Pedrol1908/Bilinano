@@ -12,17 +12,71 @@ private extension PlayerShots.Frame {
     }
 }
 
+private struct ShotGlobalTrack:View {
+    let track:PlayerShots.GlobalTrack
+    let colors:[String:String]
+    var body:some View {
+        Canvas { context,size in
+            let w = Double(size.width),h = Double(size.height)
+            guard w > 0,h > 0 else { return }
+            func span(_ start:Double,_ end:Double,_ tint:Color) {
+                guard end > start else { return }
+                let box = CGRect(x:w*start,y:0,width:w*(end-start),height:h)
+                context.fill(Path(box),with:.color(tint))
+            }
+            span(0,1,.white.opacity(0.24))
+            span(0,track.buffered,.white.opacity(0.42))
+            span(0,track.target,.accentColor)
+            for segment in track.segments {
+                span(segment.start,segment.end,SponsorMarkerPaint.color(segment.category,colors))
+            }
+            if let loop = track.loop {
+                span(loop.lowerBound,loop.upperBound,Color(pai:0x4FC3F7).opacity(0.9))
+            }
+            for mark in track.marks {
+                let tick = CGRect(x:w*mark-0.75,y:0,width:1.5,height:h)
+                context.fill(Path(tick),with:.color(.black.opacity(0.55)))
+            }
+            if let origin = track.originX(width:w) {
+                let pin = CGRect(x:origin-1,y:0,width:2,height:h)
+                context.fill(Path(roundedRect:pin,cornerRadius:1),with:.color(.white))
+            }
+        }.frame(height:3)
+    }
+}
+
+private struct ShotRuler:View {
+    let target,duration,unit,step:Double
+    var body:some View {
+        Canvas { context,size in
+            let h = Double(size.height),baseline = h-6
+            for tick in PlayerShots.ruler(target:target,duration:duration,width:size.width,unit:unit,step:step) {
+                var line = Path()
+                line.move(to:CGPoint(x:tick.x,y:baseline-h*(tick.major ? 0.34 : 0.18)))
+                line.addLine(to:CGPoint(x:tick.x,y:baseline))
+                context.stroke(line,with:.color(.white.opacity(tick.major ? 0.68 : 0.28)),
+                               style:StrokeStyle(lineWidth:tick.major ? 1.5 : 1,lineCap:.round))
+                if let seconds = tick.labelSecond {
+                    let text = Text(verbatim:Format.clock(seconds))
+                        .font(.system(size:10,weight:.medium,design:.monospaced))
+                        .foregroundColor(.white.opacity(0.62))
+                    context.draw(text,at:CGPoint(x:tick.x,y:6),anchor:.top)
+                }
+            }
+        }
+    }
+}
+
 private struct ShotFilmstrip: View {
-    let shots: PlayerShots
-    let target,width: Double
+    let shots: PlayerShots?
+    let duration,target,width,maxHeight: Double
     let aspect:Double?
-    let loop:AbLoop
     @State private var sheets: [URL:UIImage] = [:]
 
     var body:some View {
-        let tiles = shots.tiles(at:target,width:width,videoAspect:aspect)
-        let dimensions = shots.dimensions(width,videoAspect:aspect)
-        let h = dimensions.height
+        let tiles = shots?.tiles(at:target,width:width,videoAspect:aspect) ?? []
+        let dimensions = shots?.dimensions(width,videoAspect:aspect) ?? PlayerShots.dimensions(width,videoAspect:aspect)
+        let h = min(maxHeight,dimensions.height)
         let center = width / 2
         let ordered = tiles.sorted { lhs,rhs in
             let left = lhs.left + lhs.width / 2 - center
@@ -32,30 +86,37 @@ private struct ShotFilmstrip: View {
         let needed = Array(ordered.reduce(into:[URL]()) { addresses, tile in
             if !addresses.contains(tile.frame.url) { addresses.append(tile.frame.url) }
         }.prefix(6))
+        let fade = min(24,width*0.16)
         ZStack(alignment:.topLeading) {
-            Color.black.opacity(0.6)
-            ForEach(tiles) { tile in
-                if let page = sheets[tile.frame.url]?.cgImage,let cell = tile.frame.crop(page,aspect:aspect) {
-                    Image(decorative:cell,scale:1).resizable().scaledToFill()
-                        .frame(width:dimensions.width,height:h).clipped()
-                        .frame(width:max(1,tile.width-0.75),height:h,alignment:.leading)
-                        .clipped().offset(x:tile.left)
+            Color(pai:0x0B0B0F).opacity(0.9)
+            if needed.contains(where:{ sheets[$0]?.cgImage != nil }) {
+                ForEach(tiles) { tile in
+                    ZStack(alignment:.leading) {
+                        Color(pai:0x1C1C23)
+                        if let page = sheets[tile.frame.url]?.cgImage,let cell = tile.frame.crop(page,aspect:aspect) {
+                            Image(decorative:cell,scale:1).resizable().scaledToFill()
+                                .frame(width:dimensions.width,height:h).clipped()
+                        }
+                        Color.black.opacity(0.28).frame(width:0.75)
+                    }
+                    .frame(width:tile.width,height:h,alignment:.leading)
+                    .clipped().offset(x:tile.left)
                 }
+            } else {
+                ShotRuler(target:target,duration:duration,unit:dimensions.width,
+                          step:shots?.sampleStep ?? PlayerShots.fallbackStep(duration:duration))
             }
-            LinearGradient(colors:[.black.opacity(0.55),.clear,.clear,.black.opacity(0.55)],
+            LinearGradient(colors:[.black.opacity(0.42),.clear],
                            startPoint:.leading,endPoint:.trailing)
-            if loop.hasAnyPoint {
-                Canvas { context,_ in
-                    LoopTrack.filmstrip(loop,duration:shots.duration,target:target,step:shots.sampleStep,
-                                        unit:dimensions.width,width:width)
-                        .paint(&context,width:width,mid:h/2,thickness:4)
-                }
-            }
-            Capsule().fill(.white).frame(width:2.5,height:h).offset(x:width/2-1.25)
+                .frame(width:fade)
+            LinearGradient(colors:[.clear,.black.opacity(0.42)],
+                           startPoint:.leading,endPoint:.trailing)
+                .frame(width:fade).offset(x:width-fade)
+            Color.black.opacity(0.55).frame(width:3.5,height:h).offset(x:center-1.75)
+            Color.white.frame(width:2,height:h).offset(x:center-1)
         }
         .frame(width:width,height:h)
-        .clipShape(.rect(cornerRadius:8))
-        .opacity(needed.contains(where:{sheets[$0] != nil}) ? 1 : 0)
+        .clipped()
         .task(id:needed) {
             sheets = sheets.filter { needed.contains($0.key) }
             do { try await Task.sleep(for:.milliseconds(70)) } catch { return }
@@ -68,10 +129,68 @@ private struct ShotFilmstrip: View {
     }
 }
 
+// The whole card is passive. The original gesture view keeps the drag
+// until release, including a slide back out of fine mode or cancellation.
+private struct ShotPrecisionPreview:View {
+    let engine:Transport
+    let drag:TimelineDrag
+    let layout:PlayerShots.Layout
+    let request:PlayerShots.Owner?
+    let shots:PlayerShots?
+    let chapters:[Chapter]
+
+    private var pill:some View {
+        let delta = Int(exactly:(drag.time-engine.surfaceClock).rounded(.towardZero)) ?? 0
+        let hint = drag.hint(allowFine:true,showGuide:false)
+        return HStack(spacing:6) {
+            Text(Format.clock(Int(drag.time))).font(.system(size:13,weight:.semibold))
+            if delta != 0 {
+                Text(verbatim:"\(delta > 0 ? "+" : "")\(delta) 秒").foregroundStyle(.white.opacity(0.72))
+            }
+            if let hint {
+                Text(verbatim:"· " + hint).foregroundStyle(Color.accentColor)
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.7)
+        .font(.system(size:11,weight:.medium)).monospacedDigit()
+        .padding(.horizontal,12).frame(height:28)
+        .background(Color(pai:0x141418).opacity(0.73),in:Capsule())
+        .overlay {
+            Capsule().stroke(hint == nil ? Color.white.opacity(0.16) : Color.accentColor.opacity(0.55),lineWidth:0.5)
+        }
+    }
+    var body:some View {
+        let duration = engine.surfaceDuration
+        let sponsors = SponsorBlockSegments.tracks(engine.sponsorTracks,duration:duration,behaviors:engine.sponsorBehaviors)
+        let track = PlayerShots.GlobalTrack(duration:duration,target:drag.time,buffered:engine.surfaceBuffered,
+            origin:drag.origin,chapters:chapters,sponsors:sponsors,loop:engine.abLoop)
+        let title = PortraitProgressPolicy.previewChapter(chapters,at:drag.time)
+        VStack(spacing:0) {
+            if !chapters.isEmpty {
+                Text(verbatim:title ?? "").font(.system(size:11,weight:.medium))
+                    .foregroundStyle(.white.opacity(0.92)).lineLimit(1)
+                    .padding(.horizontal,24).frame(height:18)
+            }
+            pill.padding(.bottom,7)
+            VStack(spacing:0) {
+                if let track { ShotGlobalTrack(track:track,colors:engine.sponsorColors) }
+                ShotFilmstrip(shots:shots,duration:duration,target:drag.time,width:layout.width,
+                              maxHeight:layout.height,aspect:engine.videoPresentationAspect)
+                    .id(request)
+            }
+            .clipShape(.rect(cornerRadius:4))
+        }
+        .frame(width:layout.width)
+        .padding(.bottom,6)
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
+        .accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
 private struct ShotTile: View {
     let frame: PlayerShots.Frame
     let aspect: Double?
-    let available: CGSize
+    let layout:PlayerShots.Layout
     @State private var sprite: UIImage?
     @State private var loaded: URL?
     private var tile: CGImage? {
@@ -82,8 +201,7 @@ private struct ShotTile: View {
         Group {
             if let tile {
                 Image(decorative:tile,scale:1).resizable().scaledToFit()
-                    .frame(maxWidth:min(168,max(1,available.width-32)),
-                           maxHeight:min(tile.height > tile.width ? 224 : 99,max(1,available.height-140)))
+                    .frame(width:layout.width,height:layout.height)
                     .clipShape(.rect(cornerRadius:8))
             } else { Color.clear.frame(width:0,height:0) }
         }
@@ -119,12 +237,17 @@ private struct PlayerTimeline: View {
     let engine: Transport
     @Binding var drag: TimelineDrag?
     @Binding var dragOwner:UUID?
+    @Binding var previewTilt:Double
     @Binding var offerFine: Bool
     @Binding var hover:Double?
     @AppStorage("playerFineScrub") private var fine = true
     @AppStorage("playerRelativeDrag") private var relative = false
     @AppStorage("playerSnap") private var snap = true
+    @AppStorage(OfficialVibration.master) private var haptics = true
+    @State private var pulse = TimelinePulse()
+    @State private var impact = UIImpactFeedbackGenerator(style:.light)
     let visible: Bool
+    let coveredByFilm:Bool
     let finished: () -> Void
     let onFineGuide: () -> Void
     @AppStorage("chapterPosition") private var position = 1
@@ -164,9 +287,11 @@ private struct PlayerTimeline: View {
         guard let id,contact?.id == id else { return }
         scrub?.end()
         scrub = nil
+        pulse = TimelinePulse()
         if dragOwner == id {
             drag = nil
             hover = nil
+            previewTilt = 0
             dragOwner = nil
         }
         // Keep the contact latched after cancellation. The same finger
@@ -249,6 +374,7 @@ private struct PlayerTimeline: View {
                     context.fill(Path(ellipseIn:knob),with:.color(.white))
                 }
             }
+            .opacity(coveredByFilm ? 0 : 1)
             .contentShape(Rectangle())
             .onContinuousHover(coordinateSpace:.local) { event in
                 switch event {
@@ -271,6 +397,7 @@ private struct PlayerTimeline: View {
                         let touch = Contact(target:source,began:event.time,point:event.startLocation)
                         contact = touch
                         dragOwner = touch.id
+                        pulse = TimelinePulse()
                         drag = preview
                     }
                     guard let contact,contact.matches(event) else { return }
@@ -283,6 +410,14 @@ private struct PlayerTimeline: View {
                     }
                     movedAt = ProcessInfo.processInfo.systemUptime
                     drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap && !remote,chapters:chapters,peaks:remote ? [] : engine.highlights)
+                    if source.local {
+                        previewTilt = PortraitProgressPolicy.tilt(velocity:event.velocity.width) * (drag?.fine == true ? 0.5 : 1)
+                        if haptics,let current = drag,
+                           let strength = pulse.update(target:current.time,fine:current.fine,
+                               snap:current.cancelled || current.chapter != nil,now:movedAt) {
+                            impact.impactOccurred(intensity:strength)
+                        }
+                    }
                     if fine, let current = drag, !current.fine, current.chapter == nil { onFineGuide() }
                 }
                 .onEnded { event in
@@ -299,6 +434,11 @@ private struct PlayerTimeline: View {
         }
         .onChange(of:dragging) {
             if !dragging { clear(contact?.id,lift:true) }
+        }
+        .task(id:movedAt) {
+            guard let id = contact?.id,id == dragOwner,previewTilt != 0 else { return }
+            do { try await Task.sleep(for:.milliseconds(85)) } catch { return }
+            if !Task.isCancelled,id == dragOwner { previewTilt = 0 }
         }
         .onChange(of:drag == nil ? nil : engine.surfaceClock) { _,actual in
             guard !remote,let actual,let preview = drag,let contact,dragOwner == contact.id,contact.target == source,
@@ -1087,11 +1227,16 @@ struct PlayerSurface: View {
     @State private var revision = 0
     @State private var drag: TimelineDrag?
     @State private var timelineOwner:UUID?
+    @State private var previewTilt:Double = 0
+    @AppStorage("reduceMotion") private var steadyPreview = false
     @AppStorage("playerFineScrub") private var fine = true
     @State private var fineGuideVisible = false
     @State private var offerFine = false
-    @State private var shots: PlayerShots?
-    @State private var requestedShots = false
+    private struct ShotManifest {
+        let owner:PlayerShots.Owner
+        let shots:PlayerShots
+    }
+    @State private var manifest:ShotManifest?
     @AccessibilityFocusState private var focus: Bool
     @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
     private var remote:Bool { engine.dlna.active }
@@ -1313,15 +1458,19 @@ struct PlayerSurface: View {
                 .accessibilityIdentifier("pai-expand")
         }
     }
-    private func bubble(_ target: Double, size: CGSize) -> some View {
+    private func bubble(_ target: Double, size: CGSize, layout:PlayerShots.Layout?, request:PlayerShots.Owner?) -> some View {
         let delta = Int((target - engine.surfaceClock).rounded())
-        let chapter = remote ? nil : ChapterBar.current(at:target,chapters:engine.chapters)
+        let chapter = remote ? nil : PortraitProgressPolicy.previewChapter(engine.chapters,at:target)
+        let shots = manifest?.owner == request ? manifest?.shots : nil
+        let width = min(max(1,Double(size.width)-34),shots == nil ? 186 : layout?.width ?? 186)
+        let anchored = !remote && (drag != nil || hover != nil)
+        let shift = anchored ? PlayerShots.bubbleOffset(width:size.width,button:chapterButton(size.width),
+            time:target,duration:engine.surfaceDuration,bubble:width+18) : 0
+        let degrees = anchored && drag != nil && !steadyPreview && !reduceMotion ? previewTilt : 0
         return VStack(spacing:4) {
-            if !remote,showShots,!engine.offline,filmstrip,size.height >= 206,let shots {
-                ShotFilmstrip(shots:shots,target:target,width:min(860,max(1,size.width - 48)),
-                              aspect:engine.videoPresentationAspect,loop:engine.abLoop)
-            } else if !remote,showShots, !engine.offline, size.height >= 260, let image = shots?.frame(at:target) {
-                ShotTile(frame:image,aspect:engine.videoPresentationAspect,available:size)
+            if let shots,let layout,let request,let image = shots.frame(at:target) {
+                ShotTile(frame:image,aspect:engine.videoPresentationAspect,layout:layout)
+                    .id(request)
             }
             HStack(spacing:8) {
                 Text(Format.clock(Int(target))).bold()
@@ -1330,11 +1479,15 @@ struct PlayerSurface: View {
             if let hint = drag?.hint(allowFine:fine,showGuide:fineGuideVisible) {
                 Text(hint).lineLimit(1).font(.caption.weight(.medium))
             } else if let chapter {
-                Text(chapter.text).lineLimit(1).font(.caption)
+                Text(verbatim:chapter).lineLimit(1).font(.caption)
             }
         }
-        .frame(maxWidth:!remote && filmstrip && shots != nil && size.height >= 206 ? min(860,max(1,size.width-48)) : 186).padding(9)
+        .lineLimit(1).minimumScaleFactor(0.65)
+        .frame(width:width).padding(9)
         .playerMaterial(RoundedRectangle(cornerRadius:18,style:.continuous))
+        .rotationEffect(.degrees(degrees),anchor:.bottom)
+        .animation(steadyPreview || reduceMotion ? nil : .spring(duration:0.22,bounce:0.15),value:degrees)
+        .offset(x:shift)
         .allowsHitTesting(false)
     }
     private func canShowWatch(_ size:CGSize) -> Bool {
@@ -1386,9 +1539,12 @@ struct PlayerSurface: View {
         .padding(.top,upper ? (compact ? 8 : 20) : 0)
         .padding(.bottom,upper ? 0 : (showing ? bottom : 12))
     }
-    private func timeline(_ active:Bool,width:CGFloat = 0) -> some View {
-        let slot = ChapterBar.buttonWidth(width:width,choice:position,hasChapters:!remote && !engine.chapters.isEmpty,
-                                          large:controlType >= .xxLarge)
+    private func chapterButton(_ width:CGFloat) -> CGFloat {
+        ChapterBar.buttonWidth(width:width,choice:position,hasChapters:!remote && !engine.chapters.isEmpty,
+                               large:controlType >= .xxLarge)
+    }
+    private func timeline(_ active:Bool,width:CGFloat = 0,coveredByFilm:Bool = false) -> some View {
+        let slot = chapterButton(width)
         return HStack(spacing:6) {
             if active,slot > 0 {
                 let title = ChapterBar.current(at:preview ?? engine.clock,chapters:engine.chapters)?.text ?? "章节"
@@ -1404,9 +1560,11 @@ struct PlayerSurface: View {
                 .disabled(!engine.ready || preview != nil || drawerOpen)
                 .accessibilityLabel("打开章节列表").accessibilityValue(Text(title))
                 .accessibilityIdentifier("pai-timeline-chapters")
+                .opacity(coveredByFilm ? 0 : 1)
+                .accessibilityHidden(coveredByFilm)
             }
-            PlayerTimeline(engine:engine,drag:$drag,dragOwner:$timelineOwner,offerFine:$offerFine,hover:$hover,visible:active,
-                           finished:reveal,onFineGuide:beginFineGuide)
+            PlayerTimeline(engine:engine,drag:$drag,dragOwner:$timelineOwner,previewTilt:$previewTilt,offerFine:$offerFine,hover:$hover,visible:active,
+                           coveredByFilm:coveredByFilm,finished:reveal,onFineGuide:beginFineGuide)
         }.padding(.horizontal,active ? 13 : 0)
     }
     private func beginFineGuide() {
@@ -1420,13 +1578,13 @@ struct PlayerSurface: View {
             engine.duration > 0 && position != 0 && !watchCovered && !drawerOpen &&
             !controlType.isAccessibilitySize && phase == .active
     }
-    private func chrome(_ placement:PlayerSurfacePolicy.PlayButton,width:CGFloat,strip:Bool) -> some View {
+    private func chrome(_ placement:PlayerSurfacePolicy.PlayButton,width:CGFloat,strip:Bool,coveredByFilm:Bool) -> some View {
         VStack(spacing:0) {
             VStack(spacing:-6) {
                 if expanded { Color.clear.frame(height:40).allowsHitTesting(false) }
                 else { header(width:width) }
                 if position == 2 {
-                    timeline(true,width:width)
+                    timeline(true,width:width,coveredByFilm:coveredByFilm)
                     if strip { ChapterStripe(engine:engine,segments:engine.chapters).padding(.top,6) }
                 }
             }
@@ -1437,9 +1595,11 @@ struct PlayerSurface: View {
             VStack(spacing:-6) {
                 if position != 2 {
                     if strip { ChapterStripe(engine:engine,segments:engine.chapters).padding(.bottom,6) }
-                    timeline(true,width:width)
+                    timeline(true,width:width,coveredByFilm:coveredByFilm)
                 }
                 bottom(placement,width:width).padding(.leading,placement == .bottom ? 3 : 13).padding(.trailing,3)
+                    .opacity(coveredByFilm ? 0 : 1)
+                    .allowsHitTesting(!coveredByFilm).accessibilityHidden(coveredByFilm)
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
                 engine.bulletChrome.bottom = height
@@ -1458,7 +1618,8 @@ struct PlayerSurface: View {
                 .allowsHitTesting(false)
         }
     }
-    private func display(_ size:CGSize) -> some View {
+    private func display(_ size:CGSize,layout:PlayerShots.Layout?,request:PlayerShots.Owner?) -> some View {
+        let precise = layout?.strip == true && drag != nil
         let metrics = PlayerOverlayMetrics(width:Double(size.width),height:Double(size.height),full:expanded,
             compact:!expanded || size.height < 320,videoPortrait:engine.verticalVideo)
         let sample = engine.watchSample(style:prompt,allowed:canShowWatch(size))
@@ -1475,9 +1636,17 @@ struct PlayerSurface: View {
         return ZStack {
             if showing {
                 PlayerOverlayFades(metrics:metrics,full:expanded)
-                chrome(placement,width:size.width,strip:available && size.height >= 220 && size.width >= 232)
+                chrome(placement,width:size.width,strip:available && size.height >= 220 && size.width >= 232,
+                       coveredByFilm:precise)
+                    .animation(steadyPreview || reduceMotion ? nil : .easeOut(duration:0.13),value:precise)
                     .onDisappear { engine.bulletChrome = BulletChrome() }
-                if let preview { bubble(preview,size:size).offset(y:position == 2 ? 12 : -12) }
+                if precise,let layout,let drag {
+                    ShotPrecisionPreview(engine:engine,drag:drag,layout:layout,request:request,
+                        shots:manifest?.owner == request ? manifest?.shots : nil,
+                        chapters:position == 0 ? [] : engine.chapters)
+                } else if let preview {
+                    bubble(preview,size:size,layout:layout,request:request).offset(y:position == 2 ? 12 : -12)
+                }
                 else if placement == .center {
                     transportRow(centered:true,diameter:CGFloat(metrics.diameter))
                         .offset(y:position == 2 ? 10 : -10)
@@ -1551,18 +1720,35 @@ struct PlayerSurface: View {
         }
     }
 
-    private func loadShots() async {
-        guard requestedShots,showShots,!engine.offline,!engine.live,engine.ready,
-              item.bv.hasPrefix("BV"),item.cid > 0 else { return }
-        let key = item.key
-        let params = ["bvid":item.bv,"cid":String(item.cid),"index":"1"]
-        guard let data = try? await Service.shared.request(.getVideoshot,params),
-              !Task.isCancelled,engine.source?.key == key,!engine.offline else { return }
-        shots = PlayerShots(data,duration:engine.duration)
+    // VideoPlaybackViewModel.loadVideoshot. The consumer exists only while
+    // the current gesture has room to display an image. One successful
+    // manifest can serve hover, ordinary scrub and precise scrub.
+    private var shotOwner:PlayerShots.Owner? {
+        guard preview != nil,showShots,phase == .active,!watchCovered,!drawerOpen,
+              !library.privacy.locked,!library.showLogin,library.activeVideo === engine,
+              !remote,!engine.offline,!engine.live,!engine.audioOnly,engine.ready,
+              !engine.inPictureInPicture,!engine.requestingPicture,!engine.controlsLocked,
+              !engine.storySwitching,engine.storyPrompt == nil,engine.error == nil,
+              let source = engine.source,let current = engine.player.currentItem else { return nil }
+        return PlayerShots.Owner(shown:item,source:source,scope:library.historyScope,
+            engine:ObjectIdentifier(engine),item:ObjectIdentifier(current),pair:engine.logPair,
+            output:engine.outputRevision,duration:engine.duration)
+    }
+    private func loadShots(_ request:PlayerShots.Owner?) async {
+        guard let request,!Task.isCancelled,manifest?.owner != request,shotOwner == request else { return }
+        guard let data = try? await Service.shared.scopedRequest(.getVideoshot,request.fields,scope:request.scope),
+              !Task.isCancelled,shotOwner == request,
+              let next = PlayerShots(data,duration:request.duration) else { return }
+        manifest = ShotManifest(owner:request,shots:next)
     }
     var body:some View {
         GeometryReader { geo in
-            display(geo.size)
+            let strip = filmstrip && fine && drag?.fine == true && !remote && !watchCovered &&
+                !drawerOpen && !engine.usingProjection && !engine.player.isExternalPlaybackActive &&
+                engine.dlna.sessionID == nil && engine.source?.key == item.key && phase == .active
+            let layout = preview == nil ? nil : PlayerShots.Layout(size:geo.size,strip:strip)
+            let request = layout == nil ? nil : shotOwner
+            display(geo.size,layout:layout,request:request)
             // Keep the system menu/share presenter attached across auto-hide.
             .overlay(alignment:.top) {
                 if expanded {
@@ -1613,7 +1799,6 @@ struct PlayerSurface: View {
             }
             .onChange(of:preview != nil) {
                 if preview == nil { reveal() }
-                else if !remote,geo.size.height >= (filmstrip ? 206 : 260) { requestedShots = true }
             }
             .task(id:"\(revision)-\(delay ?? -1)") {
                 guard let delay else { return }
@@ -1625,13 +1810,15 @@ struct PlayerSurface: View {
                 do { try await Task.sleep(for:.seconds(FineScrubGuide.duration)) } catch { return }
                 if !Task.isCancelled { fineGuideVisible = false }
             }
-            .task(id:requestedShots && showShots && !remote) { if !remote { await loadShots() } }
+            .task(id:request) { await loadShots(request) }
         }
         .sheet(isPresented:$nearbyPresented,onDismiss:reveal) {
             NearbyPanel().environment(library)
         }
-        .onChange(of:library.historyScope) { nearbyPresented = false }
-        .onChange(of:library.privacy.locked) { if library.privacy.locked { nearbyPresented = false } }
+        .onChange(of:library.historyScope) { nearbyPresented = false; manifest = nil; hover = nil }
+        .onChange(of:library.privacy.locked) {
+            if library.privacy.locked { nearbyPresented = false; manifest = nil; hover = nil }
+        }
         .onChange(of:privateMode) { if privateMode { nearbyPresented = false } }
         .confirmationDialog("开启上滑精准时间轴？",isPresented:$offerFine,titleVisibility:.visible) {
             Button("开启") {

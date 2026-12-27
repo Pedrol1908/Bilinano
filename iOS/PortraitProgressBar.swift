@@ -148,11 +148,12 @@ private struct PortraitTrackPreview:View {
     @State private var loaded:URL?
     @State private var sheet:UIImage?
     private var picture:CGImage? {
-        guard let frame,loaded == frame.url,let image = sheet?.cgImage,
+        guard size != nil,let frame,loaded == frame.url,let image = sheet?.cgImage,
               let crop = frame.sourceRect(sheetWidth:image.width,sheetHeight:image.height,aspect:aspect) else { return nil }
         return image.cropping(to:crop)
     }
     var body:some View {
+        let requestedSheet = size == nil ? nil : frame?.url
         let image = picture
         let compact = image != nil && size != nil
         let width = min(trackWidth,compact ? (size?.width ?? 0) : layout.font*(swipe == nil ? 9.5 : 13))
@@ -191,8 +192,8 @@ private struct PortraitTrackPreview:View {
         .animation(reduceMotion ? nil : .spring(duration:0.22,bounce:0.15),value:tilt)
         .offset(x:x,y:y)
         .allowsHitTesting(false).accessibilityHidden(true)
-        .task(id:frame?.url) {
-            guard let url = frame?.url,size != nil,loaded != url else { return }
+        .task(id:requestedSheet) {
+            guard let url = requestedSheet,loaded != url else { return }
             do { try await Task.sleep(for:.milliseconds(80)) } catch { return }
             guard let image = await CardImages.shared.image(url,pixels:2048),!Task.isCancelled else { return }
             sheet = image
@@ -400,24 +401,40 @@ struct PortraitProgressBar:View {
     }
     // Both gestures use the same manifest for a resolved page. Each new
     // finger gets its own ticket, including a quick swipe away and back.
+    private func canPreview(_ snapshot:PortraitTrackOwner) -> Bool {
+        let view = snapshot.frame.viewport
+        guard showShots,!library.showLogin,!engine.offline,!snapshot.media.offline else { return false }
+        return Policy.preview(width:view.width,height:view.height,aspect:engine.videoPresentationAspect ?? 16.0/9) != nil
+    }
+    private var shotTicket:UUID? {
+        guard let snapshot = swipe?.owner ?? owner,canPreview(snapshot) else { return nil }
+        return swipe?.id ?? claim
+    }
     private func ownsShots(_ snapshot:PortraitTrackOwner,_ ticket:UUID) -> Bool {
-        guard !Task.isCancelled,showShots,!engine.offline,current(snapshot) else { return false }
+        guard !Task.isCancelled,canPreview(snapshot),current(snapshot),
+              engine.source?.bv == snapshot.media.page.bv,
+              engine.source?.cid == snapshot.media.page.cid else { return false }
         if let swipe,swipe.id == ticket {
             return swipe.owner == snapshot && engine.dragPreview != nil && !scrubbing
         }
         return ticket == claim && ticket == interaction.active && owner == snapshot
     }
     private func loadShots(for snapshot:PortraitTrackOwner?,claim ticket:UUID?) async {
-        guard let snapshot,let ticket,loadedKey != snapshot.media,ownsShots(snapshot,ticket),
-              let source = engine.source,source.bv.hasPrefix("BV"),source.cid > 0 else { return }
-        let fields = ["bvid":source.bv,"cid":String(source.cid),"index":"1"]
-        guard let data = try? await Service.shared.scopedRequest(.getVideoshot,fields,scope:snapshot.media.page.scope),
-              ownsShots(snapshot,ticket) else { return }
-        shots = PlayerShots(data,duration:snapshot.duration)
+        guard let snapshot,let ticket,loadedKey != snapshot.media,ownsShots(snapshot,ticket) else { return }
+        let page = snapshot.media.page
+        guard page.bv.hasPrefix("BV"),page.cid > 0 else { return }
+        let fields = ["bvid":page.bv,"cid":String(page.cid),"index":"1"]
+        guard let data = try? await Service.shared.scopedRequest(.getVideoshot,fields,scope:page.scope),
+              ownsShots(snapshot,ticket),let next = PlayerShots(data,duration:snapshot.duration) else { return }
+        shots = next
         loadedKey = snapshot.media
     }
+    private func previewFrame(_ snapshot:PortraitTrackOwner?,at target:Double) -> PlayerShots.Frame? {
+        guard let snapshot,loadedKey == snapshot.media,canPreview(snapshot) else { return nil }
+        return shots?.frame(at:target)
+    }
     private func preview(_ value:Policy.Drag,at x:Double,top:Double,size:CGSize,layout:Policy.Layout) -> some View {
-        let frame = showShots && !engine.offline && owner?.media == loadedKey ? shots?.frame(at:value.target) : nil
+        let frame = previewFrame(owner,at:value.target)
         let natural = frame.map { Double($0.width)/Double($0.height) } ?? 16.0/9
         let aspect = engine.videoPresentationAspect ?? natural
         let metrics = Policy.preview(width:size.width,height:size.height,aspect:aspect)
@@ -431,7 +448,7 @@ struct PortraitProgressBar:View {
         let viewport = gesture.owner.frame.viewport
         let duration = gesture.owner.duration
         let value = Policy.clamped(target,duration:duration)
-        let frame = showShots && !engine.offline && loadedKey == gesture.owner.media ? shots?.frame(at:value) : nil
+        let frame = previewFrame(gesture.owner,at:value)
         let natural = frame.map { Double($0.width)/Double($0.height) } ?? 16.0/9
         let aspect = engine.videoPresentationAspect ?? natural
         let metrics = Policy.preview(width:viewport.width,height:viewport.height,aspect:aspect)
@@ -527,7 +544,7 @@ struct PortraitProgressBar:View {
             }
         }
         .allowsHitTesting(swipeTarget == nil)
-        .task(id:showShots ? (swipe?.id ?? claim) : nil) { [snapshot = swipe?.owner ?? owner,ticket = swipe?.id ?? claim] in
+        .task(id:shotTicket) { [snapshot = swipe?.owner ?? owner,ticket = shotTicket] in
             await loadShots(for:snapshot,claim:ticket)
         }
         .onChange(of:interaction.active) { _,next in

@@ -47,6 +47,70 @@ struct FullscreenProgress:Sendable {
 }
 
 struct PlayerShots: Sendable {
+    // VideoPlaybackPolicies.shouldApplyVideoshotResult and the load token.
+    // Time, orientation and contact are intentionally absent from this key.
+    struct Owner:Hashable,Sendable {
+        let bv:String
+        let cid:Int
+        let scope:HistoryScope
+        let engine,item:ObjectIdentifier
+        let pair:UUID?
+        let output:UUID
+        let duration:Double
+
+        init?(shown:Media,source:Media,scope:HistoryScope,engine:ObjectIdentifier,
+              item:ObjectIdentifier,pair:UUID?,output:UUID,duration:Double) {
+            guard source.bv.hasPrefix("BV"),source.cid > 0,source.key == shown.key,
+                  source.bv == shown.bv,source.cid == shown.cid,
+                  duration.isFinite,duration > 0,duration < Double(Int.max) else { return nil }
+            bv = source.bv
+            cid = source.cid
+            self.scope = scope
+            self.engine = engine
+            self.item = item
+            self.pair = pair
+            self.output = output
+            self.duration = duration
+        }
+        var fields:[String:String] { ["bvid":bv,"cid":String(cid),"index":"1"] }
+    }
+
+    // SeekPreviewBubble.resolveSeekPreviewBubbleHeightDp. The regular
+    // timeline needs 72 points, the portrait pager's compact card needs 120.
+    struct Layout:Equatable,Sendable {
+        let strip:Bool
+        let width,height:Double
+        init?(size:CGSize,strip:Bool) {
+            let w = Double(size.width),h = Double(size.height)
+            guard w.isFinite,h.isFinite,w > 48,h > 0 else { return nil }
+            self.strip = strip
+            if strip {
+                // The precise ruler takes the place of the bottom row.
+                guard w >= 128,h >= 154 else { return nil }
+                width = min(8192,w-26)
+                height = min(h-110,76)
+            } else {
+                let preferred = w >= 1600 ? (232.0,130.0) : (w >= 840 ? (214.0,120.0) : (188.0,106.0))
+                let cap = min(h-140,preferred.1)
+                guard cap >= 72 else { return nil }
+                width = min(w-32,preferred.0,cap*preferred.0/preferred.1)
+                height = cap
+            }
+        }
+    }
+    // Anchored previews track the actual thumb. The chapter shortcut takes
+    // space only on the leading edge, including the stack's six-point gap.
+    static func bubbleOffset(width:Double,button:Double,time:Double,duration:Double,bubble:Double) -> Double {
+        guard width.isFinite,button.isFinite,button >= 0,time.isFinite,duration.isFinite,duration > 0,
+              bubble.isFinite,bubble > 0,width > bubble+16 else { return 0 }
+        let leading = 13 + (button > 0 ? button+6 : 0)
+        let track = width-leading-13
+        guard track > 0 else { return 0 }
+        let thumb = leading+track*min(1,max(0,time/duration))
+        let edge = (width-bubble)/2-8
+        return min(edge,max(-edge,thumb-width/2))
+    }
+
     struct Frame: Hashable, Sendable {
         let url: URL
         let x, y, width, height: Int
@@ -94,7 +158,8 @@ struct PlayerShots: Sendable {
         guard (1...100).contains(columns), (1...100).contains(rows),
               (1...2048).contains(width), (1...2048).contains(height),
               columns * width <= 8192, rows * height <= 8192,
-              !images.isEmpty, images.count <= 4096 else { return nil }
+              !images.isEmpty, images.count <= 4096,
+              images.contains(where:{ Self.spriteURL($0) != nil }) else { return nil }
         let raw = row["index"].list.map { max(0, $0.real) }
         guard raw.count <= 500_000, raw.allSatisfy(\.isFinite),
               zip(raw, raw.dropFirst()).allSatisfy({ $0.0 <= $0.1 }) else { return nil }
@@ -118,6 +183,9 @@ struct PlayerShots: Sendable {
         return max(1,min(15,floor(step * 1000) / 1000))
     }
     func dimensions(_ width:Double,videoAspect:Double? = nil) -> (width:Double,height:Double) {
+        Self.dimensions(width,videoAspect:videoAspect,sourceAspect:Double(self.width)/Double(height))
+    }
+    static func dimensions(_ width:Double,videoAspect:Double?,sourceAspect:Double = 16.0/9) -> (width:Double,height:Double) {
         let safe = width.isFinite && width > 0 ? width : 360
         if let ratio = videoAspect,ratio.isFinite,ratio >= 0.1,ratio < 1 {
             let h:Double = safe >= 900 ? 76 : (safe >= 600 ? 68 : (safe >= 340 ? 58 : 50))
@@ -125,7 +193,7 @@ struct PlayerShots: Sendable {
             return (min(56,max(30,floor(h * aspect))),h)
         }
         let h:Double = safe >= 900 ? 60 : (safe >= 600 ? 54 : (safe >= 340 ? 46 : 40))
-        let aspect = min(1.48,max(1.25,Double(self.width) / Double(height)))
+        let aspect = min(1.48,max(1.25,sourceAspect))
         return (min(90,max(50,floor(h * aspect))),h)
     }
     func tiles(at target:Double,width:Double,videoAspect:Double? = nil) -> [Tile] {
@@ -149,6 +217,14 @@ struct PlayerShots: Sendable {
         return result
     }
 
+    // Preserve the original sheet indices if only some URLs are invalid.
+    private static func spriteURL(_ value:String) -> URL? {
+        guard let url = value.secureURL,let host = url.host?.lowercased(),
+              ["hdslb.com","biliimg.com","bilivideo.com","bilibili.com"].contains(where:{
+                  host == $0 || host.hasSuffix("." + $0)
+              }) else { return nil }
+        return url
+    }
     func frame(at time: Double) -> Frame? {
         guard time.isFinite else { return nil }
         let perImage = columns * rows
@@ -164,13 +240,103 @@ struct PlayerShots: Sendable {
             }
             index = min(last, max(0, lo - 1))
         }
-        guard let url = images[index / perImage].secureURL, let host = url.host?.lowercased(),
-              ["hdslb.com","biliimg.com","bilivideo.com","bilibili.com"].contains(where:{
-                  host == $0 || host.hasSuffix("." + $0)
-              }) else { return nil }
+        guard let url = Self.spriteURL(images[index / perImage]) else { return nil }
         let offset = index % perImage
         return Frame(url:url, x:(offset % columns) * width, y:(offset / columns) * height,
                      width:width, height:height, columns:columns, rows:rows)
+    }
+}
+
+extension PlayerShots {
+    // SeekPreviewFilmstrip.FilmstripGlobalProgressTrack. Fractions span
+    // the entire video even while tiles scroll past the center playhead.
+    struct GlobalTrack:Sendable {
+        struct RangeMark:Sendable {
+            let start,end:Double
+            let category:String
+        }
+        let target,buffered:Double
+        let origin:Double?
+        let marks:[Double]
+        let segments:[RangeMark]
+        let loop:ClosedRange<Double>?
+        init?(duration:Double,target:Double,buffered:Double,origin:Double,chapters:[Chapter],
+              sponsors:[SponsorSegment],loop:AbLoop) {
+            guard duration.isFinite,duration > 0,target.isFinite else { return nil }
+            func fraction(_ seconds:Double) -> Double {
+                PortraitProgressPolicy.fraction(seconds,duration:duration)
+            }
+            self.target = fraction(target)
+            self.buffered = fraction(buffered)
+            self.origin = origin.isFinite && origin >= 0 ? fraction(origin) : nil
+            marks = PortraitProgressPolicy.chapterMarks(chapters,duration:duration)
+            segments = sponsors.compactMap { segment in
+                guard segment.start.isFinite,segment.end.isFinite else { return nil }
+                let lower = fraction(segment.start),upper = fraction(segment.end)
+                guard upper > lower else { return nil }
+                return RangeMark(start:lower,end:upper,category:segment.category)
+            }
+            self.loop = LoopTrack(loop,duration:duration).span
+        }
+        func originX(width:Double) -> Double? {
+            guard let origin,width.isFinite,width >= 2 else { return nil }
+            return min(width-1,max(1,origin*width))
+        }
+    }
+
+    // VideoProgressScrubbingPolicy.resolveFilmstripStepMs and
+    // FilmstripPrecisionRulerCanvas. Generate only the visible ticks.
+    struct Tick:Sendable {
+        let x:Double
+        let major:Bool
+        let labelSecond:Int?
+    }
+    static func fallbackStep(duration:Double) -> Double {
+        guard duration.isFinite,duration > 0 else { return 2 }
+        return min(15,max(2,floor(duration*1000/40)/1000))
+    }
+    static func ruler(target:Double,duration:Double,width:Double,unit:Double,step:Double) -> [Tick] {
+        guard target.isFinite,duration.isFinite,duration > 0,duration < 1e12,
+              width.isFinite,width > 0,width <= 8192,unit.isFinite,unit >= 5,
+              step.isFinite,step >= 1,step <= 15 else { return [] }
+        let interval = max(0.2,floor(step*1000/5)/1000)
+        let center = min(duration,max(0,target))/interval
+        let distance = unit/5
+        let half = width/(2*distance)
+        let lo = max(0,Int(floor(center-half-1)))
+        let hi = min(Int(floor(duration/interval)),Int(ceil(center+half+1)))
+        guard hi >= lo else { return [] }
+        return (lo...hi).compactMap { index in
+            let x = width/2+(Double(index)-center)*distance
+            guard x >= -24,x <= width+24 else { return nil }
+            let major = index.isMultiple(of:5)
+            let label = major && x >= 20 && x <= width-20 ? Int(min(duration,Double(index)*interval)) : nil
+            return Tick(x:x,major:major,labelSecond:label)
+        }
+    }
+}
+
+// SeekTickHapticPolicy and VideoProgressBar. One state per finger.
+struct TimelinePulse:Sendable {
+    private var last:Double?
+    private var second:Double?
+    private var fine = false
+    private var snapped:Double?
+    mutating func update(target:Double,fine:Bool,snap:Bool,now:Double) -> Double? {
+        guard target.isFinite,target >= 0,now.isFinite,now >= (last ?? now) else { return nil }
+        let strong = (fine && !self.fine) || (snap && snapped != target)
+        self.fine = fine
+        snapped = snap ? target : nil
+        let next = floor(target)
+        let crossed = second != next
+        second = next
+        let previous = last
+        if strong { last = now; return 1 }
+        guard let previous else { last = now; return 0.55 }
+        let elapsed = now-previous
+        guard crossed,elapsed >= 0.024 else { return nil }
+        last = now
+        return elapsed >= 0.15 ? 0.8 : 0.4
     }
 }
 

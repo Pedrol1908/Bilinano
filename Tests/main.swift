@@ -21910,5 +21910,131 @@ private func checkSponsorReturnC6() {
 }
 checkSponsorReturnC6()
 
+// VideoLoadRequestPolicyTest, SeekPreviewBubblePolicyTest and VideoProgressBar.
+private func checkSeekShotsC6() {
+    let engine = NSObject(),firstItem = NSObject(),replacement = NSObject()
+    let session = HistoryScope(primary:42),pair = UUID(),output = UUID()
+    var first = Media()
+    first.bv = "BV17x411w7KC"
+    first.cid = 123
+    var second = first
+    second.cid = 456
+    func key(_ shown:Media,_ current:Media,_ item:NSObject,_ scope:HistoryScope,
+             _ duration:Double = 180) -> PlayerShots.Owner? {
+        PlayerShots.Owner(shown:shown,source:current,scope:scope,engine:ObjectIdentifier(engine),
+            item:ObjectIdentifier(item),pair:pair,output:output,duration:duration)
+    }
+    let owner = key(first,first,firstItem,session)
+    check(owner?.fields == ["bvid":"BV17x411w7KC","cid":"123","index":"1"],
+          "videoshot request uses the resolved BV and part")
+    check(owner == key(first,first,firstItem,session),"seek times and geometry are independent of manifest identity")
+    check(key(first,second,firstItem,session) == nil && owner != key(second,second,firstItem,session),
+          "part changes reject a late videoshot and use a new key even with the same BV")
+    var episode = first
+    episode.episode = 77
+    var other = episode
+    other.bv = "BV1different"
+    check(episode.key == other.key && key(episode,other,firstItem,session) == nil,
+          "episode keys alone cannot authorize a different BV")
+    check(owner != key(first,first,replacement,session) && owner != key(first,first,firstItem,HistoryScope(primary:42)),
+          "a replaced player item or renewed account session cannot display the old manifest")
+    check(key(first,first,firstItem,session,.nan) == nil && key(first,first,firstItem,session,0) == nil,
+          "unresolved durations defer videoshot lookup")
+    var missing = first
+    missing.cid = 0
+    check(key(missing,missing,firstItem,session) == nil,"wait for the actual CID")
+    func layout(_ width:Double,_ height:Double,_ strip:Bool = false) -> PlayerShots.Layout? {
+        PlayerShots.Layout(size:CGSize(width:width,height:height),strip:strip)
+    }
+    let heights = [800.0,240,200,800].map { layout(900,$0)?.height ?? 0 }
+    check(heights == [120,100,0,120],"landscape previews shrink to the reserved area and restore after rotation")
+    check(layout(393,211) == nil && layout(393,212)?.height == 72 && layout(393,300)?.height == 106,
+          "ordinary timeline uses the 72-point fallback threshold")
+    check(layout(1600,500)?.height == 130 && layout(900,500)?.width == 214,
+          "the large-screen preview follows upstream size classes")
+    check(layout(393,210,true)?.strip == true && layout(393,210) == nil,
+          "precise scrub and the ordinary single-frame card choose independent height budgets")
+    check(layout(48,400) == nil && layout(360,.infinity) == nil && layout(.nan,400,true) == nil,
+          "defer requests until the viewport is measurable")
+    func offset(_ time:Double,_ button:Double = 0) -> Double {
+        PlayerShots.bubbleOffset(width:400,button:button,time:time,duration:100,bubble:180)
+    }
+    check(offset(0) == -102 && offset(50) == 0 && offset(100) == 102,
+          "the card follows the thumb with both edges clamped inside the player")
+    check(offset(50,40) == 23 && offset(.infinity) == 0,
+          "chapter shortcut and gap shift the anchor while invalid progress falls back to center")
+    check(PlayerShots(Wire(["image":["//invalid.example/sheet"]]),duration:4) == nil,
+          "an unusable sprite manifest must not suppress a later retry")
+    let partial = PlayerShots(Wire(["image":["//invalid.example/sheet","//i0.hdslb.com/2.jpg"],
+                                    "img_x_len":1,"img_y_len":1,"index":[0,2]]),duration:4)
+    check(partial?.frame(at:0) == nil && partial?.frame(at:2)?.url.lastPathComponent == "2.jpg",
+          "reject invalid sheets without shifting the next part of the sprite timeline")
+}
+checkSeekShotsC6()
+
+// SeekPreviewFilmstrip, VideoProgressScrubbingPolicy and SeekTickHapticPolicy.
+private func checkPreciseFilmC6() {
+    func chapter(_ start:Double,_ seek:Double) -> Chapter {
+        Chapter(start:start,end:start+1,seek:seek,text:"片段",image:"")
+    }
+    func ad(_ start:Double,_ end:Double) -> SponsorSegment {
+        SponsorSegment(start:start,end:end,category:"sponsor",action:"skip",uuid:"a")
+    }
+    func track(_ duration:Double,_ origin:Double) -> PlayerShots.GlobalTrack? {
+        PlayerShots.GlobalTrack(duration:duration,target:35,buffered:108,origin:origin,
+            chapters:[chapter(0,0),chapter(25,20),chapter(30,20),chapter(99,99.5)],
+            sponsors:[ad(-1,5),ad(80,80),ad(110,120),ad(92,115),ad(0,.infinity)],
+            loop:AbLoop(aMs:30_000,bMs:65_000))
+    }
+    let preview = track(100,22)
+    check(preview?.target == 0.35 && preview?.buffered == 1,
+          "filmstrip track uses full duration for target and clamps buffer overrun")
+    check(preview?.marks == [0.2],"original chapter starts give one interior mark when normalized ribbons overlap")
+    check(preview?.segments.map(\.start) == [0,0.92] && preview?.segments.map(\.end) == [0.05,1],
+          "discard empty sponsor ranges and clip both ends of the full-duration track")
+    check(preview?.loop == (0.30...0.65),"A-B loop is shown at its absolute position in the video")
+    check(preview?.originX(width:400) == 88 && track(100,0)?.originX(width:400) == 1 &&
+          track(100,101)?.originX(width:400) == 399,"the complete two-point return pin remains inside the track")
+    check(track(100,-1)?.origin == nil && track(0,0) == nil && track(.nan,0) == nil,
+          "missing origin and unknown durations never synthesize a progress pin")
+    check(PlayerShots.fallbackStep(duration:30) == 2 && PlayerShots.fallbackStep(duration:180) == 4.5 &&
+          PlayerShots.fallbackStep(duration:3600) == 15,"time ruler without a manifest uses forty samples bounded to two to fifteen seconds")
+    func ticks(_ center:Double) -> [PlayerShots.Tick] {
+        PlayerShots.ruler(target:center,duration:120,width:300,unit:60,step:2)
+    }
+    let middle = ticks(60)
+    check(middle.contains { $0.x == 150 && $0.labelSecond == 60 && $0.major },
+          "the current time stays under the center needle")
+    check(middle.filter { $0.x > 150 && $0.x < 210 && !$0.major }.count == 4,
+          "five subdivisions per step leave four minor ticks between labels")
+    check(ticks(-1).first?.x == 150 && ticks(999).last?.x == 150,
+          "the precision ruler stops at either end without inventing negative times")
+    check(PlayerShots.ruler(target:.infinity,duration:100,width:400,unit:60,step:2).isEmpty &&
+          PlayerShots.ruler(target:0,duration:100,width:400,unit:0,step:2).isEmpty,
+          "invalid geometry cannot create an unbounded tick loop")
+    check(PlayerShots.dimensions(920,videoAspect:9.0/16).height == 76 &&
+          PlayerShots.dimensions(330,videoAspect:nil).height == 40,
+          "portrait and narrow precision rulers use the same heights as the sprite strip")
+    let film = PlayerShots.Layout(size:CGSize(width:960,height:500),strip:true)
+    check(film?.width == 934 && film?.height == 76,
+          "the precise track takes the available player width including the hidden chapter slot")
+    check(PlayerShots.Layout(size:CGSize(width:320,height:180),strip:true) != nil &&
+          PlayerShots.Layout(size:CGSize(width:320,height:152),strip:true) == nil,
+          "short inline players reclaim the lower controls while very shallow views keep time only")
+    var pulses = TimelinePulse()
+    func feedback(_ seconds:Double,_ now:Double,_ fine:Bool = false,_ snap:Bool = false) -> Double? {
+        pulses.update(target:seconds,fine:fine,snap:snap,now:now)
+    }
+    check(feedback(5,0) == 0.55 && feedback(5.9,0.1) == nil && feedback(6,0.2) == 0.8,
+          "scrub feedback starts once and a slow second crossing is distinct")
+    check(feedback(7,0.21) == nil && feedback(8,0.25) == 0.4,
+          "integer tick feedback observes the upstream 24 ms rate limit")
+    check(feedback(8,0.26,true) == 1 && feedback(8,0.27,true) == nil,
+          "fine mode gives one clear confirmation even within the same second")
+    check(feedback(8,0.28,false,true) == 1 && feedback(8,0.3,false,true) == nil &&
+          feedback(12,0.31,false,true) == 1,"snap feedback is tied to newly selected positions")
+}
+checkPreciseFilmC6()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
