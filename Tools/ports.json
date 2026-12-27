@@ -3348,5 +3348,13 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSheetBlocks.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt"
+  ],
+  "BpxDocumentPolicy.swift BpxDetailPanel.swift BpxCallbackPolicy.swift ScriptModule.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxVideoDetailSlots.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSheetBlocks.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt"
   ]
 }

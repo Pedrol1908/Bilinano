@@ -154,15 +154,18 @@ import WebKit
         return try await runDocument()
     }
     static func offlinePlayerTrack(_ script:BpxLocalTrack,mount:BpxLocalTrack.Mount,
-                                   input:[String:Any],budget:Double) async throws -> Wire {
-        guard let entry = script.handler(mount) else { throw CancellationError() }
+                                   input:[String:Any],budget:Double,
+                                   callback:BpxCallbackPolicy.Ticket? = nil) async throws -> Wire {
+        guard let entry = script.handler(mount),callback == nil || mount == .detail else { throw CancellationError() }
         guard budget.isFinite,budget > 0,!UserDefaults.standard.bool(forKey:"privateMode"),
               BpxLocalTrackStore.enabled.contains(where:{ $0.digest == script.digest }) else { throw CancellationError() }
         let revision = BpxLocalTrackStore.revision
         let runner = ScriptRuntime()
         runner.offlineLimit = min(mount.timeout,budget)
+        let context = try script.context(input,for:mount)
         runner.arguments = ["scriptSource":script.source,"entry":entry,
-                            "video":try script.context(input,for:mount),"defaults":try BpxLocalTrackStore.options(for:script)]
+                            "video":callback?.merging(into:context) ?? context,
+                            "defaults":try BpxLocalTrackStore.options(for:script)]
         runner.body = #"""
         const prefix = [
           '"use strict";',

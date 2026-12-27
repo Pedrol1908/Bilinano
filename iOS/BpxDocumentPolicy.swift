@@ -21,6 +21,8 @@ enum BpxDocumentPolicy {
         var badge = ""
         var meta = ""
         var seekSec:Double? = nil
+        var callbackAction:String?
+        var callbackPayload:String?
         var cells:[String] = []
     }
 
@@ -31,7 +33,7 @@ enum BpxDocumentPolicy {
         case image = "离线面板不加载图片卡片。"
         case ai = "离线面板不调用托管 AI。"
         case navigation = "离线面板不执行页面导航。"
-        case action = "已停用外链、复制、回调或其他不支持的操作。"
+        case action = "已停用外链、复制、混合操作或其他不支持的操作。"
         case markup = "已略过 HTML、链接地址或图片。"
         case unknown = "已略过无法识别的文档块。"
         case clipped = "列表最多显示 60 条，表格最多显示 50 行、6 列。"
@@ -59,7 +61,7 @@ enum BpxDocumentPolicy {
     private static func checkCallback(_ object:Object) throws {
         let name = try string(object,"callbackAction")
         let payload = try string(object,"callbackPayload")
-        guard name.utf16.count <= 64,payload.utf8.count <= 4 * 1024 else {
+        guard BpxCallbackPolicy.valid(action:name,payload:payload) else {
             throw Failure("伴侣面板的回调名称或参数过长。")
         }
         let navigation = try string(object,"navigate")
@@ -121,9 +123,19 @@ enum BpxDocumentPolicy {
             if block.type == "list",index >= 60 { continue }
             // In particular a callback + seek is NOT a local seek. A new action
             // from a later schema must never redirect the user's playback.
-            let limited = hasExtra(item,allowing:fields)
+            let action = try string(item,"callbackAction")
+            let payload = item["callbackPayload"] as? String
+            let callback = (block.type == "list" || block.type == "actions") &&
+                !action.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
+                (item["seekSec"] == nil || item["seekSec"] is NSNull) &&
+                !hasExtra(item,allowing:fields.union(["callbackAction","callbackPayload"]))
+            let limited = !callback && hasExtra(item,allowing:fields)
             if limited { notices.insert(.action) }
             var row = Row(id:index)
+            if callback {
+                row.callbackAction = action
+                row.callbackPayload = payload
+            }
             switch block.type {
             case "kv":
                 row.title = try text(item,"label")
@@ -140,9 +152,11 @@ enum BpxDocumentPolicy {
                 row.meta = try text(item,"meta")
                 if !limited { row.seekSec = try time(item,"seekSec") }
             default:
-                guard !limited,let target = try time(item,"seekSec") else { notices.insert(.action); continue }
                 row.title = try text(item,"label")
-                row.seekSec = target
+                if !callback {
+                    guard !limited,let target = try time(item,"seekSec") else { notices.insert(.action); continue }
+                    row.seekSec = target
+                }
             }
             if !row.title.isEmpty || !row.subtitle.isEmpty || row.seekSec != nil { block.rows.append(row) }
         }
@@ -189,7 +203,11 @@ enum BpxDocumentPolicy {
             }
             if hasExtra(object,allowing:["type","title","content","headers","tableRows","rows","items","listItems","buttons"]) {
                 notices.insert(.action)
-                for index in block.rows.indices { block.rows[index].seekSec = nil }
+                for index in block.rows.indices {
+                    block.rows[index].seekSec = nil
+                    block.rows[index].callbackAction = nil
+                    block.rows[index].callbackPayload = nil
+                }
             }
             if !block.title.isEmpty || !block.content.isEmpty || !block.rows.isEmpty || !block.headers.isEmpty {
                 output.append(block)

@@ -16089,8 +16089,9 @@ private func checkBpxOfflineCompanion701() {
           guide?.blocks.first(where:{ $0.type == "kv" })?.rows.first?.subtitle == "示例",
           "BPX interactive-guide callout and labeled values")
     let actions = guide?.blocks.first(where:{ $0.type == "actions" })?.rows
-    check(actions?.map(\.id) == [1,2] && actions?.compactMap(\.seekSec) == [32.125,0] &&
-          guide?.blocks.last?.type == "notice","BPX inactive callbacks and stable local action IDs")
+    check(actions?.map(\.id) == [0,1,2] && actions?.compactMap(\.seekSec) == [32.125,0] &&
+          actions?.first?.callbackAction == "switch_tab" && actions?.first?.callbackPayload == "segments" &&
+          actions?.first?.seekSec == nil,"BPX interactive guide separates callbacks and seeks")
     let stamps:[O] = [
         ["label":"起点","summary":"简介","timeSec":0],
         ["label":"分段","summary":"下一段","timeSec":10.625]
@@ -16112,6 +16113,7 @@ private func checkBpxOfflineCompanion701() {
     ]
     let mixed = unpack([["type":"list","listItems":list]],navigation:"push")
     check(mixed?.blocks.first?.rows.compactMap(\.seekSec) == [3.5] &&
+          mixed?.blocks.first?.rows.compactMap(\.callbackAction).isEmpty == true &&
           mixed?.blocks.first?.rows.first?.badge == "开始" &&
           mixed?.blocks.first?.rows.first?.meta == "00:03" && mixed?.blocks.last?.content.contains("导航") == true,
           "BPX mixed capabilities never fall through to a local seek")
@@ -16180,6 +16182,71 @@ private func checkBpxVideoPanelInput() {
           "未授权的面板不接收视频信息，离线面板不开放存储")
 }
 checkBpxVideoPanelInput()
+
+
+
+func checkBpxCallback98x() {
+    typealias Policy = BpxCallbackPolicy
+    let action = String(repeating:"🙂",count:32)
+    let payload = String(repeating:"🙂",count:1024)
+    check(Policy.valid(action:nil,payload:nil),"BPX 普通控件可省略回调")
+    check(Policy.valid(action:action,payload:payload),"BPX 允许 64 UTF16 动作与 4096 字节参数")
+    check(!Policy.valid(action:action+"a",payload:nil),"BPX 动作按 UTF16 限长")
+    check(!Policy.valid(action:"ask",payload:payload+"a"),"BPX 参数按 UTF8 字节限长")
+    let owner = UUID(),other = UUID()
+    var policy = Policy()
+    func rejects(_ key:UUID,_ name:String,_ value:String?,_ issue:Policy.Issue) -> Bool {
+        do {
+            _ = try policy.begin(owner:key,action:name,payload:value)
+            return false
+        } catch let failure as Policy.Issue { return failure == issue }
+        catch { return false }
+    }
+    check(rejects(owner,"switch_tab","overview",.inactive),"BPX 未打开面板拒绝回调")
+    policy.reset(owner:owner)
+    check(rejects(other,"switch_tab",nil,.inactive) && rejects(owner," \n ",nil,.action),"BPX 拒绝跨面板或空白动作")
+    check(rejects(owner,action+"a",nil,.action) && rejects(owner,"ask",payload+"a",.payload),"BPX 动态参数再次校验")
+    check(policy.turn == 0 && !policy.busy,"BPX 无效回调不占用轮次")
+    do {
+        let first = try policy.begin(owner:owner,action:"switch_tab",payload:"segments")
+        let fields = first.context["callback"] as? [String:Any]
+        check(first.context.count == 1 && fields?.count == 3 && fields?["action"] as? String == "switch_tab" &&
+              fields?["payload"] as? String == "segments" && fields?["turn"] as? Int == 1,"BPX 互动导览分段页上下文")
+        check(policy.busy && rejects(owner,"switch_tab","overview",.busy) && policy.turn == 1,"BPX 防止重复触发")
+        check(!policy.finish(first,owner:other) && policy.isCurrent(first,owner:owner),"BPX 错误归属不可结束当前回调")
+        check(policy.finish(first,owner:owner) && !policy.finish(first,owner:owner),"BPX 一个回执只应用一次")
+        let second = try policy.begin(owner:owner,action:"switch_tab",payload:"overview")
+        let base:[String:Any] = ["title":"示例","callback":first.callback]
+        let merged = second.merging(into:base)
+        check(merged.count == 2 && merged["title"] as? String == "示例" &&
+              (merged["callback"] as? [String:Any])?["payload"] as? String == "overview" &&
+              (base["callback"] as? [String:Any])?["turn"] as? Int == 1,"BPX 用新回调替换旧字段并保留原输入")
+        check(policy.cancel(second) && !policy.finish(second,owner:owner) && policy.turn == 2,"BPX 取消执行不返还轮次")
+        let blank = try policy.begin(owner:owner,action:"empty",payload:"")
+        check(blank.callback["payload"] as? String == "" && !policy.cancel(second),"BPX 空字符串与过期取消")
+        policy.reset(owner:owner)
+        let absent = try policy.begin(owner:owner,action:"reload")
+        check(absent.callback["payload"] == nil && absent.callback.count == 2,"BPX 未传参数时省略字段")
+        policy.reset(owner:owner)
+        let raw = #"{"page":2,"handler":"different","permissions":["network"]}"#
+        let fresh = try policy.begin(owner:owner,action:"next_page",payload:raw)
+        check(!policy.finish(absent,owner:owner) && !policy.cancel(blank) && policy.busy,"BPX 面板重开后同轮次旧结果失效")
+        check(fresh.context.count == 1 && fresh.callback.count == 3 && fresh.callback["payload"] as? String == raw,
+              "BPX 参数保持纯字符串，不能覆盖权限或处理器")
+        policy.finish(fresh,owner:owner)
+        for expected in 2...12 {
+            let ticket = try policy.begin(owner:owner,action:action,payload:payload)
+            check(ticket.turn == expected && policy.finish(ticket,owner:owner),"BPX 按实际调用累计回合")
+        }
+        check(policy.exhausted && rejects(owner,"switch_tab","overview",.limit) && policy.turn == 12,"BPX 阻止第十三轮交互")
+        policy.reset(owner:other)
+        let closing = try policy.begin(owner:other,action:"reload")
+        policy.cancel()
+        check(!policy.finish(closing,owner:other) && !policy.busy && policy.turn == 0 &&
+              rejects(other,"reload",nil,.inactive),"BPX 关闭面板废弃所有旧回调")
+    } catch { check(false,"BPX 有效回调不应抛出错误") }
+}
+checkBpxCallback98x()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -21,6 +21,10 @@ struct BpxDetailPanel:View {
     @State private var failure:String?
     @State private var retry = 0
     @State private var missingCaptions = false
+    @State private var original:[String:Any] = [:]
+    @State private var callbacks = BpxCallbackPolicy()
+    @State private var pending:BpxCallbackPolicy.Ticket?
+    @State private var problem:String?
 
     private var current:Bool {
         !privacy && !library.privacy.locked && !library.showLogin && revision == visit.revision &&
@@ -34,6 +38,10 @@ struct BpxDetailPanel:View {
     private func load() async {
         guard current,!Task.isCancelled,let panel = visit.script.panel else { return }
         failure = nil
+        pending = nil
+        problem = nil
+        callbacks.reset(owner:visit.id)
+        original = [:]
         document = nil
         missingCaptions = false
         let item = visit.video.item
@@ -63,13 +71,48 @@ struct BpxDetailPanel:View {
             guard current,!Task.isCancelled else { return }
             guard let map = result.valueMap else { throw Failure("面板未返回有效内容。") }
             document = try Policy.decode(map)
+            original = input
         } catch {
             guard current,!Task.isCancelled else { return }
             failure = (error as? Failure)?.message ?? "无法打开此扩展的面板。"
         }
     }
+    private func start(_ row:Policy.Row) {
+        guard current,phase == .active,!callbacks.busy,let action = row.callbackAction else { return }
+        problem = nil
+        do {
+            pending = try callbacks.begin(owner:visit.id,action:action,payload:row.callbackPayload)
+        } catch { problem = error.localizedDescription }
+    }
+    private func respond(_ ticket:BpxCallbackPolicy.Ticket) async {
+        guard current,callbacks.isCurrent(ticket,owner:visit.id),!Task.isCancelled else { return }
+        defer {
+            if callbacks.finish(ticket,owner:visit.id) { pending = nil }
+        }
+        do {
+            let result = try await ScriptRuntime.offlinePlayerTrack(visit.script,mount:.detail,
+                input:original,budget:25,callback:ticket)
+            guard current,callbacks.isCurrent(ticket,owner:visit.id),!Task.isCancelled else { return }
+            guard let map = result.valueMap else { throw Failure("面板未返回有效内容。") }
+            document = try Policy.decode(map)
+        } catch {
+            guard current,callbacks.isCurrent(ticket,owner:visit.id),!Task.isCancelled else { return }
+            problem = (error as? Failure)?.message ?? "本次操作没有完成，可在原面板重试。"
+        }
+    }
+    private func cancelTurn() {
+        if let pending { _ = callbacks.cancel(pending) }
+        pending = nil
+    }
+    private func close() {
+        callbacks.cancel()
+        pending = nil
+        original = [:]
+        document = nil
+        dismiss()
+    }
     private func canSeek(_ time:Double) -> Bool {
-        current && phase == .active && engine.surfaceSeekable && !engine.storySwitching &&
+        current && phase == .active && !callbacks.busy && engine.surfaceSeekable && !engine.storySwitching &&
             !engine.controlsLocked && engine.storyPrompt == nil && time.isFinite && time >= 0 &&
             engine.surfaceDuration.isFinite && time < engine.surfaceDuration
     }
@@ -121,7 +164,7 @@ struct BpxDetailPanel:View {
                     Button {
                         guard canSeek(time),route == engine.dlna.sessionID else { return }
                         engine.surfaceSeek(time,session:route)
-                        dismiss()
+                        close()
                     } label: {
                         HStack {
                             Label(VideoNote.stamp(second),systemImage:"play.circle")
@@ -129,6 +172,14 @@ struct BpxDetailPanel:View {
                             entry(row).foregroundStyle(.primary)
                         }
                     }.disabled(!canSeek(time))
+                } else if row.callbackAction != nil {
+                    Button { start(row) } label: {
+                        HStack {
+                            entry(row)
+                            Spacer()
+                            Image(systemName:"chevron.right").font(.caption)
+                        }
+                    }.disabled(callbacks.busy || callbacks.exhausted)
                 } else { entry(row).textSelection(.enabled) }
             }
         }
@@ -141,6 +192,16 @@ struct BpxDetailPanel:View {
                         Label(visit.script.title,systemImage:"puzzlepiece.extension")
                         if missingCaptions { Text("没有读取到可用的公开视频字幕。").font(.footnote) }
                     } footer: { Text("此面板来自本机扩展。扩展不能访问网络，点击时间按钮可跳转到视频对应位置。") }
+                    if callbacks.busy {
+                        HStack {
+                            ProgressView("更新面板中")
+                            Spacer()
+                            Button("取消") { cancelTurn() }.buttonStyle(.borderless)
+                        }
+                    } else if callbacks.exhausted {
+                        Text("已达到本次 12 轮交互上限。重新打开面板后可继续。").font(.footnote)
+                    }
+                    if let problem { Text(problem).foregroundStyle(.secondary) }
                     if let failure {
                         Text(failure).foregroundStyle(.secondary)
                         Button("重试") { retry += 1 }
@@ -155,11 +216,15 @@ struct BpxDetailPanel:View {
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { close() } } }
         }
         .presentationDetents([.medium,.large])
         .presentationDragIndicator(.visible)
         .task(id:retry) { await load() }
-        .onChange(of:current,initial:true) { if !current { document = nil; dismiss() } }
+        .task(id:pending) { [pending] in
+            if let pending { await respond(pending) }
+        }
+        .onChange(of:current,initial:true) { if !current { close() } }
+        .onDisappear { cancelTurn(); callbacks.cancel(); original = [:] }
     }
 }
