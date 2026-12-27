@@ -4050,5 +4050,12 @@
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngineTest.kt",
     "plugins/bpx-cookbook/video-bookmarks.bpx.js"
+  ],
+  "Recovery.swift Transport.swift PlayerRouteAudioPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt"
   ]
 }

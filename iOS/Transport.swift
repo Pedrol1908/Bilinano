@@ -3932,10 +3932,14 @@ private final class StereoTap {
         let route = Self.policyForOutput(AVAudioSession.sharedInstance())
         let recovery = grant.decision(owner:audioHandoffOwner,output:route,valid:valid,
                                       now:ProcessInfo.processInfo.systemUptime)
-        if recovery == .wait {
-            // The system authorized resumption while HFP was still selected.
-            // A route notification may finish this grant. A timer can only
-            // revoke it, never start playback or extend the original deadline.
+        let decision = PlaybackStart.resume(allowed:recovery != .cancel,valid:valid,
+                                            ready:ready,waiting:busy || awaitingSound)
+        if recovery == .wait || decision == .pending {
+            // A route update or first installation can finish this grant.
+            // Neither event restarts its two-second deadline. Keep the
+            // ordinary autoplay path disarmed until the final ownership check.
+            requestedPlay = false
+            if recovery != .wait { audioHandoff?.holdForItem(on:route) }
             guard audioReturnTimeout == nil else { return }
             audioReturnTimeout = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for:.seconds(PlaybackAudioHandoff.routeWindow)) }
@@ -3947,19 +3951,12 @@ private final class StereoTap {
             return
         }
         cancelAudioHandoff()
-        let decision = PlaybackStart.resume(allowed:recovery != .cancel,valid:valid,
-                                            ready:ready,waiting:busy || awaitingSound)
-        switch decision {
-        case .cancel:
+        guard decision == .play else {
             if requestedPlay || player.rate != 0 || sound.rate != 0 { pause() }
-        case .pending:
-            // Resolving the media or replacing a failed track. There is no
-            // current item to play yet. A later pause can still revoke this.
-            requestedPlay = true
-        case .play:
-            // An allowed continuation is not an explicit replay command.
-            startPlaying(restartAtEnd:false,restoringAudio:route)
+            return
         }
+        // An allowed continuation is not an explicit replay command.
+        startPlaying(restartAtEnd:false,restoringAudio:route)
     }
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
     @ObservationIgnored private var recovery = SourceRecovery()
@@ -6882,7 +6879,7 @@ private final class StereoTap {
         // The previous item's waiting state must never consume the new item's play command.
         playing = false
         buffering = false
-        requestedPlay = autoplay && !interruption.active && !dlna.active
+        requestedPlay = autoplay && !interruption.active && !dlna.active && audioHandoff == nil
         error = nil; errorCode = 0; offlineRetry = false
         let session = AVAudioSession.sharedInstance()
         // Preparing an item with autoplay off must not take audio focus.
@@ -6933,7 +6930,10 @@ private final class StereoTap {
         if jump > 0 {
             movePlayhead(jump,automatic:false,resumingSource:true,retainingSound:retainingSound)
         } else if separate && (syncOffset < 0 || retainingSound) { syncToPicture() }
-        if !expireSleepTimer(),requestedPlay { play() }
+        if !expireSleepTimer() {
+            if let grant = audioHandoff,grant.authorizedAt != nil { resumeAudioHandoff(grant) }
+            else if requestedPlay { play() }
+        }
         updateNowPlaying()
         watchPlayback(main)
     }

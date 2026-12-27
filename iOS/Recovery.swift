@@ -685,6 +685,16 @@ struct PlaybackAudioHandoff {
     let owner:Owner
     let output:PlayerRouteAudioPolicy
     private(set) var authorizedAt:TimeInterval?
+    private(set) var waitingOutput:PlayerRouteAudioPolicy?
+    // The recommendation may precede the first player item. Retain the
+    // confirmed route, never an unconditional playWhenReady flag.
+    mutating func holdForItem(on route:PlayerRouteAudioPolicy) {
+        guard authorizedAt != nil,waitingOutput == nil else { return }
+        switch output.afterCall(on:route) {
+        case .fade,.resume:waitingOutput = route
+        case .cancel,.wait:break
+        }
+    }
     init(owner:Owner,output:PlayerRouteAudioPolicy) {
         self.owner = owner
         self.output = output
@@ -696,7 +706,9 @@ struct PlaybackAudioHandoff {
                   valid:Bool,now:TimeInterval) -> PlayerRouteAudioPolicy.Return {
         guard valid,owner.matches(current),let authorizedAt,now.isFinite,
               (0...Self.routeWindow).contains(now - authorizedAt) else { return .cancel }
-        return output.afterCall(on:route)
+        let outcome = output.afterCall(on:route)
+        if let waitingOutput,outcome != .wait,waitingOutput != route { return .cancel }
+        return outcome
     }
 }
 

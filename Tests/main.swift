@@ -20151,5 +20151,32 @@ private func checkBookmarkSyncSelection701() throws {
 }
 try checkBookmarkSyncSelection701()
 
+do {
+    typealias Handoff = PlaybackAudioHandoff
+    typealias Route = PlayerRouteAudioPolicy
+    let scope = HistoryScope(primary:27),session = UUID()
+    let waiting = Handoff.Owner(scope:scope,session:session,listening:false,media:nil,pair:nil)
+    let opened = Handoff.Owner(scope:scope,session:session,listening:false,media:"BV#3",pair:UUID())
+    let next = Handoff.Owner(scope:scope,session:UUID(),listening:false,media:"BV#3",pair:UUID())
+    let buds = Route(.bluetooth,uid:"A"),other = Route(.bluetooth,uid:"B")
+    var grant = Handoff(owner:waiting,output:Route(.call))
+    grant.holdForItem(on:buds)
+    check(grant.waitingOutput == nil,"没有系统许可，不保存待恢复设备")
+    grant.authorize(now:1)
+    grant.holdForItem(on:Route(.unknown))
+    check(grant.waitingOutput == nil,"空设备不能确认输出")
+    grant.holdForItem(on:buds)
+    grant.holdForItem(on:other)
+    grant.authorize(now:2.5)
+    check(grant.waitingOutput == buds && grant.decision(owner:opened,output:buds,valid:true,now:2.8) == .fade &&
+          grant.decision(owner:opened,output:other,valid:true,now:2.8) == .cancel &&
+          grant.decision(owner:opened,output:Route(.speaker),valid:true,now:2.8) == .cancel,
+          "首个媒体项就绪后仍须使用原确认的那副耳机")
+    check(grant.decision(owner:opened,output:Route(.unknown),valid:true,now:2.8) == .wait &&
+          grant.decision(owner:next,output:buds,valid:true,now:2.8) == .cancel &&
+          grant.decision(owner:opened,output:buds,valid:true,now:3.01) == .cancel,
+          "等待新轨道期间不延长原期限，也不向另一播放会话转让")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

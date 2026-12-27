@@ -429,6 +429,8 @@
 
 - 移植 video-bookmarks 的独立同步设置和当前分 P 导出，清空或停用书签后仍可在本机移除当前账号的 Webhook 配置。跨窗口撤销时取消旧发送任务与确认，其他视频的索引变化不作废本视频预览。
 
+- 按 shouldRememberResumeIntentForBuffering 与 shouldClearResumeIntentForPlayWhenReadyChange 区分系统许可和一般自动播放。许可早于初始媒体项时保留原设备，在安装时重新匹配会话、实际输出和时限，等待期间的暂停继续生效。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
