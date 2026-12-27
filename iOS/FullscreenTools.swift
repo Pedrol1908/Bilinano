@@ -343,6 +343,10 @@ import SwiftUI
         }
         var result:[UIMenuElement] = []
         if engine.error != nil,engine.offlineRetry || !engine.offline { result.append(action("重新播放") { $0.retry() }) }
+        if let prompt = engine.audioContinueAction {
+            result.append(action("用" + prompt.label + "继续播放") { $0.answerAudioContinue(prompt,resume:true) })
+            result.append(action("保持暂停") { $0.answerAudioContinue(prompt,resume:false) })
+        }
         if engine.canLeaveCache { result.append(action("改用在线播放") { $0.leaveCache() }) }
         if engine.compatible { result.append(action("恢复原线路") { $0.returnFromMP4() }) }
         if engine.canTryMP4 { result.append(action("兼容播放 · 公开 MP4") { $0.switchToMP4() }) }

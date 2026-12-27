@@ -1,6 +1,34 @@
 // GPL-3.0 · PlaybackResumeFeedback and PartResumeNoticeChip.
 import SwiftUI
 
+struct AudioContinuePrompt:View {
+    let engine:Transport
+    let action:PlaybackAudioHandoff.Manual.Action
+    var body:some View {
+        HStack(spacing:4) {
+            Button {
+                engine.answerAudioContinue(action,resume:true)
+            } label: {
+                HStack(spacing:8) {
+                    Image(systemName:"play.circle.fill").font(.title3)
+                    VStack(alignment:.leading,spacing:1) {
+                        Text(action.message).font(.caption)
+                        Text("用" + action.label + "继续播放").font(.footnote.bold())
+                    }.lineLimit(2).minimumScaleFactor(0.8)
+                }.padding(.leading,12).frame(minHeight:44).contentShape(Rectangle())
+            }.accessibilityIdentifier("pai-audio-continue")
+            Button {
+                engine.answerAudioContinue(action,resume:false)
+            } label: {
+                Image(systemName:"xmark").font(.caption.bold()).frame(width:44,height:44).contentShape(Rectangle())
+            }.accessibilityLabel("保持暂停并关闭提示").accessibilityIdentifier("pai-audio-dismiss")
+        }
+        .buttonStyle(.borderless).foregroundStyle(.white)
+        .background(.black.opacity(0.82),in:.rect(cornerRadius:12))
+        .accessibilityElement(children:.contain)
+    }
+}
+
 struct PlaybackResumeFeedback:View {
     typealias Notice = PlaybackResumeNoticePolicy
     let engine:Transport

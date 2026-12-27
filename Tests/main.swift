@@ -24233,5 +24233,33 @@ private func checkBpxPanelGrant667() throws {
 }
 try checkBpxPanelGrant667()
 
+private func checkManualAudio667() {
+    typealias Handoff = PlaybackAudioHandoff
+    let scope = HistoryScope(primary:7),visit = UUID(),revision = UUID()
+    func owner(_ pair:UUID?,listen:Bool = false) -> Handoff.Owner {
+        .init(scope:scope,session:visit,listening:listen,media:pair == nil ? nil : "v#3",pair:pair)
+    }
+    let empty = owner(nil),first = owner(UUID()),another = owner(UUID())
+    let buds = PlayerRouteAudioPolicy(.bluetooth,uid:"buds")
+    var manual = Handoff.Manual(empty,.timeout)
+    func prompt(_ item:Handoff.Owner,_ route:PlayerRouteAudioPolicy,_ revision:UUID) -> Handoff.Manual.Action? {
+        manual.action(for:item,output:route,revision:revision,label:"蓝牙")
+    }
+    check(prompt(empty,buds,revision) == nil,"还未装载的节目不能手动重开")
+    manual.bind(first)
+    let action = prompt(first,buds,revision)
+    check(action != nil && action?.owner == first,"超时后可在当前耳机明确选择继续")
+    manual.bind(another)
+    check(prompt(another,buds,revision) == nil && prompt(owner(first.pair,listen:true),buds,revision) == nil,
+          "首对轨道只绑定一次，不能借给新的轨道或听视频")
+    check(prompt(first,.init(.unknown),revision) == nil && prompt(first,.init(.call),revision) == nil,
+          "空输出、多个输出及通话线路不提供一键继续")
+    check(prompt(first,buds,UUID()) != action && prompt(first,.init(.speaker),revision) != action,
+          "路由更换后必须点按带当前设备名称的新按钮")
+    manual = Handoff.Manual(first,.unplugged)
+    check(prompt(first,buds,revision) != action,"旧按钮不能跨越第二次拔出耳机")
+}
+checkManualAudio667()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

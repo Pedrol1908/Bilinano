@@ -4702,8 +4702,15 @@ struct DetailPlayer: View {
                 commandOverlay
                 if phase == .active,allowsDetailInput,!returningVideo,!showingBas,!drawerOpen,
                    !commentsOpen,inlineDM == nil,engine.seat.detail == token,portraitPending == nil {
-                    PlaybackResumeFeedback(engine:engine)
-                    if !engine.inFullScreen { SpeedGuideLayer(engine:engine) }
+                    if let action = engine.audioContinueAction,custom || !engine.inFullScreen,engine.recoveryHint == nil,
+                       engine.qualityFailure == nil,engine.playbackIssues.signal == nil {
+                        AudioContinuePrompt(engine:engine,action:action)
+                            .padding(.horizontal,10).padding(.top,44)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+                    } else {
+                        PlaybackResumeFeedback(engine:engine)
+                        if !engine.inFullScreen { SpeedGuideLayer(engine:engine) }
+                    }
                 }
             }
             WindowSwipeOverlay(feedback:windowFeedback)
@@ -5855,6 +5862,9 @@ struct Listen: View {
                             }
                             if !engine.audioOptions.isEmpty || !engine.languages.isEmpty {
                                 Menu("音质与配音") { TrackControls(engine:engine) }
+                            }
+                            if let action = engine.audioContinueAction {
+                                AudioContinuePrompt(engine:engine,action:action)
                             }
                             ListenProgress(engine:engine)
                             HStack(spacing: 24) {

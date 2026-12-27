@@ -797,6 +797,41 @@ struct PlaybackAudioHandoff {
             return (media == nil || media == current.media) && (pair == nil || pair == current.pair)
         }
     }
+    // A manual prompt is not a resumption grant. Even after expiry a
+    // concrete, current user action can resume on the displayed output.
+    struct Manual:Equatable {
+        enum Reason:Equatable { case unplugged,changed,interrupted,timeout }
+        let id = UUID()
+        private(set) var owner:Owner
+        let reason:Reason
+        init(_ owner:Owner,_ reason:Reason) { self.owner = owner; self.reason = reason }
+        mutating func bind(_ installed:Owner?) {
+            guard owner.pair == nil,let installed,owner.matches(installed),
+                  installed.media != nil,installed.pair != nil else { return }
+            owner = installed
+        }
+        struct Action:Equatable {
+            let id:UUID
+            let owner:Owner
+            let reason:Reason
+            let output:PlayerRouteAudioPolicy
+            let revision:UUID
+            let label:String
+            var message:String {
+                switch reason {
+                case .unplugged:return "音频设备已断开"
+                case .changed:return "音频输出已改变"
+                case .interrupted:return "中断后已暂停"
+                case .timeout:return "未能自动恢复"
+                }
+            }
+        }
+        func action(for current:Owner?,output:PlayerRouteAudioPolicy,revision:UUID,label:String) -> Action? {
+            guard owner.media != nil,owner.pair != nil,owner == current,
+                  output.output != .call,output.output != .unknown,!label.isEmpty else { return nil }
+            return .init(id:id,owner:owner,reason:reason,output:output,revision:revision,label:label)
+        }
+    }
     static let routeWindow:TimeInterval = 2
     let id = UUID()
     private(set) var owner:Owner

@@ -1420,7 +1420,13 @@ struct StoryFeed: View {
             }
             if current {
                 if acceptsPortrait,!scrubbing,ownsSlot(row) {
-                    WeakPlaybackBanner(engine:player)
+                    if let prompt = player.audioContinueAction,!manipulating,!player.portraitClean,
+                       !chromeModal,!engagementModal,comments == nil,authorPreview == nil,
+                       player.qualityFailure == nil,player.playbackIssues.signal == nil {
+                        AudioContinuePrompt(engine:player,action:prompt)
+                            .padding(.horizontal,10).padding(.top,68)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+                    } else { WeakPlaybackBanner(engine:player) }
                 }
                 portraitButtons(row)
                 if comments == nil,authorPreview == nil {

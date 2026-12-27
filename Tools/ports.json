@@ -4739,5 +4739,15 @@
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxActions.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt"
+  ],
+  "Recovery.swift PlaybackResumeFeedback.swift PlaybackUI.swift Transport.swift FullscreenTools.swift ShortVideo.swift": [
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/AudioOutputRouteMonitor.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerMediaControlPolicyTest.kt"
   ]
 }

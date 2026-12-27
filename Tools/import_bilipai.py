@@ -598,6 +598,7 @@ ports["VideoNoteEditor.swift VideoNoteSheet.swift VideoNotePolicy.swift"] = "Vid
 ports["PlayerRouteAudioPolicy.swift Transport.swift Recovery.swift RemotePlaybackPolicy.swift"] = "AudioOutputRouteMonitor BluetoothAudioExperiencePolicy PlayerLifecyclePlaybackPolicy BackgroundAudioService"
 ports["ShortVideo.swift PortraitSwitchPolicy.swift"] = "PortraitVideoPager PortraitPagerSwitchPolicy PortraitProgressSyncPolicy PortraitMainPlayerSyncPolicy"
 ports["BpxDetailPanel.swift BpxMenuPolicy.swift VideoBookmarkPolicy.swift VideoBookmarkSheet.swift VideoBookmarkStore.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift PlaybackUI.swift"] = "BpxActions BpxInstaller BpxLifecycle"
+ports["Recovery.swift PlaybackResumeFeedback.swift PlaybackUI.swift Transport.swift FullscreenTools.swift ShortVideo.swift"] = "PlayerLifecyclePlaybackPolicy AudioOutputRouteMonitor BluetoothAudioExperiencePolicy BackgroundAudioService VideoPlayerState"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -605,6 +606,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Recovery.swift PlaybackResumeFeedback.swift PlaybackUI.swift Transport.swift FullscreenTools.swift ShortVideo.swift": ["PlayerLifecyclePlaybackPolicyTest", "BluetoothAudioExperiencePolicyTest", "MiniPlayerMediaControlPolicyTest"],
     "BpxDetailPanel.swift BpxMenuPolicy.swift VideoBookmarkPolicy.swift VideoBookmarkSheet.swift VideoBookmarkStore.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift PlaybackUI.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],
     "ShortVideo.swift PortraitSwitchPolicy.swift": ["PortraitPagerSwitchPolicyTest", "PortraitProgressSyncPolicyTest", "PortraitVideoPagerPolicyTest"],
     "PlayerRouteAudioPolicy.swift Transport.swift Recovery.swift RemotePlaybackPolicy.swift": ["BluetoothAudioExperiencePolicyTest", "PlayerLifecyclePlaybackPolicyTest", "BackgroundPlaybackPolicyTest"],
