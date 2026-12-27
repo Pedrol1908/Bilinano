@@ -112,6 +112,96 @@ struct ChunkRange:Equatable {
     }
 }
 
+// PlaybackTransportDataSource.playbackEndOfInput. Never turn a short
+// response into an authoritative new length, even when the server ignores
+// If-Range and replies 200 instead of 206.
+enum CachedMediaBoundary {
+    enum Problem:Error { case changed, incomplete }
+    static let maximum:Int64 = 1_099_511_627_776
+    static func total(status:Int,declared:String?,expected:Int64,received:Int64,range:String?,
+                      encoding:String?,offset:Int64,upper:Int64,previous:CacheIdentity?,entity:String) throws -> Int64 {
+        guard received > 0,received <= maximum,offset >= 0,upper >= offset,
+              (encoding?.trimmingCharacters(in:.whitespaces).lowercased() ?? "identity") == "identity",
+              expected < 0 || expected == received else { throw Problem.incomplete }
+        if let declared {
+            let value = declared.trimmingCharacters(in:.whitespaces)
+            guard value.utf8.allSatisfy({ (48...57).contains($0) }),Int64(value) == received else {
+                throw Problem.incomplete
+            }
+        }
+        let changed = previous.map { !$0.entity.isEmpty && !entity.isEmpty && $0.entity != entity } ?? false
+        if status == 200 {
+            guard range == nil else { throw Problem.incomplete }
+            if let previous,previous.length != received {
+                // Only an independently framed full replacement may change
+                // the old length. A missing validator is not a new entity.
+                guard changed,declared != nil || expected >= 0 else { throw Problem.incomplete }
+            }
+            return received
+        }
+        guard status == 206,let bytes = try? ChunkRange.parse(range,offset:offset,bytes:received),
+              bytes.last <= upper else { throw Problem.incomplete }
+        if let previous {
+            if changed { throw Problem.changed }
+            guard previous.entity == entity,previous.length == bytes.total else { throw Problem.incomplete }
+        }
+        return bytes.total
+    }
+
+    // A complete-looking .m4s can contain a readable moov and a short mdat.
+    // Inspect only ISO BMFF top-level boundaries and flat segment indexes.
+    // Unrecognized formats, I/O errors and open-ended boxes are not proof of
+    // truncation. Leave those to AVFoundation's existing track validation.
+    private static func number(_ bytes:[UInt8],_ start:Int,_ count:Int) -> UInt64 {
+        bytes[start..<(start+count)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+    }
+    private static func shortIndex(_ bytes:[UInt8],remaining:UInt64) -> Bool {
+        guard bytes.count >= 24,bytes[0] <= 1 else { return false }
+        let wide = bytes[0] == 1
+        let end = wide ? 28 : 20
+        guard bytes.count >= end + 4 else { return false }
+        let entries = Int(number(bytes,end+2,2))
+        guard entries > 0,bytes.count == end + 4 + entries * 12 else { return false }
+        let offset = number(bytes,wide ? 20 : 16,wide ? 8 : 4)
+        var required:UInt64 = 0
+        for index in 0..<entries {
+            let reference = number(bytes,end+4+index*12,4)
+            guard reference > 0,reference < 0x80000000 else { return false }
+            required += reference
+        }
+        return offset > remaining || required > remaining - offset
+    }
+    static func truncated(total:Int64,read:(UInt64,Int) throws -> Data) rethrows -> Bool {
+        guard total >= 8,total <= maximum else { return false }
+        let length = UInt64(total)
+        var cursor:UInt64 = 0
+        for _ in 0..<512 {
+            let remaining = length - cursor
+            guard remaining >= 8 else { break }
+            let head = Array(try read(cursor,16))
+            guard head.count >= 8 else { break }
+            let type = String(decoding:head[4..<8],as:UTF8.self)
+            guard ["ftyp","styp","sidx","moov","moof","mdat","free","skip","wide","emsg","prft","mfra","uuid"].contains(type) else { break }
+            var size = number(head,0,4)
+            if size == 0 { break }
+            let header:UInt64 = size == 1 ? 16 : 8
+            if size == 1 {
+                guard head.count >= 16 else { return remaining < 16 }
+                size = number(head,8,8)
+            }
+            guard size >= header else { break }
+            if size > remaining { return true }
+            if type == "sidx",size <= 1_048_576 {
+                let count = Int(size-header)
+                let index = Array(try read(cursor+header,count))
+                if index.count == count,shortIndex(index,remaining:remaining-size) { return true }
+            }
+            cursor += size
+        }
+        return false
+    }
+}
+
 struct CacheIdentity:Codable,Equatable {
     let path:String
     let entity:String
@@ -141,6 +231,9 @@ struct CacheInventory: Codable,Sendable {
     var audioLabel:String?
     var codecLabel:String?
     var videoQuality:Int?
+    // Optional for downloads made before per-track lengths were recorded.
+    var videoTrackBytes:Int64?
+    var audioTrackBytes:Int64?
     var availableCaptions:[CaptionTrack] {
         guard captions else { return [] }
         return captionTracks ?? [.legacy]

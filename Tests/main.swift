@@ -15138,5 +15138,55 @@ private func checkNetworkStartupQuality() {
 }
 checkNetworkStartupQuality()
 
+
+
+func checkPartialMediaCache973() {
+    typealias Boundary = CachedMediaBoundary
+    let prior = CacheIdentity(path:"/v.m4s",entity:"v1",length:120)
+    func result(_ status:Int,_ bytes:Int64,_ expected:Int64,_ raw:String?,_ range:String?,
+                _ old:CacheIdentity? = nil,_ tag:String = "v1",_ coding:String? = nil) -> Int64? {
+        try? Boundary.total(status:status,declared:raw,expected:expected,received:bytes,range:range,
+                            encoding:coding,offset:old == nil ? 0 : 60,upper:119,previous:old,entity:tag)
+    }
+    check(result(200,94,100,"100",nil) == nil && result(200,94,-1,"100",nil) == nil,
+          "early EOF rejects both URLSession and raw declared lengths")
+    check(result(200,100,100,"100",nil) == 100 && result(200,100,-1,nil,nil) == 100,
+          "complete and independently unknown lengths preserve EOF semantics")
+    check(result(200,60,60,"60",nil,prior) == nil && result(200,60,-1,nil,nil,prior,"") == nil,
+          "ignored Range cannot shrink a known entity")
+    check(result(200,60,60,"60",nil,prior,"v2") == 60 && result(200,60,-1,nil,nil,prior,"v2") == nil,
+          "a new shorter entity needs a framed full replacement")
+    check(result(200,60,60,"60","bytes 0-59/120") == nil && result(200,60,60,"60",nil,nil,"v1","gzip") == nil,
+          "reject ambiguous whole replies and compressed range bytes")
+    check(result(206,60,-1,nil,"bytes 60-119/120",prior) == 120 &&
+          result(206,58,-1,nil,"bytes 60-119/120",prior) == nil,
+          "range end is independently checked without Content-Length")
+    check(result(206,40,40,"40","bytes 60-99/100",prior) == nil &&
+          result(206,60,60,"60","bytes 60-119/120",prior,"v2") == nil,
+          "a resume cannot change the total or mix independent validators")
+    check(result(206,121,121,"121","bytes 0-120/130") == nil,"enforce the requested upper bound")
+    func cut(_ bytes:[UInt8]) -> Bool {
+        Boundary.truncated(total:Int64(bytes.count)) { offset,count in
+            Data(bytes.dropFirst(Int(offset)).prefix(count))
+        }
+    }
+    let ftyp:[UInt8] = [0,0,0,8] + Array("ftyp".utf8)
+    let mdat:[UInt8] = [0,0,0,12] + Array("mdat".utf8)
+    let full = ftyp + mdat + [1,2,3,4]
+    check(!cut(full) && cut(Array(full.dropLast())),"known mdat extends past a shortened recorded total")
+    let large:[UInt8] = [0,0,0,1] + Array("mdat".utf8) + [0,0,0,0,0,0,0,18]
+    check(cut(ftyp + large) && !cut(ftyp + large + [3,4]),"extended box boundaries are honored")
+    let open:[UInt8] = [0,0,0,0] + Array("mdat".utf8)
+    check(!cut(ftyp + open + [1,2]) && !cut(Array("fLaCexample".utf8)),
+          "unknown codecs and open-ended boxes are not false positives")
+    let index:[UInt8] = [0,0,0,44] + Array("sidx".utf8)
+    var body = [UInt8](repeating:0,count:36)
+    body[23] = 1
+    body[27] = 12
+    check(cut(ftyp + index + body) && !cut(ftyp + index + body + mdat + [1,2,3,4]),
+          "a complete moov or sidx alone does not prove all referenced fragments arrived")
+}
+checkPartialMediaCache973()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

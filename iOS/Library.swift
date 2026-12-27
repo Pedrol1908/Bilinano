@@ -15,15 +15,16 @@ extension SavedVideo {
     var video: URL { folder.appendingPathComponent("video.mp4") }
     var audio: URL? { separateAudio ? folder.appendingPathComponent("audio.m4a") : nil }
     var playableFiles:Bool {
-        func readable(_ file:URL) -> Bool {
+        func readable(_ file:URL,expected:Int64?) -> Bool {
             let manager = FileManager.default
             guard manager.isReadableFile(atPath:file.path),
                   let attrs = try? manager.attributesOfItem(atPath:file.path),
                   (attrs[.type] as? FileAttributeType) == .typeRegular,
                   let bytes = attrs[.size] as? NSNumber else { return false }
-            return bytes.int64Value > 0
+            return bytes.int64Value > 0 && (expected == nil || bytes.int64Value == expected)
         }
-        return CacheJob.valid(item) && readable(video) && (audio.map(readable) ?? true)
+        return CacheJob.valid(item) && readable(video,expected:resources?.videoTrackBytes) &&
+            (audio.map { readable($0,expected:resources?.audioTrackBytes) } ?? true)
     }
 }
 

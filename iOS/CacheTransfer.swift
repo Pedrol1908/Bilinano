@@ -34,6 +34,7 @@ enum CacheTransfer {
         let session = URLSession(configuration:config)
         defer { session.invalidateAndCancel() }
         var count = try await transfer(video.urls,dir.appendingPathComponent("video.mp4"),session:session,kind:.video,update:update)
+        let videoBytes = count
         var audio = streams.selection(preference.audio).sound
         if let track = audio {
             let target = dir.appendingPathComponent("audio.m4a")
@@ -53,6 +54,12 @@ enum CacheTransfer {
         resources.audioLabel = audio?.label
         resources.codecLabel = VideoCodec.family(video.codec)?.title
         resources.videoQuality = video.id
+        resources.videoTrackBytes = videoBytes
+        resources.audioTrackBytes = audio == nil ? nil : count - videoBytes
+        guard size(dir.appendingPathComponent("video.mp4")) == videoBytes,
+              audio == nil || size(dir.appendingPathComponent("audio.m4a")) == count - videoBytes else {
+            throw Failure("缓存轨道长度已变化，稍后将重新核对",DownloadRetry.transient)
+        }
         let saved = streams.cacheMetadata(job.item)
         return SavedVideo(item:saved,separateAudio:audio != nil,bytes:count + resources.size,resources:resources)
     }
@@ -297,6 +304,30 @@ enum CacheTransfer {
         let rules = PaiRules.active(scope:"danmaku")
         return try Danmaku.parse(Data(contentsOf:file),weighted:weighted).compactMap { rules.transform($0) }
     }
+    private static func truncated(_ file:URL,bytes:Int64) -> Bool {
+        guard let reader = try? FileHandle(forReadingFrom:file) else { return false }
+        defer { try? reader.close() }
+        return (try? CachedMediaBoundary.truncated(total:bytes) { offset,count in
+            try reader.seek(toOffset:offset)
+            return try reader.read(upToCount:count) ?? Data()
+        }) ?? false
+    }
+    // Legacy installed copies are read-only. Revalidate the selected part
+    // off the render path, never remove files or silently fetch online.
+    static func completeLegacyTracks(_ copy:SavedVideo) -> Bool {
+        func complete(_ file:URL,_ verified:Int64?) -> Bool {
+            let actual = size(file)
+            guard actual > 0 else { return false }
+            if let verified { return actual == verified }
+            let sidecar = file.appendingPathExtension("json")
+            if (1...65536).contains(size(sidecar)),let data = try? Data(contentsOf:sidecar),
+               let identity = try? JSONDecoder().decode(CacheIdentity.self,from:data),
+               identity.length <= CachedMediaBoundary.maximum,actual < identity.length { return false }
+            return !truncated(file,bytes:actual)
+        }
+        guard complete(copy.video,copy.resources?.videoTrackBytes) else { return false }
+        return copy.audio.map { complete($0,copy.resources?.audioTrackBytes) } ?? true
+    }
     private static func transfer(_ candidates:[URL],_ target:URL,session:URLSession,kind:AVMediaType,
                                  update:@escaping @MainActor @Sendable (String,Int64,Int64) -> Void) async throws -> Int64 {
         var lastError:Error = Failure("未取得可用媒体地址")
@@ -318,10 +349,15 @@ enum CacheTransfer {
         let meta = target.appendingPathExtension("json")
         var identity = (try? Data(contentsOf:meta)).flatMap { try? JSONDecoder().decode(CacheIdentity.self,from:$0) }
         var offset = size(target)
-        if identity?.resume(url,bytes:offset) != true {
-            offset = 0; identity = nil
-            if manager.fileExists(atPath:target.path) { try manager.removeItem(at:target) }
+        // The pending file and its metadata can agree on a shortened EOF.
+        // Forget both in memory and stage the new response before replacing
+        // the partial file. Never re-download a valid completed track.
+        if identity?.resume(url,bytes:offset) != true ||
+            (identity?.length == offset && truncated(target,bytes:offset)) {
+            offset = 0
+            identity = nil
         }
+        var restarted = false
         await update(title,offset,identity?.length ?? 0)
         while offset == 0 || offset < (identity?.length ?? 0) {
             try Task.checkCancellation()
@@ -342,29 +378,46 @@ enum CacheTransfer {
             defer { try? manager.removeItem(at:temp) }
             try Task.checkCancellation()
             let received = size(temp)
-            guard let http = reply as? HTTPURLResponse, http.url?.scheme == "https", received > 0,
+            guard let http = reply as? HTTPURLResponse, http.url?.scheme == "https",
                   [200,206].contains(http.statusCode), http.mimeType?.hasPrefix("text/") != true,
-                  http.mimeType?.contains("json") != true,
-                  http.expectedContentLength < 0 || received == http.expectedContentLength
+                  http.mimeType?.contains("json") != true
             else { throw Failure(title + "分段响应无效，请检查网络或重试") }
             let etag = http.value(forHTTPHeaderField:"ETag") ?? ""
             let entity = (!etag.hasPrefix("W/") && !etag.isEmpty) ? etag : (http.value(forHTTPHeaderField:"Last-Modified") ?? "")
             let total:Int64
-            if http.statusCode == 200 {
-                offset = 0; identity = nil; total = received
-            } else {
-                let bytes = try ChunkRange.parse(http.value(forHTTPHeaderField:"Content-Range"),offset:offset,bytes:received)
-                total = bytes.total
-                if let active = identity,active.length != total || active.entity != entity {
-                    try? manager.removeItem(at:meta)
-                    throw Failure("媒体版本已变化，请重试以重新下载",DownloadRetry.transient)
-                }
+            do {
+                total = try CachedMediaBoundary.total(status:http.statusCode,
+                    declared:http.value(forHTTPHeaderField:"Content-Length"),expected:http.expectedContentLength,
+                    received:received,range:http.value(forHTTPHeaderField:"Content-Range"),
+                    encoding:http.value(forHTTPHeaderField:"Content-Encoding"),
+                    offset:offset,upper:upper,previous:identity,entity:entity)
+            } catch CachedMediaBoundary.Problem.changed where !restarted {
+                // One bounded restart for a real entity change. Never mix
+                // representations or erase the old prefix on a failed request.
+                restarted = true
+                offset = 0
+                identity = nil
+                continue
+            } catch {
+                throw Failure(title + "响应提前结束或分段长度不符，已保留原断点",DownloadRetry.transient)
             }
+            if http.statusCode == 200 { offset = 0 }
             if offset == 0 {
-                if manager.fileExists(atPath:target.path) { try manager.removeItem(at:target) }
-                identity = CacheIdentity(path:url.path,entity:entity,length:total)
-                try JSONEncoder().encode(identity).write(to:meta,options:.atomic)
-                try manager.moveItem(at:temp,to:target)
+                if total == received,truncated(temp,bytes:received) {
+                    throw Failure(title + "文件未接收完整，已保留原断点",DownloadRetry.transient)
+                }
+                try Task.checkCancellation()
+                let fresh = CacheIdentity(path:url.path,entity:entity,length:total)
+                let record = try JSONEncoder().encode(fresh)
+                // Only pending-<media> paths reach this writer. Drop stale
+                // metadata before replacing bytes so an interrupted commit
+                // can never attach old validators to the new representation.
+                if manager.fileExists(atPath:meta.path) { try manager.removeItem(at:meta) }
+                if manager.fileExists(atPath:target.path) {
+                    _ = try manager.replaceItemAt(target,withItemAt:temp)
+                } else { try manager.moveItem(at:temp,to:target) }
+                try record.write(to:meta,options:.atomic)
+                identity = fresh
             } else {
                 let chunk = try Data(contentsOf:temp,options:.mappedIfSafe)
                 let output = try FileHandle(forWritingTo:target)
@@ -379,6 +432,9 @@ enum CacheTransfer {
             await update(title,offset,total)
         }
         try Task.checkCancellation()
+        guard identity?.length == offset,size(target) == offset,!truncated(target,bytes:offset) else {
+            throw Failure(title + "分段未到媒体索引末尾，重试将重新获取该轨道",DownloadRetry.transient)
+        }
         do {
             let media = AVURLAsset(url:target)
             let tracks = try await media.loadTracks(withMediaType:kind)

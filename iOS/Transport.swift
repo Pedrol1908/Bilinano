@@ -3492,7 +3492,10 @@ private final class StereoTap {
         return OfflineParts.listenPosition(from:source,to:target,seconds:clock,duration:duration)
     }
     private nonisolated static func checkedParts(_ item:Media,stored:[SavedVideo]) async -> [Media] {
-        OfflineParts.queue(item,stored:stored) { !Task.isCancelled && $0.playableFiles }
+        OfflineParts.queue(item,stored:stored) { copy in
+            !Task.isCancelled && copy.playableFiles &&
+                (copy.id != item.key || CacheTransfer.completeLegacyTracks(copy))
+        }
     }
     // OfflineVideoPlayerScreen rebuilds on completion as well as on entry.
     // Keep file I/O out of rendering and reject stale scans after an account,
@@ -3731,7 +3734,7 @@ private final class StereoTap {
             stage = "offline"
             let rows = try await playableParts(input,library:library)
             guard !rows.isEmpty,let copy = library.stored.first(where:{ $0.id == input.key && $0.playableFiles }) else {
-                throw Failure(CacheJob.canPlayOnline(input) ? "离线文件缺失，可保留缓存并改用在线播放" : "离线文件缺失，请检查缓存")
+                throw Failure(CacheJob.canPlayOnline(input) ? "离线文件缺失或不完整，可保留缓存并改用在线播放" : "离线文件缺失或不完整，已保留原文件")
             }
             localCopy = copy
             if !audioOnly {
