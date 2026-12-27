@@ -495,6 +495,8 @@
 
 - 按 PortraitVideoPager.initialStartPositionMs、onExitSnapshot 和 VideoDetailPortraitOverlayAdapter，竖屏翻回、进入详情和独立播放器返回都保留小数秒。交接时优先读主播放器的进度，正在定位时保留目标。重建时只在同账号会话、BV 和已确认的 CID 上使用精确进度。把原先三个只期望整数秒的场景改为断言原始值。
 
+- 对照 VideoNoteSection 和 PiliVideoContentActions 的时间点操作。当前分 P 跳转复用播放进度控制，其他分 P 需确认，并按笔记 CID 重新匹配选集。切账号、投屏或离开原播放会话后旧入口失效。编辑中的草稿沿用当前账号的临时保存。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

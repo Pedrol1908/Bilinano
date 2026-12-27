@@ -132,6 +132,45 @@ struct VideoNoteDraftState:Sendable {
     }
 }
 
+// PiliVideoContentActions.buildPiliVideoNoteTimestamp and VideoNoteTimestampChips.
+// A tag's label and page index are presentation data. The CID owns the time,
+// including when two parts have the same timestamp or the pages are reordered.
+enum VideoNotePlayback {
+    struct Session:Equatable,Sendable {
+        let scope:HistoryScope
+        let playback:UUID
+        let detail,receiver:UUID?
+        let aid:Int
+        let bv:String
+        let cid:Int
+    }
+    enum Destination:Equatable,Sendable {
+        case current(seconds:Int)
+        case part(cid:Int,number:Int,seconds:Int)
+    }
+    static func stamp(cid:Int,pages:[Int],seconds:Int) -> VideoNoteStamp? {
+        guard cid > 0 else { return nil }
+        let index = pages.firstIndex(of:cid)
+        guard pages.isEmpty || index != nil else { return nil }
+        let time = max(0,seconds)
+        return VideoNoteStamp(seconds:time,cid:cid,index:index ?? 0,cidCount:max(1,pages.count),
+                              label:VideoNote.stamp(time))
+    }
+    static func destination(_ stamp:VideoNoteStamp,current:Int,duration:Double,parts:[Part]) -> Destination? {
+        guard current > 0,stamp.cid > 0,stamp.seconds >= 0 else { return nil }
+        if stamp.cid == current {
+            guard VideoSummaryPolicy.target(stamp.seconds,duration:duration) != nil else { return nil }
+            return .current(seconds:stamp.seconds)
+        }
+        guard parts.contains(where:{ $0.id == current }),
+              let index = parts.firstIndex(where:{ $0.id == stamp.cid }),
+              parts.lastIndex(where:{ $0.id == stamp.cid }) == index,
+              stamp.seconds < parts[index].duration else { return nil }
+        let part = parts[index]
+        return .part(cid:part.id,number:part.number > 0 ? part.number : index + 1,seconds:stamp.seconds)
+    }
+}
+
 enum VideoNoteEditor {
     // hasVideoNoteBodyContent: a timestamp alone already counts as content.
     static func hasBody(_ document: VideoNoteDocument) -> Bool {

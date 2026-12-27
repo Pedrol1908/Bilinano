@@ -12,6 +12,14 @@ struct VideoNoteSheet: View {
     var draftInput:VideoNoteDraftInput? = nil
     var onDraftApplied:(UUID) -> Void = { _ in }
     var timestampProvider:(() -> VideoNoteStamp?)? = nil
+    @State private var playback:VideoNotePlayback.Session?
+    @State private var jump:Jump?
+    private struct Jump:Identifiable {
+        let id = UUID()
+        let index:Int
+        let stamp:VideoNoteStamp
+        let destination:VideoNotePlayback.Destination?
+    }
     @State private var edits = VideoNoteDraftState()
     @State private var summaryToken = UUID()
     @State private var latest:FrameNotePolicy.Baseline?
@@ -172,6 +180,19 @@ struct VideoNoteSheet: View {
             }
             .task(id:retry) { await load() }
             .sheet(item:$noteDetail) { note in PublicNoteDetail(note:note) }
+            .alert(item:$jump) { request in
+                if case let .part(_,number,seconds)? = request.destination {
+                    let text = dirty || unverified
+                        ? "将关闭编辑器，未保存的内容会暂存在本次登录会话中。"
+                        : "将关闭编辑器并切换至对应分 P。"
+                    return Alert(title:Text("跳转到 P\(number) · \(VideoNote.stamp(seconds))？"),
+                        message:Text(text),primaryButton:.default(Text("跳转")) { follow(request) },
+                        secondaryButton:.cancel(Text("取消")))
+                }
+                return Alert(title:Text("暂时无法跳转"),
+                    message:Text("请确认分 P 仍可播放、时间点在视频时长内，并且播放设备没有变化。"),
+                    dismissButton:.default(Text("知道了")))
+            }
         }
         .interactiveDismissDisabled(saving || removing)
         .onDisappear { finishEdit() }
@@ -194,14 +215,61 @@ struct VideoNoteSheet: View {
         if editor.blocks.indices.contains(index) {
             switch editor.blocks[index] {
             case .stamp(let row):
-                let validPart = row.cidCount > 1 && row.index >= 0 && row.index < row.cidCount
-                Label((validPart ? "P\(row.index + 1) · " : "") + "[" + row.label + "]",systemImage:"clock")
+                Button {
+                    selectStamp(row,at:index)
+                } label: {
+                    HStack {
+                        Label(stampTitle(row),systemImage:"clock")
+                        Spacer()
+                        Image(systemName:"play.circle").accessibilityHidden(true)
+                    }
+                }
+                .accessibilityIdentifier("note-jump-\(index)")
+                .accessibilityHint("跳到对应时间点。切换分 P 前会请求确认。")
             case .text(_):
                 TextField("正文", text: textBinding(index), axis: .vertical).lineLimit(1...6)
             case .quote(_):
                 TextField("引用", text: textBinding(index), axis: .vertical).lineLimit(1...6)
             }
         }
+    }
+
+    private func stampTitle(_ stamp:VideoNoteStamp) -> String {
+        var prefix = ""
+        if let engine = library.activeVideo,engine.videoNoteSession(for:item) == playback,playback != nil,
+           engine.parts.count > 1,let position = engine.parts.firstIndex(where:{ $0.id == stamp.cid }) {
+            let part = engine.parts[position]
+            prefix = "P\(part.number > 0 ? part.number : position + 1) · "
+        } else if stamp.cidCount > 1,stamp.index >= 0,stamp.index < stamp.cidCount {
+            prefix = "P\(stamp.index + 1) · "
+        }
+        return prefix + "[" + stamp.label + "]"
+    }
+
+    private func selectStamp(_ stamp:VideoNoteStamp,at index:Int) {
+        guard current,phase == .active,!saving,!removing,!refreshing,
+              editor.blocks.indices.contains(index),editor.blocks[index] == .stamp(stamp) else { return }
+        var destination:VideoNotePlayback.Destination?
+        if let playback,let engine = library.activeVideo,engine.videoNoteSession(for:item) == playback {
+            destination = VideoNotePlayback.destination(stamp,current:playback.cid,
+                duration:engine.surfaceDuration,parts:engine.parts)
+        }
+        let request = Jump(index:index,stamp:stamp,destination:destination)
+        if case .current? = destination { follow(request) }
+        else { jump = request }
+    }
+
+    private func follow(_ request:Jump) {
+        guard current,phase == .active,!saving,!removing,!refreshing,
+              editor.blocks.indices.contains(request.index),editor.blocks[request.index] == .stamp(request.stamp) else { return }
+        guard let playback,let destination = request.destination,let engine = library.activeVideo,
+              engine.followVideoNote(request.stamp,item:item,session:playback,destination:destination) else {
+            jump = Jump(index:request.index,stamp:request.stamp,destination:nil)
+            return
+        }
+        // The note belongs to the AV, not an individual part. Keep its draft
+        // and undo metadata so the editor can resume on the destination CID.
+        stopEditing()
     }
 
     private func textBinding(_ index: Int) -> Binding<String> {
@@ -226,11 +294,14 @@ struct VideoNoteSheet: View {
         guard current,item.cid > 0 else { return }
         let stamp:VideoNoteStamp
         if let timestampProvider {
-            guard let position = timestampProvider(),position.cid == item.cid else {
+            guard let playback,let engine = library.activeVideo,engine.videoNoteSession(for:item) == playback,
+                  let position = timestampProvider(),position.cid == item.cid,
+                  let captured = VideoNotePlayback.stamp(cid:position.cid,pages:engine.parts.map(\.id),
+                                                         seconds:position.seconds) else {
                 issue = "当前播放位置不可用，请稍后再试。"
                 return
             }
-            stamp = position
+            stamp = captured
         } else if let frameDraft { stamp = frameDraft.stamp }
         else {
             let seconds = max(0,time)
@@ -266,6 +337,7 @@ struct VideoNoteSheet: View {
             return
         }
         lease = key
+        playback = library.activeVideo?.videoNoteSession(for:item)
         let unsaved = registry.edits.draft(key)
         do {
             let remote = try await Service.shared.privateNoteSnapshot(key)

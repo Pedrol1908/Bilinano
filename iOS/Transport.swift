@@ -1136,6 +1136,37 @@ private final class StereoTap {
             self.refreshTelevisionRemote()
         }
     }
+    func videoNoteSession(for item:Media) -> VideoNotePlayback.Session? {
+        guard let library,library.ready,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id,let source,!audioOnly,!live,!offline,
+              source.aid > 0,source.aid == item.aid,source.bv == item.bv,
+              source.cid > 0,source.cid == item.cid else { return nil }
+        return .init(scope:historyScope,playback:iteration,detail:seat.detail,receiver:dlna.sessionID,
+                     aid:source.aid,bv:source.bv,cid:source.cid)
+    }
+    func followVideoNote(_ stamp:VideoNoteStamp,item:Media,session:VideoNotePlayback.Session,
+                         destination:VideoNotePlayback.Destination) -> Bool {
+        guard UIApplication.shared.applicationState == .active,videoNoteSession(for:item) == session,
+              let library,let source,ready,!busy,error == nil,!controlsLocked,!storySwitching,storyPrompt == nil,
+              !interruption.active,displacedIntent == nil,partPhase == .idle,
+              !inPictureInPicture,!requestingPicture,!dlna.busy,
+              VideoNotePlayback.destination(stamp,current:source.cid,duration:surfaceDuration,parts:parts) == destination
+        else { return false }
+        switch destination {
+        case .current(let seconds):
+            guard surfaceSeekable else { return false }
+            surfaceSeek(Double(seconds),session:session.receiver)
+        case .part(let cid,_,let seconds):
+            // Use the regular part preparation path, including the local
+            // copy fallback. Never seek the outgoing CID or change a cast.
+            guard partOrigin != nil,let detail = videoDetailSnapshot,
+                  detail.media.bv == session.bv,detail.parts.contains(where:{ $0.id == cid }) else { return false }
+            start(source,library:library,jump:seconds,part:cid,continuing:true,selectedEpisode:true)
+        }
+        return true
+    }
+
     func surfaceSeek(_ seconds:Double,session:UUID?) {
         guard seconds.isFinite,session == dlna.sessionID,!dlna.busy else { return }
         guard let session else { seek(seconds); return }

@@ -22357,5 +22357,62 @@ private func checkPortraitCursor7b() {
 }
 checkPortraitCursor7b()
 
+// PiliVideoContentActionsTest / VideoNoteTimestampRoundTripTest.
+private func checkVideoNotePlayback7b() {
+    typealias P = VideoNotePlayback
+    let pages = [Part(id:101,title:"开篇",duration:90),Part(id:202,title:"后篇",duration:66)]
+    let cids = pages.map(\.id)
+    guard let first = P.stamp(cid:101,pages:cids,seconds:65),let next = P.stamp(cid:202,pages:cids,seconds:65) else {
+        check(false,"capture both known note owners")
+        return
+    }
+    check(next == VideoNoteStamp(seconds:65,cid:202,index:1,cidCount:2,label:"01:05"),
+          "a note captures the actual zero-based page and cid")
+    check(P.stamp(cid:0,pages:[],seconds:0) == nil && P.stamp(cid:-1,pages:[],seconds:0) == nil &&
+          P.stamp(cid:303,pages:cids,seconds:1) == nil,"unknown CIDs cannot inherit a different page")
+    check(P.stamp(cid:202,pages:[],seconds:Int.min) == VideoNoteStamp(seconds:0,cid:202,index:0,cidCount:1,label:"00:00"),
+          "a positive CID keeps ownership when no pages are loaded")
+    let document = VideoNoteDocument(title:"伴读",blocks:[
+        .text(.init(text:"标题",bold:true)),.stamp(first),.quote(.init(text:"原文")),.stamp(next)
+    ])
+    let decoded = VideoNoteCodec.decode(title:document.title,content:VideoNoteCodec.encode(document).content)
+    let stamps:[VideoNoteStamp] = decoded.blocks.compactMap { if case .stamp(let row) = $0 { return row }; return nil }
+    check(stamps == [first,next],"formatted notes keep identical time labels attached to different parts")
+    check(P.destination(first,current:101,duration:90,parts:pages) == .current(seconds:65) &&
+          P.destination(next,current:101,duration:90,parts:pages) == .part(cid:202,number:2,seconds:65),
+          "identical times select the local clock and the other part independently")
+    check(P.destination(next,current:101,duration:90,parts:Array(pages.reversed())) == .part(cid:202,number:1,seconds:65),
+          "an old page index cannot redirect the same CID after reordering")
+    check(P.destination(next,current:101,duration:90,parts:[pages[0]]) == nil &&
+          P.destination(next,current:101,duration:90,parts:pages + [pages[1]]) == nil &&
+          P.destination(next,current:303,duration:90,parts:pages) == nil,"never guess deleted, ambiguous or foreign pages")
+    var outside = next
+    outside.seconds = 66
+    check(P.destination(outside,current:101,duration:90,parts:pages) == nil &&
+          P.destination(first,current:101,duration:65,parts:pages) == nil &&
+          P.destination(first,current:101,duration:.nan,parts:pages) == nil,
+          "a jump must fit the destination duration, not the outgoing part")
+    outside.seconds = -1
+    check(P.destination(outside,current:101,duration:90,parts:pages) == nil,"bad tag values cannot rewind a different part")
+    let scope = HistoryScope(primary:7),id = UUID(),receiver = UUID()
+    let opened = P.Session(scope:scope,playback:id,detail:nil,receiver:nil,aid:42,bv:"BVnote",cid:101)
+    check(opened != P.Session(scope:scope,playback:id,detail:nil,receiver:receiver,aid:42,bv:"BVnote",cid:101) &&
+          opened != P.Session(scope:scope,playback:UUID(),detail:nil,receiver:nil,aid:42,bv:"BVnote",cid:101),
+          "an old note dialog cannot seek a new cast or replay of the same part")
+    var drafts = FrameNotePolicy.Sessions()
+    let source = UUID(),target = UUID()
+    guard let key = FrameNotePolicy.Key(scope:scope,aid:42),drafts.acquire(key,owner:source) else {
+        check(false,"note editing must acquire a single AV lease")
+        return
+    }
+    drafts.finish(key,owner:source,draft:.init(baseline:.empty,editor:document,last:nil,fromSummary:false,
+                                             state:VideoNoteDraftState(document)))
+    check(drafts.acquire(key,owner:target) && drafts.draft(key)?.editor == document,
+          "dismissal before crossing parts preserves the pending AV note with both tags")
+    drafts.finish(key,owner:source,draft:nil)
+    check(drafts.owns(key,owner:target) && drafts.draft(key)?.editor == document,"late dismissal cannot erase the next part's draft")
+}
+checkVideoNotePlayback7b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
