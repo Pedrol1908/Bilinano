@@ -14139,5 +14139,27 @@ func checkSponsorInsight950() {
 }
 checkSponsorInsight950()
 
+
+
+func checkSponsorDaily951() {
+    var config = SponsorBlockConfig()
+    var calendar = Calendar(identifier:.gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT:0)!
+    let now = Date(timeIntervalSince1970:86400+3600)
+    let item = Media(Wire(["bvid":"BV1234567890","cid":15,"title":"示例"]))!
+    let row = SponsorSegment(start:2,end:32,category:"sponsor",action:"skip",uuid:"daily")
+    let record = SponsorInsight.Record(item:item,row:row,automatic:true,stamp:88_000_000)
+    let stats = SponsorInsight.Summary([record],now:now,calendar:calendar)
+    check(SponsorInsight.Daily.notification(config:config,summary:stats) == nil,"disabled by default")
+    config.dailySummaryNotificationEnabled = true
+    config.dailySummaryNotificationPrefix = "今日跳过"
+    check(SponsorInsight.Daily.notification(config:config,summary:stats)?.body == "今日跳过 1 次，累计 30 秒","daily count and time")
+    check(SponsorInsight.Daily.notification(config:config,summary:.init([],now:now,calendar:calendar)) == nil,"never schedule empty")
+    check(SponsorInsight.Daily.example(" ").body.contains("30 秒"),"no real records for test")
+    check(SponsorInsight.Daily.date(60,now:now,calendar:calendar) == nil,"do not post yesterday's summary tomorrow")
+    check(SponsorInsight.Daily.date(nil,now:now,calendar:calendar)?.timeIntervalSince(now) == 20*3600,"local 21:00 default")
+}
+checkSponsorDaily951()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

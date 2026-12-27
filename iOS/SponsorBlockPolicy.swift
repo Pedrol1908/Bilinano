@@ -146,6 +146,9 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     var markerMode: String?
     var skipToast: Bool?
     var feedBadgeEnabled: Bool?
+    var dailySummaryNotificationEnabled:Bool?
+    var dailySummaryNotificationPrefix:String?
+    var dailySummaryMinute:Int?
     var localAutoDetectEnabled: Bool?
     var localDetectChaptersEnabled: Bool?
     var localDetectAiSummaryEnabled: Bool?

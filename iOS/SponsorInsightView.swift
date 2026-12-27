@@ -63,6 +63,7 @@ struct SponsorInsightView:View {
             guard context == scope else { return }
             do {
                 try await SponsorInsightStore.shared.clear(context)
+                library.didClearSponsorInsights(context)
                 if context == scope { data = []; expanded = false }
             } catch { if context == scope { problemText = error.localizedDescription } }
         }

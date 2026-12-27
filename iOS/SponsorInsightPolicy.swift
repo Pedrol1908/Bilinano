@@ -39,6 +39,29 @@ enum SponsorInsight {
         if seconds < 60 { return "\(seconds) 秒" }
         return "\(seconds/60) 分" + (seconds%60 == 0 ? "" : String(format:" %02d 秒",seconds%60))
     }
+    struct Daily:Equatable,Sendable {
+        static let defaultPrefix = "今日空降助手已帮你节省"
+        let title,body:String
+        static func text(_ prefix:String?,count:Int,saved:Int) -> String {
+            let head = (prefix ?? "").trimmed.or(defaultPrefix)
+            return String(head.prefix(80)) + " \(count) 次，累计 " + duration(saved)
+        }
+        static func example(_ prefix:String?) -> Self {
+            Self(title:"空降助手测试通知",body:text(prefix,count:1,saved:30_000))
+        }
+        static func notification(config:SponsorBlockConfig,summary:Summary) -> Self? {
+            guard config.dailySummaryNotificationEnabled == true,summary.today.count > 0 else { return nil }
+            return Self(title:"空降助手今日汇总",body:text(config.dailySummaryNotificationPrefix,
+                                                  count:summary.today.count,saved:summary.today.saved))
+        }
+        static func minute(_ value:Int?) -> Int { min(1439,max(0,value ?? 21*60)) }
+        static func date(_ value:Int?,now:Date,calendar:Calendar = .current) -> Date? {
+            let time = minute(value)
+            guard let target = calendar.date(bySettingHour:time/60,minute:time%60,second:0,of:now),
+                  target > now,calendar.isDate(target,inSameDayAs:now) else { return nil }
+            return target
+        }
+    }
     struct Stat:Identifiable {
         let id:String
         let count,videos,saved:Int

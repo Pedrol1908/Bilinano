@@ -2912,5 +2912,12 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockInsightPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockInsightSection.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt"
+  ],
+  "SponsorBlockPolicy.swift SponsorInsightPolicy.swift SponsorInsightView.swift SponsorDaily.swift SponsorBlockSettings.swift Library.swift App.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockInsightPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockInsightSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockDailySummaryWorker.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt"
   ]
 }

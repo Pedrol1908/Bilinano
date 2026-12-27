@@ -118,6 +118,9 @@ private struct Shelf: Codable {
     private var shelfName: String { "library-\(account?.id ?? 0).json" }
     private(set) var historyScope = HistoryScope()
     private(set) var sponsorInsightRevision:UInt = 0
+    func didClearSponsorInsights(_ context:HistoryScope) {
+        if context == historyScope { sponsorInsightRevision &+= 1 }
+    }
     func recordSponsorSkip(_ item:Media,row:SponsorSegment,automatic:Bool,scope:HistoryScope) {
         let prefs = UserDefaults.standard
         guard scope.accepts(historyScope,loggedIn:account?.id),!privacy.locked,

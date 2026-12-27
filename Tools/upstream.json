@@ -347,6 +347,7 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt": "46d2015ae5b63159c0a6a9a99bc37c68451cec243ac8cc751dbbd10af44d315b",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt": "84cdff39ab0f3a3f7cce3cdafdc03c5175dcfc943e6565269e9a589b0204eda5",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockConfigStore.kt": "86bbdfad863b8ab5a1e363e2c224341c0c01b8288313320d92f10b8e1aa9dad5",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockDailySummaryWorker.kt": "f1af9d271b37468a94d11b145d1fab8a842f971f6006385692a1ef7638741a3f",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockInsightPolicy.kt": "1aa0de2880258a836ecd552b302a3cd09c2e33df39f310a35438a4bf635f397e",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockInsightSection.kt": "dfe12da4751a8606e7428b1202b2f8281abd559d9ec9d2f1125175b36ff2e58d",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt": "3e14452662727ca3d9d6a009b9f9c6f1958f271d9773566b04b45f4d09be9af0",
