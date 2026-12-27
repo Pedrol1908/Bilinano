@@ -803,8 +803,11 @@ extension Service {
         let (file,response) = try await client.download(for:request)
         defer { try? FileManager.default.removeItem(at:file) }
         try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, let final = response.url, CaptionTrack.trusted(final),
-              let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize, size <= CaptionDocument.limit else {
+        guard let http = response as? HTTPURLResponse,let final = response.url,CaptionTrack.trusted(final) else {
+            throw Failure("未能取得字幕文件")
+        }
+        guard http.statusCode == 200 else { throw CaptionCDNFailure(status:http.statusCode) }
+        guard let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize, size <= CaptionDocument.limit else {
             throw Failure("未能取得字幕文件")
         }
         return try CaptionDocument.decode(Data(contentsOf:file),name:"subtitle.json")

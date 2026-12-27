@@ -1,6 +1,60 @@
 // GPL-3.0 · PiliSubtitleSessions / PiliSubtitleTools / SubtitleOverridePolicyTest.
 import Foundation
 
+// Only the trusted subtitle file transport can produce this error. Do not
+// treat a platform business code or text inside an error as a CDN response.
+struct CaptionCDNFailure:LocalizedError,Sendable {
+    let status:Int
+    var errorDescription:String? { "字幕请求失败（HTTP \(status)）" }
+    var mayRefresh:Bool { [401,403,404,410,412].contains(status) }
+    var blocksRefresh:Bool { status == 429 || status == 451 }
+}
+
+// VideoPlaybackPolicies.shouldApplySubtitleLoadResult and
+// resolveSubtitleTrackBindingMismatchReason. A renewed URL may change
+// during one load, but its key, language and slot must remain identical.
+enum CaptionLoadPolicy {
+    struct Binding:Equatable,Sendable {
+        struct Track:Equatable,Sendable {
+            let key,language:String
+            init(_ track:CaptionTrack) { key = track.id; language = track.language }
+        }
+        let session,token:UUID
+        let part:CaptionShelf.Key?
+        let primary,secondary:Track?
+        init(session:UUID,token:UUID,part:CaptionShelf.Key?,primary:CaptionTrack?,secondary:CaptionTrack?) {
+            self.session = session
+            self.token = token
+            self.part = part
+            self.primary = primary.map(Track.init)
+            self.secondary = secondary.map(Track.init)
+        }
+    }
+
+    // A refreshed manifest may list several same-language tracks. Never
+    // substitute a neighbour or retry the identical expired URL.
+    static func refreshed(_ previous:CaptionTrack,options:[CaptionTrack]) -> CaptionTrack? {
+        guard previous.file == nil,let old = previous.url,CaptionTrack.trusted(old),
+              !previous.id.isEmpty else { return nil }
+        return options.first { track in
+            guard track.file == nil,track.id == previous.id,track.language == previous.language,
+                  let url = track.url,CaptionTrack.trusted(url),url != old,
+                  url.host?.lowercased() == old.host?.lowercased(),url.path == old.path else { return false }
+            return url.query?.isEmpty == false && url.query != old.query
+        }
+    }
+
+    // resolveSubtitleTrackLoadDecision: an empty side can be omitted, but
+    // a brief clip with only a few cues on both sides remains bilingual.
+    enum Decision:Equatable { case keep,primary,promote }
+    static func decision(first:Int,second:Int,manual:Bool) -> Decision {
+        guard !manual else { return .keep }
+        if second > 0 && (first == 0 || (first <= 2 && second >= 8)) { return .promote }
+        if first > 0 && (second == 0 || (second <= 2 && first >= 8)) { return .primary }
+        return .keep
+    }
+}
+
 // Keep the desired mode separate when a requested file fails to load.
 struct CaptionRequest {
     private(set) var wanted:CaptionMode = .off
@@ -21,7 +75,7 @@ struct CaptionRequest {
 }
 
 struct CaptionShelf {
-    struct Key:Hashable {
+    struct Key:Hashable,Sendable {
         let scope:HistoryScope
         let bv:String
         let cid:Int

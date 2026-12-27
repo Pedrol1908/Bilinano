@@ -457,6 +457,8 @@
 
 - 按 PortraitVideoPager 与 PortraitPagerSwitchPolicy 处理竖屏翻页。滑动经过的条目只用于预取，停稳且居中才交出播放器。旋转、分屏尺寸变化及反向回拖时保留原页。返回详情按原页面、播放代次和 BV、CID 判断是否写回。进度仍按整秒保存，iOS 滚动、旋转和场景回调顺序待测。
 
+- 对照 VideoPlaybackPolicies.shouldRetrySubtitleLoadWithPlayerInfo 与 resolveSubtitleTrackLoadDecision，绑定同一账号、BV、CID、请求与轨道。只将可信字幕文件服务器的 HTTP 401、403、404、410 或 412 作为地址可能失效的信号。两轨共享一次正常播放器信息请求，仅地址参数已更新且轨道、语言、主机、路径仍对应时重取失败轨。播放器接口业务拒绝、限流与取消不会重试。同名字幕按稳定顺序编号，自动双语可同时加载，极少字幕的主轨由完整副轨替代。手动选择、导入与离线不自动调换。未运行或请求真实字幕。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

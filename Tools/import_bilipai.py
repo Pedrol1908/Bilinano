@@ -547,6 +547,7 @@ ports["CommandDanmakuPolicy.swift CommandDanmakuView.swift PlaybackUI.swift"] = 
 ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift"] = "VideoPlayerSection PiliSubtitleSession PlayerSubtitleSettingsPanel PortraitSubtitleOverlay BiliSubtitlePolicy"
 ports["Transport.swift VideoPartSwitchPolicy.swift VideoQualityStandby.swift ContinuationPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoDetailSessionPolicy PlaybackFirstFrameTracker VideoPlaybackUseCase"
 ports["ShortVideo.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift"] = "PortraitVideoPager PortraitPagerSwitchPolicy PortraitMainPlayerSyncPolicy PortraitProgressSyncPolicy"
+ports["CaptionSessionPolicy.swift Catalog.swift SubtitlePolicy.swift SubtitleUI.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel BiliSubtitlePolicy PiliSubtitleSession"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -554,6 +555,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CaptionSessionPolicy.swift Catalog.swift SubtitlePolicy.swift SubtitleUI.swift": ["VideoLoadRequestPolicyTest", "PiliSubtitleSessionTest"],
     "ShortVideo.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift": ["PortraitPagerSwitchPolicyTest", "PortraitMainPlayerSyncPolicyTest"],
     "Transport.swift VideoPartSwitchPolicy.swift VideoQualityStandby.swift ContinuationPolicy.swift": ["PlaybackStallRecoveryPolicyTest", "PlaybackFirstFrameTrackerTest", "VideoLoadRequestPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift": ["PiliSubtitleSessionTest", "PortraitSubtitleOverlayPolicyTest"],

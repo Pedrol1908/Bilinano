@@ -113,11 +113,22 @@ struct CaptionTrack: Identifiable, Codable, Equatable, Sendable {
             let track = Self(id:key,language:language,label:name + (ai && !tagged ? " · AI":""),ai:ai,url:url)
             result.append((track,score,number))
         }
-        return result.sorted {
+        let ordered = result.sorted {
             if $0.score != $1.score { return $0.score > $1.score }
             if $0.number != $1.number { return $0.number > $1.number }
-            return $0.track.label < $1.track.label
+            if $0.track.label != $1.track.label { return $0.track.label < $1.track.label }
+            return $0.track.id < $1.track.id
         }.map { $0.track }
+        // Two translations can have identical labels. Use the same order
+        // in the menu and the picker, without exposing signed addresses.
+        let counts = Dictionary(grouping:ordered,by:\.label)
+        var sequence:[String:Int] = [:]
+        return ordered.map { track in
+            guard (counts[track.label]?.count ?? 0) > 1 else { return track }
+            sequence[track.label,default:0] += 1
+            let label = track.label + " · " + String(sequence[track.label,default:1])
+            return Self(id:track.id,language:track.language,label:label,ai:track.ai,url:track.url)
+        }
     }
     static func defaults(_ tracks:[Self], preferred:String = "") -> (Self?,Self?) {
         let code = preferred.lowercased().trimmed
@@ -128,7 +139,9 @@ struct CaptionTrack: Identifiable, Codable, Equatable, Sendable {
         let english = tracks.first { $0.language.lowercased() == "en-us" }
             ?? tracks.first { $0.language.lowercased() == "en-gb" }
             ?? tracks.first { $0.language.lowercased().hasPrefix("en") }
-        let second = (english?.language != first?.language ? english : nil) ?? tracks.first { $0.language != first?.language }
+        let second = (english?.language != first?.language ? english : nil)
+            ?? tracks.first { $0.language != first?.language && $0.id != first?.id }
+            ?? tracks.first { $0.id != first?.id }
         return (first,second)
     }
     func offline(_ index:Int) -> Self {

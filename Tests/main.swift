@@ -21069,5 +21069,75 @@ private func checkPortraitSettledSelection19b() {
 }
 checkPortraitSettledSelection19b()
 
+// VideoLoadRequestPolicyTest / BiliSubtitlePolicy.
+private func checkCaptionTrackLoad19b() {
+    typealias P = CaptionLoadPolicy
+    check(P.decision(first:1,second:8,manual:false) == .promote &&
+          P.decision(first:2,second:8,manual:false) == .promote &&
+          P.decision(first:8,second:2,manual:false) == .primary,
+          "auto bilingual captions promote the usable side at the exact sparse threshold")
+    check(P.decision(first:1,second:7,manual:false) == .keep &&
+          P.decision(first:2,second:2,manual:false) == .keep &&
+          P.decision(first:9,second:10,manual:false) == .keep,
+          "brief clips and two healthy tracks stay bilingual")
+    check(P.decision(first:0,second:1,manual:false) == .promote &&
+          P.decision(first:1,second:0,manual:false) == .primary &&
+          P.decision(first:0,second:0,manual:false) == .keep &&
+          P.decision(first:1,second:20,manual:true) == .keep,
+          "empty companions degrade independently and a hand-picked sparse primary remains selected")
+    check([401,403,404,410,412].allSatisfy { CaptionCDNFailure(status:$0).mayRefresh } &&
+          [400,402,429,451,500,503].allSatisfy { !CaptionCDNFailure(status:$0).mayRefresh },
+          "only recognized stale subtitle file responses are eligible for one refresh")
+    check([429,451].allSatisfy { CaptionCDNFailure(status:$0).blocksRefresh } &&
+          !CaptionCDNFailure(status:403).blocksRefresh,
+          "rate or legal restrictions prevent a sibling from starting a metadata retry")
+
+    func row(_ path:String,_ query:String,_ language:String = "zh-CN") -> Wire {
+        Wire(["id_str":"stable","id":12,"lan":language,"lan_doc":"中文",
+              "subtitle_url":"https://aisubtitle.hdslb.com/bfs/subtitle/\(path).json?\(query)"] as [String:Any])
+    }
+    let choices = CaptionTrack.read([row("b","auth=1"),row("a","auth=1"),row("a","auth=2")])
+    let defaults = CaptionTrack.defaults(choices)
+    guard choices.count == 2,let primary = defaults.0,let secondary = defaults.1 else {
+        check(false,"two same-language translations remain separately selectable")
+        return
+    }
+    check(primary.id != secondary.id && primary.label != secondary.label &&
+          primary.language == secondary.language && !primary.id.contains("auth="),
+          "distinct paths and menu labels survive while signed URL duplicates collapse")
+    let fresh = CaptionTrack.read([row("b","auth=3"),row("a","auth=3")])
+    guard let revision = P.refreshed(primary,options:fresh) else {
+        check(false,"an exact renewed subtitle URL is accepted")
+        return
+    }
+    check(revision.id == primary.id && revision.url != primary.url &&
+          revision.url?.path == primary.url?.path && P.refreshed(primary,options:choices) == nil,
+          "refresh rebinds only the matching track and never retries the old address")
+    let others = fresh.filter { $0.id != primary.id }
+    check(P.refreshed(primary,options:others) == nil &&
+          P.refreshed(primary,options:CaptionTrack.read([row("a","auth=4","en-US")])) == nil &&
+          P.refreshed(primary.offline(0),options:fresh) == nil,
+          "a same-language neighbour, changed language and offline track cannot be substituted")
+
+    let scope = HistoryScope(primary:15),session = UUID(),token = UUID()
+    func binding(_ first:CaptionTrack,_ second:CaptionTrack,part:Int = 1,
+                 owner:HistoryScope? = nil,visit:UUID? = nil,request:UUID? = nil) -> P.Binding {
+        P.Binding(session:visit ?? session,token:request ?? token,
+                  part:CaptionShelf.Key(scope:owner ?? scope,bv:"BV1xx411c7mD",cid:part),
+                  primary:first,secondary:second)
+    }
+    let initial = binding(primary,secondary)
+    check(initial == binding(revision,secondary) && initial != binding(secondary,primary) &&
+          initial != binding(primary,secondary,part:2),
+          "a renewed signature keeps the ticket but a slot swap or another part invalidates it")
+    check(initial != binding(primary,secondary,owner:HistoryScope(primary:15)) &&
+          initial != binding(primary,secondary,visit:UUID()) &&
+          initial != binding(primary,secondary,request:UUID()),
+          "a fresh login, revisit or second caption request rejects the old result")
+    let changed = CaptionTrack(id:primary.id,language:"en-US",label:"English",ai:false,url:primary.url)
+    check(initial != binding(changed,secondary),"a matching ID cannot override a different track language")
+}
+checkCaptionTrackLoad19b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -95,6 +95,10 @@ enum SubtitleFontRegistry {
     private(set) var secondary:CaptionTrack?
     private var request = CaptionRequest()
     var mode:CaptionMode { request.visible }
+    // A private session can still load subtitles. It never enters the shelf.
+    @ObservationIgnored private var loadPart:CaptionShelf.Key?
+    @ObservationIgnored private var loadScope:HistoryScope?
+    @ObservationIgnored private weak var sourceLibrary:Library?
     @ObservationIgnored private var activeDocument:CaptionShelf.Key?
     @ObservationIgnored private var shelfGeneration:UUID?
     @ObservationIgnored private var restoring:CaptionShelf.Document?
@@ -119,9 +123,14 @@ enum SubtitleFontRegistry {
     }
 
     func begin(_ item:Media,library:Library,scope:HistoryScope?) {
+        if loadScope != nil || initialized { reset(storingIn:library) }
+        sourceLibrary = library
         guard let scope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
-              !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode"),
-              let key = CaptionShelf.Key(scope:scope,bv:item.bv,cid:item.cid) else { return }
+              !library.privacy.locked else { return }
+        loadScope = scope
+        guard let key = CaptionShelf.Key(scope:scope,bv:item.bv,cid:item.cid) else { return }
+        loadPart = key
+        guard !UserDefaults.standard.bool(forKey:"privateMode") else { return }
         activeDocument = key
         library.captionShelf.switchTo(scope)
         shelfGeneration = library.captionShelf.generation
@@ -154,6 +163,9 @@ enum SubtitleFontRegistry {
             library.captionShelf.save(document,for:key,generation:shelfGeneration)
         }
         forgetDocument()
+        loadPart = nil
+        loadScope = nil
+        sourceLibrary = nil
         identity = UUID()
         selection = UUID()
         work?.cancel(); work = nil
@@ -243,41 +255,123 @@ enum SubtitleFontRegistry {
     }
     func retry() { display(request.wanted) }
     func display(_ value:CaptionMode) { apply(value,explicit:true) }
+    private var binding:CaptionLoadPolicy.Binding {
+        .init(session:identity,token:selection,part:loadPart,primary:primary,secondary:secondary)
+    }
+    private func owns(_ expected:CaptionLoadPolicy.Binding) -> Bool {
+        guard !Task.isCancelled,expected == binding else { return false }
+        // Some episode sources have no BV and cannot refresh through
+        // player-info. They still own their original, session-bound cues.
+        guard let scope = loadScope else { return sourceLibrary == nil || copy != nil }
+        guard let library = sourceLibrary,!library.privacy.locked else { return false }
+        return scope.accepts(library.historyScope,loggedIn:library.account?.id)
+    }
+    private struct TrackIssue:Sendable {
+        let track:CaptionTrack
+        let message:String
+        let mayRefresh,blocked:Bool
+    }
+    private func readTrack(_ track:CaptionTrack,for expected:CaptionLoadPolicy.Binding) async -> TrackIssue? {
+        guard owns(expected),tracks.contains(track) else { return nil }
+        do {
+            let rows:[Subtitle]
+            if let copy { rows = try await readOffline(copy,track) }
+            else { rows = try await readOnline(track) }
+            guard owns(expected),tracks.contains(track) else { return nil }
+            guard !rows.isEmpty else { throw Failure("字幕内容为空") }
+            // The primary need not wait for a slow companion or its refresh.
+            lines[track.id] = rows
+            return nil
+        } catch {
+            guard owns(expected),tracks.contains(track) else { return nil }
+            let file = error as? CaptionCDNFailure
+            let denied = (error as? Failure).map { $0.code != 0 } ?? false
+            return TrackIssue(track:track,message:track.label + " · " + error.localizedDescription,
+                mayRefresh:copy == nil && file?.mayRefresh == true,
+                blocked:denied || file?.blocksRefresh == true)
+        }
+    }
+    private func refresh(_ issues:[TrackIssue],for expected:CaptionLoadPolicy.Binding) async -> [TrackIssue] {
+        guard owns(expected),let part = expected.part,copy == nil,
+              issues.contains(where:\.mayRefresh),!issues.contains(where:\.blocked) else { return issues }
+        let info:Wire
+        do {
+            info = try await Service.shared.scopedRequest(.getPlayerInfo,
+                ["bvid":part.bv,"cid":String(part.cid)],scope:part.scope,signed:true)
+        } catch { return issues }
+        guard owns(expected),info["bvid"].text.isEmpty || info["bvid"].text == part.bv,
+              info["cid"].int == 0 || info["cid"].int == part.cid else { return issues }
+        let fresh = CaptionTrack.read(info["subtitle"]["subtitles"].list)
+        // Both failed sides share one player-info response. Successful,
+        // imported and BPX tracks are kept, including all of their cues.
+        var remaining:[TrackIssue] = []
+        for issue in issues {
+            guard owns(expected) else { return issues }
+            let old = issue.track
+            guard issue.mayRefresh,!remaining.contains(where:\.blocked),
+                  let index = tracks.firstIndex(of:old),
+                  let revised = CaptionLoadPolicy.refreshed(old,options:fresh) else {
+                remaining.append(issue)
+                continue
+            }
+            tracks[index] = revised
+            if old == primary { primary = revised }
+            if old == secondary { secondary = revised }
+            if let failure = await readTrack(revised,for:expected) { remaining.append(failure) }
+        }
+        return remaining
+    }
+    private func finishLoad(_ issues:[TrackIssue]) {
+        message = issues.isEmpty ? nil : issues.map(\.message).joined(separator:"\n")
+        if copy == nil,request.wanted == .bilingual,let first = primary,let second = secondary,
+           first.url != nil,second.url != nil,first.file == nil,second.file == nil {
+            let decision = CaptionLoadPolicy.decision(first:rows(first).count,second:rows(second).count,
+                                                       manual:explicitSelection)
+            if decision != .keep {
+                if decision == .promote { primary = second; secondary = first }
+                // Keep both menu entries and the requested mode. A manual
+                // retry can restore the other side without downloading both.
+                request.failed(primary:true,secondary:false)
+                return
+            }
+        }
+        if !issues.isEmpty {
+            request.failed(primary:!rows(primary).isEmpty,secondary:!rows(secondary).isEmpty)
+        }
+    }
     private func apply(_ value:CaptionMode,explicit:Bool) {
         guard supports(value) else { return }
         explicitSelection = explicit
         work?.cancel()
+        work = nil
         selection = UUID()
-        let key = selection
+        let expected = binding
         request.select(value)
         restoring = nil
         message = nil
         let pending = request.missing(primary,secondary,loaded:Set(lines.keys))
         busy = !pending.isEmpty
         guard busy else { return }
-        work = Task { [weak self,copy,readOffline,readOnline] in
-            for track in pending {
-                guard !Task.isCancelled,self?.selection == key else { return }
-                do {
-                    let rows:[Subtitle]
-                    if let copy { rows = try await readOffline(copy,track) }
-                    else { rows = try await readOnline(track) }
-                    guard self?.selection == key, !Task.isCancelled else { return }
-                    guard !rows.isEmpty else { throw Failure("字幕内容为空") }
-                    self?.lines[track.id] = rows
-                } catch {
-                    guard self?.selection == key, !Task.isCancelled else { return }
-                    self?.message = track.label + " · " + error.localizedDescription
+        work = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.selection == expected.token { self.busy = false; self.work = nil }
+            }
+            guard self.owns(expected) else { return }
+            var issues:[TrackIssue] = []
+            if !explicit,self.copy == nil,pending.count == 2 {
+                async let companion = self.readTrack(pending[1],for:expected)
+                if let issue = await self.readTrack(pending[0],for:expected) { issues.append(issue) }
+                if let issue = await companion { issues.append(issue) }
+            } else {
+                for track in pending {
+                    guard self.owns(expected) else { return }
+                    if let issue = await self.readTrack(track,for:expected) { issues.append(issue) }
                 }
             }
-            guard let self,self.selection == key,!Task.isCancelled else { return }
-            self.busy = false
-            // A missing offline track must not hide a working companion track.
-            // Keep the selectors intact, so the user can retry either language.
-            if self.message != nil {
-                self.request.failed(primary:!self.rows(self.primary).isEmpty,
-                                    secondary:!self.rows(self.secondary).isEmpty)
-            }
+            let remaining = await self.refresh(issues,for:expected)
+            guard self.owns(expected) else { return }
+            self.finishLoad(remaining)
         }
     }
 }
@@ -737,26 +831,33 @@ struct CaptionPanel:View {
     @State private var sessionID:UUID?
     @State private var reading = false
     private var session:CaptionSession { engine.subtitles }
+    private func current(_ token:UUID) -> Bool {
+        guard token == session.identity,!engine.storySwitching,let source = engine.source else { return false }
+        return source.key == item.key && source.bv == item.bv && source.cid == item.cid
+    }
 
     var body:some View {
         @Bindable var state = session
+        let token = session.identity
         NavigationStack {
             Form {
                 Section("字幕轨道") {
                     if !session.tracks.isEmpty {
-                        Picker("显示",selection:Binding(get:{ session.mode },set:{ session.display($0) })) {
+                        Picker("显示",selection:Binding(get:{ session.mode },set:{
+                            if current(token) { session.display($0) }
+                        })) {
                             ForEach(CaptionMode.allCases.filter(session.supports),id:\.rawValue) { Text($0.label).tag($0) }
                         }.pickerStyle(.segmented)
                         selector(primary:true)
                         if session.tracks.count > 1 { selector(primary:false) }
                     } else if !session.initialized {
                         Text("还没取得字幕列表").foregroundStyle(.secondary)
-                        if !engine.offline { Button("重新加载",action:retry) }
+                        if !engine.offline { Button("重新加载") { if current(token) { retry() } } }
                     } else { Text(engine.offline ? "本集没有缓存字幕" : "本集没有平台字幕").foregroundStyle(.secondary) }
                     if session.busy { ProgressView("加载字幕") }
                     if let issue = session.message {
                         Text(issue).font(.footnote).foregroundStyle(.red)
-                        Button("重新加载所选字幕") { session.retry() }
+                        Button("重新加载所选字幕") { if current(token) { session.retry() } }
                     }
                 }
                 CaptionPositionSettings(portrait:engine.portraitPager)
@@ -773,12 +874,16 @@ struct CaptionPanel:View {
                     exporter(session.primary,title:"导出主字幕")
                     exporter(session.secondary,title:"导出副字幕")
                 } footer: { Text("支持 JSON、BCC、SRT、WebVTT、ASS 和 SSA。导入仅对当前分集有效。导出保留原时间轴。") }
-                let cues = session.rows(session.mode == .secondary ? session.secondary : session.primary)
+                let track = session.mode == .secondary ? session.secondary : session.primary
+                let cues = session.rows(track)
                 if !cues.isEmpty {
                     Section("点击字幕跳转") {
                         ForEach(cues.indices,id:\.self) { index in
                             let cue = cues[index]
                             Button {
+                                guard current(token),engine.surfaceSeekable,
+                                      track == (session.mode == .secondary ? session.secondary : session.primary),
+                                      session.rows(track).indices.contains(index),session.rows(track)[index] == cue else { return }
                                 engine.seek(cue.start + session.offset)
                                 close()
                             } label: {
@@ -809,9 +914,10 @@ struct CaptionPanel:View {
 
     private func selector(primary:Bool) -> some View {
         let chosen = primary ? session.primary:session.secondary
+        let token = session.identity
         return Menu {
             ForEach(session.tracks) { track in
-                Button { session.swap(track,first:primary) } label: {
+                Button { if current(token) { session.swap(track,first:primary) } } label: {
                     if track == chosen { Label(track.label,systemImage:"checkmark") }
                     else { Text(track.label) }
                 }
