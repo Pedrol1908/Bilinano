@@ -7937,6 +7937,13 @@ private final class StereoTap {
         return identity
     }
 
+    var bulletToolbarSource:BulletWindow.Source? {
+        guard let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              let identity = activeBulletSource,identity == bulletWindow.source,!bulletWindow.stopped,
+              !interruption.active,!bulletScrubbing,!requestingPicture,!usingProjection,
+              !player.isExternalPlaybackActive else { return nil }
+        return identity
+    }
     func danmakuTarget(_ selection:BulletSelection) -> DanmakuActionTarget? {
         guard recognizesBullet(selection),let library,library.activeVideo === self,!library.privacy.locked,
               let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),

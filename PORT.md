@@ -473,6 +473,8 @@
 
 - 对照 DanmakuManager.prepareForSeekScrub、cancelSeekScrub、seekTo 及 DanmakuPlaybackSyncPolicy。普通、全屏、竖屏进度条和画面横滑共享一次拖动。暂停弹幕显示和蒙版窗口，保留分段、特殊文件来源、遮罩读取器及请求限制。取消按实际播放时钟恢复，提交按最终目标和弹幕偏移恢复，拒绝旧画面松手操作。仅对播放中的同一手动定位抑制一次 1.5 秒内、目标相差不超过 0.5 秒的重复时间通知。系统原生进度条不提供每次按下事件，继续处理其时间跳转通知。
 
+- 对照 701 DanmakuTapAnchor、DanmakuActionToolbar、DanmakuToolbarBubbleShape。按下点和可见矩形统一到当前窗口，保留 6 点边距，先下后上，工具条只放在播放器和安全区交集内。文字按原绘制中心冻结。快捷操作复用原弹幕详情的点赞读取、举报表单及撤回确认，不直接提交。失去焦点、旋转、换播放器或换分 P 后关闭。尚未实测系统控件层级、读屏和分屏。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

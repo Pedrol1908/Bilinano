@@ -4326,5 +4326,15 @@
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPlaybackSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
+  ],
+  "DanmakuInteractionPolicy.swift ChapterControls.swift PlaybackUI.swift DanmakuActions.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenu.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuTapAnchor.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuActionToolbar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuToolbarBubbleShape.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuActionToolbarPolicyTest.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/DanmakuToolbarBubbleUiTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenuPolicyTest.kt"
   ]
 }

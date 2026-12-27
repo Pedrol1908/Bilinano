@@ -41,6 +41,10 @@ final class BulletHitMap:@unchecked Sendable {
     struct Hit:Sendable {
         let rect:CGRect
         let row:Bullet
+        // The tappable fragment may be clipped at the scrolling boundary.
+        // Freeze at the authored text center, never at the clipped midpoint.
+        var textCenter:CGPoint? = nil
+        var center:CGPoint { textCenter ?? CGPoint(x:rect.midX,y:rect.midY) }
     }
     // BasDanmakuOverlay consumes a tap only when both ends hit the
     // same visible button. Keep an independent, unshifted media clock.
@@ -247,6 +251,13 @@ final class BulletHitMap:@unchecked Sendable {
             return target.hit.row
         }
     }
+    func confirmed(_ id:UUID,revision:UUID,size:CGSize) -> Hit? {
+        lock.withLock {
+            guard let selection,selection.confirmed,selection.id == id,
+                  self.revision == revision,self.size == size else { return nil }
+            return selection.hit
+        }
+    }
     func frozen(revision:UUID,size:CGSize,owner:UUID? = nil) -> Hit? {
         lock.withLock {
             self.owner == owner && self.revision == revision && self.size == size ? selection?.hit : nil
@@ -318,5 +329,56 @@ enum DanmakuInteractionPolicy {
         let rule = DanmakuRules.appendUserHash("",userHash:hash)
         guard DanmakuRules.matches(content:"",rule:rule,userHash:hash) else { return nil }
         return rule
+    }
+}
+
+// DanmakuTapAnchor, resolveDanmakuToolbarPosition and DanmakuToolbarBubbleShape (701).
+// All inputs share one window coordinate space. The rectangle returned in
+// frame is window-relative. The path points and body are local to that frame.
+struct DanmakuToolbarPlacement:Equatable,Sendable {
+    let frame,body:CGRect
+    let radius:CGFloat
+    let pointsUp:Bool
+    let tip,left,right:CGPoint
+
+    private static let gap:CGFloat = 6
+    private static func valid(_ rect:CGRect) -> Bool {
+        !rect.isNull && !rect.isInfinite && rect.origin.x.isFinite && rect.origin.y.isFinite &&
+            rect.size.width.isFinite && rect.size.height.isFinite &&
+            rect.size.width > 0 && rect.size.height > 0 && rect.maxX.isFinite && rect.maxY.isFinite
+    }
+    private static func viewport(player:CGRect,safe:CGRect) -> CGRect? {
+        guard valid(player),valid(safe) else { return nil }
+        let visible = player.intersection(safe)
+        guard valid(visible),visible.width >= 40 + 2 * gap,visible.height > 2 * gap else { return nil }
+        return visible
+    }
+    static func maxWidth(player:CGRect,safe:CGRect) -> CGFloat {
+        guard let visible = viewport(player:player,safe:safe) else { return 0 }
+        return visible.width - 2 * gap
+    }
+    static func resolve(player:CGRect,safe:CGRect,row:CGRect,press:CGPoint,size:CGSize) -> Self? {
+        guard let visible = viewport(player:player,safe:safe),valid(row),valid(row.intersection(visible)),
+              press.x.isFinite,press.y.isFinite,valid(CGRect(origin:.zero,size:size)) else { return nil }
+        let bounds = visible.insetBy(dx:gap,dy:gap)
+        guard size.width <= bounds.width,size.height <= bounds.height else { return nil }
+        // Keep the original touch-down X when a split window clips the row.
+        // A measured toolbar that cannot clear the row falls back to the menu.
+        let x = min(bounds.maxX-size.width,max(bounds.minX,press.x-size.width/2))
+        let below = row.maxY + gap
+        let above = row.minY - size.height - gap
+        let pointsUp = below <= bounds.maxY-size.height
+        guard pointsUp || above >= bounds.minY else { return nil }
+        let frame = CGRect(origin:CGPoint(x:x,y:pointsUp ? below : above),size:size)
+        let arrow = min(gap,size.height/4)
+        let body = CGRect(x:0,y:pointsUp ? arrow : 0,width:size.width,height:size.height-arrow)
+        let radius = min(body.height/2,size.width/4)
+        let half = min(arrow * 2/3,size.width/8)
+        let clearance = radius + half
+        let center = min(size.width-clearance,max(clearance,press.x-frame.minX))
+        let edge = pointsUp ? body.minY : body.maxY
+        return Self(frame:frame,body:body,radius:radius,pointsUp:pointsUp,
+                    tip:CGPoint(x:center,y:pointsUp ? 0 : size.height),
+                    left:CGPoint(x:center-half,y:edge),right:CGPoint(x:center+half,y:edge))
     }
 }

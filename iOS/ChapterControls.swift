@@ -1290,6 +1290,126 @@ private struct FullScreenChoices:View {
         super.reset()
     }
 }
+// DanmakuActionToolbar uses the touch-down X and the frozen row, both in
+// window coordinates. Install controls on the interactive gesture host.
+// AVKit's content overlay is only a drawing surface.
+@MainActor private final class CanvasBulletToolbar:UIControl,UIGestureRecognizerDelegate {
+    private lazy var outside = UITapGestureRecognizer(target:self,action:#selector(tappedOutside))
+    @objc private func tappedOutside() { close() }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { close() }
+    }
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+        guard gestureRecognizer === outside,let target = touch.view else { return false }
+        return target !== self && !target.isDescendant(of:self)
+    }
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer) -> Bool {
+        gestureRecognizer === outside
+    }
+    enum Action {
+        case like(Bool),copy,report,recall,jump(Int),more
+        var label:String {
+            switch self {
+            case .like(let liked): return liked ? "取消点赞" : "点赞"
+            case .copy:return "复制弹幕"
+            case .report:return "举报弹幕"
+            case .recall:return "撤回弹幕"
+            case .jump(let seconds):return "跳转到 " + Format.clock(seconds)
+            case .more:return "弹幕详情"
+            }
+        }
+        var icon:String {
+            switch self {
+            case .like(let liked):return liked ? "hand.thumbsup.fill" : "hand.thumbsup"
+            case .copy:return "doc.on.doc"
+            case .report:return "flag"
+            case .recall:return "arrow.uturn.backward"
+            case .jump:return "clock.arrow.circlepath"
+            case .more:return "ellipsis"
+            }
+        }
+    }
+    private var current:(() -> Bool)?
+    private var completion:((Action?) -> Void)?
+    private var observation:Task<Void,Never>?
+
+    func close(_ action:Action? = nil) {
+        guard let callback = completion else { return }
+        let accepted = action != nil && current?() == true
+        outside.view?.removeGestureRecognizer(outside)
+        completion = nil
+        current = nil
+        observation?.cancel()
+        observation = nil
+        removeFromSuperview()
+        callback(accepted ? action : nil)
+    }
+
+    func attach(to host:UIView,window:UIWindow,visible:CGRect,placement:DanmakuToolbarPlacement,
+                actions:[Action],valid:@escaping () -> Bool,finish:@escaping (Action?) -> Void) {
+        current = valid
+        completion = finish
+        frame = host.convert(visible,from:window)
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        accessibilityIdentifier = "danmaku-action-toolbar"
+        addAction(UIAction { [weak self] _ in self?.close() },for:.touchUpInside)
+        host.addSubview(self)
+        outside.cancelsTouchesInView = false
+        outside.delaysTouchesEnded = false
+        outside.delegate = self
+        window.addGestureRecognizer(outside)
+        let bubble = UIView(frame:convert(placement.frame,from:window))
+        bubble.isUserInteractionEnabled = false
+        let border = UIBezierPath(roundedRect:placement.body,cornerRadius:placement.radius)
+        let arrow = UIBezierPath()
+        arrow.move(to:placement.left)
+        arrow.addLine(to:placement.tip)
+        arrow.addLine(to:placement.right)
+        arrow.close()
+        border.append(arrow)
+        let shape = CAShapeLayer()
+        shape.path = border.cgPath
+        shape.fillColor = UIColor(white:0.09,alpha:0.96).cgColor
+        shape.shadowPath = border.cgPath
+        shape.shadowColor = UIColor.black.cgColor
+        shape.shadowOpacity = 0.32
+        shape.shadowOffset = CGSize(width:0,height:2)
+        shape.shadowRadius = 5
+        bubble.layer.addSublayer(shape)
+        addSubview(bubble)
+        let strip = UIStackView(frame:placement.body.offsetBy(dx:bubble.frame.minX,dy:bubble.frame.minY))
+        strip.axis = .horizontal
+        strip.distribution = .fillEqually
+        addSubview(strip)
+        for action in actions {
+            let button = UIButton(type:.system)
+            button.setImage(UIImage(systemName:action.icon),for:.normal)
+            button.accessibilityLabel = action.label
+            button.tintColor = .white
+            if case .like(true) = action { button.tintColor = .systemPink }
+            button.addAction(UIAction { [weak self] _ in self?.close(action) },for:.touchUpInside)
+            strip.addArrangedSubview(button)
+        }
+        if !UIAccessibility.isReduceMotionEnabled {
+            bubble.alpha = 0
+            strip.alpha = 0
+            UIView.animate(withDuration:0.14) { bubble.alpha = 1; strip.alpha = 1 }
+        }
+        // A paused video need not issue any draws. Observe while presented
+        // even then, and always re-check synchronously on button release.
+        observation = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.milliseconds(120)) } catch { return }
+                guard let self else { return }
+                if self.window == nil || self.current?() != true { self.close(); return }
+            }
+        }
+    }
+}
+
 @MainActor private final class PlayerBulletTap:UITapGestureRecognizer {
     private weak var hits:BulletHitMap?
     private var pending:UUID?
@@ -2078,6 +2198,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             return [twice,chapters,pan,wheel,hotTap,captionPan,canvasDouble,canvasTap]
         }
         private func moveGestures(to host:UIView) {
+            if rowToolbar?.superview !== host { rowToolbar?.close() }
             canvasTap.discard()
             placement.cancel()
             chapterTaps = ChapterTap()
@@ -2194,7 +2315,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         private var canSelectBullet:Bool {
             (!engine.portraitPager || (!portraitClean && !PlayerZoom.zoomed(engine.zoomScale))) &&
-            !engine.captionSeekPending &&
+            !engine.captionSeekPending && !engine.bulletScrubbing &&
             !engine.dlna.active && !engine.dlna.busy && engine.ownsDisplay(controller) && engine.ready && !engine.controlsLocked && !engine.inPictureInPicture &&
                 !engine.audioOnly && !engine.live && engine.error == nil && engine.selectedBullet == nil &&
                 engine.storyPrompt == nil && engine.dragPreview == nil && !engine.storySwitching &&
@@ -2223,17 +2344,111 @@ struct NativePlayer: UIViewControllerRepresentable {
                 engine.duration.isFinite && engine.duration > 0 &&
                 UserDefaults.standard.object(forKey:"dmAdvanced") as? Bool != false
         }
+        private weak var rowToolbar:CanvasBulletToolbar?
+        private func openBulletDetail(_ selection:BulletSelection) {
+            if selection.native != nil { tools?.presentBullet(selection) }
+            else { engine.selectedBullet = selection }
+        }
+        private func presentRow(_ selection:BulletSelection,origin:CGPoint?,layer:UIView,host:UIView?) {
+            guard selection.hot == nil else { openBulletDetail(selection); return }
+            let map = engine.bulletHits, revision = engine.bullets.revision
+            let size = layer.bounds.size
+            guard let source = engine.bulletToolbarSource,let origin,let host,let window = layer.window,
+                  host.window === window,window.windowScene?.activationState == .foregroundActive,
+                  let hit = map.confirmed(selection.id,revision:revision,size:size),hit.row == selection.row else {
+                selection.releaseCapture()
+                return
+            }
+            let safe = window.bounds.inset(by:window.safeAreaInsets)
+            let player = layer.convert(layer.bounds,to:window).intersection(host.convert(host.bounds,to:window))
+            let visible = player.intersection(safe)
+            let row = layer.convert(hit.rect,to:window)
+            let point = layer.convert(origin,to:window)
+            let seek = engine.seekRevision,fullscreen = full,portrait = engine.portraitPager
+            let available = DanmakuToolbarPlacement.maxWidth(player:player,safe:safe)
+            typealias Action = CanvasBulletToolbar.Action
+            var actions:[Action] = []
+            if !UserDefaults.standard.bool(forKey:"privateMode"),let scope = source.scope,
+               let target = DanmakuActionTarget(row:selection.row,source:source,scope:scope) {
+                let status = engine.danmakuStatus(target)
+                actions.append(.like(status.vote?.liked == true))
+                actions.append(.copy)
+                if target.mine { actions.append(.recall) }
+                else if !status.reported { actions.append(.report) }
+            } else { actions.append(.copy) }
+            if let seconds = DanmakuInteractionPolicy.jumpSeconds(selection.row.rawText,duration:engine.duration),
+               seconds > 0,engine.surfaceSeekable {
+                actions.append(.jump(seconds))
+            }
+            actions.append(.more)
+            // Never shrink a button below its touch target. The sheet also
+            // holds every action omitted in a narrow split-screen viewport.
+            if available < CGFloat(actions.count)*44 { actions = [.copy,.more] }
+            let toolbarSize = CGSize(width:CGFloat(actions.count)*44,height:52)
+            guard let placement = DanmakuToolbarPlacement.resolve(player:player,safe:safe,row:row,
+                        press:point,size:toolbarSize) else { openBulletDetail(selection); return }
+            rowToolbar?.close()
+            let toolbar = CanvasBulletToolbar(frame:.zero)
+            rowToolbar = toolbar
+            toolbar.attach(to:host,window:window,visible:visible,placement:placement,actions:actions,
+                valid:{ [weak self,weak window,weak host,weak layer,weak toolbar] in
+                    guard let self,let window,let host,let layer,let toolbar,self.rowToolbar === toolbar,
+                          self.layers === layer,toolbar.superview === host,host.window === window,
+                          window.windowScene?.activationState == .foregroundActive,layer.window === window,
+                          layer.bounds.size == size,window.bounds.inset(by:window.safeAreaInsets) == safe,
+                          layer.convert(layer.bounds,to:window).intersection(host.convert(host.bounds,to:window)) == player,
+                          self.full == fullscreen,self.engine.portraitPager == portrait,
+                          self.canSelectBullet,!self.bulletHost.background,!self.bulletHost.covered,!self.bulletHost.returning,
+                          self.engine.bulletToolbarSource == source,self.engine.bulletHits === map,
+                          self.engine.bullets.revision == revision,self.engine.seekRevision == seek,
+                          map.confirmed(selection.id,revision:revision,size:size) != nil else { return false }
+                    if let visit = selection.native {
+                        return self.nativeCanvas && visit == self.engine.nativeToolVisit && selection.pool == self.engine.poolPage
+                    }
+                    return !portrait || self.canTouchPortrait
+                },finish:{ [weak self] result in
+                    guard let self else { selection.releaseCapture(); return }
+                    func releaseRow() {
+                        let frozen = map.confirmed(selection.id,revision:revision,size:size) != nil
+                        selection.releaseCapture()
+                        // A paused canvas may never draw a subsequent frame.
+                        if frozen,self.engine.bulletHits === map,self.engine.selectedBullet == nil {
+                            self.engine.invalidateBulletTouch()
+                        }
+                    }
+                    guard let result else { releaseRow(); return }
+                    switch result {
+                    case .copy:
+                        UIPasteboard.general.string = selection.row.rawText
+                        releaseRow()
+                        self.engine.showFeedback(.message("已复制弹幕","doc.on.doc"))
+                    case .jump(let seconds):
+                        releaseRow()
+                        guard self.engine.surfaceSeekable,Double(seconds) < self.engine.duration else { return }
+                        self.engine.surfaceSeek(Double(seconds),session:nil)
+                    case .like,.report,.recall,.more:
+                        switch result {
+                        case .like:selection.shortcut = .like
+                        case .report:selection.shortcut = .report
+                        case .recall:selection.shortcut = .recall
+                        default:break
+                        }
+                        self.openBulletDetail(selection)
+                    }
+                })
+        }
         @objc private func canvasDoubleTapped() { canvasTap.discard() }
         @objc private func canvasTapped() {
+            let origin = canvasTap.origin
             guard nativeCanvas,let tools,let layer = layers,
-                  exposed(canvasTap,origin:canvasTap.origin,in:layer),
+                  exposed(canvasTap,origin:origin,in:layer),
                   let target = canvasTap.confirm(in:layer,engine:engine,hot:canTapHot,
                                                  rows:canSelectBullet,buttons:nativeButtons) else {
                 canvasTap.discard()
                 return
             }
             switch target {
-            case .bullet(let selection):tools.presentBullet(selection)
+            case .bullet(let selection):presentRow(selection,origin:origin,layer:layer,host:canvasTap.view)
             case .button(.seek(let position),_):engine.seek(position)
             case .button(.ask(let link),let press):tools.offerButton(link,press:press)
             }
@@ -2266,7 +2481,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
             if canSelectBullet,let layer = layers,layer.window != nil,
                let selection = tap.confirm(layer:layer,engine:engine) {
-                engine.selectedBullet = selection
+                presentRow(selection,origin:tap.origin,layer:layer,host:tap.view)
                 return
             }
             // A discarded capture must not be reinterpreted as a controls tap.
@@ -2404,6 +2619,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             if current { engine.inFullScreen = false }
         }
         func uninstall() {
+            rowToolbar?.close()
             hdr.stop()
             if engine.portraitPager {
                 portraitInput = false

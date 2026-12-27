@@ -21630,5 +21630,78 @@ private func checkDanmakuScrub81() {
 }
 checkDanmakuScrub81()
 
+private func checkDanmakuToolbarPlacement81() {
+    typealias Placement = DanmakuToolbarPlacement
+    let player = CGRect(x:10,y:40,width:320,height:180)
+    let window = CGRect(x:0,y:0,width:1000,height:1000)
+    let top = CGRect(x:20,y:50,width:100,height:25)
+    let size = CGSize(width:200,height:40)
+    let leading = Placement.resolve(player:player,safe:window,row:top,press:CGPoint(x:25,y:60),size:size)
+    check(leading?.frame.origin == CGPoint(x:16,y:81) && leading?.pointsUp == true &&
+          leading?.tip == CGPoint(x:21,y:0) && leading?.left == CGPoint(x:17,y:6),
+          "leftEdge_keepsToolbarInsidePlayerRatherThanWindow and clears the rounded corner")
+    let trailing = Placement.resolve(player:player,safe:window,row:CGRect(x:20,y:190,width:100,height:25),
+                                     press:CGPoint(x:329,y:200),size:size)
+    check(trailing?.frame.origin == CGPoint(x:124,y:144) && trailing?.pointsUp == false &&
+          trailing?.tip == CGPoint(x:179,y:40) && trailing?.right == CGPoint(x:183,y:34),
+          "bottomRight_usesSpaceAboveSelectedItem and clamps the pointer inside the trailing corner")
+    let narrow = Placement.resolve(player:CGRect(x:10,y:40,width:190,height:180),
+        safe:CGRect(x:0,y:0,width:180,height:300),row:top,press:CGPoint(x:195,y:62),
+        size:CGSize(width:150,height:48))
+    check(narrow?.frame == CGRect(x:24,y:81,width:150,height:48),
+          "narrowSplitWindow_neverPlacesToolbarOutsideVisibleWindow")
+    let screen = CGRect(x:0,y:0,width:500,height:400)
+    func bubble(_ y:CGFloat,_ height:CGFloat) -> Placement? {
+        Placement.resolve(player:screen,safe:screen,row:CGRect(x:200,y:y,width:100,height:height),
+            press:CGPoint(x:250,y:y+5),size:CGSize(width:200,height:52))
+    }
+    let up = bubble(50,25),down = bubble(375,24)
+    check(up?.tip == CGPoint(x:100,y:0) && up?.left == CGPoint(x:96,y:6) &&
+          up?.body == CGRect(x:0,y:6,width:200,height:46) && up?.radius == 23,
+          "bubbleBelowDanmakuPointsUp")
+    check(down?.tip == CGPoint(x:100,y:52) && down?.right == CGPoint(x:104,y:46) &&
+          down?.body == CGRect(x:0,y:0,width:200,height:46),
+          "bubbleAboveDanmakuPointsDown")
+    let safe = CGRect(x:35,y:50,width:220,height:160)
+    let inset = Placement.resolve(player:player,safe:safe,row:top,press:CGPoint(x:40,y:60),size:size)
+    check(Placement.maxWidth(player:player,safe:safe) == 208 && inset?.frame.origin == CGPoint(x:41,y:81),
+          "an offset safe area is applied once in window coordinates")
+    let tiny = CGRect(x:0,y:0,width:240,height:100)
+    check(Placement.resolve(player:tiny,safe:window,row:CGRect(x:0,y:40,width:140,height:20),
+                            press:CGPoint(x:80,y:50),size:size) == nil &&
+          Placement.maxWidth(player:tiny,safe:CGRect(x:0,y:0,width:51,height:100)) == 0 &&
+          Placement.resolve(player:player,safe:safe,row:top,press:CGPoint(x:40,y:60),size:CGSize(width:209,height:40)) == nil,
+          "fall back to the menu if neither side clears the row or the toolbar cannot fit")
+    check(Placement.resolve(player:player,safe:window,row:top,press:CGPoint(x:CGFloat.nan,y:60),size:size) == nil &&
+          Placement.resolve(player:player,safe:window,row:top,press:CGPoint(x:25,y:60),size:.zero) == nil &&
+          Placement.resolve(player:player,safe:window,row:.null,press:CGPoint(x:25,y:60),size:size) == nil &&
+          Placement.resolve(player:player,safe:window,row:CGRect(x:10,y:240,width:160,height:20),
+                            press:CGPoint(x:25,y:245),size:size) == nil,
+          "invalid measurements and stale offscreen rows cannot anchor a popup")
+}
+checkDanmakuToolbarPlacement81()
+
+private func checkDanmakuAnchorCapture81() {
+    let map = BulletHitMap(),revision = UUID(),size = CGSize(width:320,height:180)
+    let rect = CGRect(x:0,y:12,width:52,height:24)
+    let center = CGPoint(x:-38,y:24)
+    let row = Bullet(text:"部分可见的滚动弹幕",id:"70")
+    let hit = BulletHitMap.Hit(rect:rect,row:row,textCenter:center)
+    map.publish([hit],at:1,revision:revision,size:size)
+    guard let id = map.capture(CGPoint(x:12,y:20),at:1,revision:revision,size:size) else {
+        check(false,"截断的文字可在可见范围触发"); return
+    }
+    check(map.confirmed(id,revision:revision,size:size) == nil,"尚未抬手时不显示快捷操作")
+    check(map.confirm(id,revision:revision,size:size) == row &&
+          map.confirmed(id,revision:revision,size:size)?.center == center &&
+          map.confirmed(id,revision:revision,size:size)?.rect == rect,
+          "冻结文字保留完整绘制中心，工具条沿用可见矩形")
+    check(map.confirmed(id,revision:UUID(),size:size) == nil &&
+          map.confirmed(id,revision:revision,size:.zero) == nil,"窗口或弹幕已变化时拒绝旧操作")
+    map.release(id)
+    check(map.confirmed(id,revision:revision,size:size) == nil,"关闭后不能重复使用原锚点")
+}
+checkDanmakuAnchorCapture81()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

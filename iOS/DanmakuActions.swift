@@ -140,7 +140,27 @@ struct DanmakuActionRows:View {
         let block:Bool
         let destructive:Bool
     }
+    @State private var reportExpanded = false
     private var preview:String { DanmakuAction.preview(selection.row.rawText) }
+    private func presentShortcut() {
+        // Shortcuts open the existing form/confirmation once. They cannot
+        // send a vote, recall or report on appearance or on a stats reply.
+        guard let shortcut = selection.shortcut else { return }
+        selection.shortcut = nil
+        guard phase == .active,!session.writing,!confirming,let target = session.target,
+              engine.danmakuTarget(selection) == target else { return }
+        switch shortcut {
+        case .like:
+            guard let vote = session.vote,session.status.isEmpty,session.problem.isEmpty else { return }
+            propose(.like(!vote.liked),vote.liked ? "取消点赞" : "点赞","弹幕「\(preview)」")
+        case .recall:
+            if target.mine {
+                propose(.recall,"撤回","「\(preview)」\n仅可撤回自己在 2 分钟内发送的弹幕，每天最多 3 次。",destructive:true)
+            }
+        case .report:
+            if !target.mine,!session.reported { reportExpanded = true }
+        }
+    }
     private func propose(_ action:DanmakuAction,_ title:String,_ message:String,
                          block:Bool = false,destructive:Bool = false) {
         proposal = Proposal(action:action,title:title,message:message,block:block,destructive:destructive)
@@ -189,6 +209,12 @@ struct DanmakuActionRows:View {
             if selection.row.duplicateCount > 1 { Text("合并显示的弹幕只对点选的这一条操作。") }
         }
         .disabled(session.writing)
+        .onChange(of:session.reading) { previous,current in
+            if previous && !current { presentShortcut() }
+        }
+        .onChange(of:session.target) { _,target in
+            if target != nil,selection.shortcut == .report { presentShortcut() }
+        }
         .confirmationDialog("确认弹幕操作",isPresented:$confirming,titleVisibility:.visible,presenting:proposal) { pending in
             Button(pending.title,role:pending.destructive ? .destructive : nil) {
                 guard phase == .active,engine.recognizesBullet(selection) else { return }
@@ -199,7 +225,7 @@ struct DanmakuActionRows:View {
     }
 
     private func reportForm(_ target:DanmakuActionTarget) -> some View {
-        DisclosureGroup("举报弹幕") {
+        DisclosureGroup("举报弹幕",isExpanded:$reportExpanded) {
             Picker("举报原因",selection:$reason) {
                 Text("请选择").tag(0)
                 ForEach(DanmakuReport.reasons.indices,id:\.self) { index in

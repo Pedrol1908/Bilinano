@@ -1362,6 +1362,8 @@ struct FullscreenPoolView:View {
 }
 
 final class BulletSelection:Identifiable {
+    enum Shortcut { case like,report,recall }
+    @MainActor var shortcut:Shortcut?
     let id:UUID
     let row:Bullet
     let pool:FullscreenBulletPool.Page?
@@ -1760,11 +1762,11 @@ struct BulletOverlay: View {
                 let rect = CGRect(x:center.x-metrics.width/2,y:center.y-metrics.height/2,width:metrics.width,height:metrics.height)
                 let hit = rect.insetBy(dx:-2,dy:-3)
                 let clipped = region.map { hit.intersection($0.rect) } ?? hit
-                if !clipped.isEmpty { drawn.append(.init(rect:clipped,row:row)) }
+                if !clipped.isEmpty { drawn.append(.init(rect:clipped,row:row,textCenter:center)) }
             }
         }
         if let frozen {
-            let center = CGPoint(x:frozen.rect.midX,y:frozen.rect.midY)
+            let center = frozen.center
             let label = standard.resolve(styled(frozen.row))
             paintText(frozen.row,label,at:center,width:label.measure(in:CGSize(width:6000,height:120)).width)
             // The player may stay paused after dismissal without another frame.

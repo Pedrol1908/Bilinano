@@ -555,6 +555,7 @@ ports["PlayerRouteAudioPolicy.swift RemotePlaybackPolicy.swift Transport.swift L
 ports["PlayerDLNAController.swift PlayerDLNAMonitorPolicy.swift PlayerDLNAPanel.swift PlayerSurface.swift PlaybackUI.swift Transport.swift"] = "SsdpCastClient SsdpLocalNetworkPolicy DlnaCastPlugin VideoPlayerOverlay"
 ports["MiniPlayer.swift MiniPlayerPolicy.swift App.swift Library.swift Transport.swift PlaybackUI.swift"] = "MiniPlayerManager MiniPlayerOverlay MiniPlayerOverlayPositionPolicy VideoDetailPlayerTransitionHost AudioModeMusicPlayer"
 ports["Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Transport.swift PlayerSurface.swift PortraitProgressBar.swift FullscreenTools.swift ChapterControls.swift"] = "DanmakuManager DanmakuPlaybackSyncPolicy VideoPlayerSectionSuccessOverlay FullscreenPlayerOverlay PortraitVideoPager BangumiPlayerOverlayHost"
+ports["DanmakuInteractionPolicy.swift ChapterControls.swift PlaybackUI.swift DanmakuActions.swift Transport.swift"] = "DanmakuTapAnchor DanmakuActionToolbar DanmakuToolbarBubbleShape DanmakuManager DanmakuContextMenu"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -562,6 +563,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "DanmakuInteractionPolicy.swift ChapterControls.swift PlaybackUI.swift DanmakuActions.swift Transport.swift": ["DanmakuActionToolbarPolicyTest", "DanmakuToolbarBubbleUiTest", "DanmakuContextMenuPolicyTest"],
     "Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Transport.swift PlayerSurface.swift PortraitProgressBar.swift FullscreenTools.swift ChapterControls.swift": ["DanmakuPlaybackSyncPolicyTest", "VideoPlayerOverlayPolicyTest", "VideoPlayerSectionPolicyTest"],
     "MiniPlayer.swift MiniPlayerPolicy.swift App.swift Library.swift Transport.swift PlaybackUI.swift": ["MiniPlayerManagerLeakCleanupTest", "MiniPlayerMediaControlPolicyTest", "AudioModeSleepTimerPolicyTest", "AudioModeSourcePolicyTest"],
     "PlayerDLNAController.swift PlayerDLNAMonitorPolicy.swift PlayerDLNAPanel.swift PlayerSurface.swift PlaybackUI.swift Transport.swift": ["SsdpCastClientTest", "SsdpLocalNetworkPolicyTest", "VideoPlayerOverlayCastPolicyTest"],
