@@ -4857,5 +4857,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt"
+  ],
+  "ShortVideo.swift PortraitSwitchPolicy.swift PortraitPreloadPolicy.swift PortraitWarmPlayer.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoLoadPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPrefetchWindowExecutor.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitWifiPreloadQueue.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPrefetchWindowExecutorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoLoadPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt"
   ]
 }

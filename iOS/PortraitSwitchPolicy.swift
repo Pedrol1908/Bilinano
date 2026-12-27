@@ -88,7 +88,7 @@ struct PortraitSeries {
 
 struct PortraitDeck {
     private(set) var rows:[Media] = []
-    private var resolved:[String:Int] = [:]
+    private(set) var resolved:[String:Int] = [:]
     private var activated = Set<Int>()
     private(set) var inherited:EpisodeGuide?
     private var received = 0

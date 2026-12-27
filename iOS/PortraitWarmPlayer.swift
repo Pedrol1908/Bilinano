@@ -114,8 +114,12 @@ import AVFoundation
 
     // Detach every item from its silent holder before either item can enter
     // the foreground player. Never hand off half of a DASH video/audio pair.
+    var available:Bool {
+        !closed && !tracks.isEmpty && tracks.allSatisfy({ $0.usable })
+    }
+
     func take() -> (AVPlayerItem?,AVPlayerItem?) {
-        guard !closed,!Task.isCancelled,!tracks.isEmpty,tracks.allSatisfy({ $0.usable }) else {
+        guard available,!Task.isCancelled else {
             stop()
             return (nil,nil)
         }

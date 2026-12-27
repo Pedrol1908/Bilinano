@@ -2852,12 +2852,18 @@ private final class StereoTap {
         var task:Task<Void,Never>?
         var prepared:WarmContinuation?
         var standby:PortraitWarmPlayer?
+        var loadingHeaders = false
+        var failedStandbys = 0
         init(_ key:NextContinuation.Key,wifi:Bool) { self.key = key; self.wifi = wifi }
-        func cancel() {
+        func suspendWork() {
             standby?.stop()
             standby = nil
             task?.cancel()
             task = nil
+            loadingHeaders = false
+        }
+        func cancel() {
+            suspendWork()
             prepared = nil
         }
     }
@@ -2865,6 +2871,8 @@ private final class StereoTap {
     @ObservationIgnored private var portraitProbe:NWPathMonitor?
     @ObservationIgnored private var portraitWindowRows:[Media] = []
     @ObservationIgnored private var portraitWindowPosition:PortraitPreloadPolicy.Position?
+    @ObservationIgnored private var portraitCommitted:Int?
+    @ObservationIgnored private var portraitContinuesRate = false
     @ObservationIgnored private var portraitExpiry:Task<Void,Never>?
     @ObservationIgnored private var standbyID:String?
     private func clearPortraitJobs() {
@@ -2880,6 +2888,8 @@ private final class StereoTap {
         portraitProbe = nil
         portraitWindowRows.removeAll()
         portraitWindowPosition = nil
+        portraitCommitted = nil
+        portraitContinuesRate = false
     }
     private var mayWarmPortrait:Bool {
         guard portraitPager,let library,library.activeVideo === self,let scope = historyScope,
@@ -2897,10 +2907,15 @@ private final class StereoTap {
         if path.usesInterfaceType(.cellular),UserDefaults.standard.bool(forKey:"portraitMobileMetadata") { return false }
         return nil
     }
-    func warmPortrait(rows:[Media],position:PortraitPreloadPolicy.Position) {
-        guard mayWarmPortrait,rows.indices.contains(position.anchor) else { stopPortraitWindow(); return }
+    func warmPortrait(rows:[Media],position:PortraitPreloadPolicy.Position,committed:Int,continuing:Bool) {
+        guard mayWarmPortrait,rows.indices.contains(position.anchor),rows.indices.contains(committed) else {
+            stopPortraitWindow()
+            return
+        }
         portraitWindowRows = rows
         portraitWindowPosition = position
+        portraitCommitted = committed
+        portraitContinuesRate = continuing
         if portraitProbe == nil {
             let probe = NWPathMonitor()
             portraitProbe = probe
@@ -2914,22 +2929,21 @@ private final class StereoTap {
             probe.start(queue:DispatchQueue(label:"BiliPai.portrait.network",qos:.utility))
         } else { reconcilePortrait() }
     }
-    private func portraitCriteria(_ item:Media,source:String,scope:HistoryScope) -> NextContinuation.Key {
+    private func portraitCriteria(_ target:String,source:String,scope:HistoryScope) -> NextContinuation.Key {
         let prefs = UserDefaults.standard
         let mode = PlaybackQualityMode.read(prefs,portrait:true,cellular:portraitNetwork() == false)
-        return .init(scope:scope,source:source,target:item.key,quality:mode.key,
-                     preference:.saved(prefs),speed:RateChoices.preferred(),saving:mode.saving)
+        let speed = PortraitPreloadPolicy.speed(continuing:portraitContinuesRate,current:rate,
+            beforeHold:heldRate.previous,preferred:RateChoices.preferred(prefs))
+        return .init(scope:scope,source:source,target:target,quality:mode.key,
+                     preference:.saved(prefs),speed:speed,saving:mode.saving)
     }
     private func reconcilePortrait() {
         guard mayWarmPortrait,let scope = historyScope,let source,let position = portraitWindowPosition,
-              let wifi = portraitNetwork() else { clearPortraitJobs(); return }
-        // The foreground lookup seeds the account's playback credentials.
-        // A quick swipe may still claim another already prepared successor.
-        guard ready,!busy,!buffering else { return }
+              let committed = portraitCommitted,let wifi = portraitNetwork() else { clearPortraitJobs(); return }
         let enabled = !wifi || UserDefaults.standard.bool(forKey:"prefetchVideo")
-        let wanted = PortraitPreloadPolicy.targets(rows:portraitWindowRows,anchor:position.anchor,
-            candidate:position.candidate,warmAnchor:position.early != nil,wifi:wifi,enabled:enabled)
-            .filter { candidate in
+        let plan = PortraitPreloadPolicy.plan(rows:portraitWindowRows,committed:committed,
+                                              position:position,wifi:wifi,enabled:enabled)
+        let wanted = plan.items.filter { candidate in
                 candidate.key != source.key && CacheJob.validBV(candidate.bv) &&
                 !(candidate.bv == source.bv && candidate.cid == 0) &&
                 library?.stored.contains(where:{ $0.id == candidate.key }) != true
@@ -2938,12 +2952,22 @@ private final class StereoTap {
         let keys = Set(wanted.map(\.key))
         for (name,job) in Array(portraitWindow) {
             if !keys.contains(name) || job.wifi != wifi || job.started < expired ||
-                !wanted.contains(where:{ $0.key == name && job.key == portraitCriteria($0,source:job.key.source,scope:scope) }) {
+                job.key != portraitCriteria(name,source:job.key.source,scope:scope) {
                 portraitWindow.removeValue(forKey:name)?.cancel()
             }
         }
+        // Foreground buffering always wins. Preserve already parsed metadata
+        // and completed headers in the window, without holding a silent player.
+        guard ready,!busy,!buffering else {
+            standbyID = nil
+            for (name,job) in Array(portraitWindow) {
+                if job.prepared == nil { portraitWindow.removeValue(forKey:name)?.cancel() }
+                else { job.suspendWork() }
+            }
+            return
+        }
         let changes = PortraitPreloadPolicy.delta(active:Set(portraitWindow.keys),targets:wanted)
-        let first = wifi ? wanted.first?.key : nil
+        let first = plan.standby.flatMap { keys.contains($0) ? $0 : nil }
         if first != standbyID {
             if let prior = standbyID,let job = portraitWindow[prior] {
                 job.standby?.stop()
@@ -2952,7 +2976,7 @@ private final class StereoTap {
             standbyID = first
         }
         for item in changes.start {
-            let key = portraitCriteria(item,source:source.key,scope:scope)
+            let key = portraitCriteria(item.key,source:source.key,scope:scope)
             let job = PortraitJob(key,wifi:wifi)
             portraitWindow[item.key] = job
             job.task = Task(priority:.utility) { @MainActor [weak self,weak job] in
@@ -2963,16 +2987,7 @@ private final class StereoTap {
                     // Keep metadata usable even if headers have not arrived.
                     job.prepared = WarmContinuation(key:key,revision:result.revision,created:job.started,
                         detail:result.detail,part:result.part,streams:streams,video:nil,audio:nil)
-                    guard wifi else { return }
-                    guard let track = Self.startupVideo(streams,key:key.quality,saving:key.saving) else { return }
-                    let sound = streams.selection(key.audio,rate:key.speed).sound
-                    async let video = Self.warmAsset(track.url)
-                    async let audio = Self.warmAsset(sound?.track.url)
-                    let pair = await (video,audio)
-                    guard self.currentPortraitJob(job),let picture = pair.0,sound == nil || pair.1 != nil else { return }
-                    job.prepared = WarmContinuation(key:key,revision:result.revision,created:job.started,
-                        detail:result.detail,part:result.part,streams:streams,video:picture,audio:pair.1)
-                    self.prerollPortrait(job)
+                    self.warmPortraitHeaders(job)
                 } catch {
                     // A later change of window may retry. Never spin on a
                     // failing URL or surface a background error as playback.
@@ -2981,7 +2996,10 @@ private final class StereoTap {
                 }
             }
         }
-        if let first,let job = portraitWindow[first] { prerollPortrait(job) }
+        if let first,let job = portraitWindow[first] {
+            if job.prepared?.video == nil { warmPortraitHeaders(job) }
+            else { prerollPortrait(job) }
+        }
         // Expiration only evicts. A stationary paused page never starts a
         // repeating network fetch to keep signed addresses alive.
         portraitExpiry?.cancel()
@@ -3009,16 +3027,57 @@ private final class StereoTap {
     private func currentPortraitJob(_ job:PortraitJob) -> Bool {
         !Task.isCancelled && portraitWindow[job.key.target] === job && mayWarmPortrait &&
             portraitNetwork() == job.wifi && historyScope == job.key.scope &&
-            ProcessInfo.processInfo.systemUptime - job.started < 45
+            ProcessInfo.processInfo.systemUptime - job.started < 45 &&
+            job.key == portraitCriteria(job.key.target,source:job.key.source,scope:job.key.scope)
+    }
+    private func warmPortraitHeaders(_ job:PortraitJob) {
+        guard currentPortraitJob(job),job.wifi,ready,!busy,!buffering,!job.loadingHeaders,
+              job.failedStandbys < 2,let value = job.prepared,value.video == nil else { return }
+        let key = job.key
+        guard let track = Self.startupVideo(value.streams,key:key.quality,saving:key.saving) else { return }
+        let sound = value.streams.selection(key.audio,rate:key.speed).sound
+        job.loadingHeaders = true
+        job.task = Task(priority:.utility) { @MainActor [weak self,weak job] in
+            guard let self,let job,self.currentPortraitJob(job) else { return }
+            async let video = Self.warmAsset(track.url)
+            async let audio = Self.warmAsset(sound?.track.url)
+            let pair = await (video,audio)
+            // suspendWork may already have started a new load on the same job.
+            guard !Task.isCancelled else { return }
+            job.loadingHeaders = false
+            guard self.currentPortraitJob(job) else { return }
+            guard let picture = pair.0,sound == nil || pair.1 != nil else {
+                job.failedStandbys += 1
+                return
+            }
+            job.prepared = WarmContinuation(key:key,revision:value.revision,created:job.started,
+                detail:value.detail,part:value.part,streams:value.streams,video:picture,audio:pair.1)
+            self.prerollPortrait(job)
+        }
     }
     private func prerollPortrait(_ job:PortraitJob) {
         guard currentPortraitJob(job),job.wifi,standbyID == job.key.target,job.standby == nil,
+              job.failedStandbys < 2,
               !buffering,!busy,ready,let value = job.prepared,let video = value.video else { return }
         let holder = PortraitWarmPlayer(video:video,audio:value.audio)
         job.standby = holder
-        job.task = Task { @MainActor [weak job,weak holder] in
+        job.task = Task { @MainActor [weak self,weak job,weak holder] in
             guard let holder,job?.standby === holder else { return }
             await holder.prepare()
+            guard let job,job.standby === holder else { holder.stop(); return }
+            guard let self,self.currentPortraitJob(job),self.standbyID == job.key.target,
+                  self.ready,!self.busy,!self.buffering else {
+                holder.stop()
+                job.standby = nil
+                return
+            }
+            // A failed player must not block the slot. Permit one later
+            // reevaluation of this same item, without a request loop.
+            if !holder.available {
+                holder.stop()
+                job.standby = nil
+                job.failedStandbys += 1
+            }
         }
     }
     private func claimPortrait(_ input:Media,part:Int?) -> WarmContinuation? {
@@ -3027,7 +3086,7 @@ private final class StereoTap {
         if let part { item.cid = part }
         guard let job = portraitWindow.removeValue(forKey:item.key) else { return nil }
         defer { job.cancel() }
-        guard job.wifi == portraitNetwork(),job.key == portraitCriteria(item,source:job.key.source,scope:scope),
+        guard job.wifi == portraitNetwork(),job.key == portraitCriteria(item.key,source:job.key.source,scope:scope),
               ProcessInfo.processInfo.systemUptime-job.started < 45,var value = job.prepared else { return nil }
         if let holder = job.standby {
             let pair = holder.take()

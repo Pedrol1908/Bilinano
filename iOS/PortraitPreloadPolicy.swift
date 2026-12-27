@@ -1,5 +1,5 @@
 // GPL-3.0 · PortraitVideoLoadPolicy, PortraitPagerPrefetchWindowEffect,
-// PortraitPrefetchWindowExecutor and PortraitWifiPreloadQueue (BiliPai 697).
+// PortraitPrefetchWindowExecutor and PortraitWifiPreloadQueue (BiliPai 701).
 import Foundation
 
 enum PortraitPreloadPolicy {
@@ -73,6 +73,36 @@ enum PortraitPreloadPolicy {
         var seen = Set<String>()
         if wifi,let queued { seen.insert(queued) }
         return ordered.filter { seen.insert($0.key).inserted }
+    }
+
+    struct Plan:Sendable {
+        let standby:String?
+        let items:[Media]
+    }
+
+    // PortraitVideoPager keeps a single 3s queue *after the settled page*.
+    // A reverse candidate can still request details without taking its place.
+    // If the finger crosses a second midpoint, release the queue until settle.
+    static func plan(rows:[Media],committed:Int,position:Position,wifi:Bool,enabled:Bool) -> Plan {
+        guard rows.indices.contains(committed),rows.indices.contains(position.anchor) else {
+            return Plan(standby:nil,items:[])
+        }
+        let next = committed + 1
+        let queue:Media?
+        if wifi,rows.indices.contains(next),position.anchor == committed || position.anchor == next,
+           let item = target(rows[next]),item.key != rows[committed].key {
+            queue = item
+        } else { queue = nil }
+        let window = targets(rows:rows,anchor:position.anchor,candidate:position.candidate,
+                             warmAnchor:position.early != nil,wifi:wifi,enabled:enabled,queued:queue?.key)
+        let current = rows[committed].key
+        return Plan(standby:queue?.key,items:(queue.map { [$0] } ?? []) + window.filter { $0.key != current })
+    }
+
+    // A feed swipe resets speed, whereas an explicit playlist keeps it.
+    // Temporary hold-to-accelerate never becomes a track selection criterion.
+    static func speed(continuing:Bool,current:Float,beforeHold:Float?,preferred:Float) -> Float {
+        continuing ? (beforeHold ?? current) : preferred
     }
 
     struct Delta:Sendable {

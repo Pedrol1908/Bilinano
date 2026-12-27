@@ -24961,5 +24961,56 @@ private func checkCaptionChoice392() {
 }
 checkCaptionChoice392()
 
+// PortraitVideoPager 701 settled page, PortraitPrefetchWindowExecutor and PortraitWifiPreloadQueue.
+private func checkPortraitNext701() {
+    typealias P = PortraitPreloadPolicy
+    guard let row = Media(Wire(["bvid":"BV1234567890","aid":12,"cid":34] as [String:Any])) else {
+        check(false,"portrait successor fixture")
+        return
+    }
+    let rows = (1...7).map { cid -> Media in
+        var item = row
+        item.cid = cid
+        return item
+    }
+    func plan(_ anchor:Int,_ candidate:Int? = nil,wifi:Bool = true,enabled:Bool = false,
+              committed:Int = 2,items:[Media]? = nil) -> P.Plan {
+        let position = P.Position(anchor:anchor,candidate:candidate,early:anchor == committed ? nil : anchor)
+        return P.plan(rows:items ?? rows,committed:committed,position:position,wifi:wifi,enabled:enabled)
+    }
+    let reverse = plan(2,1)
+    check(reverse.standby == rows[3].key && reverse.items.map(\.cid) == [4,2,5],
+          "portrait reverse quarter drag warms prior details but only rolls settled plus one")
+    let forward = plan(2,3)
+    check(forward.standby == rows[3].key && forward.items.map(\.cid) == [4,5] &&
+          plan(2,3,enabled:true).items.map(\.cid) == [4,5,6],
+          "portrait queue does not duplicate its candidate or expand the Wi-Fi budget")
+    check(plan(3,2).standby == rows[3].key && plan(3,2).items.map(\.cid) == [4,5,6],
+          "portrait first midpoint keeps queue and excludes the active part")
+    check(plan(1,0).standby == nil && plan(4,5).standby == nil && plan(1,0).items.first == rows[0],
+          "portrait crossing backward or two pages away releases the standby without losing candidate priority")
+    check(plan(4,committed:4).standby == rows[5].key && plan(6,5,committed:6).standby == nil,
+          "portrait settling replaces queue and reverse candidate at end cannot take the empty slot")
+    let mobile = plan(2,wifi:false,enabled:true)
+    check(mobile.standby == nil && mobile.items == [rows[3]] && plan(2,1,wifi:false).items.isEmpty,
+          "portrait cellular metadata opt-in never schedules an audiovisual standby")
+    var blocked = rows
+    blocked[3].interactive = true
+    check(plan(2,items:blocked).standby == nil && plan(2,items:blocked).items == [rows[4],rows[5]],
+          "portrait unsupported immediate successor cannot promote another page to standby")
+    var newPart = rows
+    newPart[3].cid = 678
+    let shift = P.delta(active:Set(forward.items.map(\.key)),targets:plan(2,items:newPart).items)
+    check(shift.cancel == [rows[3].key] && shift.start == [newPart[3]],
+          "portrait changed CID drops the old request but keeps the other in-flight part")
+    check(plan(2,committed:Int.max).items.isEmpty && plan(Int.min).items.isEmpty,
+          "portrait stale settled or visible index has no preload work")
+    check(P.speed(continuing:true,current:3,beforeHold:1.25,preferred:1.5) == 1.25 &&
+          P.speed(continuing:true,current:1.75,beforeHold:nil,preferred:1.5) == 1.75 &&
+          P.speed(continuing:false,current:2,beforeHold:1.25,preferred:1.5) == 1.5,
+          "portrait playlist inherits the base speed while a normal feed uses its selected default")
+}
+checkPortraitNext701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

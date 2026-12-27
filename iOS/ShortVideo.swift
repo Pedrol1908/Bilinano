@@ -332,6 +332,10 @@ struct StoryFeed: View {
     @AppStorage(PlaybackQualityMode.mobileKey) private var cellularQuality = 0
     @AppStorage(PlaybackQualityMode.autoKey) private var automaticQuality = false
     @AppStorage(PlaybackQualityMode.saverKey) private var qualitySaver = 0
+    @AppStorage("defaultAudio") private var preloadAudio = Pai.followLastAudio
+    @AppStorage("lastAudio") private var preloadLastAudio = 0
+    @AppStorage("firstCodec") private var preloadCodec = VideoCodec.hevc.rawValue
+    @AppStorage("secondCodec") private var preloadFallback = VideoCodec.avc.rawValue
     @State private var manipulating = false
     @State private var chromeVisible = true
     @State private var chromeModalID:UUID?
@@ -865,33 +869,45 @@ struct StoryFeed: View {
     private struct WindowIntent:Equatable {
         let scope:HistoryScope
         let source:String
-        let rows:[String]
+        let rows:[Media]
+        let resolved:[String:Int]
+        let committed:Int
+        let continuing:Bool
         let position:PortraitPreloadPolicy.Position
         let quality,cellularQuality:Int
         let automaticQuality:Bool
         let qualitySaver:Int
         let extended,mobile,ready:Bool
+        let audio:Int
+        let firstCodec,secondCodec:String
         let rate:Float
     }
     private var windowIntent:WindowIntent? {
         guard active,fixture == nil,let scope,let row = currentSlot,!portraitBlocked,
               !privateMode,!player.offline,player.error == nil,library.activeVideo === player,
-              owns(row.key),let index = keys.firstIndex(of:row.key),let source = player.source else { return nil }
+              owns(row.key),let index = deck.rows.firstIndex(where:{ $0.key == row.key }),
+              let source = player.source else { return nil }
         let position = window ?? PortraitPreloadPolicy.Position(anchor:index,candidate:nil,early:nil)
-        return .init(scope:scope,source:source.key,rows:keys,position:position,quality:preferredQuality,
+        let continuing = externalList != nil && player.original != nil
+        let speed = PortraitPreloadPolicy.speed(continuing:continuing,current:player.rate,
+            beforeHold:player.heldRate.previous,preferred:RateChoices.preferred())
+        return .init(scope:scope,source:source.key,rows:deck.rows,resolved:deck.resolved,committed:index,
+                     continuing:continuing,position:position,quality:preferredQuality,
                      cellularQuality:cellularQuality,automaticQuality:automaticQuality,qualitySaver:qualitySaver,
                      extended:prefetchVideo,mobile:mobileMetadata,ready:player.ready && !player.busy && !player.buffering,
-                     rate:player.rate)
+                     audio:TrackPreference.requested(preloadAudio,last:preloadLastAudio),
+                     firstCodec:preloadCodec,secondCodec:preloadFallback,rate:speed)
     }
     private func refreshPortraitWindow() {
         guard ownsPlayer else { return }
         guard let intent = windowIntent else { player.stopPortraitWindow(); return }
-        let resolved = deck.rows.map { row in
+        let resolved = intent.rows.map { row in
             var item = row
-            if let cid = deck.cid(row) { item.cid = cid }
+            if row.cid == 0,let cid = intent.resolved[row.key] { item.cid = cid }
             return item
         }
-        player.warmPortrait(rows:resolved,position:intent.position)
+        player.warmPortrait(rows:resolved,position:intent.position,committed:intent.committed,
+                            continuing:intent.continuing)
     }
     private func slideWindow(_ geometry:PagePosition) {
         guard active,portraitUserScroll,focus == nil,geometry.matches(keys,generation:pageGeneration),
