@@ -17,6 +17,11 @@ import SwiftUI
         tracker.cancelMonitoring()
         publish()
     }
+    func recordFailure(_ failure:QualitySwitchFailure) {
+        active = true
+        tracker.recordFailure(failure,now:ProcessInfo.processInfo.systemUptime)
+        publish()
+    }
     func record(_ action:PlaybackIssuePolicy.Action,sample:PlaybackIssuePolicy.Sample) {
         active = true
         tracker.record(action,sample:sample,now:ProcessInfo.processInfo.systemUptime)
@@ -37,15 +42,121 @@ import SwiftUI
     }
 }
 
+private struct QualityFailureOnceToggle:View {
+    @AppStorage(QualitySwitchFailure.onceKey) private var once = false
+    var body:some View {
+        Toggle("只提醒一次",isOn:Binding(get:{ once },set:{ QualitySwitchFailure.setOnce($0) }))
+            .accessibilityHint("关闭后清除之前的提醒记录")
+            .accessibilityIdentifier("quality-failure-once")
+    }
+}
+
+struct QualityFailureSettings:View {
+    @AppStorage(QualitySwitchFailure.enabledKey) private var enabled = true
+    var body:some View {
+        Toggle("画质切换失败时提示",isOn:$enabled)
+            .accessibilityIdentifier("quality-failure-enabled")
+        QualityFailureOnceToggle().disabled(!enabled)
+        Text("画质或编码切换失败时显示原因。只提醒一次会在你关闭提示或导出后生效，关闭此选项可重新计数。")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+private struct QualityFailureExport:UIViewControllerRepresentable {
+    let report:String
+    let done:@MainActor (Bool) -> Void
+    func makeUIViewController(context:Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems:[report],applicationActivities:nil)
+        controller.completionWithItemsHandler = { _,completed,_,error in
+            let sent = completed && error == nil
+            Task { @MainActor in done(sent) }
+        }
+        return controller
+    }
+    func updateUIViewController(_ controller:UIActivityViewController,context:Context) {}
+}
+
+private struct QualityFailureDialog:View {
+    let engine:Transport
+    let failure:QualitySwitchFailure
+    @Environment(\.scenePhase) private var phase
+    @AppStorage(PlaybackIssuePolicy.key) private var logging = PlaybackIssuePolicy.defaultEnabled
+    @AppStorage("privateMode") private var hidden = false
+    @State private var exporting = false
+    private var current:Bool {
+        !hidden && engine.qualityFailure?.id == failure.id && engine.logPair == failure.pair &&
+            !engine.controlsLocked && !engine.inPictureInPicture && !engine.usingProjection
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                if current {
+                    Section {
+                        Text(failure.title).font(.headline)
+                        Text(failure.message)
+                    }
+                    Section {
+                        QualityFailureOnceToggle()
+                        Toggle("记录播放问题",isOn:$logging)
+                            .onChange(of:logging) { if !logging { engine.playbackIssues.clear() } }
+                        Button {
+                            guard current,phase == .active else { return }
+                            exporting = true
+                        } label: {
+                            Label(logging ? "导出诊断记录" : "导出本次失败说明",systemImage:"square.and.arrow.up")
+                        }
+                        .accessibilityIdentifier("quality-failure-export")
+                    } footer: {
+                        Text(logging ? "导出内容包括本次失败说明和本视频最近的播放事件，不包含媒体地址或登录信息。" :
+                             "未启用记录，仅分享本次画质或编码切换失败的说明。")
+                    }
+                }
+            }
+            .navigationTitle("播放提示").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("关闭") {
+                        engine.dismissQualityFailure(failure,acknowledged:current && phase == .active)
+                    }.accessibilityIdentifier("quality-failure-close")
+                }
+            }
+        }
+        .presentationDetents([.medium,.large])
+        .sheet(isPresented:$exporting) {
+            if current {
+                QualityFailureExport(report:failure.report + (logging ? engine.playbackIssues.text : "")) { sent in
+                    exporting = false
+                    if sent,current { engine.dismissQualityFailure(failure,acknowledged:true) }
+                }
+            }
+        }
+    }
+}
+
 struct PlaybackIssueNotice:View {
     let engine:Transport
     @AppStorage(PlaybackIssuePolicy.key) private var enabled = PlaybackIssuePolicy.defaultEnabled
     @AppStorage("privateMode") private var hidden = false
     @Environment(\.scenePhase) private var phase
     @State private var copied = false
+    @AppStorage(QualitySwitchFailure.enabledKey) private var showFailure = true
+    @AppStorage(QualitySwitchFailure.onceKey) private var once = false
+    @AppStorage(QualitySwitchFailure.shownKey) private var shown = false
+    private var suppressed:Bool { hidden || !showFailure || (once && shown) }
     var body:some View {
         Group {
-            if enabled,!hidden,phase == .active,let signal = engine.playbackIssues.signal,engine.logPair != nil,
+            if let failure = engine.qualityFailure,!suppressed,phase == .active,
+               engine.logPair == failure.pair,!engine.controlsLocked,!engine.inPictureInPicture,
+               !engine.usingProjection,engine.error == nil {
+                Color.clear.frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true)
+                    .sheet(isPresented:Binding(get:{ engine.qualityFailure?.id == failure.id },set:{ visible in
+                        if !visible {
+                            engine.dismissQualityFailure(failure,acknowledged:!suppressed && phase == .active)
+                        }
+                    })) {
+                        QualityFailureDialog(engine:engine,failure:failure)
+                    }
+            } else if enabled,!hidden,phase == .active,let signal = engine.playbackIssues.signal,engine.logPair != nil,
                !engine.controlsLocked,!engine.inPictureInPicture,!engine.usingProjection {
                 HStack(spacing:8) {
                     Text(signal.title).font(.caption.bold()).lineLimit(2)
@@ -64,6 +175,11 @@ struct PlaybackIssueNotice:View {
                 .background(.black.opacity(0.83),in:.rect(cornerRadius:12))
                 .padding(.horizontal,12).frame(maxWidth:440)
                 .accessibilityIdentifier("playback-issue-notice")
+            }
+        }
+        .onChange(of:suppressed,initial:true) {
+            if suppressed,let failure = engine.qualityFailure {
+                engine.dismissQualityFailure(failure,acknowledged:false)
             }
         }
         .onChange(of:engine.playbackIssues.signal) { copied = false }

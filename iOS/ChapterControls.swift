@@ -482,6 +482,7 @@ struct PlaybackGestures: View {
             Section {
                 Toggle("记录播放问题",isOn:$recordIssues)
                     .accessibilityIdentifier("player-issue-log-toggle")
+                QualityFailureSettings()
                 Toggle("弱网降画质提示",isOn:$weakPrompt)
                     .accessibilityIdentifier("pai-weak-network-toggle")
             } footer: {

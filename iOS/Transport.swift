@@ -1107,6 +1107,27 @@ private final class StereoTap {
         return failurePair
     }
     let playbackIssues = PlaybackIssues()
+    private(set) var qualityFailure:QualitySwitchFailure?
+    private func reportQualityRollback(_ change:TrackSwitchGate<Streams.Track>.Pending,
+                                       reason:QualitySwitchFailure.Reason) {
+        let defaults = UserDefaults.standard
+        guard !live,!audioOnly,!offline,!defaults.bool(forKey:"privateMode"),
+              error == nil,!awaitingSound,let pair = logPair else { return }
+        let failure = QualitySwitchFailure(id:change.id,pair:pair,requested:change.target.id,
+            previous:change.previous.id,targetCodec:VideoCodec.family(change.target.codec),
+            previousCodec:VideoCodec.family(change.previous.codec),reason:reason)
+        if defaults.object(forKey:PlaybackIssuePolicy.key) as? Bool ?? PlaybackIssuePolicy.defaultEnabled {
+            playbackIssues.recordFailure(failure)
+        }
+        if QualitySwitchFailure.allowed(defaults) { qualityFailure = failure }
+    }
+    func dismissQualityFailure(_ failure:QualitySwitchFailure,acknowledged:Bool) {
+        guard qualityFailure?.id == failure.id else { return }
+        if acknowledged,logPair == failure.pair,!UserDefaults.standard.bool(forKey:"privateMode") {
+            failure.acknowledge(current:qualityFailure?.id)
+        }
+        qualityFailure = nil
+    }
     private var issueSample:PlaybackIssuePolicy.Sample? {
         let defaults = UserDefaults.standard
         guard defaults.object(forKey:PlaybackIssuePolicy.key) as? Bool ?? PlaybackIssuePolicy.defaultEnabled,
@@ -3968,6 +3989,7 @@ private final class StereoTap {
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
         failurePair = UUID()
+        qualityFailure = nil
         choosingCDN = nil
         reportedDenial = nil
     }
@@ -4168,7 +4190,10 @@ private final class StereoTap {
             self.error = nil
             discardFailedPlayers()
             install(track:rolled.previous,streams:streams,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
-            notice = "画质或编码切换失败，已恢复原画面"
+            // install() replaces failurePair. Publish only against the new
+            // pair and do not claim that it has already produced a frame.
+            reportQualityRollback(rolled,reason:.resolve(status:status,error:error,
+                                                         decoder:Self.decoderFailed(error),network:network))
             return
         }
         if live, let resolved = liveResolved {

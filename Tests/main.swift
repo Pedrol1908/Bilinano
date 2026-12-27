@@ -14404,5 +14404,59 @@ func checkPortraitBackground957() {
 }
 checkPortraitBackground957()
 
+
+
+func checkQualityFailure955() {
+    let domain = "bilinano.quality.failure." + UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:domain) else {
+        check(false,"quality failure preference store")
+        return
+    }
+    defer { prefs.removePersistentDomain(forName:domain) }
+    let id = UUID(),pair = UUID()
+    let failure = QualitySwitchFailure(id:id,pair:pair,requested:80,previous:64,targetCodec:.hevc,
+                                       previousCodec:.avc,reason:.timeout)
+    check(QualitySwitchFailure.allowed(prefs) && !prefs.bool(forKey:QualitySwitchFailure.onceKey),
+          "quality failure defaults on, once off")
+    failure.acknowledge(current:id,in:prefs)
+    check(!prefs.bool(forKey:QualitySwitchFailure.shownKey),"closing repeat mode does not consume once")
+    QualitySwitchFailure.setOnce(true,in:prefs)
+    failure.acknowledge(current:UUID(),in:prefs)
+    check(QualitySwitchFailure.allowed(prefs),"replaced prompt cannot consume the current one")
+    prefs.set(false,forKey:QualitySwitchFailure.enabledKey)
+    failure.acknowledge(current:id,in:prefs)
+    check(!QualitySwitchFailure.allowed(prefs) && !prefs.bool(forKey:QualitySwitchFailure.shownKey),
+          "disabled prompt cannot mark read")
+    prefs.set(true,forKey:QualitySwitchFailure.enabledKey)
+    failure.acknowledge(current:id,in:prefs)
+    check(!QualitySwitchFailure.allowed(prefs),"once is consumed by an explicit dismissal")
+    QualitySwitchFailure.setOnce(false,in:prefs)
+    check(prefs.object(forKey:QualitySwitchFailure.shownKey) == nil && QualitySwitchFailure.allowed(prefs),
+          "turning off once resets the read marker")
+    QualitySwitchFailure.setOnce(true,in:prefs)
+    check(QualitySwitchFailure.allowed(prefs),"next failure is eligible again")
+    check(failure.title.contains("1080P") && failure.title.contains("HEVC") && failure.message.contains("超时") &&
+          failure.message.contains("720P") && failure.message.contains("AVC"),"quality rollback reports both tracks")
+    let timedOut = NSError(domain:NSURLErrorDomain,code:NSURLErrorTimedOut,
+                           userInfo:[NSLocalizedDescriptionKey:"private-media-url"])
+    let wrapper = NSError(domain:"wrapper",code:0,userInfo:[NSUnderlyingErrorKey:timedOut])
+    check(QualitySwitchFailure.Reason.resolve(status:0,error:wrapper,decoder:false,network:true) == .timeout,
+          "underlying timeout precedes generic network")
+    check(QualitySwitchFailure.Reason.resolve(status:0,error:nil,decoder:true,network:false) == .decoder &&
+          QualitySwitchFailure.Reason.resolve(status:0,error:nil,decoder:false,network:false) == .incomplete &&
+          QualitySwitchFailure.Reason.resolve(status:503,error:nil,decoder:false,network:true) == .network,
+          "distinguish decoder, incomplete and network")
+    let codec = QualitySwitchFailure(id:id,pair:pair,requested:80,previous:80,targetCodec:.av1,
+                                     previousCodec:.hevc,reason:.decoder)
+    check(codec.title.contains("AV1") && codec.message.contains("HEVC") && codec.message.contains("解码"),
+          "codec rollback identifies original codec at same quality")
+    var tracker = PlaybackIssuePolicy()
+    for second in 0..<44 { tracker.recordFailure(codec,now:Double(second)) }
+    let exported = tracker.events.joined() + failure.report
+    check(tracker.events.count == 40 && !exported.contains(id.uuidString) && !exported.contains(pair.uuidString) &&
+          !exported.contains("private-media-url"),"bounded reports have no pair IDs or error descriptions")
+}
+checkQualityFailure955()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

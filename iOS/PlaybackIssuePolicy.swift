@@ -1,6 +1,64 @@
 // GPL-3.0 · PlaybackUserActionTracker, PlayerOverlayModels and SettingsModels.
 import Foundation
 
+// VideoDetailQualitySwitchFailureDialog. The preference is global, but an
+// individual notice belongs only to the replacement AVPlayer pair. Keep
+// addresses, response text, NSError descriptions and IDs out of the report.
+struct QualitySwitchFailure:Equatable,Identifiable {
+    static let enabledKey = "qualitySwitchFailureDialogEnabled"
+    static let onceKey = "qualitySwitchFailureDialogOnceEnabled"
+    static let shownKey = "qualitySwitchFailureDialogShown"
+    static func allowed(_ defaults:UserDefaults = .standard) -> Bool {
+        let enabled = defaults.object(forKey:enabledKey) as? Bool ?? true
+        return enabled && !(defaults.bool(forKey:onceKey) && defaults.bool(forKey:shownKey))
+    }
+    static func setOnce(_ enabled:Bool,in defaults:UserDefaults = .standard) {
+        defaults.set(enabled,forKey:onceKey)
+        if !enabled { defaults.removeObject(forKey:shownKey) }
+    }
+    func acknowledge(current:UUID?,in defaults:UserDefaults = .standard) {
+        guard current == id,Self.allowed(defaults),defaults.bool(forKey:Self.onceKey) else { return }
+        defaults.set(true,forKey:Self.shownKey)
+    }
+    enum Reason:Equatable {
+        case timeout,network,decoder,incomplete
+        static func resolve(status:Int,error:NSError?,decoder:Bool,network:Bool) -> Self {
+            if status == 408 || status == 504 { return .timeout }
+            var cause = error
+            for _ in 0..<SourceRecovery.causeLimit {
+                guard let item = cause else { break }
+                if item.domain == NSURLErrorDomain,item.code == NSURLErrorTimedOut { return .timeout }
+                cause = item.userInfo[NSUnderlyingErrorKey] as? NSError
+            }
+            if decoder { return .decoder }
+            return network ? .network : .incomplete
+        }
+        var explanation:String {
+            switch self {
+            case .timeout:return "请求超时，网络或 CDN 可能暂时不稳定。"
+            case .network:return "未能加载新轨道，请检查网络后重试。"
+            case .decoder:return "播放器未能解码新轨道，可以尝试其他编码。"
+            case .incomplete:return "已找到目标轨道，但播放器未能完成切换。"
+            }
+        }
+    }
+    let id:UUID
+    let pair:UUID
+    let requested,previous:Int
+    let targetCodec,previousCodec:VideoCodec?
+    let reason:Reason
+
+    private func label(_ code:Int,_ codec:VideoCodec?) -> String {
+        let quality = code > 0 ? Pai.quality[code] ?? String(code) : "自动"
+        return codec.map { quality + " · " + $0.title } ?? quality
+    }
+    var title:String { "切换到 " + label(requested,targetCodec) + " 失败" }
+    var message:String {
+        reason.explanation + "已重新选择 " + label(previous,previousCodec) + "。"
+    }
+    var report:String { title + "\n" + message }
+}
+
 struct PlaybackIssuePolicy {
     static let key = "playerDiagnosticLoggingEnabled"
     #if DEBUG
@@ -71,6 +129,10 @@ struct PlaybackIssuePolicy {
         let entry = String(format:"+%.2fs  ",max(0,now-(started ?? now))) + value
         if events.count >= 40 { events.removeFirst() }
         events.append(entry)
+    }
+    mutating func recordFailure(_ failure:QualitySwitchFailure,now:Double) {
+        guard now.isFinite else { return }
+        append(failure.title + "  " + failure.message,now:now)
     }
     mutating func record(_ action:Action,sample:Sample,now:Double) {
         pending = nil
