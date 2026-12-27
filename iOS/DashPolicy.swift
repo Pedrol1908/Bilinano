@@ -40,6 +40,7 @@ enum VideoCodec:String,CaseIterable,Sendable {
 // In particular 127 and 129 remain explicit, selectable preferences.
 struct PlaybackQualityMode:Equatable,Sendable {
     static let autoKey = "autoHighestQuality"
+    static let segmentKey = "dash_segment_requests_enabled"
     static let saverKey = "dataSaverMode"
     static let mobileKey = "mobile_default_quality"
     struct Connection:Sendable {
@@ -181,6 +182,29 @@ struct Streams: Sendable {
         let bandwidth: Int
         let codecID: Int
         let codec: String
+        // VideoResponse.SegmentBase. Invalid or missing ranges only disable
+        // adaptation. They must not remove a playable progressive source.
+        struct ByteRanges:Sendable,Equatable {
+            let initialization,index:ClosedRange<Int64>
+            private static func parse(_ raw:String) -> ClosedRange<Int64>? {
+                guard (3...39).contains(raw.utf8.count),
+                      raw.utf8.allSatisfy({ $0 == 45 || (48...57).contains($0) }) else { return nil }
+                let parts = raw.split(separator:"-",omittingEmptySubsequences:false)
+                guard parts.count == 2,let from = Int64(parts[0]),let to = Int64(parts[1]),
+                      from <= to,to < Int64.max else { return nil }
+                return from...to
+            }
+            init?(_ row:Wire) {
+                let segment = row["segmentBase"].exists ? row["segmentBase"] : row["segment_base"]
+                guard let header = Self.parse(segment["initialization"].text),
+                      let table = Self.parse(segment.first("indexRange","index_range")),
+                      header.upperBound < table.lowerBound else { return nil }
+                initialization = header
+                index = table
+            }
+        }
+        let dashByteRanges:ByteRanges?
+        var hasDashByteRanges:Bool { dashByteRanges != nil }
         init?(_ raw: Wire) {
             let primary = [raw["baseUrl"],raw["base_url"],raw["url"]]
             let candidates = primary + raw["backupUrl"].list + raw["backup_url"].list
@@ -192,6 +216,7 @@ struct Streams: Sendable {
             bandwidth = raw["bandwidth"].int
             codecID = raw["codecid"].int
             codec = raw["codecs"].text.trimmed.lowercased()
+            dashByteRanges = ByteRanges(raw)
         }
     }
     struct Sound:Identifiable,Sendable,Equatable {
@@ -339,12 +364,15 @@ struct Streams: Sendable {
         return .background(missing)
     }
     private struct VariantKey:Hashable {
-        let tier,code:Int
+        let tier,code,bandwidth:Int
         let codec:String
         init(_ track:Track) {
             tier = track.id
             code = track.codecID
             codec = track.codec
+            // A directory supplement must not collapse two representations
+            // of the same quality and codec into a single bitrate.
+            bandwidth = max(0,track.bandwidth)
         }
     }
     func cacheMetadata(_ media:Media) -> Media {

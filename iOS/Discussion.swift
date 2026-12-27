@@ -830,7 +830,7 @@ struct Discussion: View {
                     guard ownsConversation(visit) else { return }
                     conversation = nil
                     seek?(time)
-                },duration:duration,portrait:portrait,portraitCurrent:portraitCurrent,
+                },duration:duration,portrait:portrait,portraitCurrent:portraitCurrent,commentCreator:commentCreator,
                 parentComments:parentComments,dialogVisit:visit,dialogCurrent:{ ownsConversation(visit) },
                 dialogChange:{ reflectConversation($0,from:visit) })
                 .id(visit.id)
@@ -918,6 +918,94 @@ struct Discussion: View {
         ListKey(scope:library.historyScope,subject:subject,root:root?.id,sort:sort,
             owner:videoPage.map { ObjectIdentifier($0) })
     }
+    private typealias Projection = CommentProjectionPolicy
+    private struct ProjectionInput:Equatable {
+        let key:ListKey
+        let options:Projection.Options
+        let creator,viewer:Int
+        let rows:[CommentContent]
+    }
+    private struct Projected {
+        let input:ProjectionInput
+        let result:Projection.Result
+    }
+    @State private var detector:Projection.Worker?
+    @State private var projected:Projected?
+    @State private var revealedComments = Set<String>()
+
+    private func detectionInput(_ items:[Remark],options:Projection.Options) -> ProjectionInput? {
+        guard videoActions,options.active,canAct,!library.privacy.locked else { return nil }
+        var rows = [CommentContent]()
+        func append(_ row:Remark,under parent:String?,including fetched:[CommentPreview]? = nil) {
+            guard !removedInFloor.contains(row.id) else { return }
+            rows.append(row.content.enclosing(parent))
+            for child in fetched ?? row.previews where !removedInFloor.contains(child.id) {
+                rows.append(child.content.enclosing(parent ?? row.id))
+            }
+        }
+        for item in items {
+            append(item,under:root?.id,including:root == nil ? previews[previewKey(item)] : nil)
+        }
+        if let visit = dialogVisit {
+            for item in visit.local { append(item,under:root?.id) }
+        }
+        if let root {
+            append(root,under:nil)
+            // Preserve evidence from the parent page, including sibling
+            // previews that led to a fold before this sheet was presented.
+            if let parentComments,parentComments.subject == subject,parentComments.session == library.historyScope {
+                for item in parentComments.selected.items { append(item,under:nil) }
+            }
+        }
+        if let highlighted,!removedHighlight { append(highlighted,under:root?.id) }
+        return ProjectionInput(key:listKey,options:options,creator:commentCreator,
+                               viewer:library.account?.id ?? 0,rows:rows)
+    }
+    private func refreshDetection(_ input:ProjectionInput?) async {
+        guard !Task.isCancelled else { return }
+        guard let input else {
+            projected = nil
+            detector = nil
+            revealedComments.removeAll()
+            return
+        }
+        let worker = detector ?? Projection.Worker()
+        if detector == nil { detector = worker }
+        let result = await worker.project(input.rows,options:input.options,creator:input.creator,
+                                          viewer:input.viewer,session:input.key.scope.session)
+        guard !Task.isCancelled,input.key == listKey,input.creator == commentCreator,
+              input.viewer == (library.account?.id ?? 0),canAct,!library.privacy.locked,
+              input.options == LocalCommentRules.read(commentRules).detection else { return }
+        projected = Projected(input:input,result:result)
+        revealedComments.formIntersection(input.rows.compactMap {
+            result.decision($0).label == nil ? nil : $0.replyID
+        })
+    }
+    private func displayFilter(_ rules:LocalCommentRules,input:ProjectionInput?) -> LocalCommentFilter {
+        var filter = LocalCommentFilter(rules)
+        guard let input else { return filter }
+        if let projected,projected.input.key == input.key,projected.input.options == input.options,
+           projected.input.creator == input.creator,projected.input.viewer == input.viewer {
+            filter.projection = projected.result
+        } else {
+            filter.projection = Projection.Result(options:input.options,exempt:[input.creator,input.viewer])
+        }
+        return filter
+    }
+    @ViewBuilder private func foldable<Content:View>(_ item:Remark,filter:LocalCommentFilter,
+                                                   root:Bool = false,@ViewBuilder content:() -> Content) -> some View {
+        if let label = filter.projection?.decision(item.content,root:root).label {
+            let open = revealedComments.contains(item.id)
+            Button {
+                if !revealedComments.insert(item.id).inserted { revealedComments.remove(item.id) }
+            } label: {
+                Label(label + (open ? " · 收起" : " · 展开"),systemImage:open ? "chevron.up" : "chevron.down")
+                    .font(.footnote).foregroundStyle(.secondary).frame(minHeight:36)
+            }
+            .accessibilityIdentifier("comment-fold-"+item.id)
+            if open { content() }
+        } else { content() }
+    }
     @State private var target: Remark?
     @State private var replyDraft = ""
     @State private var replyPictures = PictureDraft()
@@ -960,10 +1048,14 @@ struct Discussion: View {
             searchingComments || openedThread != nil || conversation != nil || replyExport != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
     }
     var body: some View {
-        let filter = LocalCommentFilter(LocalCommentRules.read(commentRules))
+        let rules = LocalCommentRules.read(commentRules)
         let combined = displayedRows
+        let detection = detectionInput(combined,options:rules.detection)
+        let filter = displayFilter(rules,input:detection)
         let visible = combined.filter { !filter.blocks($0.content) }
-        let ids = rep && root == nil ? visible.map(\.id) : []
+        let canSummarize = rep && root == nil && (detection == nil || projected?.input == detection)
+        let summaries = canSummarize ? visible.filter { filter.projection?.decision($0.content).label == nil } : []
+        let ids = summaries.map(\.id)
         let hidden = combined.count - visible.count
         let shown = visible.filter { $0.id != highlighted?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }
         let branches = canStyleReplies ? ReplyThreadPolicy.build(
@@ -974,9 +1066,11 @@ struct Discussion: View {
                 if filter.blocks(root.content,root:true) {
                     placeholder
                 } else {
-                    Text(root.name).font(.subheadline.bold())
-                    message(root,allowReply:false)
-                    PictureStrip(images:root.pictures,replyAspect:root.singleAspect)
+                    foldable(root,filter:filter,root:true) {
+                        Text(root.name).font(.subheadline.bold())
+                        message(root,allowReply:false)
+                        PictureStrip(images:root.pictures,replyAspect:root.singleAspect)
+                    }
                 }
                 Divider()
             }
@@ -1076,6 +1170,8 @@ struct Discussion: View {
             if next != requestedStyle { finishStyle() }
         }
         .onDisappear { if focusToken != nil { finishStyle() } }
+        .task(id:detection) { await refreshDetection(detection) }
+        .onChange(of:listKey) { revealedComments.removeAll() }
         .task(id:listKey) {
             childHeader = nil
             foldedBranches.removeAll()
@@ -1097,8 +1193,8 @@ struct Discussion: View {
         }
         .task(id:ids) {
             pins = []; hiddenIDs = []; expanded = false; enhancedIDs = []
-            guard rep,root == nil,!visible.isEmpty else { return }
-            let items = visible.prefix(250).map { ["rpid":$0.id,"content":String($0.text.prefix(1500))] }
+            guard rep,root == nil,!summaries.isEmpty else { return }
+            let items = summaries.prefix(250).map { ["rpid":$0.id,"content":String($0.text.prefix(1500))] }
             if let result = try? await ScriptRuntime.cookbook("comment-rep",handler:"enhanceComments",input:["comments":items]), !Task.isCancelled {
                 pins = result["pinnedCard"]["timestamps"].list
                 hiddenIDs = Set(result["foldRpids"].list.map(\.text))
@@ -1155,7 +1251,7 @@ struct Discussion: View {
                     Discussion(subject:subject,root:item,seek:{ time in
                         openedThread = nil
                         seek?(time)
-                    },duration:duration,parentComments:videoPage)
+                    },duration:duration,commentCreator:commentCreator,parentComments:videoPage)
                 }
                 .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -1174,6 +1270,7 @@ struct Discussion: View {
             }
         }
         .onChange(of:commentRules) {
+            revealedComments.removeAll()
             if let target,LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(target.content) { self.target = nil }
         }
         .alert("屏蔽正文关键词",isPresented:$showKeyword) {
@@ -1318,7 +1415,30 @@ struct Discussion: View {
             Divider()
         }
     }
+    private func markAuthor(_ mid:Int,as feedback:Projection.Options.Feedback,key:ListKey) {
+        guard key == listKey,canAct,videoActions,!privateComments,!library.privacy.locked,
+              mid > 0,mid != commentCreator,mid != library.account?.id else { return }
+        var current = LocalCommentRules.read(commentRules)
+        guard current.detection.ai else { return }
+        current.detection.set(feedback,for:mid)
+        if let bytes = try? JSONEncoder().encode(current) { commentRules = bytes }
+        else { failure = "未能保存本机标记" }
+    }
     @ViewBuilder private func blockActions(_ item:Remark) -> some View {
+        let mid = item.content.author
+        let key = listKey
+        let options = LocalCommentRules.read(commentRules).detection
+        if videoActions,options.ai,!privateComments,mid > 0,mid != commentCreator,mid != library.account?.id {
+            if !options.allowed.contains(mid) {
+                Button("此作者不作 AI 识别") { markAuthor(mid,as:.allow,key:key) }
+            }
+            if !options.confirmed.contains(mid) {
+                Button("在本机标记为 AI 作者") { markAuthor(mid,as:.confirm,key:key) }
+            }
+            if options.allowed.contains(mid) || options.confirmed.contains(mid) {
+                Button("恢复自动识别此作者") { markAuthor(mid,as:.reset,key:key) }
+            }
+        }
         if item.mid > 0 { Button("屏蔽该 UID") { add(.author,String(item.mid) + " " + item.name) } }
         if !item.content.name.trimmed.isEmpty {
             Button("屏蔽完整昵称") { add(.exactNickname,item.content.name) }
@@ -1330,8 +1450,10 @@ struct Discussion: View {
     private func row(_ item:Remark,filter:LocalCommentFilter,replyTo:String? = nil,tree:Bool = false) -> some View {
         let allowed = canExportReply && target == nil && openedThread == nil && conversation == nil &&
             replyExport == nil && !searchingComments && removing == nil && !library.showLogin
-        return BpxReplyMenuHost(item:item,allowed:allowed) { choice in
-            replyRowContent(item,filter:filter,replyTo:replyTo,tree:tree,choice:choice)
+        return foldable(item,filter:filter) {
+            BpxReplyMenuHost(item:item,allowed:allowed) { choice in
+                replyRowContent(item,filter:filter,replyTo:replyTo,tree:tree,choice:choice)
+            }
         }
     }
     private func replyRowContent(_ item:Remark,filter:LocalCommentFilter,replyTo:String?,tree:Bool,
@@ -1392,7 +1514,11 @@ struct Discussion: View {
                     replies(item) {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(Array(snippets.enumerated()), id: \.offset) { _, snippet in
-                                Text(snippet.name + "  " + snippet.body).lineLimit(2).foregroundStyle(.primary)
+                                if let label = filter.projection?.decision(snippet).label {
+                                    Text(label + " · 在楼中楼查看").lineLimit(1).foregroundStyle(.secondary)
+                                } else {
+                                    Text(snippet.name + "  " + snippet.body).lineLimit(2).foregroundStyle(.primary)
+                                }
                             }
                             Text("查看 \(max(item.replies,item.snippets.count)) 条回复 ›").foregroundStyle(.tint)
                         }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)

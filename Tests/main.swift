@@ -16866,5 +16866,102 @@ private func checkFullMenuActions701() {
 }
 checkFullMenuActions701()
 
+// AdaptiveDashTrackPolicyTest, VideoPlaybackUseCaseAdaptiveSourceTest and
+// AVPlayer's conservative switch timing. These fixtures perform no requests.
+private func checkAdaptiveVideoPolicy() throws {
+    typealias Policy = AdaptiveVideoPolicy
+    func row(_ id:Int,_ bps:Int,_ codec:String = "avc1",snake:Bool = false) -> [String:Any] {
+        let ranges = ["initialization":"0-599",(snake ? "index_range" : "indexRange"):"600-800"]
+        return ["id":id,"codecs":codec,"bandwidth":bps,"baseUrl":"https://example.org/\(id)-\(bps)-\(codec).m4s",
+                (snake ? "segment_base" : "segmentBase"):ranges]
+    }
+    func streams(_ tracks:[[String:Any]]) throws -> Streams {
+        let dash:[String:Any] = ["video":tracks,"audio":[row(30280,192_000,"mp4a",snake:true)]]
+        return try Streams(Wire(["accept_quality":[80,120,127],"dash":dash]),
+                           preference:TrackPreference(first:.avc,second:.hevc),available:[.avc,.hevc])
+    }
+    let a = row(32,500_000,snake:true),b = row(64,1_000_000),c = row(80,2_000_000)
+    let sample = try streams([c,a,b,row(80,3_000_000),row(80,2_250_000,"hev1"),
+                              row(80,1_250_000,"av01"),row(125,3_500_000),row(129,4_000_000)])
+    let codec = VideoCodecSession()
+    let low = sample.select(32),mid = sample.select(64),high = sample.select(80)
+    let choices = Policy.ladder(sample,current:high,codecs:codec,cap:129)
+    check(choices.map(\.bandwidth) == [500_000,1_000_000,2_000_000,3_000_000] &&
+          choices.map(\.id) == [32,64,80,80],"auto mode keeps same-codec bitrates and excludes HDR, unavailable and advertised-only tiers")
+    check(sample.ordinary?.track.hasDashByteRanges == true && low.dashByteRanges?.index == (Int64(600)...Int64(800)),
+          "snake-case audio and video segment base ranges")
+    check(Policy.ladder(sample,current:mid,codecs:codec,cap:64) == [low,mid] &&
+          Policy.ladder(sample,current:high,codecs:codec,cap:64).isEmpty &&
+          Policy.ladder(sample,current:low,codecs:codec,cap:32).isEmpty,
+          "cap cannot drop the current representation or seed a single-entry ladder")
+    check(Policy.ladder(sample,current:sample.select(129),codecs:codec,cap:0).isEmpty,
+          "HDR Vivid cannot switch to generic HDR or SDR")
+    var failed = codec
+    _ = failed.fallback(sample,after:high,second:.hevc)
+    check(Policy.ladder(sample,current:high,codecs:failed,cap:80).isEmpty,"session decoder failures suppress automatic selection")
+    let richer = sample.addingVideos(try streams([row(80,4_000_000)]))
+    check(Policy.ladder(richer,current:high,codecs:codec,cap:80).count == 5,"directory merge keeps distinct same-codec bitrates")
+    for invalid in ["","-1-40","2-1","599-633","600-9223372036854775808","650-700-extra","600.5-799"] {
+        var bad = a
+        bad["segment_base"] = ["initialization":"0-599","index_range":invalid]
+        let fallback = try streams([bad,b,c])
+        check(fallback.variants.count == 3 && !fallback.select(32).hasDashByteRanges &&
+              Policy.ladder(fallback,current:high,codecs:codec,cap:80).isEmpty,
+              "incomplete DASH ranges keep ordinary playback and disable adaptive changes")
+    }
+    var policy = Policy()
+    func tick(_ time:Int,_ track:Streams.Track,_ throughput:Double,_ buffer:Double,
+              waiting:Bool = false,rate:Double = 1) -> Streams.Track? {
+        policy.target(ladder:choices,current:track,now:Double(time),throughput:throughput,
+                      buffer:buffer,waiting:waiting,rate:rate)
+    }
+    for t in 0..<3 { check(tick(t,high,1_300_000,3) == nil,"brief deficit is insufficient") }
+    check(tick(3,high,1_300_000,3) == mid,"sustained deficit makes a budgeted downgrade")
+    for t in 4..<9 { check(tick(t,mid,0,0,waiting:true) == nil,"no repeat downgrade during cooldown") }
+    check(tick(9,mid,0,0,waiting:true) == low,"persistent stalls without measurements move down one step")
+    for t in 10..<29 { check(tick(t,low,8_000_000,16) == nil,"upgrade hysteresis after a downgrade") }
+    check(tick(29,low,8_000_000,16) == mid,"sustained headroom restores one step only")
+    policy = Policy()
+    for t in 0..<10 { check(tick(t,mid,3_000_000,12) == nil,"upgrade waits for sustained throughput and runway") }
+    check(tick(14,mid,3_000_000,12) == nil,"observation gap resets upgrade evidence")
+    for t in 15..<20 { check(tick(t,mid,0,0) == nil,"unmeasured throughput alone is not starvation") }
+    check(tick(20,mid,.nan,0,waiting:true) == nil && tick(21,mid,2_000_000,.infinity) == nil,
+          "malformed observations cannot trigger source changes")
+    for t in 22..<25 { check(tick(t,mid,1_300_000,8,rate:2) == nil,"double-speed persistence window") }
+    check(tick(25,mid,1_300_000,8,rate:2) == low,"double speed scales both bitrate demand and wall-clock runway")
+}
+try checkAdaptiveVideoPolicy()
+
+private func checkCommentProjection701() {
+    typealias P = CommentProjectionPolicy
+    func row(_ id:Int,_ created:Int,_ object:Int = 10) -> CommentContent {
+        CommentContent(Wire(["rpid":id,"mid":id,"oid":object,"type":1,"ctime":created,
+            "content":["message":"这是一个用于判断三位不同作者在较短时间发布完全相同内容的本地示例评论"]] as [String:Any]))
+    }
+    var options = P.Options()
+    let first = row(1,100),second = row(2,350),third = row(3,1000)
+    let rows = [first,second,third]
+    options.set(.confirm,for:1)
+    check(P.project(rows,options:options).decision(first) == .ai,"手动标记账号只折叠")
+    options.hide = true
+    let filtered = P.project(rows,options:options)
+    check(filtered.decision(first) == .hidden && filtered.decision(first,root:true) == .visible,
+          "隐藏模式保留子楼根评论")
+    check(P.project(rows,options:options,creator:1).decision(first) == .visible &&
+          P.project(rows,options:options,viewer:1).decision(first) == .visible,"UP 主和本人豁免")
+    options.set(.allow,for:1)
+    check(P.project(rows,options:options).decision(first) == .visible,"手动排除恢复展示")
+    options.ai = false
+    options.repeated = true
+    check(P.project(rows,options:options).repeated.isEmpty,"未开启关键词过滤时不折叠重复长评")
+    options.keywordFilteringEnabled = true
+    let all = P.project(rows,options:options)
+    check(rows.allSatisfy { all.decision($0) == .repeated },"三位作者在同一视频 15 分钟内发送相同长评")
+    check(P.project([first,second,row(3,1001)],options:options).repeated.isEmpty &&
+          P.project([first,second,row(3,500,11)],options:options).repeated.isEmpty &&
+          P.project([first,second,second],options:options).repeated.isEmpty,"跨时间、视频和重复楼层不归组")
+}
+checkCommentProjection701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

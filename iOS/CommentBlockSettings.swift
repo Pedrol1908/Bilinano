@@ -25,6 +25,48 @@ struct CommentBlockSettings: View {
             commit(result)
         })
     }
+    private func authorList(_ title:String,_ authors:Set<Int>) -> some View {
+        DisclosureGroup(title + " · \(authors.count)") {
+            ForEach(authors.sorted(),id:\.self) { mid in
+                HStack {
+                    Text(verbatim:"UID \(mid)").textSelection(.enabled)
+                    Spacer()
+                    Button("移除") {
+                        var next = rules
+                        next.detection.set(.reset,for:mid)
+                        commit(next)
+                    }.buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+    @ViewBuilder private func detectionSettings(_ options:CommentProjectionPolicy.Options) -> some View {
+        Section {
+            Toggle("识别疑似 AI 评论",isOn:setting(\.detection.ai))
+            if options.ai {
+                Picker("处理方式",selection:setting(\.detection.hide)) {
+                    Text("折叠").tag(false)
+                    Text("隐藏").tag(true)
+                }
+                if !options.allowed.isEmpty { authorList("不作 AI 识别",options.allowed) }
+                if !options.confirmed.isEmpty { authorList("手动标记",options.confirmed) }
+            }
+        } header: {
+            Text("视频评论识别")
+        } footer: {
+            Text("在本机结合昵称、签名、正文与楼内回复判断，可能误判。可在评论菜单中按 UID 标记或排除。隐藏时仍保留已打开的楼中楼根评论。")
+        }
+        Section {
+            Toggle("折叠短时间内的重复长评",isOn:Binding(get:{ rules.detection.scansRepeated },set:{ enabled in
+                var next = rules
+                next.detection.keywordFilteringEnabled = enabled
+                next.detection.repeated = enabled
+                commit(next)
+            }))
+        } footer: {
+            Text("同一视频中，15 分钟内至少 3 位作者发布相同或高度相似的长评时折叠。两种识别都只处理已加载的评论，跳过当前账号和视频 UP 主。")
+        }
+    }
     var body: some View {
         let current = rules
         Form {
@@ -39,6 +81,7 @@ struct CommentBlockSettings: View {
                     Stepper("最多显示 \(previewLimit) 条",value:$previewLimit,in:1...10)
                 }
             }
+            detectionSettings(current.detection)
             Section {
                 Toggle("启用本地屏蔽",isOn:setting(\.enabled))
                 Picker("提及用户",selection:setting(\.mentions)) {

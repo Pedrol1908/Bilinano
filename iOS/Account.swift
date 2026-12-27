@@ -238,6 +238,7 @@ struct SettingsPage: View {
         }.disabled(automaticQuality)
     }
     @AppStorage(PlaybackQualityMode.autoKey) private var automaticQuality = false
+    @AppStorage(PlaybackQualityMode.segmentKey) private var adaptiveVideo = false
     @AppStorage(PlaybackQualityMode.saverKey) private var qualitySaver = 0
     @AppStorage("autoplay") private var autoplay = true
     @AppStorage("listenVideoAutoResume") private var listenVideoAutoResume = false
@@ -307,6 +308,13 @@ struct SettingsPage: View {
                 Section("播放") {
                     Toggle("自动最高画质",isOn:$automaticQuality)
                         .accessibilityIdentifier("quality-auto-highest")
+                    Toggle("DASH 自适应画质",isOn:$adaptiveVideo)
+                        .disabled(!automaticQuality)
+                        .accessibilityIdentifier("quality-adaptive-dash")
+                    if adaptiveVideo && automaticQuality {
+                        Text("下次打开普通视频时生效。片源支持分段且有多档同编码轨道时，按网络和缓冲调整画质，切换可能短暂停顿。手动切换画质或编码后，本次播放停止自动调整。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     networkQualitySettings
                     Picker("省流量模式",selection:$qualitySaver) {
                         ForEach(PlaybackQualityMode.Saver.allCases,id:\.rawValue) { mode in

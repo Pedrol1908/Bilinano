@@ -1,15 +1,43 @@
 // GPL-3.0 · CommentBlockRules, ContentFilterRules, CommentMediaPolicy and GoodsReplyFilter
 import Foundation
 
-struct CommentContent: Sendable {
+struct CommentContent: Equatable, Sendable {
     let mid: Int
     let name, body: String
     let hasMedia, goods: Bool
     let emotes: Set<String>
+    let replyID, parentID, objectID:String
+    private(set) var rootID:String
+    let replyType, created, author, level:Int
+    let invisible, verified, vip:Bool
+    let signature:String
+    let mentioned:[String:Int]
+
+    func enclosing(_ root:String?) -> Self {
+        guard rootID.isEmpty,let root,!root.isEmpty,root != replyID else { return self }
+        var result = self
+        result.rootID = root
+        return result
+    }
     init(_ row:Wire) {
         let author = row["member"]
         let data = row["content"]
         mid = author["mid"].int > 0 ? author["mid"].int : row["mid"].int
+        self.author = row["mid"].int > 0 ? row["mid"].int : mid
+        replyID = row.first("rpid_str","rpid").trimmed
+        parentID = row.first("parent_str","parent").trimmed
+        let root = row.first("root_str","root").trimmed
+        rootID = (Int(root) ?? 0) > 0 ? root : ""
+        objectID = row.first("oid_str","oid").trimmed
+        replyType = row["type"].int
+        created = row["ctime"].int
+        invisible = row["invisible"].yes
+        level = author["level_info"]["current_level"].int
+        let identity = author["official_verify"]["type"]
+        verified = Int(identity.text).map { $0 == 0 || $0 == 1 } ?? false
+        vip = author["vip"]["vipStatus"].int > 0 || author["vip"]["vip_status"].int > 0
+        signature = author["sign"].text
+        mentioned = (data["at_name_to_mid"].valueMap ?? [:]).mapValues { Wire($0).int }
         name = author["uname"].text
         body = data["message"].text
         hasMedia = !data["pictures"].list.isEmpty || data["vote"].exists
@@ -89,6 +117,12 @@ struct LocalCommentRules: Equatable, Codable, Sendable {
     var pureEmotes = false
     var blockGoods = false
     var entries = [CommentRule]()
+    // Older data has no projection. Keep all existing local rules on decode.
+    private var storedDetection:CommentProjectionPolicy.Options?
+    var detection:CommentProjectionPolicy.Options {
+        get { storedDetection ?? .init() }
+        set { storedDetection = newValue }
+    }
 
     static func read(_ data:Data) -> Self {
         (try? JSONDecoder().decode(Self.self,from:data)) ?? Self()
@@ -118,6 +152,7 @@ struct LocalCommentFilter {
     private static let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:"[],，。．、"))
     private static let builtins: Set<String> = ["[doge]","[笑哭]","[妙啊]"]
     let rules:LocalCommentRules
+    var projection:CommentProjectionPolicy.Result?
     private var authors = Set<Int>()
     private var exact = Set<String>()
     private var names = Set<String>()
@@ -176,6 +211,7 @@ struct LocalCommentFilter {
     }
     func blocks(_ row:CommentContent,root:Bool = false) -> Bool {
         if rules.blockGoods && !root && row.goods { return true }
+        if projection?.decision(row,root:root) == .hidden { return true }
         guard rules.enabled else { return false }
         if authors.contains(row.mid) { return true }
         if !exact.isEmpty || !names.isEmpty {

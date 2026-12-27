@@ -471,6 +471,8 @@ ports["ShortVideo.swift PortraitProgressBar.swift PlaybackUI.swift Transport.swi
 ports["BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxLocalTrackPolicy.swift BpxRowMenu.swift BpxMenuPolicy.swift"] = "BpxLifecycle BpxInstaller PluginLifecycle BpxActionMenus"
 ports["BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift PluginSettings.swift"] = "BpxComposerPolicy BpxBuiltinCatalog BpxComposerPanelContent CommentInputDialog"
 ports["PlayerSurface.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift"] = "VideoPlayerMenuEntries PiliPlayerMenuSession VideoPlayerOverlay PlayerMenuEditor"
+ports["AdaptiveVideoPolicy.swift DashPolicy.swift PlaybackNetworkSpeedPolicy.swift Transport.swift Account.swift Preferences.swift"] = "AdaptiveDashTrackPolicy VideoPlaybackUseCase VideoResponse SettingsManager SettingsModels PlayerSettingsCache PlaybackSettingsScreen"
+ports["CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift"] = "CommentContentProjection AiReplyFilter RepeatedReplyDetector GoodsReplyFilter ContentFilterRules ReplyComponents"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -478,6 +480,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift": ["AiReplyFilterTest", "RepeatedReplyDetectorTest", "GoodsReplyFilterTest"],
+    "AdaptiveVideoPolicy.swift DashPolicy.swift PlaybackNetworkSpeedPolicy.swift Transport.swift Account.swift Preferences.swift": ["AdaptiveDashTrackPolicyTest", "VideoPlaybackUseCaseAdaptiveSourceTest"],
     "PlayerSurface.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift": ["FullscreenMenuCustomizationTest"],
     "BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift PluginSettings.swift": ["BpxComposerPolicyTest"],
     "BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxLocalTrackPolicy.swift BpxRowMenu.swift BpxMenuPolicy.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],

@@ -1,0 +1,131 @@
+// GPL-3.0 · AdaptiveDashTrackPolicy and VideoPlaybackUseCase. AVPlayer
+// reopens individual video representations, so changes must be infrequent.
+import Foundation
+
+struct AdaptiveVideoPolicy:Sendable {
+    private static func sameRange(_ a:Int,_ b:Int) -> Bool {
+        // HDR, Dolby Vision and HDR Vivid are distinct output modes. Keep
+        // each isolated, including when both representations decode as HEVC.
+        guard Pai.quality[a] != nil,Pai.quality[b] != nil else { return false }
+        if a == b { return true }
+        let special = [125,126,129]
+        return !special.contains(a) && !special.contains(b)
+    }
+    static func ladder(_ streams:Streams,current:Streams.Track,codecs:VideoCodecSession,
+                       cap:Int) -> [Streams.Track] {
+        guard streams.isDash,cap >= 0,cap == 0 || current.id <= cap,
+              current.hasDashByteRanges,current.bandwidth > 0,streams.variants.contains(current),
+              let family = VideoCodec.family(current.codec),!codecs.failed.contains(family) else { return [] }
+        // Let the session choose its preferred family for each quality, the
+        // same as a manual switch. Keep the other bitrates of that family.
+        var allowed = Set<Int>()
+        for row in streams.choices where cap == 0 || row.id <= cap {
+            guard sameRange(row.id,current.id),let track = codecs.exact(streams,row.id),
+                  VideoCodec.family(track.codec) == family else { continue }
+            allowed.insert(row.id)
+        }
+        guard allowed.contains(current.id) else { return [] }
+        var candidates = [current.bandwidth:current]
+        for row in streams.variants where allowed.contains(row.id) && VideoCodec.family(row.codec) == family {
+            // Incomplete segment metadata in the selected set falls back to
+            // the original fixed stream. The caller gates the active audio.
+            guard row.hasDashByteRanges else { return [] }
+            guard row.bandwidth > 0,row.bandwidth != current.bandwidth,
+                  candidates[row.bandwidth] == nil else { continue }
+            candidates[row.bandwidth] = row
+        }
+        guard candidates.count > 1 else { return [] }
+        return candidates.values.sorted { $0.bandwidth < $1.bandwidth }
+    }
+
+    // Decisions below are iOS-specific. Wall-clock runway is different
+    // from buffered media time at non-unit playback speeds.
+    private struct Evidence:Sendable {
+        var start:Double?
+        var samples = 0
+        mutating func sustained(_ observed:Bool,now:Double,seconds:Double,minimum:Int) -> Bool {
+            guard observed else { self = Self(); return false }
+            if start == nil { start = now }
+            samples = min(100,samples + 1)
+            return samples >= minimum && now - (start ?? now) >= seconds
+        }
+    }
+    private var samples:[Streams.Track] = []
+    private var source:Streams.Track?
+    private var lastTime:Double?
+    private var lastRate:Double = 0
+    private var decision:Double?
+    private var stalled = Evidence()
+    private var slow = Evidence()
+    private var fast = Evidence()
+
+    // A pause, seek, route change or new AVPlayerItem invalidates samples
+    // but must not erase the cooldown of an already requested change.
+    mutating func interrupt() {
+        clearEvidence()
+        lastTime = nil
+    }
+    private mutating func clearEvidence() {
+        stalled = Evidence()
+        slow = Evidence()
+        fast = Evidence()
+    }
+
+    // Supply a monotonic timestamp and recent video-only throughput in
+    // bits/sec. Zero indicates no new bytes and cannot justify an upgrade.
+    mutating func target(ladder:[Streams.Track],current:Streams.Track,now:Double,
+                         throughput:Double,buffer:Double,waiting:Bool,rate:Double) -> Streams.Track? {
+        guard now.isFinite,now >= 0,throughput.isFinite,throughput >= 0,
+              buffer.isFinite,buffer >= 0,rate.isFinite,(0.1...8).contains(rate),
+              ladder.count >= 2,let index = ladder.firstIndex(of:current),
+              let family = VideoCodec.family(current.codec) else {
+            clearEvidence()
+            return nil
+        }
+        if ladder != samples || source != current {
+            var previous = 0
+            for track in ladder {
+                guard track.hasDashByteRanges,track.bandwidth > previous,
+                      VideoCodec.family(track.codec) == family,Self.sameRange(track.id,current.id)
+                else { clearEvidence(); return nil }
+                previous = track.bandwidth
+            }
+            samples = ladder
+            source = current
+            clearEvidence()
+        }
+        if let lastTime {
+            guard now > lastTime else { clearEvidence(); return nil }
+            if now - lastTime > 3 || abs(rate - lastRate) > 0.01 { clearEvidence() }
+        }
+        lastTime = now
+        lastRate = rate
+        let elapsed = decision.map { now - $0 } ?? .infinity
+        let runway = buffer / rate
+        let budget = throughput / rate
+        let demand = Double(current.bandwidth)
+        let lower = ladder.prefix(index).filter { $0.id <= current.id }
+        let higher = ladder.dropFirst(index + 1).first { $0.id >= current.id }
+        let starvation = waiting && runway < 1.5 && budget < demand
+        let urgent = stalled.sustained(starvation,now:now,seconds:2,minimum:3)
+        let weak = slow.sustained(runway < 6 && budget > 0 && budget < demand * 0.92,
+                                  now:now,seconds:3,minimum:3)
+        let headroom = higher.map { budget >= Double($0.bandwidth) * 1.4 } ?? false
+        let strong = fast.sustained(!waiting && runway >= 10 && headroom,
+                                    now:now,seconds:10,minimum:6)
+        let choice:Streams.Track?
+        if elapsed >= 6,(urgent || weak),!lower.isEmpty {
+            // With no reliable measurement, try one step down. A measured
+            // shortage can skip tiers to avoid repeated AVPlayer restarts.
+            if budget > 0 {
+                choice = lower.last { Double($0.bandwidth) <= budget * 0.80 } ?? lower.first
+            } else { choice = lower.last }
+        } else if elapsed >= 20,strong {
+            choice = higher
+        } else { return nil }
+        guard let choice else { return nil }
+        decision = now
+        clearEvidence()
+        return choice
+    }
+}

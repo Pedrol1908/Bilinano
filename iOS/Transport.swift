@@ -559,7 +559,9 @@ private final class StereoTap {
             if qualitySwitch.pending != nil {
                 showFeedback(.message("正在切换清晰度","clock"))
             } else {
-                showFeedback(.message("已是当前清晰度","checkmark.circle"))
+                let automatic = automaticVideo != nil
+                automaticVideo = nil
+                showFeedback(.message(automatic ? "本次播放已锁定当前清晰度" : "已是当前清晰度","checkmark.circle"))
             }
             return
         }
@@ -1108,6 +1110,7 @@ private final class StereoTap {
         let resume = requestedPlay || player.rate > 0 || buffering
         let position = clock
         if previousCodecs == nil { previousCodecs = codecs }
+        automaticVideo = nil
         pendingCodec = codec
         codecs = next
         codecHint = nil
@@ -3966,6 +3969,7 @@ private final class StereoTap {
         }
         if let video = confirmedNext?.video,main?.asset === video { warmPicture = main }
         if let audio = confirmedNext?.audio,separate?.asset === audio { warmSound = separate }
+        beginAutomaticVideo(qualityMode,track:track,streams:result,item:item)
         install(track:track,streams:result,jump:Double(at),autoplay:requestedPlay,selection:choice,prepared:main,preparedAudio:separate)
         // Select the warning target from the requested preference, not
         // firstQuality. An optional lookup can still add an exact track.
@@ -4401,6 +4405,7 @@ private final class StereoTap {
             }
         }
         if let track = currentVideo,let streams,let rolled = qualitySwitch.rollback(for:track) {
+            automaticVideo = nil
             if let previous = previousCodecs { codecs = previous }
             previousCodecs = nil
             pendingCodec = nil
@@ -4654,6 +4659,140 @@ private final class StereoTap {
 
     // Advisory only. The existing stall watchdog still owns automatic same-
     // quality retries. The suggestion never invokes changeQuality by itself.
+    // VideoPlaybackUseCase.shouldUseAdaptiveDashPlayback. AVPlayer does not
+    // consume Media3's DASH manifest. Only switch between representations
+    // returned for this video. Never substitute an advertised quality.
+    private final class AutomaticVideo {
+        let cap:Int
+        let network = NWPathMonitor()
+        var policy = AdaptiveVideoPolicy()
+        var last:PlaybackNetworkSpeedPolicy.Sample?
+        var lastPoll = -Double.infinity
+        var ticket:UUID?
+        var pair:UUID?
+        var seek:UInt?
+        var link:Bool?
+        init(cap:Int) {
+            self.cap = cap
+            network.start(queue:DispatchQueue.global(qos:.utility))
+        }
+        deinit { network.cancel() }
+        func interrupt() {
+            last = nil
+            ticket = nil
+            policy.interrupt()
+        }
+    }
+    @ObservationIgnored private var automaticVideo:AutomaticVideo?
+    private func beginAutomaticVideo(_ mode:PlaybackQualityMode,track:Streams.Track,
+                                     streams:Streams,item:Media) {
+        automaticVideo = nil
+        guard mode.automatic,!mode.continuingPart,!mode.limited,
+              UserDefaults.standard.bool(forKey:PlaybackQualityMode.segmentKey),
+              item.kind == .video,item.episode == 0,item.interactive != true,
+              !audioOnly,!offline,!live,streams.isDash,track.hasDashByteRanges,
+              track.id > 0,track.bandwidth > 0 else { return }
+        automaticVideo = AutomaticVideo(cap:track.id)
+    }
+    private func canAdaptVideo(_ main:AVPlayerItem) -> Bool {
+        guard ready,firstFrame,requestedPlay,!busy,!live,!audioOnly,!offline,!usingProjection,
+              !compatible,!checkingMP4,!changingLanguage,!storySwitching,storyPrompt == nil,
+              !dlna.active,!dlna.busy,!inPictureInPicture,!player.isExternalPlaybackActive,
+              !interacting,!controlsLocked,dragPreview == nil,onlineSeek == nil,
+              heldRate.previous == nil,zoomScale <= 1.01,displacedIntent == nil,!interruption.active,
+              !awaitingPortraitOutput,seat.floating == nil,seat.ownsDetail || portraitPager,
+              main === player.currentItem,main.status == .readyToPlay,player.timeControlStatus != .paused,
+              canStartTrackChange,error == nil,recoveryHint == nil,qualityFailure == nil,
+              UIApplication.shared.applicationState == .active,
+              let library,library.activeVideo === self,!library.showLogin,!library.privacy.locked,
+              let source,source.episode == 0,source.interactive != true,
+              let picture = currentVideo,picture.id == quality,picture.hasDashByteRanges,
+              let audio = currentAudio,audio.track.hasDashByteRanges,
+              let soundItem = sound.currentItem,soundItem.status == .readyToPlay,
+              let streams,streams.isDash,streams.selection(audioRequest,rate:rate).sound == audio,
+              let position = PlayerRestart.sample(main.currentTime().seconds,playable:true,seeking:false),
+              duration.isFinite,position > 2,duration - position > 15 * max(1,Double(rate)) else { return false }
+        return true
+    }
+    private func observeAutomaticVideo(_ main:AVPlayerItem) {
+        guard let session = automaticVideo else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - session.lastPoll >= 0.85 else { return }
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey:PlaybackQualityMode.segmentKey),
+              defaults.bool(forKey:PlaybackQualityMode.autoKey) else { automaticVideo = nil; return }
+        if session.ticket != nil {
+            guard now - session.lastPoll > 3 else { return }
+            session.interrupt()
+        }
+        session.lastPoll = now
+        let path = session.network.currentPath
+        guard path.status == .satisfied,let pair = logPair,canAdaptVideo(main) else {
+            session.interrupt()
+            return
+        }
+        let cellular = path.usesInterfaceType(.cellular)
+        let seek = seekRevision
+        if session.pair != pair || session.seek != seek || session.link != cellular {
+            session.interrupt()
+            session.pair = pair
+            session.seek = seek
+            session.link = cellular
+        }
+        let ticket = UUID()
+        session.ticket = ticket
+        main.fetchAccessLog { [weak self,weak main,weak session] log in
+            let sample:PlaybackNetworkSpeedPolicy.Sample?
+            if let events = log?.events,let event = events.last {
+                sample = .init(eventCount:events.count,started:event.playbackStartDate,
+                    bytes:event.numberOfBytesTransferred,time:ProcessInfo.processInfo.systemUptime,
+                    observedBitrate:event.observedBitrate)
+            } else { sample = nil }
+            Task { @MainActor [weak self,weak main,weak session] in
+                guard let self,let main,let session,self.automaticVideo === session,session.ticket == ticket else { return }
+                session.ticket = nil
+                let currentPath = session.network.currentPath
+                guard currentPath.status == .satisfied,currentPath.usesInterfaceType(.cellular) == cellular,
+                      ProcessInfo.processInfo.systemUptime - now <= 2,
+                      pair == self.logPair,self.seekRevision == seek,self.canAdaptVideo(main) else {
+                    session.interrupt()
+                    return
+                }
+                self.applyVideoSample(sample,main:main,session:session,path:currentPath)
+            }
+        }
+    }
+    private func applyVideoSample(_ sample:PlaybackNetworkSpeedPolicy.Sample?,main:AVPlayerItem,
+                                  session:AutomaticVideo,path:NWPath) {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey:PlaybackQualityMode.segmentKey),defaults.bool(forKey:PlaybackQualityMode.autoKey),
+              let streams,let current = currentVideo,let audio = currentAudio else { return }
+        let saving = PlaybackQualityMode.saver(defaults).active(cellular:path.usesInterfaceType(.cellular))
+        let cap = saving || path.isConstrained ? min(32,session.cap) : session.cap
+        let ladder = AdaptiveVideoPolicy.ladder(streams,current:current,codecs:codecs,cap:session.cap)
+        guard !ladder.isEmpty else { session.interrupt(); return }
+        // Only count bytes transferred by this video item. A stale observed
+        // bitrate, the declared media bitrate and the audio log cannot promote it.
+        var throughput:Double = 0
+        if let sample,let previous = session.last,
+           let result = PlaybackNetworkSpeedPolicy.reading(sample,after:previous),!result.estimated {
+            throughput = Double(result.bytesPerSecond) * 8
+        }
+        session.last = sample
+        let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        let choices = ladder.filter { $0.id <= cap || $0 == current }
+        let target = session.policy.target(ladder:choices,current:current,now:ProcessInfo.processInfo.systemUptime,
+            throughput:throughput,buffer:Self.forward(main),waiting:waiting,rate:Double(rate))
+        guard let target,target != current,target.id <= cap else { return }
+        samplePosition()
+        guard clock.isFinite,clock > 0,requestedPlay,player.timeControlStatus != .paused else { return }
+        session.interrupt()
+        weakOffer = nil
+        qualitySwitch.begin(from:current,to:target,position:clock,autoplay:requestedPlay)
+        install(track:target,streams:streams,jump:clock,autoplay:requestedPlay,
+                selection:Streams.AudioChoice(sound:audio,reason:nil))
+    }
+
     @ObservationIgnored private var weakMonitor:NWPathMonitor?
     @ObservationIgnored private var weakScope:WeakPlayback.Scope?
     @ObservationIgnored private var weakLearning = WeakPlayback.Learning()
@@ -5167,6 +5306,7 @@ private final class StereoTap {
            inspectLocalSeek(main,now:ProcessInfo.processInfo.systemUptime) { return false }
         if inFullScreen || zoomScale > 1.01 || requestedFlip.enabled || displayedFlip.enabled { applyFrame() }
         refreshStereo()
+        observeAutomaticVideo(main)
         checkWeakPlayback(main)
         if inspectOutput(main) || switchStalledTrack(main) { return false }
         syncVibration()
@@ -6216,6 +6356,7 @@ private final class StereoTap {
         recovery = SourceRecovery()
         samplePosition()
         let resume = requestedPlay || player.rate > 0 || buffering
+        automaticVideo = nil
         if track.id < quality,!weakTracker.dismissed,weakAllowed,let scope = weakScope,
            weakIdentity() == scope,weakTracker.recent(weakNow) { learnWeakPlayback(.manual) }
         qualitySwitch.begin(from:currentVideo ?? streams.select(quality),to:track,position:clock,autoplay:resume)
@@ -7299,6 +7440,7 @@ private final class StereoTap {
         removeStereoTap()
         outputRevision = UUID()
         gainRequest = nil
+        automaticVideo = nil
         stopWeakPlayback()
         cachedAdvance?.cancel(); cachedAdvance = nil
         cancelPreheat()

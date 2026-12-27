@@ -3471,5 +3471,27 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoPlayerMenuEntries.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerMenuEditor.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/FullscreenMenuCustomizationTest.kt"
+  ],
+  "AdaptiveVideoPolicy.swift DashPolicy.swift PlaybackNetworkSpeedPolicy.swift Transport.swift Account.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/PlayerSettingsCache.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseAdaptiveSourceTest.kt"
+  ],
+  "CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/store/ContentFilterRules.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/GoodsReplyFilter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyComponents.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentContentProjection.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/AiReplyFilter.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/RepeatedReplyDetector.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/AiReplyFilterTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/RepeatedReplyDetectorTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/GoodsReplyFilterTest.kt"
   ]
 }
