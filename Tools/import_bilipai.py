@@ -517,6 +517,8 @@ ports["Transport.swift VideoPartSwitchPolicy.swift Recovery.swift"] = "VideoPlay
 ports["RemotePlaybackPolicy.swift Transport.swift SleepTimerPolicy.swift"] = "MiniPlayerManager BluetoothAudioExperiencePolicy BackgroundAudioService"
 ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift DanmakuInteractionPolicy.swift PlaybackUI.swift"] = "VideoPlayerSection PlayerGestureHandler DanmakuManager"
 ports["Discussion.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift"] = "VideoCommentViewModel CommentSearchSheet SubReplyDetailComponents"
+ports["Transport.swift Recovery.swift AdaptiveVideoPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies PlayerErrorRecoveryPolicy CdnRegionPolicy"
+ports["ShortVideo.swift PortraitChrome.swift PortraitProgressPolicy.swift"] = "PortraitSubtitleOverlay VideoPlayerOverlay BottomControlBar SubtitleControlModel PortraitVideoPager PortraitPageSupplement BiliSubtitlePolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -524,6 +526,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "ShortVideo.swift PortraitChrome.swift PortraitProgressPolicy.swift": ["PortraitVideoPagerPolicyTest", "BiliSubtitlePolicyTest"],
+    "Transport.swift Recovery.swift AdaptiveVideoPolicy.swift": ["PlaybackStallRecoveryPolicyTest", "PlaybackCdnFallbackPolicyTest", "CdnRegionPolicyTest"],
     "Discussion.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift": ["VideoCommentViewModelTest", "SubReplyThreadRowsTest"],
     "CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift DanmakuInteractionPolicy.swift PlaybackUI.swift": ["DanmakuClickPolicyTest"],
     "RemotePlaybackPolicy.swift Transport.swift SleepTimerPolicy.swift": ["BluetoothAudioExperiencePolicyTest", "PlayerSleepTimerPolicyTest"],

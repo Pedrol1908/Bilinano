@@ -3,6 +3,26 @@
 import Foundation
 
 enum PortraitProgressPolicy {
+    // PortraitSubtitleOverlay.resolvePortraitSubtitleBelongsToPage and
+    // BottomControlBar.resolveSubtitlePanelTrackOptions. A CID-less feed
+    // row must be resolved by the player before it can own a subtitle menu.
+    enum Captions {
+        static func belongs(bv:String,cid:Int,session:UUID,sourceBV:String,sourceCID:Int,
+                            currentSession:UUID) -> Bool {
+            cid > 0 && cid == sourceCID && !bv.trimmed.isEmpty && bv == sourceBV && session == currentSession
+        }
+        static func options(_ tracks:[CaptionTrack]) -> [CaptionTrack] {
+            var seen = Set<String>()
+            return tracks.filter { !$0.id.trimmed.isEmpty && !$0.label.trimmed.isEmpty && seen.insert($0.id).inserted }
+        }
+        // Resolve the actual row again when UIKit delivers the menu action.
+        // Even a stable track ID can receive a replacement URL or local file.
+        static func selection(_ selected:CaptionTrack,in tracks:[CaptionTrack]) -> CaptionTrack? {
+            guard let current = options(tracks).first(where:{ $0.id == selected.id }),current == selected else { return nil }
+            return current
+        }
+    }
+
     // VideoPlayerOverlay remembers showHeatmap by BV and CID. This local
     // preference never takes ownership of the shared PBP load or cache.
     struct HeatPart:Equatable,Sendable {

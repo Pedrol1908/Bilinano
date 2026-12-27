@@ -1657,6 +1657,7 @@ private final class StereoTap {
                                              requested:self.requestedPlay,running:self.player.rate > 0,buffering:self.buffering)
             // An explicit route wins over a later automatic representation
             // change, which would rebuild both lists from the response.
+            let keepSound = !change.soundOnly && self.canKeepMirrorAudio(change.audio)
             self.chosenMirrors = (video,change.audio.first)
             if self.effectiveVideoMode.locked == nil { self.setVideoMode(.preset) }
             self.videoHosts = change.video
@@ -1668,7 +1669,7 @@ private final class StereoTap {
             } else {
                 self.warmPicture = nil
                 self.recoveryHint = "正在更换播放线路"
-                self.install(video:video,audio:change.audio.first,jump:at,autoplay:resume)
+                self.install(video:video,audio:change.audio.first,jump:at,autoplay:resume,retainingSound:keepSound)
             }
         }
     }
@@ -6193,7 +6194,9 @@ private final class StereoTap {
         let previousAudio = sound.currentItem
         let intended = requestedPlay
         let seek = seekRevision
-        let pair = failurePair
+        let pair = failurePair,output = outputRevision
+        let command = castReturnIntent
+        let before = (video ? player : sound).currentTime().seconds
         Task { @MainActor [weak self] in
             guard let item = video ? main : previousAudio else { return }
             let picture = await Self.mediaStatus(main)
@@ -6204,13 +6207,24 @@ private final class StereoTap {
                   self.player.currentItem === main,self.sound.currentItem === previousAudio,
                   !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
             let status = video ? videoStatus : audioStatus
-            let playerError = (item.error ?? (video ? self.player : self.sound).error) as NSError?
+            let affected = video ? self.player : self.sound
+            let playerError = (item.error ?? affected.error) as NSError?
+            let recovered = PlaybackCDN.recoveredWhileReadingLog(before:before,after:affected.currentTime().seconds,
+                playing:affected.timeControlStatus == .playing,bufferEmpty:item.isPlaybackBufferEmpty,
+                seeking:self.pendingSeek != nil || (!video && self.audioSeek != nil),outputMissing:outputMissing,
+                failed:affected.status == .failed || item.status == .failed || playerError != nil)
+            let paused = intended && (!self.requestedPlay ||
+                (main.status == .readyToPlay && self.player.timeControlStatus == .paused))
             if self.owner != self.library?.account?.id || SourceRecovery.classify(status:status,error:playerError) == .denied {
                 self.handleFailure(video:video,sound:!video,error:playerError,status:status)
-            } else if (intended && !self.requestedPlay) || self.seekRevision != seek || self.interruption.active {
-                // A pause or a new seek during the log read supersedes this sample.
+            } else if paused || recovered || self.seekRevision != seek || self.interruption.active ||
+                      self.outputRevision != output || self.castReturnIntent != command || self.displacedIntent != nil ||
+                      self.audioHandoff != nil || self.usingProjection || self.dlna.active || self.dlna.busy ||
+                      self.changingLanguage || self.partSelection != nil || self.library?.privacy.locked != false {
+                // Never let the old sample undo a later local or system command.
                 self.watchPlayback(main)
             } else {
+                self.samplePosition()
                 if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
                 if status != 403,self.reopenWarmPair(video:video,sound:!video,status:status,network:!outputMissing) { return }
                 if self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary) { return }
@@ -6225,9 +6239,26 @@ private final class StereoTap {
         }
         return true
     }
-    private func discardFailedPlayers() {
+    private func canKeepMirrorAudio(_ replacement:[URL]) -> Bool {
+        guard !audioOnly,!live,!offline,!compatible,!usingProjection,!player.isExternalPlaybackActive,
+              !inPictureInPicture,!requestingPicture,!interruption.active,displacedIntent == nil,
+              !dlna.active,!dlna.busy,!storySwitching,!changingLanguage,!checkingMP4,
+              let library,library.activeVideo === self,library.account?.id == owner,
+              historyScope == library.historyScope,!library.privacy.locked,!library.showLogin,
+              audioHandoff == nil,audioSwitch.pending == nil,audioSeek == nil,pendingSeek == nil,
+              reportedDenial == nil,error == nil,let streams,streams.isDash,
+              let currentAudio,streams.sounds.contains(currentAudio),
+              let other = sound.currentItem,other !== warmSound,other.status == .readyToPlay,
+              sound.status == .readyToPlay,sound.error == nil,other.error == nil,
+              !other.isPlaybackBufferEmpty,sound.timeControlStatus != .waitingToPlayAtSpecifiedRate else { return false }
+        return PlaybackCDN.keepSound(currentAudio,installed:(other.asset as? AVURLAsset)?.url,
+            active:audioHosts,replacement:replacement,eligible:missingMedia.alternatives(currentAudio.track.urls),
+            now:Date.now.timeIntervalSince1970)
+    }
+
+    private func discardFailedPlayers(retainingSound:Bool = false) {
         vibration.pause()
-        clearFailureObservers()
+        clearFailureObservers(retainingSound:retainingSound)
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         finishToken = nil
         pendingSeek = nil; audioSeek = nil
@@ -6235,13 +6266,14 @@ private final class StereoTap {
             previous.pause()
             previous.currentItem?.cancelPendingSeeks()
             previous.cancelPendingPrerolls()
-            previous.replaceCurrentItem(with:nil)
+            if !retainingSound || previous !== sound { previous.replaceCurrentItem(with:nil) }
         }
         cancelBluetoothResume()
         player = AVPlayer()
-        sound = AVPlayer()
+        if !retainingSound { sound = AVPlayer() }
         applyExitBehavior(.read())
         player.defaultRate = rate
+        sound.defaultRate = rate
         adjustVolume(0)
     }
 
@@ -6285,9 +6317,11 @@ private final class StereoTap {
             if suspended,requestedPlay,!interruption.active { player.playImmediately(atRate:rate) }
             return true
         }
-        discardFailedPlayers()
+        let keepSound = nextVideo && !nextAudio && canKeepMirrorAudio(audioHosts)
+        discardFailedPlayers(retainingSound:keepSound)
         recoveryHint = nextVideo ? "正在更换视频线路" : "正在更换音频线路"
-        install(video:videoHosts[0],audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay)
+        install(video:videoHosts[0],audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay,
+                retainingSound:keepSound)
         return true
     }
 

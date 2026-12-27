@@ -19564,5 +19564,59 @@ private func checkSearchReturn701() throws {
 }
 try checkSearchReturn701()
 
+private func checkMirrorSound701() {
+    let a = "https://a.bilivideo.com/sound.m4s?deadline=1300"
+    let b = "https://b.bilivideo.com/sound.m4s?deadline=1200"
+    guard let installed = URL(string:a),let other = URL(string:b),
+          let sound = Streams.Sound(Wire(["id":30232,"baseUrl":a,"backupUrl":[b]] as [String:Any])) else {
+        check(false,"换线音轨样本创建失败"); return
+    }
+    func keep(_ next:[URL],_ eligible:[URL],_ time:Double = 1000) -> Bool {
+        PlaybackCDN.keepSound(sound,installed:installed,active:[installed,other],replacement:next,eligible:eligible,now:time)
+    }
+    check(keep([installed],[installed,other]) && !keep([other,installed],[installed,other]),
+          "单独的视频换线可保留声音，明确改选声音线路时不得保留")
+    check(!keep([installed],[other]) && !keep([installed],[installed],1300) && !keep([],[installed]),
+          "过期、缺失或没有选中的声音地址均需要重新装载")
+    check(!PlaybackCDN.keepSound(sound,installed:other,active:[installed],replacement:[other],eligible:[other],now:1000),
+          "播放器与记录的线路不一致时不复用")
+    func caughtUp(_ now:Double,playing:Bool = true,empty:Bool = false,seeking:Bool = false,
+                  missing:Bool = false,failed:Bool = false) -> Bool {
+        PlaybackCDN.recoveredWhileReadingLog(before:12,after:now,playing:playing,bufferEmpty:empty,
+                                             seeking:seeking,outputMissing:missing,failed:failed)
+    }
+    check(caughtUp(12.2) && !caughtUp(12.01) && !caughtUp(.nan) && !caughtUp(11),
+          "读取错误日志时受影响轨道已重新前进才撤销旧超时")
+    check(!caughtUp(13,playing:false) && !caughtUp(13,empty:true) && !caughtUp(13,seeking:true) &&
+          !caughtUp(13,missing:true) && !caughtUp(13,failed:true),
+          "缺画面、音轨失败、拖动、暂停和空缓冲不能靠时间变化掩盖")
+}
+checkMirrorSound701()
+
+private func checkPortraitCaptionTransfer701() {
+    typealias Captions = PortraitProgressPolicy.Captions
+    let session = UUID()
+    func belongs(_ bv:String,_ cid:Int,_ current:UUID) -> Bool {
+        Captions.belongs(bv:"BV1",cid:21,session:session,sourceBV:bv,sourceCID:cid,currentSession:current)
+    }
+    check(belongs("BV1",21,session) && !belongs("BV2",21,session) && !belongs("BV1",22,session) &&
+          !belongs("BV1",21,UUID()),"701 竖屏字幕仅归属相同 BV、分 P 和字幕会话，翻回同一视频也排除旧会话")
+    check(!Captions.belongs(bv:"BV1",cid:0,session:session,sourceBV:"BV1",sourceCID:0,currentSession:session) &&
+          !Captions.belongs(bv:" ",cid:21,session:session,sourceBV:" ",sourceCID:21,currentSession:session),
+          "701 未解析的竖屏卡片和空 BV 不能接收上一页的字幕操作")
+    let zh = CaptionTrack(id:"zh",language:"zh-CN",label:"中文",ai:false,file:1)
+    let en = CaptionTrack(id:"en",language:"en-US",label:"英语 · AI",ai:true,file:2)
+    let replaced = CaptionTrack(id:"zh",language:"zh-CN",label:"中文",ai:false,file:3)
+    let empty = CaptionTrack(id:" ",language:"zh-CN",label:"缺少键",ai:false)
+    let blank = CaptionTrack(id:"unused",language:"",label:"\n ",ai:false)
+    let tracks = [empty,zh,blank,en,replaced]
+    check(Captions.options(tracks) == [zh,en] && Captions.options([]).isEmpty,
+          "701 竖屏快捷菜单过滤空键、空名称与重复轨，保留原顺序和 AI 标志")
+    check(Captions.selection(zh,in:tracks) == zh && Captions.selection(replaced,in:tracks) == nil &&
+          Captions.selection(zh,in:[replaced,en]) == nil && Captions.selection(en,in:[]) == nil,
+          "701 同 ID 的字幕文件发生变化或轨道消失后，不执行旧菜单选择")
+}
+checkPortraitCaptionTransfer701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

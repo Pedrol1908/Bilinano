@@ -1014,18 +1014,16 @@ struct StoryFeed: View {
             chromeVisible = true
         } else { chromeVisible.toggle() }
     }
-    // PortraitPageSupplement and PortraitVideoPager. The pager owns one
-    // request, never one per visible or prefetched cell. Transport resets
-    // heat on a new session or interactive branch and checks the actual CID.
-    private var supplementOwner:PortraitPageOwner? {
-        guard active,!scrolling,focus == nil,pendingDetail == nil,pager.pendingPresentation == nil,
-              let settled,settled.matches(keys,generation:pageGeneration),settled.centered == pager.committed,
+    // A sheet can outlive a layout pass (for example when the feed appends
+    // a page or iOS opens the document picker). Its player, resolved part
+    // and committed slot must still be the same throughout the operation.
+    private var presentedPage:PortraitPageOwner? {
+        guard currentStory,!scrolling,focus == nil,pendingDetail == nil,pager.pendingPresentation == nil,
               selected == pager.committed,!library.showLogin,library.activeVideo === player,
               mainVisit?.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id) != false,
-              player.portraitPager,player.ownsVideoEnhancement,!player.inFullScreen,
+              player.portraitPager,!player.inFullScreen,
               !player.inPictureInPicture,!player.requestingPicture,!player.dlna.active,
-              !player.player.isExternalPlaybackActive,!player.awaitingPortraitOutput,
-              player.firstFrame,!player.busy,player.error == nil,let item = player.player.currentItem,
+              !player.player.isExternalPlaybackActive,player.error == nil,let item = player.player.currentItem,
               let slot = currentSlot,ownsSlot(slot),let source = player.source,source.kind == .video,
               !source.bv.isEmpty,slot.bv == source.bv,source.cid > 0,
               slot.aid <= 0 || source.aid <= 0 || slot.aid == source.aid,
@@ -1034,6 +1032,13 @@ struct StoryFeed: View {
         return PortraitPageOwner(scope:library.historyScope,visit:mainVisit?.id,loan:player.portraitLoan?.id,
             generation:pageGeneration,slot:slot.key,key:source.key,bv:source.bv,
             aid:source.aid,cid:source.cid,captions:player.subtitles.identity,item:ObjectIdentifier(item),pair:player.logPair)
+    }
+    // PortraitPageSupplement and PortraitVideoPager. Only the settled, visible
+    // page can start or receive player-info or heatmap requests.
+    private var supplementOwner:PortraitPageOwner? {
+        guard active,let settled,settled.matches(keys,generation:pageGeneration),settled.centered == pager.committed,
+              player.ownsVideoEnhancement,!player.awaitingPortraitOutput,player.firstFrame,!player.busy else { return nil }
+        return presentedPage
     }
     private func ownsChapters(_ visit:PortraitChapterVisit) -> Bool {
         supplementOwner == visit.page && !manipulating && !scrubbing && !portraitLocked &&
@@ -1194,7 +1199,7 @@ struct StoryFeed: View {
             }) { follow,dislike in
             PortraitChrome(engine:player,item:row,visible:$chromeVisible,modalID:$chromeModalID,
                 portraitComposer:$portraitComposer,
-                enabled:eligible,supplement:{ supplementOwner },
+                enabled:eligible,supplement:{ supplementOwner },presentedPage:{ presentedPage },
                 episodeLabel:episodeTitle,playbackValue:playbackValue(row),toggle:{
                     guard acceptsPortrait,pager.committed == row.key else { return }
                     if !ownsSlot(row) { activate(explicit:true) }

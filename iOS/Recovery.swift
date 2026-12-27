@@ -256,6 +256,24 @@ struct PlaybackCDN {
                       audio:target.audio.map { prioritizing($0,sound) } ?? [],
                       soundOnly:target.video == currentVideo)
     }
+    // The media log for either track may be delivered after playback has
+    // recovered. A moving picture is not evidence of an audible track, and
+    // an advancing clock alone does not fix a missing surface or track.
+    static func recoveredWhileReadingLog(before:Double,after:Double,playing:Bool,bufferEmpty:Bool,
+                                         seeking:Bool,outputMissing:Bool,failed:Bool) -> Bool {
+        guard !outputMissing,!failed,!seeking,playing,!bufferEmpty,
+              before.isFinite,after.isFinite,before >= 0 else { return false }
+        return after - before > 0.025
+    }
+    // Keep the actual attached audio, not an equivalent codec from a
+    // reissued manifest. An explicit sound-mirror change must still win.
+    static func keepSound(_ current:Streams.Sound?,installed:URL?,active:[URL],replacement:[URL],
+                          eligible:[URL],now:TimeInterval) -> Bool {
+        guard let current,let installed,replacement.first == installed,
+              current.track.urls.contains(installed),active.first == installed,
+              eligible.contains(installed) else { return false }
+        return allowed(installed,now:now)
+    }
     static func resume(paused:Bool,requested:Bool,running:Bool,buffering:Bool) -> Bool {
         !paused && (requested || running || buffering)
     }

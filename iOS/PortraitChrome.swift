@@ -65,6 +65,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
     private var modal:Bool { modalID != nil }
     let enabled:Bool
     let supplement:() -> PortraitPageOwner?
+    let presentedPage:() -> PortraitPageOwner?
     let episodeLabel:String?
     let playbackValue:String
     let toggle:() -> Void
@@ -122,12 +123,18 @@ struct PortraitChrome<ProgressEntries:View>:View {
     private var interactive:Bool {
         accessible && visible && source != nil && engine.ready && !engine.busy && engine.error == nil
     }
+    private var captionPage:PortraitPageOwner? {
+        guard let source,let page = supplement(),page.slot == item.key,page.key == source.key,
+              page.scope == library.historyScope,page.loan == engine.portraitLoan?.id,
+              PortraitProgressPolicy.Captions.belongs(bv:page.bv,cid:page.cid,session:page.captions,
+                  sourceBV:source.bv,sourceCID:source.cid,currentSession:engine.subtitles.identity)
+        else { return nil }
+        return page
+    }
     private var captionLoad:Load? {
         // PortraitPageSupplement loads one player-info response for captions
         // and chapters. A shared, initialized empty directory is reusable too.
-        guard !engine.offline,engine.ready,!engine.subtitles.initialized,
-              let owner = supplement(),owner.slot == item.key,owner.key == source?.key,
-              owner.loan == engine.portraitLoan?.id else { return nil }
+        guard !engine.offline,engine.ready,!engine.subtitles.initialized,let owner = captionPage else { return nil }
         return Load(owner:owner,reload:reload)
     }
     private func load(_ request:Load?) async {
@@ -143,10 +150,13 @@ struct PortraitChrome<ProgressEntries:View>:View {
         }
     }
     private func owns(_ panel:Panel) -> Bool {
-        modalID == panel.id && presentation?.id == panel.id && !library.privacy.locked && panel.scope == library.historyScope &&
-        panel.loan == engine.portraitLoan?.id &&
-        panel.media.key == source?.key && panel.captions == engine.subtitles.identity &&
-        !engine.inPictureInPicture && !engine.requestingPicture
+        guard modalID == panel.id,presentation?.id == panel.id,!library.privacy.locked,panel.scope == library.historyScope,
+              panel.loan == engine.portraitLoan?.id,panel.media.key == source?.key,panel.captions == engine.subtitles.identity,
+              !engine.inPictureInPicture,!engine.requestingPicture else { return false }
+        if panel.tool == .captions {
+            guard let page = panel.page,page.slot == item.key,page == presentedPage() else { return false }
+        }
+        return true
     }
     private var composerPage:PortraitPageOwner? {
         guard !privateMode,!UserDefaults.standard.bool(forKey:"privateMode"),!library.showLogin,
@@ -191,12 +201,15 @@ struct PortraitChrome<ProgressEntries:View>:View {
             editorPause.paused(engine.currentInlineCommand)
         }
     }
-    private func open(_ tool:Tool) {
+    private func open(_ tool:Tool,from expected:PortraitPageOwner? = nil) {
         guard interactive,openPanel == nil,presentation == nil,let media = source else { return }
         var composer:DanmakuComposerPolicy.Visit?
         var owner:PortraitPageOwner?
         var initial:DanmakuComposerPolicy.Draft?
-        if tool == .send {
+        if tool == .captions {
+            guard let expected,expected == captionPage,expected == presentedPage() else { return }
+            owner = expected
+        } else {
             guard !privateMode,!engine.offline,media.episodeHidesBullets != true,media.aid > 0,media.cid > 0 else { return }
             guard let user = library.account?.id else { library.showLogin = true; return }
             guard let page = composerPage,let target = engine.postingTarget(for:media,user:user),
@@ -248,8 +261,10 @@ struct PortraitChrome<ProgressEntries:View>:View {
                 switch panel.tool {
                 case .captions:
                     CaptionPanel(engine:engine,item:panel.media) {
-                        if owns(panel) { reload &+= 1 }
+                        if owns(panel),panel.page == captionPage { reload &+= 1 }
                     }
+                    .id(panel.id)
+                    .disabled(phase != .active || engine.storySwitching || engine.controlsLocked)
                 case .send:
                     if let visit = panel.composer,ownsEditor(panel) {
                         SendBullet(item:panel.media,engine:engine,visit:visit,
@@ -422,9 +437,63 @@ struct PortraitChrome<ProgressEntries:View>:View {
             }.accessibilityLabel("选择清晰度").accessibilityValue(Text(current))
         }
     }
+    // VideoPlayerOverlay.PortraitMoreMenuEntry.SUBTITLES. Keep the main
+    // caption sheet available for imports and empty directories. The quick
+    // menu lists only the current page's bound tracks, even before cues load.
+    @ViewBuilder private func captionChoices(_ page:PortraitPageOwner) -> some View {
+        let session = engine.subtitles
+        let tracks = PortraitProgressPolicy.Captions.options(session.tracks)
+        let mode = session.mode
+        let status = mode == .primary ? (session.primary?.label ?? mode.label) : mode.label
+        if !tracks.isEmpty,session.primary != nil || session.secondary != nil {
+            Menu {
+                Button {
+                    guard interactive,page == captionPage else { return }
+                    session.display(.off)
+                } label: {
+                    if mode == .off { Label("关闭字幕",systemImage:"checkmark") }
+                    else { Text("关闭字幕") }
+                }
+                ForEach(tracks) { track in
+                    Button {
+                        guard interactive,page == captionPage,
+                              let chosen = PortraitProgressPolicy.Captions.selection(track,in:session.tracks)
+                        else { return }
+                        // swap normally preserves bilingual playback. The
+                        // quick track action selects only the chosen language.
+                        if chosen == session.primary { session.display(.primary) }
+                        else {
+                            if session.mode.second { session.display(.off) }
+                            session.swap(chosen,first:true)
+                        }
+                    } label: {
+                        if mode == .primary,track == session.primary {
+                            Label { Text(verbatim:track.label) } icon: { Image(systemName:"checkmark") }
+                        } else { Text(verbatim:track.label) }
+                    }
+                }
+                if session.supports(.bilingual) {
+                    Button {
+                        guard interactive,page == captionPage,session.supports(.bilingual) else { return }
+                        session.display(.bilingual)
+                    } label: {
+                        if mode == .bilingual { Label("双语字幕",systemImage:"checkmark") }
+                        else { Text("双语字幕") }
+                    }
+                }
+                Divider()
+                Button("字幕设置与导入",systemImage:"slider.horizontal.3") { open(.captions,from:page) }
+            } label: {
+                Label("字幕 · \(status)",systemImage:mode == .off ? "captions.bubble" : "captions.bubble.fill")
+            }
+            .disabled(!interactive)
+            .accessibilityIdentifier("portrait-more-subtitles")
+        }
+    }
     private var more:some View {
         let key = source?.key
         let session = engine.subtitles.identity
+        let page = captionPage
         return Menu {
             if let item = source,engine.detailConfirmed,item.episode == 0,item.aid > 0,item.cid > 0,!engine.offline {
                 Button("视频简介",systemImage:"text.alignleft") {
@@ -449,6 +518,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
                 Button {
                     if interactive,key == source?.key,session == engine.subtitles.identity { enhance() }
                 } label: { Label("画质增强",systemImage:"wand.and.stars") }.disabled(!interactive)
+                if let page { captionChoices(page) }
                 progressEntries
             }
             dislike
@@ -458,7 +528,8 @@ struct PortraitChrome<ProgressEntries:View>:View {
         }.accessibilityLabel("更多操作")
     }
     private var tools:some View {
-        let subtitleOn = engine.subtitles.mode != .off && !engine.subtitles.tracks.isEmpty
+        let page = captionPage
+        let subtitleOn = page != nil && engine.subtitles.mode != .off && !engine.subtitles.tracks.isEmpty
         return ScrollView(.horizontal) {
             HStack(spacing:1) {
                 icon(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
@@ -480,9 +551,11 @@ struct PortraitChrome<ProgressEntries:View>:View {
                     }
                 }
                 icon(subtitleOn ? "captions.bubble.fill" : "captions.bubble",name:"字幕与语言",active:subtitleOn) {
-                    open(.captions)
+                    open(.captions,from:page)
                 }
-                .accessibilityValue(subtitleOn ? "已开启" : "已关闭")
+                .disabled(page == nil)
+                .accessibilityIdentifier("portrait-caption-settings")
+                .accessibilityValue(page == nil ? "等待当前视频" : (subtitleOn ? "已开启" : "已关闭"))
                 speed
                 quality
             }.font(.subheadline)
