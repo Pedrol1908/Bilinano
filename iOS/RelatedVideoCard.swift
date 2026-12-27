@@ -22,6 +22,7 @@ struct RelatedVideoCard:View {
     @AppStorage("privateMode") private var privateMode = false
     @State private var pending:Confirmation?
     @State private var summary:VideoSummaryPolicy.Visit?
+    @State private var bpxChoice:BpxRowChoice?
     private enum Change {
         case later(Bool),hide(Policy.Filter),remove(UUID)
     }
@@ -50,7 +51,7 @@ struct RelatedVideoCard:View {
         engine.source?.key == parent.key && engine.detailConfirmed && !engine.offline && !engine.live &&
         !engine.inPictureInPicture && !engine.inFullScreen && engine.recommendations.contains(item)
     }
-    private var available:Bool { phase == .active && current && pending == nil && summary == nil }
+    private var available:Bool { phase == .active && current && pending == nil && summary == nil && bpxChoice == nil }
     private var followed:Bool {
         guard scope.primary > 0,!privateMode,item.mid > 0 else { return false }
         guard scope == library.historyScope,!library.privacy.locked,item.mid != scope.primary else { return false }
@@ -141,6 +142,9 @@ struct RelatedVideoCard:View {
             }.disabled(library.changing.contains(item.id))
         }
         queueActions
+        if available,item.kind == .video,item.episode == 0,!item.bv.isEmpty {
+            BpxRowMenu(options:.video(item,target:.related),selection:$bpxChoice)
+        }
         if let visit = VideoSummaryPolicy.Visit(item,scope:scope,seat:seat) {
             Button("AI 总结",systemImage:"sparkles") {
                 guard available else { return }
@@ -246,8 +250,10 @@ struct RelatedVideoCard:View {
                 current && summary?.id == visit.id && visit.item == item && visit.seat == seat && visit.scope == scope
             })
         }
+        .bpxRowPanel($bpxChoice,options:.video(item,target:.related))
+        .onChange(of:item.key) { bpxChoice = nil }
         .onChange(of:current) {
-            if !current { pending = nil; summary = nil }
+            if !current { pending = nil; summary = nil; bpxChoice = nil }
         }
     }
 }

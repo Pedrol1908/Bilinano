@@ -3391,5 +3391,14 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSheetBlocks.kt",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxNetworkGuard.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt"
+  ],
+  "BpxRowMenu.swift BpxMenuPolicy.swift BpxDetailPanel.swift Design.swift PlaybackUI.swift RelatedVideoCard.swift Discussion.swift VideoCommentSearch.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/home/components/cards/VideoCard.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyComponents.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxActions.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxActionMenus.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoActionSheet.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt"
   ]
 }

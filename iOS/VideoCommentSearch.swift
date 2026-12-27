@@ -79,6 +79,11 @@ struct VideoCommentSearch:View {
         return Text(text)
     }
     private func result(_ hit:Search.Match) -> some View {
+        BpxReplyMenuHost(item:hit.row,allowed:active) { choice in
+            resultButton(hit,choice:choice)
+        }
+    }
+    private func resultButton(_ hit:Search.Match,choice:Binding<BpxRowChoice?>?) -> some View {
         let row = hit.row
         return Button {
             guard active else { return }
@@ -103,6 +108,9 @@ struct VideoCommentSearch:View {
             }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
         }.buttonStyle(.plain).contextMenu {
             Button("复制正文") { UIPasteboard.general.string = row.text }
+            if let choice {
+                BpxRowMenu(options:.comment(id:row.id,author:row.name,content:row.text),selection:choice)
+            }
         }
     }
     private var results:some View {

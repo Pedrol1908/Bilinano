@@ -16514,5 +16514,23 @@ private func checkBpxDocumentProposals() {
 }
 checkBpxDocumentProposals()
 
+
+private func checkBpxRowSelection() {
+    typealias Input = BpxMenuInvocation.Input
+    let reply = Input.comment(id:"99999999999999999",author:"一",content:"同一条")
+    check(reply.matches(reply) && !reply.matches(.comment(id:"99999999999999999",author:"一",content:"替换")),
+          "评论行菜单不能沿用其他文字或错误的长整型编号")
+    var first = Media()
+    first.bv = "BV1xx411c7mD"
+    var changed = first
+    changed.progress = 50
+    let row = Input.video(first,target:.related)
+    check(row.matches(.video(changed,target:.related)) && !row.matches(.video(changed,target:.card)) &&
+          !Input.video(first,target:.player).belongsToRow,"推荐和视频卡片按来源隔离，不依赖播放进度")
+    changed.cid = 55
+    check(!row.matches(.video(changed,target:.related)),"换分 P 停止旧菜单")
+}
+checkBpxRowSelection()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

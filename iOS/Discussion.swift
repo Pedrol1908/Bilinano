@@ -563,6 +563,22 @@ struct DetailCommentSuppression:PreferenceKey {
     static func reduce(value:inout Bool,nextValue:() -> Bool) { value = value || nextValue() }
 }
 
+// ReplyComponents uses the selected reply, including in a nested thread.
+// Keep the presentation outside both transient menu builders and never bind
+// all rows in a discussion to one presenting selection.
+struct BpxReplyMenuHost<Content:View>:View {
+    let item:Remark
+    let allowed:Bool
+    let content:(Binding<BpxRowChoice?>?) -> Content
+    @State private var bpxChoice:BpxRowChoice?
+    var body:some View {
+        content(allowed && item.canReply ? $bpxChoice : nil)
+            .bpxRowPanel($bpxChoice,options:.comment(id:item.id,author:item.name,content:item.text))
+            .onChange(of:item.id) { bpxChoice = nil }
+            .onChange(of:allowed) { if !allowed { bpxChoice = nil } }
+    }
+}
+
 struct Discussion: View {
     let subject: Subject
     var root: Remark? = nil
@@ -1312,6 +1328,14 @@ struct Discussion: View {
         Button("管理屏蔽规则") { showRules = true }
     }
     private func row(_ item:Remark,filter:LocalCommentFilter,replyTo:String? = nil,tree:Bool = false) -> some View {
+        let allowed = canExportReply && target == nil && openedThread == nil && conversation == nil &&
+            replyExport == nil && !searchingComments && removing == nil && !library.showLogin
+        return BpxReplyMenuHost(item:item,allowed:allowed) { choice in
+            replyRowContent(item,filter:filter,replyTo:replyTo,tree:tree,choice:choice)
+        }
+    }
+    private func replyRowContent(_ item:Remark,filter:LocalCommentFilter,replyTo:String?,tree:Bool,
+                                 choice:Binding<BpxRowChoice?>?) -> some View {
         let key = previewKey(item)
         let available = previews[key] ?? item.previews
         let snippets = available.map(\.content).filter { !filter.blocks($0) }.prefix(previewVisible ? key.count : 0)
@@ -1330,6 +1354,9 @@ struct Discussion: View {
                     Spacer()
                     Menu {
                         replyExports(item,compact:false)
+                        if let choice {
+                            BpxRowMenu(options:.comment(id:item.id,author:item.name,content:item.text),selection:choice)
+                        }
                         blockActions(item)
                     } label: {
                         Image(systemName:"ellipsis").frame(width:30,height:24)
@@ -1384,6 +1411,9 @@ struct Discussion: View {
             }
             Button("复制正文",systemImage:"doc.on.doc") { UIPasteboard.general.string = item.text }
             replyExports(item,compact:true)
+            if let choice {
+                BpxRowMenu(options:.comment(id:item.id,author:item.name,content:item.text),selection:choice)
+            }
             blockActions(item)
         }
     }

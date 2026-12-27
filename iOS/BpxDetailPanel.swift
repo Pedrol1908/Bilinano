@@ -3,17 +3,19 @@ import SwiftUI
 
 struct BpxPanelVisit:Identifiable {
     let id = UUID()
-    let video:VideoSummaryPolicy.Visit
+    let video:VideoSummaryPolicy.Visit?
     let script:BpxLocalTrack
     let revision:String
     var menu:BpxMenuInvocation?
+    var rowOwner:HistoryScope?
+    var scope:HistoryScope? { video?.scope ?? rowOwner }
     var mount:BpxLocalTrack.Mount { menu == nil ? .detail : .action }
 }
 
 struct BpxDetailPanel:View {
     typealias Policy = BpxDocumentPolicy
     let visit:BpxPanelVisit
-    let engine:Transport
+    let engine:Transport?
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -40,9 +42,14 @@ struct BpxDetailPanel:View {
     @Environment(\.openURL) private var openURL
 
     private var current:Bool {
-        !privacy && !library.privacy.locked && !library.showLogin && revision == visit.revision &&
-            library.activeVideo === engine && engine.detailConfirmed && !engine.offline && !engine.live &&
-            visit.video.owns(engine.source,seat:engine.seat.detail,scope:library.historyScope,loggedIn:library.account?.id)
+        guard !privacy,!library.privacy.locked,!library.showLogin,revision == visit.revision,
+              visit.scope?.accepts(library.historyScope,loggedIn:library.account?.id) == true else { return false }
+        if let video = visit.video {
+            guard let engine,library.activeVideo === engine,engine.detailConfirmed,!engine.offline,!engine.live else { return false }
+            return video.owns(engine.source,seat:engine.seat.detail,scope:library.historyScope,loggedIn:library.account?.id)
+        }
+        guard engine == nil,let menu = visit.menu else { return false }
+        return menu.input.belongsToRow && menu.action.target == menu.input.target
     }
     private var title:String {
         if let document,!document.title.isEmpty { return document.title }
@@ -58,25 +65,28 @@ struct BpxDetailPanel:View {
         original = [:]
         pages = Policy.Pages()
         missingCaptions = false
-        let item = visit.video.item
-        let page = VideoSummaryPolicy.Part(item.cid,in:engine.parts.map(\.id))
-        let length = Int(exactly:engine.surfaceDuration.rounded(.up)) ?? 0
-        var input:[String:Any] = ["bvid":item.bv,"aid":item.aid,"cid":item.cid,"title":item.title,
-                                 "desc":item.details,"durationSec":length > 0 ? length : item.duration,
-                                 "ownerName":item.name,"ownerMid":item.mid,"page":page.index + 1]
-        if visit.menu == nil,visit.script.panel?.subtitles == true {
-            // Exclude imported files, extension subtitles and account data.
-            let session = engine.subtitles.identity
-            if let track = engine.subtitles.tracks.first(where:{ track in
-                guard let url = track.url,track.file == nil else { return false }
-                return CaptionTrack.trusted(url)
-            }) {
-                var rows = engine.subtitles.rows(track)
-                if rows.isEmpty { rows = (try? await Service.shared.captionLines(track)) ?? [] }
-                guard current,!Task.isCancelled else { return }
-                if session == engine.subtitles.identity,!rows.isEmpty { input["subtitles"] = Array(rows.prefix(320)) }
+        var input:[String:Any] = [:]
+        if let video = visit.video,let engine,visit.menu == nil {
+            let item = video.item
+            let page = VideoSummaryPolicy.Part(item.cid,in:engine.parts.map(\.id))
+            let length = Int(exactly:engine.surfaceDuration.rounded(.up)) ?? 0
+            input = ["bvid":item.bv,"aid":item.aid,"cid":item.cid,"title":item.title,
+                                     "desc":item.details,"durationSec":length > 0 ? length : item.duration,
+                                     "ownerName":item.name,"ownerMid":item.mid,"page":page.index + 1]
+            if visit.menu == nil,visit.script.panel?.subtitles == true {
+                // Exclude imported files, extension subtitles and account data.
+                let session = engine.subtitles.identity
+                if let track = engine.subtitles.tracks.first(where:{ track in
+                    guard let url = track.url,track.file == nil else { return false }
+                    return CaptionTrack.trusted(url)
+                }) {
+                    var rows = engine.subtitles.rows(track)
+                    if rows.isEmpty { rows = (try? await Service.shared.captionLines(track)) ?? [] }
+                    guard current,!Task.isCancelled else { return }
+                    if session == engine.subtitles.identity,!rows.isEmpty { input["subtitles"] = Array(rows.prefix(320)) }
+                }
+                missingCaptions = input["subtitles"] == nil
             }
-            missingCaptions = input["subtitles"] == nil
         }
         guard current,!Task.isCancelled else { return }
         do {
@@ -192,7 +202,8 @@ struct BpxDetailPanel:View {
         dismiss()
     }
     private func canSeek(_ time:Double) -> Bool {
-        current && phase == .active && !callbacks.busy && engine.surfaceSeekable && !engine.storySwitching &&
+        guard let engine,visit.video != nil else { return false }
+        return current && phase == .active && !callbacks.busy && engine.surfaceSeekable && !engine.storySwitching &&
             !engine.controlsLocked && engine.storyPrompt == nil && time.isFinite && time >= 0 &&
             engine.surfaceDuration.isFinite && time < engine.surfaceDuration
     }
@@ -257,7 +268,7 @@ struct BpxDetailPanel:View {
         } else if block.type == "table" { table(block) }
         else {
             ForEach(block.rows) { row in
-                if let time = row.seekSec,let second = Int(exactly:time.rounded(.down)) {
+                if let engine,let time = row.seekSec,let second = Int(exactly:time.rounded(.down)) {
                     let route = engine.dlna.sessionID
                     Button {
                         guard canSeek(time),route == engine.dlna.sessionID else { return }

@@ -203,3 +203,25 @@ struct BpxMenuInvocation:Sendable {
         }
     }
 }
+
+extension BpxMenuInvocation.Input {
+    var belongsToRow:Bool {
+        switch self {
+        case .comment(let id,_,_):
+            guard let number = Int64(id) else { return false }
+            return number > 0 && String(number) == id
+        case .video(let item,let target):
+            return (target == .related || target == .card) && item.kind == .video && item.episode == 0 && !item.bv.isEmpty
+        }
+    }
+    func matches(_ current:Self) -> Bool {
+        guard belongsToRow,current.belongsToRow,target == current.target else { return false }
+        switch (self,current) {
+        case let (.video(a,_),.video(b,_)):
+            return a.bv == b.bv && a.aid == b.aid && a.cid == b.cid && a.mid == b.mid &&
+                   a.title == b.title && a.name == b.name
+        case (.comment,.comment):return self == current
+        default:return false
+        }
+    }
+}

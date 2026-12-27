@@ -124,7 +124,15 @@ struct VideoCard: View {
     var later = false
     var playlist:[Media] = []
     var offline = false
+    var bpxTarget:BpxMenuPolicy.Target = .card
+    @State private var bpxChoice:BpxRowChoice?
     @Environment(Library.self) private var library
+    @ViewBuilder private var cardActions:some View {
+        VideoMenu(item:item)
+        if item.kind == .video,item.episode == 0,!item.bv.isEmpty {
+            BpxRowMenu(options:.video(item,target:bpxTarget),selection:$bpxChoice)
+        }
+    }
     private var thumb: some View {
         // VideoProgressDisplayPolicy: cloud history wins, -1 means finished.
         let display = later
@@ -205,13 +213,16 @@ struct VideoCard: View {
             else { NavigationLink { Detail(item:item,playlist:playlist,watchLater:later) } label: { cardLabel } }
         }
         .buttonStyle(.plain)
-        .contextMenu { VideoMenu(item: item) }
+        .contextMenu { cardActions }
         .overlay(alignment: .bottomTrailing) {
-            Menu { VideoMenu(item: item) } label: {
+            Menu { cardActions } label: {
                 Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.caption.weight(.bold))
                     .foregroundStyle(.secondary).frame(width: 34,height: 34).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("更多操作")
         }
+        .bpxRowPanel($bpxChoice,options:.video(item,target:bpxTarget))
+        .onChange(of:item.key) { bpxChoice = nil }
+        .onChange(of:bpxTarget) { bpxChoice = nil }
     }
     private var cardLabel: some View {
             Group {

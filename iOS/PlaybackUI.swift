@@ -5035,7 +5035,7 @@ struct DetailPlayer: View {
                 })
         } else {
             HStack(spacing:4) {
-                VideoCard(item:video,compact:true,onOpen:{ chooseRelated(video) })
+                VideoCard(item:video,compact:true,onOpen:{ chooseRelated(video) },bpxTarget:.related)
                 if engine.canShowDrawer,VideoUpNext.valid(video,current:entry) {
                     DrawerActions(engine:engine,item:video)
                 }
