@@ -269,6 +269,38 @@ struct StereoPCM {
 struct BluetoothPlaybackResume {
     static let key = "bluetoothDisconnectRewindEnabled"
     enum Route { case media,call,other,unknown }
+    // iOS can report the speaker before oldDeviceUnavailable. Remember the
+    // transition briefly, never the device name, UID or an instruction to play.
+    struct RouteHistory {
+        private var last:Route = .unknown
+        private var exit:(pair:UUID,time:TimeInterval)?
+
+        @discardableResult
+        mutating func observe(_ route:Route,pair:UUID,now:TimeInterval) -> Bool {
+            guard route != .unknown else { return false }
+            let from = last
+            last = route
+            if route == .media || route == .call {
+                exit = nil
+            } else if from == .media,now.isFinite,now >= 0 {
+                exit = (pair,now)
+            }
+            return from == .call && route == .media
+        }
+
+        mutating func removed(_ previous:Route?,current:Route,pair:UUID,now:TimeInterval) -> Route {
+            // Consume the exit once. The following ordinary route observation
+            // must not recreate it for a second pause or a different track.
+            defer {
+                exit = nil
+                if current == .other { last = .other }
+            }
+            if let previous { return previous }
+            if current == .other,let exit,exit.pair == pair,now.isFinite,
+               (0...2).contains(now - exit.time) { return .media }
+            return last
+        }
+    }
     struct Target:Equatable {
         let media:String
         let owner:HistoryScope
@@ -286,6 +318,10 @@ struct BluetoothPlaybackResume {
     }
     private var ticket:Ticket?
     var pending:Bool { ticket != nil }
+    func duplicateRemoval(target:Target?,now:TimeInterval) -> Bool {
+        guard let ticket,ticket.target == target,now.isFinite else { return false }
+        return (0...2).contains(now - ticket.time)
+    }
     var destination:Double? {
         guard let ticket,ticket.position >= 3 else { return nil }
         return ticket.position - 2.5

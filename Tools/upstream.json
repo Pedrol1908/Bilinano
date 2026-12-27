@@ -177,6 +177,7 @@
     "app/src/main/java/com/android/purebilibili/feature/audio/player/AudioLibraryPolicy.kt": "6ea03024a55cd99a66bf7c5aeb8d7485f544098bebe233384b3f02d1fa23cb6b",
     "app/src/main/java/com/android/purebilibili/feature/audio/player/AudioNowPlayingSession.kt": "43e189a70a92fdd008f0c002b6532ee96092e018dee1ca6fed17a9db77ad3aaa",
     "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt": "65617cd9f57edcf98f97a4409820388fd6a1d42611eb208b4664e5be7b00be9b",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/PlayerVolumeFadeController.kt": "2c0c2236424e0764207a317f3cb2cab97815014b98d9da9cd914e80560eb8ab6",
     "app/src/main/java/com/android/purebilibili/feature/audio/player/SleepTimerFadePolicy.kt": "00296576e17e2993c9866f4cce3cbc4cdefb27f536848d64584a43002af03824",
     "app/src/main/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingBar.kt": "fa04a54b204e604750152908c604706bcf047f89ad023244cf7545644ddb38c2",
     "app/src/main/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingVisibilityPolicy.kt": "9a1db5cb13b1d9aec0b46b04f8b513c28f1505a8f8fc4d358ecb1685eff1973a",

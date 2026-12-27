@@ -14268,5 +14268,70 @@ func checkEdgeMini955() {
 }
 checkEdgeMini955()
 
+
+private func checkBluetoothAudio955() {
+    typealias Resume = BluetoothPlaybackResume
+    let pair = UUID()
+    func dropped() -> Resume.RouteHistory {
+        var history = Resume.RouteHistory()
+        history.observe(.media,pair:pair,now:1)
+        history.observe(.unknown,pair:pair,now:2)
+        history.observe(.other,pair:pair,now:3)
+        history.observe(.other,pair:pair,now:4)
+        return history
+    }
+    var recent = dropped()
+    check(recent.removed(nil,current:.other,pair:pair,now:5) == .media,"delayed noisy pause includes exactly two seconds")
+    recent.observe(.other,pair:pair,now:5)
+    check(recent.removed(nil,current:.other,pair:pair,now:5) == .other,"noisy pause consumes only one Bluetooth exit")
+    for time in [5.001,2.9,Double.nan,Double.infinity] {
+        var stale = dropped()
+        check(stale.removed(nil,current:.other,pair:pair,now:time) == .other,"stale or invalid exit cannot rewind")
+    }
+    var changed = dropped()
+    check(changed.removed(nil,current:.other,pair:UUID(),now:4) == .other,"old track exit never applies to replacement")
+    for prior in [Resume.Route.call,.other,.unknown] {
+        var known = dropped()
+        check(known.removed(prior,current:.other,pair:pair,now:4) == prior,"explicit non-media removal wins")
+    }
+    var call = dropped()
+    check(!call.observe(.call,pair:pair,now:4),"HFP entry is not recovery")
+    check(!call.observe(.unknown,pair:pair,now:4),"ignore intermediate unknown output")
+    check(call.observe(.media,pair:pair,now:4.1),"HFP to Bluetooth media fades")
+    check(!call.observe(.media,pair:pair,now:4.2),"duplicate route update cannot restart fade")
+    var missing = Resume.RouteHistory()
+    check(missing.removed(nil,current:.other,pair:pair,now:1) == .unknown,"no rewind on first unknown route")
+    missing.observe(.media,pair:pair,now:2)
+    missing.observe(.unknown,pair:pair,now:3)
+    check(missing.removed(nil,current:.other,pair:pair,now:4) == .media,"retain last resolved Bluetooth route")
+    var resume = Resume()
+    let target = Resume.Target(media:"sample",owner:HistoryScope(primary:42),player:UUID(),pair:pair)
+    resume.disconnected(previous:.media,current:.other,enabled:true,active:true,live:false,
+                        target:target,now:4,position:12,revision:1)
+    check(resume.duplicateRemoval(target:target,now:6) && !resume.duplicateRemoval(target:target,now:6.001) &&
+          !resume.duplicateRemoval(target:nil,now:5),"retain a matching paused ticket only during duplicate notifications")
+    typealias Policy = PlayerRouteAudioPolicy
+    let headset = Policy(.bluetooth,uid:"sample")
+    var audio = Policy.Session()
+    audio.start(Pai.autoAudio)
+    audio.moved(to:headset,now:1)
+    check(!audio.canApply(now:1.149) && audio.canApply(now:1.15),"wait 150 ms for a stable audio output")
+    audio.settingsChanged(now:2)
+    audio.moved(to:Policy(.speaker),now:2.1)
+    check(!audio.canApply(now:2.2) && audio.canApply(now:2.26),"latest route restarts the quality delay")
+    audio.moved(to:headset,now:3)
+    audio.chose(30232,at:headset)
+    for temporary in [Policy.Output.call,.unknown] {
+        audio.moved(to:Policy(temporary),now:4)
+        audio.settingsChanged(now:4)
+        check(!audio.canApply(now:5),"do not replace media audio on a transient or HFP route")
+        audio.moved(to:headset,now:6)
+        check(audio.manual == headset && !audio.pending,"manual quality survives return to the same headset")
+    }
+    audio.moved(to:Policy(.bluetooth,uid:"replacement"),now:7)
+    check(audio.manual == nil && audio.canApply(now:8),"reevaluate quality for another device")
+}
+checkBluetoothAudio955()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

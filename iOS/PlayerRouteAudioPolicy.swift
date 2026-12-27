@@ -45,6 +45,11 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
         private(set) var preferred:Int?
         private(set) var manual:PlayerRouteAudioPolicy?
         private(set) var pending = false
+        private var stableAfter:TimeInterval = 0
+        func canApply(now:TimeInterval) -> Bool {
+            pending && route.output != .unknown && route.output != .call &&
+                now.isFinite && now >= stableAfter
+        }
         mutating func start(_ value:Int) {
             preferred = value
             manual = nil
@@ -55,14 +60,18 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
             manual = output.output == .unknown || route == output ? route : nil
             pending = manual == nil
         }
-        mutating func moved(to output:PlayerRouteAudioPolicy) {
+        mutating func moved(to output:PlayerRouteAudioPolicy,now:TimeInterval = ProcessInfo.processInfo.systemUptime) {
             guard output != route else { return }
-            let undiscovered = manual?.output == .unknown
             route = output
-            manual = undiscovered ? output : nil
-            settingsChanged()
+            // The output can disappear or enter HFP while the media device
+            // is unchanged. Retain its manual selection until it is identified.
+            guard output.output != .unknown,output.output != .call else { pending = false; return }
+            if manual?.output == .unknown || manual?.output == .call { manual = output }
+            else if manual != output { manual = nil }
+            settingsChanged(now:now)
         }
-        mutating func settingsChanged() {
+        mutating func settingsChanged(now:TimeInterval = ProcessInfo.processInfo.systemUptime) {
+            stableAfter = now + 0.15
             pending = preferred != nil && manual != route
         }
         mutating func handled() { pending = false }
