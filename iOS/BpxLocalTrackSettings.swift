@@ -96,6 +96,23 @@ import UniformTypeIdentifiers
         try save(rows)
         if enabled != true { try BpxStorage.revoke(installation:row.installation,erase:enabled == nil) }
     }
+    static func replace(_ script:BpxLocalTrack,approved old:Installed,revision expected:String) throws {
+        var rows = try installed()
+        guard revision == expected,let index = rows.firstIndex(where:{ $0.id == script.id }),
+              rows[index].installation == old.installation,rows[index].script.digest == old.script.digest,
+              rows[index].values == old.values,rows[index].enabled == old.enabled,
+              let update = BpxUpdatePolicy(previous:old.script,incoming:script,saved:old.values) else {
+            throw Failure("扩展或设置已变化，请重新导入并确认更新。")
+        }
+        guard !update.identical else { return }
+        guard update.newer else { throw Failure("更新文件的版本必须高于已安装版本。") }
+        // One atomic LibraryFiles write replaces the source and its options.
+        // Only after this succeeds may the old installation lose its storage.
+        rows[index] = Installed(script:script,enabled:false,values:update.values)
+        try save(rows)
+        do { try BpxStorage.revoke(installation:old.installation,erase:true) }
+        catch { throw Failure("新版已安装并关闭。旧版数据清理未完成，新版无法访问该存储。") }
+    }
     static func configure(_ original:Installed,values:[String:String]) throws {
         var rows = try installed()
         guard let index = rows.firstIndex(where:{ $0.script.digest == original.script.digest && $0.id == original.id }),
@@ -232,7 +249,15 @@ struct BpxLocalTrackSettings:View {
     @AppStorage("privateMode") private var privateMode = false
     @State private var rows:[BpxLocalTrackStore.Installed] = []
     @State private var importing = false
-    @State private var preview:BpxLocalTrack?
+    private struct Review:Identifiable {
+        let id = UUID()
+        let script:BpxLocalTrack
+        let previous:BpxLocalTrackStore.Installed?
+        let revision:String
+    }
+    @State private var preview:Review?
+    @State private var updateSelection:BpxLocalTrackStore.Installed?
+    @State private var approvingUpdate = false
     @State private var enabling:BpxLocalTrack?
     @State private var removing:BpxLocalTrack?
     @State private var issue:String?
@@ -248,6 +273,7 @@ struct BpxLocalTrackSettings:View {
         } catch { issue = error.localizedDescription }
     }
     private func select(_ result:Result<URL,Error>) {
+        defer { updateSelection = nil }
         do {
             let url = try result.get()
             guard url.isFileURL,url.lastPathComponent.lowercased().hasSuffix(".bpx.js") else {
@@ -266,7 +292,25 @@ struct BpxLocalTrackSettings:View {
             guard bytes.count == size,let source = String(data:bytes,encoding:.utf8) else {
                 throw Failure("脚本读取不完整或文件不是 UTF-8。")
             }
-            preview = try BpxLocalTrack(source)
+            let script = try BpxLocalTrack(source)
+            let previous = try BpxLocalTrackStore.installed().first { $0.id == script.id }
+            if let expected = updateSelection {
+                guard script.id == expected.id else {
+                    throw Failure("所选文件的扩展 ID 不符，请选择「" + expected.id + "」的更新文件。")
+                }
+                guard let previous,previous.installation == expected.installation,
+                      previous.script.digest == expected.script.digest else {
+                    throw Failure("已安装的扩展已变化，请重新选择。")
+                }
+            }
+            if let previous,let update = BpxUpdatePolicy(previous:previous.script,incoming:script,saved:previous.values) {
+                guard !update.identical else { throw Failure("此文件与已安装的扩展完全相同，原设置和运行状态已保留。") }
+                guard update.newer else {
+                    throw Failure("已安装 \(previous.script.version)，所选文件为 \(script.version)。请选择更高版本，原扩展未变更。")
+                }
+            }
+            approvingUpdate = false
+            preview = Review(script:script,previous:previous,revision:BpxLocalTrackStore.revision)
         } catch { issue = error.localizedDescription }
     }
     private func capabilities(_ script:BpxLocalTrack) -> String {
@@ -313,8 +357,48 @@ struct BpxLocalTrackSettings:View {
         }
         return script.metadata ? "可读取视频标题、简介、公开链接、时长、BV 号、AV 号和分 P 编号。不能控制播放。" : "不提供视频元数据。不能控制播放。"
     }
-    private func audit(_ script:BpxLocalTrack) -> some View {
+    @ViewBuilder private func updateSummary(_ old:BpxLocalTrackStore.Installed,_ script:BpxLocalTrack) -> some View {
+        if let change = BpxUpdatePolicy(previous:old.script,incoming:script,saved:old.values) {
+            Section("确认扩展更新") {
+                LabeledContent("版本",value:old.script.version + " → " + script.version)
+                LabeledContent("现有状态",value:old.enabled ? "已启用" : "已关闭")
+                LabeledContent("原作者",value:old.script.author)
+                if old.script.author != script.author {
+                    Text(verbatim:"新文件声明的作者为「" + script.author + "」。").foregroundStyle(.orange)
+                }
+                DisclosureGroup("原文件摘要 · SHA-256") {
+                    Text(verbatim:old.script.digest).font(.caption.monospaced()).textSelection(.enabled)
+                }
+                Text("本机脚本未签名，无法确认两份文件来自同一发布者。更新后扩展将关闭，旧版设置及本机扩展数据将被移除。请核对来源后决定是否替换。")
+                    .foregroundStyle(.red)
+            }
+            Section("权限和入口变化") {
+                if change.added.isEmpty && change.removed.isEmpty {
+                    Text("申请的权限没有变化。")
+                }
+                ForEach(change.added,id:\.self) { item in
+                    Label("新增权限 · " + item,systemImage:"plus.circle").foregroundStyle(.orange)
+                }
+                ForEach(change.removed,id:\.self) { item in
+                    Label("移除权限 · " + item,systemImage:"minus.circle")
+                }
+                ForEach(change.addedMounts,id:\.self) { item in
+                    Label("新增入口 · " + item,systemImage:"plus.square")
+                }
+                ForEach(change.removedMounts,id:\.self) { item in
+                    Label("移除入口 · " + item,systemImage:"minus.square")
+                }
+                if let issue = script.form.issue(change.values) {
+                    Text(verbatim:"新版将使用默认设置。启用前" + issue + "。").font(.footnote)
+                } else if !change.values.isEmpty {
+                    Text("新版将使用默认设置，可在启用前重新配置。").font(.footnote)
+                }
+            }
+        }
+    }
+    private func audit(_ script:BpxLocalTrack,previous:BpxLocalTrackStore.Installed? = nil) -> some View {
         List {
+            if let previous { updateSummary(previous,script) }
             Section("本机脚本 · 来源未经验证") {
                 Text(verbatim:script.title).font(.headline)
                 if !script.summary.isEmpty { Text(verbatim:script.summary) }
@@ -345,10 +429,17 @@ struct BpxLocalTrackSettings:View {
             }
         }.navigationTitle("扩展权限")
     }
-    private func install(_ script:BpxLocalTrack) {
+    private func install(_ review:Review) {
+        guard phase == .active,preview?.id == review.id else { return }
         preview = nil
-        do { try BpxLocalTrackStore.install(script); load() }
-        catch { issue = error.localizedDescription }
+        defer { load() }
+        do {
+            if let old = review.previous {
+                try BpxLocalTrackStore.replace(review.script,approved:old,revision:review.revision)
+            } else {
+                try BpxLocalTrackStore.install(review.script)
+            }
+        } catch { issue = error.localizedDescription }
     }
     private func toggle(_ row:BpxLocalTrackStore.Installed) -> Binding<Bool> {
         Binding(get:{ row.enabled },set:{ active in
@@ -359,7 +450,7 @@ struct BpxLocalTrackSettings:View {
     var body:some View {
         Form {
             Section {
-                Button("导入本机 .bpx.js 文件") { importing = true }
+                Button("导入本机 .bpx.js 文件") { updateSelection = nil; importing = true }
                     .accessibilityIdentifier("bpx-track-import")
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
             } footer: {
@@ -387,6 +478,11 @@ struct BpxLocalTrackSettings:View {
                         NavigationLink("扩展设置") { BpxPlayerOptions(row:row) }
                     }
                     Toggle("允许此扩展运行",isOn:toggle(row))
+                    Button("从本机文件更新",systemImage:"arrow.triangle.2.circlepath") {
+                        guard phase == .active,!importing,preview == nil else { return }
+                        updateSelection = row
+                        importing = true
+                    }.accessibilityIdentifier("bpx-update-" + row.id)
                     Button("移除扩展",role:.destructive) { removing = row.script }
                 }
             }
@@ -394,13 +490,25 @@ struct BpxLocalTrackSettings:View {
         .navigationTitle("本机播放器扩展")
         .onChange(of:revision,initial:true) { load() }
         .fileImporter(isPresented:$importing,allowedContentTypes:[.javaScript,.plainText],onCompletion:select)
-        .sheet(item:$preview) { script in
+        .sheet(item:$preview,onDismiss:{ approvingUpdate = false }) { review in
             NavigationStack {
-                audit(script).toolbar {
+                audit(review.script,previous:review.previous).toolbar {
                     ToolbarItem(placement:.cancellationAction) { Button("取消") { preview = nil } }
                     ToolbarItem(placement:.confirmationAction) {
-                        Button("安装并保持关闭") { install(script) }.disabled(phase != .active)
+                        if review.previous != nil {
+                            Button("确认更新") { approvingUpdate = true }.disabled(phase != .active)
+                        } else {
+                            Button("安装并保持关闭") { install(review) }.disabled(phase != .active)
+                        }
                     }
+                }
+                .confirmationDialog("替换同 ID 扩展并清除旧数据？",isPresented:$approvingUpdate,titleVisibility:.visible) {
+                    if review.previous != nil {
+                        Button("替换并保持关闭",role:.destructive) { install(review) }
+                    }
+                    Button("取消",role:.cancel) {}
+                } message: {
+                    Text(verbatim:review.script.id + " · " + review.script.version + "\n请确认已查看权限变化。替换会移除旧设置和扩展存储，无法撤销。")
                 }
             }
         }

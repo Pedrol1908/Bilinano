@@ -16637,5 +16637,57 @@ private func checkPlayerLifecycle701() {
 }
 checkPlayerLifecycle701()
 
+
+
+func checkBpxUpdate701() {
+    typealias Update = BpxUpdatePolicy
+    let versions = ["1.0.0-alpha","1.0.0-alpha.1","1.0.0-rc.2","1.0.0-rc.10","1.0.0","1.0.1"]
+    for (old,new) in zip(versions,versions.dropFirst()) {
+        check(Update.isNewer(new,than:old) && !Update.isNewer(old,than:new),"BPX 稳定版和预发布版本顺序")
+    }
+    check(!Update.isNewer("1.0.0+build.2",than:"v1.0.0+build.1") &&
+          !Update.isNewer("x",than:"1.2.0"),"BPX 构建元数据不算升级")
+    check(Update.isNewer("1.0.0-test",than:"1.0.0-99") &&
+          Update.isNewer("100000000000000000000000.0.0",than:"99999999999999999999999.0.0"),
+          "BPX 任意长度版本数字与文本标签顺序")
+    let raw = """
+    globalThis.BPX = {
+      manifest: {
+        id:"demo.updates",version:"1.0.0",name:"更新样本",author:{name:"作者"},
+        mounts:[{slot:"action.menu",id:"clip",target:"video_detail"}],
+        settings:[{key:"style",type:"text",default:"初始"}],
+        permissions:{videoContext:["metadata"],clipboardWrite:false}
+      },handlers:{onAction(){return {};}}
+    }
+    """
+    do {
+        let original = try BpxLocalTrack(raw)
+        let options = ["style":"已设置","retired":"旧字段"]
+        let same = Update(previous:original,incoming:original,saved:options)
+        check(same?.identical == true && same?.canInherit == true && same?.newer == false &&
+              same?.values == ["style":"已设置"],"BPX 相同来源保留同名同类型设置，排除未知字段")
+        let changed = raw.replacingOccurrences(of:"1.0.0",with:"1.1.0")
+        let version = try BpxLocalTrack(changed)
+        let next = Update(previous:original,incoming:version,saved:options)
+        check(next?.newer == true && next?.canInherit == false && next?.added.isEmpty == true &&
+              next?.values == ["style":"初始"],"BPX 无签名更新即使权限不变也不传递旧设置")
+        let expanded = try BpxLocalTrack(changed.replacingOccurrences(of:"clipboardWrite:false",with:"clipboardWrite:true")
+            .replacingOccurrences(of:"video_detail",with:"video_card"))
+        let diff = Update(previous:original,incoming:expanded,saved:options)
+        check(diff?.added == ["请求复制文本"] && diff?.removed.isEmpty == true &&
+              diff?.addedMounts.count == 1 && diff?.removedMounts.count == 1 &&
+              diff?.canInherit == false,"BPX 权限与菜单位置分别列示")
+        let reverse = Update(previous:expanded,incoming:original,saved:options)
+        check(reverse?.newer == false && reverse?.removed == ["请求复制文本"],"BPX 识别降级和移除权限")
+        let foreign = try BpxLocalTrack(changed.replacingOccurrences(of:"demo.updates",with:"demo.other"))
+        check(Update(previous:original,incoming:foreign,saved:options) == nil,"BPX 不允许用其他 ID 替换")
+        let different = try BpxLocalTrack(raw + "\n")
+        let repack = Update(previous:original,incoming:different,saved:options)
+        check(repack?.identical == false && repack?.newer == false && repack?.canInherit == false,
+              "BPX 同版本换源码不能获得原数据")
+    } catch { check(false,"BPX 本机更新清单样本") }
+}
+checkBpxUpdate701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
