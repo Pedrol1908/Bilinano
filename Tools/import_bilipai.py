@@ -535,6 +535,7 @@ ports["PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerCastContin
 ports["EpisodePanel.swift EpisodeGuide.swift EpisodeSheetPolicy.swift PlaybackUI.swift"] = "PagesSelector CollectionRow VideoContentSection TabletVideoLayout PlayerEpisodeMenu EpisodeSortTransition CollectionSheet CollectionEpisodePolicy"
 ports["Danmaku.swift HotDanmakuPolicy.swift DanmakuRenderPolicy.swift AdvancedDanmakuView.swift"] = "DanmakuManager HotDanmakuPolicy ByteDanceDanmakuEngine AdvancedDanmakuOverlay BasDanmakuOverlay SpecialDanmakuThermalPolicy"
 ports["NearbyPolicy.swift NearbyDiscovery.swift NearbyIdentity.swift NearbyLink.swift NearbySession.swift NearbyHost.swift NearbyPanel.swift NearbyPlayback.swift NearbyReceive.swift NearbyPreferenceHint.swift App.swift Audio.swift ChapterControls.swift FullscreenTools.swift Library.swift MiniPlayer.swift PlaybackUI.swift PlayerSurface.swift PlayerSurfacePolicy.swift PortraitChrome.swift Transport.swift"] = "NearbyHandoffFeatureGate NearbyProtocol NearbyPlaybackBridge NearbyPlaybackProgress NearbySession NearbyIdentity NearbyTlsKeyManager NearbyDiscovery NearbyDuplexConnection NearbyConnectionFailure NearbySocketLifecycle NearbyHandoffRuntime NearbyHandoffHost NearbyDevicesPanel NearbyQrPairing NearbyReceiveStageOverlay NearbySendStageOverlay NearbyRemotePlaybackBanner VideoPlayerMenuEntries TopControlBar VideoSettingsPanel AudioModeMusicPlayer PlaylistManager"
+ports["LivePlaybackPolicy.swift Transport.swift NearbyPreferenceHint.swift"] = "LivePlayerViewModel LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels NearbyPlaybackProgress"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -542,6 +543,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "LivePlaybackPolicy.swift Transport.swift NearbyPreferenceHint.swift": ["LivePlaybackPolicyTest", "NearbyPlaybackProgressTest"],
     "NearbyPolicy.swift NearbyDiscovery.swift NearbyIdentity.swift NearbyLink.swift NearbySession.swift NearbyHost.swift NearbyPanel.swift NearbyPlayback.swift NearbyReceive.swift NearbyPreferenceHint.swift App.swift Audio.swift ChapterControls.swift FullscreenTools.swift Library.swift MiniPlayer.swift PlaybackUI.swift PlayerSurface.swift PlayerSurfacePolicy.swift PortraitChrome.swift Transport.swift": ["NearbyProtocolTest", "NearbyPlaybackProgressTest", "NearbyTlsKeyManagerTest", "NearbyDuplexConnectionTest", "NearbyConnectionFailureTest"],
     "Danmaku.swift HotDanmakuPolicy.swift DanmakuRenderPolicy.swift AdvancedDanmakuView.swift": ["HotDanmakuPolicyTest", "DanmakuVisibilityTest", "TimedDanmakuWindowTest", "DanmakuSegmentWindowPolicyTest", "SpecialDanmakuThermalPolicyTest"],
     "EpisodePanel.swift EpisodeGuide.swift EpisodeSheetPolicy.swift PlaybackUI.swift": ["PagePreviewNestedScrollTest", "PlayerEpisodeMenuPolicyTest", "PlayerEpisodeMenuUiTest", "CollectionEpisodePolicyTest"],

@@ -4122,5 +4122,14 @@
     "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyTlsKeyManagerTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyDuplexConnectionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyConnectionFailureTest.kt"
+  ],
+  "LivePlaybackPolicy.swift Transport.swift NearbyPreferenceHint.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlayerViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlaybackPreferencesPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/LiveModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyPlaybackProgress.kt",
+    "app/src/test/java/com/android/purebilibili/feature/live/LivePlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyPlaybackProgressTest.kt"
   ]
 }

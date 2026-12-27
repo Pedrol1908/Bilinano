@@ -4054,6 +4054,10 @@ private final class StereoTap {
         (liveResolved?.candidates ?? []).filter { $0.protocolName.contains("hls") && !$0.urls.isEmpty }
     }
     @ObservationIgnored private var liveResolved:LiveResolved?
+    @ObservationIgnored private var liveBudget = LiveReloadBudget()
+    @ObservationIgnored private var liveRequest:Task<Void,Never>?
+    @ObservationIgnored private var liveTicket:UUID?
+    @ObservationIgnored private var probeTicket:UUID?
     var label: String { source?.title ?? "" }
     private var startedAt = 0
     @ObservationIgnored private var heartbeat = PlaybackHeartbeat()
@@ -4749,16 +4753,14 @@ private final class StereoTap {
             let savedQuality = defaults.integer(forKey:"liveQuality")
             let videoQuality = defaults.integer(forKey:"quality")
             let requested = savedQuality > 0 ? savedQuality : Live.defaultQuality(video: videoQuality > 0 ? videoQuality : 80)
-            let resolved = try await Service.shared.livePlayback(room: input.room, quality: requested)
+            let reply = try await Service.shared.livePlayback(room:input.room,quality:requested)
             try Task.checkCancellation()
-            guard let pick = Live.playable(resolved.candidates, preference: defaults.string(forKey:"liveLine")) else {
+            let resolved = reply.playerDirectory()
+            guard let pick = resolved.choose(preference:defaults.string(forKey:"liveLine")) else {
                 throw Failure("该直播间未提供 HLS 播放地址")
             }
-            liveResolved = resolved
-            liveQualities = resolved.qualityList
-            liveQuality = resolved.currentQuality
-            liveLine = pick.candidate
-            liveURLIndex = pick.url
+            liveBudget = LiveReloadBudget()
+            selectLiveRoute(resolved,index:pick.candidate,url:pick.url)
             seedLiveProbes(resolved.candidates)
             guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
             install(video: url, audio: nil, jump: 0, autoplay: requestedPlay)
@@ -5350,6 +5352,11 @@ private final class StereoTap {
     private func clearFailureObservers(retainingSound:Bool = false) {
         partOpening = nil
         voiceReturn = nil
+        liveRequest?.cancel()
+        liveRequest = nil
+        liveTicket = nil
+        probeTicket = nil
+        probingLive = false
         cancelLanguageRequest()
         cancelPartSelection()
         cancelTierRequest()
@@ -5593,13 +5600,17 @@ private final class StereoTap {
                 switch Live.advance(resolved,candidate:liveLine,url:liveURLIndex) {
                 case .nextSource(let candidate,let urlIndex,let play):
                     guard let target = play.secureURL else { break }
-                    liveLine = candidate
-                    liveURLIndex = urlIndex
+                    selectLiveRoute(resolved,index:candidate,url:urlIndex)
                     install(video:target,audio:nil,jump:0,autoplay:requestedPlay)
                     notice = "正在切换直播线路"
                     return
                 case .reloadCurrentQuality(let qn):
-                    switchLiveQuality(qn)
+                    guard liveTicket == nil else { return }
+                    guard liveBudget.take() else {
+                        finishRecovery("直播流恢复失败，请稍后重试",code:diagnosis.code)
+                        return
+                    }
+                    requestLiveQuality(qn,recovery:true)
                     return
                 }
             case .none:
@@ -8853,25 +8864,60 @@ private final class StereoTap {
         }
     }
     // Live quality switch reloads the same room with the requested qn.
-    func switchLiveQuality(_ qn:Int) {
-        guard live, let input = source, input.room > 0, qn > 0 else { return }
-        Task {
+    func switchLiveQuality(_ qn:Int) { requestLiveQuality(qn,recovery:false) }
+    private func selectLiveRoute(_ resolved:LiveResolved,index:Int,url:Int) {
+        let active = resolved.candidates[index]
+        liveResolved = resolved
+        liveLine = index
+        liveURLIndex = url
+        liveQuality = active.reportedQuality ? active.currentQuality : 0
+        liveQualities = active.qualityList
+    }
+    private func requestLiveQuality(_ qn:Int,recovery:Bool) {
+        guard live,let input = source,input.room > 0,qn > 0,
+              let scope = historyScope,let library,scope == library.historyScope,
+              library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              !dlna.active,!dlna.busy,!usingProjection,!player.isExternalPlaybackActive else { return }
+        let visit = iteration,pair = failurePair,route = outputRevision,ticket = UUID()
+        liveRequest?.cancel()
+        liveTicket = ticket
+        liveRequest = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.liveTicket == ticket { self.liveTicket = nil; self.liveRequest = nil }
+            }
+            func owns() -> Bool {
+                !Task.isCancelled && self.liveTicket == ticket && self.iteration == visit &&
+                self.live && self.source?.room == input.room && self.source?.key == input.key &&
+                self.failurePair == pair && self.outputRevision == route &&
+                self.historyScope == scope && scope.accepts(library.historyScope,loggedIn:library.account?.id) &&
+                library.activeVideo === self && !library.privacy.locked && !library.showLogin &&
+                !self.dlna.active && !self.dlna.busy && !self.usingProjection && !self.player.isExternalPlaybackActive
+            }
             do {
-                let resolved = try await Service.shared.livePlayback(room: input.room, quality: qn)
-                guard let pick = Live.playable(resolved.candidates, preference: UserDefaults.standard.string(forKey:"liveLine")) else {
-                    throw Failure("该直播间未提供 HLS 播放地址")
+                guard owns() else { return }
+                let reply = try await Service.shared.livePlayback(room:input.room,quality:qn)
+                guard owns() else { return }
+                let resolved = reply.playerDirectory()
+                guard let pick = resolved.choose(preference:UserDefaults.standard.string(forKey:"liveLine"),
+                                                 exact:recovery ? nil : qn),
+                      let url = pick.play.secureURL else { throw Failure("该直播间没有返回所选清晰度的可用 HLS 线路") }
+                let play = self.requestedPlay
+                self.liveRequest = nil
+                self.liveTicket = nil
+                self.selectLiveRoute(resolved,index:pick.candidate,url:pick.url)
+                self.liveProbes = [:]
+                self.seedLiveProbes(resolved.candidates)
+                if !recovery {
+                    self.liveBudget = LiveReloadBudget()
+                    UserDefaults.standard.set(qn,forKey:"liveQuality")
                 }
-                liveResolved = resolved
-                liveQualities = resolved.qualityList
-                liveQuality = resolved.currentQuality
-                liveLine = pick.candidate
-                liveURLIndex = pick.url
-                UserDefaults.standard.set(qn,forKey:"liveQuality")
-                guard let url = pick.play.secureURL else { throw Failure("直播播放地址无效") }
-                install(video:url,audio:nil,jump:0,autoplay:playing)
-                notice = "已切换清晰度 " + LiveQuality.label(qn)
+                self.install(video:url,audio:nil,jump:0,autoplay:play)
+                self.notice = recovery ? "正在重新连接直播" : "正在切换至 " + LiveQuality.label(self.liveQuality)
             } catch {
-                notice = (error as? Failure)?.message ?? "切换清晰度失败"
+                guard owns() else { return }
+                if recovery { self.finishRecovery("直播流恢复失败，请稍后重试",code:(error as? Failure)?.code ?? 0) }
+                else { self.notice = (error as? Failure)?.message ?? "无法切换清晰度，保留原线路" }
             }
         }
     }
@@ -8891,9 +8937,12 @@ private final class StereoTap {
     // Probe every HLS URL once and keep the fastest reachable host per candidate.
     func probeLiveLines() {
         guard live, let resolved = liveResolved, !probingLive else { return }
+        let ticket = UUID(),visit = iteration,room = source?.room,pair = failurePair
+        probeTicket = ticket
         probingLive = true
         let candidates = resolved.candidates
         Task {
+            defer { if probeTicket == ticket { probingLive = false; probeTicket = nil } }
             var results:[String:LiveProbe] = [:]
             await withTaskGroup(of:(String,LiveProbe).self) { group in
                 for candidate in candidates where candidate.protocolName.contains("hls") {
@@ -8903,6 +8952,11 @@ private final class StereoTap {
                     }
                 }
                 for await (host,probe) in group {
+                    guard probeTicket == ticket,iteration == visit,failurePair == pair,source?.room == room,
+                          historyScope == library?.historyScope,library?.privacy.locked == false else {
+                        group.cancelAll()
+                        return
+                    }
                     if probe.reachable,let sample = probe.latencyMS {
                         let previous = UserDefaults.standard.object(forKey:"liveLatency." + host) as? Int ?? 0
                         let next = Live.ewma(previousMs:previous,sampleMs:Int(sample))
@@ -8913,8 +8967,8 @@ private final class StereoTap {
                     }
                 }
             }
+            guard probeTicket == ticket,iteration == visit,failurePair == pair,source?.room == room else { return }
             liveProbes = results
-            probingLive = false
         }
     }
     func switchToFastestLiveLine() {
@@ -8929,10 +8983,11 @@ private final class StereoTap {
         guard live, let resolved = liveResolved else { return }
         let lines = resolved.candidates.filter { $0.protocolName.contains("hls") && !$0.urls.isEmpty }
         guard index >= 0,index < lines.count,let url = lines[index].urls.first?.secureURL else { return }
-        liveLine = index
-        liveURLIndex = 0
-        UserDefaults.standard.set(lines[index].protocolName + "|" + lines[index].formatName + "|" + lines[index].codecName,forKey:"liveLine")
-        install(video:url,audio:nil,jump:0,autoplay:playing)
+        guard let library,library.activeVideo === self,historyScope == library.historyScope,
+              !library.privacy.locked,!library.showLogin,!dlna.active,!dlna.busy else { return }
+        selectLiveRoute(resolved,index:index,url:0)
+        UserDefaults.standard.set(lines[index].key,forKey:"liveLine")
+        install(video:url,audio:nil,jump:0,autoplay:requestedPlay)
         notice = "已切换直播线路"
     }
     // The manual/marker banner action.

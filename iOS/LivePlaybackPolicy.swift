@@ -22,6 +22,7 @@ struct LiveCandidate: Equatable, Sendable {
     let urls:[String]
     let currentQuality:Int
     let qualityList:[LiveQuality]
+    var reportedQuality = true
     var key:String { protocolName + "|" + formatName + "|" + codecName }
 }
 
@@ -34,11 +35,44 @@ struct LiveResolved: Sendable {
     var qualityList:[LiveQuality] { candidates.first?.qualityList ?? [] }
     // AVPlayer cannot demux FLV. Keep the HLS preference explicit so a room without
     // an HLS route is reported instead of handing back a URL that will never start.
+    // All public indices are in AVPlayer's HLS directory, including the
+    // recovery path. Android's first representation can instead be FLV.
+    func playerDirectory() -> Self {
+        .init(requestedQuality:requestedQuality,candidates:candidates.filter {
+            $0.protocolName.contains("hls") && !$0.urls.isEmpty
+        })
+    }
+    func choose(preference:String?,exact:Int? = nil) -> (candidate:Int,url:Int,play:String)? {
+        let ids = candidates.indices.filter { index in
+            let row = candidates[index]
+            return row.protocolName.contains("hls") && !row.urls.isEmpty &&
+                (exact == nil || (row.reportedQuality && row.currentQuality == exact))
+        }
+        guard !ids.isEmpty else { return nil }
+        let preferred = Live.preferredIndex(ids.map { candidates[$0] },preference:preference)
+        let first = ids.indices.contains(preferred) ? ids[preferred] : ids[0]
+        for i in [first] + ids.filter({ $0 != first }) {
+            let options = candidates[i].urls
+            if let j = options.firstIndex(where:{ $0.secureURL != nil }) { return (i,j,options[j]) }
+        }
+        return nil
+    }
     var hlsURL:String? {
         for candidate in candidates where candidate.protocolName.contains("hls") {
             if let first = candidate.urls.first { return first }
         }
         return nil
+    }
+}
+
+// LivePlayerViewModel.MAX_PLAYBACK_RELOAD_ATTEMPTS. A new response on
+// automatic recovery is still the same attempt, not a new room selection.
+struct LiveReloadBudget {
+    private var used = false
+    mutating func take() -> Bool {
+        guard !used else { return false }
+        used = true
+        return true
     }
 }
 
@@ -147,7 +181,8 @@ enum Live {
                         : (data["current_quality"].int > 0 ? data["current_quality"].int : requestedQn)
                     candidates.append(LiveCandidate(protocolName:protocolName,formatName:formatName,
                         codecName:codec["codec_name"].text,urls:urls,currentQuality:quality,
-                        qualityList:qualityList(codec,qualities)))
+                        qualityList:qualityList(codec,qualities),
+                        reportedQuality:declared > 0 || data["current_quality"].int > 0))
                 }
             }
         }

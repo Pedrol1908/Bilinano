@@ -20394,5 +20394,26 @@ private func checkDeviceHandoff701() throws {
 }
 try checkDeviceHandoff701()
 
+private func checkNearbyLiveTier701() {
+    func row(_ proto:String,_ qn:Int,_ known:Bool = true) -> LiveCandidate {
+        LiveCandidate(protocolName:proto,formatName:"fmp4",codecName:"avc",
+            urls:["https://test.bilivideo.com/live/index.m3u8"],currentQuality:qn,
+            qualityList:[LiveQuality(qn:qn,desc:"sample")],reportedQuality:known)
+    }
+    let directory = LiveResolved(requestedQuality:400,candidates:[
+        row("http_stream",400),row("http_hls",80),row("http_hls",400,false),row("http_hls",400)
+    ]).playerDirectory()
+    check(directory.candidates.count == 3 && directory.choose(preference:nil)?.candidate == 0 &&
+          directory.candidates.first?.currentQuality == 80,"播放页实际档位取自 HLS 线路，FLV 不占用线路下标")
+    check(directory.choose(preference:nil,exact:400)?.candidate == 2 &&
+          directory.choose(preference:nil,exact:150) == nil,
+          "接力偏好只切换明确返回的目标清晰度，不能把请求值当作成功")
+    var budget = LiveReloadBudget()
+    check(budget.take() && !budget.take(),"上游每次请求只允许一次自动重取直播清单")
+    budget = LiveReloadBudget()
+    check(budget.take(),"下一次主动选档可重新获得一次重取机会")
+}
+checkNearbyLiveTier701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
