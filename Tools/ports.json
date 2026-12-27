@@ -2772,5 +2772,15 @@
     "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorDetectorTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
+  ],
+  "SponsorSocialPolicy.swift SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Danmaku.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenu.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorDetector.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/DanmakuContentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerDanmakuLoadPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorDetectorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenuPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/DanmakuRepositoryPolicyTest.kt"
   ]
 }

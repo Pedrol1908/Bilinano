@@ -13775,5 +13775,29 @@ func checkSponsorComments933() {
 }
 checkSponsorComments933()
 
+
+
+func checkSponsorBullet934() {
+    check(SponsorSocial.indices(0) == [1] && SponsorSocial.indices(2160) == Array(1...6),"short sample")
+    check(SponsorSocial.indices(4320) == [1,2,4,7,9,12],"opening, middle and end")
+    let source = SponsorSocial()
+    let hits = source.bullets([.init(time:120,text:"猝不及防开始恰饭"),.init(time:125,text:"空降 02:45"),
+                               .init(time:128,text:"指路 02:46")],duration:400)
+    check(hits.count == 1 && hits.first?.start == 120 && hits.first?.end == 165.5,"supported jumps")
+    check(source.bullets([.init(time:125,text:"空降 02:45")],duration:400).isEmpty,"no lone jump")
+    var pinned = SponsorSocial()
+    pinned.pinned = .init(id:"24",text:"https://b23.tv/cm-example 打开夸克 问问比赛数据",likes:1,top:true)
+    let mentions:[SponsorSocial.Cue] = [.init(time:85,text:"夸克怎么用"),.init(time:216.828,text:"有夸克植入"),
+                                        .init(time:233.93,text:"又看到夸克了")]
+    let marker = pinned.bullets(mentions,duration:300)
+    check(marker.count == 1 && marker.first?.start == 216.828 && marker.first?.action == "poi","campaign is position only")
+    check(pinned.bullets(Array(mentions.dropLast()),duration:300).isEmpty,"unrelated mentions")
+    var hints = SponsorSocial()
+    hints.hints = [.init(target:80,likes:1,top:false,category:nil,snippet:"")]
+    let pair = hints.bullets([.init(time:40,text:"开始恰饭"),.init(time:48,text:"猝不及防")],duration:100)
+    check(pair.first?.end == 80 && pair.first?.localConfidence == 0.86,"comment supports two starts")
+}
+checkSponsorBullet934()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

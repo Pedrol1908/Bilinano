@@ -120,3 +120,86 @@ struct SponsorSocial:Sendable {
         return output
     }
 }
+
+extension SponsorSocial {
+    struct Cue:Sendable {
+        let time:Double
+        let text:String
+    }
+    private struct Jump {
+        let time,target:Double
+        let intro:Bool
+    }
+    static func indices(_ duration:Double) -> [Int] {
+        guard duration.isFinite,duration > 0,duration < Double(Int32.max) else { return [1] }
+        let count = max(1,Int(ceil(duration / 360)))
+        if count <= 6 { return Array(1...count) }
+        return [1] + (0..<5).map { 2 + $0 * (count-2) / 4 }
+    }
+
+    func bullets(_ rows:[Cue],duration:Double) -> [SponsorSegment] {
+        guard !rows.isEmpty,duration.isFinite,duration > 0,duration < Double(Int32.max) else { return [] }
+        let opening = try? NSRegularExpression(pattern:#"(恰饭|硬广|软广|商单|金主|广告时间|防不胜防|猝不及防|来了来了|开始恰饭)"#)
+        let ending = try? NSRegularExpression(pattern:#"(欢迎回来|空降成功|感谢指路|恰完了|正片开始|广告结束)"#)
+        let jump = try? NSRegularExpression(pattern:#"(空降|指路|正片|回来|跳过|恰完)"#)
+        let coordinate = try? NSRegularExpression(pattern:#"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?(?![\d:])"#)
+        let sorted = rows.filter { $0.time >= 0 && $0.time < duration && !$0.text.isEmpty }.sorted { $0.time < $1.time }
+        var jumps = [Jump](),starts = [Double](),ends = [Double]()
+        for row in sorted {
+            if Task.isCancelled { return [] }
+            let text = row.text
+            let range = NSRange(location:0,length:text.utf16.count)
+            if opening?.firstMatch(in:text,range:range) != nil { starts.append(row.time) }
+            if ending?.firstMatch(in:text,range:range) != nil { ends.append(row.time) }
+            guard jump?.firstMatch(in:text,range:range) != nil,
+                  let match = coordinate?.firstMatch(in:text,range:range),
+                  let target = Self.seconds(match,at:1,in:text),target > row.time+5,
+                  target-row.time <= 180,target <= duration+1 else { continue }
+            jumps.append(Jump(time:row.time,target:target,intro:text.contains("片头") || text.lowercased().contains("op")))
+        }
+        var hits = [SponsorSegment]()
+        for group in Self.groups(jumps,within:4,by:{ $0.target }) {
+            let target = group.reduce(0.0) { $0+$1.target } / Double(group.count)
+            guard let earliest = group.map(\.time).min() else { continue }
+            let ad = starts.first { $0 >= target-165 && $0 <= earliest+4 }
+            let start = min(earliest,ad ?? earliest)
+            guard group.count >= 2 || ad != nil,target-start >= 6 else { continue }
+            let intro = start <= 8 && target <= 150 && group.contains { $0.intro }
+            let score = group.count >= 3 ? 0.88 : (group.count >= 2 && ad != nil ? 0.86 : 0.76)
+            hits.append(SponsorSegment(start:start,end:min(duration,target),category:intro ? "intro" : "sponsor",
+                action:"skip",uuid:"local_danmaku_jump_\(Int(start))_\(Int(target))",local:true,votes:group.count,
+                inferred:.bullets,confidence:score))
+        }
+        for group in Self.groups(starts,within:10,by:{ $0 }) where group.count >= 2 {
+            guard let start = group.first else { continue }
+            let endCue = ends.first { $0 >= start+8 && $0 <= start+160 }
+            let hint = hints.first { $0.target >= start+8 && $0.target <= start+160 }
+            guard let end = endCue ?? hint?.target,
+                  !hits.contains(where:{ abs($0.start-start) <= 6 && abs($0.end-end) <= 6 }) else { continue }
+            hits.append(SponsorSegment(start:start,end:end,category:"sponsor",action:"skip",
+                uuid:"local_danmaku_cluster_\(Int(start))_\(Int(end))",local:true,votes:group.count,
+                inferred:.bullets,confidence:hint == nil ? 0.74 : 0.86))
+        }
+        if let pinned,let point = Self.campaign(pinned,sorted) { hits.append(point) }
+        return hits
+    }
+
+    private static func campaign(_ pinned:Reply,_ sorted:[Cue]) -> SponsorSegment? {
+        let line = pinned.text
+        guard line.range(of:#"https?://b23\.tv/cm-[A-Za-z0-9_-]+(?=[\s，。]|$)"#,options:.regularExpression) != nil,
+              let name = try? NSRegularExpression(pattern:#"(?:打开|下载|使用|试试)\s*[「『“]?([\p{L}\p{N}]{2,12})(?=[\s，。！？、,」』”]|$)"#),
+              let match = name.firstMatch(in:line,range:NSRange(location:0,length:line.utf16.count)) else { return nil }
+        let product = field(match,1,in:line)
+        guard !product.isEmpty else { return nil }
+        var previous:Cue?
+        for cue in sorted where cue.text.range(of:product,options:.caseInsensitive) != nil {
+            defer { previous = cue }
+            guard let first = previous,(1.0...20.0).contains(cue.time-first.time),
+                  first.text.filter({ !$0.isWhitespace }).lowercased() != cue.text.filter({ !$0.isWhitespace }).lowercased()
+            else { continue }
+            return SponsorSegment(start:first.time,end:first.time,category:"sponsor",action:"poi",
+                uuid:"local_campaign_\(pinned.id)_\(Int(first.time))",local:true,votes:2,inferred:.bullets,confidence:0.78)
+        }
+        return nil
+    }
+}

@@ -41,6 +41,9 @@ struct SponsorBlockSettings: View {
                         Toggle("根据在线评论指路识别",isOn:Binding(get:{
                             config.localDetectCommentsEnabled != false
                         },set:{ config.localDetectCommentsEnabled = $0 }))
+                        Toggle("根据在线弹幕指路识别",isOn:Binding(get:{
+                            config.localDetectDanmakuEnabled != false
+                        },set:{ config.localDetectDanmakuEnabled = $0 }))
                         Toggle("低置信度结果仅手动跳过",isOn:Binding(get:{
                             config.localLowConfidenceManualOnly != false
                         },set:{config.localLowConfidenceManualOnly = $0}))
@@ -55,7 +58,7 @@ struct SponsorBlockSettings: View {
                 Stepper("最短跳过时长 \(config.minimumSeconds ?? 0) 秒",
                         value:Binding(get:{Int(config.minimum)},set:{config.minimumSeconds = $0}),in:0...300)
             } footer: {
-                Text("仅本地时不连接社区服务器。远程优先会用本地标注和 UP 主规则补充未覆盖区间。选择社区来源后，新下载会保存当前分 P 的片段。离线播放仅使用相同服务器的缓存。没有可用的社区片段时，可根据章节识别。开启在线 AI 总结识别后，登录用户播放普通视频时可能请求哔哩哔哩的总结。字幕识别优先使用已加载的中文字幕，缺少时可下载官方字幕。评论识别会读取第一页热评与置顶内容。识别可能有误。打开列表标记后，会按片段来源查询可见视频是否含赞助片段。旧版自定义服务器需要发送 BV 号。")
+                Text("仅本地时不连接社区服务器。远程优先会用本地标注和 UP 主规则补充未覆盖区间。选择社区来源后，新下载会保存当前分 P 的片段。离线播放仅使用相同服务器的缓存。没有可用的社区片段时，可根据章节识别。开启在线 AI 总结识别后，登录用户播放普通视频时可能请求哔哩哔哩的总结。字幕识别优先使用已加载的中文字幕，缺少时可下载官方字幕。评论识别会读取第一页热评与置顶内容。弹幕识别独立于弹幕显示开关，最多抽取 6 段。识别可能有误。打开列表标记后，会按片段来源查询可见视频是否含赞助片段。旧版自定义服务器需要发送 BV 号。")
             }
             if config.mode != .localOnly {
                 Section("服务器") {

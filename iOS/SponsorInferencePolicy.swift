@@ -6,6 +6,7 @@ struct SponsorInference {
         case summary = "AI 总结"
         case subtitles = "字幕识别"
         case comments = "评论指路"
+        case bullets = "弹幕指路"
     }
     private struct Point:Hashable {
         let seconds:Int
@@ -50,7 +51,14 @@ struct SponsorInference {
             hits += Self.summary(outline,duration:duration)
         }
         if config.localDetectSubtitlesEnabled != false { hits += captionHits }
-        hits += socialHits
+        hits += socialHits.filter { row in
+            row.inferred == .bullets ? config.localDetectDanmakuEnabled != false : config.localDetectCommentsEnabled != false
+        }
+        let ranges = hits.filter { $0.category == "sponsor" && $0.action == "skip" }
+        hits.removeAll { point in
+            point.action == "poi" && point.category == "sponsor" &&
+                ranges.contains(where:{ point.start >= $0.start && point.start <= $0.end })
+        }
         return Self.corroborated(hits)
     }
     static func preferredTrack(_ tracks:[CaptionTrack]) -> CaptionTrack? {

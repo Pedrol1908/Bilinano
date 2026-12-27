@@ -5822,7 +5822,8 @@ private final class StereoTap {
               !audioOnly,!offline,!live,!UserDefaults.standard.bool(forKey:"privateMode"),
               let scope = historyScope,let library,!library.privacy.locked else { return }
         let comments = sponsorConfig.localDetectCommentsEnabled != false && item.aid > 0
-        guard comments else { return }
+        let bulletID = sponsorConfig.localDetectDanmakuEnabled != false ? permittedBulletSource : nil
+        guard comments || bulletID != nil else { return }
         let token = iteration,config = sponsorConfig,length = duration
         sponsorSocialJob = Task { @MainActor [weak self,weak library] in
             func current() -> Bool {
@@ -5836,7 +5837,9 @@ private final class StereoTap {
             do { try await Task.sleep(for:.milliseconds(900)) } catch { return }
             guard current() else { return }
             let params = ["oid":String(item.aid),"type":"1","pn":"1","ps":"20","sort":"1"]
-            let data = try? await Service.shared.scopedRequest(.getReplyListLegacy,params,scope:scope)
+            let data:Wire?
+            if comments { data = try? await Service.shared.scopedRequest(.getReplyListLegacy,params,scope:scope) }
+            else { data = nil }
             guard current() else { return }
             let worker = Task.detached(priority:.utility) {
                 SponsorSocial.comments(data ?? Wire(),duration:length)
@@ -5844,6 +5847,22 @@ private final class StereoTap {
             let response = await withTaskCancellationHandler(operation:{ await worker.value },onCancel:{ worker.cancel() })
             guard current() else { return }
             self?.sponsorInference.socialHits = response.segments
+            self?.resolveOnlineSponsor()
+            guard let bulletID,!bulletID.offline else { return }
+            let indices = SponsorSocial.indices(length)
+            var cues = [SponsorSocial.Cue]()
+            for offset in stride(from:0,to:indices.count,by:3) {
+                guard current(),self?.permittedBulletSource == bulletID else { return }
+                let batch = Array(indices.dropFirst(offset).prefix(3))
+                let cache = self?.bulletWindow.sponsorCache(bulletID,indices:batch) ?? [:]
+                let next = await Danmaku.sponsorBatch(batch,cached:cache,cid:bulletID.cid,scope:scope)
+                guard !next.stop,current(),self?.permittedBulletSource == bulletID else { return }
+                cues += next.rows
+            }
+            let scanner = Task.detached(priority:.utility) { [cues] in response.bullets(cues,duration:length) }
+            let hits = await withTaskCancellationHandler(operation:{ await scanner.value },onCancel:{ scanner.cancel() })
+            guard current(),self?.permittedBulletSource == bulletID,!hits.isEmpty else { return }
+            self?.sponsorInference.socialHits = response.segments + hits
             self?.resolveOnlineSponsor()
         }
     }
@@ -6041,8 +6060,11 @@ private final class StereoTap {
             do {
                 try await SponsorStore.shared.edit { value,now in
                     if up {
-                        let draft = SponsorSegmentDraft(startMs:marker.startMs,endMs:marker.endMs,
-                                                       category:marker.category,actionType:marker.action)
+                        // A pinned campaign has a position but no trustworthy
+                        // end. Persist confirmation as a non-skipping highlight.
+                        let point = marker.action == "poi"
+                        let draft = SponsorSegmentDraft(startMs:marker.startMs,endMs:point ? marker.startMs : marker.endMs,
+                            category:point ? "poi_highlight" : marker.category,actionType:marker.action)
                         try value.save([draft],for:item,duration:length,now:now,confirm:true)
                     } else {
                         value.suppress(marker,for:item,now:now)

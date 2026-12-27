@@ -286,6 +286,35 @@ enum Danmaku {
     }
     // Only the gRPC source carries the cloud filter's scale. In particular
     // an empty gRPC response cannot be identified by inspecting its rows.
+    // Preserve the playback window and its pending request. The detector
+    // samples standard rows only and never falls back to full XML.
+    static func sponsorBatch(_ indices:[Int],cached:[Int:[Bullet]],cid:Int,scope:HistoryScope) async
+        -> (rows:[SponsorSocial.Cue],stop:Bool) {
+        await withTaskGroup(of:([SponsorSocial.Cue],Bool).self) { group in
+            for index in indices {
+                let local = cached[index]
+                group.addTask(priority:.utility) {
+                    do {
+                        let rows:[Bullet]
+                        if let local { rows = local }
+                        else { rows = try await load(cid:cid,segment:index,scope:scope,requireWeights:false).rows }
+                        try Task.checkCancellation()
+                        let cues:[SponsorSocial.Cue] = rows.compactMap { value in
+                            guard !value.special,value.localMID == nil,!value.text.isEmpty else { return nil }
+                            return .init(time:value.start,text:value.text)
+                        }
+                        return (cues,false)
+                    } catch { return ([],Task.isCancelled || stopRequests(error)) }
+                }
+            }
+            var result = [SponsorSocial.Cue]()
+            for await (rows,stop) in group {
+                if stop { group.cancelAll(); return ([],true) }
+                result += rows
+            }
+            return (result,false)
+        }
+    }
     typealias BatchResult = (rows:[Bullet],whole:Bool,weighted:Bool)
     static func load(cid:Int,segment:Int,scope:HistoryScope,requireWeights:Bool) async throws -> BatchResult {
         let payload = try await Service.shared.segmentPayload(cid:cid,number:segment,scope:scope,
@@ -388,6 +417,14 @@ struct BulletWindow {
         loaded[segment] = requireWeights ? (cloud[segment] ?? rows) : rows
     }
     private var loaded:[Int:[Bullet]] = [:]
+    func sponsorCache(_ identity:Source,indices:[Int]) -> [Int:[Bullet]] {
+        guard source == identity,!identity.offline,!stopped else { return [:] }
+        var cache = [Int:[Bullet]]()
+        for index in indices {
+            if let rows = loaded[index] { cache[index] = rows.filter { !recalled.contains($0.id) } }
+        }
+        return cache
+    }
     private var retryAt:[Int:Double] = [:]
     private var local:[Bullet] = []
     private var supplemental:[Bullet] = []
