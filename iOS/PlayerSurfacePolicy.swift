@@ -457,6 +457,33 @@ enum FullscreenBulletPool {
         guard mid > 0 else { return nil }
         return String(DownloadArchive.crc(0,Data(String(mid).utf8)),radix:16)
     }
+    // AVKit can move the overlay or replace the item while a single tap
+    // waits for the system double-tap timeout. Never hit-test a second row.
+    struct CanvasPress:Equatable,Sendable {
+        let visit:FullscreenMenu.Visit
+        let page:Page
+        let seek:UInt
+        let size:CGSize
+        let point:CGPoint
+
+        init?(visit:FullscreenMenu.Visit?,page:Page?,seek:UInt,size:CGSize,point:CGPoint) {
+            guard let visit,let page,page.source.scope == visit.scope,page.source.key == visit.key,
+                  page.source.aid == visit.aid,size.width.isFinite,size.height.isFinite,
+                  size.width > 0,size.height > 0,CGRect(origin:.zero,size:size).contains(point) else { return nil }
+            self.visit = visit
+            self.page = page
+            self.seek = seek
+            self.size = size
+            self.point = point
+        }
+        func current(visit:FullscreenMenu.Visit?,page:Page?,seek:UInt,size:CGSize) -> Bool {
+            self.visit == visit && self.page == page && self.seek == seek && self.size == size
+        }
+        func accepts(_ position:CGPoint) -> Bool {
+            CGRect(origin:.zero,size:size).contains(position) &&
+                abs(point.x-position.x) <= 8 && abs(point.y-position.y) <= 8
+        }
+    }
     static func isCreator(_ row:Bullet,hash:String?,ownerID:Int = 0) -> Bool {
         if row.localMID != nil { return row.mine(ownerID) }
         guard let hash,!hash.isEmpty else { return false }

@@ -145,21 +145,27 @@ private struct PortraitDetailProgress:View {
     let visit:PortraitMainPlayerSyncPolicy.Visit
     let player:Transport
     let current:Bool
+    @Environment(Library.self) private var library
     private struct Tick:Equatable {
         let key:String
+        let item:ObjectIdentifier
+        let pair:UUID?
         let position:Double
         let play:Bool
     }
     private var tick:Tick? {
-        guard current,player.ready,!player.busy,player.error == nil,
+        guard current,player.portraitPager,library.activeVideo === player,!library.privacy.locked,
+              visit.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id),
+              player.ready,!player.busy,player.error == nil,
               visit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
-              let source = player.source else { return nil }
-        return Tick(key:source.key,position:player.clock,play:player.relatedPlaybackIntent)
+              let source = player.source,let item = player.player.currentItem else { return nil }
+        return Tick(key:source.key,item:ObjectIdentifier(item),pair:player.logPair,
+                    position:player.clock,play:player.relatedPlaybackIntent)
     }
     var body:some View {
         Color.clear.allowsHitTesting(false).accessibilityHidden(true)
             .onChange(of:tick,initial:true) { _,value in
-                guard let value,let source = player.source,source.key == value.key else { return }
+                guard let value,value == tick,let source = player.source,source.key == value.key else { return }
                 visit.observe(source,position:value.position,play:value.play)
             }
     }
@@ -167,8 +173,10 @@ private struct PortraitDetailProgress:View {
 
 // PortraitVideoPager supplements belong to the settled player, not to the
 // lazy row. An unresolved feed CID is never used as the request identity.
-private struct PortraitPageOwner:Equatable,Sendable {
+struct PortraitPageOwner:Equatable,Sendable {
     let scope:HistoryScope
+    let visit,loan:UUID?
+    let generation:UInt
     let slot,key,bv:String
     let aid,cid:Int
     let captions:UUID
@@ -326,6 +334,7 @@ struct StoryFeed: View {
     @State private var visible = false
     @State private var request:UUID?
     @State private var settled:PagePosition?
+    @State private var pageGeneration:UInt = 0
     @State private var shownDetail:UUID?
     @State private var deck = PortraitDeck()
     @State private var focus:Focus?
@@ -374,14 +383,7 @@ struct StoryFeed: View {
         return player.source?.key
     }
 
-    private struct PagePosition:Equatable {
-        let height:Double
-        let offset:Double
-        init(_ geometry:ScrollGeometry) {
-            height = Double(geometry.contentSize.height)
-            offset = Double(geometry.contentOffset.y + geometry.contentInsets.top)
-        }
-    }
+    private typealias PagePosition = PortraitSwitchPolicy.Layout
     @State private var detail:Destination?
     @State private var pendingDetail:UUID?
     @State private var refreshID = UUID()
@@ -401,7 +403,7 @@ struct StoryFeed: View {
     }
     private var currentStory:Bool {
         visible && library.ready && detail == nil && shownDetail == nil &&
-            scope == library.historyScope && ownsPlayer && (!borrowed || (mainVisit?.finished == false && !library.privacy.locked))
+            scope == library.historyScope && ownsPlayer && mainVisit?.finished != true && !library.privacy.locked
     }
     private var active:Bool {
         PortraitSwitchPolicy.allowsPlayback(current:currentStory,resumed:phase == .active,background:false)
@@ -435,7 +437,9 @@ struct StoryFeed: View {
         return nil
     }
     private var scrollingPages:some View {
-        ScrollView(.vertical) {
+        let layoutKeys = keys
+        let generation = pageGeneration
+        return ScrollView(.vertical) {
             LazyVStack(spacing:0) {
                 ForEach(deck.rows,id:\.key) { row in
                     page(row,current:row.key == pager.committed && scope == library.historyScope && ownsPlayer)
@@ -447,17 +451,21 @@ struct StoryFeed: View {
         .scrollPosition(id:$selected,anchor:.center)
         .scrollTargetBehavior(.paging)
         .scrollDisabled(!portraitUserScroll)
-        .onScrollGeometryChange(for:PagePosition.self) { PagePosition($0) } action: { _,position in
+        .onScrollGeometryChange(for:PagePosition.self) {
+            PagePosition(generation:generation,height:Double($0.contentSize.height),
+                         offset:Double($0.contentOffset.y + $0.contentInsets.top),keys:layoutKeys)
+        } action: { _,position in
+            guard position.matches(keys,generation:pageGeneration) else { return }
             if scrolling { slideWindow(position) }
             // A programmatic page change may complete without a phase transition.
-            guard !scrolling,position.height > 0,!deck.rows.isEmpty else { return }
+            guard !scrolling else { return }
             settled = position
-            let page = position.height / Double(deck.rows.count)
-            if abs(position.offset - (position.offset / page).rounded()*page) <= 1 { settle(position) }
+            if position.centered != nil { settle(position) }
         }
         .scrollIndicators(.hidden)
         .background(.black)
         .onScrollPhaseChange { old,now,context in
+            guard generation == pageGeneration else { return }
             #if DEBUG && targetEnvironment(simulator)
             if now == .interacting && old != .interacting { drags += 1 }
             #endif
@@ -468,10 +476,14 @@ struct StoryFeed: View {
             // Touch tracking alone must not cancel taps, horizontal seeks,
             // pinch or long press before the scroll view chooses an axis.
             scrolling = now != .idle && now != .tracking
-            if scrolling { slideWindow(PagePosition(context.geometry)) }
+            let position = PagePosition(generation:generation,height:Double(context.geometry.contentSize.height),
+                offset:Double(context.geometry.contentOffset.y + context.geometry.contentInsets.top),keys:layoutKeys)
+            if scrolling {
+                settled = nil
+                slideWindow(position)
+            }
             else if now == .idle { window = nil }
-            if now == .idle,!manipulating,!scrubbing {
-                let position = PagePosition(context.geometry)
+            if now == .idle,!manipulating,!scrubbing,position.matches(keys,generation:pageGeneration) {
                 settled = position
                 settle(position)
             }
@@ -522,7 +534,7 @@ struct StoryFeed: View {
         .onChange(of:expandCollections) { if expandCollections { enrich() } }
         .onChange(of:library.privacy.locked) {
             if library.privacy.locked { choosing = false; choice = nil; cancelFocus(); resetPortraitInput() }
-            else { enrich() }
+            else { refreshID = UUID(); enrich() }
         }
         .sheet(isPresented:$showIntroduction,onDismiss:finishIntroduction) {
             if let visit = introVisit {
@@ -791,10 +803,10 @@ struct StoryFeed: View {
         player.warmPortrait(rows:resolved,position:intent.position)
     }
     private func slideWindow(_ geometry:PagePosition) {
-        guard active,portraitUserScroll,focus == nil,
+        guard active,portraitUserScroll,focus == nil,geometry.matches(keys,generation:pageGeneration),
               let key = pager.committed,let index = keys.firstIndex(of:key),
               let next = PortraitPreloadPolicy.position(offset:geometry.offset,
-                  pageHeight:geometry.height/Double(deck.rows.count),count:deck.rows.count,
+                  pageHeight:geometry.pageHeight,count:deck.rows.count,
                   committed:index,scrolling:true) else { return }
         if next != window { window = next }
         guard let page = next.early,!player.inFullScreen,library.activeVideo === player else { return }
@@ -991,7 +1003,9 @@ struct StoryFeed: View {
     // heat on a new session or interactive branch and checks the actual CID.
     private var supplementOwner:PortraitPageOwner? {
         guard active,!scrolling,focus == nil,pendingDetail == nil,pager.pendingPresentation == nil,
-              selected == pager.committed,!library.showLogin,
+              let settled,settled.matches(keys,generation:pageGeneration),settled.centered == pager.committed,
+              selected == pager.committed,!library.showLogin,library.activeVideo === player,
+              mainVisit?.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id) != false,
               player.portraitPager,player.ownsVideoEnhancement,!player.inFullScreen,
               !player.inPictureInPicture,!player.requestingPicture,!player.dlna.active,
               !player.player.isExternalPlaybackActive,!player.awaitingPortraitOutput,
@@ -1001,7 +1015,8 @@ struct StoryFeed: View {
               slot.aid <= 0 || source.aid <= 0 || slot.aid == source.aid,
               slot.cid <= 0 || slot.cid == source.cid,
               deck.cid(slot).map({ $0 == source.cid }) ?? true else { return nil }
-        return PortraitPageOwner(scope:library.historyScope,slot:slot.key,key:source.key,bv:source.bv,
+        return PortraitPageOwner(scope:library.historyScope,visit:mainVisit?.id,loan:player.portraitLoan?.id,
+            generation:pageGeneration,slot:slot.key,key:source.key,bv:source.bv,
             aid:source.aid,cid:source.cid,captions:player.subtitles.identity,item:ObjectIdentifier(item),pair:player.logPair)
     }
     private func ownsChapters(_ visit:PortraitChapterVisit) -> Bool {
@@ -1129,7 +1144,7 @@ struct StoryFeed: View {
                 sharing = PortraitShareVisit(source:item,engine:player,scope:library.historyScope,slot:row.key)
             }) { follow,dislike in
             PortraitChrome(engine:player,item:row,visible:$chromeVisible,modal:$chromeModal,
-                enabled:eligible,
+                enabled:eligible,supplement:{ supplementOwner },
                 episodeLabel:episodeTitle,playbackValue:playbackValue(row),toggle:{
                     guard acceptsPortrait,pager.committed == row.key else { return }
                     if !ownsSlot(row) { activate(explicit:true) }
@@ -1269,12 +1284,14 @@ struct StoryFeed: View {
         finishMainVisit()
     }
     private func captureForDetail() {
-        guard let mainVisit,!mainVisit.finished,scope == mainVisit.scope,library.historyScope == mainVisit.scope,
+        guard let mainVisit,mainVisit.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id),
+              scope == mainVisit.scope,ownsPlayer,
               phase == .active,!library.privacy.locked,library.activeVideo === player,
               let key = pager.committed,owns(key),player.ready,!player.busy,player.error == nil,
               mainVisit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
               let source = player.source else { return }
-        mainVisit.observe(source,position:player.clock,play:player.relatedPlaybackIntent,final:true)
+        let intent = pager.suspendedIntent(key:key,pause:player.portraitRemotePause) ?? player.relatedPlaybackIntent
+        mainVisit.observe(source,position:player.clock,play:intent,final:true)
     }
     private func prepare() {
         if let mainVisit {
@@ -1296,6 +1313,7 @@ struct StoryFeed: View {
         resetPortraitInput()
         request = nil
         pager = PortraitSwitchPolicy()
+        pageGeneration &+= 1
         settled = nil
         deck = PortraitDeck()
         focus = nil
@@ -1347,8 +1365,8 @@ struct StoryFeed: View {
               let index = deck.rows.firstIndex(where:{ $0.key == key }) else { return }
         let row = deck.rows[index]
         if ownsSlot(row) {
-            if pager.resume(key:key,pause:player.portraitRemotePause) == true &&
-                player.error == nil && library.activeVideo === player {
+            if player.error == nil,library.activeVideo === player,
+               pager.resume(key:key,pause:player.portraitRemotePause) == true {
                 player.play()
             }
         } else {
@@ -1371,20 +1389,24 @@ struct StoryFeed: View {
            feed.message == nil,request == nil { request = UUID() }
     }
     private func settle(_ geometry:PagePosition) {
-        guard active,!scrolling,!deck.rows.isEmpty,!player.inPictureInPicture,!player.requestingPicture else { return }
-        let height = geometry.height / Double(deck.rows.count)
-        guard height.isFinite,height > 1 else { return }
+        guard active,!scrolling,geometry.matches(keys,generation:pageGeneration),
+              !player.inPictureInPicture,!player.requestingPicture else { return }
         let old = pager.committed
         let target = focus
         if let target {
-            guard let i = keys.firstIndex(of:target.key),abs(geometry.offset - Double(i)*height) <= 1 else { return }
+            guard geometry.centered == target.key else { return }
             focus = nil
         }
         if let key = pager.settle(candidate:target?.key ?? selected,keys:keys,scrolling:scrolling,
-                                  offset:geometry.offset,height:height) {
+                                  offset:geometry.offset,height:geometry.pageHeight) {
             if let old,owns(old),player.ready { remember(old) }
             if selected != key { selected = key }
+        } else if let key = geometry.centered,key == pager.committed,selected != key {
+            // The midpoint already committed this page. ScrollPosition may
+            // still carry the old key even though the frame is now aligned.
+            selected = key
         }
+        guard pager.pendingPresentation == nil,selected == pager.committed else { return }
         activate(explicit:target?.manual == true,previous:target?.previous == true)
         enrich()
     }
@@ -1398,7 +1420,8 @@ struct StoryFeed: View {
     }
     private func suspend() {
         guard ownsPlayer,!borrowed || mainVisit?.finished == false else { return }
-        if let mainVisit,!mainVisit.finished,scope == mainVisit.scope,library.historyScope == mainVisit.scope,
+        if let mainVisit,mainVisit.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id),
+           scope == mainVisit.scope,
            library.activeVideo === player,let key = pager.committed,owns(key),player.ready,
            mainVisit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
            !player.busy,player.error == nil,let source = player.source {

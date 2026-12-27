@@ -258,6 +258,43 @@ struct PortraitRemoteRoute {
 
 // One value per feed session. Keys are Media.key (BV and CID), not array indices.
 struct PortraitSwitchPolicy {
+    // Geometry belongs to one layout. Recomputing its page height with a
+    // newly appended feed or an expanded collection can select another BV.
+    struct Layout:Equatable,Sendable {
+        let generation:UInt
+        let offset,pageHeight:Double
+        private let count:Int
+        private let index:Int?
+        private let slot:String?
+        init(generation:UInt,height:Double,offset:Double,keys:[String]) {
+            self.generation = generation
+            self.offset = offset
+            count = keys.count
+            pageHeight = keys.isEmpty ? 0 : height / Double(keys.count)
+            guard pageHeight.isFinite,pageHeight > 1,offset.isFinite else {
+                index = nil
+                slot = nil
+                return
+            }
+            let page = (offset / pageHeight).rounded()
+            guard page >= 0,page < Double(keys.count) else {
+                index = nil
+                slot = nil
+                return
+            }
+            index = Int(page)
+            slot = keys[Int(page)]
+        }
+        func matches(_ keys:[String],generation:UInt) -> Bool {
+            guard self.generation == generation,let index,count == keys.count else { return false }
+            return keys[index] == slot && !keys[index].isEmpty
+        }
+        var centered:String? {
+            guard let index,abs(offset - Double(index)*pageHeight) <= min(1,pageHeight/4) else { return nil }
+            return slot
+        }
+    }
+
     struct Snapshot:Equatable {
         let position:Int
         let play:Bool

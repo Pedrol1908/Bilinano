@@ -17455,5 +17455,221 @@ private func checkNativeFullscreenMenu701() {
 }
 checkNativeFullscreenMenu701()
 
+// VideoPlaybackViewModel.requestQuality and applyQualityChangeResult.
+private func checkAdaptiveManual701() throws {
+    typealias Move = AdaptiveVideoPolicy.Transition
+    let old = UUID(),next = UUID(),route = UUID(),iteration = UUID(),response = UUID(),change = UUID()
+    let scope = HistoryScope(primary:15,history:16)
+    let move = Move(iteration:iteration,response:response,change:change,fromPair:old,toPair:next,
+                    route:route,media:"video/101",scope:scope,previous:80,target:64)
+    func take(_ request:Int,_ menu:UUID,pair:UUID? = nil,output:UUID? = nil,session:UUID? = nil,
+              reply:UUID? = nil,ticket:UUID? = nil,item:String = "video/101",owner:HistoryScope? = nil) -> Move.Manual? {
+        move.manual(request,menu:menu,pair:pair ?? next,route:output ?? route,
+                    iteration:session ?? iteration,response:reply ?? response,
+                    change:ticket ?? change,media:item,scope:owner ?? scope)
+    }
+    check(take(64,old) == .adopt && take(64,next) == .adopt,
+          "an explicit tap adopts the pending automatic representation without another reload")
+    check(take(80,old) == .restore && take(80,next) == .restore &&
+          take(32,old) == .replace && take(32,next) == .replace,
+          "either item menu can restore the committed tier or request a third tier")
+    check(take(0,old) == nil && take(-1,next) == nil && take(64,UUID()) == nil &&
+          take(80,next,pair:old) == nil && take(32,old,pair:UUID()) == nil,
+          "only a positive manual quality in this one replacement window is actionable")
+    check(take(32,old,session:UUID()) == nil && take(32,next,reply:UUID()) == nil &&
+          take(32,old,ticket:UUID()) == nil && take(32,next,output:UUID()) == nil,
+          "different player, response, switch and audio route invalidate an open menu")
+    check(take(32,old,item:"video/102") == nil &&
+          take(32,next,owner:HistoryScope(primary:15,history:16)) == nil,
+          "neither another part nor a new login of the same account can consume the old request")
+    check(Move.position(visible:52.5,requested:49,original:40) == 52.5 &&
+          Move.position(visible:nil,requested:49,original:40) == 49 &&
+          Move.position(visible:nil,requested:0,original:40) == 0,
+          "prefer the visible playhead, then the newest seek including an explicit rewind to zero")
+    check(Move.position(visible:.nan,requested:-2,original:40) == 40 &&
+          Move.position(visible:.infinity,requested:.greatestFiniteMagnitude,original:-1) == nil,
+          "a replacement never starts from a nonrepresentable playhead")
+    var gate = TrackSwitchGate<Int>()
+    gate.begin(from:80,to:64,position:40,autoplay:true)
+    let original = gate.pending?.id
+    gate.begin(from:64,to:32,position:49,autoplay:false)
+    check(gate.pending?.id != original && gate.pending?.previous == 80 && gate.pending?.position == 49 &&
+          gate.pending?.autoplay == false,"manual takeover retains a later pause and seek against the original tier")
+    check(!gate.commit(ifReady:true,current:64) && gate.rollback(for:64) == nil,
+          "late automatic success and failure cannot consume the new request")
+    check(gate.rollback(for:32)?.previous == 80 && gate.rollback(for:32) == nil,
+          "the third tier can roll back only once and never to the unconfirmed tier")
+    gate.begin(from:80,to:64,position:40,autoplay:true)
+    check(!gate.commit(ifReady:false,current:64) && gate.commit(ifReady:true,current:64) &&
+          gate.rollback(for:64) == nil,"manual adoption still requires a ready frame before committing")
+    let first:[String:Any] = ["id":64,"baseUrl":"https://example.org/64.m4s","codecs":"avc1.4d","bandwidth":700000]
+    let mirror:[String:Any] = ["id":64,"baseUrl":"https://example.net/64.m4s?token=2","codecs":"avc1","bandwidth":700000]
+    let lower:[String:Any] = ["id":32,"baseUrl":"https://example.org/32.m4s","codecs":"avc1","bandwidth":350000]
+    var other = first
+    other["bandwidth"] = 720000
+    var alternative = first
+    alternative["codecs"] = "hev1"
+    guard let failed = Streams.Track(Wire(first)),let changed = Streams.Track(Wire(mirror)),
+          let low = Streams.Track(Wire(lower)),let bitrate = Streams.Track(Wire(other)),
+          let codec = Streams.Track(Wire(alternative)) else { throw Failure("清晰度手选样本创建失败") }
+    var rejected = AdaptiveVideoPolicy.Rejections()
+    check(rejected.isEmpty,"a fresh source has no failed representations")
+    rejected.reject(failed)
+    check(!rejected.isEmpty && rejected.contains(changed) && !rejected.contains(low) &&
+          !rejected.contains(bitrate) && !rejected.contains(codec),
+          "new host or signature cannot restart the failed representation but other tracks remain available")
+    let refreshed = try Streams(Wire(["dash":["video":[mirror,lower]]]),available:[.avc])
+    let adaptive = AdaptiveVideoPolicy.Mode.automatic(cap:80,explicit:true)
+    let codecs = VideoCodecSession()
+    check(adaptive.replacing(refreshed,current:80,saving:false,codecs:codecs,rejected:rejected)?.id == 32 &&
+          adaptive.replacing(refreshed,current:80,saving:false,codecs:codecs)?.id == 64 &&
+          AdaptiveVideoPolicy.Mode.manual(64).replacing(refreshed,current:80,saving:false,codecs:codecs,rejected:rejected)?.id == 64,
+          "a same-language refresh avoids failed automatic targets while a new session or explicit retry may select them")
+}
+try checkAdaptiveManual701()
+
+do {
+    let first = PictureLaunch(session:UUID(),pair:UUID())
+    let differentPair = PictureLaunch(session:first.session,pair:UUID())
+    let next = PictureLaunch(session:UUID(),pair:UUID())
+    let route = PictureHandoff(launch:first)
+    let previous = PictureHandoff(launch:first)
+    check(route.action(.started,claim:route.id,pending:true,current:first) == .activate,
+          "PiP didStart confirms its own pending pair")
+    check(route.action(.started,claim:route.id,pending:true,current:differentPair) == .discard &&
+          route.action(.failed,claim:route.id,pending:true,current:next) == .discard &&
+          route.action(.stopped,claim:route.id,pending:true,current:nil) == .discard,
+          "PiP startup releases obsolete output without pausing its replacement")
+    check(route.action(.restore,claim:route.id,pending:true,current:first) == .ignore &&
+          route.action(.failed,claim:route.id,pending:true,current:first) == .finish,
+          "PiP cannot restore an unconfirmed window and handles current startup failure")
+    for event in [PictureHandoff.Event.started,.failed,.stopped,.restore] {
+        check(route.action(event,claim:previous.id,pending:true,current:first) == .ignore &&
+              route.action(event,claim:previous.id,pending:false,current:first) == .ignore,
+              "PiP callback from an earlier attempt on the same host cannot acquire the new one")
+    }
+    check(route.action(.failed,claim:route.id,pending:false,current:next) == .ignore &&
+          route.action(.started,claim:route.id,pending:false,current:differentPair) == .ignore,
+          "PiP active playlist ignores late failure and duplicate entry")
+    check(route.action(.restore,claim:route.id,pending:false,current:next) == .restore &&
+          route.action(.stopped,claim:route.id,pending:false,current:nil) == .finish,
+          "PiP active owner survives next part and can stop while the replacement buffers")
+    let seat = UUID(), account = HistoryScope(primary:1)
+    func destination(_ owner:UUID,_ detail:UUID,_ item:PictureLaunch,_ key:String,_ scope:HistoryScope) -> PictureHandoff.Destination {
+        .init(claim:owner,detail:detail,output:item,media:key,scope:scope)
+    }
+    let restore = destination(route.id,seat,first,"video#1",account)
+    check(restore == destination(route.id,seat,first,"video#1",account) &&
+          restore != destination(previous.id,seat,first,"video#1",account) &&
+          restore != destination(route.id,UUID(),first,"video#1",account),
+          "PiP restore binds the current handoff and exact detail")
+    check(restore != destination(route.id,seat,differentPair,"video#1",account) &&
+          restore != destination(route.id,seat,next,"video#1",account) &&
+          restore != destination(route.id,seat,first,"video#2",account) &&
+          restore != destination(route.id,seat,first,"video#1",HistoryScope(primary:1)),
+          "PiP restore rejects superseded tracks, parts, media and repeated account login")
+}
+
+private func checkNativeCanvasPress701() {
+    typealias Press = FullscreenBulletPool.CanvasPress
+    let scope = HistoryScope(primary:7)
+    let seat = UUID(),pair = UUID()
+    let point = CGPoint(x:33,y:21),size = CGSize(width:200,height:90)
+    guard let video = Media(Wire(["bvid":"BV1234567890","aid":41,"cid":43,"title":"测试","duration":99])),
+          let visit = FullscreenMenu.Visit(video,scope:scope,seat:seat,pair:pair) else {
+        check(false,"AVKit touch origin")
+        return
+    }
+    let source = BulletWindow.Source(session:UUID(),key:video.key,cid:video.cid,offline:false,aid:video.aid,scope:scope)
+    let a = Bullet(start:2,text:"后排",id:"501"),b = Bullet(start:2,text:"前排",id:"502")
+    let snapshot = BulletSnapshot(rows:[a,b])
+    let page = FullscreenBulletPool.Page(source:source,generation:UUID(),revision:snapshot.revision,segments:[1])
+    guard let press = Press(visit:visit,page:page,seek:1,size:size,point:point) else {
+        check(false,"AVKit canvas press")
+        return
+    }
+    check(press.accepts(CGPoint(x:41,y:21)) && !press.accepts(CGPoint(x:42,y:21)) &&
+          !press.accepts(CGPoint(x:33,y:31)),"a drag never consumes a single tap")
+    check(press.current(visit:visit,page:page,seek:1,size:size) &&
+          !press.current(visit:visit,page:page,seek:2,size:size) &&
+          !press.current(visit:visit,page:page,seek:1,size:CGSize(width:90,height:200)),
+          "a seek or a rotated layer invalidates the original capture")
+    let replacement = FullscreenMenu.Visit(video,scope:scope,seat:seat,pair:UUID())
+    let next = FullscreenBulletPool.Page(source:source,generation:UUID(),revision:page.revision,segments:[1])
+    check(!press.current(visit:replacement,page:page,seek:1,size:size) &&
+          !press.current(visit:visit,page:next,seek:1,size:size) &&
+          !press.current(visit:nil,page:page,seek:1,size:size),"new tracks, window and host invalidate a pending tap")
+    let other = FullscreenMenu.Visit(video,scope:HistoryScope(primary:7),seat:seat,pair:pair)
+    check(Press(visit:other,page:page,seek:1,size:size,point:point) == nil &&
+          Press(visit:visit,page:nil,seek:1,size:size,point:point) == nil &&
+          Press(visit:visit,page:page,seek:1,size:size,point:CGPoint(x:200,y:21)) == nil,
+          "no touch across a new login, missing source or outside the canvas")
+    let map = BulletHitMap()
+    let rect = CGRect(x:12,y:13,width:80,height:19)
+    guard let token = map.replaceWindow(visibleItemCount:2) else { check(false,"canvas owner"); return }
+    map.publish([.init(rect:rect,row:a),.init(rect:rect,row:b)],at:2,revision:page.revision,size:size,owner:token)
+    guard let id = map.capture(point,at:2,revision:page.revision,size:size) else { check(false,"captured"); return }
+    map.publish([.init(rect:rect,row:a)],at:2.3,revision:page.revision,size:size,owner:token)
+    check(map.confirm(id,revision:page.revision,size:size) == b && page.contains(b,in:snapshot),
+          "the top row at touch down stays selected during double-tap deferral")
+    map.release(id)
+    check(map.frozen(revision:page.revision,size:size,owner:token) == nil &&
+          map.capture(point,at:3,revision:page.revision,size:size) == nil,"release unfreezes and old frames expire")
+    check(map.replaceWindow(visibleItemCount:8_001) == nil,"dense windows leave the gesture to AVKit")
+}
+checkNativeCanvasPress701()
+
+do {
+    typealias Layout = PortraitSwitchPolicy.Layout
+    let rows = ["BV1#10","BV1#20","BV2#11"]
+    let page = Layout(generation:3,height:2400,offset:800,keys:rows)
+    check(page.matches(rows,generation:3) && page.centered == rows[1] && page.pageHeight == 800,
+          "portrait layout tracks the centered CID of a multipart video")
+    check(!page.matches(rows + ["BV3#1"],generation:3) &&
+          !page.matches([rows[1],rows[0],rows[2]],generation:3) &&
+          !page.matches(rows,generation:4),
+          "portrait stale geometry cannot select a different part after append, reorder or reseed")
+    let crossing = Layout(generation:3,height:2400,offset:411,keys:rows)
+    check(crossing.matches(rows,generation:3) && crossing.centered == nil,
+          "portrait crossed midpoint permits warm playback but no page supplements")
+    check(Layout(generation:3,height:2400,offset:800.5,keys:rows).centered == rows[1] &&
+          Layout(generation:3,height:2400,offset:802,keys:rows).centered == nil,
+          "portrait subpixel alignment tolerates rounding without accepting a moving page")
+    check(!Layout(generation:3,height:0,offset:0,keys:[]).matches([],generation:3) &&
+          !Layout(generation:3,height:.nan,offset:0,keys:rows).matches(rows,generation:3) &&
+          !Layout(generation:3,height:2400,offset:.infinity,keys:rows).matches(rows,generation:3) &&
+          !Layout(generation:3,height:2400,offset:3200,keys:rows).matches(rows,generation:3),
+          "portrait zero, invalid and out-of-bounds geometry cannot own a page")
+}
+do {
+    typealias Sync = PortraitMainPlayerSyncPolicy
+    let scope = HistoryScope(primary:41),seat = UUID()
+    if let source = Media(Wire(["bvid":"BV1xx411c7mD","cid":12,"aid":4] as [String:Any])),
+       let visit = Sync.Visit(source,position:8.25,play:false,scope:scope,seat:seat),
+       let next = Sync.Visit(source,position:8.25,play:false,scope:scope,seat:seat) {
+        let owner = Sync.Loan(visit),other = Sync.Loan(next)
+        check(visit.ownsProgress(loan:nil,scope:scope,user:41) &&
+              !visit.ownsProgress(loan:owner,scope:scope,user:41),
+              "standalone portrait progress cannot be attributed to a borrowed player")
+        visit.markShared()
+        check(visit.ownsProgress(loan:owner,scope:scope,user:41) &&
+              !visit.ownsProgress(loan:nil,scope:scope,user:41) &&
+              !visit.ownsProgress(loan:other,scope:scope,user:41) &&
+              !visit.ownsProgress(loan:owner,scope:HistoryScope(primary:41),user:41) &&
+              !visit.ownsProgress(loan:owner,scope:scope,user:52),
+              "portrait progress requires the same loan and account session")
+        var conflict = source
+        conflict.aid = 5
+        visit.observe(conflict,position:42,play:true,final:true)
+        check(!Sync.Loan.ownsSlot(source,resolved:source.cid,source:conflict,original:source) &&
+              visit.snapshot.seconds == 8.25 && !visit.snapshot.play,
+              "portrait matching BV and CID with contradictory AID cannot overwrite a paused detail")
+        visit.dismiss()
+        check(!visit.ownsProgress(loan:owner,scope:scope,user:41) &&
+              owner.matches(visit.snapshot,source:source),
+              "portrait dismissal freezes late progress while preserving the matching detail handback")
+    } else { check(false,"portrait ownership fixtures") }
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

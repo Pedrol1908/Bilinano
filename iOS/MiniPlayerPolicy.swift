@@ -15,6 +15,38 @@ struct PictureLaunch:Equatable,Sendable {
     }
 }
 
+// MiniPlayerManager separates a pending route request from active PiP.
+// Only startup depends on the original pair. An active window can keep the
+// same player while the playlist advances or the audio item is replaced.
+struct PictureHandoff:Equatable,Sendable {
+    let id = UUID()
+    let launch:PictureLaunch
+    enum Event { case started, failed, stopped, restore }
+    enum Action:Equatable { case ignore, discard, activate, finish, restore }
+    func action(_ event:Event,claim:UUID,pending:Bool,current:PictureLaunch?) -> Action {
+        guard claim == id else { return .ignore }
+        if pending {
+            guard event != .restore else { return .ignore }
+            guard current == launch else { return .discard }
+            return event == .started ? .activate : .finish
+        }
+        switch event {
+        case .started,.failed:return .ignore
+        case .stopped:return .finish
+        case .restore:return .restore
+        }
+    }
+
+    // A restore is narrower than the active window. It opens the detail
+    // requested now, never a later track or another account's presentation.
+    struct Destination:Equatable,Sendable {
+        let claim,detail:UUID
+        let output:PictureLaunch
+        let media:String
+        let scope:HistoryScope
+    }
+}
+
 enum MiniPlayerMode: Int, CaseIterable {
     case off, inApp, system, both
     var title:String { ["默认","应用内小窗","桌面画中画","小窗和画中画"][rawValue] }

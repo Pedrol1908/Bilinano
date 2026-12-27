@@ -1230,6 +1230,115 @@ private struct FullScreenChoices:View {
     }
 }
 
+// AVKit owns taps on its controls. Observe a direct touch only after a
+// visible canvas item has claimed it, and resolve the hit before the system
+// double-tap delay can move the text or replace its underlying button.
+@MainActor private final class NativeCanvasTap:UITapGestureRecognizer {
+    private enum Hit {
+        case row(UUID)
+        case hot(BulletHitMap.HotPress)
+        case button(BulletHitMap.Press)
+    }
+    enum Target {
+        case bullet(BulletSelection)
+        case button(BulletHitMap.Action,FullscreenBulletPool.CanvasPress)
+    }
+    private weak var map:BulletHitMap?
+    private weak var layer:UIView?
+    private weak var engine:Transport?
+    private weak var canvasWindow:UIWindow?
+    private var press:FullscreenBulletPool.CanvasPress?
+    private var hit:Hit?
+    private var released = false
+    private var action:BulletHitMap.Action?
+    private var beganAt:TimeInterval = 0
+
+    func capture(_ touch:UITouch,in layer:UIView,engine:Transport,hot:Bool,rows:Bool,buttons:Bool) -> Bool {
+        discard()
+        let point = touch.location(in:layer)
+        guard touch.window === layer.window,let window = layer.window,
+              let origin = FullscreenBulletPool.CanvasPress(visit:engine.nativeToolVisit,page:engine.poolPage,
+                    seek:engine.seekRevision,size:layer.bounds.size,point:point) else { return false }
+        let map = engine.bulletHits
+        let revision = origin.page.revision
+        if hot,let found = map.captureHot(point,at:engine.bulletMediaTime,revision:revision,size:origin.size) {
+            hit = .hot(found)
+        } else if buttons,let found = map.captureButton(point,at:engine.bulletMediaTime,revision:revision,size:origin.size) {
+            hit = .button(found)
+        } else if rows,let id = map.capture(point,at:engine.bulletTime,revision:revision,size:origin.size) {
+            hit = .row(id)
+        } else { return false }
+        self.layer = layer
+        self.engine = engine
+        self.map = map
+        self.canvasWindow = window
+        press = origin
+        beganAt = touch.timestamp
+        return true
+    }
+    private func matches(_ press:FullscreenBulletPool.CanvasPress,layer:UIView,engine:Transport) -> Bool {
+        self.layer === layer && self.engine === engine && map === engine.bulletHits &&
+            canvasWindow != nil && layer.window === canvasWindow && view?.window === canvasWindow &&
+            canvasWindow?.windowScene?.activationState == .foregroundActive &&
+            press.current(visit:engine.nativeToolVisit,page:engine.poolPage,seek:engine.seekRevision,size:layer.bounds.size)
+    }
+    override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
+        if let layer,let touch = touches.first,press?.accepts(touch.location(in:layer)) != true { discard() }
+        super.touchesMoved(touches,with:event)
+    }
+    override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
+        if let press,let hit,let layer,let engine,let map,let touch = touches.first,
+           matches(press,layer:layer,engine:engine),touch.timestamp-beganAt < 0.42,
+           press.accepts(touch.location(in:layer)) {
+            let point = touch.location(in:layer)
+            switch hit {
+            case .row:released = true
+            case .hot(let item):
+                released = map.confirmHot(item,point,at:engine.bulletMediaTime,revision:press.page.revision,size:press.size)
+            case .button(let item):
+                action = map.confirmButton(item,point:point,at:engine.bulletMediaTime,revision:press.page.revision,
+                                           size:press.size,duration:engine.duration)
+                released = action != nil
+            }
+        }
+        if !released { discard() }
+        super.touchesEnded(touches,with:event)
+    }
+    func confirm(in layer:UIView,engine:Transport,hot:Bool,rows:Bool,buttons:Bool) -> Target? {
+        defer { discard() }
+        guard released,let hit,let map,let press,matches(press,layer:layer,engine:engine) else { return nil }
+        switch hit {
+        case .row(let id):
+            guard rows,let row = map.confirm(id,revision:press.page.revision,size:press.size) else { return nil }
+            self.hit = nil // the selection now owns the frozen row
+            return .bullet(.init(id:id,row:row,hits:map,pool:press.page,native:press.visit))
+        case .hot(let item):
+            guard hot,map.confirmHot(item,item.origin,at:engine.bulletMediaTime,
+                                     revision:press.page.revision,size:press.size) else { return nil }
+            return .bullet(.init(id:UUID(),row:item.item.row,pool:press.page,hot:item.item.action,native:press.visit))
+        case .button(let item):
+            guard buttons,let action,map.currentButton(item,revision:press.page.revision,size:press.size) else { return nil }
+            if case .seek(let seconds) = action,seconds >= engine.duration { return nil }
+            return .button(action,press)
+        }
+    }
+    func discard() {
+        if case .row(let id) = hit { map?.release(id) }
+        hit = nil
+        press = nil
+        engine = nil
+        layer = nil
+        map = nil
+        canvasWindow = nil
+        action = nil
+        released = false
+    }
+    override func reset() {
+        discard()
+        super.reset()
+    }
+}
+
 // Bind both taps and both touches to the first contact. Capturing an ID
 // in gestureRecognizerShouldBegin would be too late for discrete recognizers.
 @MainActor private final class ChapterSurfaceTap:UITapGestureRecognizer {
@@ -1775,9 +1884,10 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         private var inputGestures:[UIGestureRecognizer] {
             if viewport != nil { return [twice,contacts,wheel,hotTap,captionPan] }
-            return [twice,chapters,pan,wheel,hotTap,captionPan]
+            return [twice,chapters,pan,wheel,hotTap,captionPan,canvasDouble,canvasTap]
         }
         private func moveGestures(to host:UIView) {
+            canvasTap.discard()
             placement.cancel()
             chapterTaps = ChapterTap()
             for item in inputGestures where item.view !== host {
@@ -1790,6 +1900,8 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var requested = false
         private let tap = PlayerBulletTap()
         private let hotTap = PlayerHotTap()
+        private let canvasTap = NativeCanvasTap()
+        private let canvasDouble = UITapGestureRecognizer()
         private weak var expandedScene:UIWindowScene?
         private var restoreMask:UIInterfaceOrientationMask?
         private var rotationID = UUID()
@@ -1908,7 +2020,32 @@ struct NativePlayer: UIViewControllerRepresentable {
             UserDefaults.standard.object(forKey:HotDanmakuPolicy.preference) as? Bool != false &&
             UserDefaults.standard.object(forKey:"danmaku") as? Bool != false
         }
+        private var nativeCanvas:Bool {
+            viewport == nil && full && engine.ownsDisplay(controller) && !engine.portraitPager &&
+                !bulletHost.covered && !bulletHost.background && !bulletHost.returning &&
+                !UIAccessibility.isVoiceOverRunning && tools?.acceptsCanvasTouch == true
+        }
+        private var nativeButtons:Bool {
+            canSelectBullet && engine.story == nil && engine.source?.interactive != true &&
+                engine.duration.isFinite && engine.duration > 0 &&
+                UserDefaults.standard.object(forKey:"dmAdvanced") as? Bool != false
+        }
+        @objc private func canvasDoubleTapped() { canvasTap.discard() }
+        @objc private func canvasTapped() {
+            guard nativeCanvas,let tools,let layer = layers,
+                  let target = canvasTap.confirm(in:layer,engine:engine,hot:canTapHot,
+                                                 rows:canSelectBullet,buttons:nativeButtons) else {
+                canvasTap.discard()
+                return
+            }
+            switch target {
+            case .bullet(let selection):tools.presentBullet(selection)
+            case .button(.seek(let position),_):engine.seek(position)
+            case .button(.ask(let link),let press):tools.offerButton(link,press:press)
+            }
+        }
         @objc private func hotTapped() {
+            guard viewport != nil || !full else { return }
             guard canTapHot,let layer = layers,layer.window?.windowScene?.activationState == .foregroundActive,
                   let selected = hotTap.selection(in:layer,engine:engine) else { return }
             engine.selectedBullet = selected
@@ -1950,6 +2087,21 @@ struct NativePlayer: UIViewControllerRepresentable {
             hotTap.addTarget(self,action:#selector(hotTapped))
             hotTap.cancelsTouchesInView = false
             hotTap.require(toFail:twice)
+            if viewport == nil {
+                // Keep AVKit double-tap behavior even when doubleTapSeek is off.
+                canvasDouble.numberOfTapsRequired = 2
+                canvasDouble.addTarget(self,action:#selector(canvasDoubleTapped))
+                canvasTap.addTarget(self,action:#selector(canvasTapped))
+                canvasTap.require(toFail:canvasDouble)
+                canvasTap.require(toFail:twice)
+                for gesture in [canvasDouble,canvasTap] as [UITapGestureRecognizer] {
+                    gesture.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+                    gesture.cancelsTouchesInView = false
+                    gesture.delaysTouchesBegan = false
+                    gesture.delaysTouchesEnded = false
+                    gesture.delegate = self
+                }
+            }
             if viewport != nil {
                 tap.require(toFail:hotTap)
                 configurePair()
@@ -2079,19 +2231,46 @@ struct NativePlayer: UIViewControllerRepresentable {
             layers?.removeFromSuperview()
             layers = nil
         }
+        // AVPlayerViewController and the explicit AVPlayerLayer share a host.
+        // Native callbacks can only complete their own willStart request.
+        private weak var pictureHost:AVPlayerViewController?
+        private var nativePicture:(claim:UUID,began:Bool)?
+        func clearNativePicture(_ controller:AVPlayerViewController,claim:UUID) {
+            guard pictureHost === controller,nativePicture?.claim == claim else { return }
+            pictureHost = nil
+            nativePicture = nil
+        }
         func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController) {
+            guard nativePicture == nil,
+                  let claim = engine.beginPicture(playerViewController,delegate:self) else { return }
+            pictureHost = playerViewController
+            nativePicture = (claim,false)
             stopInlineHold()
-            engine.beginPicture(playerViewController,delegate:self)
+        }
+        func playerViewControllerDidStartPictureInPicture(_ playerViewController:AVPlayerViewController) {
+            guard pictureHost === playerViewController,let request = nativePicture,!request.began else { return }
+            nativePicture = (request.claim,true)
+            engine.pictureEvent(.started,playerViewController,claim:request.claim)
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,
              restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:@escaping (Bool) -> Void) {
-            engine.restorePicture(playerViewController,completion:completionHandler)
+            guard pictureHost === playerViewController,let request = nativePicture,request.began else {
+                completionHandler(false)
+                return
+            }
+            engine.restorePicture(playerViewController,claim:request.claim,completion:completionHandler)
         }
         func playerViewControllerDidStopPictureInPicture(_ playerViewController:AVPlayerViewController) {
-            engine.finishPicture(playerViewController)
+            guard pictureHost === playerViewController,let request = nativePicture else { return }
+            pictureHost = nil
+            nativePicture = nil
+            engine.pictureEvent(.stopped,playerViewController,claim:request.claim)
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,failedToStartPictureInPictureWithError error:Error) {
-            engine.finishPicture(playerViewController)
+            guard pictureHost === playerViewController,let request = nativePicture,!request.began else { return }
+            pictureHost = nil
+            nativePicture = nil
+            engine.pictureEvent(.failed,playerViewController,claim:request.claim)
         }
         func playerViewController(_ playerViewController:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator) {
             guard engine.ownsDisplay(playerViewController) else { return }
@@ -2118,6 +2297,11 @@ struct NativePlayer: UIViewControllerRepresentable {
             if !scheduled { engine.finishScreenMove(move); leaveFullScreen() }
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+            let observingCanvas = gestureRecognizer === canvasTap || gestureRecognizer === canvasDouble
+            if observingCanvas,gestureRecognizer.numberOfTouches > 0 {
+                canvasTap.discard()
+                return false
+            }
             if isSpeedGuideTouch(touch) { return false }
             if gestureRecognizer === inlineHold && gestureRecognizer.numberOfTouches > 0 {
                 // The native host has no PlayerContacts to cancel on a second finger.
@@ -2127,9 +2311,14 @@ struct NativePlayer: UIViewControllerRepresentable {
             var node = touch.view
             while let view = node {
                 if view is UIControl { return false }
-                if gestureRecognizer === inlineHold,view is UITextView || view.accessibilityTraits.contains(.button) ||
+                if gestureRecognizer === inlineHold || observingCanvas,view is UITextView || view.accessibilityTraits.contains(.button) ||
                     view.accessibilityTraits.contains(.adjustable) { return false }
                 node = view.superview
+            }
+            if observingCanvas {
+                guard nativeCanvas,let layer = layers,captionAt(touch) == nil else { return false }
+                if gestureRecognizer === canvasDouble { return true }
+                return canvasTap.capture(touch,in:layer,engine:engine,hot:canTapHot,rows:canSelectBullet,buttons:nativeButtons)
             }
             if gestureRecognizer === captionPan {
                 if gestureRecognizer.numberOfTouches > 0 {
@@ -2171,7 +2360,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 return inlineKey != nil
             }
             if gestureRecognizer === hotTap {
-                guard canTapHot,let layer = layers,layer.window != nil else { return false }
+                guard viewport != nil || !full,canTapHot,let layer = layers,layer.window != nil else { return false }
                 return hotTap.capture(touch,in:layer,engine:engine)
             }
             if gestureRecognizer === tap {
@@ -2208,6 +2397,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                     x:point.x,y:point.y,width:view.bounds.width,height:view.bounds.height)
             }
             if inlinePress != nil && (gestureRecognizer === tap || gestureRecognizer === twice) { return false }
+            if gestureRecognizer === canvasTap || gestureRecognizer === canvasDouble { return nativeCanvas }
             if gestureRecognizer === hotTap { return canTapHot && inlinePress == nil }
             if gestureRecognizer === tap { return !engine.controlsLocked }
             guard engine.ready,!engine.controlsLocked,!engine.inPictureInPicture,!engine.storySwitching,engine.storyPrompt == nil else { return false }

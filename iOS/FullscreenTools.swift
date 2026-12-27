@@ -523,6 +523,31 @@ import SwiftUI
         }
         return result
     }
+    var acceptsCanvasTouch:Bool {
+        guard let host = chapterHost,host.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+              !host.isBeingDismissed,!host.isBeingPresented,host.presentedViewController == nil,
+              chapterSheet == nil,engine.fullscreenTools === self,engine.nativeToolVisit != nil,
+              !pressing,mode == nil,!engine.heldRate.pressing,engine.dragPreview == nil else { return false }
+        return true
+    }
+    func offerButton(_ target:BasNavigation,press:FullscreenBulletPool.CanvasPress) {
+        guard acceptsCanvasTouch,press.visit == engine.nativeToolVisit,press.page == engine.poolPage,
+              press.seek == engine.seekRevision else { return }
+        guard !engine.offline,!press.page.source.offline,!UserDefaults.standard.bool(forKey:"privateMode") else {
+            hint("离线或无痕播放时不可打开弹幕链接",symbol:"lock")
+            return
+        }
+        let visit = press.visit
+        if draftVisit != visit { clearNativeSession(); draftVisit = visit }
+        let origin = BasNavigation.Origin(media:visit.key,scope:visit.scope,revision:press.page.revision,seek:press.seek)
+        presentNative(.button(.init(target:target,origin:origin),press.page),visit:visit)
+    }
+    func presentBullet(_ selection:BulletSelection) {
+        guard acceptsCanvasTouch,let visit = selection.native,visit == engine.nativeToolVisit,
+              engine.claimPoolFocus(selection) else { return }
+        if draftVisit != visit { clearNativeSession(); draftVisit = visit }
+        presentNative(.bullet(selection),visit:visit)
+    }
     private func presentNative(_ destination:NativePlaybackPanel.Destination,visit:FullscreenMenu.Visit) {
         guard let host = chapterHost,host.viewIfLoaded?.window != nil,!host.isBeingDismissed,
               chapterSheet == nil,host.presentedViewController == nil,engine.fullscreenTools === self,

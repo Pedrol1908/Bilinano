@@ -131,7 +131,8 @@ enum PortraitMainPlayerSyncPolicy {
         var jump:Int? { seconds.map { Int($0) } }
         var part:Int? { item.cid > 0 ? item.cid : nil }
         init?(_ item:Media,position:Double?,play:Bool) {
-            guard item.kind == .video,item.episode == 0,!item.bv.trimmed.isEmpty else { return nil }
+            guard item.kind == .video,item.episode == 0,!item.bv.trimmed.isEmpty,
+                  item.interactive != true,item.episodeRestriction == nil else { return nil }
             self.item = item
             self.play = play
             // Never apply an unrelated episode's position to a CID-less selection.
@@ -141,6 +142,8 @@ enum PortraitMainPlayerSyncPolicy {
         }
         func accepts(_ source:Media) -> Bool {
             source.kind == .video && source.episode == 0 && item.bv == source.bv &&
+                source.interactive != true && source.episodeRestriction == nil &&
+                (item.aid <= 0 || source.aid <= 0 || item.aid == source.aid) &&
                 source.cid > 0 && (item.cid <= 0 || item.cid == source.cid)
         }
         func shouldCommit(_ next:Snapshot) -> Bool {
@@ -170,10 +173,13 @@ enum PortraitMainPlayerSyncPolicy {
         // A feed recommendation may have no CID until the metadata arrives.
         // A resolved part always takes precedence over the entry request.
         static func ownsSlot(_ slot:Media,resolved:Int?,source:Media?,original:Media?) -> Bool {
-            guard let source,source.bv == slot.bv,!slot.bv.isEmpty,source.episode == 0 else { return false }
+            guard let source,source.bv == slot.bv,!slot.bv.isEmpty,source.episode == 0,source.kind == .video,
+                  slot.kind == .video,slot.episode == 0,
+                  slot.aid <= 0 || source.aid <= 0 || slot.aid == source.aid else { return false }
             let expected = slot.cid > 0 ? slot.cid : (resolved ?? 0)
             if expected > 0 { return source.cid == expected }
-            return original?.key == slot.key
+            guard let original,original.key == slot.key else { return false }
+            return original.aid <= 0 || source.aid <= 0 || original.aid == source.aid
         }
     }
 
@@ -235,6 +241,13 @@ enum PortraitMainPlayerSyncPolicy {
         }
         func accepts(_ scope:HistoryScope,user:Int?,seat:UUID) -> Bool {
             self.seat == seat && self.scope.accepts(scope,loggedIn:user)
+        }
+        // A previous cover can still deliver progress while the same player
+        // is moving back to the detail or into another presentation.
+        func ownsProgress(loan:Loan?,scope current:HistoryScope,user:Int?) -> Bool {
+            guard !finished,accepts(current,user:user,seat:seat) else { return false }
+            if !shared { return loan == nil }
+            return loan?.owns(self,scope:current,user:user,seat:seat) == true
         }
         // Commit the actual activation, including an early midpoint crossing,
         // not a speculative scrollPosition, a warm neighbour or the inline CID.

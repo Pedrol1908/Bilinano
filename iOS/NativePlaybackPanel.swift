@@ -7,6 +7,8 @@ import AVKit
 struct NativePlaybackPanel:View {
     enum Destination {
         case menu(FullscreenTool)
+        case bullet(BulletSelection)
+        case button(BasNavigation.Request,FullscreenBulletPool.Page)
         case compose(DanmakuComposerPolicy.Visit)
         case login
     }
@@ -22,11 +24,24 @@ struct NativePlaybackPanel:View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privateMode = false
     @State private var login = false
+    @AppStorage("dmAdvanced") private var advanced = true
+    @AppStorage("dmTap") private var taps = true
+    @AppStorage("danmaku") private var danmaku = true
+    @AppStorage("dmHotBar") private var hot = true
 
     private var valid:Bool {
         guard active(),engine.nativeToolVisit == visit,engine.nativeToolOwner === library,
               video.key == visit.key,video.aid == visit.aid else { return false }
         switch destination {
+        case .button(let request,let page):
+            return taps && advanced && danmaku && !privateMode && !engine.offline &&
+                !page.source.offline && page == engine.poolPage && engine.story == nil &&
+                video.interactive != true && request.origin.media == visit.key &&
+                request.origin.scope == library.historyScope && request.origin.revision == page.revision &&
+                request.origin.seek == engine.seekRevision
+        case .bullet(let selection):
+            return danmaku && (selection.hot == nil ? taps : hot) &&
+                selection.native == visit && engine.recognizesBullet(selection)
         case .menu(let tool):
             switch tool.action {
             case .notes:return !privateMode && !engine.offline && visit.aid > 0
@@ -87,6 +102,10 @@ struct NativePlaybackPanel:View {
                 switch destination {
                 case .login:LoginPage()
                 case .menu(let tool):menu(tool)
+                case .bullet(let selection):
+                    BulletMenu(selection:selection,engine:engine)
+                case .button(let request,_):
+                    NativeDanmakuLink(engine:engine,request:request,current:{ valid })
                 case .compose(let composer):
                     SendBullet(item:video,engine:engine,visit:composer,nativeVisit:visit,restored:restored,
                         changed:{ value in
@@ -100,6 +119,100 @@ struct NativePlaybackPanel:View {
                 Color.clear
             }
         }
+        .onDisappear {
+            if case .bullet(let selection) = destination {
+                engine.clearPoolFocus(selection)
+                selection.releaseCapture()
+            }
+        }
+        .onChange(of:phase) { _,next in
+            if next == .background,case .bullet(let selection) = destination {
+                engine.clearPoolFocus(selection)
+                selection.releaseCapture()
+                dismiss()
+            }
+        }
         .onChange(of:valid,initial:true) { _,current in if !current { dismiss() } }
+    }
+}
+
+// Use the same typed destination and service lookup as the inline BAS host.
+// AVKit keeps the detail page covered, so open a verified target in place.
+private struct NativeDanmakuLink:View {
+    let engine:Transport
+    let request:BasNavigation.Request
+    let current:() -> Bool
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var lookup:UUID?
+    @State private var failure:String?
+    @State private var web:BasNavigation.WebVisit?
+    @State private var closed = false
+    private var allowed:Bool {
+        !closed && phase == .active && current() && engine.nativeToolOwner === library &&
+            !UserDefaults.standard.bool(forKey:"privateMode")
+    }
+    var body:some View {
+        NavigationStack {
+            List {
+                Text(verbatim:request.target.prompt)
+                if let failure { Text(failure).foregroundStyle(.secondary) }
+                if lookup != nil { ProgressView("正在确认播放内容") }
+                Button("在当前播放器播放") {
+                    guard allowed,lookup == nil,web == nil else { return }
+                    failure = nil
+                    lookup = UUID()
+                }
+                Button("打开哔哩哔哩网页版") {
+                    guard allowed,lookup == nil,web == nil,let url = request.target.webAddress else { return }
+                    engine.pause()
+                    web = .init(id:request.id,url:url,origin:request.origin)
+                }
+            }
+            .disabled(!allowed || lookup != nil || web != nil)
+            .navigationTitle("打开弹幕指向的站内视频？")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("取消") { cancel() } }
+        }
+        .presentationDetents([.medium,.large])
+        .sheet(item:$web,onDismiss:{ cancel() }) { site in
+            PrivacyGate {
+                if current(),site.accepts(scope:library.historyScope,media:engine.source?.key,locked:library.privacy.locked) {
+                    WebPage(url:site.url).ignoresSafeArea()
+                }
+            }
+        }
+        .task(id:lookup) { [key = lookup] in
+            guard let key,lookup == key else { return }
+            defer { if key == lookup { lookup = nil } }
+            guard allowed,!Task.isCancelled else { return }
+            do {
+                let item = try await Service.shared.basMedia(request)
+                guard !Task.isCancelled,key == lookup,allowed else { return }
+                guard let item else {
+                    failure = "无法核实视频、分集或时间，已保留当前播放"
+                    return
+                }
+                closed = true
+                dismiss()
+                engine.start(item,library:library,jump:request.target.seconds,part:item.cid,continuing:true,forcedPlay:true)
+            } catch {
+                guard !Task.isCancelled,key == lookup,allowed,!(error is CancellationError) else { return }
+                failure = "无法载入站内视频，已保留当前播放"
+            }
+        }
+        .onChange(of:phase) { _,next in
+            if next == .background { cancel() }
+            else if next != .active { lookup = nil }
+        }
+        .onDisappear { lookup = nil }
+    }
+    private func cancel() {
+        guard !closed else { return }
+        closed = true
+        lookup = nil
+        web = nil
+        dismiss()
     }
 }

@@ -40,6 +40,7 @@ struct PortraitChrome:View {
     @Binding var visible:Bool
     @Binding var modal:Bool
     let enabled:Bool
+    let supplement:() -> PortraitPageOwner?
     let episodeLabel:String?
     let playbackValue:String
     let toggle:() -> Void
@@ -70,17 +71,18 @@ struct PortraitChrome:View {
         let media:Media
         let captions:UUID
         let scope:HistoryScope
+        let loan:UUID?
         let composer:DanmakuComposerPolicy.Visit?
     }
     private struct Load:Equatable {
-        let key:String
-        let captions:UUID
+        let owner:PortraitPageOwner
         let reload:UInt
     }
     private var source:Media? {
         guard engine.portraitPager,library.activeVideo === engine,
               let current = engine.source,current.kind == .video,current.bv == item.bv,
-              item.cid == 0 || item.cid == current.cid else { return nil }
+              item.cid == 0 || item.cid == current.cid,
+              item.aid <= 0 || current.aid <= 0 || item.aid == current.aid else { return nil }
         return current
     }
     private var accessible:Bool {
@@ -92,20 +94,28 @@ struct PortraitChrome:View {
         accessible && visible && source != nil && engine.ready && !engine.busy && engine.error == nil
     }
     private var captionLoad:Load? {
-        guard enabled || ownsSheet,let source,source.cid > 0,!source.bv.isEmpty,
-              phase == .active,!library.privacy.locked,!engine.offline,engine.ready,
-              engine.error == nil,!engine.subtitles.initialized else { return nil }
-        return Load(key:source.key,captions:engine.subtitles.identity,reload:reload)
+        // PortraitPageSupplement loads one player-info response for captions
+        // and chapters. A shared, initialized empty directory is reusable too.
+        guard !engine.offline,engine.ready,!engine.subtitles.initialized,
+              let owner = supplement(),owner.slot == item.key,owner.key == source?.key,
+              owner.loan == engine.portraitLoan?.id else { return nil }
+        return Load(owner:owner,reload:reload)
     }
     private func load(_ request:Load?) async {
-        guard let request,let current = source,request == captionLoad else { return }
-        let info = try? await engine.playerInfo(for:current)
-        guard !Task.isCancelled,request == captionLoad,current.key == source?.key else { return }
-        if let info { engine.setPlayerDetails(info,for:request.key) }
-        else { engine.missingPlayerDetails(for:request.key) }
+        guard !Task.isCancelled,let request,let current = source,request == captionLoad else { return }
+        do {
+            let info = try await engine.playerInfo(for:current)
+            guard !Task.isCancelled,request == captionLoad else { return }
+            engine.setPlayerDetails(info,for:request.owner.key)
+        } catch is CancellationError { return }
+        catch {
+            guard !Task.isCancelled,request == captionLoad else { return }
+            engine.missingPlayerDetails(for:request.owner.key)
+        }
     }
     private func owns(_ panel:Panel) -> Bool {
         !library.privacy.locked && panel.scope == library.historyScope &&
+        panel.loan == engine.portraitLoan?.id &&
         panel.media.key == source?.key && panel.captions == engine.subtitles.identity &&
         !engine.inPictureInPicture && !engine.requestingPicture
     }
@@ -122,7 +132,8 @@ struct PortraitChrome:View {
             }
             composer = .init(source:target,portrait:true)
         }
-        let value = Panel(tool:tool,media:media,captions:engine.subtitles.identity,scope:library.historyScope,composer:composer)
+        let value = Panel(tool:tool,media:media,captions:engine.subtitles.identity,
+                          scope:library.historyScope,loan:engine.portraitLoan?.id,composer:composer)
         ownsSheet = true
         modal = true
         openPanel = value
@@ -404,7 +415,7 @@ struct PortraitChrome:View {
         .animation(reducedMotion || steady ? nil : .easeOut(duration:0.16),value:visible)
         .allowsHitTesting(visible && accessible)
         .accessibilityHidden(!visible || !accessible)
-        .task(id:captionLoad) { await load(captionLoad) }
+        .task(id:captionLoad) { [request = captionLoad] in await load(request) }
         .sheet(item:$openPanel,onDismiss:endSheet) { panel in sheet(panel) }
         .onChange(of:source?.key) { forgetDraft() }
         .onChange(of:engine.subtitles.identity) { forgetDraft() }

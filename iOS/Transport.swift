@@ -162,6 +162,7 @@ private final class StereoTap {
     struct PictureSession {
         let controller:AVPlayerViewController
         let delegate:NativePlayer.Coordinator
+        let handoff:PictureHandoff
     }
     @ObservationIgnored var seat = VideoSeat()
     var rotationHost:(scene:UIWindowScene,source:PlayerRotation.Source)? {
@@ -193,7 +194,8 @@ private final class StereoTap {
     @ObservationIgnored private var detachedPicture = false
     @ObservationIgnored private var pictureDriver:SystemPicture?
     @ObservationIgnored private var pictureRestore:Task<Void,Never>?
-    @ObservationIgnored private var restoringID:UUID?
+    @ObservationIgnored private var pictureDestination:PictureHandoff.Destination?
+    private var restoringID:UUID? { pictureDestination?.detail }
     private(set) var requestingPicture = false
     var pictureFailure:String?
     private var validPictureOwner:Bool {
@@ -203,7 +205,7 @@ private final class StereoTap {
         return true
     }
     var pictureLaunch:PictureLaunch? {
-        guard validPictureOwner,ready,error == nil,!dlna.active,!dlna.busy,!interruption.active,
+        guard validPictureOwner,library?.showLogin == false,ready,error == nil,!dlna.active,!dlna.busy,!interruption.active,
               displacedIntent == nil,!storySwitching,storyPrompt == nil,!checkingMP4,!changingLanguage,
               let main = player.currentItem,main.status != .failed,sound.currentItem?.status != .failed
         else { return nil }
@@ -345,34 +347,65 @@ private final class StereoTap {
         pictureDriver = driver
         driver.start()
     }
-    func pictureRequestStarted(_ driver:SystemPicture) {
-        if driver === pictureDriver {
+    // The explicit layer can fail before willStart, or lose its video
+    // item partway through startup. It never cancels a running window.
+    func cancelPictureRequest(_ driver:SystemPicture,failed:Bool) {
+        guard driver === pictureDriver,requestingPicture else { return }
+        endPictureOwnership()
+        if validPictureOwner { applyPictureExit(failed:failed,discarded:!failed) }
+    }
+    private func applyPictureExit(failed:Bool,discarded:Bool) {
+        // Only a failure of the current launch may pause a background pair.
+        // A superseded callback just removes its temporary policy override.
+        let away = UIApplication.shared.applicationState == .background
+        let behavior = sessionExit(.read())
+        let pauseForFailure = PictureReturn.pauseAfterFailure(backgrounded:away,
+            background:behavior.background,stop:behavior == .stop)
+        applyExitBehavior(.read(),backgrounded:!discarded && (failed ? pauseForFailure : away))
+        if failed { pictureFailure = "系统未能启动画中画，请检查系统设置，或改用应用内小窗" }
+    }
+    private func pictureAction(_ event:PictureHandoff.Event,_ controller:AVPlayerViewController,
+                               claim:UUID,driver:SystemPicture?) -> PictureHandoff.Action {
+        guard inPictureInPicture,driver === pictureDriver,let session = library?.pictureOwner,
+              session.controller === controller,session.delegate.engine === self else { return .ignore }
+        let output = controller.player === player && controller.delegate === session.delegate ? pictureLaunch : nil
+        return session.handoff.action(event,claim:claim,pending:requestingPicture,current:output)
+    }
+    func pictureEvent(_ event:PictureHandoff.Event,_ controller:AVPlayerViewController,
+                      claim:UUID,driver:SystemPicture? = nil) {
+        switch pictureAction(event,controller,claim:claim,driver:driver) {
+        case .activate:
             requestingPicture = false
             clearScreenMove()
+        case .finish:
+            finishPicture(controller,failed:event == .failed && driver != nil)
+        case .discard:
+            endPictureOwnership()
+            if validPictureOwner { applyPictureExit(failed:false,discarded:true) }
+        case .ignore,.restore:break
         }
     }
-    func pictureRequestEnded(_ driver:SystemPicture,from controller:AVPlayerViewController?,failed:Bool) {
-        guard driver === pictureDriver else { return }
-        driver.discard()
-        requestingPicture = false
-        pictureDriver = nil
-        if let controller { finishPicture(controller) }
-        if validPictureOwner { applyExitBehavior(.read()) }
-        if failed,validPictureOwner {
-            let behavior = sessionExit(.read())
-            if PictureReturn.pauseAfterFailure(backgrounded:UIApplication.shared.applicationState == .background,
-                background:behavior.background,stop:behavior == .stop) { pause() }
-            pictureFailure = "系统未能启动画中画，请检查系统设置，或改用应用内小窗"
-        }
+    private func pictureTarget(_ controller:AVPlayerViewController,detail:UUID) -> PictureHandoff.Destination? {
+        guard validPictureOwner,let library,!library.showLogin,library.mini == nil,
+              let session = library.pictureOwner,session.controller === controller,
+              session.delegate.engine === self,controller.delegate === session.delegate,
+              controller.player === player,player.currentItem != nil,!requestingPicture,inPictureInPicture,
+              let scope = historyScope,let source else { return nil }
+        return .init(claim:session.handoff.id,detail:detail,output:.init(session:iteration,pair:failurePair),
+                     media:source.key,scope:scope)
     }
-    func restorePicture(_ controller:AVPlayerViewController,completion:@escaping (Bool) -> Void) {
-        guard let library,let scope = historyScope,let source else { completion(false); return }
-        let current = library.pictureOwner?.controller === controller && library.activeVideo === self &&
-            controller.player === player && inPictureInPicture
-        let authorized = scope == library.historyScope && owner == library.account?.id && !library.privacy.locked
+    func restorePicture(_ controller:AVPlayerViewController,claim:UUID,driver:SystemPicture? = nil,
+                        completion:@escaping (Bool) -> Void) {
+        guard pictureAction(.restore,controller,claim:claim,driver:driver) == .restore,
+              let library,let scope = historyScope,let source else { completion(false); return }
         let visible = !detachedPicture && display === controller && controller.viewIfLoaded?.window != nil
+        let sameDetail = library.resumedVideo == nil || library.resumedVideo?.id == seat.detail
+        let sameMini = library.mini == nil || library.mini?.current(library) == true
+        let authorized = validPictureOwner && !library.showLogin && sameMini && sameDetail
+        let current = display === controller && controller.player === player &&
+            controller.delegate === library.pictureOwner?.delegate
         let result = PictureReturn.target(current:current,authorized:authorized,attached:visible,
-            restoring:restoringID != nil,otherPresentation:library.resumedVideo != nil || library.mini != nil)
+            restoring:restoringID != nil,otherPresentation:!detachedPicture || library.resumedVideo != nil || library.mini != nil)
         switch result {
         case .refuse: completion(false)
         case .keep: completion(true)
@@ -380,30 +413,26 @@ private final class StereoTap {
             let session = MiniSession(engine:self,scope:scope)
             let destination = MiniResume(session:session,media:source,expanded:false)
             let token = destination.id
-            let start = iteration
+            guard let target = pictureTarget(controller,detail:token) else { completion(false); return }
             seat.enter(token)
-            restoringID = token
+            pictureDestination = target
             library.resumedVideo = destination
             // AVKit expects exactly one reply. A successful reply requires a
             // new visible host with the same active media and history scope.
             pictureRestore = Task { @MainActor [weak self,weak library] in
                 var success = false
                 defer {
-                    if let self,self.restoringID == token {
-                        self.restoringID = nil
-                        self.pictureRestore = nil
-                        if !success,library?.resumedVideo?.id == token {
-                            library?.resumedVideo = nil
-                            if self.iteration == start,self.seat.detail == token { self.stop() }
-                        }
+                    if let self,self.pictureDestination == target {
+                        self.finishPictureRestore(success:success)
                     }
                     completion(success)
                 }
                 for _ in 0..<60 {
-                    guard let self,let library,!Task.isCancelled,self.restoringID == token,
-                          self.iteration == start,self.seat.detail == token,library.resumedVideo?.id == token,
-                          self.validPictureOwner,library.historyScope == scope else { return }
+                    guard let self,let library,!Task.isCancelled,self.pictureDestination == target,
+                          self.seat.detail == token,library.resumedVideo?.id == token,
+                          self.pictureTarget(controller,detail:token) == target else { return }
                     if let next = self.display,next !== controller,next.player === self.player,
+                       (next.delegate as? NativePlayer.Coordinator)?.engine === self,
                        next.viewIfLoaded?.window != nil {
                         success = true
                         return
@@ -412,6 +441,18 @@ private final class StereoTap {
                 }
             }
         }
+    }
+    private func finishPictureRestore(success:Bool) {
+        guard let token = restoringID else { return }
+        pictureDestination = nil
+        pictureRestore = nil
+        guard !success,let library,library.resumedVideo?.id == token else { return }
+        // A stop can race the new detail's first frame. Once the view has
+        // bound this player it owns its own lifetime, even after a track swap.
+        if seat.detail == token,let display,display !== library.pictureOwner?.controller,
+           display.player === player { return }
+        library.resumedVideo = nil
+        if seat.detail == token { _ = seat.leave(token,to:nil) }
     }
     func ownsDisplay(_ controller:AVPlayerViewController?) -> Bool {
         controller != nil && controller === display
@@ -449,31 +490,35 @@ private final class StereoTap {
         if zoomScale != 1 || zoomPanX != 0 || zoomPanY != 0 { resetZoom() }
         else { applyFrame(force:true) }
     }
-    func beginPicture(_ controller:AVPlayerViewController,delegate:NativePlayer.Coordinator) {
-        guard controller === display,controller.player === player,player.currentItem != nil,
-              pictureLaunch != nil,!inPictureInPicture,let library else { return }
+    func beginPicture(_ controller:AVPlayerViewController,delegate:NativePlayer.Coordinator,
+                      driver:SystemPicture? = nil) -> UUID? {
+        guard controller === display,controller.player === player,controller.delegate === delegate,
+              delegate.engine === self,driver === pictureDriver,requestingPicture == (driver != nil),
+              let launch = pictureLaunch,!inPictureInPicture,let library else { return nil }
         discardWindowPause()
         if let previous = library.pictureOwner,previous.delegate.engine !== self {
             previous.delegate.engine.stop()
         }
         clearScreenMove()
-        library.pictureOwner = PictureSession(controller:controller,delegate:delegate)
+        let handoff = PictureHandoff(launch:launch)
+        library.pictureOwner = PictureSession(controller:controller,delegate:delegate,handoff:handoff)
+        requestingPicture = true
         inPictureInPicture = true
         applyExitBehavior(.read())
         invalidateFoldPause()
         controlsLocked = false
         resetZoom()
         surfaceWatch = SurfaceWatch()
+        return handoff.id
     }
     private func endPictureOwnership() {
         pictureRestore?.cancel()
-        pictureRestore = nil
-        if let id = restoringID,library?.resumedVideo?.id == id { library?.resumedVideo = nil }
-        restoringID = nil
+        finishPictureRestore(success:false)
         pictureDriver?.discard()
         pictureDriver = nil
         requestingPicture = false
         if let session = library?.pictureOwner,session.delegate.engine === self {
+            session.delegate.clearNativePicture(session.controller,claim:session.handoff.id)
             if detachedPicture {
                 session.controller.delegate = nil
                 if session.controller !== display { session.controller.player = nil }
@@ -483,16 +528,17 @@ private final class StereoTap {
         detachedPicture = false
         inPictureInPicture = false
     }
-    func finishPicture(_ controller:AVPlayerViewController) {
-        guard inPictureInPicture,library?.pictureOwner?.controller === controller else { return }
+    private func finishPicture(_ controller:AVPlayerViewController,failed:Bool) {
         let ownerGone = detachedPicture && (display == nil || controller === display)
+        let current = validPictureOwner && controller.player === player
         endPictureOwnership()
+        guard current else { return }
         surfaceWatch = SurfaceWatch()
         if ownerGone {
             display = nil
             stop()
         } else {
-            applyExitBehavior(.read(),backgrounded:UIApplication.shared.applicationState == .background)
+            applyPictureExit(failed:failed,discarded:false)
             applyFrame(force:true)
         }
     }
@@ -558,9 +604,14 @@ private final class StereoTap {
         row.response == streams?.response && row.id == (hasAdaptiveChoices ? 0 : quality)
     }
     func selectQuality(_ item:Streams.QualityOption,pair:UUID?) {
-        guard let pair,pair == logPair,item.available,streams?.response == item.response,!interruption.active,
+        guard let pair,let activePair = logPair,item.available,let streams,streams.response == item.response,!interruption.active,
               let library,library.activeVideo === self,historyScope == library.historyScope,
               !library.showLogin,qualityMenu.contains(item) else { return }
+        if item.id > 0,let session = automaticVideo,let transition = session.transition {
+            takeOverQuality(item.id,streams:streams,menu:pair,pair:activePair,session:session,transition:transition)
+            return
+        }
+        guard pair == activePair else { return }
         if item.id == 0 {
             guard ready,!busy,!controlsLocked,!dlna.busy,!dlna.active,!storySwitching,
                   !changingLanguage,storyPrompt == nil,canStartTrackChange,error == nil,
@@ -4367,6 +4418,7 @@ private final class StereoTap {
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
         failurePair = UUID()
+        automaticVideo?.transition = nil
         initialQualityCheck = nil
         qualityFailure = nil
         choosingCDN = nil
@@ -4565,7 +4617,7 @@ private final class StereoTap {
             let automatic = pendingManualQuality != rolled.id && automaticVideo != nil
             pendingManualQuality = nil
             automaticVideo?.interrupt()
-            if automatic { automaticVideo?.rejected.append(rolled.target) }
+            automaticVideo?.rejected.reject(rolled.target)
             if let previous = previousCodecs { codecs = previous }
             previousCodecs = nil
             pendingCodec = nil
@@ -4692,7 +4744,9 @@ private final class StereoTap {
                     throw Failure("播放会话已变化，请重新打开视频")
                 }
                 let mode = self.effectiveVideoMode
-                guard let track = mode.replacing(updated,current:qn,saving:self.automaticSaving,codecs:self.codecs) else {
+                let rejected = selected == updated.language ? self.automaticVideo?.rejected : nil
+                guard let track = mode.replacing(updated,current:qn,saving:self.automaticSaving,codecs:self.codecs,
+                                                 rejected:rejected ?? .init()) else {
                     throw Failure("新播放地址无法提供当前画质，请重试。")
                 }
                 self.streams = updated
@@ -4700,6 +4754,7 @@ private final class StereoTap {
                 self.busy = false
                 self.discardFailedPlayers()
                 self.setVideoMode(mode)
+                if let rejected { self.automaticVideo?.rejected = rejected }
                 self.install(track:track,streams:updated,jump:self.requestedTime,autoplay:self.requestedPlay)
             } catch {
                 guard let self,self.iteration == token,!Task.isCancelled,self.player.currentItem === expected else { return }
@@ -4837,7 +4892,8 @@ private final class StereoTap {
     // returned for this video. Never substitute an advertised quality.
     private final class AutomaticVideo {
         let cap:Int
-        var rejected:[Streams.Track] = []
+        var rejected = AdaptiveVideoPolicy.Rejections()
+        var transition:AdaptiveVideoPolicy.Transition?
         let network = NWPathMonitor()
         var policy = AdaptiveVideoPolicy()
         var handlingStarvation = false
@@ -4870,6 +4926,68 @@ private final class StereoTap {
     private func setVideoMode(_ mode:AdaptiveVideoPolicy.Mode) {
         videoMode = mode
         automaticVideo = effectiveVideoMode.cap.map { AutomaticVideo(cap:$0) }
+    }
+    // Media3 can move between representations without replacing the item.
+    // AVPlayer replaces both items. Keep one connection between the open
+    // menu and its replacement only until this automatic change settles.
+    private func rememberAutomaticChange(from pair:UUID,streams:Streams) {
+        guard let session = automaticVideo,let change = qualitySwitch.pending,
+              pendingManualQuality == nil,pendingCodec == nil,let active = logPair,active != pair,
+              let source,let historyScope,change.target == currentVideo,
+              self.streams?.response == streams.response else { return }
+        session.transition = .init(iteration:iteration,response:streams.response,change:change.id,
+            fromPair:pair,toPair:active,route:outputRevision,media:source.key,scope:historyScope,
+            previous:change.previous.id,target:change.target.id)
+    }
+    private func takeOverQuality(_ quality:Int,streams:Streams,menu:UUID,pair:UUID,
+                                 session:AutomaticVideo,transition:AdaptiveVideoPolicy.Transition) {
+        guard ready,!busy,!live,!offline,!audioOnly,!compatible,!checkingMP4,
+              !usingProjection,!requestingPicture,!inPictureInPicture,!player.isExternalPlaybackActive,
+              !dlna.busy,!dlna.active,!controlsLocked,!changingLanguage,!storySwitching,storyPrompt == nil,
+              !interruption.active,displacedIntent == nil,dragPreview == nil,choosingCDN == nil,
+              pendingCodec == nil,pendingManualQuality == nil,audioSwitch.pending == nil,
+              error == nil,reportedDenial == nil,recoveryHint == nil,!awaitingSound,
+              UIApplication.shared.applicationState == .active,let source,let historyScope,
+              let main = player.currentItem,main.status != .failed,player.status != .failed,
+              sound.status != .failed,sound.currentItem?.status != .failed,
+              let change = qualitySwitch.pending,change.target == currentVideo,
+              let action = transition.manual(quality,menu:menu,pair:pair,route:outputRevision,
+                  iteration:iteration,response:streams.response,change:change.id,media:source.key,scope:historyScope),
+              let requested = codecs.exact(streams,quality) else { return }
+        // A freshly installed item can report zero until its resume seek
+        // finishes. Preserve either a later user seek or a native pause.
+        let visible = PlayerRestart.sample(main.currentTime().seconds,
+            playable:firstFrame && main.status == .readyToPlay,seeking:pendingSeek != nil)
+        guard let position = AdaptiveVideoPolicy.Transition.position(visible:visible,
+            requested:requestedTime,original:change.position) else { return }
+        let resume = main.status == .readyToPlay ? trackChangePlayIntent : requestedPlay
+        session.interrupt()
+        session.transition = nil
+        weakOffer = nil
+        initialQualityCheck = nil
+        let track:Streams.Track
+        switch action {
+        case .adopt:
+            // Let the existing first-frame check commit the manual lock.
+            pendingManualQuality = change.id
+            return
+        case .restore:
+            // This tier was already confirmed. A new gate from it to
+            // itself would reinstall the same broken item on failure.
+            qualitySwitch.reset()
+            track = change.previous
+            setVideoMode(.manual(track.id))
+        case .replace:
+            // begin retains the last confirmed track for one rollback.
+            // A failed manual switch must not restart the interrupted one.
+            session.rejected.reject(change.target)
+            track = requested
+            qualitySwitch.begin(from:change.previous,to:track,position:position,autoplay:resume)
+            pendingManualQuality = qualitySwitch.pending?.id
+        }
+        recovery = SourceRecovery()
+        install(track:track,streams:streams,jump:position,autoplay:resume,
+                selection:Streams.AudioChoice(sound:currentAudio,reason:nil))
     }
     private var automaticSaving:Bool {
         let path = automaticVideo?.network.currentPath
@@ -4997,7 +5115,7 @@ private final class StereoTap {
               let streams,let current = currentVideo,let audio = currentAudio else { return }
         let saving = PlaybackQualityMode.saver(defaults).active(cellular:path.usesInterfaceType(.cellular))
         let cap = saving || path.isConstrained ? min(32,session.cap) : session.cap
-        let ladder = adaptiveTracks(streams,current,cap:session.cap).filter { !session.rejected.contains($0) }
+        let ladder = adaptiveTracks(streams,current,cap:session.cap).filter { $0 == current || !session.rejected.contains($0) }
         guard ladder.count > 1 else { session.interrupt(); return }
         // Only count bytes transferred by this video item. A stale observed
         // bitrate, the declared media bitrate and the audio log cannot promote it.
@@ -5024,9 +5142,11 @@ private final class StereoTap {
         guard clock.isFinite,clock > 0,requestedPlay,player.timeControlStatus != .paused else { return }
         session.interrupt()
         weakOffer = nil
+        let previousPair = failurePair
         qualitySwitch.begin(from:current,to:target,position:clock,autoplay:requestedPlay)
         install(track:target,streams:streams,jump:clock,autoplay:requestedPlay,
                 selection:Streams.AudioChoice(sound:audio,reason:nil))
+        rememberAutomaticChange(from:previousPair,streams:streams)
     }
 
     @ObservationIgnored private var weakMonitor:NWPathMonitor?
@@ -5629,6 +5749,7 @@ private final class StereoTap {
                qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive,current:track) {
                 let manual = pendingManualQuality == change.id
                 pendingManualQuality = nil
+                automaticVideo?.transition = nil
                 if manual { setVideoMode(.manual(track.id)) }
                 if change.previous.id != track.id,pendingCodec == nil,logPair != nil,!controlsLocked,
                    !player.isExternalPlaybackActive,!inPictureInPicture,!audioOnly,!storySwitching {
@@ -6055,12 +6176,17 @@ private final class StereoTap {
         return bulletWindow.votes
     }
     func focusPoolRow(_ row:Bullet,page:FullscreenBulletPool.Page,native:FullscreenMenu.Visit? = nil) -> BulletSelection? {
-        guard native == nil || native == nativeToolVisit,
-              page == poolPage,selectedBullet == nil,poolFocus == nil,
-              page.contains(row,in:bullets),!bulletWindow.recalled.contains(row.id) else { return nil }
         let focus = BulletSelection(id:UUID(),row:row,pool:page,native:native)
+        return claimPoolFocus(focus) ? focus : nil
+    }
+    // A direct AVKit tap and a tap in the list share the same selection
+    // checks. Only the presented sheet holds the selection strongly.
+    func claimPoolFocus(_ focus:BulletSelection) -> Bool {
+        guard focus.native == nil || focus.native == nativeToolVisit,
+              let page = focus.pool,page == poolPage,selectedBullet == nil,poolFocus == nil,
+              page.contains(focus.row,in:bullets),!bulletWindow.recalled.contains(focus.row.id) else { return false }
         poolFocus = focus
-        return focus
+        return true
     }
     func recognizesBullet(_ selection:BulletSelection) -> Bool {
         if let page = selection.pool {
@@ -6652,10 +6778,12 @@ private final class StereoTap {
         initialQualityCheck = nil
         if track.id < quality,!weakTracker.dismissed,weakAllowed,let scope = weakScope,
            weakIdentity() == scope,weakTracker.recent(weakNow) { learnWeakPlayback(.manual) }
+        let previousPair = failurePair
         qualitySwitch.begin(from:currentVideo ?? streams.select(quality),to:track,position:clock,autoplay:resume)
         pendingManualQuality = lock ? qualitySwitch.pending?.id : nil
         quality = track.id
         install(track:track,streams:streams,jump:clock,autoplay:resume)
+        if !lock { rememberAutomaticChange(from:previousPair,streams:streams) }
     }
     func speed(_ value:Float) { selectRate(value,store:true) }
     private func selectRate(_ value:Float,store:Bool,axis:Int? = nil) {
@@ -9476,6 +9604,7 @@ extension Transport {
             delegate.playerViewController(controller,restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:{ replies.append($0) })
         }
         delegate.playerViewControllerWillStartPictureInPicture(prior)
+        delegate.playerViewControllerDidStartPictureInPicture(prior)
         restore(delegate,prior)
         guard inPictureInPicture,replies == [true] else { throw Failure("没有复用可见详情") }
         pop()
@@ -9501,6 +9630,7 @@ extension Transport {
             try await Task.sleep(for:.milliseconds(100))
         }
         current.playerViewControllerWillStartPictureInPicture(next)
+        current.playerViewControllerDidStartPictureInPicture(next)
         delegate.playerViewControllerDidStopPictureInPicture(prior)
         restore(delegate,prior)
         guard iteration == start,inPictureInPicture,library.pictureOwner?.controller === next,
@@ -9550,6 +9680,7 @@ extension Transport {
         try manager.copyItem(at:soundFile,to:track)
         library.stored.append(item)
         current.playerViewControllerWillStartPictureInPicture(next)
+        current.playerViewControllerDidStartPictureInPicture(next)
         guard library.pictureOwner?.controller === next else { throw Failure("旧分 P 未交出播放权") }
         replacement.start(part,library:library,jump:2,forcedPlay:true)
         current.playerViewControllerDidStopPictureInPicture(next)
@@ -9945,6 +10076,7 @@ extension Transport {
         let oldVideo = player.currentItem
         let originalPlayer = player
         delegate.playerViewControllerWillStartPictureInPicture(host)
+        delegate.playerViewControllerDidStartPictureInPicture(host)
         guard inPictureInPicture,issue(.next,8),token != iteration,!issue(.pause,9) else {
             throw Failure("分 P 切换接受了旧会话暂停")
         }

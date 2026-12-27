@@ -17,6 +17,7 @@ import UIKit
     private let output:PictureOutput
     private let controller:AVPictureInPictureController
     private var pending:Task<Void,Never>?
+    private var claim:UUID?
     private var began = false
     private var attached = false
 
@@ -82,40 +83,50 @@ import UIKit
         if let host,engine?.ownsDisplay(host) == true { host.allowsPictureInPicturePlayback = true }
     }
     private func superseded() {
-        guard attached else { return }
-        engine?.pictureRequestEnded(self,from:host,failed:false)
+        guard attached,!began else { return }
+        engine?.cancelPictureRequest(self,failed:false)
     }
     private func failed() {
-        guard attached else { return }
+        guard attached,!began else { return }
         guard engine?.pictureLaunch == launch,videoItem != nil,
               engine?.player.currentItem === videoItem else { superseded(); return }
-        engine?.pictureRequestEnded(self,from:host,failed:true)
+        if let host,let claim { engine?.pictureEvent(.failed,host,claim:claim,driver:self) }
+        else { engine?.cancelPictureRequest(self,failed:true) }
     }
     func pictureInPictureControllerWillStartPictureInPicture(_ controller:AVPictureInPictureController) {
-        guard attached,let host,let delegate = host.delegate as? NativePlayer.Coordinator,
+        guard controller === self.controller,attached,!began,claim == nil else { return }
+        guard let host,let delegate = host.delegate as? NativePlayer.Coordinator,
               let engine,engine.ownsDisplay(host) else { failed(); return }
         guard videoItem != nil,engine.player.currentItem === videoItem,
               engine.pictureLaunch == launch else { superseded(); return }
-        engine.beginPicture(host,delegate:delegate)
-        if !engine.inPictureInPicture { failed() }
+        claim = engine.beginPicture(host,delegate:delegate,driver:self)
+        if claim == nil { failed() }
     }
     func pictureInPictureControllerDidStartPictureInPicture(_ controller:AVPictureInPictureController) {
-        guard attached else { return }
-        guard videoItem != nil,engine?.player.currentItem === videoItem,
-              engine?.pictureLaunch == launch,engine?.inPictureInPicture == true else { superseded(); return }
+        guard controller === self.controller,attached,!began else { return }
+        guard let host,let claim,let engine,videoItem != nil,engine.player.currentItem === videoItem,
+              engine.pictureLaunch == launch else { superseded(); return }
+        engine.pictureEvent(.started,host,claim:claim,driver:self)
+        guard attached,engine.inPictureInPicture,!engine.requestingPicture else { superseded(); return }
         began = true
         pending?.cancel()
         pending = nil
-        engine?.pictureRequestStarted(self)
     }
     func pictureInPictureController(_ controller:AVPictureInPictureController,
-                                    failedToStartPictureInPictureWithError error:Error) { failed() }
+                                    failedToStartPictureInPictureWithError error:Error) {
+        if controller === self.controller { failed() }
+    }
     func pictureInPictureControllerDidStopPictureInPicture(_ controller:AVPictureInPictureController) {
-        engine?.pictureRequestEnded(self,from:host,failed:false)
+        guard controller === self.controller,attached else { return }
+        guard let host,let claim else { failed(); return }
+        engine?.pictureEvent(.stopped,host,claim:claim,driver:self)
     }
     func pictureInPictureController(_ controller:AVPictureInPictureController,
              restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:@escaping (Bool) -> Void) {
-        guard attached,let host,let engine else { completionHandler(false); return }
-        engine.restorePicture(host,completion:completionHandler)
+        guard controller === self.controller,attached,began,let host,let engine,let claim else {
+            completionHandler(false)
+            return
+        }
+        engine.restorePicture(host,claim:claim,driver:self,completion:completionHandler)
     }
 }

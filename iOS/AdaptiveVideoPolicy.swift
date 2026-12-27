@@ -3,6 +3,51 @@
 import Foundation
 
 struct AdaptiveVideoPolicy:Sendable {
+    // AVPlayer changes item identity before it presents the replacement.
+    // A menu opened on the previous item may still be on screen. Accept
+    // its explicit quality tap only for this one pending automatic move.
+    struct Transition:Sendable {
+        enum Manual:Equatable { case adopt,restore,replace }
+        let iteration,response,change,fromPair,toPair,route:UUID
+        let media:String
+        let scope:HistoryScope
+        let previous,target:Int
+        func manual(_ requested:Int,menu:UUID,pair:UUID,route:UUID,iteration:UUID,response:UUID,
+                    change:UUID,media:String,scope:HistoryScope) -> Manual? {
+            guard requested > 0,previous > 0,target > 0,fromPair != toPair,
+                  pair == toPair,route == self.route,menu == fromPair || menu == toPair,
+                  iteration == self.iteration,response == self.response,
+                  change == self.change,media == self.media,scope == self.scope else { return nil }
+            if requested == target { return .adopt }
+            return requested == previous ? .restore : .replace
+        }
+        static func position(visible:Double?,requested:Double,original:Double) -> Double? {
+            let candidates:[Double?] = [visible,requested,original]
+            for case let value? in candidates {
+                if value.isFinite && value >= 0 && value < Double(Int.max) { return value }
+            }
+            return nil
+        }
+    }
+    // The same representation can be returned with another CDN URL, a
+    // different signature or an updated deadline. Only manual selection
+    // may retry it in this source and language after a failed transition.
+    struct Rejections:Sendable {
+        private struct Key:Hashable,Sendable {
+            let quality,bandwidth,codecID:Int
+            let codec:String
+            init(_ track:Streams.Track) {
+                quality = track.id
+                bandwidth = track.bandwidth
+                codecID = track.codecID
+                codec = VideoCodec.family(track.codec)?.rawValue ?? track.codec.lowercased()
+            }
+        }
+        private var failed = Set<Key>()
+        var isEmpty:Bool { failed.isEmpty }
+        mutating func reject(_ track:Streams.Track) { failed.insert(Key(track)) }
+        func contains(_ track:Streams.Track) -> Bool { failed.contains(Key(track)) }
+    }
     // A representation is a transient result. Do not confuse the bitrate
     // we switched to under load with a tier explicitly picked by the user.
     struct MissingVoice:LocalizedError {
@@ -30,7 +75,8 @@ struct AdaptiveVideoPolicy:Sendable {
             guard let cap else { return actual }
             return min(actual,saving ? min(32,cap) : cap)
         }
-        func replacing(_ streams:Streams,current:Int,saving:Bool,codecs:VideoCodecSession) -> Streams.Track? {
+        func replacing(_ streams:Streams,current:Int,saving:Bool,codecs:VideoCodecSession,
+                       rejected:Rejections = .init()) -> Streams.Track? {
             let target = request(current:current,saving:saving)
             if locked != nil { return codecs.exact(streams,target) }
             guard cap != nil,streams.isDash else { return codecs.select(streams,target) }
@@ -38,7 +84,9 @@ struct AdaptiveVideoPolicy:Sendable {
             // Keep the presently visible tier on language changes, even if
             // the session may subsequently step back up to its original cap.
             let limit = saving ? min(32,cap ?? target) : cap ?? target
-            let compatible = supported.filter { $0.id <= limit && AdaptiveVideoPolicy.sameRange(current,$0.id) }
+            let compatible = supported.filter {
+                $0.id <= limit && AdaptiveVideoPolicy.sameRange(current,$0.id) && !rejected.contains($0)
+            }
             return compatible.first { $0.id <= target } ?? compatible.last
         }
     }

@@ -1377,6 +1377,7 @@ final class BulletSelection:Identifiable {
         self.hits = hits
         self.pool = pool
     }
+    func releaseCapture() { hits?.release(id) }
     deinit { hits?.release(id) }
 }
 
@@ -1398,8 +1399,10 @@ struct BulletMenu:View {
         // A tap on +1 only opens a prefilled composer. The heart goes
         // through the existing vote read and explicit confirmation dialog.
         if selection.hot == .repeatText {
-            if let item = engine.source,engine.danmakuTarget(selection) != nil {
-                SendBullet(item:item,engine:engine,repeatSelection:selection)
+            if let item = engine.source,engine.danmakuTarget(selection) != nil,
+               let user = library.account?.id,let source = engine.postingTarget(for:item,user:user) {
+                SendBullet(item:item,engine:engine,repeatSelection:selection,
+                           visit:selection.native == nil ? nil : .init(source:source),nativeVisit:selection.native)
             } else {
                 NavigationStack {
                     Empty(library.account == nil ? "登录后可跟发弹幕" : "当前弹幕无法跟发","text.bubble")
@@ -4736,7 +4739,9 @@ struct DetailPlayer: View {
             }
         } else if let page = currentDiscussion {
             TabletCommentPreview(page:page,creator:entry.mid,rules:tabletCommentRules,current:{
-                ownsEntry && currentDiscussion === page && !tabletCommentsFirst && !returningVideo
+                ownsEntry && currentDiscussion === page && !tabletCommentsFirst && !returningVideo &&
+                    !leavingDetail && portraitPending == nil && !engine.portraitPager &&
+                    !engine.inFullScreen && !engine.inPictureInPicture && !engine.requestingPicture
             },open:{ area = 1 }) {
                 previewHeading(commentTotal.map { "热门评论 " + Format.count($0) } ?? "热门评论",section:1)
             }.id(ObjectIdentifier(page))

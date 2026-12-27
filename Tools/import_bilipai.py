@@ -480,6 +480,10 @@ ports["AdaptiveVideoPolicy.swift DashPolicy.swift Catalog.swift Transport.swift 
 ports["Recovery.swift Transport.swift SystemPicture.swift MiniPlayerPolicy.swift PlayerRouteAudioPolicy.swift"] = "PlayerLifecyclePlaybackPolicy BackgroundAudioService BluetoothAudioExperiencePolicy PlayerPipEntryAction MiniPlayerManager"
 ports["ShortVideo.swift PortraitProgressBar.swift PortraitProgressPolicy.swift Transport.swift Danmaku.swift ChapterPolicy.swift"] = "PortraitVideoPager PortraitPageSupplement VideoProgressBar ChapterListPanel ViewPointSegmentBarPolicy PbpProgressPolicy DanmakuManager DanmakuSegmentWindowPolicy VideoRepository"
 ports["NativePlaybackPanel.swift FullscreenTools.swift Transport.swift PlayerSurfacePolicy.swift PlaybackUI.swift PlayerTools.swift DanmakuActions.swift"] = "VideoPlayerMenuEntries PiliPlayerMenuSession VideoPlayerOverlay VideoDetailOverlayHost DanmakuPoolSheet DanmakuContextMenu DanmakuSendDialog VideoPlaybackViewModel PlayerMenuEditor"
+ports["AdaptiveVideoPolicy.swift Transport.swift"] = "VideoPlaybackViewModel AdaptiveDashTrackPolicy VideoPlaybackUseCase VideoPlaybackPolicies PlaybackQualityMode PiliPlayerMenuSession CdnRegionPolicy"
+ports["SystemPicture.swift ChapterControls.swift MiniPlayerPolicy.swift Transport.swift"] = "MainActivity MiniPlayerManager PlayerPipEntryAction"
+ports["ChapterControls.swift FullscreenTools.swift NativePlaybackPanel.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift"] = "DanmakuManager DanmakuClickPolicy HotDanmakuPolicy DanmakuContextMenu VideoDetailOverlayHost BasDanmakuOverlay VideoPlayerSectionHosts"
+ports["ShortVideo.swift PortraitChrome.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift"] = "PortraitVideoPager PortraitPageSupplement PortraitMainPlayerSyncPolicy PortraitPagerSwitchPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -487,6 +491,10 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "ShortVideo.swift PortraitChrome.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift": ["PortraitMainPlayerSyncPolicyTest", "PortraitPageSupplementUiTest", "PortraitVideoPagerPolicyTest"],
+    "ChapterControls.swift FullscreenTools.swift NativePlaybackPanel.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift": ["DanmakuClickCaptureTest", "DanmakuClickPolicyTest", "HotDanmakuPolicyTest", "DanmakuContextMenuPolicyTest"],
+    "SystemPicture.swift ChapterControls.swift MiniPlayerPolicy.swift Transport.swift": ["PlayerPipEntryActionTest", "MainActivityPipRenderPolicyTest", "VideoDetailPipPlayerLayerPolicyTest"],
+    "AdaptiveVideoPolicy.swift Transport.swift": ["AdaptiveDashTrackPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "NativePlaybackPanel.swift FullscreenTools.swift Transport.swift PlayerSurfacePolicy.swift PlaybackUI.swift PlayerTools.swift DanmakuActions.swift": ["FullscreenMenuCustomizationTest", "VideoPlayerOverlayPolicyTest", "DanmakuPoolSheetLayoutPolicyTest", "DanmakuContextMenuPolicyTest", "DanmakuSendDialogLayoutPolicyTest"],
     "ShortVideo.swift PortraitProgressBar.swift PortraitProgressPolicy.swift Transport.swift Danmaku.swift ChapterPolicy.swift": ["PortraitPageSupplementUiTest", "PortraitVideoPagerPolicyTest", "ViewPointSegmentBarPolicyTest", "PbpProgressPolicyTest", "DanmakuSegmentWindowPolicyTest"],
     "Recovery.swift Transport.swift SystemPicture.swift MiniPlayerPolicy.swift PlayerRouteAudioPolicy.swift": ["PlayerLifecyclePlaybackPolicyTest", "BluetoothAudioExperiencePolicyTest", "BackgroundPlaybackPolicyTest", "PlayerPipEntryActionTest"],
