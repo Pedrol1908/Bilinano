@@ -117,6 +117,57 @@ enum VideoCommentPolicy {
         let root:String
         let scope:HistoryScope
     }
+    // SubReplyDetailComponents.shouldLoadMoreSubReplyList. A detail list
+    // and an open conversation keep separate tails and continuation tokens.
+    struct ThreadPaging {
+        struct Owner:Equatable {
+            let floor:Floor
+            let cursor:ObjectIdentifier
+            let sort:Int
+            let dialog:UUID?
+            let refresh:Int
+        }
+        struct Viewport:Equatable,Sendable {
+            var visible = Set<String>()
+            var atEnd:Bool?
+            static func end(content:Double,viewport:Double,bottom:Double) -> Bool? {
+                guard content.isFinite,viewport.isFinite,bottom.isFinite,
+                      content > 0,viewport > 0,bottom > 0 else { return nil }
+                return bottom >= content - 0.5
+            }
+        }
+        struct Window:Equatable {
+            let owner:Owner
+            let next:[String:String]
+            let count:Int
+            let tail:[String]
+            let collapsed:Set<String>
+
+            func nearEnd(_ viewport:Viewport) -> Bool {
+                guard let end = viewport.atEnd,!next.isEmpty else { return false }
+                // A short list should fill its viewport. A collapsed branch
+                // may keep the same last visible child for many pages.
+                if end { return true }
+                return collapsed.isEmpty && !viewport.visible.isDisjoint(with:tail.suffix(2))
+            }
+        }
+        private var last:Window?
+        mutating func claim(_ window:Window) -> Bool {
+            guard !window.next.isEmpty else { return false }
+            if let last,last.owner == window.owner {
+                guard last.next != window.next else { return false }
+                // Match collapsedPagingTail. Extend the same guard to an
+                // unchanged tail after filtering an entire server page.
+                if last.collapsed == window.collapsed,last.count == window.count,
+                   last.tail.last == window.tail.last { return false }
+            }
+            last = window
+            return true
+        }
+        static func total(declared:Int,remote:Int?,loaded:Int) -> Int {
+            max(0,declared,remote ?? 0,loaded)
+        }
+    }
     // ReplyComponents.resolveSubReplyOpenTargetId and the collapsed preview.
     // Missing ids may still provide display text, but never a navigation key.
     struct Preview {

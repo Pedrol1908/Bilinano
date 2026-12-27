@@ -4442,5 +4442,12 @@
     "app/src/test/java/com/android/purebilibili/feature/video/player/PiliVideoContentActionsTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoNoteTimestampRoundTripTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodecTest.kt"
+  ],
+  "Discussion.swift VideoCommentPolicy.swift ReplyThreadView.swift PortraitComments.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRows.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt"
   ]
 }

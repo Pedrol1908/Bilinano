@@ -171,6 +171,7 @@ struct PictureStrip: View {
     private(set) var positions:PlaybackCommentPositions
     var current:CommentScrollMemory.Session { positions.current }
     private(set) var authoritativeCount:Int?
+    private(set) var replyTotal:Int?
     private(set) var confirmed:CommentWritePolicy
     private var pendingRemovals = VideoCommentPolicy.Removals()
     private var reactions = VideoCommentPolicy.Reactions()
@@ -242,6 +243,10 @@ struct PictureStrip: View {
     }
     private func accept(_ result:VideoCommentBatch,reset:Bool,started:UInt) {
         if reset || result.header != nil { headers[current.sort] = result.header }
+        if threadID != nil {
+            if reset { replyTotal = nil }
+            if let total = result.total { replyTotal = max(total,replyTotal ?? 0) }
+        }
         if threadID == nil,let total = result.total {
             // The service count includes nested replies. CursorPage already
             // deduplicated pinned and ordinary rows before this callback.
@@ -295,6 +300,7 @@ struct PictureStrip: View {
         if sort == 1 { page = CursorPage(); secondary = nil }
         else { secondary = CursorPage() }
         headers[sort] = nil
+        replyTotal = nil
         positions.select(sort)
     }
     @discardableResult
@@ -803,6 +809,68 @@ struct BpxReplyMenuHost<Content:View>:View {
     }
 }
 
+// Only the scroll view that owns a reply list supplies its visible targets.
+// A covered parent, comment preview or search result must not drive paging
+// in a child sheet. Keep the viewport out of the row-building view.
+private struct ReplyPagingKey:EnvironmentKey {
+    static let defaultValue = VideoCommentPolicy.ThreadPaging.Viewport()
+}
+private extension EnvironmentValues {
+    var replyPagingViewport:VideoCommentPolicy.ThreadPaging.Viewport {
+        get { self[ReplyPagingKey.self] }
+        set { self[ReplyPagingKey.self] = newValue }
+    }
+}
+struct ReplyPagingHost:ViewModifier {
+    var enabled = true
+    @State private var viewport = VideoCommentPolicy.ThreadPaging.Viewport()
+    func body(content:Content) -> some View {
+        if enabled {
+            content
+                .environment(\.replyPagingViewport,viewport)
+                .onScrollTargetVisibilityChange(idType:String.self,threshold:0.001) { ids in
+                    viewport.visible = Set(ids)
+                }
+                .onScrollGeometryChange(for:Bool?.self) { geometry in
+                    VideoCommentPolicy.ThreadPaging.Viewport.end(content:Double(geometry.contentSize.height),
+                        viewport:Double(geometry.containerSize.height),bottom:Double(geometry.visibleRect.maxY))
+                } action: { _,end in viewport.atEnd = end }
+        } else { content }
+    }
+}
+
+private struct ReplyPagingTrigger:View {
+    typealias Paging = VideoCommentPolicy.ThreadPaging
+    let owner:Paging.Owner?
+    let window:Paging.Window?
+    let load:(Paging.Window) async -> Void
+    @Environment(\.replyPagingViewport) private var viewport
+    @State private var paging = Paging()
+    @State private var running:Paging.Window?
+    private var demand:Paging.Window? {
+        guard let owner else { return nil }
+        // The request itself toggles busy and can move the footer. Only
+        // invalidating the owning list should cancel an accepted read.
+        if let running,running.owner == owner { return running }
+        guard let window,window.owner == owner,window.nearEnd(viewport) else { return nil }
+        return window
+    }
+    var body:some View {
+        let next = demand
+        Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+            .task(id:next) {
+                guard let next else { return }
+                // Allow new row geometry to replace the previous page's
+                // end-of-list observation before chaining a short page.
+                do { try await Task.sleep(for:.milliseconds(90)) } catch { return }
+                guard !Task.isCancelled,demand == next,paging.claim(next) else { return }
+                running = next
+                defer { if running == next { running = nil } }
+                await load(next)
+            }
+    }
+}
+
 struct Discussion: View {
     let subject: Subject
     var root: Remark? = nil
@@ -822,6 +890,10 @@ struct Discussion: View {
         let cursor:ObjectIdentifier
     }
     @State private var pageReading:PageReading?
+    @State private var replyTotal:Int?
+    @State private var threadRefresh = 0
+    @Environment(\.scenePhase) private var replyScene
+    @AppStorage("showVideoDetailCommentCount") private var displayReplyCount = true
     @State private var threadReading:ReplyThreadPolicy.Reading?
     var seek: ((Double)->Void)? = nil
     var initial:VideoCommentPage? = nil
@@ -1223,6 +1295,7 @@ struct Discussion: View {
                 dialogChange:{ reflectConversation($0,from:visit) })
                 .id(visit.id)
             }
+            .modifier(ReplyPagingHost())
             .navigationTitle("查看对话")
             .navigationBarTitleDisplayMode(.inline)
             .destinations()
@@ -1675,6 +1748,40 @@ struct Discussion: View {
         editing || replyEditing || working || pictures.loading || !pictures.photos.isEmpty || !draft.trimmed.isEmpty ||
             searchingComments || openedThread != nil || conversation != nil || replyExport != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
     }
+    private typealias ThreadPaging = VideoCommentPolicy.ThreadPaging
+    private var pagingOwner:ThreadPaging.Owner? {
+        guard let floor,canAct,!picture,replyScene == .active,!privateComments,!blocksDetailReturn,
+              !library.privacy.locked,!library.showLogin,readBlock == nil,focusToken == nil,
+              location.run == nil,!location.canResume,
+              floor.scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return nil }
+        if let parentComments,parentComments.subject != subject || parentComments.session != floor.scope { return nil }
+        if initial != nil,videoPage == nil { return nil }
+        return .init(floor:floor,cursor:ObjectIdentifier(page),sort:sort,dialog:dialogVisit?.id,
+                     refresh:videoPage?.previewRevision ?? threadRefresh)
+    }
+    private func pagingWindow(_ owner:ThreadPaging.Owner?,classified:Bool,shown:[Remark],
+                              display:ReplyThreadPolicy.Display,treeCount:Int) -> ThreadPaging.Window? {
+        guard let owner,classified,page.started,!page.busy,page.error == nil,
+              let next = page.more,!next.isEmpty,pageReading == nil,threadReturn == nil else { return nil }
+        let collapsed:Set<String> = display.rows.count < treeCount
+            ? folds.collapsed(in:foldContext).subtracting(display.expanded) : []
+        let tail = canStyleReplies ? display.rows.suffix(2).map(\.id) : shown.suffix(2).map(\.id)
+        return .init(owner:owner,next:next,count:canStyleReplies ? display.rows.count : shown.count,
+                     tail:tail,collapsed:collapsed)
+    }
+    private func prefetchReplies(_ request:ThreadPaging.Window) async {
+        guard !Task.isCancelled,pagingOwner == request.owner,page.started,!page.busy,page.error == nil,
+              page.more == request.next,pageReading == nil,threadReturn == nil else { return }
+        // A passive read cannot consume the locate intent, clear a retained
+        // excerpt or restart a failed cursor. Explicit retry stays available.
+        await appendOrRefresh(false)
+    }
+    private func repliesTitle(_ row:Remark,loaded:Int) -> String {
+        guard displayReplyCount,videoActions else { return "回复" }
+        let count = ThreadPaging.total(declared:max(row.replies,row.previews.count),
+            remote:videoPage?.replyTotal ?? replyTotal,loaded:loaded)
+        return count > 0 ? "回复 · " + Format.count(count) : "回复"
+    }
     var body: some View {
         let rules = LocalCommentRules.read(commentRules)
         let combined = displayedRows
@@ -1699,6 +1806,8 @@ struct Discussion: View {
             threaded:threading,collapsed:[]) : []
         let display = ReplyThreadPolicy.display(allBranches,collapsed:threading ? folds.collapsed(in:foldContext) : [],target:pending?.id)
         let branches = display.rows
+        let owner = pagingOwner
+        let moreReplies = pagingWindow(owner,classified:classified,shown:shown,display:display,treeCount:allBranches.count)
         let destination = arrival(display,key:pending)
         let back = classified ? threadReturn : nil
         let reading:PageReading? = pageReading.flatMap { snapshot in
@@ -1727,7 +1836,10 @@ struct Discussion: View {
                 if dialogVisit != nil {
                     if let dialogTotal { Text("对话 · \(dialogTotal)").font(.headline) }
                     else { Text("对话").font(.headline) }
-                } else if !panel { Text(root == nil ? "评论" : "回复").font(.headline) }
+                } else if !panel {
+                    Text(root.map { repliesTitle($0,loaded:combined.count) } ?? "评论")
+                        .font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                }
                 Spacer()
                 if videoActions,root == nil,videoPage != nil,!privateComments {
                     Button { editing = false; searchingComments = true } label: {
@@ -1819,9 +1931,12 @@ struct Discussion: View {
                 }
             }
         }
-        .scrollTargetLayout(isEnabled:videoPage != nil || replyViewport != nil)
+        .scrollTargetLayout(isEnabled:videoPage != nil || replyViewport != nil || dialogVisit != nil)
         .preference(key:DetailCommentSuppression.self,value:blocksDetailReturn)
         .background {
+            if root != nil,videoActions {
+                ReplyPagingTrigger(owner:owner,window:moreReplies,load:prefetchReplies)
+            }
             if videoPage != nil,let commentOwner {
                 Color.clear.preference(key:CommentRowBounds.self,
                     value:.init(owner:commentOwner,shown:Set(canStyleReplies ? branches.map(\.id) : shown.map(\.id))))
@@ -1875,7 +1990,12 @@ struct Discussion: View {
             if focusToken != nil { finishStyle() }
         }
         .task(id:detection) { await refreshDetection(detection) }
-        .onChange(of:listKey) { pageReading = nil; threadReading = nil; revealedComments.removeAll() }
+        .onChange(of:listKey) {
+            pageReading = nil
+            threadReading = nil
+            replyTotal = nil
+            revealedComments.removeAll()
+        }
         .onChange(of:previewRevision) { _,revision in
             previews = previews.filter { $0.key.revision == revision }
         }
@@ -2346,6 +2466,9 @@ struct Discussion: View {
         // Explicit pagination, retry and refresh are user navigation.
         // Neither should replay an entry jump from a previous page.
         stopLocating(keepExcerpt:(!reset || page.error != nil) && (location.canResume || location.run != nil))
+        await appendOrRefresh(reset)
+    }
+    private func appendOrRefresh(_ reset:Bool) async {
         if !reset,threading,!blocksDetailReturn,canAct,!page.busy,page.more != nil,
            let replyViewport,!replyViewport.moving.wrappedValue,
            let first = replyViewport.leading.wrappedValue,first != ReplyTop.head,
@@ -2353,7 +2476,10 @@ struct Discussion: View {
             pageReading = PageReading(first:first,count:page.items.count,motion:replyViewport.motion.wrappedValue,
                                       list:listKey,cursor:ObjectIdentifier(page))
         }
+        let saved = pageReading
         await readPage(reset)
+        if let saved,pageReading == saved,saved.cursor == ObjectIdentifier(page),
+           page.error != nil || page.items.count <= saved.count { pageReading = nil }
     }
     private func readPage(_ reset:Bool,first:MobileCommentPolicy.ThreadStart? = nil) async {
         if let root,confirmed.deleted(root.id) { return }
@@ -2369,6 +2495,7 @@ struct Discussion: View {
         if let videoPage {
             await videoPage.fetch(reset,children:children,stillCurrent:active)
         } else {
+            if reset,root != nil { threadRefresh &+= 1 }
             let started = confirmed.revision
             await localPaging.fetch(cursor,reset:reset,subject:key.subject,root:key.root,sort:key.sort,
                 scope:key.scope,expectedCount:0,knownChildren:children,current:active,
@@ -2378,6 +2505,10 @@ struct Discussion: View {
                     return confirmed.main(rows,includeSends:restart,started:started)
                 }) { data,restart,_ in
                 if restart || data.header != nil { childHeader = data.header }
+                if root != nil {
+                    if restart { replyTotal = nil }
+                    if let total = data.total { replyTotal = max(total,replyTotal ?? 0) }
+                }
             }
             if active(),readBlock != nil || childHeader?.disabled == true {
                 VideoCommentPreviewCache.shared.invalidate(key.subject)

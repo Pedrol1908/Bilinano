@@ -22,6 +22,7 @@ struct LocatedReplyScroll<Content:View>:View {
                 content(ReplyThreadViewport(reader:reader,motion:$motion,leading:$leading,moving:$moving))
             }
             .scrollPosition(id:$leading,anchor:.top)
+            .modifier(ReplyPagingHost())
             .onScrollPhaseChange { _,phase in
                 if phase == .interacting { motion &+= 1 }
                 moving = phase == .interacting || phase == .decelerating || phase == .animating

@@ -94,6 +94,13 @@ struct PortraitComments:ViewModifier {
         let count = showCommentTotal ? item.page.displayCount(aid:item.aid,scope:library.historyScope,
             detail:engine.source?.commentCount) : nil
         let title = count.map { "评论 " + Format.count($0) } ?? "视频评论"
+        let heading:String
+        if let thread = item.thread {
+            let total = VideoCommentPolicy.ThreadPaging.total(
+                declared:max(thread.root.replies,thread.root.previews.count),
+                remote:thread.page.replyTotal,loaded:thread.page.selected.items.count)
+            heading = showCommentTotal && total > 0 ? "回复 · " + Format.count(total) : "评论详情"
+        } else { heading = title }
         return HStack(spacing:6) {
             if item.thread != nil {
                 Button { close(item,oneLevel:true) } label: {
@@ -105,7 +112,7 @@ struct PortraitComments:ViewModifier {
                     Capsule().fill(.secondary.opacity(0.5)).frame(width:36,height:4)
                         .accessibilityHidden(true)
                 }
-                Text(item.thread == nil ? title : "评论详情")
+                Text(heading)
                     .font(.headline).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(.leading,item.thread == nil ? 44 : 0)
@@ -142,6 +149,7 @@ struct PortraitComments:ViewModifier {
         }
         .scrollDismissesKeyboard(.interactively)
         .modifier(DiscussionPosition(memory:page,section:1,mediaKey:item.key))
+        .modifier(ReplyPagingHost(enabled:thread != nil))
         .refreshable { await refresh(item,thread:thread) }
     }
     private func drawer(_ item:PortraitCommentVisit,layout:PortraitCommentPolicy) -> some View {

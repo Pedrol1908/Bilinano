@@ -567,6 +567,7 @@ ports["Recovery.swift RemotePlaybackPolicy.swift Transport.swift"] = "VideoPlaye
 ports["PlayerSurfacePolicy.swift PortraitProgressPolicy.swift PlayerSurface.swift PortraitProgressBar.swift"] = "VideoProgressBar PortraitProgressBar SeekTickHapticPolicy AppRichHapticEngine"
 ports["PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift ShortVideo.swift PlaybackUI.swift Transport.swift"] = "PortraitMainPlayerSyncPolicy PortraitProgressSyncPolicy PortraitVideoPager VideoDetailPortraitOverlayAdapter VideoDetailScreenStateHolder"
 ports["VideoNoteEditor.swift VideoNoteSheet.swift Transport.swift"] = "PiliVideoContentActions VideoNoteSection VideoNoteContentCodec"
+ports["Discussion.swift VideoCommentPolicy.swift ReplyThreadView.swift PortraitComments.swift"] = "SubReplyDetailComponents SubReplyThreadRows VideoContentSection"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -574,6 +575,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Discussion.swift VideoCommentPolicy.swift ReplyThreadView.swift PortraitComments.swift": ["SubReplyDetailPresentationPolicyTest", "SubReplyThreadRowsTest"],
     "VideoNoteEditor.swift VideoNoteSheet.swift Transport.swift": ["PiliVideoContentActionsTest", "VideoNoteTimestampRoundTripTest", "VideoNoteContentCodecTest"],
     "PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift ShortVideo.swift PlaybackUI.swift Transport.swift": ["PortraitMainPlayerSyncPolicyTest", "PortraitProgressSyncPolicyTest", "PortraitSeekUiSyncPolicyTest", "PortraitVideoPagerPolicyTest"],
     "PlayerSurfacePolicy.swift PortraitProgressPolicy.swift PlayerSurface.swift PortraitProgressBar.swift": ["SeekTickHapticPolicyTest", "AppRichHapticEngineTest", "VideoProgressBarPolicyTest"],

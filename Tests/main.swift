@@ -22414,5 +22414,60 @@ private func checkVideoNotePlayback7b() {
 }
 checkVideoNotePlayback7b()
 
+// SubReplyDetailPresentationPolicyTest and SubReplyDetailComponents paging.
+private func checkThreadPaging701() {
+    typealias Paging = VideoCommentPolicy.ThreadPaging
+    typealias Viewport = Paging.Viewport
+    let floor = VideoCommentPolicy.Floor(subject:Subject(id:"123",type:1),root:"8",scope:HistoryScope(primary:7))
+    let page = CommentScrollMemory.Session(aid:123,sort:0)
+    func window(_ number:Int,count:Int = 6,tail:[String] = ["14","15"],collapsed:Set<String> = [],
+                sort:Int = 0,dialog:UUID? = nil,refresh:Int = 0) -> Paging.Window {
+        let owner = Paging.Owner(floor:floor,cursor:ObjectIdentifier(page),sort:sort,dialog:dialog,refresh:refresh)
+        return .init(owner:owner,next:number > 0 ? ["pn":String(number)] : [:],
+                     count:count,tail:tail,collapsed:collapsed)
+    }
+    let atEnd = Viewport(visible:[],atEnd:true)
+    let near = Viewport(visible:["12","13","14"],atEnd:false)
+    let mid = Viewport(visible:["10","11"],atEnd:false)
+    let normal = window(2)
+    check(Viewport.end(content:240,viewport:450,bottom:450) == true &&
+          Viewport.end(content:900,viewport:450,bottom:780) == false &&
+          Viewport.end(content:900,viewport:450,bottom:899.6) == true,
+          "701 回复首屏不满或到达底端时可继续获取")
+    check(Viewport.end(content:0,viewport:450,bottom:450) == nil &&
+          Viewport.end(content:800,viewport:0,bottom:800) == nil &&
+          Viewport.end(content:800,viewport:450,bottom:.nan) == nil &&
+          !normal.nearEnd(Viewport()),"701 未布局的回复列表不请求下一页")
+    check(normal.nearEnd(near) && normal.nearEnd(atEnd) && !normal.nearEnd(mid),
+          "701 回复末两行可见时预取，浏览中间楼层时不预取")
+    check(!window(0).nearEnd(atEnd) && !window(0).nearEnd(near),
+          "701 服务端游标结束后不因总数或空白继续请求")
+    let collapsed = window(2,collapsed:["9"])
+    check(!collapsed.nearEnd(near) && collapsed.nearEnd(atEnd),
+          "701 收起长分支后需实际触底才继续读取")
+    var gate = Paging()
+    check(gate.claim(collapsed) && !gate.claim(collapsed) &&
+          !gate.claim(window(3,tail:["12","15"],collapsed:["9"])),
+          "701 折叠后页尾数量与最后回复未变化时不自动翻空页")
+    check(gate.claim(window(3,count:7,tail:["15","16"],collapsed:["9"])) &&
+          !gate.claim(window(3,count:8,tail:["16","17"],collapsed:["10"])),
+          "701 可见尾部变化允许续读，同一游标仍只自动请求一次")
+    check(gate.claim(window(4,count:7,tail:["15","16"],collapsed:["10"])),
+          "701 新折叠分支有独立页尾")
+    check(gate.claim(window(4,sort:1)) && gate.claim(window(4,sort:1,refresh:1)) &&
+          gate.claim(window(4,sort:1,dialog:UUID(),refresh:1)),
+          "701 换排序、刷新和进入对话不继承旧的续页记录")
+    var empty = Paging()
+    check(!empty.claim(window(0)) && empty.claim(window(2,count:0,tail:[])) &&
+          !empty.claim(window(3,count:0,tail:[])),
+          "701 空列表允许一次续读，被屏蔽的整页不能形成请求循环")
+    check(Paging.total(declared:8,remote:nil,loaded:3) == 8 &&
+          Paging.total(declared:2,remote:4,loaded:5) == 5 &&
+          Paging.total(declared:6,remote:11,loaded:8) == 11 &&
+          Paging.total(declared:-2,remote:-1,loaded:-3) == 0,
+          "701 回复数兼顾楼层、服务端总数和实际已载入条数")
+}
+checkThreadPaging701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
