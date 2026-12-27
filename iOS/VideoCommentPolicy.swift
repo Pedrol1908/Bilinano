@@ -419,6 +419,49 @@ enum VideoCommentPolicy {
         private(set) var run:Run?
         var continuation:Run? { run?.resumed == true ? run : nil }
         var canResume:Bool { state == .paused || state == .retained }
+        // An explicit tap may return to a previously consumed target. A
+        // sort change alone must never revive the initial scroll request.
+        enum Return:Equatable {
+            case stop,show,follow,restore(Int)
+            var title:String {
+                switch self {
+                case .stop:return "停止定位"
+                case .show:return "返回目标回复"
+                case .follow:return "继续定位"
+                case .restore(let order):return order == 0 ? "按时间定位" : "按热度定位"
+                }
+            }
+        }
+        func action(for requested:Key,sort:Int,loaded:Bool,cursor:[String:String]?,
+                    start:MobileCommentPolicy.ThreadStart?) -> Return? {
+            guard requested == key else { return nil }
+            if let run { return run.sort == sort ? .stop : nil }
+            if loaded { return .show }
+            guard let start,start.matches(subject:requested.subject,root:requested.root,scope:requested.scope,
+                                          sort:start.read.sort,privacy:false) else { return nil }
+            if sort != start.read.sort { return .restore(start.read.sort) }
+            guard let cursor,let position = try? start.read.position(cursor),position.route == .grpc else { return nil }
+            return .follow
+        }
+        mutating func reenter(_ action:Return,key:Key,sort:Int,motion:UInt,loaded:Bool,
+                              cursor:[String:String]?,start:MobileCommentPolicy.ThreadStart?) -> Bool {
+            guard action == self.action(for:key,sort:sort,loaded:loaded,cursor:cursor,start:start) else { return false }
+            switch action {
+            case .stop:interrupt()
+            case .restore(let original):
+                // The replacement list owns page one. Do not reuse the
+                // previous sort's cursor or begin paging before it arrives.
+                self = Self()
+                enter(key,sort:original,motion:motion)
+            case .show,.follow:
+                self.sort = sort
+                seen.removeAll()
+                remaining = PageTrail.pageBudget
+                state = action == .show ? .ready : .searching
+                run = Run(key,sort:sort,motion:motion,resumed:action == .follow)
+            }
+            return true
+        }
         func accepts(_ candidate:Run,motion:UInt) -> Bool {
             run == candidate && candidate.motion == motion && (state == .searching || state == .ready)
         }

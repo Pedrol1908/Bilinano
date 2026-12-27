@@ -24787,5 +24787,69 @@ private func checkNoteClipboard392() throws {
 }
 try checkNoteClipboard392()
 
+// SubReplyDetailComponents, SubReplyThreadRows, VideoCommentThreadRecoveryTest.
+private func checkFloorReturn392() throws {
+    typealias Entry = VideoCommentPolicy.Entry
+    typealias Mobile = MobileCommentPolicy
+    let subject = Subject(id:"99",type:1),scope = HistoryScope(primary:12)
+    guard let root = Remark(Wire(["rpid":25,"oid":99,"type":1])),
+          let target = Remark(Wire(["rpid":28,"root":25,"oid":99,"type":1])),
+          let key = Entry.Key(subject:subject,scope:scope,root:root,target:target),
+          let stale = Entry.Key(subject:subject,scope:HistoryScope(primary:12),root:root,target:target)
+    else { throw Failure("楼层定位样本创建失败") }
+    let read = try Mobile.Read(subject:subject,root:"25",sort:0,scope:scope,version:7,privacy:false)
+    let blank = Wire(["replies":[],"cursor":["is_end":false,"pagination_reply":["next_offset":"next"]]] as [String:Any])
+    let batch = try Mobile.Page(blank,read:read,first:true).batch(blank,read:read,route:.grpc,previous:nil)
+    let start = Mobile.ThreadStart(read:read,batch:batch)
+    guard let cursor = batch.next else { throw Failure("楼层分页样本缺少游标") }
+    var location = Entry()
+    location.enter(key,sort:0,motion:1)
+    guard let run = location.run else { throw Failure("楼层第一次定位失败") }
+    check(location.action(for:key,sort:0,loaded:false,cursor:cursor,start:start) == .stop &&
+          location.reenter(.stop,key:key,sort:0,motion:1,loaded:false,cursor:cursor,start:start) &&
+          !location.accepts(run,motion:1),"用户停止定位使在途回复和等待布局的跳转同时失效")
+    check(location.action(for:key,sort:0,loaded:false,cursor:cursor,start:start) == .follow &&
+          location.reenter(.follow,key:key,sort:0,motion:2,loaded:false,cursor:cursor,start:start) &&
+          location.continuation?.motion == 2 && location.run != run,
+          "用户回到楼层后手动继续会使用新手势和独立的定位任务")
+    location.cancel()
+    location.enter(key,sort:1,motion:3)
+    check(location.run == nil && !location.canResume &&
+          location.action(for:key,sort:1,loaded:false,cursor:nil,start:start) == .restore(0) &&
+          !location.reenter(.follow,key:key,sort:1,motion:3,loaded:false,cursor:cursor,start:start),
+          "切到热度排序不延用时间游标，目标缺失只可以显式切回")
+    check(location.reenter(.restore(0),key:key,sort:1,motion:4,loaded:false,cursor:nil,start:start) &&
+          location.run?.sort == 0 && location.run?.resumed == false && location.run != run,
+          "明确切回时由新排序的第一页启动，旧页面回包不会参与")
+    location.interrupt()
+    var changed = cursor
+    changed["session"] = UUID().uuidString
+    check(location.action(for:key,sort:0,loaded:false,cursor:changed,start:start) == nil &&
+          location.action(for:stale,sort:0,loaded:true,cursor:nil,start:start) == nil &&
+          !location.reenter(.show,key:key,sort:0,motion:4,loaded:false,cursor:cursor,start:start),
+          "重新登录、游标失效或目标已从页面移除后拒绝迟到按钮")
+    location.cancel()
+    check(location.reenter(.show,key:key,sort:1,motion:5,loaded:true,cursor:nil,start:start) &&
+          location.state == .ready && location.continuation == nil &&
+          location.consume(key,sort:1,visible:true) && !location.consume(key,sort:1,visible:true),
+          "已加载回复可在当前排序重新展开且只滚动一次，不启动翻页")
+    let tree = ReplyThreadPolicy.build([.init(id:"26",parent:"25"),.init(id:"28",parent:"26"),
+        .init(id:"30",parent:"25"),.init(id:"31",parent:"30")],root:"25",threaded:true,collapsed:[])
+    let display = ReplyThreadPolicy.display(tree,collapsed:["26","30"],target:key.id)
+    check(display.expanded == ["26"] && display.rows.contains(where:{ $0.id == "28" }) &&
+          !display.rows.contains(where:{ $0.id == "31" }),"重新定位只展开挡住目标的分支")
+    let owner = VideoCommentPolicy.Floor(subject:subject,root:"25",scope:scope)
+    var visit = ReplyThreadPolicy.Visit(owner:owner)
+    let another = VideoCommentPolicy.Floor(subject:subject,root:"32",scope:scope)
+    visit.select(1,for:owner)
+    visit.select(0,for:another)
+    check(visit.owns(owner,privateMode:false) && !visit.owns(another,privateMode:false) &&
+          !visit.owns(owner,privateMode:true) && !visit.owns(.init(subject:subject,root:"25",scope:stale.scope),privateMode:false) &&
+          visit.order == 1,"同次侧栏和弹窗共享排序及草稿归属，其他楼层、无痕、账号切换不能复用")
+    check(visit.firstVisit(key) && !visit.firstVisit(key) && !visit.firstVisit(stale),
+          "横竖屏切换重建相同楼层时不再抢夺阅读位置")
+}
+try checkFloorReturn392()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

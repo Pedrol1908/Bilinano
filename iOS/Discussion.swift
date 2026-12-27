@@ -935,6 +935,15 @@ private struct ReplyPagingTrigger:View {
     }
 }
 
+// The parent holds this only for OpenedThread.id. Changing hosts may
+// recreate the SwiftUI subtree but must not drop the floor's composer.
+@MainActor @Observable final class ReplyThreadVisitMemory {
+    var visit:ReplyThreadPolicy.Visit
+    var text = ""
+    let attachments = PictureDraft()
+    init(_ floor:VideoCommentPolicy.Floor) { visit = .init(owner:floor) }
+}
+
 struct Discussion: View {
     let subject: Subject
     var root: Remark? = nil
@@ -983,6 +992,7 @@ struct Discussion: View {
         let source:VideoCommentPage?
         let route:CommentAnchor?
         let privacy:Bool
+        let memory:ReplyThreadVisitMemory?
     }
     @State private var openedThread:OpenedThread?
     @Environment(\.sideReplyColumn) private var sideReplyColumn
@@ -1002,7 +1012,11 @@ struct Discussion: View {
         }
         editing = false
         if let portrait { portrait.show(item) }
-        else { openedThread = .init(row:item,list:listKey,source:videoPage,route:route,privacy:privateComments) }
+        else {
+            let owner = VideoCommentPolicy.Floor(subject:subject,root:item.id,scope:library.historyScope)
+            let memory = videoPage != nil && videoActions && !privateComments ? ReplyThreadVisitMemory(owner) : nil
+            openedThread = .init(row:item,list:listKey,source:videoPage,route:route,privacy:privateComments,memory:memory)
+        }
     }
     private func ownsThread(_ visit:OpenedThread) -> Bool {
         guard canAct,!picture,openedThread?.id == visit.id,visit.list == listKey,
@@ -1022,11 +1036,13 @@ struct Discussion: View {
             Group {
                 if ownsThread(visit) {
                     if let route = visit.route,let source = visit.source {
-                        LocatedDiscussion(anchor:route,parentComments:source,duration:duration,creator:commentCreator,seek:jump)
+                        LocatedDiscussion(anchor:route,parentComments:source,duration:duration,creator:commentCreator,
+                                          seek:jump,threadMemory:visit.memory)
                     } else {
                         LocatedReplyScroll { viewport in
                             Discussion(subject:subject,root:visit.row,replyViewport:viewport,seek:jump,
-                                duration:duration,commentCreator:commentCreator,parentComments:visit.source)
+                                duration:duration,commentCreator:commentCreator,parentComments:visit.source,
+                                threadMemory:visit.memory)
                         }
                     }
                 }
@@ -1283,6 +1299,12 @@ struct Discussion: View {
     }
     @State private var sentReplies = VideoCommentPolicy.Sent()
     var parentComments:VideoCommentPage? = nil
+    var threadMemory:ReplyThreadVisitMemory? = nil
+    private var floorMemory:ReplyThreadVisitMemory? {
+        guard replyViewport != nil,dialogVisit == nil,let threadMemory,!deletedFloor,
+              threadMemory.visit.owns(floor,privateMode:privateComments) else { return nil }
+        return threadMemory
+    }
     var dialogVisit:VideoConversationPolicy.Visit? = nil
     var dialogCurrent:(() -> Bool)? = nil
     var dialogChange:((VideoConversationPolicy.Change) -> Void)? = nil
@@ -1480,16 +1502,17 @@ struct Discussion: View {
         return initial
     }
     private var sort:Int {
-        videoPage?.current.sort ?? localSort ?? VideoCommentPolicy.defaultSort(thread:root != nil && subject.type == 1)
+        videoPage?.current.sort ?? localSort ?? floorMemory?.visit.order ??
+            VideoCommentPolicy.defaultSort(thread:root != nil && subject.type == 1)
     }
+    private var sortBlocked:Bool { working || !canAct || (canStyleReplies && page.busy && location.run == nil) }
     private var sortBinding:Binding<Int> {
         Binding(get:{ sort },set:{ value in
-            guard !working,canAct,value != sort,!(canStyleReplies && page.busy),
+            guard !sortBlocked,value != sort,
                   VideoCommentPolicy.supports(value,thread:root != nil) else { return }
             if let replyViewport {
                 stopLocating()
                 threadReading = nil
-                if highlighted != nil { removedHighlight = true }
                 replyViewport.reader.scrollTo(ReplyTop.head,anchor:.top)
             }
             if let videoPage { videoPage.select(value) }
@@ -1497,6 +1520,7 @@ struct Discussion: View {
                 // Invalidate requests before SwiftUI starts the next list task.
                 standalone = CursorPage()
                 localSort = value
+                floorMemory?.visit.select(value,for:floor)
             }
         })
     }
@@ -1514,7 +1538,8 @@ struct Discussion: View {
     }
     private var entryKey:VideoCommentPolicy.Entry.Key? {
         guard replyViewport != nil,dialogVisit == nil,let root,let highlighted,
-              !removedHighlight,!confirmed.deleted(root.id),!confirmed.deleted(highlighted.id) else { return nil }
+              !removedHighlight,!removedInFloor.contains(highlighted.id),
+              !confirmed.deleted(root.id),!confirmed.deleted(highlighted.id) else { return nil }
         return .init(subject:subject,scope:library.historyScope,root:root,target:highlighted)
     }
     private var retainedTarget:Remark? {
@@ -1625,6 +1650,10 @@ struct Discussion: View {
         // one-shot request. A finger drag or another sheet wins the race.
         await Task.yield()
         let key = arrival.run.key
+        if !Task.isCancelled,location.run == arrival.run,replyViewport.moving.wrappedValue {
+            stopLocating(keepExcerpt:true)
+            return
+        }
         guard !Task.isCancelled,entryKey == key,ObjectIdentifier(page) == arrival.cursor,let context = foldContext,
               canAct,!picture,replyScene == .active,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
               location.accepts(arrival.run,motion:replyViewport.motion.wrappedValue),!page.busy,
@@ -1634,7 +1663,7 @@ struct Discussion: View {
         flash = key
     }
     private func canLocate(_ run:VideoCommentPolicy.Entry.Run) -> Bool {
-        guard let replyViewport,entryKey == run.key,sort == run.sort,canAct,!picture,
+        guard let replyViewport,!replyViewport.moving.wrappedValue,entryKey == run.key,sort == run.sort,canAct,!picture,
               replyScene == .active,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
               run.key.scope.accepts(library.historyScope,loggedIn:library.account?.id),
               location.accepts(run,motion:replyViewport.motion.wrappedValue) else { return false }
@@ -1820,13 +1849,15 @@ struct Discussion: View {
     @FocusState private var replyEditing:Bool
     @State private var standaloneDraft = ""
     private var draft:String {
-        get { videoPage?.commentDraft ?? standaloneDraft }
+        get { videoPage?.commentDraft ?? floorMemory?.text ?? standaloneDraft }
         nonmutating set {
             if let videoPage { videoPage.commentDraft = newValue }
+            else if let floorMemory { floorMemory.text = newValue }
             else { standaloneDraft = newValue }
         }
     }
-    @State private var pictures = PictureDraft()
+    @State private var localPictures = PictureDraft()
+    private var pictures:PictureDraft { floorMemory?.attachments ?? localPictures }
     @State private var syncDynamic = false
     @State private var publishing:Task<Void,Never>?
     @State private var working = false
@@ -1853,18 +1884,64 @@ struct Discussion: View {
             }
         }
     }
-    private func resumeLocation(_ key:VideoCommentPolicy.Entry.Key) -> some View {
-        Button("继续定位这条回复",systemImage:"scope") {
-            guard let replyViewport,canAct,!picture,replyScene == .active,!privateComments,
-                  !blocksDetailReturn,!library.privacy.locked,!library.showLogin,
-                  entryKey == key,!page.busy,page.started,page.error == nil,readBlock == nil else { return }
-            _ = location.resume(key,sort:sort,motion:replyViewport.motion.wrappedValue)
-        }
-        .accessibilityIdentifier("subreply-resume-location")
-        .disabled(!canAct || picture || privateComments || blocksDetailReturn || page.busy ||
-                  !page.started || page.error != nil || readBlock != nil)
+    private struct LocationControl {
+        let key:VideoCommentPolicy.Entry.Key
+        let action:VideoCommentPolicy.Entry.Return
+        let cursor:ObjectIdentifier
+        let run:VideoCommentPolicy.Entry.Run?
+        let sort:Int
+        let motion,revision:UInt
+        let rules:Data
+        let loaded:Bool
     }
-    @ViewBuilder private func targetPreview(_ row:Remark,filter:LocalCommentFilter) -> some View {
+    private func locationControl(_ shown:[Remark],classified:Bool,filter:LocalCommentFilter) -> LocationControl? {
+        guard let replyViewport,let key = entryKey,let highlighted,canAct,!picture,!privateComments,
+              !library.privacy.locked,!library.showLogin,replyScene == .active,!blocksDetailReturn,
+              key.scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return nil }
+        let loaded = shown.contains { $0.id == key.id }
+        guard let action = location.action(for:key,sort:sort,loaded:loaded,cursor:page.more,start:threadStart) else { return nil }
+        if action != .stop {
+            guard classified,page.started,!page.busy,page.error == nil,readBlock == nil,focusToken == nil,
+                  !filter.blocks(highlighted.content),
+                  loaded || !displayedRows.contains(where:{ $0.id == key.id }) else { return nil }
+        }
+        return .init(key:key,action:action,cursor:ObjectIdentifier(page),run:location.run,sort:sort,
+            motion:replyViewport.motion.wrappedValue,revision:confirmed.revision,rules:commentRules,loaded:loaded)
+    }
+    private func performLocation(_ control:LocationControl) {
+        guard let replyViewport,control.key == entryKey,control.sort == sort,control.cursor == ObjectIdentifier(page),
+              control.run == location.run,control.rules == commentRules,control.revision == confirmed.revision,
+              control.motion == replyViewport.motion.wrappedValue,canAct,!picture,!privateComments,
+              !library.privacy.locked,!library.showLogin,replyScene == .active,!blocksDetailReturn,
+              control.key.scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+        if let parentComments,parentComments.subject != subject || parentComments.session != control.key.scope { return }
+        if control.action == .stop { stopLocating(keepExcerpt:true); return }
+        guard !replyViewport.moving.wrappedValue,!page.busy,page.started,page.error == nil,
+              readBlock == nil,focusToken == nil,
+              control.loaded == displayedRows.contains(where:{ $0.id == control.key.id }) else { return }
+        var next = location
+        guard next.reenter(control.action,key:control.key,sort:sort,motion:control.motion,loaded:control.loaded,
+                           cursor:page.more,start:threadStart) else { return }
+        if case .restore(let order) = control.action {
+            guard !sortBlocked else { return }
+            sortBinding.wrappedValue = order
+        }
+        threadReading = nil
+        initialLocation = nil
+        pageReading = nil
+        flash = nil
+        location = next
+    }
+    @ViewBuilder private func resumeLocation(_ key:VideoCommentPolicy.Entry.Key,control:LocationControl?) -> some View {
+        if let control,control.key == key,control.action != .stop {
+            Button(control.action == .follow ? "继续定位这条回复" : control.action.title,systemImage:"scope") {
+                performLocation(control)
+            }
+            .accessibilityIdentifier("subreply-resume-location")
+            .disabled(replyViewport?.moving.wrappedValue == true)
+        }
+    }
+    @ViewBuilder private func targetPreview(_ row:Remark,filter:LocalCommentFilter,control:LocationControl?) -> some View {
         VStack(alignment:.leading,spacing:8) {
             if location.state == .missing {
                 Label("当前楼层列表未返回这条回复，保留定位内容",systemImage:"info.circle")
@@ -1872,13 +1949,15 @@ struct Discussion: View {
                 HStack {
                     Label("正在定位楼层中的回复",systemImage:"scope").font(.caption).foregroundStyle(.tint)
                     Spacer()
-                    Button("停止定位") { stopLocating(keepExcerpt:true) }
-                        .accessibilityIdentifier("subreply-stop-location")
+                    if let control,control.action == .stop {
+                        Button("停止定位") { performLocation(control) }
+                            .accessibilityIdentifier("subreply-stop-location")
+                    }
                 }
             } else if privateComments,location.canResume {
                 Text("无痕模式下保留已读取的回复").font(.caption).foregroundStyle(.secondary)
             } else if location.canResume,let key = entryKey,!filter.blocks(row.content) {
-                resumeLocation(key)
+                resumeLocation(key,control:control)
             } else {
                 Label("定位到的回复",systemImage:"scope").font(.caption).foregroundStyle(.tint)
             }
@@ -1953,6 +2032,7 @@ struct Discussion: View {
         let owner = pagingOwner
         let moreReplies = pagingWindow(owner,classified:classified,shown:shown,display:display,treeCount:allBranches.count)
         let destination = arrival(display,key:pending)
+        let control = locationControl(shown,classified:classified,filter:filter)
         let back = classified ? threadReturn : nil
         let reading:PageReading? = pageReading.flatMap { snapshot in
             classified && !page.busy && page.items.count > snapshot.count ? snapshot : nil
@@ -2008,7 +2088,7 @@ struct Discussion: View {
                             Text("最热").tag(1); Text("最新").tag(0)
                             if root == nil { Text("回复最多").tag(2) }
                         }
-                    }.pickerStyle(.menu).disabled(working || !canAct || (canStyleReplies && page.busy))
+                    }.pickerStyle(.menu).disabled(sortBlocked)
                     .accessibilityIdentifier("comment-sort")
                 } else {
                     Button("返回楼层") { dismissConversation() }.disabled(working)
@@ -2030,12 +2110,14 @@ struct Discussion: View {
             }
             else if privateComments { Text("无痕模式下仅显示本地已有的对话").font(.footnote).foregroundStyle(.secondary) }
             else if inputDisabled { Text("此对话已关闭回复").font(.footnote).foregroundStyle(.secondary) }
-            if let retained,filter.classified(retained.content,under:root?.id) { targetPreview(retained,filter:filter) }
+            if let retained,filter.classified(retained.content,under:root?.id) {
+                targetPreview(retained,filter:filter,control:control)
+            }
             else if location.canResume,let key = entryKey,location.matches(key,sort:sort),
                     classified,shown.contains(where:{ $0.id == key.id }) {
                 // An in-flight page may have supplied the real row after a drag.
                 // Offer an explicit jump without drawing a second copy of it.
-                resumeLocation(key)
+                resumeLocation(key,control:control)
             }
             if enhanced,!pins.isEmpty,let seek {
                 GroupBox("热评指路速览") {
@@ -2082,6 +2164,15 @@ struct Discussion: View {
             }
         }
         .scrollTargetLayout(isEnabled:videoPage != nil || replyViewport != nil || dialogVisit != nil)
+        .toolbar {
+            if let control {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button(control.action.title) { performLocation(control) }
+                        .disabled(control.action != .stop && replyViewport?.moving.wrappedValue == true)
+                        .accessibilityIdentifier("subreply-location-control")
+                }
+            }
+        }
         .preference(key:DetailCommentSuppression.self,value:blocksDetailReturn)
         .preference(key:SideReplyContent.self,value:inlineFloor)
         .background {
@@ -2141,6 +2232,9 @@ struct Discussion: View {
             if next != requestedStyle { finishStyle() }
         }
         .onChange(of:foldContext) { _,context in folds.retain(context) }
+        .onChange(of:entryKey) { _,key in
+            if key == nil { stopLocating() }
+        }
         .onDisappear {
             stopLocating(keepExcerpt:true)
             if focusToken != nil { finishStyle() }
@@ -2160,6 +2254,10 @@ struct Discussion: View {
             let sameEntry = entry != nil && location.key == entry
             folds.retain(foldContext)
             location.enter(entry,sort:sort,motion:replyViewport?.motion.wrappedValue ?? 0)
+            if !sameEntry,let entry,let floorMemory,!floorMemory.visit.firstVisit(entry) {
+                // A layout transition is not a second request to scroll.
+                location.interrupt()
+            }
             if sameEntry,standalone.started { return }
             childHeader = nil
             if focusToken != nil { finishStyle() }

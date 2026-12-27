@@ -2,6 +2,26 @@
 import Foundation
 
 enum ReplyThreadPolicy {
+    // A single open floor may move between a sheet and the tablet column.
+    // The text and photos stay in the UI. Only read state is carried here.
+    struct Visit {
+        let owner:VideoCommentPolicy.Floor
+        private(set) var order:Int?
+        private var routed:VideoCommentPolicy.Entry.Key?
+        init(owner:VideoCommentPolicy.Floor) { self.owner = owner }
+        func owns(_ floor:VideoCommentPolicy.Floor?,privateMode:Bool) -> Bool {
+            !privateMode && owner == floor
+        }
+        mutating func select(_ sort:Int,for floor:VideoCommentPolicy.Floor?) {
+            if floor == owner,VideoCommentPolicy.supports(sort,thread:true) { order = sort }
+        }
+        mutating func firstVisit(_ key:VideoCommentPolicy.Entry.Key) -> Bool {
+            guard key.subject == owner.subject,key.root == owner.root,key.scope == owner.scope,
+                  routed != key else { return false }
+            routed = key
+            return true
+        }
+    }
     static func inline(wide:Bool,section:Int,hasPane:Bool,hasList:Bool) -> Bool {
         wide && section == 1 && hasPane && hasList
     }

@@ -4812,5 +4812,15 @@
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/PortraitPageSupplementUiTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicyTest.kt"
+  ],
+  "Discussion.swift LocatedDiscussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRows.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplySheet.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt"
   ]
 }

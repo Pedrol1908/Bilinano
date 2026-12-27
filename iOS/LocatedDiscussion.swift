@@ -8,6 +8,7 @@ struct LocatedDiscussion:View {
     var creator = 0
     var filter:LocalCommentFilter? = nil
     var seek:((Double) -> Void)? = nil
+    var threadMemory:ReplyThreadVisitMemory? = nil
     @AppStorage(LocalCommentRules.storage) private var rules = Data()
     @AppStorage("privateMode") private var privacy = false
     @Environment(Library.self) private var library
@@ -51,7 +52,7 @@ struct LocatedDiscussion:View {
                     LocatedReplyScroll { viewport in
                         Discussion(subject:anchor.subject,root:root,highlighted:result.highlighted,replyViewport:viewport,
                                    threadStart:result.first,seek:seek,duration:duration,commentCreator:creator,
-                                   parentComments:parentComments)
+                                   parentComments:parentComments,threadMemory:threadMemory)
                     }.id(request)
                 } else if let single = result.highlighted,let parentComments,let seek,
                           let partial = VideoConversationPolicy.Partial(route:anchor,scope:request.scope,target:single) {
