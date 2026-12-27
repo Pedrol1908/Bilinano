@@ -1231,7 +1231,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     // Capture the observed reference when the enclosing SwiftUI body is
     // evaluated so AVKit is rebound when recovery replaces a failed player.
     private var exitSelection = PlaybackExitSelection()
-    private var automaticPicture:Bool { !engine.dlna.active && !engine.dlna.busy && engine.sessionExit(exitSelection.value).automaticPicture }
+    private var automaticPicture:Bool { engine.automaticPicture(exitSelection.value) }
     private let activePlayer:AVPlayer
     // Observe settings changes even when the player's identity is stable.
     private let enhancementRevision:UInt

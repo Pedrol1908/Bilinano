@@ -1,6 +1,20 @@
 // GPL-3.0 · MiniPlayerManager, MiniPlayerOverlayLayout/Position/ChromePolicy.
 import Foundation
 
+// An explicit PiP launch belongs to one host and one pair of AVPlayerItems.
+// AVKit may prepare a new layer while a seek or the first frame is pending.
+struct PictureLaunch:Equatable,Sendable {
+    let session,pair:UUID
+    enum Step:Equatable { case wait,start,discard }
+    func step(current:Self?,seeking:Bool,ready:Bool,rendered:Bool,possible:Bool) -> Step {
+        guard current == self else { return .discard }
+        return !seeking && ready && rendered && possible ? .start : .wait
+    }
+    static func automatic(enabled:Bool,active:Bool,playing:Bool,frame:Bool,live:Bool) -> Bool {
+        enabled && active && playing && (live || frame)
+    }
+}
+
 enum MiniPlayerMode: Int, CaseIterable {
     case off, inApp, system, both
     var title:String { ["默认","应用内小窗","桌面画中画","小窗和画中画"][rawValue] }

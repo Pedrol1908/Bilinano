@@ -429,6 +429,7 @@ ports["ChapterPolicy.swift ChapterControls.swift Transport.swift Preferences.swi
 ports["DashPolicy.swift PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel QualityManager VideoResponse VideoDetailOverlayHost"
 ports["PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift PlaybackUI.swift ShortVideo.swift Transport.swift"] = "PortraitVideoPager PortraitMainPlayerSyncPolicy PortraitProgressSyncPolicy PlaylistManager PlaybackCompletionPolicy PortraitPlaybackAdvancePolicy"
 ports["ChapterPolicy.swift ChapterControls.swift Transport.swift FullscreenTools.swift PlaybackUI.swift ShortVideo.swift Preferences.swift"] = "VideoPlayerSection VideoPlayerSectionPolicy VideoPlayerGestureFeedback SettingsManager BangumiPlayerComponents OfflineVideoPlayerScreen PortraitVideoPager"
+ports["MiniPlayerPolicy.swift SystemPicture.swift Transport.swift ChapterControls.swift PlaybackUI.swift"] = "MiniPlayerManager VideoDetailPlatformEffectsHost PlayerPipEntryAction"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -436,6 +437,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "MiniPlayerPolicy.swift SystemPicture.swift Transport.swift ChapterControls.swift PlaybackUI.swift": ["BackgroundPlaybackPolicyTest", "PlayerPipEntryActionTest", "VideoDetailPipParamsPolicyTest"],
     "ChapterPolicy.swift ChapterControls.swift Transport.swift FullscreenTools.swift PlaybackUI.swift ShortVideo.swift Preferences.swift": ["VideoPlayerSectionPolicyTest", "LongPressSpeedHintClosePolicyTest", "LongPressSpeedHintSettingsPolicyTest"],
     "PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift PlaybackUI.swift ShortVideo.swift Transport.swift": ["PortraitVideoPagerPolicyTest", "PortraitMainPlayerSyncPolicyTest", "PortraitProgressSyncPolicyTest", "PlaylistManagerShufflePolicyTest", "PlaybackCompletionPolicyTest", "PortraitPlaybackAdvancePolicyTest"],
     "DashPolicy.swift PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift": ["VideoLoadRequestPolicyTest", "QualityManagerDeviceCapabilityTest", "BangumiPlayUrlResponseParsingTest", "PlaybackQualityDiscoveryTest"],

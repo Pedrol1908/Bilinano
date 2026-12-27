@@ -185,10 +185,27 @@ private final class StereoTap {
               !library.privacy.locked,!audioOnly,!usingProjection,!player.isExternalPlaybackActive else { return false }
         return true
     }
+    var pictureLaunch:PictureLaunch? {
+        guard validPictureOwner,ready,error == nil,!dlna.active,!dlna.busy,!interruption.active,
+              displacedIntent == nil,!storySwitching,storyPrompt == nil,!checkingMP4,!changingLanguage,
+              let main = player.currentItem,main.status != .failed,sound.currentItem?.status != .failed
+        else { return nil }
+        return PictureLaunch(session:iteration,pair:failurePair)
+    }
+    func automaticPicture(_ behavior:PlaybackExitBehavior) -> Bool {
+        PictureLaunch.automatic(enabled:sessionExit(behavior).automaticPicture,
+            active:pictureLaunch != nil && !requestingPicture && !inPictureInPicture,
+            playing:playing && player.timeControlStatus == .playing,frame:firstFrame,live:live)
+    }
     var canRequestPicture:Bool {
-        guard !requestingPicture,!inPictureInPicture,ready,error == nil,!audioOnly,!dlna.active,!dlna.busy,
-              !storySwitching,storyPrompt == nil,!controlsLocked,validPictureOwner else { return false }
+        guard !requestingPicture,!inPictureInPicture,!controlsLocked,pictureLaunch != nil else { return false }
         return AVPictureInPictureController.isPictureInPictureSupported()
+    }
+    func pictureStep(_ launch:PictureLaunch,rendered:Bool,possible:Bool) -> PictureLaunch.Step {
+        let audioReady = sound.currentItem == nil || sound.currentItem?.status == .readyToPlay
+        return launch.step(current:pictureLaunch,seeking:pendingSeek != nil || audioSeek != nil,
+            ready:!busy && player.currentItem?.status == .readyToPlay && audioReady,
+            rendered:rendered,possible:possible)
     }
     private var backgroundChoices = PlayerBackgroundChoices()
     @ObservationIgnored private var windowPause = PlaybackLifetimePolicy()
@@ -312,7 +329,10 @@ private final class StereoTap {
         driver.start()
     }
     func pictureRequestStarted(_ driver:SystemPicture) {
-        if driver === pictureDriver { requestingPicture = false }
+        if driver === pictureDriver {
+            requestingPicture = false
+            clearScreenMove()
+        }
     }
     func pictureRequestEnded(_ driver:SystemPicture,from controller:AVPlayerViewController?,failed:Bool) {
         guard driver === pictureDriver else { return }
@@ -419,6 +439,7 @@ private final class StereoTap {
         if let previous = library.pictureOwner,previous.delegate.engine !== self {
             previous.delegate.engine.stop()
         }
+        clearScreenMove()
         library.pictureOwner = PictureSession(controller:controller,delegate:delegate)
         inPictureInPicture = true
         applyExitBehavior(.read())
@@ -1206,7 +1227,7 @@ private final class StereoTap {
     }
 
     private var canStartTrackChange:Bool {
-        choosingCDN == nil && pendingSeek == nil && audioSeek == nil &&
+        !requestingPicture && !inPictureInPicture && choosingCDN == nil && pendingSeek == nil && audioSeek == nil &&
         qualitySwitch.pending == nil && audioSwitch.pending == nil
     }
     private var canReplaceCDN:Bool {

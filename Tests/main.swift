@@ -14704,5 +14704,24 @@ private func checkSpeedGuide957() throws {
 }
 try checkSpeedGuide957()
 
+
+do {
+    let id = PictureLaunch(session:UUID(),pair:UUID())
+    func step(_ current:PictureLaunch?,_ seek:Bool = false,_ ready:Bool = true,
+              _ rendered:Bool = true,_ possible:Bool = true) -> PictureLaunch.Step {
+        id.step(current:current,seeking:seek,ready:ready,rendered:rendered,possible:possible)
+    }
+    check(step(id) == .start,"manual PiP permits a paused ready picture")
+    check(step(id,true) == .wait && step(id,false,false) == .wait,"do not show a pre-seek frame or partially ready tracks")
+    check(step(id,false,true,false) == .wait && step(id,false,true,true,false) == .wait,"wait for the visible AVKit layer and system readiness")
+    check(step(nil) == .discard && step(.init(session:id.session,pair:UUID())) == .discard &&
+          step(.init(session:UUID(),pair:id.pair)) == .discard,"PiP launch is scoped to the same session and items")
+    check(!PictureLaunch.automatic(enabled:true,active:true,playing:false,frame:true,live:false) &&
+          !PictureLaunch.automatic(enabled:true,active:true,playing:true,frame:false,live:false),"automatic PiP waits for active playback and a frame")
+    check(PictureLaunch.automatic(enabled:true,active:true,playing:true,frame:false,live:true) &&
+          !PictureLaunch.automatic(enabled:false,active:true,playing:true,frame:true,live:true) &&
+          !PictureLaunch.automatic(enabled:true,active:false,playing:true,frame:true,live:false),"live PiP uses its own frame path but honors all session gates")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

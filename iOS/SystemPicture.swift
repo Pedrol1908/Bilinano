@@ -12,6 +12,8 @@ import UIKit
 @MainActor final class SystemPicture:NSObject, @preconcurrency AVPictureInPictureControllerDelegate {
     private weak var engine:Transport?
     private weak var host:AVPlayerViewController?
+    private let launch:PictureLaunch
+    private weak var videoItem:AVPlayerItem?
     private let output:PictureOutput
     private let controller:AVPictureInPictureController
     private var pending:Task<Void,Never>?
@@ -19,7 +21,8 @@ import UIKit
     private var attached = false
 
     init?(engine:Transport,host:AVPlayerViewController) {
-        guard let container = host.contentOverlayView,host.viewIfLoaded?.window != nil,
+        guard let launch = engine.pictureLaunch,let item = engine.player.currentItem,
+              let container = host.contentOverlayView,host.viewIfLoaded?.window != nil,
               container.bounds.width > 0,container.bounds.height > 0 else { return nil }
         let output = PictureOutput(frame:container.bounds)
         output.autoresizingMask = [.flexibleWidth,.flexibleHeight]
@@ -29,6 +32,8 @@ import UIKit
         output.video.player = engine.player
         guard let control = AVPictureInPictureController(playerLayer:output.video) else { return nil }
         self.engine = engine
+        self.launch = launch
+        self.videoItem = item
         self.host = host
         self.output = output
         controller = control
@@ -46,7 +51,15 @@ import UIKit
                       let host = self.host,let engine = self.engine,engine.ownsDisplay(host),
                       host.player === self.output.video.player,host.player === engine.player,
                       self.output.window != nil else { self?.failed(); return }
-                if self.output.video.isReadyForDisplay,self.controller.isPictureInPicturePossible {
+                guard self.videoItem != nil,self.videoItem === engine.player.currentItem else {
+                    self.superseded()
+                    return
+                }
+                switch engine.pictureStep(self.launch,rendered:self.output.video.isReadyForDisplay,
+                                          possible:self.controller.isPictureInPicturePossible) {
+                case .discard: self.superseded(); return
+                case .wait: break
+                case .start:
                     self.controller.startPictureInPicture()
                     do { try await Task.sleep(for:.seconds(4)) } catch { return }
                     if !self.began { self.failed() }
@@ -68,18 +81,28 @@ import UIKit
         output.removeFromSuperview()
         if let host,engine?.ownsDisplay(host) == true { host.allowsPictureInPicturePlayback = true }
     }
+    private func superseded() {
+        guard attached else { return }
+        engine?.pictureRequestEnded(self,from:host,failed:false)
+    }
     private func failed() {
         guard attached else { return }
+        guard engine?.pictureLaunch == launch,videoItem != nil,
+              engine?.player.currentItem === videoItem else { superseded(); return }
         engine?.pictureRequestEnded(self,from:host,failed:true)
     }
     func pictureInPictureControllerWillStartPictureInPicture(_ controller:AVPictureInPictureController) {
         guard attached,let host,let delegate = host.delegate as? NativePlayer.Coordinator,
               let engine,engine.ownsDisplay(host) else { failed(); return }
+        guard videoItem != nil,engine.player.currentItem === videoItem,
+              engine.pictureLaunch == launch else { superseded(); return }
         engine.beginPicture(host,delegate:delegate)
         if !engine.inPictureInPicture { failed() }
     }
     func pictureInPictureControllerDidStartPictureInPicture(_ controller:AVPictureInPictureController) {
         guard attached else { return }
+        guard videoItem != nil,engine?.player.currentItem === videoItem,
+              engine?.pictureLaunch == launch,engine?.inPictureInPicture == true else { superseded(); return }
         began = true
         pending?.cancel()
         pending = nil

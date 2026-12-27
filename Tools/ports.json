@@ -3044,5 +3044,13 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/LongPressSpeedHintClosePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/store/LongPressSpeedHintSettingsPolicyTest.kt"
+  ],
+  "MiniPlayerPolicy.swift SystemPicture.swift Transport.swift ChapterControls.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryAction.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlatformEffectsHost.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryActionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailPipParamsPolicyTest.kt"
   ]
 }

@@ -2471,7 +2471,7 @@ struct DetailPlayer: View {
     @State private var miniRequest:Bool?
     private var exitSelection = PlaybackExitSelection()
     private var preferPicture:Bool {
-        exitSelection.value.miniMode.preferSystem(supported:engine.canRequestPicture)
+        engine.sessionExit(exitSelection.value).miniMode.preferSystem(supported:engine.canRequestPicture)
     }
     private func requestWindow() {
         if preferPicture { engine.requestPicture() }
