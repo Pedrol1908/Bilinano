@@ -453,6 +453,7 @@ ports["PlayerCastContinuationPolicy.swift Transport.swift"] = "VideoPlayerOverla
 ports["LiveProtocol.swift LiveChat.swift PlaybackUI.swift ChapterControls.swift PlayerTools.swift DanmakuRenderView.swift LiveBulletDisplay.swift"] = "LiveRealtimeMessagePolicy LivePlayerViewModel LiveRoomPreferences LiveDanmakuSettingsPolicy LiveDanmakuAdvancedSettings LiveDanmakuRenderPolicy LiveDanmakuOverlay DanmakuAdaptiveContrastPolicy DanmakuModels SettingsManager"
 ports["CompanionChatPolicy.swift CompanionModel.swift VideoCompanion.swift"] = "AiModelConfigStore VideoFreeAiChatController VideoFreeAiChatSheet"
 ports["FullscreenTools.swift ChapterPolicy.swift"] = "ChapterListPanel VideoPlayerSectionPolicy"
+ports["MiniFullscreenRotationPolicy.swift Transport.swift PlaybackUI.swift ChapterControls.swift"] = "PlayerAutoRotateObserver VideoDetailPlatformPolicy VideoDetailStateHolderSections"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -460,6 +461,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "MiniFullscreenRotationPolicy.swift Transport.swift PlaybackUI.swift ChapterControls.swift": ["VideoDetailFullscreenOrientationPolicyTest", "VideoDetailLayoutModePolicyTest", "PlayerRotationSensitivityTest"],
     "FullscreenTools.swift ChapterPolicy.swift": ["VideoPlayerSectionPolicyTest", "VideoProgressScrubbingPolicyTest"],
     "CompanionChatPolicy.swift CompanionModel.swift VideoCompanion.swift": ["AiSessionGuardTest", "VideoFreeAiChatPolicyTest"],
     "LiveProtocol.swift LiveChat.swift PlaybackUI.swift ChapterControls.swift PlayerTools.swift DanmakuRenderView.swift LiveBulletDisplay.swift": ["LiveRealtimeMessagePolicyTest", "LiveDanmakuRenderPolicyTest", "DanmakuAdaptiveContrastPolicyTest"],

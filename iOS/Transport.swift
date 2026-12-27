@@ -164,15 +164,23 @@ private final class StereoTap {
         let delegate:NativePlayer.Coordinator
     }
     @ObservationIgnored var seat = VideoSeat()
-    var rotationScene:UIWindowScene? {
-        guard seat.ownsDetail,let display,display.player === player,
-              let scene = display.viewIfLoaded?.window?.windowScene,
-              scene.activationState == .foregroundActive,scene.traitCollection.userInterfaceIdiom == .phone,
-              PlayerRotation.wholeWindow(scene.coordinateSpace.bounds.size,screen:scene.screen.bounds.size)
+    var rotationHost:(scene:UIWindowScene,source:PlayerRotation.Source)? {
+        guard seat.ownsDetail,let detail = seat.detail,let display,display.player === player,
+              let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              owner == library.account?.id,historyScope == library.historyScope,
+              !controlsLocked,ready,error == nil,!audioOnly,!live,!portraitPager,
+              let window = display.viewIfLoaded?.window,let scene = window.windowScene,
+              scene.traitCollection.userInterfaceIdiom == .phone,
+              PlayerRotation.wholeWindow(scene.coordinateSpace.bounds.size,screen:scene.screen.bounds.size),
+              let origin = PlayerRotation.Source(detail:detail,playback:iteration,route:outputRevision,
+                  window:ObjectIdentifier(window),foreground:scene.activationState == .foregroundActive,
+                  focused:window.isKeyWindow,picture:requestingPicture || inPictureInPicture || detachedPicture,
+                  receiver:usingProjection || player.isExternalPlaybackActive || dlna.active || dlna.busy,
+                  interrupted:interruption.active || displacedIntent != nil)
         else { return nil }
-        return scene
+        return (scene,origin)
     }
-    @ObservationIgnored var sensorLandscape:UIInterfaceOrientationMask?
+    @ObservationIgnored var sensorLandscape:(mask:UIInterfaceOrientationMask,source:PlayerRotation.Source)?
     var miniPlaybackScene:UIWindowScene? {
         guard seat.floating != nil,let display,display.player === player else { return nil }
         return display.viewIfLoaded?.window?.windowScene

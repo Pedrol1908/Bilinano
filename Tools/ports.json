@@ -3309,5 +3309,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ChapterListPanel.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt"
+  ],
+  "MiniFullscreenRotationPolicy.swift Transport.swift PlaybackUI.swift ChapterControls.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlatformPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailStateHolderSections.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerAutoRotateObserver.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailFullscreenOrientationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailLayoutModePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSensitivityTest.kt"
   ]
 }

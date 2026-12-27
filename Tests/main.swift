@@ -15936,5 +15936,45 @@ private func checkNativeChapterList701() {
 }
 checkNativeChapterList701()
 
+
+
+func checkRoutePictureRotation98x() {
+    typealias Source = PlayerRotation.Source
+    final class Window {}
+    let first = Window(),second = Window()
+    let detail = UUID(),player = UUID(),output = UUID()
+    func owner(foreground:Bool = true,focused:Bool = true,pip:Bool = false,
+               receiver:Bool = false,interrupted:Bool = false,window:Window? = nil,
+               page:UUID? = nil,playback:UUID? = nil,route:UUID? = nil) -> Source? {
+        Source(detail:page ?? detail,playback:playback ?? player,route:route ?? output,
+               window:ObjectIdentifier(window ?? first),foreground:foreground,focused:focused,
+               picture:pip,receiver:receiver,interrupted:interrupted)
+    }
+    let original = owner()
+    check(original != nil && original == owner(),"自动横屏仅跟随当前窗口")
+    check(owner(foreground:false) == nil && owner(focused:false) == nil,"后台与失焦窗口不请求旋转")
+    check(owner(pip:true) == nil && owner(receiver:true) == nil && owner(interrupted:true) == nil,"画中画、外部输出或中断时暂停旋转")
+    check(owner(window:second) != original && owner(page:UUID()) != original,"迟到的方向不能用于新页面或窗口")
+    check(owner(playback:UUID()) != original && owner(route:UUID()) != original,"换片或切换输出后旧方向失效")
+    var intent = PlayerRotation()
+    check(intent.update(90,expanded:false,hold:false,sensitivity:.standard,now:1) == .topRight,"初次横屏")
+    check(intent.update(0,expanded:true,hold:false,sensitivity:.standard,now:1.1) == nil,"连续观察时保留横竖屏防抖")
+    intent.restartObservation()
+    check(intent.update(0,expanded:true,hold:false,sensitivity:.standard,now:1.2) == .upright,"画中画返回后清除旧横屏时间")
+    intent.restartObservation()
+    check(intent.update(270,expanded:false,hold:false,sensitivity:.standard,now:1.3) == .topLeft,"重新聚焦后清除旧竖屏时间")
+    intent.restartObservation()
+    check(intent.update(270,expanded:true,hold:false,sensitivity:.standard,now:2) == .topLeft,"恢复后重新确认当前横屏方向")
+    intent.manual(expanding:false)
+    intent.restartObservation()
+    check(intent.update(90,expanded:false,hold:false,sensitivity:.standard,now:3) == nil,"中断不能清除手动退出全屏的竖屏保持")
+    _ = intent.update(0,expanded:false,hold:false,sensitivity:.standard,now:4)
+    check(intent.update(90,expanded:false,hold:false,sensitivity:.standard,now:5) == .topRight,"回正后再次允许自动横屏")
+    intent.manual(expanding:true)
+    intent.restartObservation()
+    check(intent.update(0,expanded:true,hold:false,sensitivity:.standard,now:6) == nil,"重新聚焦不立即退出手动全屏")
+}
+checkRoutePictureRotation98x()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

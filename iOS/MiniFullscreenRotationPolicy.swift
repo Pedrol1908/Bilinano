@@ -66,6 +66,27 @@ struct PlayerRotation:Equatable,Sendable {
         return !(a + 4 < x && a < x * 0.94 || b + 4 < y && b < y * 0.94)
     }
 
+    // The sensor and the deferred UIKit orientation request share this
+    // identity. It contains neither a device name nor a persistent route ID.
+    struct Source:Equatable,Sendable {
+        let detail,playback,route:UUID
+        let window:ObjectIdentifier
+        init?(detail:UUID,playback:UUID,route:UUID,window:ObjectIdentifier,
+              foreground:Bool,focused:Bool,picture:Bool,receiver:Bool,interrupted:Bool) {
+            guard foreground,focused,!picture,!receiver,!interrupted else { return nil }
+            self.detail = detail
+            self.playback = playback
+            self.route = route
+            self.window = window
+        }
+    }
+
+    // PhoneAutoRotateSensorEffect retires both settle timestamps when
+    // observation stops. Manual portrait / fullscreen holds live separately.
+    mutating func restartObservation() {
+        last = nil
+        appliedAt = nil
+    }
     private var waitForUpright = false
     private var waitForLandscape = false
     private var last:Target?

@@ -1795,6 +1795,8 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var rotationID = UUID()
         private var expansionID = UUID()
         private func orient(_ controller:AVPlayerViewController,direction:Int,portrait:Bool) {
+            let sample = engine.sensorLandscape
+            engine.sensorLandscape = nil
             let ticket = UUID()
             rotationID = ticket
             // The mini overlay has already requested this rotation. A denied
@@ -1811,8 +1813,14 @@ struct NativePlayer: UIViewControllerRepresentable {
             let previous = scene.effectiveGeometry.interfaceOrientation
             guard previous.isLandscape || previous.isPortrait else { return }
             let wantPortrait = request == .vertical
-            let exact = wantPortrait ? nil : engine.sensorLandscape
-            engine.sensorLandscape = nil
+            // setExpanded applies on a later main-actor turn. A PiP launch,
+            // call or route change must not rotate a newly focused window.
+            // Manual fullscreen and mini-player transitions keep their policy.
+            if let sample {
+                guard !wantPortrait,let current = engine.rotationHost,
+                      current.scene === scene,current.source == sample.source else { return }
+            }
+            let exact = sample?.mask
             if let exact,previous.isLandscape {
                 expandedScene = scene
                 restoreMask = .portrait

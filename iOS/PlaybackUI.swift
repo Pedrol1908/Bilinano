@@ -2642,17 +2642,34 @@ struct DetailPlayer: View {
         let sensor = CMMotionManager()
         guard sensor.isAccelerometerAvailable else { return }
         sensor.accelerometerUpdateInterval = 0.1
-        sensor.startAccelerometerUpdates()
         defer { sensor.stopAccelerometerUpdates() }
+        var observing:PlayerRotation.Source?
         var lastSample:TimeInterval = -1
         while !Task.isCancelled {
             do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
-            guard !Task.isCancelled,canObserveRotation else { return }
-            guard let scene = engine.rotationScene,engine.seat.detail == token,
-                  expanded == engine.inFullScreen,!inlineReturn.consumesBack,
+            guard !Task.isCancelled else { return }
+            // UIKit window focus, AVPlayer external playback and audio
+            // interruptions can all change without a SwiftUI task restart.
+            guard canObserveRotation,let host = engine.rotationHost,host.source.detail == token else {
+                if observing != nil { sensor.stopAccelerometerUpdates(); observing = nil }
+                continue
+            }
+            if observing != host.source {
+                if observing != nil { sensor.stopAccelerometerUpdates() }
+                observing = host.source
+                var fresh = rotationIntent
+                fresh.restartObservation()
+                if fresh != rotationIntent { rotationIntent = fresh }
+                // CMLogItem.timestamp and systemUptime use seconds since boot.
+                // Discard cached samples from before the new focus interval.
+                lastSample = ProcessInfo.processInfo.systemUptime
+                sensor.startAccelerometerUpdates()
+                continue
+            }
+            guard expanded == engine.inFullScreen,!inlineReturn.consumesBack,
                   engine.dragPreview == nil,!engine.heldRate.pressing,!engine.storySwitching,engine.storyPrompt == nil,
-                  !engine.player.isExternalPlaybackActive,let sample = sensor.accelerometerData,
-                  sample.timestamp > lastSample else { continue }
+                  let sample = sensor.accelerometerData,sample.timestamp > lastSample else { continue }
+            let scene = host.scene
             lastSample = sample.timestamp
             let g = sample.acceleration
             guard let degrees = PlayerRotation.degrees(x:g.x,y:g.y,z:g.z) else { continue }
@@ -2668,7 +2685,7 @@ struct DetailPlayer: View {
                 if expanded {
                     scene.requestGeometryUpdate(.iOS(interfaceOrientations:side)) { _ in }
                 } else {
-                    engine.sensorLandscape = side
+                    engine.sensorLandscape = (side,host.source)
                     requestExpansion(true,sensor:true)
                 }
             }
