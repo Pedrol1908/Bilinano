@@ -135,6 +135,30 @@ struct PictureHandoff:Equatable,Sendable {
     }
 }
 
+// A system restore owns one reply even when SwiftUI has to move its
+// destination between windows. Only the presentation token may be replaced.
+struct PictureRestoreRequest:Equatable,Sendable {
+    let id = UUID()
+    private(set) var target:PictureHandoff.Destination
+    init(_ target:PictureHandoff.Destination) { self.target = target }
+
+    mutating func move(from old:UUID,to next:UUID,current:PictureHandoff.Destination?) -> Bool {
+        guard old != next,target.detail == old,target == current else { return false }
+        target = .init(claim:target.claim,detail:next,output:target.output,media:target.media,scope:target.scope)
+        return true
+    }
+    func matches(_ current:PictureHandoff.Destination?,reply:UUID) -> Bool {
+        reply == id && current == target
+    }
+}
+
+extension MiniWindowRouting {
+    func presents(_ session:UUID,in scene:String) -> Bool {
+        guard let owner else { return false }
+        return owns(owner,session:session) && belongs(owner,scene:scene)
+    }
+}
+
 extension PictureHandoff.Destination {
     init(claim:UUID,detail:UUID,output:PictureLaunch,media:String,scope:HistoryScope) {
         self.init(claim:claim,host:.detail(detail),output:output,media:media,scope:scope)
@@ -295,6 +319,12 @@ struct PlayerBackgroundChoices {
 // Only the session that handed off its output can re-open a detached detail.
 enum PictureReturn {
     case refuse, keep, rebuild
+    static func ownsRestoredDetail(samePlayer:Bool,seat:UUID?,detail:UUID,claim:UUID?) -> Bool {
+        samePlayer && seat == detail && claim != nil
+    }
+    static func retainAfterStop(owned:Bool,pending:Bool,claim:UUID?,activeClaim:UUID?,routed:Bool) -> Bool {
+        owned && !pending && claim != nil && claim == activeClaim && routed
+    }
     static func pauseAfterFailure(backgrounded:Bool,background:Bool,stop:Bool) -> Bool {
         backgrounded && (!background || stop)
     }

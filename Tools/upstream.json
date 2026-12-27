@@ -880,6 +880,7 @@
     "app/src/main/java/com/android/purebilibili/navigation3/SharedContainerFreeDragPhysics.kt": "4de108c5744e8a02ff220374176a069a2f904767f3cf23c03d51c95a8f9a9238",
     "app/src/main/java/com/android/purebilibili/navigation3/VideoDetailFreeDragReturn.kt": "4ecbb138917afebf15fe77f151f580eba7281e0efd097cb90db19209d7725a7c",
     "app/src/main/res/mipmap-xxxhdpi/ic_launcher_bilipai_foreground.png": "e8ed4fabc1ea58243db87950b4870eaddcaf584e7751395f554bc704168b5608",
+    "app/src/test/java/com/android/purebilibili/MainActivityAudioModePipPolicyTest.kt": "a66b4f8e45092970b5fd408c9a10f02c89a7b68a17f596d37a973adae0fa9478",
     "app/src/test/java/com/android/purebilibili/MainActivityPipRenderPolicyTest.kt": "bcdbb52c1b13a99d5857372b1025196dd9b7f07256fa8850982d4d8282fbaa76",
     "app/src/test/java/com/android/purebilibili/core/ai/AiModelEndpointAndImportTest.kt": "227952f6102aaadfcc7926be6f3313c8d4b8081414324dcb44ef28d00cd61ce4",
     "app/src/test/java/com/android/purebilibili/core/ai/AiModelNativeSpecTest.kt": "a416dd110216918cf66c381443935fc673501fae230c27f6bd982b8653db6e8d",

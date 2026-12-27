@@ -81,19 +81,35 @@ private struct Shelf: Codable {
         if let scene = engine.miniSceneID { return miniWindows.belongs(id,scene:scene) }
         return miniWindows.front == id
     }
+    func attachMiniWindow(_ id:UUID,scene:String,foreground:Bool,key:Bool) {
+        let previous = miniWindows.owner
+        miniWindows.attach(id,scene:scene,foreground:foreground,key:key)
+        // A new root in the same scene can mount before the old one disappears.
+        if previous != nil,previous != miniWindows.owner { moveResumedWindow() }
+    }
     func disconnectMiniWindow(_ scene:String) {
         let previous = miniWindows.owner
         let retired = miniWindows.scene(previous) == scene
         miniWindows.disconnect(scene)
-        guard retired,let current = resumedVideo,let host = miniWindows.owner,previous != host,
-              miniWindows.owns(host,session:current.session.id) else { return }
+        if retired,previous != miniWindows.owner { moveResumedWindow() }
+    }
+    private func moveResumedWindow() {
+        guard let current = resumedVideo else { return }
         let engine = current.session.engine
-        // AVKit's restore callbacks retain their own claim. Otherwise give
-        // the new detail a fresh token before the old view can disappear.
-        guard !engine.inPictureInPicture,!engine.requestingPicture,pictureOwner == nil else { return }
         guard engine.seat.detail == current.id,activeVideo === engine,let media = engine.source,
-              current.session.scope == historyScope,!privacy.locked else { resumedVideo = nil; return }
-        let next = MiniResume(session:current.session,media:media,expanded:current.expanded)
+              current.session.scope == historyScope,!privacy.locked else {
+            if current.pictureClaim != nil || pictureOwner == nil { resumedVideo = nil }
+            return
+        }
+        let next = MiniResume(session:current.session,media:media,expanded:current.expanded,
+                              pictureClaim:current.pictureClaim)
+        if engine.inPictureInPicture || engine.requestingPicture || pictureOwner != nil {
+            // Even with no replacement window yet, revoke the retiring
+            // detail's seat now. The existing AVKit timeout still applies.
+            guard engine.movePictureRestore(current,to:next) else { return }
+        } else {
+            guard let host = miniWindows.owner,miniWindows.owns(host,session:current.session.id) else { return }
+        }
         engine.seat.enter(next.id)
         resumedVideo = next
     }

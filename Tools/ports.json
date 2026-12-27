@@ -4501,5 +4501,12 @@
     "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt"
+  ],
+  "MiniPlayerPolicy.swift MiniPlayer.swift Library.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/MainActivity.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/test/java/com/android/purebilibili/MainActivityAudioModePipPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerManagerLeakCleanupTest.kt"
   ]
 }

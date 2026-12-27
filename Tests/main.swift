@@ -22652,5 +22652,75 @@ func pendingRateAudioCases() {
 }
 pendingRateAudioCases()
 
+// MiniPlayerManagerLeakCleanupTest, MainActivityAudioModePipPolicyTest
+// and BackgroundPlaybackPolicyTest. No AVKit or player commands.
+private func checkPictureRestore701() {
+    let output = PictureLaunch(session:UUID(),pair:UUID())
+    let scope = HistoryScope(primary:11),claim = UUID(),first = UUID(),second = UUID(),third = UUID()
+    let media = "BVRestore#1"
+    func target(_ detail:UUID) -> PictureHandoff.Destination {
+        .init(claim:claim,detail:detail,output:output,media:media,scope:scope)
+    }
+    var restore = PictureRestoreRequest(target(first))
+    let reply = restore.id
+    let concurrent = PictureRestoreRequest(target(first))
+    check(!restore.matches(target(first),reply:concurrent.id) && !restore.matches(nil,reply:reply),
+          "an old wait cannot complete a newer reply for the very same output")
+    var seat = VideoSeat()
+    seat.enter(first)
+    check(restore.move(from:first,to:second,current:target(first)) && restore.id == reply &&
+          restore.matches(target(second),reply:reply) && !restore.matches(target(first),reply:reply),
+          "moving the host keeps a single reply and invalidates its previous detail")
+    seat.enter(second)
+    check(!seat.leave(first,to:nil) && seat.detail == second,"old window disappearance does not stop the restored player")
+    check(!restore.move(from:first,to:third,current:target(first)) && !restore.move(from:second,to:third,current:nil),
+          "a duplicate disconnect and a handoff to listening cannot retarget a pending restoration")
+    let changed:[PictureHandoff.Destination] = [
+        .init(claim:UUID(),detail:second,output:output,media:media,scope:scope),
+        .init(claim:claim,detail:second,output:.init(session:UUID(),pair:output.pair),media:media,scope:scope),
+        .init(claim:claim,detail:second,output:.init(session:output.session,pair:UUID()),media:media,scope:scope),
+        .init(claim:claim,detail:second,output:output,media:"BVRestore#2",scope:scope),
+        .init(claim:claim,detail:second,output:output,media:media,scope:HistoryScope(primary:11)),
+        .init(claim:claim,host:.mini(second),output:output,media:media,scope:scope)
+    ]
+    for value in changed {
+        check(!restore.move(from:second,to:third,current:value) && !restore.matches(value,reply:reply) &&
+              restore.matches(target(second),reply:reply),
+              "claim, route, session, tracks, CID or account changed during the PiP transition")
+    }
+    var card = PictureRestoreRequest(changed[5])
+    check(!card.move(from:second,to:third,current:changed[5]),"an existing mini card cannot be promoted by detail relocation")
+
+    var windows = MiniWindowRouting()
+    let a = UUID(),b = UUID(),replacement = UUID(),session = UUID()
+    windows.attach(a,scene:"left",foreground:true,key:true)
+    windows.attach(b,scene:"right",foreground:true,key:false)
+    windows.route(session,scene:"left")
+    check(windows.presents(session,in:"left") && !windows.presents(session,in:"right"),"only the routed scene can confirm attachment")
+    windows.disconnect("left")
+    check(!windows.presents(session,in:"left") && windows.presents(session,in:"right") &&
+          !windows.presents(UUID(),in:"right"),"a disconnected host with a lingering window cannot confirm restoration")
+    windows.attach(replacement,scene:"right",foreground:true,key:true)
+    check(windows.owns(replacement,session:session) && !windows.owns(b,session:session),
+          "a root replacement in the same scene receives sole ownership")
+    windows.disconnect("right")
+    check(!windows.presents(session,in:"right"),"no phantom attachment while waiting for a new window")
+    windows.attach(a,scene:"again",foreground:true,key:true)
+    check(windows.presents(session,in:"again"),"the routed session survives a temporary gap between windows")
+
+    let owned = PictureReturn.ownsRestoredDetail(samePlayer:true,seat:second,detail:second,claim:claim)
+    check(owned && !PictureReturn.ownsRestoredDetail(samePlayer:false,seat:second,detail:second,claim:claim) &&
+          !PictureReturn.ownsRestoredDetail(samePlayer:true,seat:third,detail:second,claim:claim) &&
+          !PictureReturn.ownsRestoredDetail(samePlayer:true,seat:second,detail:second,claim:nil),
+          "retiring the old player for listening may close only its own PiP cover")
+    check(PictureReturn.retainAfterStop(owned:owned,pending:false,claim:claim,activeClaim:claim,routed:true) &&
+          !PictureReturn.retainAfterStop(owned:owned,pending:true,claim:claim,activeClaim:claim,routed:true) &&
+          !PictureReturn.retainAfterStop(owned:owned,pending:false,claim:claim,activeClaim:UUID(),routed:true) &&
+          !PictureReturn.retainAfterStop(owned:false,pending:false,claim:claim,activeClaim:claim,routed:true) &&
+          !PictureReturn.retainAfterStop(owned:owned,pending:false,claim:claim,activeClaim:claim,routed:false),
+          "only a confirmed reply keeps a routed detail through the gap before didStop")
+}
+checkPictureRestore701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

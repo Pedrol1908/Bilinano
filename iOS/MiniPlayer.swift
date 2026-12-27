@@ -25,6 +25,7 @@ struct MiniResume:Identifiable {
     let media:Media
     let expanded:Bool
     var rotation:MiniFullscreenRotation? = nil
+    var pictureClaim:UUID? = nil
 }
 
 // The mini output keeps displaying the same AVPlayer until layout catches
@@ -173,7 +174,8 @@ private struct MiniWindowProbe:UIViewRepresentable {
             Task { @MainActor [weak self,weak scene,weak window] in
                 guard let self,let scene,let window,self.window === window,window.windowScene === scene,
                       let library = self.library else { return }
-                library.miniWindows.attach(id,scene:scene.session.persistentIdentifier,
+                guard scene.activationState != .unattached else { return }
+                library.attachMiniWindow(id,scene:scene.session.persistentIdentifier,
                     foreground:scene.activationState != .background,key:window.isKeyWindow)
             }
         }
