@@ -585,6 +585,7 @@ ports["Transport.swift Recovery.swift SurfaceOutputPolicy.swift"] = "VideoPlayba
 ports["Danmaku.swift DanmakuRenderView.swift SpecialDanmakuPolicy.swift Transport.swift"] = "DanmakuManager DanmakuSegmentWindowPolicy DanmakuPlaybackSyncPolicy"
 ports["Discussion.swift ReplyThreadPolicy.swift ReplyThreadView.swift LocatedDiscussion.swift Social.swift"] = "TabletVideoLayout SubReplyDetailComponents SubReplyThreadRows VideoCommentViewModel SubReplySortPolicy"
 ports["BpxMenuPolicy.swift BpxDetailPanel.swift VideoBookmarkSheet.swift PlayerSurface.swift PlaybackUI.swift FullscreenTools.swift NativePlaybackPanel.swift"] = "VideoPlayerOverlay BpxActionMenus BpxActions BpxLifecycle"
+ports["Recovery.swift Transport.swift ContinuationPolicy.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies CdnUrlClassifier CdnMirrorPoolPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -592,6 +593,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Recovery.swift Transport.swift ContinuationPolicy.swift DashPolicy.swift": ["PlaybackCdnFallbackPolicyTest", "CdnUrlClassifierTest", "PremiumAudioPlaybackFailurePolicyTest"],
     "BpxMenuPolicy.swift BpxDetailPanel.swift VideoBookmarkSheet.swift PlayerSurface.swift PlaybackUI.swift FullscreenTools.swift NativePlaybackPanel.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],
     "Discussion.swift ReplyThreadPolicy.swift ReplyThreadView.swift LocatedDiscussion.swift Social.swift": ["SubReplyDetailPresentationPolicyTest", "SubReplyThreadRowsTest", "MainCommentReplyVisibilityTest", "SubReplySortPolicyTest"],
     "Danmaku.swift DanmakuRenderView.swift SpecialDanmakuPolicy.swift Transport.swift": ["DanmakuSegmentWindowPolicyTest", "DanmakuPlaybackSyncPolicyTest"],

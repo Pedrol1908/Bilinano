@@ -54,7 +54,7 @@ struct MissingMediaFiles {
         self.session = session
     }
 
-    private static func key(_ url:URL) -> String? {
+    fileprivate static func key(_ url:URL) -> String? {
         guard let parts = URLComponents(url:url,resolvingAgainstBaseURL:false),
               let scheme = parts.scheme?.lowercased(),scheme == "https" || scheme == "http",
               let host = parts.host?.lowercased(),!host.isEmpty,
@@ -195,11 +195,13 @@ struct PlaybackCDN {
 
     // Mirror the projection allowlist. Never reconstruct a signed URL or
     // expose a query, path, arbitrary host name or account token to the UI.
-    static func allowed(_ url:URL,now:TimeInterval) -> Bool {
+    static func allowed(_ url:URL,now:TimeInterval,trackRetry:Bool = false) -> Bool {
+        let domains = trackRetry ? ["bilivideo.com","bilivideo.cn","bilivideo.net","akamaized.net"] :
+            ["bilivideo.com","bilivideo.cn","hdslb.com","bilibili.com","akamaized.net"]
         guard now.isFinite,url.scheme?.lowercased() == "https",url.user == nil,url.password == nil,
               url.fragment == nil,url.port == nil || url.port == 443,!MediaRoute.isPeer(url),
               let host = url.host?.lowercased(),
-              ["bilivideo.com","bilivideo.cn","hdslb.com","bilibili.com","akamaized.net"].contains(where:{
+              domains.contains(where:{
                   host == $0 || host.hasSuffix("." + $0)
               }),let parts = URLComponents(url:url,resolvingAgainstBaseURL:false),
               !parts.percentEncodedPath.isEmpty,parts.percentEncodedPath != "/" else { return false }
@@ -523,6 +525,63 @@ struct AudioRecovery {
         tried.formUnion(current.track.urls)
         return options.first { $0.kind == .standard && !failed.contains($0.id) &&
             tried.isDisjoint(with:$0.track.urls) }
+    }
+}
+
+// VideoPlaybackViewModel.recoverFailedTrack. Compute both sides before
+// spending a backup or recording a failed quality. Keep the exact signed
+// URL supplied for each representation, even when an alias is skipped.
+struct PlaybackTrackRetry {
+    let picture:[URL]
+    let sound:[URL]
+    let variant:Int?
+    let ordinary:Streams.Sound?
+    let recovery:AudioRecovery
+
+    init?(video:Bool,audio:Bool,picture:[URL],sound:[URL],variants:[Streams.Track],
+          current:Streams.Sound?,options:[Streams.Sound],skipAudioMirrors:Bool,
+          recovery:AudioRecovery,missing:MissingMediaFiles,eligible:(URL)->Bool) {
+        guard video || audio,!picture.isEmpty else { return nil }
+        func candidates(_ urls:[URL],audio:Bool) -> [URL] {
+            var seen = Set<String>()
+            if let failed = (audio ? sound : picture).first.flatMap(MissingMediaFiles.key) {
+                seen.insert(failed)
+            }
+            return missing.remaining(urls,audio:audio).filter {
+                guard eligible($0),let file = MissingMediaFiles.key($0) else { return false }
+                return seen.insert(file).inserted
+            }
+        }
+        var index:Int?
+        var v = picture
+        if video {
+            v = candidates(Array(picture.dropFirst()),audio:false)
+            if v.isEmpty {
+                for (i,track) in variants.enumerated() {
+                    v = candidates(track.urls,audio:false)
+                    if !v.isEmpty { index = i; break }
+                }
+            }
+            guard !v.isEmpty else { return nil }
+        }
+        var a = sound
+        var next = recovery
+        var replacement:Streams.Sound?
+        if audio {
+            a = skipAudioMirrors ? [] : candidates(Array(sound.dropFirst()),audio:true)
+            if a.isEmpty {
+                let choices = options.filter { !candidates($0.track.urls,audio:true).isEmpty }
+                guard let current,let fallback = next.next(after:current,options:choices) else { return nil }
+                replacement = fallback
+                a = candidates(fallback.track.urls,audio:true)
+                guard !a.isEmpty else { return nil }
+            }
+        }
+        self.picture = v
+        self.sound = a
+        variant = index
+        ordinary = replacement
+        self.recovery = next
     }
 }
 

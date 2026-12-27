@@ -7307,31 +7307,47 @@ private final class StereoTap {
         let mainIsAudio = audioOnly && !audioHosts.isEmpty
         let nextAudio = sound || (mainIsAudio && video)
         let nextVideo = video && !mainIsAudio
-        // Never consume a video URL when the second failed track cannot be recovered.
-        let mirrors = missingMedia.remaining(Array(videoHosts.dropFirst()),audio:false)
-        let variant = nextVideo && mirrors.isEmpty ? backupVariants.firstIndex {
-            !missingMedia.remaining($0.urls,audio:false).isEmpty
-        } : nil
-        if nextVideo,mirrors.isEmpty,variant == nil { return false }
-        if nextAudio {
-            let remaining = missingMedia.remaining(Array(audioHosts.dropFirst()),audio:true)
-            if !skipAudioMirrors,!remaining.isEmpty { audioHosts = remaining }
-            else {
-                let options = audioOptions.filter { !missingMedia.remaining($0.track.urls,audio:true).isEmpty }
-                guard let currentAudio,let ordinary = audioRecovery.next(after:currentAudio,options:options) else { return false }
-                self.currentAudio = ordinary
-                audioHosts = missingMedia.remaining(ordinary.track.urls,audio:true)
-                audioHint = "音轨加载失败，已切换到 " + ordinary.label
+        let now = Date.now.timeIntervalSince1970
+        let uptime = ProcessInfo.processInfo.systemUptime
+        guard let source,let historyScope,historyScope == library?.historyScope,
+              owner == library?.account?.id,library?.privacy.locked == false,
+              let plan = PlaybackTrackRetry(video:nextVideo,audio:nextAudio,picture:videoHosts,
+                  sound:audioHosts,variants:backupVariants,current:currentAudio,options:audioOptions,
+                  skipAudioMirrors:skipAudioMirrors,recovery:audioRecovery,missing:missingMedia,
+                  eligible:{ url in
+                      #if DEBUG && targetEnvironment(simulator)
+                      if testingMedia,url.absoluteString.hasPrefix(SampleTransfer.origin) { return true }
+                      #endif
+                      return PlaybackCDN.allowed(url,now:now,trackRetry:true) &&
+                          !cdnHealth.cooling(url,item:source.key,session:historyScope.session,now:uptime)
+                  }) else { return false }
+        if let variant = plan.variant {
+            let candidate = backupVariants[variant]
+            backupVariants.removeFirst(variant + 1)
+            if let change = qualitySwitch.pending,change.target == currentVideo {
+                qualitySwitch.retarget(candidate,for:change.id)
+                if let requested = pendingCodec,requested != VideoCodec.family(candidate.codec) {
+                    if let previousCodecs { codecs = previousCodecs }
+                    pendingManualQuality = nil
+                    pendingCodec = nil
+                    codecHint = "\(requested.title) 线路不可用，正在尝试其他编码"
+                }
             }
+            currentVideo = candidate
         }
-        if nextVideo {
-            if let variant {
-                let candidate = backupVariants[variant]
-                backupVariants.removeFirst(variant + 1)
-                currentVideo = candidate
-                videoHosts = missingMedia.remaining(candidate.urls,audio:false)
-            } else { videoHosts = mirrors }
+        if let ordinary = plan.ordinary {
+            if let change = audioSwitch.pending,
+               change.target == AudioChoiceState(request:audioRequest,sound:currentAudio) {
+                audioSwitch.retarget(.init(request:audioRequest,sound:ordinary),for:change.id)
+                // An automatic downgrade is not the user's new route preference.
+                manualSound = nil
+            }
+            currentAudio = ordinary
+            audioHint = "音轨加载失败，暂用 " + ordinary.label
         }
+        audioRecovery = plan.recovery
+        videoHosts = plan.picture
+        audioHosts = plan.sound
         if nextAudio,!nextVideo,!audioOnly,let url = audioHosts.first,
            let main = player.currentItem,main.status != .failed,player.status != .failed {
             let suspended = !ready

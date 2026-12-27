@@ -23321,5 +23321,40 @@ private func checkPlayerBookmarkC8() {
 }
 checkPlayerBookmarkC8()
 
+private func playbackTrackRetryE1() {
+    func url(_ suffix:String) -> URL { URL(string:"https://" + suffix)! }
+    let v = url("v.bilivideo.com/1?deadline=900")
+    let alias = url("v.bilivideo.com/1?deadline=999")
+    let stale = url("s.bilivideo.com/1?deadline=100")
+    let mirror = url("m.bilivideo.net/1?deadline=901")
+    let peer = url("mcdn.bilivideo.com/1")
+    let a = url("a.bilivideo.com/2")
+    let other = url("other.bilivideo.cn/2")
+    let standard = Streams.Sound(Wire(["id":30232,"baseUrl":other.absoluteString]))!
+    let premium = Streams.Sound(Wire(["id":30251,"baseUrl":a.absoluteString,"codecs":"flac"]))!
+    let fallback = Streams.Track(Wire(["id":80,"baseUrl":mirror.absoluteString,"codecs":"avc1"]))!
+    var missing = MissingMediaFiles()
+    func plan(_ picture:[URL],_ sound:[URL],video:Bool = true,audio:Bool = false,
+              fallbackTracks:[Streams.Track] = [],sounds:[Streams.Sound] = [],skip:Bool = false) -> PlaybackTrackRetry? {
+        PlaybackTrackRetry(video:video,audio:audio,picture:picture,sound:sound,variants:fallbackTracks,
+            current:premium,options:sounds,skipAudioMirrors:skip,recovery:.init(),missing:missing,
+            eligible:{ PlaybackCDN.allowed($0,now:100,trackRetry:true) })
+    }
+    let clean = plan([v,alias,stale,peer,mirror],[a])
+    check(clean?.picture == [mirror] && clean?.sound == [a],"retry only a live distinct file without changing audio")
+    check(plan([v,mirror],[a],audio:true) == nil,"never consume a video backup when both fail but sound cannot be replaced")
+    let dual = plan([v,alias],[a],audio:true,fallbackTracks:[fallback],sounds:[standard])
+    check(dual?.variant == 0 && dual?.ordinary == standard && dual?.recovery.failed == [30251],
+          "plan alternate codec and ordinary audio together")
+    let sound = plan([v],[a,other],video:false,audio:true)
+    check(sound?.picture == [v] && sound?.sound == [other] && sound?.ordinary == nil,"sound mirror keeps picture")
+    check(plan([v],[a,other],video:false,audio:true,skip:true) == nil,"unsupported decoder skips equivalent mirrors")
+    missing.stalled(mirror,audio:false)
+    check(plan([v,mirror],[a]) == nil,"a retired file remains retired after reordering")
+    check(!PlaybackCDN.allowed(url("evilbilivideo.net/v"),now:100,trackRetry:true) &&
+          !PlaybackCDN.allowed(url("u.bilivideo.net/v?os=mcdn"),now:100,trackRetry:true),"reject lookalike and P2P candidates")
+}
+playbackTrackRetryE1()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
