@@ -18637,5 +18637,34 @@ private func checkNativeComposerPause701() {
 }
 checkNativeComposerPause701()
 
+private func checkRetainedSound701() {
+    let a = "https://a.bilivideo.com/main.m4s?deadline=1200"
+    let b = "https://b.bilivideo.com/main.m4s?deadline=1100"
+    let c = "https://c.bilivideo.com/main.m4s?deadline=950"
+    func audio(_ id:Int,_ url:String) -> Streams.Sound? {
+        Streams.Sound(Wire(["id":id,"baseUrl":url,"backupUrl":[b,c],"bandwidth":96000] as [String:Any]))
+    }
+    guard let first = audio(30232,a),let primary = URL(string:a),let second = URL(string:b),
+          let expired = URL(string:c) else { check(false,"retained DASH audio fixture"); return }
+    let all = [primary,second,expired]
+    func keep(_ next:Streams.Sound?,installed:URL?,active:[URL],eligible:[URL]) -> [URL]? {
+        AdaptiveVideoPolicy.retainedSound(previous:first,selected:next,installed:installed,
+                                          active:active,eligible:eligible,now:1000)
+    }
+    check(keep(first,installed:primary,active:all,eligible:all) == [primary,second],
+          "only current authorized and unexpired routes follow a quality change")
+    check(keep(first,installed:second,active:[second,expired],eligible:all) == [second],
+          "keep playing the chosen backup without restoring retired primary")
+    check(keep(first,installed:expired,active:[expired],eligible:all) == nil &&
+          keep(first,installed:primary,active:all,eligible:[second]) == nil &&
+          keep(first,installed:second,active:all,eligible:all) == nil,
+          "expired, unlisted and mismatched audio requires a fresh item")
+    check(keep(nil,installed:primary,active:all,eligible:all) == nil &&
+          keep(audio(30280,a),installed:primary,active:all,eligible:all) == nil &&
+          keep(audio(30232,a + "&v=2"),installed:primary,active:all,eligible:all) == nil,
+          "changed audio quality or signed route cannot inherit an attached item")
+}
+checkRetainedSound701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

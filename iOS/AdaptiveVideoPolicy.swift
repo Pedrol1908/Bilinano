@@ -3,6 +3,17 @@
 import Foundation
 
 struct AdaptiveVideoPolicy:Sendable {
+    // Adaptive DASH can change video while using the same representation
+    // for sound. Keep only already accepted, still authorized audio routes.
+    // In particular, do not restore a mirror retired during audio recovery.
+    static func retainedSound(previous:Streams.Sound?,selected:Streams.Sound?,installed:URL?,
+                              active:[URL],eligible:[URL],now:TimeInterval) -> [URL]? {
+        guard let previous,previous == selected,let installed,installed == active.first,
+              previous.track.urls.contains(installed),eligible.contains(installed),
+              PlaybackCDN.allowed(installed,now:now) else { return nil }
+        return active.filter { eligible.contains($0) && previous.track.urls.contains($0) &&
+            PlaybackCDN.allowed($0,now:now) }
+    }
     // AVPlayer changes item identity before it presents the replacement.
     // A menu opened on the previous item may still be on screen. Accept
     // its explicit quality tap only for this one pending automatic move.

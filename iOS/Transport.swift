@@ -4430,18 +4430,38 @@ private final class StereoTap {
         guard let first = eligible.first(where:{ $0 == preferred }) ?? eligible.first else { return candidates }
         return [first] + candidates.filter { $0 != first }
     }
+    private func continuingAudio(for track:Streams.Track,streams:Streams,choice:Streams.AudioChoice,
+                                 eligible:[URL]) -> [URL]? {
+        guard let change = qualitySwitch.pending,change.target == track,change.previous == currentVideo,
+              ready,!busy,!audioOnly,!offline,!live,!compatible,!usingProjection,!changingLanguage,
+              !storySwitching,!dlna.busy,!dlna.active,!player.isExternalPlaybackActive,
+              !interruption.active,displacedIntent == nil,!inPictureInPicture,!requestingPicture,
+              self.streams?.response == streams.response,streams.isDash,
+              let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              historyScope == library.historyScope,owner == library.account?.id,
+              audioSwitch.pending == nil,audioSeek == nil,pendingSeek == nil,
+              audioHandoff == nil,reportedDenial == nil,error == nil,
+              let item = sound.currentItem,item !== warmSound,item.status == .readyToPlay,
+              sound.status == .readyToPlay,item.error == nil,sound.error == nil,
+              let url = (item.asset as? AVURLAsset)?.url else { return nil }
+        return AdaptiveVideoPolicy.retainedSound(previous:currentAudio,selected:choice.sound,installed:url,
+            active:audioHosts,eligible:eligible,now:Date.now.timeIntervalSince1970)
+    }
     private func install(track:Streams.Track,streams:Streams,jump:Double,autoplay:Bool,
                          selection:Streams.AudioChoice? = nil,prepared:AVPlayerItem? = nil,preparedAudio:AVPlayerItem? = nil) {
-        currentVideo = track
-        audioRecovery = AudioRecovery()
         quality = track.id
         backupVariants = codecs.alternatives(streams,after:track)
         if let source,let historyScope { missingMedia.begin(part:source.key,session:historyScope.session) }
         videoHosts = routeOrder(track.urls,preferred:chosenMirrors?.video)
         let choice = selection ?? streams.selection(audioRequest,rate:rate)
+        let routes = routeOrder(choice.sound?.track.urls ?? [],preferred:chosenMirrors?.audio)
+        let retained = preparedAudio == nil ?
+            continuingAudio(for:track,streams:streams,choice:choice,eligible:routes) : nil
+        if retained == nil { audioRecovery = AudioRecovery() }
+        currentVideo = track
         audioHint = audioMessage(choice)
         currentAudio = choice.sound
-        audioHosts = routeOrder(choice.sound?.track.urls ?? [],preferred:chosenMirrors?.audio)
+        audioHosts = retained ?? routes
         if streams.needsSound(choice,listen:audioOnly) {
             monitor?.cancel()
             discardFailedPlayers()
@@ -4460,7 +4480,8 @@ private final class StereoTap {
             }
             return
         }
-        install(video:videoHosts[0],audio:audioHosts.first,jump:jump,autoplay:autoplay,prepared:prepared,preparedAudio:preparedAudio)
+        install(video:videoHosts[0],audio:audioHosts.first,jump:jump,autoplay:autoplay,prepared:prepared,
+                preparedAudio:preparedAudio,retainingSound:retained != nil)
     }
 
     private func audioMessage(_ choice:Streams.AudioChoice) -> String? {
@@ -4615,8 +4636,10 @@ private final class StereoTap {
         }
     }
 
-    private func clearFailureObservers() {
-        removeStereoTap()
+    private func clearFailureObservers(retainingSound:Bool = false) {
+        // An in-flight tap belongs to the prior pair. A completed tap on the
+        // still attached item can keep its decoder and gain state.
+        if !retainingSound || stereoTask != nil || stereoItem !== sound.currentItem { removeStereoTap() }
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
         failurePair = UUID()
@@ -5771,7 +5794,8 @@ private final class StereoTap {
         }
     }
     #endif
-    private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil,preparedAudio:AVPlayerItem? = nil) {
+    private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil,
+                         preparedAudio:AVPlayerItem? = nil,retainingSound:Bool = false) {
         vibration.pause()
         #if DEBUG && targetEnvironment(simulator)
         installedPosition = jump
@@ -5780,7 +5804,7 @@ private final class StereoTap {
         suspendWeakPlayback()
         stage = offline ? "offline" : "media"
         playbackIssues.hide()
-        clearFailureObservers()
+        clearFailureObservers(retainingSound:retainingSound)
         videoWatch = StallWatch()
         audioWatch = StallWatch()
         mainDeadline = PlaybackDeadline()
@@ -5836,15 +5860,18 @@ private final class StereoTap {
         // primary player, so relay its state to the audio player as well.
         player.isMuted = mutedByUser
         sound.isMuted = mutedByUser
-        let separateItem = separate ? preparedAudio ?? audio.map(asset) : nil
-        separateItem?.audioTimePitchAlgorithm = .spectral
-        sound.replaceCurrentItem(with:separateItem)
+        if !retainingSound {
+            let separateItem = separate ? preparedAudio ?? audio.map(asset) : nil
+            separateItem?.audioTimePitchAlgorithm = .spectral
+            sound.replaceCurrentItem(with:separateItem)
+        }
         monitorFailure(main,audio:false)
         if let audio = sound.currentItem { monitorFailure(audio,audio:true) }
         ready = true
         clock = 0
-        if jump > 0 { movePlayhead(jump,automatic:false,resumingSource:true) }
-        else if separate && syncOffset < 0 { syncToPicture() }
+        if jump > 0 {
+            movePlayhead(jump,automatic:false,resumingSource:true,retainingSound:retainingSound)
+        } else if separate && (syncOffset < 0 || retainingSound) { syncToPicture() }
         if !expireSleepTimer(),requestedPlay { play() }
         updateNowPlaying()
         watchPlayback(main)
@@ -7879,7 +7906,8 @@ private final class StereoTap {
         }
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
-    private func movePlayhead(_ value:Double,automatic:Bool,resumingSource:Bool = false,replay:Bool = false) {
+    private func movePlayhead(_ value:Double,automatic:Bool,resumingSource:Bool = false,replay:Bool = false,
+                              retainingSound:Bool = false) {
         clearScreenMove()
         if !automatic { previewOwner = nil }
         discardWindowPause()
@@ -7947,6 +7975,7 @@ private final class StereoTap {
                 }
                 self.pendingSeek = nil
                 self.samplePosition()
+                if finished,retainingSound,self.requestedPlay { self.resumeAlignedSound() }
                 // Some AVPlayerItems finish an exact seek without delivering
                 // didPlayToEndTime. Both signals share one completion ticket.
                 if finished,self.sponsorCompletion.revision == self.seekRevision,
@@ -7958,7 +7987,11 @@ private final class StereoTap {
                 }
             }
         }
-        if sound.currentItem != nil { syncToPicture() }
+        if sound.currentItem != nil {
+            let aligned = retainingSound && SoundSync.canResume(video:audioTarget(clock),
+                audio:sound.currentTime().seconds,offset:syncOffset,rate:rate,seeking:audioSeek != nil)
+            if !aligned { syncToPicture() }
+        }
         updateNowPlaying()
     }
     private func updateHeartbeat(flush:Bool) {
