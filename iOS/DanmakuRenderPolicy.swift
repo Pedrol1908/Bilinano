@@ -610,6 +610,34 @@ struct SpecialDanmakuSchedule {
         var advanced:Double?
         var bas:Double?
     }
+    // AdvancedDanmakuOverlay and BasDanmakuOverlay sample both membership
+    // and the scene clock together. Our thermal clock can be held across
+    // several live membership updates. A newly active scene must never use a
+    // frame from before its own start, nor a future frame after a rewind.
+    struct Paint:Equatable,Sendable {
+        struct Layer:Equatable,Sendable {
+            private(set) var count = 0
+            private(set) var time = 0.0
+            mutating func include(start:Double,media:Double,held:Double?) {
+                let requested = held.flatMap { $0.isFinite ? $0 : nil } ?? media
+                let valid = min(media,max(start,requested))
+                time = count == 0 ? valid : max(time,valid)
+                count += 1
+            }
+        }
+        private(set) var advanced = Layer()
+        private(set) var bas = Layer()
+        init(_ rows:[Bullet],media:Double,held:Times) {
+            guard media.isFinite else { return }
+            for row in rows {
+                if row.bas != nil {
+                    bas.include(start:row.start,media:media,held:held.bas)
+                } else if let spec = row.advanced {
+                    advanced.include(start:spec.displayWindow.0,media:media,held:held.advanced)
+                }
+            }
+        }
+    }
     private var moving = DanmakuFramePulse()
     private var scenes = DanmakuFramePulse()
     private var revision:UUID?

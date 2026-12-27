@@ -1360,6 +1360,7 @@
     "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/render/layer/scroll/ScrollLine.kt": "9b0abd89ad096fbb8517c650088ba293b22135a8eccca705ddf2ae3243cf5cd2",
     "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/utils/Constants.kt": "a24f14c10658519989004c810d6004a1666bcbc5ca63f5f955f9d13fa807b27f",
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/DanmakuClickCaptureTest.kt": "01037666e1e86cf8056b324cdfd346f300a23ccfac88638ba15fbd15e2346235",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/DanmakuVisibilityTest.kt": "2cea430404b711868981f30dbe6092d4a9a770e7cfc2c1947db3bfa3cffcdfca",
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/AdvancedDanmakuParserTest.kt": "8cf83398f87b10fef042b02a5f66a6282f7a1e1705938cc37e0a4450b86d1351",
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/DanmakuProtoPolicyTest.kt": "e8efb93077bb0ea8417e6a01e775f8099a6c508283427b2b3fd19b9a0ae8cd7d",
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/SpecialDanmakuIndexReaderTest.kt": "43f63cf8eae3e1e2726e6e5adbcbeb3c7522681118dea51e752dec1894eca49f",

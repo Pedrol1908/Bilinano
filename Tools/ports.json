@@ -4079,5 +4079,18 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicyTest.kt",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuUiTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CollectionEpisodePolicyTest.kt"
+  ],
+  "Danmaku.swift HotDanmakuPolicy.swift DanmakuRenderPolicy.swift AdvancedDanmakuView.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/AdvancedDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/SpecialDanmakuThermalPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BasDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/engine/ByteDanceDanmakuEngine.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicyTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/DanmakuVisibilityTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/TimedDanmakuWindowTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSegmentWindowPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/SpecialDanmakuThermalPolicyTest.kt"
   ]
 }

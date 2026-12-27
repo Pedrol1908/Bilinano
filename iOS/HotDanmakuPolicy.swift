@@ -88,7 +88,10 @@ enum HotDanmakuPolicy {
     struct Layout:Sendable {
         let entries:[Entry]
         func hides(_ row:Bullet) -> Bool {
-            entries.contains { $0.row.id == row.id || $0.row.text == row.text }
+            // ByteDanceDanmakuEngine uses mergedOriginalText here. The
+            // highest-voted DMID may differ from the first ID of a batch.
+            let text = row.duplicateCount > 1 ? row.rawText : row.text
+            return entries.contains { $0.row.id == row.id || $0.row.text == text }
         }
     }
     static func slot(enabled:Bool,height:Double,lineHeight:Double,minimum:Double = 30) -> Double {

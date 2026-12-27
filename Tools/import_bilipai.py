@@ -533,6 +533,7 @@ ports["VideoBookmarkSheet.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.
 ports["Recovery.swift Transport.swift PlayerRouteAudioPolicy.swift"] = "BluetoothAudioExperiencePolicy MiniPlayerManager PlayerLifecyclePlaybackPolicy"
 ports["PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerCastContinuationPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift"] = "SsdpCastClient DlnaCastPlugin VideoPlayerOverlay"
 ports["EpisodePanel.swift EpisodeGuide.swift EpisodeSheetPolicy.swift PlaybackUI.swift"] = "PagesSelector CollectionRow VideoContentSection TabletVideoLayout PlayerEpisodeMenu EpisodeSortTransition CollectionSheet CollectionEpisodePolicy"
+ports["Danmaku.swift HotDanmakuPolicy.swift DanmakuRenderPolicy.swift AdvancedDanmakuView.swift"] = "DanmakuManager HotDanmakuPolicy ByteDanceDanmakuEngine AdvancedDanmakuOverlay BasDanmakuOverlay SpecialDanmakuThermalPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -540,6 +541,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Danmaku.swift HotDanmakuPolicy.swift DanmakuRenderPolicy.swift AdvancedDanmakuView.swift": ["HotDanmakuPolicyTest", "DanmakuVisibilityTest", "TimedDanmakuWindowTest", "DanmakuSegmentWindowPolicyTest", "SpecialDanmakuThermalPolicyTest"],
     "EpisodePanel.swift EpisodeGuide.swift EpisodeSheetPolicy.swift PlaybackUI.swift": ["PagePreviewNestedScrollTest", "PlayerEpisodeMenuPolicyTest", "PlayerEpisodeMenuUiTest", "CollectionEpisodePolicyTest"],
     "PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerCastContinuationPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift": ["SsdpCastClientTest", "VideoPlayerOverlayCastPolicyTest", "SsdpDiscoveryPolicyTest"],
     "Recovery.swift Transport.swift PlayerRouteAudioPolicy.swift": ["BluetoothAudioExperiencePolicyTest", "PlayerLifecyclePlaybackPolicyTest"],

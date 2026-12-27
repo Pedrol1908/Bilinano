@@ -197,16 +197,17 @@ struct AdvancedBulletCanvas:View,Equatable {
         var body:some View { source.paint(bas:bas,media:time) }
     }
     var body:some View {
-        let count = SpecialDanmakuSchedule.Counts(rows)
+        // Use exact counts for equality. The thermal thresholds intentionally
+        // cap both layers at 13, which cannot distinguish 14 scenes from 13.
+        let frame = SpecialDanmakuSchedule.Paint(rows,media:media,held:times)
         ZStack {
             // Keep the BAS publisher alive long enough to clear old button
             // targets. Only the BAS canvas may publish the hit-test surface.
-            if count.bas > 0 || owner != nil {
-                Layer(source:self,bas:true,time:count.bas == 0 ? 0 : (times.bas ?? media),
-                      count:count.bas).equatable()
+            if frame.bas.count > 0 || owner != nil {
+                Layer(source:self,bas:true,time:frame.bas.time,count:frame.bas.count).equatable()
             }
-            if count.advanced > 0 {
-                Layer(source:self,bas:false,time:times.advanced ?? media,count:count.advanced).equatable()
+            if frame.advanced.count > 0 {
+                Layer(source:self,bas:false,time:frame.advanced.time,count:frame.advanced.count).equatable()
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }

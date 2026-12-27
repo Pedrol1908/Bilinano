@@ -20278,5 +20278,67 @@ private func checkEpisodeSelector701() {
 }
 checkEpisodeSelector701()
 
+// DanmakuManager.applySpecialDanmakuWindow / HotDanmakuPolicyTest /
+// DanmakuVisibilityTest / TimedDanmakuWindowTest (701).
+private func checkDanmakuReplayLayers701() {
+    let source = BulletWindow.Source(session:UUID(),key:"701-seek",cid:701,offline:false)
+    let low = Bullet(start:359.99,text:"同文",id:"11",likes:5)
+    let high = Bullet(start:360.01,text:"同文",id:"12",likes:21)
+    var scene = Bullet(start:360.015,mode:9,id:"13")
+    var moving = Bullet(start:360.11,mode:7,id:"14")
+    guard scene.decodeContent(#"def text layer { content = "当前场景" } set layer { x = 50% } 1s"#),
+          moving.decodeContent(#"[0,0,"1-1",3,"轨迹",0,0,1,1,1,0,"false","","0"]"#)
+    else { check(false,"701 authored scene fixture"); return }
+    var window = BulletWindow()
+    window.move(to:source,time:359.99,duration:1500)
+    guard let first = window.next(now:0),window.accept(first,rows:[low],now:0),
+          let second = window.next(now:0),window.accept(second,rows:[high],now:0),
+          let old = window.snapshot(replacing:BulletSnapshot())
+    else { check(false,"701 initial segment fixture"); return }
+    window.move(to:source,time:360.02,duration:1500)
+    guard let pending = window.next(now:1),pending.segment == 3,window.snapshot(replacing:old) == nil,
+          window.supplement([scene,moving],for:source),let visible = window.snapshot(replacing:old)
+    else { check(false,"新场景不等待六分钟邻段完成"); return }
+    check(window.pending == pending && visible.rows == [low,high,scene,moving] &&
+          visible.canContinue(from:old.revision,time:360.02,offset:0),"补充文件独立交接，保留当前段和邻段请求")
+    var replay = window
+    replay.move(to:source,time:0,duration:1500,seekRevision:1)
+    guard let reset = replay.snapshot(replacing:visible,replay:true) else {
+        check(false,"回放重建时间线"); return
+    }
+    check(!replay.accept(pending,rows:[high],now:3) && !reset.canContinue(from:visible.revision,time:0,offset:0),
+          "回到原窗口时撤销远端邻段和延续帧")
+    let future = Bullet(start:720.01,text:"后续",id:"15")
+    guard window.accept(pending,rows:[future],now:3),let handed = window.snapshot(replacing:visible) else {
+        check(false,"独立场景到达后邻段仍能提交"); return
+    }
+    check(handed.canContinue(from:visible.revision,time:361,offset:0) &&
+          !handed.canContinue(from:old.revision,time:361,offset:0),"滚动只从真正显示过的上一窗口延续")
+    let timeline = BulletOptions().presentation(handed.rows)
+    guard let merged = timeline.visible.first else { check(false,"缺少合并行"); return }
+    check(merged.text == "同文 x2" && merged.likes == 26 && timeline.hot.select(ms:360000).isEmpty &&
+          timeline.hot.select(ms:360010) == [high] && timeline.hot.select(ms:375010) == [high] &&
+          timeline.hot.select(ms:375011).isEmpty && timeline.hot.select(ms:359999).isEmpty,
+          "跨段合并不提前显示后来的高赞弹幕，回退仍按实际时间与单条票数排名")
+    let layout = HotDanmakuPolicy.fit([high],available:400) { _ in .init(label:20,count:12) }
+    check(layout.hides(merged) && !layout.hides(Bullet(text:"同文 x2",id:"16")),
+          "按高赞条目原文隐藏合并行，保留恰好带计数后缀的不同原文")
+    check(BulletOptions(words:"同文").presentation(handed.rows).hot.select(ms:360010).isEmpty,
+          "屏蔽先于热榜建索引")
+    typealias Schedule = SpecialDanmakuSchedule
+    let held = Schedule.Times(advanced:359.98,bas:359.98)
+    let ready = Schedule.Paint([scene,moving],media:360.02,held:held)
+    check(ready.bas.time == scene.start && abs(ready.advanced.time - 360.01) < 0.000001,
+          "热控降帧也不能早于 BAS 起始时间和模式七的提前一百毫秒边界")
+    let rewind = Schedule.Paint([scene,moving],media:360.02,held:.init(advanced:360.1,bas:360.1))
+    check(rewind.bas.time == 360.02 && rewind.advanced.time == 360.02,"回退不沿用未来帧")
+    let dense = Array(repeating:scene,count:14)
+    let fewer = Array(dense.dropLast())
+    check(Schedule.Counts(dense) == Schedule.Counts(fewer) &&
+          Schedule.Paint(dense,media:360.02,held:held) != Schedule.Paint(fewer,media:360.02,held:held),
+          "热控阈值相同也要重画退出的重叠场景和按钮")
+}
+checkDanmakuReplayLayers701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

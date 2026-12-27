@@ -447,9 +447,13 @@ struct BulletWindow {
     private var retryAt:[Int:Double] = [:]
     private var local:[Bullet] = []
     private var supplemental:[Bullet] = []
+    private var supplementChanged = false
     mutating func supplement(_ incoming:[Bullet],for identity:Source) -> Bool {
         guard source == identity,!stopped,incoming != supplemental else { return false }
-        roll = nil
+        // Special files have their own short lookahead. Do not wait for a
+        // six-minute neighbor before publishing an already active scene.
+        if incoming.isEmpty { roll = nil }
+        supplementChanged = true
         supplemental = incoming
         return true
     }
@@ -505,6 +509,7 @@ struct BulletWindow {
         loaded.removeAll()
         local.removeAll()
         supplemental.removeAll()
+        supplementChanged = false
         retryAt.removeAll()
     }
 
@@ -576,8 +581,9 @@ struct BulletWindow {
         // segment. Rebuild the timeline even if its rows compare equal.
         if replay || echo || switching || stopped { roll = nil }
         if replay,!stopped,source != nil { displayed.removeAll() }
-        if !echo,!stopped,displayed != segments,displayed.contains(anchor),loaded[anchor] != nil,
-           segments.contains(where:{ loaded[$0] == nil && retryAt[$0] == nil }) { return nil }
+        let filling = !echo && !stopped && displayed != segments && displayed.contains(anchor) &&
+            loaded[anchor] != nil && segments.contains(where:{ loaded[$0] == nil && retryAt[$0] == nil })
+        if filling && !supplementChanged { return nil }
         if switching {
             if !echo,!stopped,displayed.contains(anchor),segments.contains(where:{ missing($0) && retryAt[$0] == nil }) {
                 return nil
@@ -585,18 +591,22 @@ struct BulletWindow {
             switching = false
         }
         let fresh = displayed.isEmpty
-        displayed = segments
+        supplementChanged = false
+        if !filling { displayed = segments }
         var updated = rows
         if !stopped,!extensions.isEmpty,source?.offline == false {
             updated += extensions.filter { segments.contains(DanmakuSegmentWindow.index(positionMs:$0.start*1000)) }
             updated.sort { $0.start < $1.start }
         }
         let transition = roll
-        roll = nil
+        if !filling { roll = nil }
         guard fresh || updated != old.rows else { return nil }
         var result = BulletSnapshot(rows:updated)
         if transition?.from == old.revision,!updated.isEmpty,!old.isEmpty {
             result.roll = transition
+            // The neighbor may finish after this independent special-file
+            // handoff. Continue only from the actual published revision.
+            if filling { roll = .init(from:result.revision,anchor:anchor,offset:lastOffset) }
         }
         displayedRevision = result.revision
         return result
@@ -717,7 +727,7 @@ struct BulletOptions:Equatable,Sendable {
     var advanced = true
     var weight = 0
 
-    func visible(_ rows:[Bullet]) -> [Bullet] {
+    private func projected(_ rows:[Bullet]) -> [Bullet] {
         let filter = BulletFilter(words,top:top,bottom:bottom,scroll:scroll,color:color)
         var source:[Bullet] = []
         source.reserveCapacity(rows.count)
@@ -726,6 +736,20 @@ struct BulletOptions:Equatable,Sendable {
             if row.mode != 7,!row.isSelf,let cloud = row.weight,cloud < min(11,max(0,weight)) { continue }
             if (advanced || (row.mode != 7 && row.mode != 9)) && filter.allows(row) { source.append(row) }
         }
+        return source
+    }
+    func visible(_ rows:[Bullet]) -> [Bullet] {
+        merged(projected(rows))
+    }
+    // DanmakuManager.buildDanmakuCacheFromSource builds its hot index from
+    // the filtered timeline before duplicate grouping. In particular a reply
+    // in the next segment must not add its votes to an earlier hot candidate.
+    func presentation(_ rows:[Bullet]) -> (visible:[Bullet],hot:HotDanmakuPolicy.Index) {
+        let source = projected(rows)
+        let hot = HotDanmakuPolicy.Index(source)
+        return (merged(source),hot)
+    }
+    private func merged(_ source:[Bullet]) -> [Bullet] {
         guard merge || suppress > 0 else { return source }
         var other:[Bullet] = []
         var candidates:[DanmakuMergeItem] = []
@@ -763,14 +787,14 @@ struct BulletPresentation:Sendable {
     let hot:HotDanmakuPolicy.Index
     let advanced:TimedDanmakuWindow<Bullet>
     static func make(_ snapshot:BulletSnapshot,_ options:BulletOptions) async -> Self {
-        let rows = options.visible(snapshot.rows)
+        let (rows,hot) = options.presentation(snapshot.rows)
         let special = TimedDanmakuWindow(rows.filter { $0.special }) { row in
             if let scene = row.bas { return scene.window(row.start) }
             return row.advanced?.displayWindow ?? (.nan,.nan)
         }
         let standard = rows.filter { !$0.special }
         return Self(revision:snapshot.revision,options:options,
-                    standard:standard,hot:HotDanmakuPolicy.Index(standard),advanced:special)
+                    standard:standard,hot:hot,advanced:special)
     }
     func active(at time:Double,duration:Double) -> ArraySlice<Bullet> {
         var low = 0,high = standard.count
