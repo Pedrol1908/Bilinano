@@ -11,12 +11,16 @@ import UniformTypeIdentifiers
         var enabled:Bool
         var values:[String:String]?
         var installation:UUID?
+        // Older records have no pending notification. Never infer an install
+        // from a missing field, including after a disable/enable cycle.
+        var pending:BpxLocalTrack.FirstActivation?
     }
     struct Installed:Identifiable {
         let script:BpxLocalTrack
-        let enabled:Bool
+        var enabled:Bool
         var values:[String:String] = [:]
         var installation = UUID()
+        var pending:BpxLocalTrack.FirstActivation?
         var id:String { script.id }
     }
     private static var cache:(revision:String,rows:[Installed])?
@@ -36,7 +40,7 @@ import UniformTypeIdentifiers
             let space = record.installation ?? UUID()
             guard namespaces.insert(space).inserted else { throw Failure("本机扩展的数据目录冲突。") }
             return Installed(script:script,enabled:record.enabled && script.form.issue(values) == nil,
-                             values:values,installation:space)
+                             values:values,installation:space,pending:record.enabled ? nil : record.pending)
         }
         cache = (revision,rows)
         return rows
@@ -71,7 +75,10 @@ import UniformTypeIdentifiers
     static var hasEnabled:Bool { enabled.contains { $0.trackEntry != nil } }
     static var controllers:[BpxLocalTrack] { enabled.filter { $0.subscription != nil } }
     private static func save(_ rows:[Installed]) throws {
-        let persisted = rows.map { Record(source:$0.script.source,digest:$0.script.digest,enabled:$0.enabled,values:$0.values,installation:$0.installation) }
+        let persisted = rows.map {
+            Record(source:$0.script.source,digest:$0.script.digest,enabled:$0.enabled,
+                   values:$0.values,installation:$0.installation,pending:$0.pending)
+        }
         try LibraryFiles.write(persisted,name:file)
         let next = UUID().uuidString
         cache = (next,rows)
@@ -82,19 +89,31 @@ import UniformTypeIdentifiers
         guard !current.contains(where:{ $0.id == script.id }) else {
             throw Failure("此扩展已安装。请先移除旧版，再确认新版的来源和权限。")
         }
-        try save(current + [Installed(script:script,enabled:false,values:script.form.resolved())])
+        try save(current + [Installed(script:script,enabled:false,values:script.form.resolved(),pending:.installed)])
     }
-    static func change(_ script:BpxLocalTrack,enabled:Bool?) throws {
+    static func change(_ approved:Installed,enabled:Bool?) throws -> [String]? {
         var rows = try installed()
-        guard let index = rows.firstIndex(where:{ $0.script.digest == script.digest && $0.id == script.id })
+        guard let index = rows.firstIndex(where:{ $0.installation == approved.installation && $0.id == approved.id }),
+              rows[index].script.digest == approved.script.digest,
+              rows[index].values == approved.values,rows[index].enabled == approved.enabled,
+              rows[index].pending == approved.pending
         else { throw Failure("扩展已变化，请重新查看清单。") }
         let row = rows[index]
+        var events:[String] = []
         if let enabled {
+            guard enabled != row.enabled else { return nil }
             if enabled,let message = row.script.form.issue(row.values) { throw Failure(message) }
-            rows[index] = Installed(script:row.script,enabled:enabled,values:row.values,installation:row.installation)
+            rows[index].enabled = enabled
+            if enabled {
+                events = row.script.activationEvents(row.pending)
+                // Consume together with the user-approved state change. Never
+                // retry a handler after cancellation, a failure or a restart.
+                rows[index].pending = nil
+            }
         } else { rows.remove(at:index) }
         try save(rows)
         if enabled != true { try BpxStorage.revoke(installation:row.installation,erase:enabled == nil) }
+        return events
     }
     static func replace(_ script:BpxLocalTrack,approved old:Installed,revision expected:String) throws {
         var rows = try installed()
@@ -108,7 +127,7 @@ import UniformTypeIdentifiers
         guard update.newer else { throw Failure("更新文件的版本必须高于已安装版本。") }
         // One atomic LibraryFiles write replaces the source and its options.
         // Only after this succeeds may the old installation lose its storage.
-        rows[index] = Installed(script:script,enabled:false,values:update.values)
+        rows[index] = Installed(script:script,enabled:false,values:update.values,pending:.updated)
         try save(rows)
         do { try BpxStorage.revoke(installation:old.installation,erase:true) }
         catch { throw Failure("新版已安装并关闭。旧版数据清理未完成，新版无法访问该存储。") }
@@ -116,10 +135,13 @@ import UniformTypeIdentifiers
     static func configure(_ original:Installed,values:[String:String]) throws {
         var rows = try installed()
         guard let index = rows.firstIndex(where:{ $0.script.digest == original.script.digest && $0.id == original.id }),
-              rows[index].installation == original.installation,rows[index].values == original.values else { throw Failure("配置已变化，请重新打开设置。") }
+              rows[index].installation == original.installation,rows[index].values == original.values,
+              rows[index].enabled == original.enabled else { throw Failure("配置已变化，请重新打开设置。") }
         let form = rows[index].script.form
         if let message = form.issue(values) { throw Failure(message) }
-        rows[index].values = form.resolved(values)
+        let resolved = form.resolved(values)
+        guard rows[index].values != resolved else { return }
+        rows[index].values = resolved
         try save(rows)
     }
     static func options(for script:BpxLocalTrack) throws -> [String:Any] {
@@ -231,7 +253,7 @@ private struct BpxPlayerOptions:View {
                     do {
                         try BpxLocalTrackStore.configure(row,values:values)
                         if row.enabled,row.script.form.resolved(values) != row.values {
-                            BpxLifecycleHost.changed(row.script,event:"settingsChanged",library:library)
+                            BpxLifecycleHost.changed(row.script,events:["settingsChanged"],library:library)
                         }
                         dismiss()
                     }
@@ -258,18 +280,22 @@ struct BpxLocalTrackSettings:View {
     @State private var preview:Review?
     @State private var updateSelection:BpxLocalTrackStore.Installed?
     @State private var approvingUpdate = false
-    @State private var enabling:BpxLocalTrack?
-    @State private var removing:BpxLocalTrack?
+    @State private var enabling:BpxLocalTrackStore.Installed?
+    @State private var removing:BpxLocalTrackStore.Installed?
     @State private var issue:String?
     private func load() {
         do { rows = try BpxLocalTrackStore.installed() }
         catch { rows = []; issue = error.localizedDescription }
     }
-    private func change(_ script:BpxLocalTrack,_ enabled:Bool?) {
+    private func change(_ row:BpxLocalTrackStore.Installed,_ enabled:Bool?) {
+        defer { load() }
         do {
-            try BpxLocalTrackStore.change(script,enabled:enabled)
-            BpxLifecycleHost.changed(script,event:enabled == true ? "enabled" : nil,library:library)
-            load()
+            if enabled == true,!BpxLifecycleHost.canEnable(library:library) {
+                throw Failure("请在解锁、退出无痕模式并完成账号切换后启用扩展。")
+            }
+            guard let events = try BpxLocalTrackStore.change(row,enabled:enabled) else { return }
+            BpxLifecycleHost.changed(row.script,events:events,library:library,
+                                     resetSequence:enabled == nil || row.pending != nil)
         } catch { issue = error.localizedDescription }
     }
     private func select(_ result:Result<URL,Error>) {
@@ -292,26 +318,39 @@ struct BpxLocalTrackSettings:View {
             guard bytes.count == size,let source = String(data:bytes,encoding:.utf8) else {
                 throw Failure("脚本读取不完整或文件不是 UTF-8。")
             }
-            let script = try BpxLocalTrack(source)
-            let previous = try BpxLocalTrackStore.installed().first { $0.id == script.id }
-            if let expected = updateSelection {
-                guard script.id == expected.id else {
-                    throw Failure("所选文件的扩展 ID 不符，请选择「" + expected.id + "」的更新文件。")
-                }
-                guard let previous,previous.installation == expected.installation,
-                      previous.script.digest == expected.script.digest else {
-                    throw Failure("已安装的扩展已变化，请重新选择。")
-                }
-            }
-            if let previous,let update = BpxUpdatePolicy(previous:previous.script,incoming:script,saved:previous.values) {
-                guard !update.identical else { throw Failure("此文件与已安装的扩展完全相同，原设置和运行状态已保留。") }
-                guard update.newer else {
-                    throw Failure("已安装 \(previous.script.version)，所选文件为 \(script.version)。请选择更高版本，原扩展未变更。")
-                }
-            }
-            approvingUpdate = false
-            preview = Review(script:script,previous:previous,revision:BpxLocalTrackStore.revision)
+            try previewSource(source)
         } catch { issue = error.localizedDescription }
+    }
+    private func selectNotes() {
+        guard phase == .active,preview == nil,!importing else { return }
+        updateSelection = nil
+        do {
+            guard let source = Pai.samples["menu-notes.bpx.js"] else {
+                throw Failure("未找到内置的随手摘录示例。")
+            }
+            try previewSource(source)
+        } catch { issue = error.localizedDescription }
+    }
+    private func previewSource(_ source:String) throws {
+        let script = try BpxLocalTrack(source)
+        let previous = try BpxLocalTrackStore.installed().first { $0.id == script.id }
+        if let expected = updateSelection {
+            guard script.id == expected.id else {
+                throw Failure("所选文件的扩展 ID 不符，请选择「" + expected.id + "」的更新文件。")
+            }
+            guard let previous,previous.installation == expected.installation,
+                  previous.script.digest == expected.script.digest else {
+                throw Failure("已安装的扩展已变化，请重新选择。")
+            }
+        }
+        if let previous,let update = BpxUpdatePolicy(previous:previous.script,incoming:script,saved:previous.values) {
+            guard !update.identical else { throw Failure("此文件与已安装的扩展完全相同，原设置和运行状态已保留。") }
+            guard update.newer else {
+                throw Failure("已安装 \(previous.script.version)，所选文件为 \(script.version)。请选择更高版本，原扩展未变更。")
+            }
+        }
+        approvingUpdate = false
+        preview = Review(script:script,previous:previous,revision:BpxLocalTrackStore.revision)
     }
     private func capabilities(_ script:BpxLocalTrack) -> String {
         var lines:[String] = []
@@ -443,8 +482,8 @@ struct BpxLocalTrackSettings:View {
     }
     private func toggle(_ row:BpxLocalTrackStore.Installed) -> Binding<Bool> {
         Binding(get:{ row.enabled },set:{ active in
-            if active { enabling = row.script }
-            else { change(row.script,false) }
+            if active { enabling = row }
+            else { change(row,false) }
         })
     }
     var body:some View {
@@ -452,6 +491,10 @@ struct BpxLocalTrackSettings:View {
             Section {
                 Button("导入本机 .bpx.js 文件") { updateSelection = nil; importing = true }
                     .accessibilityIdentifier("bpx-track-import")
+                if !rows.contains(where:{ $0.id == "demo.bilipai.menu_notes" }) {
+                    Button("查看内置示例「随手摘录」",systemImage:"text.quote",action:selectNotes)
+                        .accessibilityIdentifier("bpx-menu-notes")
+                }
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
             } footer: {
                 Text("支持本机菜单、详情面板、播放轨道和 BPX 2 播放事件。一个文件可同时提供多个入口。查看和安装不会运行脚本，启用后可在普通在线视频播放期间运行。")
@@ -483,7 +526,7 @@ struct BpxLocalTrackSettings:View {
                         updateSelection = row
                         importing = true
                     }.accessibilityIdentifier("bpx-update-" + row.id)
-                    Button("移除扩展",role:.destructive) { removing = row.script }
+                    Button("移除扩展",role:.destructive) { removing = row }
                 }
             }
         }
@@ -512,16 +555,18 @@ struct BpxLocalTrackSettings:View {
                 }
             }
         }
-        .confirmationDialog("允许此脚本在播放时运行？",isPresented:Binding(get:{ enabling != nil },
-            set:{ if !$0 { enabling = nil } }),titleVisibility:.visible,presenting:enabling) { script in
-            Button(script.subscription?.canControl == true ? "允许控制播放" : "允许离线运行") { if phase == .active { change(script,true) } }
+        .confirmationDialog("允许此脚本在本机运行？",isPresented:Binding(get:{ enabling != nil },
+            set:{ if !$0 { enabling = nil } }),titleVisibility:.visible,presenting:enabling) { row in
+            Button(row.script.subscription?.canControl == true ? "允许控制播放" : "允许离线运行") { if phase == .active { change(row,true) } }
             Button("取消",role:.cancel) {}
-        } message: { script in
-            Text(verbatim:script.id + "\n" + capabilities(script) + "请仅启用自己信任的源码。")
+        } message: { row in
+            let events = row.script.activationEvents(row.pending)
+            let notice = events.isEmpty ? "" : "\n确认后将依次通知脚本 " + events.joined(separator:"、") + "。"
+            Text(verbatim:row.id + "\n" + capabilities(row.script) + notice + "\n请仅启用自己信任的源码。")
         }
         .confirmationDialog("移除此扩展并清除它在本机所有账号下的数据？",isPresented:Binding(get:{ removing != nil },
-            set:{ if !$0 { removing = nil } }),titleVisibility:.visible,presenting:removing) { script in
-            Button("确认移除",role:.destructive) { change(script,nil) }
+            set:{ if !$0 { removing = nil } }),titleVisibility:.visible,presenting:removing) { row in
+            Button("确认移除",role:.destructive) { change(row,nil) }
         }
         .problem($issue)
     }

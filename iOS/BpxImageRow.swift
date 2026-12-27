@@ -5,7 +5,7 @@ import Network
 import Security
 import Darwin
 
-private enum BpxImageAddress {
+enum BpxImageAddress {
     private static func bytes(_ pointer:UnsafePointer<sockaddr>?) -> Data? {
         guard let pointer else { return nil }
         let raw = UnsafeRawPointer(pointer)

@@ -148,11 +148,67 @@ private struct PortraitTrackPreview:View {
     }
 }
 
+// PbpProgressPolicy and VideoProgressBar. Keep the curve independent of
+// playback ticks, buffering updates and the moving seek thumb.
+private struct PortraitHeatRidge:View,Equatable {
+    let heat:ProgressHeat
+    let duration:Double
+    let thickness:Double
+
+    nonisolated static func == (lhs:Self,rhs:Self) -> Bool {
+        lhs.duration == rhs.duration && lhs.thickness == rhs.thickness && lhs.heat.points == rhs.heat.points
+    }
+    var body:some View {
+        Canvas { context,size in
+            let width = Double(size.width)
+            let samples = heat.trace(width:width,duration:duration)
+            guard samples.count > 1,size.height > 0 else { return }
+            let center = Double(size.height)/2
+            let height = min(18,Double(size.height)*0.42)
+            var area = Path()
+            var ridge = Path()
+            var peaks = Path()
+            var previous:CGPoint?
+            var wasHot = false
+            area.move(to:CGPoint(x:0,y:center))
+            for sample in samples {
+                let strength = sample.hot ? 1.14 : (sample.intensity < 0.3 ? 0.78 : 1.0)
+                let fraction = PortraitProgressPolicy.fraction(sample.position,duration:duration)
+                let point = CGPoint(x:width*fraction,y:center-height*min(1,sample.intensity*strength))
+                area.addLine(to:point)
+                if let previous {
+                    ridge.addLine(to:point)
+                    if wasHot || sample.hot {
+                        peaks.move(to:previous)
+                        peaks.addLine(to:point)
+                    }
+                } else { ridge.move(to:point) }
+                previous = point
+                wasHot = sample.hot
+            }
+            area.addLine(to:CGPoint(x:width,y:center))
+            area.closeSubpath()
+            let tint = Color.accentColor
+            let ramp = Gradient(colors:[tint.opacity(0.18),tint.opacity(0.03)])
+            context.fill(area,with:.linearGradient(ramp,startPoint:CGPoint(x:0,y:center-height),
+                                                    endPoint:CGPoint(x:0,y:center)))
+            context.stroke(ridge,with:.color(tint.opacity(0.14)),
+                           style:StrokeStyle(lineWidth:thickness*2.8,lineCap:.round,lineJoin:.round))
+            context.stroke(ridge,with:.color(tint.opacity(0.46)),
+                           style:StrokeStyle(lineWidth:thickness*0.9,lineCap:.round,lineJoin:.round))
+            context.stroke(peaks,with:.color(tint.opacity(0.68)),
+                           style:StrokeStyle(lineWidth:thickness*1.25,lineCap:.round))
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 struct PortraitProgressBar:View {
     private typealias Policy = PortraitProgressPolicy
     let engine:Transport
     let row:Media
     let enabled:Bool
+    let heat:ProgressHeat?
     @Binding var scrubbing:Bool
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
@@ -268,6 +324,10 @@ struct PortraitProgressBar:View {
         let thumb = min(layout.thumb,width)
         let shape = RoundedRectangle(cornerRadius:layout.corner)
         return ZStack(alignment:.leading) {
+            if let heat {
+                PortraitHeatRidge(heat:heat,duration:snapshot.duration,thickness:bar)
+                    .equatable().frame(width:width,height:layout.touchHeight)
+            }
             shape.fill(.white.opacity(0.3)).frame(width:width,height:bar)
             shape.fill(.white.opacity(0.55)).frame(width:buffer,height:bar)
             shape.fill(.white.opacity(0.9)).frame(width:x,height:bar)

@@ -194,7 +194,7 @@ blue = "app/src/main/res/mipmap-xxxhdpi/ic_launcher_bilipai_foreground.png"
 out("iOS/AppIcon.icon/Assets/mark.png", original(blue))
 out("LICENSE", original("LICENSE"))
 samples = ["plugins/samples/" + name + ".json" for name in ("keyword_filter","short_video_filter","advanced_filter","danmaku_cleaner")]
-samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js","desc-chapters.bpx.js","smart-player-control.bpx.js")]
+samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js","desc-chapters.bpx.js","smart-player-control.bpx.js","video-bookmarks.bpx.js","menu-notes.bpx.js","comment-formatter.bpx.js")]
 rows.append("    static let samples: [String:String] = [")
 for path in samples:
     body = original(path).decode("utf8")
@@ -466,6 +466,11 @@ ports["BpxRowMenu.swift BpxMenuPolicy.swift BpxDetailPanel.swift Design.swift Pl
 ports["BpxStoragePolicy.swift BpxStorage.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDetailPanel.swift ScriptModule.swift Transport.swift"] = "BpxQuickJsEngine BpxSandboxRuntime BpxInstaller BpxLifecycle"
 ports["BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxStorage.swift ScriptModule.swift App.swift"] = "BpxLifecycle BpxInstaller BpxPolicy BpxQuickJsEngine PluginLifecycle"
 ports["BpxLocalTrackSettings.swift BpxUpdatePolicy.swift"] = "BpxPolicy BpxInstaller BpxInstallAuditSheet BpxSettingsPolicy BpxCompatibility"
+ports["VideoBookmarkPolicy.swift VideoBookmarkStore.swift VideoBookmarkSyncPolicy.swift VideoBookmarkSync.swift VideoBookmarkSheet.swift PlaybackUI.swift PluginSettings.swift BpxImageRow.swift"] = "BpxActionMenus BpxVideoDetailSlots BpxNetworkGuard BpxQuickJsEngine BpxPolicy BpxSandboxRuntime"
+ports["ShortVideo.swift PortraitProgressBar.swift PlaybackUI.swift Transport.swift ProgressHeatPolicy.swift"] = "PortraitPageSupplement PortraitVideoPager SettingsManager PbpProgressPolicy VideoProgressBar"
+ports["BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxLocalTrackPolicy.swift BpxRowMenu.swift BpxMenuPolicy.swift"] = "BpxLifecycle BpxInstaller PluginLifecycle BpxActionMenus"
+ports["BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift PluginSettings.swift"] = "BpxComposerPolicy BpxBuiltinCatalog BpxComposerPanelContent CommentInputDialog"
+ports["PlayerSurface.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift"] = "VideoPlayerMenuEntries PiliPlayerMenuSession VideoPlayerOverlay PlayerMenuEditor"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -473,6 +478,10 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlayerSurface.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift": ["FullscreenMenuCustomizationTest"],
+    "BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift PluginSettings.swift": ["BpxComposerPolicyTest"],
+    "BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxLocalTrackPolicy.swift BpxRowMenu.swift BpxMenuPolicy.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],
+    "VideoBookmarkPolicy.swift VideoBookmarkStore.swift VideoBookmarkSyncPolicy.swift VideoBookmarkSync.swift VideoBookmarkSheet.swift PlaybackUI.swift PluginSettings.swift BpxImageRow.swift": ["BpxV2CorePolicyTest", "BpxQuickJsEngineTest"],
     "BpxLocalTrackSettings.swift BpxUpdatePolicy.swift": ["BpxV2CorePolicyTest", "BpxCompatibilityTest"],
     "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxStorage.swift ScriptModule.swift App.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],
     "BpxStoragePolicy.swift BpxStorage.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDetailPanel.swift ScriptModule.swift Transport.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
@@ -711,6 +720,9 @@ mapping["PlayerViewport.swift"].append(vertical_sample)
 mapping["PluginRules.swift PluginSettings.swift"].extend(samples)
 mapping["BpxControlPolicy.swift PluginSettings.swift ChapterControls.swift Transport.swift Preferences.swift"].append("plugins/bpx-cookbook/smart-player-control.bpx.js")
 mapping["BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift SubtitleUI.swift CaptionSessionPolicy.swift PlaybackUI.swift PortraitChrome.swift Danmaku.swift"].append("plugins/bpx-cookbook/desc-chapters.bpx.js")
+mapping["VideoBookmarkPolicy.swift VideoBookmarkStore.swift VideoBookmarkSyncPolicy.swift VideoBookmarkSync.swift VideoBookmarkSheet.swift PlaybackUI.swift PluginSettings.swift BpxImageRow.swift"].append("plugins/bpx-cookbook/video-bookmarks.bpx.js")
+mapping["BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxLocalTrackPolicy.swift BpxRowMenu.swift BpxMenuPolicy.swift"].append("plugins/bpx-cookbook/menu-notes.bpx.js")
+mapping["BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift PluginSettings.swift"].append("plugins/bpx-cookbook/comment-formatter.bpx.js")
 import import_anime4k
 if import_anime4k.PIN != SHA:
     raise ValueError("Update the Anime4K generator pin for this upstream revision")

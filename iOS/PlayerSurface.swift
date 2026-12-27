@@ -505,6 +505,9 @@ private struct FullPlayerHeader:View {
     let backLabel:String
     let exit,reveal,captions:() -> Void
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+    @Environment(Library.self) private var library
+    @AppStorage("privateMode") private var privateMode = false
     @AppStorage("danmaku") private var bullets = true
     var options = PlayerHeaderOptions()
 
@@ -633,10 +636,147 @@ private struct FullPlayerHeader:View {
             }.accessibilityIdentifier("pai-loop-menu")
         }
     }
+    // VideoPlayerMenuEntries and PiliPlayerMenuSession. Capture the target
+    // before presenting the menu, then re-read it on every tap.
+    private var menuVisit:FullscreenMenu.Visit? {
+        guard phase == .active,library.ready,!library.showLogin,!library.privacy.locked,
+              library.activeVideo === engine,engine.seat.ownsDetail,engine.inFullScreen,
+              engine.ready,engine.detailConfirmed,!engine.busy,!engine.live,!engine.audioOnly,
+              !engine.controlsLocked,!engine.inPictureInPicture,!engine.requestingPicture,
+              !engine.dlna.busy,!engine.dlna.active,!engine.usingProjection,!engine.player.isExternalPlaybackActive,
+              !engine.storySwitching,engine.storyPrompt == nil,engine.error == nil,
+              let video = engine.source,video.key == item.key,video.aid == item.aid else { return nil }
+        return .init(video,scope:library.historyScope,seat:engine.seat.detail,pair:engine.logPair)
+    }
+    private func laterButton(_ visit:FullscreenMenu.Visit) -> some View {
+        let later = library.later.contains { $0.id == item.id }
+        let revision = library.laterRevision
+        return Button {
+            Task { @MainActor in
+                guard menuVisit == visit,!privateMode,!library.changing.contains(item.id),
+                      revision == library.laterRevision,
+                      library.later.contains(where:{ $0.id == item.id }) == later else { return }
+                reveal()
+                guard library.account != nil else { library.showLogin = true; return }
+                await library.setLater(item,add:!later)
+                guard !Task.isCancelled,menuVisit == visit,!privateMode,
+                      library.later.contains(where:{ $0.id == item.id }) != later else { return }
+                engine.showFeedback(.message(later ? "已移出稍后再看" : "已加入稍后再看","checkmark.circle"))
+            }
+        } label: {
+            Label(later ? "移出稍后再看" : "加入稍后再看",systemImage:later ? "clock.badge.checkmark" : "clock")
+        }
+        .disabled(library.changing.contains(item.id))
+        .accessibilityIdentifier("pai-fullscreen-watch-later")
+    }
+    private func canSelectTrack(_ visit:FullscreenMenu.Visit) -> Bool {
+        visit == menuVisit && !engine.compatible && !engine.checkingMP4 && !engine.changingLanguage
+    }
+    private func audioButton(_ visit:FullscreenMenu.Visit,_ id:Int,_ title:String) -> some View {
+        Button {
+            guard canSelectTrack(visit),id != engine.audioRequest else { return }
+            reveal()
+            if id == Pai.autoAudio {
+                if engine.ordinaryAudio { engine.changeAudio(id) }
+            } else { engine.selectSound(id) }
+        } label: {
+            if id == engine.audioRequest { Label(title,systemImage:"checkmark") }
+            else { Text(verbatim:title) }
+        }.disabled(id == engine.audioRequest)
+    }
+    @ViewBuilder private func trackItem(_ entry:FullscreenMenu.Item,_ visit:FullscreenMenu.Visit) -> some View {
+        switch entry {
+        case .cdn:
+            let rows = engine.cdnOptions
+            if !rows.isEmpty {
+                Menu {
+                    ForEach(rows) { row in
+                        Button {
+                            guard canSelectTrack(visit),!row.current,engine.cdnOptions.contains(row) else { return }
+                            reveal()
+                            engine.chooseCDN(row)
+                        } label: {
+                            if row.current { Label(row.title,systemImage:"checkmark") }
+                            else { Text(verbatim:row.title) }
+                        }.disabled(row.current)
+                    }
+                } label: { Label(entry.title,systemImage:"network") }
+                .accessibilityIdentifier("pai-fullscreen-cdn")
+            }
+        case .codec:
+            if engine.codecOptions.count > 1 {
+                Menu {
+                    ForEach(engine.codecOptions,id:\.rawValue) { codec in
+                        Button {
+                            guard canSelectTrack(visit),engine.codecOptions.contains(codec) else { return }
+                            reveal()
+                            engine.changeCodec(codec)
+                        } label: {
+                            if codec == engine.currentCodec { Label(codec.title,systemImage:"checkmark") }
+                            else { Text(verbatim:codec.title) }
+                        }.disabled(codec == engine.currentCodec)
+                    }
+                } label: { Label(entry.title + " · " + (engine.codecName ?? "自动"),systemImage:"film.stack") }
+                .accessibilityIdentifier("pai-fullscreen-codec")
+            }
+        case .audioQuality:
+            if !engine.audioOptions.isEmpty {
+                Menu {
+                    if engine.ordinaryAudio { audioButton(visit,Pai.autoAudio,"自动") }
+                    ForEach(engine.audioOptions) { option in
+                        audioButton(visit,option.id,engine.audioActionLabel(option))
+                    }
+                } label: { Label(entry.title + " · " + (engine.audioName ?? "当前音轨"),systemImage:"waveform") }
+                .accessibilityIdentifier("pai-fullscreen-audio-quality")
+            }
+        default: EmptyView()
+        }
+    }
+    @ViewBuilder private func videoItem(_ entry:FullscreenMenu.Item,_ visit:FullscreenMenu.Visit) -> some View {
+        switch entry {
+        case .watchLater:
+            if visit.regular,!privateMode { laterButton(visit) }
+        case .notes:
+            if visit.aid > 0,!privateMode {
+                Button {
+                    guard menuVisit == visit,!privateMode else { return }
+                    reveal()
+                    actions.choose(.notes)
+                } label: { Label(entry.title,systemImage:"note.text") }
+                .accessibilityIdentifier("pai-fullscreen-notes")
+            }
+        case .reload:
+            if visit.reloadable,canSelectTrack(visit) {
+                Button {
+                    guard canSelectTrack(visit) else { return }
+                    reveal()
+                    engine.reloadFullscreenVideo(pair:visit.pair)
+                } label: { Label(entry.title,systemImage:"arrow.clockwise") }
+                .accessibilityIdentifier("pai-fullscreen-reload")
+            }
+        case .report:
+            if let url = visit.reportURL,!privateMode {
+                Button {
+                    guard menuVisit == visit,!privateMode else { return }
+                    reveal()
+                    openURL(url)
+                } label: { Label("举报视频 · 打开哔哩哔哩",systemImage:"exclamationmark.bubble") }
+                .accessibilityIdentifier("pai-fullscreen-report")
+            }
+        default:
+            if canSelectTrack(visit) { trackItem(entry,visit) }
+        }
+    }
     @ViewBuilder private func moreItem(_ entry:FullscreenMenu.Item,_ layout:PlayerHeaderItem.Layout) -> some View {
         switch entry {
         case .overflow:
-            ForEach(layout.menu,id:\.self) { slot in control(slot) }
+            ForEach(layout.menu,id:\.self) { slot in
+                if slot != .style || !ordered.menu.contains(.danmakuSettings) { control(slot) }
+            }
+        case .danmakuSettings:
+            if !engine.dlna.active,item.episodeHidesBullets != true { control(.style) }
+        case .watchLater,.notes,.reload,.report,.audioQuality,.codec,.cdn:
+            if let visit = menuVisit { videoItem(entry,visit) }
         case .chapters:
             if !engine.dlna.active,!layout.row.contains(.related),!layout.menu.contains(.related),
                hasPanel {

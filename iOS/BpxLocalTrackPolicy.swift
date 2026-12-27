@@ -174,6 +174,15 @@ struct BpxLocalTrack:Identifiable,Sendable {
     let storage:Bool
     static let supportedEvents:Set<String> = ["installed","updated","enabled","settingsChanged","restored","accountChanged","resumed"]
     let lifecycleEvents:Set<String>
+    // iOS installs local files disabled. Keep only the kind of change, never
+    // an identity, settings snapshot or event payload from the importing user.
+    enum FirstActivation:String,Codable,Sendable { case installed,updated }
+    func activationEvents(_ pending:FirstActivation?) -> [String] {
+        var events:[String] = []
+        if let pending,lifecycleEvents.contains(pending.rawValue) { events.append(pending.rawValue) }
+        if lifecycleEvents.contains("enabled") { events.append("enabled") }
+        return events
+    }
     func event(name:String,sequence:Int) throws -> [String:Any] {
         guard lifecycleEvents.contains(name),sequence > 0 else { throw Failure("扩展未订阅此事件。") }
         return ["type":name,"sequence":sequence,"version":version]

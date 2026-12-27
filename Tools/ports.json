@@ -809,7 +809,10 @@
     "plugins/bpx-cookbook/hidden-gems-lens.bpx.js",
     "plugins/bpx-cookbook/comment-rep.bpx.js",
     "plugins/bpx-cookbook/desc-chapters.bpx.js",
-    "plugins/bpx-cookbook/smart-player-control.bpx.js"
+    "plugins/bpx-cookbook/smart-player-control.bpx.js",
+    "plugins/bpx-cookbook/video-bookmarks.bpx.js",
+    "plugins/bpx-cookbook/menu-notes.bpx.js",
+    "plugins/bpx-cookbook/comment-formatter.bpx.js"
   ],
   "ScriptModule.swift ScriptPage.swift": [
     "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsRuntime.kt",
@@ -3426,5 +3429,47 @@
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibilityTest.kt"
+  ],
+  "VideoBookmarkPolicy.swift VideoBookmarkStore.swift VideoBookmarkSyncPolicy.swift VideoBookmarkSync.swift VideoBookmarkSheet.swift PlaybackUI.swift PluginSettings.swift BpxImageRow.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxVideoDetailSlots.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxActionMenus.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxNetworkGuard.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngine.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngineTest.kt",
+    "plugins/bpx-cookbook/video-bookmarks.bpx.js"
+  ],
+  "ShortVideo.swift PortraitProgressBar.swift PlaybackUI.swift Transport.swift ProgressHeatPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPageSupplement.kt"
+  ],
+  "BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxLocalTrackPolicy.swift BpxRowMenu.swift BpxMenuPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycle.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxActionMenus.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/PluginLifecycle.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "plugins/bpx-cookbook/menu-notes.bpx.js"
+  ],
+  "BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift PluginSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxBuiltinCatalog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxComposerPanelContent.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicyTest.kt",
+    "plugins/bpx-cookbook/comment-formatter.bpx.js"
+  ],
+  "PlayerSurface.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoPlayerMenuEntries.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerMenuEditor.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/FullscreenMenuCustomizationTest.kt"
   ]
 }

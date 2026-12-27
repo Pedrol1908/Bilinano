@@ -3134,8 +3134,26 @@ struct DetailPlayer: View {
     @State private var companion = VideoCompanionSession()
     @State private var companionVisit:VideoSummaryPolicy.Visit?
     @State private var localPanel:BpxPanelVisit?
+    @AppStorage("bookmarks.enabled") private var bookmarkEnabled = false
+    @AppStorage("bookmarks.tag") private var bookmarkTag = "重点"
+    @State private var bookmarkVisit:VideoSummaryPolicy.Visit?
+    private var bookmarkTarget:VideoSummaryPolicy.Visit? {
+        guard bookmarkEnabled,!privateOwnerMode,!library.showLogin,canPresentSummary,let source = engine.source else { return nil }
+        return VideoSummaryPolicy.Visit(source,scope:library.historyScope,seat:token)
+    }
+    private func openBookmarks(_ visit:VideoSummaryPolicy.Visit,quick:Bool) {
+        guard !showingSummary,phase == .active,bookmarkEnabled,!privateOwnerMode,
+              BookmarkAccess.available(visit,engine:engine,library:library) else { return }
+        guard quick else { bookmarkVisit = visit; return }
+        do {
+            let message = try BookmarkAccess.mark(visit,engine:engine,library:library,tag:bookmarkTag)
+            engine.showFeedback(.message(message,"bookmark.fill"))
+        } catch {
+            engine.showFeedback(.message(error.localizedDescription,"exclamationmark.circle"))
+        }
+    }
     @AppStorage(BpxLocalTrackStore.revisionKey) private var panelRevision = ""
-    private var showingSummary:Bool { summaryVisit != nil || companionVisit != nil || localPanel != nil }
+    private var showingSummary:Bool { summaryVisit != nil || companionVisit != nil || localPanel != nil || bookmarkVisit != nil }
     private func openShortcut(_ shortcut:BpxLocalTrackStore.Shortcut) {
         guard canPresentSummary,!showingSummary,!privateOwnerMode,phase == .active,
               !library.showLogin,panelRevision == BpxLocalTrackStore.revision,
@@ -3845,7 +3863,8 @@ struct DetailPlayer: View {
             }
         }
         .onChange(of:relatedRoute) { if relatedRoute == nil { departure.cancel() } }
-        .task(id:custom && playerHeat ? engine.heatKey : "") {
+        .task(id:engine.portraitLoan == nil && custom && playerHeat ? engine.heatKey : "") {
+            guard engine.portraitLoan == nil,!Task.isCancelled else { return }
             await engine.loadHeat(custom && playerHeat ? engine.heatKey : "")
         }
         .onReceive(NotificationCenter.default.publisher(for:.sponsorChanged)) { _ in engine.refreshSponsor() }
@@ -4061,6 +4080,12 @@ struct DetailPlayer: View {
                 guard key == engine.source?.key,session == library.historyScope.session,
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
                       phase == .active,engine.seat.detail == token else { return }
+                if action == .notes {
+                    guard engine.ready,!engine.live,!engine.offline,entry.aid > 0,
+                          !library.privacy.locked,!library.showLogin,library.activeVideo === engine else { return }
+                    videoNotes = true
+                    return
+                }
                 let tool = FullscreenTool(action:action,key:key,account:session,cover:CreatorAppearance.image(entry.cover),
                                           clip:action == .clip ? engine.clipSession : nil)
                 guard tool.current(engine,library) else { return }
@@ -4250,6 +4275,9 @@ struct DetailPlayer: View {
         }
         .sheet(item:$summaryVisit) { visit in
             VideoSummary(visit:visit,engine:engine).id(visit.id)
+        }
+        .sheet(item:$bookmarkVisit) { visit in
+            VideoBookmarkSheet(visit:visit,engine:engine).id(visit.id)
         }
         .sheet(item:$localPanel) { visit in
             BpxDetailPanel(visit:visit,engine:engine).id(visit.id)
@@ -5278,6 +5306,10 @@ struct DetailPlayer: View {
                         }
                         Button("选择缓存分集") { pickingCache = true }
                         Button("视频配乐") { openMusic(nil) }
+                        if let visit = bookmarkTarget {
+                            Button("记书签（当前进度）",systemImage:"bookmark.fill") { openBookmarks(visit,quick:true) }
+                            Button("书签笔记",systemImage:"book") { openBookmarks(visit,quick:false) }
+                        }
                         playerExtensionMenu
                         if entry.episode == 0 { Button("AI 视频总结",action:presentVideoSummary).disabled(!canPresentSummary) }
                         if companionOwner != nil { Button("视频伴读",systemImage:"bubble.left.and.text.bubble.right",action:presentCompanion) }
@@ -5383,6 +5415,10 @@ struct DetailPlayer: View {
                         }.buttonStyle(.borderless).accessibilityIdentifier("detail-video-notes")
                     }
                 }
+            }
+            if let visit = bookmarkTarget {
+                Button("书签笔记",systemImage:"bookmark") { openBookmarks(visit,quick:false) }
+                    .font(.subheadline.weight(.medium)).accessibilityIdentifier("detail-video-bookmarks")
             }
             panelActions
             if companionOwner != nil {

@@ -184,6 +184,7 @@ struct StoryFeed: View {
     @State private var portraitLockPulse = 0
     @State private var portraitLockHaptic = 0
     @State private var window:PortraitPreloadPolicy.Position?
+    @AppStorage("playerHeat") private var playerHeat = false
     @AppStorage("prefetchVideo") private var prefetchVideo = false
     @AppStorage("portraitMobileMetadata") private var mobileMetadata = false
     @AppStorage("privateMode") private var privateMode = false
@@ -635,6 +636,9 @@ struct StoryFeed: View {
                 showBulletPreferences = true
             } label: { Label("弹幕样式与屏蔽",systemImage:"text.bubble") }
             .disabled(!acceptsPortrait).accessibilityIdentifier("portrait-danmaku-style")
+            Toggle("高能进度条",isOn:$playerHeat)
+                .accessibilityIdentifier("portrait-progress-heat")
+                .accessibilityHint("与普通播放共用设置。没有官方热度时会尝试读取分段弹幕计算密度。")
             Toggle("Wi-Fi 扩展预载至三条",isOn:$prefetchVideo)
             Toggle("允许蜂窝网络预取下一条播放信息",isOn:$mobileMetadata)
                 .accessibilityHint("只请求视频资料和播放地址，不在蜂窝网络预缓冲音视频。")
@@ -879,10 +883,43 @@ struct StoryFeed: View {
             chromeVisible = true
         } else { chromeVisible.toggle() }
     }
+    // PortraitPageSupplement and PortraitVideoPager. The pager owns one
+    // request, never one per visible or prefetched cell. Transport resets
+    // heat on a new session or interactive branch and checks the actual CID.
+    private struct HeatRequest:Equatable {
+        let scope:HistoryScope
+        let slot:String
+        let key:String
+        let enabled:Bool
+    }
+    private var portraitHeatRequest:HeatRequest? {
+        guard active,!scrolling,focus == nil,pendingDetail == nil,!library.showLogin,
+              player.portraitPager,player.ownsVideoEnhancement,!player.inFullScreen,
+              !player.inPictureInPicture,!player.requestingPicture,!player.dlna.active,
+              !player.player.isExternalPlaybackActive,!player.awaitingPortraitOutput,
+              player.firstFrame,!player.busy,player.error == nil,
+              let slot = currentSlot,ownsSlot(slot),let source = player.source,source.kind == .video,
+              slot.bv == source.bv,deck.cid(slot).map({ $0 == source.cid }) ?? true else { return nil }
+        let key = player.heatKey
+        guard !key.isEmpty else { return nil }
+        return HeatRequest(scope:library.historyScope,slot:slot.key,key:key,enabled:playerHeat)
+    }
+    private func updatePortraitHeat(_ request:HeatRequest?) async {
+        guard let request,!Task.isCancelled,request == portraitHeatRequest else { return }
+        if !request.enabled {
+            if player.heat != nil { await player.loadHeat("") }
+            return
+        }
+        // A loan from the detail page can already have a complete curve.
+        // Returning to the same slot after a scroll also keeps that result.
+        guard player.heat == nil else { return }
+        await player.loadHeat(request.key)
+    }
     @ViewBuilder private var portraitProgress:some View {
         if let row = currentSlot,active,comments == nil,authorPreview == nil,!player.portraitClean,!player.inFullScreen {
             PortraitProgressBar(engine:player,row:row,
                 enabled:acceptsPortrait && !manipulating && ownsSlot(row),
+                heat:portraitHeatRequest?.enabled == true ? player.heat : nil,
                 scrubbing:$scrubbing)
                 .id(row.key)
         }
@@ -1007,9 +1044,11 @@ struct StoryFeed: View {
         library.showLogin = true
     }
     private var portraitPages:some View {
-        ScrollViewReader { reader in
+        let request = portraitHeatRequest
+        return ScrollViewReader { reader in
             scrollingPages.task(id:focus?.id) { await align(reader) }
         }
+        .task(id:request) { await updatePortraitHeat(request) }
         .accessibilityHidden(portraitLocked)
         .overlay {
             if portraitLocked {

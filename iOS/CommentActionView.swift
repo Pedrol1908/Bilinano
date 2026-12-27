@@ -135,6 +135,8 @@ struct CommentMentionField:View {
                 .textFieldStyle(.roundedBorder).focused(focus)
                 .accessibilityIdentifier(reply ? "comment-reply-field" : "comment-compose")
             if enabled,scope.primary > 0,!privateMode {
+                BpxCommentFormatter(text:$text,selection:$selection,focus:focus,scope:scope,
+                                    parent:parent,reply:reply,current:{ permitted && picker == nil })
                 Button(action:open) {
                     Image(systemName:"at").frame(width:36,height:40)
                 }

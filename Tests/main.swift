@@ -16626,6 +16626,12 @@ private func checkPlayerLifecycle701() {
     guard let script = try? BpxLocalTrack(raw) else { check(false,"随手摘录声明"); return }
     check(script.lifecycleEvents == ["enabled","updated"] && script.handler(.lifecycle) == "onEvent" &&
           script.storage && script.comments && script.playbackPosition,"生命周期和菜单权限分开解析")
+    check(script.activationEvents(.updated) == ["updated","enabled"] &&
+          script.activationEvents(.installed) == ["enabled"] &&
+          script.activationEvents(nil) == ["enabled"],"首次启用只投递已订阅的安装或更新事件")
+    let example = Pai.samples["menu-notes.bpx.js"].flatMap { try? BpxLocalTrack($0) }
+    check(example?.id == "demo.bilipai.menu_notes" && example?.actions.count == 4 &&
+          example?.activationEvents(.updated) == ["updated","enabled"],"随手摘录内置示例提供四个操作与两个事件")
     let values = try? script.event(name:"enabled",sequence:3)
     check(values?.count == 3 && values?["sequence"] as? Int == 3 && values?["type"] as? String == "enabled" &&
           values?["version"] as? String == script.version,"生命周期中没有账号或视频信息")
@@ -16688,6 +16694,177 @@ func checkBpxUpdate701() {
     } catch { check(false,"BPX 本机更新清单样本") }
 }
 checkBpxUpdate701()
+
+func checkVideoBookmarks701() {
+    typealias P = VideoBookmarkPolicy
+    check(P.tags == ["重点","灵感","待复盘","踩坑"],"视频书签四种默认分类")
+    for (text,time) in [("",0),("  ",0),(" 85S ",85),("00001s",1),("86400",86400),
+                        ("01:25",85),("1：02：10",3730),("1 分 25 秒",85),("3分5",185),
+                        ("999:59",59999),("25:00:00",90000),("999:59:59",3599999)] {
+        check(P.parseTime(text) == time,"视频书签手动时间与全角冒号")
+    }
+    for invalid in ["1:60","10::02","1:02:60","1:60:00","0010:30","2分60秒","1分","-9","+2",
+                    "86401","123456","20 s","1.5","01: 02","２３"] {
+        check(P.parseTime(invalid) == nil,"视频书签拒绝无效时间")
+    }
+    check(P.format(-9) == "00:00" && P.format(3599) == "59:59" && P.format(3600) == "1:00:00","视频书签时长显示")
+    let long = String(repeating:"字",count:299) + "🙂尾"
+    check(P.limited(long).utf16.count == 299 && P.limited("🙂",to:2) == "🙂","视频书签 300 UTF16 上限不截断表情")
+    let bv = "BV1xx411c7mD"
+    let url = "https://www.bilibili.com/video/" + bv
+    do {
+        var video = P.Record(bvid:" " + bv + " ",now:1)
+        check(video.url == url && video.title == bv && video.markdown().hasSuffix("暂无书签记录。"),"视频书签空记录与默认地址")
+        video.refresh(title:"测试课",ownerName:"作者",url:url + "?p=2")
+        video.refresh(title:"",ownerName:"",url:"")
+        let first = try video.add(time:"1:25",tag:"灵感",note:"  想法  ",now:10)
+        let earlier = try video.add(time:"12",tag:"",note:"前言",now:11)
+        let another = try video.add(time:"1:25",tag:"重点",note:"同一秒",now:12)
+        check(video.items.map(\.id) == [earlier.id,first.id,another.id] &&
+              earlier.tag == "重点" && first.note == "想法","视频书签手动添加允许同秒，按时间和创建顺序排序")
+        let quick = try video.quick(positionMS:87_999,tag:"踩坑",now:20)
+        let moved = video.items.first(where:{ $0.id == first.id })
+        check(quick.contains("已更新") && video.items.count == 3 && moved?.timeSec == 87 &&
+              moved?.tag == "灵感" && moved?.note == "想法" && moved?.createdAt == 10 &&
+              moved?.updatedAt == 20 && video.items.last?.id == first.id,"视频书签快速打点允许两秒偏差并保留原笔记")
+        let inserted = try video.quick(positionMS:90_400,tag:"待复盘",now:21)
+        check(inserted.contains("已记书签") && video.items.last?.note == "播放中快速标记（01:30）" &&
+              video.items.last?.tag == "待复盘","视频书签相距三秒新增")
+        let changed = try video.edit(id:another.id,time:"",tag:"踩坑",note:long,now:22)
+        check(video.items.first?.id == changed.id && changed.timeSec == 0 && changed.note.utf16.count == 299 &&
+              changed.createdAt == 12 && changed.updatedAt == 22,"视频书签编辑后重排")
+        let saved = video
+        do { try video.edit(id:first.id,time:"1:65",tag:"",note:"无效"); check(false,"视频书签错误时间") }
+        catch P.Issue.invalidTime {}
+        do { try video.add(time:"",tag:"重点",note:" \n "); check(false,"视频书签空笔记") }
+        catch P.Issue.emptyNote {}
+        do { try video.edit(id:"missing",time:"0",tag:"",note:"无效"); check(false,"视频书签 ID 失效") }
+        catch P.Issue.missing {}
+        check(saved == video && !video.remove(id:"missing",now:25),"视频书签无效修改不改变记录")
+        check(video.markdown(earlier) == "- [00:12](" + url + "?p=2&t=12) 【重点】前言","视频书签分 P 跳转链接")
+        let plain = video.markdown(includeURL:false)
+        check(plain.hasPrefix("## 测试课\n- UP 主：作者（" + bv + "）\n\n") &&
+              plain.contains("- \u{60}00:12\u{60} 【重点】前言") && !plain.contains(url),"视频书签 Markdown 关闭跳转链接")
+        let data = try video.webhook(includeURL:false)
+        let body = try JSONSerialization.jsonObject(with:data) as? [String:Any]
+        let fields = Set(body?.keys.map { $0 } ?? [])
+        let items = body?["items"] as? [[String:Any]]
+        check(fields == Set(["source","bvid","title","ownerName","url","content","items"]) &&
+              body?["source"] as? String == "bilipai.video_bookmarks" && body?["url"] as? String == video.url &&
+              body?["content"] as? String == plain && items?.count == 4,"视频书签 Webhook 只打包当前视频和笔记")
+        check(items?.first?["updatedAt"] as? Int == 22 && items?.last?["updatedAt"] == nil,"视频书签新建与编辑的更新时间字段")
+        let roundtrip = try JSONDecoder().decode(P.Record.self,from:JSONEncoder().encode(video))
+        check(roundtrip == video,"视频书签按 BV 序列化")
+        var index = (0..<65).map { P.IndexEntry(bvid:"BV\($0)",title:"课程",ownerName:"",count:1,updatedAt:$0) }
+        index = P.updatedIndex(index,saving:video)
+        check(index.count == 60 && index.first?.id == bv && index.first?.count == 4 &&
+              index.first?.updatedAt == 22 && index.last?.id == "BV58","视频书签索引保留最近六十个视频")
+        check(video.remove(id:first.id,now:23),"视频书签单条删除")
+        index = P.updatedIndex(index,saving:video)
+        check(index.count == 60 && index.first?.count == 3 && index.first?.updatedAt == 23,"视频书签更新索引不重复")
+        video.clear(now:24)
+        index = P.updatedIndex(index,saving:video)
+        check(video.items.isEmpty && index.count == 59 && !index.contains(where:{ $0.id == bv }),"视频书签清空只移除当前 BV")
+        var full = P.Record(bvid:bv,now:1)
+        for n in 0..<50 { try full.add(time:String(n*10),tag:"灵感",note:"笔记",now:n) }
+        try full.quick(positionMS:-1,now:100)
+        check(full.items.count == 50 && full.items.first?.updatedAt == 100,"视频书签达到上限仍可快速更新")
+        do { try full.quick(positionMS:800_000,now:101); check(false,"视频书签快速新增超限") }
+        catch P.Issue.full {}
+        do { try full.add(time:"08:00",tag:"",note:"额外一条"); check(false,"视频书签手动新增超限") }
+        catch P.Issue.full {}
+        check(full.items.count == 50 && full.updatedAt == 100,"视频书签超限不改动原有内容")
+    } catch { check(false,"视频书签有效样本") }
+}
+checkVideoBookmarks701()
+
+
+private func checkVideoBookmarkSync701() {
+    typealias Policy = VideoBookmarkSyncPolicy
+    let rejected = ["http://notes.example.org/a","https://localhost/a","https://private.local/a",
+                    "https://10.0.0.1/x","https://[::1]/x","https://0x7f.1/a","https://x:y@notes.example.org/a",
+                    "https://notes.example.org//host/a","https://notes.example.org/a%0d%0aX",
+                    "https://notes.example.org/a?token=fixture","https://notes.example.org/a#fragment"]
+    check(rejected.allSatisfy { Policy.endpoint($0) == nil },"bookmark webhook excludes local, ambiguous and credential-bearing endpoints")
+    guard let target = Policy.endpoint("https://NOTES.example.org:8443/api/memo") else {
+        check(false,"bookmark HTTPS endpoint"); return
+    }
+    let account = HistoryScope(primary:5)
+    let settings = Policy.Settings(revision:UUID(),endpoint:target,method:.put,authenticated:true)
+    let note:[String:Any] = ["id":"1","timeSec":8,"tag":"重点","note":"第一条","createdAt":123]
+    var body:[String:Any] = ["source":"bilipai.video_bookmarks","bvid":"BV1234567890","title":"视频",
+                              "ownerName":"UP","url":"https://www.bilibili.com/video/BV1234567890",
+                              "content":"第一条","items":[note]]
+    guard let data = try? JSONSerialization.data(withJSONObject:body,options:[.withoutEscapingSlashes]),
+          let page = try? Policy.review(scope:account,settings:settings,payload:data),
+          let request = try? Policy.request(page,token:"testOnly.fixture-abc"),
+          let split = request.range(of:Data([13,10,13,10])) else {
+        check(false,"bookmark reviewed wire request"); return
+    }
+    let header = String(decoding:request[..<split.lowerBound],as:UTF8.self)
+    check(header.hasPrefix("PUT /api/memo HTTP/1.1\r\nHost: notes.example.org:8443\r\n") &&
+          header.contains("Content-Length: \(data.count)") && header.contains("Authorization: Bearer testOnly.fixture-abc") &&
+          !header.contains("Cookie") && !header.contains("Referer") && request.suffix(from:split.upperBound) == data,
+          "bookmark PUT uses reviewed UTF-8 bytes and only the selected bearer")
+    let replacement = Policy.Settings(revision:UUID(),endpoint:target,method:.put,authenticated:true)
+    check(page.matches(scope:account,settings:settings,payload:data) &&
+          !page.matches(scope:HistoryScope(primary:5),settings:settings,payload:data) &&
+          !page.matches(scope:account,settings:replacement,payload:data) &&
+          !page.matches(scope:account,settings:settings,payload:Data()),
+          "bookmark authorization expires on account nonce, setting or payload changes")
+    let plain = Policy.Settings(revision:UUID(),endpoint:target,method:.post,authenticated:false)
+    if let preview = try? Policy.review(scope:account,settings:plain,payload:data),
+       let bytes = try? Policy.request(preview,token:"") {
+        let wire = String(decoding:bytes,as:UTF8.self)
+        check(wire.hasPrefix("POST ") && !wire.contains("Authorization:") &&
+              (try? Policy.request(preview,token:"stray-token")) == nil,"bookmark POST does not inherit credentials")
+    } else { check(false,"bookmark anonymous POST") }
+    check(!Policy.allowed("key\r\nX: 1",for:target) && !Policy.allowed("memo",for:target) &&
+          (try? Policy.request(page,token:"")) == nil,"bookmark header and endpoint credential guards")
+    body["account"] = "private"
+    let wrong = try? JSONSerialization.data(withJSONObject:body)
+    check(wrong.flatMap({ try? Policy.review(scope:account,settings:settings,payload:$0) }) == nil,
+          "bookmark review rejects fields from outside the video export")
+    let ok = Data("HTTP/1.1 204 No Content\r\n\r\n".utf8)
+    let redirect = Data("HTTP/1.1 307 Temporary Redirect\r\nLocation: https://other.example.org\r\n\r\n".utf8)
+    check(Policy.status(ok) == 204 && Policy.status(redirect) == 307 &&
+          Policy.status(Data("HTTP/1.1 200".utf8)) == nil,"bookmark response reads a final status without following redirection")
+}
+checkVideoBookmarkSync701()
+
+private func checkNativeCommentFormatter701() {
+    typealias F = BpxCommentFormatterPolicy
+    guard let draft = F.Draft("@甲 [doge] 🧑‍💻 1:20 开头 02:03:04 结尾",selection:NSRange(location:0,length:2)),
+          let after = F.preview(.formatTimeline,draft:draft).replacement else { check(false,"时间轴预览"); return }
+    check(after.text == "@甲 [doge] 🧑‍💻\n1:20 开头\n02:03:04 结尾" &&
+          after.selection.location == after.text.utf16.count,"时间轴、表情、提及和末尾光标")
+    var history = F.History()
+    check(history.apply(.formatTimeline,original:draft,approved:after,current:draft.text) &&
+          history.undoTarget(after.text) == draft,"还原原始选区")
+    check(!history.apply(.undo,original:after,approved:draft,current:after.text+"!") &&
+          history.apply(.undo,original:after,approved:draft,current:after.text) && history.count == 0,"撤销不覆盖新编辑")
+    if let empty = F.Draft(""),let notice = F.preview(.wrapSpoiler,draft:empty).replacement {
+        check(notice.text == "【剧透预警】\n" && F.preview(.wrapSpoiler,draft:notice).replacement == nil,"空稿剧透和重复保护")
+    } else { check(false,"空草稿") }
+    if let noisy = F.Draft("   好  啊!!!！！！???？？？\n\n\n后续") {
+        check(F.preview(.cleanText,draft:noisy).replacement?.text == "好 啊!!！！??？？\n\n后续","中英文标点清理")
+    }
+    check(F.Draft(String(repeating:"😀",count:501)) == nil,"UTF-16 长度限制")
+}
+checkNativeCommentFormatter701()
+
+private func checkFullMenuActions701() {
+    typealias Visit = FullscreenMenu.Visit
+    let scope = HistoryScope(primary:7),seat = UUID(),pair = UUID()
+    guard var item = Media(Wire(["bvid":"BV1234567890","cid":41,"aid":33,"title":"视频","duration":100])),
+          let visit = Visit(item,scope:scope,seat:seat,pair:pair) else { check(false,"全屏菜单身份"); return }
+    check(visit.reportURL?.absoluteString == "https://www.bilibili.com/appeal/?avid=33" && visit.reloadable,"普通视频举报链接与重载")
+    check(Visit(item,scope:scope,seat:nil,pair:pair) == nil &&
+          Visit(item,scope:scope,seat:seat,pair:UUID()) != visit,"失去播放位置或切轨后旧菜单失效")
+    item.interactive = true
+    check(Visit(item,scope:scope,seat:seat,pair:pair)?.reloadable == false,"互动视频不从起始节点重载")
+}
+checkFullMenuActions701()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

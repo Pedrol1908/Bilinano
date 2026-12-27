@@ -278,9 +278,12 @@ struct FullscreenMenu:Equatable,Sendable {
         case overflow,chapters,volume,captions = "subtitle_settings",info = "playback_info"
         case loop = "ab_loop",clip = "video_clip",enhancement = "video_enhancement"
         case pool = "danmaku_list",download,cover = "save_cover"
-        case timer = "sleep_timer",transform,chrome = "center_playback",header = "top_bar_items"
-        case quality,speed
+        case timer = "sleep_timer",transform
         case finishOrder = "playback_order"
+        case watchLater = "watch_later",notes,reload,report
+        case cdn,audioQuality = "audio_quality",codec,danmakuSettings = "danmaku_settings"
+        case chrome = "center_playback",header = "top_bar_items"
+        case quality,speed
         var title:String {
             switch self {
             case .overflow:return "顶栏放不下的按钮"
@@ -301,7 +304,39 @@ struct FullscreenMenu:Equatable,Sendable {
             case .quality:return "选择清晰度"
             case .speed:return "播放倍速"
             case .finishOrder:return "播完后行为"
+            case .watchLater:return "稍后再看（添加 / 移出）"
+            case .notes:return "视频笔记"
+            case .reload:return "重载视频"
+            case .report:return "举报视频"
+            case .cdn:return "播放线路 · CDN"
+            case .audioQuality:return "选择音质"
+            case .codec:return "首选视频编码"
+            case .danmakuSettings:return "弹幕设置"
             }
+        }
+    }
+    // A menu may outlive a part swap, ownership transfer or account change.
+    // The pair also changes when the same video gets a new set of tracks.
+    struct Visit:Equatable,Sendable {
+        let key:String
+        let aid:Int
+        let scope:HistoryScope
+        let seat,pair:UUID
+        let regular:Bool
+        let reloadable:Bool
+        init?(_ item:Media,scope:HistoryScope,seat:UUID?,pair:UUID?) {
+            guard item.kind == .video,item.cid > 0,let seat,let pair else { return nil }
+            key = item.key
+            aid = item.aid
+            self.scope = scope
+            self.seat = seat
+            self.pair = pair
+            let ugc = item.episode == 0 && item.aid > 0
+            regular = ugc
+            reloadable = ugc && item.interactive != true && item.episodeRestriction == nil
+        }
+        var reportURL:URL? {
+            regular ? URL(string:"https://www.bilibili.com/appeal/?avid=\(aid)") : nil
         }
     }
     static let shortcuts:[Item] = [.pool,.download,.cover,.info]

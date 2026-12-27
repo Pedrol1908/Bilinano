@@ -3571,6 +3571,19 @@ private final class StereoTap {
         let resume = ready ? playing || buffering : true
         start(source,library:library,jump:at,part:source.cid,continuing:true,forcedPlay:resume,online:true)
     }
+    func reloadFullscreenVideo(pair:UUID) {
+        guard pair == logPair,canStartTrackChange,ready,!busy,!live,!audioOnly,!offline,
+              !usingProjection,!dlna.active,!dlna.busy,!storySwitching,storyPrompt == nil,
+              !changingLanguage,!checkingMP4,!controlsLocked,inFullScreen,
+              !interruption.active,displacedIntent == nil,
+              let video = source,video.kind == .video,video.episode == 0,
+              video.interactive != true,video.episodeRestriction == nil,video.cid > 0,
+              let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              owner == library.account?.id,historyScope == library.historyScope else { return }
+        samplePosition()
+        let at = PlayerRestart.position(clock,duration:duration) ?? 0
+        start(video,library:library,jump:at,part:video.cid,continuing:true,forcedPlay:requestedPlay,online:true)
+    }
     func retry() {
         guard !busy,let library,let selected = source,owner == library.account?.id else { return }
         if offline {
