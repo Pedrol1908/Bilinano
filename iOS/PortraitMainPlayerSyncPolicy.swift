@@ -156,6 +156,32 @@ enum PortraitMainPlayerSyncPolicy {
         }
     }
 
+    // PortraitVideoPager.inactivitySnapshot. A loading slot can acquire
+    // its first CID and player pair exactly once. A replacement, route
+    // change or different window cannot claim the same automatic resume.
+    struct Inactivity:Equatable {
+        let scope:HistoryScope
+        let playback:UUID
+        let loan:UUID?
+        let bv:String
+        let aid,cid:Int
+        let pair:UUID?
+        let output:PlayerRouteAudioPolicy
+        let window:String?
+        let deadline:Date?
+        let afterCurrent:Bool
+        func permits(_ current:Self?,now:Date) -> Bool {
+            guard let current,scope == current.scope,playback == current.playback,loan == current.loan,
+                  !bv.isEmpty,bv == current.bv,aid <= 0 || aid == current.aid,
+                  cid <= 0 || cid == current.cid,pair == nil || pair == current.pair,
+                  output == current.output,output.headphone || output.output == .speaker,
+                  window == nil || window == current.window,
+                  deadline == current.deadline,afterCurrent == current.afterCurrent,
+                  deadline.map({ $0 > now }) ?? true else { return false }
+            return true
+        }
+    }
+
     struct Snapshot:Equatable,Sendable {
         let item:Media
         let seconds:Double?

@@ -501,6 +501,8 @@
 
 - 对照 VideoSubtitleOverlayHost、PlayerPanelViewport 和 PiliExternalSubtitleLinesContent，按同一窗口内的实际重叠区域为横屏侧栏、可换侧评论和精准胶片条留出字幕空间。导入文件使用独立字号和描边。极窄区域限制行数，面板完全覆盖画面时隐藏字幕。
 
+- 对照 PortraitVideoPager.inactivitySnapshot 和 PlayerLifecyclePlaybackPolicy。竖屏与窗口的后台通知共用一次暂停记录。只在原会话、窗口和同一耳机或本机扬声器下继续。尚未解析的页面可以取得第一组 CID 和轨道，安装时再次检查输出，不把旧许可当作自动播放设置。真机来电、蓝牙和同时切换分 P 的回调顺序待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

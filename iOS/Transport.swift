@@ -334,7 +334,10 @@ private final class StereoTap {
             buffering:busy || buffering || pendingSeek != nil || player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
             keep:keep,active:playing || requestedPlay || player.rate != 0 || sound.rate != 0 ||
                 bluetoothResume.pending || interruption.active || audioHandoff != nil || foldOwner != nil) {
-            pause()
+            // The window notification can precede the vertical pager's
+            // inactive event. Both paths must capture the same intent once.
+            if portraitPager { suspendPortraitPlayback() }
+            else { pause() }
         }
         for track in [player,sound] {
             track.audiovisualBackgroundPlaybackPolicy = keep ? .continuesIfPossible : .pauses
@@ -3227,6 +3230,7 @@ private final class StereoTap {
         return true
     }
     private func movePortraitOutput() {
+        portraitPause = nil
         portraitCommandVisit = nil
         portraitCommandRoute = nil
         // Only relinquish the old AVKit output. Retain the AVPlayerItem,
@@ -3293,6 +3297,66 @@ private final class StereoTap {
     // to the owning pager from the main-actor item completion as well.
     let portraitDidEnd = PassthroughSubject<UUID,Never>()
     @ObservationIgnored private var portraitEndIntent = false
+    @ObservationIgnored private var portraitResumeOnInstall = false
+    @ObservationIgnored private var portraitPause:PortraitMainPlayerSyncPolicy.Inactivity? {
+        didSet { if portraitPause == nil { portraitResumeOnInstall = false } }
+    }
+    private var portraitPauseOwner:PortraitMainPlayerSyncPolicy.Inactivity? {
+        guard portraitPager,!live,!audioOnly,let library,library.activeVideo === self,
+              library.ready,!library.privacy.locked,!library.showLogin,library.sleepFinished == nil,
+              library.pictureOwner == nil,library.mini == nil,owner == library.account?.id,
+              let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              let source,source.kind == .video,source.episode == 0,!source.bv.trimmed.isEmpty,
+              source.interactive != true,source.episodeRestriction == nil,ready || busy,
+              !storySwitching,storyPrompt == nil,error == nil,!sleepDeadlinePassed,
+              !interruption.active,audioHandoff == nil,!bluetoothResume.pending,displacedIntent == nil,
+              !inPictureInPicture,!requestingPicture,!usingProjection,!player.isExternalPlaybackActive,
+              !dlna.active,!dlna.busy,player.status != .failed,player.currentItem?.status != .failed,
+              sound.currentItem?.status != .failed,!queuedAudioPause else { return nil }
+        let output = Self.policyForOutput(AVAudioSession.sharedInstance())
+        guard output.headphone || output.output == .speaker else { return nil }
+        let window = display?.viewIfLoaded?.window?.windowScene?.session.persistentIdentifier
+        return .init(scope:scope,playback:iteration,loan:portraitLoan?.id,bv:source.bv,
+                     aid:source.aid,cid:source.cid,pair:ready ? failurePair : nil,output:output,
+                     window:window,deadline:countdown,afterCurrent:afterCurrent)
+    }
+    var portraitSuspendedIntent:Bool {
+        guard let previous = portraitPause else { return false }
+        return previous.permits(portraitPauseOwner,now:.now)
+    }
+    @discardableResult func suspendPortraitPlayback() -> Bool {
+        guard portraitPager else { return false }
+        portraitResumeOnInstall = false
+        if portraitPause != nil,!requestedPlay,!playing,player.rate == 0,sound.rate == 0 {
+            if !portraitSuspendedIntent { portraitPause = nil }
+            return portraitPause != nil
+        }
+        let prior = relatedPlaybackIntent ? portraitPauseOwner : nil
+        pause()
+        guard let prior,prior.permits(portraitPauseOwner,now:.now),
+              !requestedPlay,player.rate == 0,sound.rate == 0 else { return false }
+        portraitPause = prior
+        return true
+    }
+    func restorePortraitPlayback(allowed:Bool) {
+        let stored = portraitPause
+        portraitPause = nil
+        guard allowed,let stored,stored.permits(portraitPauseOwner,now:.now),
+              UIApplication.shared.applicationState == .active,!expireSleepTimer(),
+              !AVAudioSession.sharedInstance().isOtherAudioPlaying,
+              !requestedPlay,!playing,!buffering,player.rate == 0,sound.rate == 0 else { return }
+        if let scene = display?.viewIfLoaded?.window?.windowScene,scene.activationState != .foregroundActive { return }
+        if !ready,busy {
+            // The scene returned before metadata. Carry the original
+            // output identity to install instead of enabling autoplay.
+            portraitPause = stored
+            portraitResumeOnInstall = true
+            return
+        }
+        if ready,duration.isFinite,duration > 0,portraitTransferTime >= duration { return }
+        // An automatic foreground transition never seeks to zero at the end.
+        startPlaying(restartAtEnd:false,portraitResume:stored)
+    }
     func flushPortraitHistory() {
         guard portraitPager,ownsVideoEnhancement,ready,error == nil else { return }
         samplePosition()
@@ -4026,7 +4090,7 @@ private final class StereoTap {
         refreshStereo()
     }
     private func updateRoute(_ session:AVAudioSession,preservingPause:Bool = false) {
-        discardPendingRemote(preservingPause:preservingPause || interruption.active || audioHandoff != nil)
+        discardPendingRemote(preservingPause:preservingPause || interruption.active || audioHandoff != nil || portraitPause != nil)
         discardWindowPause()
         removeStereoTap()
         outputRevision = UUID()
@@ -5892,7 +5956,7 @@ private final class StereoTap {
         if !retainingSound || stereoTask != nil || stereoItem !== sound.currentItem { removeStereoTap() }
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
-        discardPendingRemote(preservingPause:interruption.active || audioHandoff != nil)
+        discardPendingRemote(preservingPause:interruption.active || audioHandoff != nil || portraitPause != nil)
         releaseBulletScrub()
         bulletJump = nil
         failurePair = UUID()
@@ -7630,6 +7694,10 @@ private final class StereoTap {
         monitorFailure(main,audio:false)
         if let audio = sound.currentItem { monitorFailure(audio,audio:true) }
         ready = true
+        if let held = portraitPause {
+            let installed = portraitPauseOwner
+            portraitPause = held.permits(installed,now:.now) ? installed : nil
+        }
         if audioHandoff != nil {
             if let installedOwner = audioHandoffOwner { audioHandoff?.bindFirst(installedOwner) }
             else { cancelAudioHandoff() }
@@ -7640,6 +7708,7 @@ private final class StereoTap {
         } else if separate && (syncOffset < 0 || retainingSound) { syncToPicture() }
         if !expireSleepTimer() {
             if let grant = audioHandoff,grant.authorizedAt != nil { resumeAudioHandoff(grant) }
+            else if portraitResumeOnInstall { restorePortraitPlayback(allowed:true) }
             else if requestedPlay { play() }
         }
         updateNowPlaying()
@@ -9102,7 +9171,9 @@ private final class StereoTap {
     }
     func play() { startPlaying(restartAtEnd:true) }
     private func startPlaying(restartAtEnd:Bool,
-                              restoringAudio:(route:PlayerRouteAudioPolicy,grant:PlaybackAudioHandoff)? = nil) {
+                              restoringAudio:(route:PlayerRouteAudioPolicy,grant:PlaybackAudioHandoff)? = nil,
+                              portraitResume:PortraitMainPlayerSyncPolicy.Inactivity? = nil) {
+        portraitPause = nil
         // A manual Play may beat the callback for a route already selected.
         resolveBluetoothLoss(AVAudioSession.sharedInstance().currentRoute)
         if bluetoothResume.waitingForOutput { cancelBluetoothResume() }
@@ -9150,6 +9221,10 @@ private final class StereoTap {
             return
         }
         guard pauseAtActivation == audioPauseRevision else { return }
+        if let portraitResume,!portraitResume.permits(portraitPauseOwner,now:.now) {
+            pause()
+            return
+        }
         if reactivating {
             // A synchronous activation can itself deliver route and focus
             // changes. Only a manual start can clear a previous suppression.
@@ -9193,6 +9268,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        portraitPause = nil
         audioPauseRevision &+= 1
         cancelTierRequest()
         cancelUpgrade()
@@ -10163,6 +10239,7 @@ private final class StereoTap {
         sponsorCompletion = SponsorSkipTransition.Completion()
         discardWindowPause()
         playbackIssues.clear()
+        portraitPause = nil
         // A new committed page uses the ordinary firstFrame gate. Its loan
         // survives start(), and is retired only by reclaim, discard or stop.
         awaitingPortraitOutput = false
@@ -10653,11 +10730,13 @@ private final class StereoTap {
         let waiting = buffering || status == .waitingToPlayAtSpecifiedRate
         switch event {
         case .play,.pause,.toggle:
-            let shouldPause = event == .pause || (event == .toggle && (requestedPlay || moving || waiting || audioHandoff != nil))
+            let shouldPause = event == .pause || (event == .toggle &&
+                (requestedPlay || moving || waiting || audioHandoff != nil || portraitPause != nil))
             if shouldPause {
                 // A system Pause can arrive when both tracks are already at
                 // rest because we suspended them. It still revokes resume.
                 if portraitPager {
+                    portraitPause = nil
                     portraitRemotePause &+= 1
                     if !interruption.active,audioHandoff == nil,!bluetoothResume.pending,!requestedPlay,!moving,!waiting { return true }
                 }

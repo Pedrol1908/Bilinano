@@ -22542,5 +22542,39 @@ private func checkCaptionLayout7b() {
 }
 checkCaptionLayout7b()
 
+// PortraitVideoPager.inactivitySnapshot and PlayerLifecyclePlaybackPolicy.
+private func checkPortraitInactivity7b() {
+    typealias Hold = PortraitMainPlayerSyncPolicy.Inactivity
+    let scope = HistoryScope(primary:15),token = UUID(),loan = UUID(),pair = UUID()
+    let now = Date(timeIntervalSince1970:1234)
+    let speaker = PlayerRouteAudioPolicy(.speaker)
+    let buds = PlayerRouteAudioPolicy(.bluetooth,uid:"buds-A")
+    func hold(_ cid:Int,_ pair:UUID?,_ output:PlayerRouteAudioPolicy,
+              _ scope:HistoryScope,_ playback:UUID,_ loan:UUID?,_ window:String?) -> Hold {
+        .init(scope:scope,playback:playback,loan:loan,bv:"BV-item",aid:28,cid:cid,pair:pair,
+              output:output,window:window,deadline:now.addingTimeInterval(10),afterCurrent:false)
+    }
+    let initial = hold(0,nil,buds,scope,token,loan,"A")
+    let ready = hold(41,pair,buds,scope,token,loan,"A")
+    check(initial.permits(ready,now:now) && ready.permits(ready,now:now) &&
+          !ready.permits(initial,now:now),"loading may acquire its first part only in the forward direction")
+    check(!ready.permits(hold(41,pair,speaker,scope,token,loan,"A"),now:now) &&
+          !ready.permits(hold(41,pair,.init(.bluetooth,uid:"buds-B"),scope,token,loan,"A"),now:now),
+          "unplug and another Bluetooth device never inherit the portrait resume")
+    check(!ready.permits(hold(42,pair,buds,scope,token,loan,"A"),now:now) &&
+          !ready.permits(hold(41,UUID(),buds,scope,token,loan,"A"),now:now),
+          "a new CID or a replacement audio pair cannot take the original permission")
+    check(!ready.permits(hold(41,pair,buds,scope,token,nil,"A"),now:now) &&
+          !ready.permits(hold(41,pair,buds,scope,token,loan,"B"),now:now) &&
+          !ready.permits(hold(41,pair,buds,scope,UUID(),loan,"A"),now:now),
+          "a new renderer loan, window or playback visit needs its own intent")
+    check(!ready.permits(hold(41,pair,buds,HistoryScope(primary:15),token,loan,"A"),now:now) &&
+          !ready.permits(nil,now:now) && !ready.permits(ready,now:now.addingTimeInterval(10)),
+          "re-login, missing ownership and an expired timer suppress recovery")
+    let uncertain = hold(41,pair,.init(.unknown),scope,token,nil,nil)
+    check(!uncertain.permits(uncertain,now:now),"no automatic resume without an identified output")
+}
+checkPortraitInactivity7b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

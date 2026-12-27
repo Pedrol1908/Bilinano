@@ -1385,7 +1385,7 @@ struct StoryFeed: View {
               let key = pager.committed,owns(key),player.ready,!player.busy,player.error == nil,
               mainVisit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
               let source = progressSource else { return }
-        let intent = pager.suspendedIntent(key:key,pause:player.portraitRemotePause) ?? player.relatedPlaybackIntent
+        let intent = portraitIntent(for:key,consuming:false)
         mainVisit.observe(source,position:player.portraitTransferTime,play:intent,final:true)
     }
     private func prepare() {
@@ -1462,9 +1462,8 @@ struct StoryFeed: View {
               let index = deck.rows.firstIndex(where:{ $0.key == key }) else { return }
         let row = deck.rows[index]
         if ownsSlot(row) {
-            if player.error == nil,library.activeVideo === player,
-               pager.resume(key:key,pause:player.portraitRemotePause) == true {
-                player.play()
+            if let resume = pager.resume(key:key,pause:player.portraitRemotePause) {
+                player.restorePortraitPlayback(allowed:resume && library.activeVideo === player)
             }
         } else {
             guard explicit || (library.mini == nil && library.pictureOwner == nil) else { return }
@@ -1517,11 +1516,17 @@ struct StoryFeed: View {
         activate(explicit:target?.manual == true,previous:target?.previous == true)
         enrich()
     }
+    private func portraitIntent(for key:String,consuming:Bool) -> Bool {
+        let suspended = consuming ? pager.resume(key:key,pause:player.portraitRemotePause) :
+            pager.suspendedIntent(key:key,pause:player.portraitRemotePause)
+        if let suspended { return player.relatedPlaybackIntent || (suspended && player.portraitSuspendedIntent) }
+        return player.portraitSuspendedIntent || player.relatedPlaybackIntent
+    }
     private func remember(_ key:String) {
         guard player.ready,owns(key),let current = player.source,
               let slot = deck.rows.first(where:{ $0.key == key }),deck.accepts(current,slot:slot) else { return }
         deck.confirm(current,slot:slot)
-        let play = pager.resume(key:key,pause:player.portraitRemotePause) ?? player.relatedPlaybackIntent
+        let play = portraitIntent(for:key,consuming:true)
         pager.remember(key:key,position:player.portraitTransferTime,play:play)
     }
     private func suspend() {
@@ -1535,9 +1540,7 @@ struct StoryFeed: View {
            !player.busy,player.error == nil,let source = progressSource {
             // Keep the original intent on the second inactive/background event,
             // but never inherit another queue row's pause or play selection.
-            let previous = mainVisit.snapshot
-            let prior = pager.suspendedIntent(key:key,pause:player.portraitRemotePause)
-            let play = prior ?? (previous.accepts(source) && !keepsPortraitAudio ? previous.play : player.relatedPlaybackIntent)
+            let play = portraitIntent(for:key,consuming:false)
             mainVisit.observe(source,position:player.portraitTransferTime,play:play,final:true)
         }
         player.stopPortraitWindow()
@@ -1562,8 +1565,8 @@ struct StoryFeed: View {
             if phase == .background { player.flushPortraitHistory() }
             return
         }
-        pager.suspend(key:key,play:player.relatedPlaybackIntent,pause:player.portraitRemotePause)
-        player.pause()
+        let intended = player.suspendPortraitPlayback()
+        pager.suspend(key:key,play:intended,pause:player.portraitRemotePause)
     }
     private func leave() {
         // finishInDetail and onDisappear may both arrive, including after
