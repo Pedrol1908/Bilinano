@@ -13,6 +13,7 @@ struct VideoCommentSearchPolicy {
     struct Request:Equatable {
         let root:String?
         let page:Int
+        var cursor:[String:String] = [:]
         var loadingRoot:Bool { root == nil }
     }
     enum End:Equatable { case finished, budget, stalled, incomplete }
@@ -30,6 +31,7 @@ struct VideoCommentSearchPolicy {
     private var index = 0
     private var lastIDs:[String] = []
     private var remoteRoots = Set<String>()
+    private var trail = VideoCommentPolicy.PageTrail()
     private let limit:Int
     init(seed:[Remark],limit:Int = 300) {
         self.limit = max(1,min(300,limit))
@@ -54,6 +56,7 @@ struct VideoCommentSearchPolicy {
         end = reason
     }
     private mutating func advance() {
+        trail = .init()
         lastIDs = []
         if index < floors.count { next = Request(root:floors[index],page:1) }
         else { stop(incomplete || total > count ? .incomplete : .finished) }
@@ -106,6 +109,53 @@ struct VideoCommentSearchPolicy {
         }
         if next != nil,requests >= limit { stop(.budget) }
     }
+    // Account-validated service pages already carry the source-specific
+    // cursor. The number of returned rows must never synthesize another one.
+    mutating func accept(_ data:VideoCommentBatch,for request:Request) {
+        guard request == next else { return }
+        requests += 1
+        if request.loadingRoot { total = max(total,data.total ?? 0) }
+        let before = count
+        for row in data.items {
+            add(row,root:request.root)
+            if request.loadingRoot { remoteRoots.insert(row.id) }
+        }
+        let step = trail.advance(from:request.cursor,to:data.next,grew:count > before,requests:requests)
+        if step == .stalled {
+            stop(.stalled)
+            return
+        }
+        if let fields = data.next {
+            guard let number = Int(fields["pn"] ?? ""),number > request.page,
+                  request.cursor.isEmpty || fields["route"] == request.cursor["route"] else {
+                stop(.stalled)
+                return
+            }
+            next = Request(root:request.root,page:number,cursor:fields)
+        } else if request.loadingRoot {
+            floors = order.filter { (roots[$0]?.replies ?? 0) > 0 || !(ids[$0] ?? []).isEmpty }
+            advance()
+        } else if let root = request.root {
+            if (ids[root]?.count ?? 0) < max(roots[root]?.replies ?? 0,data.total ?? 0) { incomplete = true }
+            index += 1
+            advance()
+        }
+        if next != nil,requests >= limit { stop(.budget) }
+    }
+    // Score every accepted reply in its own thread before applying query,
+    // scope or sort. A narrower search cannot remove identifying evidence.
+    var detectionRows:[CommentContent] {
+        var rows = [CommentContent]()
+        rows.reserveCapacity(count)
+        for id in order {
+            guard let root = roots[id] else { continue }
+            rows.append(root.content)
+            for child in ids[id] ?? [] {
+                if let row = children[child] { rows.append(row.content.enclosing(id)) }
+            }
+        }
+        return rows
+    }
     func results(_ query:String,scope:Scope,sort:Sort,mid:Int,filter:LocalCommentFilter) -> [Match] {
         let key = query.trimmed
         guard !key.isEmpty else { return [] }
@@ -132,14 +182,17 @@ struct VideoCommentSearchPolicy {
 }
 
 extension Service {
-    func searchCommentPage(_ subject:Subject,scope:HistoryScope,request:VideoCommentSearchPolicy.Request) async throws -> Wire {
+    func searchCommentPage(_ subject:Subject,scope:HistoryScope,
+                           request:VideoCommentSearchPolicy.Request) async throws -> VideoCommentBatch {
         guard subject.type == 1,(Int(subject.id) ?? 0) > 0,!UserDefaults.standard.bool(forKey:"privateMode")
         else { throw CancellationError() }
-        var fields = subject.fields
-        fields["root"] = request.root
-        fields["pn"] = String(request.page)
-        fields["ps"] = "20"
-        fields["sort"] = "0"
-        return try await scopedRequest(request.loadingRoot ? .getReplyListLegacy : .getReplyReply,fields,scope:scope)
+        guard request.page > 0,request.page == 1 ? request.cursor.isEmpty :
+                request.cursor["pn"] == String(request.page) else { throw Failure("搜索分页缺失，请重新打开搜索") }
+        // Keep preview rows available for local classification and account
+        // each fetched page against the search budget, even if it is empty.
+        let output = try await commentPage(subject,root:request.root,sort:0,cursor:request.cursor,
+                                           scope:scope,followGoods:false,locations:false)
+        guard !Task.isCancelled,!UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        return output
     }
 }

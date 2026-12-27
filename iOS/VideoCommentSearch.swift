@@ -16,6 +16,8 @@ struct VideoCommentSearch:View {
     @State private var failed = false
     @State private var retry = 0
     @State private var generation:UUID?
+    @State private var worker = CommentProjectionPolicy.Worker()
+    @State private var publication:Publication?
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -29,27 +31,70 @@ struct VideoCommentSearch:View {
         self.seek = seek
         _data = State(initialValue:VideoCommentSearchPolicy(seed:page.selected.items))
     }
-    private var active:Bool {
+    private var available:Bool {
         !hidden && current() && page.session == library.historyScope && !library.privacy.locked &&
-            !library.showLogin && phase == .active && selection == nil
+            !library.showLogin && phase == .active
+    }
+    private var active:Bool { available && selection == nil }
+    private struct Owner:Equatable {
+        let page:ObjectIdentifier
+        let scope:HistoryScope
+        let creator,viewer:Int
+        let rules:Data
+    }
+    private var owner:Owner {
+        Owner(page:ObjectIdentifier(page),scope:library.historyScope,creator:creator,
+              viewer:library.account?.id ?? 0,rules:rules)
+    }
+    private struct Publication {
+        let id = UUID()
+        let owner:Owner
+        let requests:Int
+        let filter:LocalCommentFilter
+    }
+    private var published:Publication? {
+        guard available,let publication,publication.owner == owner,publication.requests == data.requests else { return nil }
+        return publication
     }
     private struct Work:Equatable {
         let enabled:Bool
         let retry:Int
+        let owner:Owner
+    }
+    // Keep the previous, fully filtered snapshot on screen while the next
+    // page is analyzed. Never expose an unclassified row to copy or BPX.
+    private func publish(_ candidate:Search,for expected:Owner,tag:UUID) async -> Bool {
+        guard !Task.isCancelled,generation == tag,active,expected == owner else { return false }
+        var filter = LocalCommentFilter(LocalCommentRules.read(expected.rules))
+        let options = filter.rules.detection
+        if options.active {
+            filter.projection = await worker.project(candidate.detectionRows,options:options,creator:expected.creator,
+                                                     viewer:expected.viewer,session:expected.scope.session)
+        }
+        guard !Task.isCancelled,generation == tag,active,expected == owner else { return false }
+        data = candidate
+        publication = Publication(owner:expected,requests:candidate.requests,filter:filter)
+        return true
     }
     private func load() async {
-        guard active,!failed else { return }
+        guard active,!Task.isCancelled else { return }
         let tag = UUID()
+        let expected = owner
         generation = tag
         defer { if generation == tag { generation = nil } }
-        while active,!Task.isCancelled,generation == tag,let request = data.next {
+        if published == nil {
+            guard await publish(data,for:expected,tag:tag) else { return }
+        }
+        while !failed,active,!Task.isCancelled,generation == tag,expected == owner,let request = data.next {
             do {
                 let raw = try await Service.shared.searchCommentPage(page.subject,scope:page.session,request:request)
-                guard generation == tag,active,!Task.isCancelled else { return }
-                data.accept(raw,for:request)
+                guard generation == tag,active,!Task.isCancelled,expected == owner else { return }
+                var candidate = data
+                candidate.accept(raw,for:request)
+                guard await publish(candidate,for:expected,tag:tag) else { return }
                 await Task.yield()
             } catch {
-                if !Task.isCancelled,active,generation == tag { failed = true }
+                if !Task.isCancelled,active,generation == tag,expected == owner { failed = true }
                 return
             }
         }
@@ -78,15 +123,24 @@ struct VideoCommentSearch:View {
         }
         return Text(text)
     }
-    private func result(_ hit:Search.Match) -> some View {
-        BpxReplyMenuHost(item:hit.row,allowed:active) { choice in
-            resultButton(hit,choice:choice)
+    private func result(_ hit:Search.Match,snapshot:Publication) -> some View {
+        let text = query
+        let range = scope
+        let order = sort
+        let valid = {
+            active && published?.id == snapshot.id && query == text && scope == range && sort == order
+        }
+        return CommentExcerpt(row:hit.row,parent:hit.child == nil ? nil : hit.root,
+                              filter:snapshot.filter,current:valid) {
+            BpxReplyMenuHost(item:hit.row,allowed:valid()) { choice in
+                resultButton(hit,choice:choice,valid:valid)
+            }
         }
     }
-    private func resultButton(_ hit:Search.Match,choice:Binding<BpxRowChoice?>?) -> some View {
+    private func resultButton(_ hit:Search.Match,choice:Binding<BpxRowChoice?>?,valid:@escaping () -> Bool) -> some View {
         let row = hit.row
         return Button {
-            guard active else { return }
+            guard valid() else { return }
             selection = hit
         } label: {
             HStack(alignment:.top,spacing:10) {
@@ -107,15 +161,16 @@ struct VideoCommentSearch:View {
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
         }.buttonStyle(.plain).contextMenu {
-            Button("复制正文") { UIPasteboard.general.string = row.text }
+            Button("复制正文") { if valid() { UIPasteboard.general.string = row.text } }
             if let choice {
-                BpxRowMenu(options:.comment(id:row.id,author:row.name,content:row.text),selection:choice)
+                BpxRowMenu(options:.comment(id:row.id,author:row.name,content:row.text),
+                           selection:Binding(get:{ choice.wrappedValue },set:{ value in
+                               if value == nil || valid() { choice.wrappedValue = value }
+                           }))
             }
         }
     }
     private var results:some View {
-        let hits = data.results(query,scope:scope,sort:sort,mid:creator,
-                                filter:LocalCommentFilter(LocalCommentRules.read(rules)))
         return VStack(spacing:8) {
             HStack {
                 Picker("搜索范围",selection:$scope) {
@@ -134,24 +189,28 @@ struct VideoCommentSearch:View {
             }.font(.footnote)
             if query.trimmed.isEmpty {
                 ContentUnavailableView("输入正文或作者昵称",systemImage:"text.magnifyingglass")
-            } else {
+            } else if let snapshot = published {
+                let hits = data.results(query,scope:scope,sort:sort,mid:creator,filter:snapshot.filter)
                 List {
                     Section("匹配 \(hits.count) 条") {
-                        ForEach(hits) { hit in result(hit) }
+                        ForEach(hits) { hit in result(hit,snapshot:snapshot) }
                     }
                 }.listStyle(.plain).scrollDismissesKeyboard(.interactively)
                 .overlay { if hits.isEmpty { Text("当前范围暂无匹配结果").foregroundStyle(.secondary) } }
-            }
+            } else { ProgressView("正在整理评论") }
         }.padding(.horizontal,14)
     }
     private func detail(_ hit:Search.Match) -> some View {
         NavigationStack {
             ScrollView {
-                Discussion(subject:page.subject,root:hit.root,highlighted:hit.child,seek:{ seconds in
-                    guard current(),selection?.id == hit.id,!hidden,page.session == library.historyScope else { return }
-                    selection = nil
-                    seek(seconds)
-                },duration:duration,parentComments:page)
+                if let snapshot = published,selection?.id == hit.id,
+                   !snapshot.filter.blocks(hit.root.content),!snapshot.filter.blocks(hit.row.content) {
+                    Discussion(subject:page.subject,root:hit.root,highlighted:hit.child,seek:{ seconds in
+                        guard published?.id == snapshot.id,selection?.id == hit.id else { return }
+                        selection = nil
+                        seek(seconds)
+                    },duration:duration,commentCreator:creator,parentComments:page)
+                }
             }
             .navigationTitle(hit.child == nil ? "评论详情" : "定位到的回复")
             .navigationBarTitleDisplayMode(.inline)
@@ -162,18 +221,26 @@ struct VideoCommentSearch:View {
     var body:some View {
         NavigationStack {
             Group {
-                if current() && !hidden && page.session == library.historyScope { results }
+                if available { results }
             }
             .navigationTitle("搜索本视频评论")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() } }
             .searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),prompt:"搜索正文或作者")
             .sheet(item:$selection) { hit in detail(hit) }
-            .task(id:Work(enabled:active,retry:retry)) { await load() }
+            .task(id:Work(enabled:active,retry:retry,owner:owner)) { await load() }
         }
         .presentationDetents([.large])
         .onChange(of:rules) { selection = nil }
         .onChange(of:library.historyScope) { dismiss() }
         .onChange(of:hidden) { if hidden { dismiss() } }
+        .onChange(of:library.privacy.locked || library.showLogin) {
+            if library.privacy.locked || library.showLogin {
+                generation = nil
+                selection = nil
+                publication = nil
+                dismiss()
+            }
+        }
     }
 }

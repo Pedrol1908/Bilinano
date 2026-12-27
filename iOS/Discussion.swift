@@ -36,13 +36,123 @@ struct PictureStrip: View {
     }
 }
 
+// Keep an opaque server cursor with the list that obtained it. A refresh can
+// fail while that list still has a next page, so a retry must remember which
+// operation failed rather than inferring it from the presence of a cursor.
+@MainActor @Observable private final class DiscussionPaging {
+    private struct Block {
+        let subject:Subject
+        let root:String?
+        let scope:HistoryScope
+        let message:String
+    }
+    private var blocked:Block?
+    func reason(_ subject:Subject,root:String?,scope:HistoryScope) -> String? {
+        guard let blocked,blocked.subject == subject,blocked.root == root,blocked.scope == scope else { return nil }
+        return blocked.message
+    }
+    @ObservationIgnored private weak var owner:CursorPage<Remark>?
+    @ObservationIgnored private var request = UUID()
+    @ObservationIgnored private var retryFromStart = false
+    @ObservationIgnored private var trail = VideoCommentPolicy.PageTrail()
+
+    @discardableResult
+    func fetch(_ page:CursorPage<Remark>,reset:Bool,subject:Subject,root:String?,sort:Int,
+               scope:HistoryScope,expectedCount:Int,knownChildren:Int,current:() -> Bool,
+               accept:(VideoCommentBatch,Bool,Bool) -> Void) async -> Bool? {
+        guard !Task.isCancelled,current(),!page.busy else { return nil }
+        if owner !== page {
+            owner = page
+            trail = .init()
+            retryFromStart = false
+        }
+        let restart = reset || !page.started || (page.error != nil && retryFromStart)
+        guard restart || page.more != nil else { return nil }
+        let ticket = UUID()
+        request = ticket
+        retryFromStart = restart
+        func valid() -> Bool {
+            !Task.isCancelled && request == ticket && owner === page && current()
+        }
+        var pending = restart ? VideoCommentPolicy.PageTrail() : trail
+        var accepted:VideoCommentBatch?
+        var firstPage = false
+        var stalled = false
+        await page.fetch(restart) { first in
+            var cursor = first
+            let existing = restart ? Set<String>() : Set(page.items.map(\.id))
+            var firstHeader:VideoCommentHeaderPolicy?
+            var total:Int?
+            var requests = 0
+            while valid() {
+                let data:VideoCommentBatch
+                do {
+                    data = try await Service.shared.commentPage(subject,root:root,sort:sort,cursor:cursor,
+                        knownChildren:root == nil ? 0 : max(knownChildren,total ?? 0),loaded:existing.count,
+                        expectedCount:root == nil ? expectedCount : 0,scope:subject.type == 1 ? scope : nil)
+                } catch {
+                    guard valid() else { throw CancellationError() }
+                    if let error = error as? Failure,let reason = VideoCommentPolicy.readBlock(error.code) {
+                        blocked = Block(subject:subject,root:root,scope:scope,message:reason)
+                        retryFromStart = true
+                        throw Failure(reason,error.code)
+                    }
+                    throw error
+                }
+                guard valid() else { throw CancellationError() }
+                requests += data.fetchedPages
+                if let count = data.total { total = max(total ?? 0,count) }
+                if firstHeader == nil { firstHeader = data.header }
+                var result = data
+                result.header = firstHeader
+                result.total = total
+                if subject.type == 1 {
+                    let grew = data.items.contains { !existing.contains($0.id) }
+                    switch pending.advance(from:cursor,to:data.next,grew:grew,requests:requests) {
+                    case .end:result.next = nil
+                    case .stalled:result.next = nil; stalled = true
+                    case .more:break
+                    case .probe:
+                        guard let next = data.next else { throw CancellationError() }
+                        cursor = next
+                        continue
+                    }
+                }
+                // A probe after an empty first page is continuation data.
+                // Its rows can populate the live list, never the preview.
+                firstPage = restart && first.isEmpty && requests == 1
+                accepted = result
+                return result.batch
+            }
+            throw CancellationError()
+        }
+        guard valid() else { return nil }
+        if page.error != nil { return false }
+        guard let accepted else { return nil }
+        trail = pending
+        blocked = nil
+        accept(accepted,restart,firstPage)
+        if stalled {
+            retryFromStart = true
+            page.error = "评论分页没有前进，请重试以刷新列表。"
+            return false
+        }
+        return true
+    }
+}
+
 // One hot-comment cursor per confirmed video and account. The initial request
 // can outlive a tab change, but never feeds a reply thread or a different sort.
 @MainActor @Observable final class VideoCommentPage {
     let translations = VideoCommentTranslations()
     let subject:Subject
     let session:HistoryScope
-    let page = CursorPage<Remark>()
+    private(set) var page = CursorPage<Remark>()
+    private let paging = DiscussionPaging()
+    private(set) var previewRequest:VideoCommentPreviewCache.Request?
+    private let expectedCount:Int
+    private let knownChildren:Int
+    var readBlock:String? { paging.reason(subject,root:threadID,scope:session) }
     private(set) var positions:PlaybackCommentPositions
     var current:CommentScrollMemory.Session { positions.current }
     private(set) var authoritativeCount:Int?
@@ -56,24 +166,14 @@ struct PictureStrip: View {
         VideoCommentPolicy.count(authoritative:authoritativeCount,detail:detail,
             sameSubject:threadID == nil && subject == Subject(id:String(aid),type:1) && session == scope)
     }
-    func accept(_ result:VideoCommentBatch,for cursor:CursorPage<Remark>,reset:Bool) -> Batch<Remark> {
-        var batch = result.batch
-        guard selected === cursor else { return batch }
-        if let header = result.header { headers[current.sort] = header }
-        var ids = reset ? Set<String>() : Set(cursor.items.map(\.id))
-        let before = ids.count
-        for row in batch.items { ids.insert(row.id) }
-        if threadID == nil {
-            // acount includes nested replies. A filter or a pinned duplicate
-            // must not replace the service count with the visible row count.
-            if let total = result.total {
-                authoritativeCount = max(total,ids.count,reset ? 0 : (authoritativeCount ?? 0))
-            }
-            if !reset,cursor.started,before == ids.count { batch.next = nil }
-        } else if !reset,!batch.items.isEmpty,before == ids.count {
-            batch.next = nil
+    private func accept(_ result:VideoCommentBatch,reset:Bool) {
+        if reset || result.header != nil { headers[current.sort] = result.header }
+        if threadID == nil,let total = result.total {
+            // The service count includes nested replies. CursorPage already
+            // deduplicated pinned and ordinary rows before this callback.
+            authoritativeCount = max(total,selected.items.count,reset ? 0 : (authoritativeCount ?? 0))
         }
-        return batch
+        if reset { previewRevision &+= 1 }
     }
     func changed(by delta:Int) {
         guard threadID == nil,let count = authoritativeCount else { return }
@@ -102,59 +202,67 @@ struct PictureStrip: View {
     var selected:CursorPage<Remark> { secondary ?? page }
     let threadID:String?
     var previewRevision = 0
-    init(aid:Int,session:HistoryScope,threadID:String? = nil) {
+    init(aid:Int,session:HistoryScope,threadID:String? = nil,expectedCount:Int = 0,knownChildren:Int = 0) {
         self.threadID = threadID
         self.subject = Subject(id:String(aid),type:1)
         self.session = session
-        self.positions = PlaybackCommentPositions(aid:aid)
+        self.expectedCount = max(0,expectedCount)
+        self.knownChildren = max(0,knownChildren)
+        var initial = PlaybackCommentPositions(aid:aid)
+        initial.select(VideoCommentPolicy.defaultSort(thread:threadID != nil))
+        self.positions = initial
+        if threadID != nil { secondary = CursorPage() }
     }
     func select(_ sort:Int) {
-        guard (0...2).contains(sort),current.sort != sort else { return }
-        secondary = sort == 1 ? nil : CursorPage<Remark>()
+        guard VideoCommentPolicy.supports(sort,thread:threadID != nil),current.sort != sort else { return }
+        previewRequest = nil
+        // Retain the hot preview for tablet while viewing another sort. On
+        // returning to it, never reuse a request that belonged to an old visit.
+        if sort == 1 { page = CursorPage(); secondary = nil }
+        else { secondary = CursorPage() }
+        headers[sort] = nil
         positions.select(sort)
     }
-    func load() async {
-        guard !Task.isCancelled,!page.started,!page.busy,page.error == nil else { return }
-        await page.fetch(false) { fields in
-            let result = try await Service.shared.commentPage(subject,root:threadID,sort:1,cursor:fields)
-            try Task.checkCancellation()
-            return accept(result,for:page,reset:true)
-        }
-    }
-    // A cancelled return, fullscreen, sort or account change can retire a
-    // request before the service finishes. Do not even publish its count.
-    func refreshInline(stillCurrent:() -> Bool) async -> Bool? {
+    @discardableResult
+    func fetch(_ reset:Bool,children:Int = 0,stillCurrent:() -> Bool = { true }) async -> Bool? {
         let cursor = selected
         let origin = current
-        guard !Task.isCancelled,stillCurrent(),threadID == nil,!cursor.busy else { return nil }
-        var applied = false
-        await cursor.fetch(true) { fields in
-            do {
-                let response = try await Service.shared.commentPage(subject,root:nil,sort:origin.sort,cursor:fields)
-                guard !Task.isCancelled,stillCurrent(),current === origin,selected === cursor else { throw CancellationError() }
-                applied = true
-                return accept(response,for:cursor,reset:true)
-            } catch {
-                guard !Task.isCancelled,stillCurrent(),current === origin,selected === cursor else { throw CancellationError() }
-                throw error
-            }
+        guard !Task.isCancelled,!cursor.busy,stillCurrent() else { return nil }
+        let cache = VideoCommentPreviewCache.shared
+        let preview = !reset && !cursor.started && cursor.error == nil && cursor.items.isEmpty && readBlock == nil
+        let mayReplace = threadID == nil && (reset || !cursor.started || cursor.error != nil)
+        let ticket = mayReplace ? cache.begin(subject,scope:session,sort:origin.sort,preview:preview) : nil
+        if preview { previewRequest = ticket }
+        var replaced = false
+        var fresh:VideoCommentBatch?
+        let outcome = await paging.fetch(cursor,reset:reset,subject:subject,root:threadID,sort:origin.sort,
+            scope:session,expectedCount:authoritativeCount ?? expectedCount,knownChildren:max(knownChildren,children),
+            current:{ current === origin && selected === cursor && stillCurrent() },
+            accept:{ response,restart,firstPage in
+                accept(response,reset:restart)
+                replaced = restart
+                if firstPage { fresh = response }
+            })
+        if let ticket {
+            if previewRequest == ticket { previewRequest = nil }
+            cache.finish(ticket,replaced:replaced,first:outcome == true ? fresh : nil)
         }
-        guard !Task.isCancelled,stillCurrent(),current === origin,selected === cursor else { return nil }
-        guard cursor.error == nil else { return false }
-        guard applied else { return nil }
-        previewRevision &+= 1
-        return true
+        if current === origin,selected === cursor,readBlock != nil || header?.disabled == true {
+            cache.invalidate(subject)
+        }
+        return outcome
+    }
+    func load() async {
+        let cursor = selected
+        guard !cursor.started,!cursor.busy,cursor.error == nil else { return }
+        await fetch(false)
+    }
+    func refreshInline(stillCurrent:() -> Bool) async -> Bool? {
+        guard threadID == nil else { return nil }
+        return await fetch(true,stillCurrent:stillCurrent)
     }
     func refreshPortrait() async {
-        let cursor = selected
-        let sort = current.sort
-        guard !Task.isCancelled,!cursor.busy else { return }
-        await cursor.fetch(true) { fields in
-            let result = try await Service.shared.commentPage(subject,root:threadID,sort:sort,cursor:fields)
-            guard !Task.isCancelled,selected === cursor,current.sort == sort else { throw CancellationError() }
-            return accept(result,for:cursor,reset:true)
-        }
-        if !Task.isCancelled,selected === cursor,cursor.error == nil { previewRevision += 1 }
+        await fetch(true)
     }
 }
 
@@ -772,8 +880,18 @@ struct Discussion: View {
         return parentComments.header
     }
     private var pageHeader:VideoCommentHeaderPolicy? { videoPage?.header ?? childHeader }
+    private var readBlock:String? {
+        if let videoPage {
+            if let message = videoPage.readBlock { return message }
+        } else if let message = localPaging.reason(subject,root:root?.id,scope:library.historyScope) {
+            return message
+        }
+        guard let parentComments,parentComments.subject == subject,
+              parentComments.session == library.historyScope else { return nil }
+        return parentComments.readBlock
+    }
     private var inputDisabled:Bool {
-        dialogDisabled || pageHeader?.disabled == true || inheritedHeader?.disabled == true
+        readBlock != nil || dialogDisabled || pageHeader?.disabled == true || inheritedHeader?.disabled == true
     }
     private var childHint:String { (pageHeader?.replyHint ?? "").or(inheritedHeader?.replyHint ?? "") }
     @ViewBuilder private var commentHeader:some View {
@@ -872,6 +990,7 @@ struct Discussion: View {
         }
     }
     @State private var standalone = CursorPage<Remark>()
+    @State private var localPaging = DiscussionPaging()
     private var page:CursorPage<Remark> { videoPage?.selected ?? standalone }
     @State private var localTranslation = VideoCommentTranslations()
     @AppStorage("privateMode") private var privateComments = false
@@ -895,16 +1014,24 @@ struct Discussion: View {
             ReplyMessage(content:item.text,duration:duration,seek:seek,reply:action).font(.body)
         }
     }
-    @State private var localSort = 1
+    @State private var localSort:Int?
     private var videoPage:VideoCommentPage? {
         guard highlighted == nil,let initial,initial.threadID == root?.id,initial.session == library.historyScope,
               initial.subject == subject else { return nil }
         return initial
     }
-    private var sort:Int { videoPage?.current.sort ?? localSort }
+    private var sort:Int {
+        videoPage?.current.sort ?? localSort ?? VideoCommentPolicy.defaultSort(thread:root != nil && subject.type == 1)
+    }
     private var sortBinding:Binding<Int> {
         Binding(get:{ sort },set:{ value in
-            if let videoPage { videoPage.select(value) } else { localSort = value }
+            guard !working,canAct,value != sort,VideoCommentPolicy.supports(value,thread:root != nil) else { return }
+            if let videoPage { videoPage.select(value) }
+            else {
+                // Invalidate requests before SwiftUI starts the next list task.
+                standalone = CursorPage()
+                localSort = value
+            }
         })
     }
     private struct ListKey:Hashable {
@@ -916,7 +1043,7 @@ struct Discussion: View {
     }
     private var listKey:ListKey {
         ListKey(scope:library.historyScope,subject:subject,root:root?.id,sort:sort,
-            owner:videoPage.map { ObjectIdentifier($0) })
+            owner:videoPage.map { ObjectIdentifier($0.current) })
     }
     private typealias Projection = CommentProjectionPolicy
     private struct ProjectionInput:Equatable {
@@ -1092,9 +1219,13 @@ struct Discussion: View {
                 if canStyleReplies { styleButton }
                 if dialogVisit == nil {
                     Picker("排序", selection:sortBinding) {
-                        Text("最热").tag(1); Text("最新").tag(0)
-                        if root == nil { Text("回复最多").tag(2) }
-                    }.pickerStyle(.menu).disabled(working || (canStyleReplies && page.busy)).accessibilityIdentifier("comment-sort")
+                        if root != nil,subject.type == 1 {
+                            Text("按时间").tag(0); Text("按热度").tag(1)
+                        } else {
+                            Text("最热").tag(1); Text("最新").tag(0)
+                            if root == nil { Text("回复最多").tag(2) }
+                        }
+                    }.pickerStyle(.menu).disabled(working || !canAct).accessibilityIdentifier("comment-sort")
                 } else {
                     Button("返回楼层") { dismissConversation() }.disabled(working)
                         .accessibilityIdentifier("comment-dialog-return")
@@ -1107,7 +1238,7 @@ struct Discussion: View {
             commentHeader
             if dialogVisit == nil {
                 if inputDisabled {
-                    Label((root == nil ? pageHeader?.mainHint ?? "" : childHint).or("此评论区已关闭回复"),
+                    Label(readBlock ?? (root == nil ? pageHeader?.mainHint ?? "" : childHint).or("此评论区已关闭回复"),
                           systemImage:"lock").font(.footnote).foregroundStyle(.secondary)
                 } else { composer }
             }
@@ -1134,6 +1265,11 @@ struct Discussion: View {
             if rep && enhancedIDs == ids && !hiddenIDs.isEmpty {
                 Button(expanded ? "收起抽奖评论" : "展开 \(hiddenIDs.count) 条折叠评论") { expanded.toggle() }.font(.caption)
             }
+            if videoActions,root == nil,dialogVisit == nil,highlighted == nil,canAct,!privateComments,
+               !library.privacy.locked,!picture,combined.isEmpty,page.busy,!page.started,page.error == nil,
+               let videoPage,videoPage.readBlock == nil,let request = videoPage.previewRequest {
+                VideoCommentPendingPreview(request:request,creator:commentCreator).id(request.id)
+            }
             if canStyleReplies {
                 ForEach(Array(branches.enumerated()),id:\.element.id) { index,node in
                     nestedReply(node,index:index,shown:shown,filter:filter).id(node.id)
@@ -1144,7 +1280,11 @@ struct Discussion: View {
                 }
             }
             if !page.items.isEmpty || (combined.isEmpty && (root != nil || pageHeader?.card == nil)) || page.more != nil || page.error != nil || page.busy {
-                CursorFooter(page: page, empty: (pageHeader?.empty ?? "").or("暂无评论"), load: load)
+                if videoActions,dialogVisit == nil,!page.started,!page.busy,page.error == nil {
+                    Button("加载评论") { Task { await load(true) } }.frame(maxWidth:.infinity)
+                } else {
+                    CursorFooter(page: page, empty: (pageHeader?.empty ?? "").or("暂无评论"), load: load)
+                }
             }
         }
         .scrollTargetLayout(isEnabled:videoPage != nil)
@@ -1184,8 +1324,7 @@ struct Discussion: View {
                 if !privateComments { await loadConversation(dialogVisit,reset:true) }
             } else if let videoPage {
                 let selected = videoPage.selected
-                if selected === videoPage.page { await videoPage.load() }
-                else if !selected.started,!selected.busy,selected.error == nil { await load(false) }
+                if !selected.started,!selected.busy,selected.error == nil { await load(false) }
             } else {
                 standalone = CursorPage()
                 await load(true)
@@ -1555,14 +1694,22 @@ struct Discussion: View {
     private func load(_ reset: Bool) async {
         if let dialogVisit { await loadConversation(dialogVisit,reset:reset); return }
         let key = listKey
-        let cursorPage = page
-        await cursorPage.fetch(reset) { cursor in
-            let data = try await Service.shared.commentPage(key.subject,root:key.root,sort:key.sort,cursor:cursor,
-                knownChildren:root?.replies ?? 0,loaded:reset ? 0 : cursorPage.items.count)
-            try Task.checkCancellation()
-            guard key == listKey,cursorPage === page else { throw CancellationError() }
-            if videoPage == nil,let header = data.header { childHeader = header }
-            return videoPage?.accept(data,for:cursorPage,reset:reset) ?? data.batch
+        let cursor = page
+        let children = max(root?.replies ?? 0,root?.previews.count ?? 0)
+        func active() -> Bool {
+            key == listKey && cursor === page && canAct &&
+                (key.subject.type != 1 || key.scope.accepts(library.historyScope,loggedIn:library.account?.id))
+        }
+        if let videoPage {
+            await videoPage.fetch(reset,children:children,stillCurrent:active)
+        } else {
+            await localPaging.fetch(cursor,reset:reset,subject:key.subject,root:key.root,sort:key.sort,
+                scope:key.scope,expectedCount:0,knownChildren:children,current:active) { data,restart,_ in
+                if restart || data.header != nil { childHeader = data.header }
+            }
+            if active(),readBlock != nil || childHeader?.disabled == true {
+                VideoCommentPreviewCache.shared.invalidate(key.subject)
+            }
         }
     }
     private func post(reply recipient:Remark? = nil) async {
@@ -1600,6 +1747,8 @@ struct Discussion: View {
             guard active() else { return }
             let params = try subject.submission(message,thread:thread,reply:child,
                 pictures:try UploadedPicture.comments(uploads),sync:sync)
+            let write = VideoCommentPreviewCache.shared.beginWrite(key.subject)
+            defer { VideoCommentPreviewCache.shared.endWrite(write) }
             let data:Wire
             if let portrait {
                 guard UIApplication.shared.applicationState == .active else { return }
@@ -1670,6 +1819,8 @@ struct Discussion: View {
         var params = subject.fields
         params["rpid"] = item.id
         if !deleting { params["action"] = enable ? "1" : "0" }
+        let write = VideoCommentPreviewCache.shared.beginWrite(subject)
+        defer { VideoCommentPreviewCache.shared.endWrite(write) }
         do {
             if let portrait {
                 _ = try await Service.shared.scopedRequest(action,params,scope:portrait.page.session)

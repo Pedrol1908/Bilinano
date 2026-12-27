@@ -4730,24 +4730,11 @@ struct DetailPlayer: View {
                 }
             }
         } else if let page = currentDiscussion {
-            let filter = LocalCommentFilter(LocalCommentRules.read(tabletCommentRules))
-            let rows = Array(page.page.items.lazy.filter {
-                !$0.text.trimmed.isEmpty && !filter.blocks($0.content)
-            }.prefix(3))
-            if !rows.isEmpty {
+            TabletCommentPreview(page:page,creator:entry.mid,rules:tabletCommentRules,current:{
+                ownsEntry && currentDiscussion === page && !tabletCommentsFirst && !returningVideo
+            },open:{ area = 1 }) {
                 previewHeading(commentTotal.map { "热门评论 " + Format.count($0) } ?? "热门评论",section:1)
-                ForEach(rows) { row in
-                    Button { area = 1 } label: {
-                        VStack(alignment:.leading,spacing:5) {
-                            Text(row.name).lineLimit(1).font(.caption).foregroundStyle(.secondary)
-                            Text(row.text).lineLimit(3).font(.subheadline)
-                        }
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth:.infinity,alignment:.leading).padding(10)
-                        .background(.quaternary,in:.rect(cornerRadius:10))
-                    }.buttonStyle(.plain)
-                }
-            }
+            }.id(ObjectIdentifier(page))
         }
     }
     private var pinnedIntroHost:DetailReadingHost? {
@@ -4941,7 +4928,7 @@ struct DetailPlayer: View {
         if let old = warmDiscussion,old.session == scope,old.subject == subject,
            old.page.started || !old.page.busy { first = old }
         else {
-            first = VideoCommentPage(aid:current.aid,session:scope)
+            first = VideoCommentPage(aid:current.aid,session:scope,expectedCount:current.commentCount ?? 0)
             warmDiscussion = first
         }
         await first.load()

@@ -1,8 +1,44 @@
 // GPL-3.0 · VideoCommentBackToTopPolicy, VideoCommentCountPolicy,
-// CommentPaginationPolicy and SubReplySortPolicy (BiliPai 697).
+// CommentPaginationPolicy and SubReplySortPolicy (BiliPai 701).
 import Foundation
 
 enum VideoCommentPolicy {
+    // Values exposed to Service.commentPage. The mobile API maps 1/0 to
+    // modes 3/2, while the legacy main list also offers a reply-count sort.
+    static func defaultSort(thread:Bool) -> Int { thread ? 0 : 1 }
+    static func supports(_ sort:Int,thread:Bool) -> Bool {
+        sort == 0 || sort == 1 || (!thread && sort == 2)
+    }
+    static func readBlock(_ code:Int) -> String? {
+        switch code {
+        case 12002:return "评论区已关闭"
+        case 12061:return "评论区暂不可用"
+        default:return nil
+        }
+    }
+    struct PageTrail {
+        enum Step:Equatable { case end,more,probe,stalled }
+        // Keep pagination bounded even when moderation hides an entire page
+        // or the server repeats pinned rows with a new continuation.
+        static let pageBudget = 3
+        private var visited:[[String:String]] = []
+        private func identity(_ input:[String:String]) -> [String:String] {
+            for key in ["offset","next","pn"] {
+                if let token = input[key],!token.isEmpty {
+                    return ["route":input["route"] ?? "",key:token]
+                }
+            }
+            return input
+        }
+        mutating func advance(from cursor:[String:String],to next:[String:String]?,
+                              grew:Bool,requests:Int) -> Step {
+            guard let next,!next.isEmpty else { return .end }
+            visited.append(identity(cursor))
+            if visited.count > 16 { visited.removeFirst() }
+            guard !visited.contains(identity(next)) else { return .stalled }
+            return grew || requests >= Self.pageBudget ? .more : .probe
+        }
+    }
     static func backToTop(index:Int,offset:Double,scale:Double) -> Bool {
         guard offset.isFinite,offset >= 0 else { return false }
         return index >= 1 || offset >= 600/(scale.isFinite && scale > 0 ? scale : 1)
@@ -73,5 +109,8 @@ struct VideoCommentBatch {
     var next:[String:String]?
     var total:Int? = nil
     var header:VideoCommentHeaderPolicy? = nil
+    // Includes only the first server page. Automatic probes for filtered
+    // pages must never become a cached first-page preview.
+    var fetchedPages = 1
     var batch:Batch<Remark> { Batch(items:items,next:next) }
 }

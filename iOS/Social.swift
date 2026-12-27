@@ -220,11 +220,152 @@ extension Service {
         try Task.checkCancellation()
         return response["replies"].list.prefix(count).compactMap { CommentPreview($0) }
     }
+    // Mainland video replies use independent main/thread sort modes and
+    // continuation tokens. Keep the legacy reader for other subject types.
+    private func readVideoREST(_ read:MobileCommentPolicy.Read,route:MobileCommentPolicy.Route,
+                               previous:MobileCommentPolicy.Position?) async throws -> VideoCommentBatch {
+        guard read.root == nil,route != .grpc else { throw Failure("当前楼层不支持此种分页") }
+        try requireCommentRead(read)
+        let legacy = route == .legacy
+        let fields = legacy ? try read.legacyFields(previous) : try read.mainFields(previous)
+        let data:Wire
+        do {
+            data = try await request(legacy ? .getReplyListLegacy : .getReplyListMain,fields)
+        } catch {
+            try requireCommentRead(read)
+            if (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            throw error
+        }
+        try requireCommentRead(read)
+        let resolved = MobileCommentPolicy.restRoute(data,requested:route)
+        let page = try MobileCommentPolicy.Page(data,read:read,first:previous == nil)
+        if previous == nil,resolved == .main,page.needsFallback(sort:read.sort) {
+            throw Failure("主评论首屏未返回内容")
+        }
+        return try page.batch(data,read:read,route:resolved,previous:previous)
+    }
+    private func commentMetadata(_ read:MobileCommentPolicy.Read,page:Int) async throws -> Wire {
+        try requireCommentRead(read)
+        if let root = read.root {
+            return try await request(.getReplyReply,["type":"1","oid":String(read.oid),
+                "root":String(root),"pn":String(page),"ps":"20"])
+        }
+        return try await request(.getReplyListMain,read.mainFields(nil))
+    }
+    private func supplementComments(_ data:Wire,read:MobileCommentPolicy.Read) async throws -> Wire {
+        var plan = CommentLocationPolicy(data,oid:read.oid,root:read.root)
+        // Share one absolute deadline across REST requests. Slow transfers
+        // must not restart the budget when another chunk or page arrives.
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by:.seconds(CommentLocationPolicy.timeout))
+        while let page = plan.page,clock.now < deadline {
+            try requireCommentRead(read)
+            do {
+                let result = try await withThrowingTaskGroup(of:Wire?.self) { group -> Wire? in
+                    group.addTask { try await self.commentMetadata(read,page:page) }
+                    group.addTask {
+                        try await clock.sleep(until:deadline)
+                        return nil
+                    }
+                    defer { group.cancelAll() }
+                    return try await group.next() ?? nil
+                }
+                try requireCommentRead(read)
+                guard let result,clock.now <= deadline else { break }
+                plan.accept(result)
+            } catch {
+                try requireCommentRead(read)
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw CancellationError()
+                }
+                break
+            }
+        }
+        try requireCommentRead(read)
+        return plan.data
+    }
+    private func readVideoPage(_ read:MobileCommentPolicy.Read,previous:MobileCommentPolicy.Position?,
+                               locations:Bool) async throws -> VideoCommentBatch {
+        try requireCommentRead(read)
+        if let previous,previous.route != .grpc {
+            return try await readVideoREST(read,route:previous.route,previous:previous)
+        }
+        if read.sort == 2 {
+            return try await readVideoREST(read,route:.legacy,previous:previous)
+        }
+        // After the first successful page, a cursor never changes transport.
+        // A sorted DetailList cannot be reconstructed from REST page numbers.
+        let fallback = previous == nil && read.root == nil
+        if !fallback || preferCommentRPC(read) {
+            do {
+                let data = try await readCommentRPC(read,offset:previous?.offset)
+                let page = try MobileCommentPolicy.Page(data,read:read,first:previous == nil)
+                if !fallback || !page.needsFallback(sort:read.sort) {
+                    let original = try page.batch(data,read:read,route:.grpc,previous:previous)
+                    guard locations,!original.items.isEmpty else { return original }
+                    let enriched = try await supplementComments(data,read:read)
+                    let updated = try MobileCommentPolicy.Page(enriched,read:read,first:previous == nil)
+                    return try updated.batch(enriched,read:read,route:.grpc,previous:previous)
+                }
+            } catch {
+                guard fallback,MobileCommentPolicy.canFallback(error) else { throw error }
+            }
+        }
+        do { return try await readVideoREST(read,route:.main,previous:nil) }
+        catch {
+            guard fallback,MobileCommentPolicy.canFallback(error) else { throw error }
+            return try await readVideoREST(read,route:.legacy,previous:nil)
+        }
+    }
+    private func mobileComments(_ read:MobileCommentPolicy.Read,cursor:[String:String],expected:Int,
+                                followGoods:Bool,locations:Bool) async throws -> VideoCommentBatch {
+        let previous = try read.position(cursor)
+        var batch = try await readVideoPage(read,previous:previous,locations:locations)
+        if previous == nil,read.root == nil,MobileCommentPolicy.unexpected(batch,expected:expected) {
+            // A genuine empty list, section message or disabled input is
+            // already a result. Only retry an unexplained positive count.
+            try await Task.sleep(for:.milliseconds(350))
+            try requireCommentRead(read)
+            let count = max(expected,batch.total ?? 0)
+            batch = try await readVideoPage(read,previous:nil,locations:locations)
+            if MobileCommentPolicy.unexpected(batch,expected:count) {
+                throw Failure("评论暂时无法加载，请重试或切换排序")
+            }
+        }
+        if followGoods,read.root == nil {
+            let raw = UserDefaults.standard.data(forKey:LocalCommentRules.storage) ?? Data()
+            if LocalCommentRules.read(raw).blockGoods {
+                // Empty and fully filtered pages are legal. Keep a manual
+                // continuation after a bounded number of automatic reads.
+                var trail = VideoCommentPolicy.PageTrail()
+                var last = cursor
+                var requests = 1
+                while !batch.items.isEmpty,batch.items.allSatisfy({ $0.content.goods }),let next = batch.next {
+                    switch trail.advance(from:last,to:next,grew:false,requests:requests) {
+                    case .stalled:throw Failure("评论分页游标重复，请刷新")
+                    case .end,.more:try requireCommentRead(read); return batch
+                    case .probe:break
+                    }
+                    let newer = try await readVideoPage(read,previous:read.position(next),locations:locations)
+                    last = next
+                    requests += 1
+                    var seen = Set(batch.items.map(\.id))
+                    batch.items.append(contentsOf:newer.items.filter { seen.insert($0.id).inserted })
+                    batch.fetchedPages += newer.fetchedPages
+                    batch.next = newer.next
+                    if let total = newer.total { batch.total = max(batch.total ?? 0,total) }
+                }
+            }
+        }
+        try requireCommentRead(read)
+        return batch
+    }
     func comments(_ subject: Subject, root: String?, sort: Int, cursor: [String:String]) async throws -> Batch<Remark> {
         try await commentPage(subject,root:root,sort:sort,cursor:cursor).batch
     }
     func commentPage(_ subject:Subject,root:String?,sort:Int,cursor:[String:String],
-                     knownChildren:Int = 0,loaded:Int = 0) async throws -> VideoCommentBatch {
+                     knownChildren:Int = 0,loaded:Int = 0,expectedCount:Int = 0,
+                     scope:HistoryScope? = nil,followGoods:Bool = true,locations:Bool = true) async throws -> VideoCommentBatch {
         var params = subject.fields
         let page = Int(cursor["pn"] ?? "1") ?? 1
         params["pn"] = String(page); params["ps"] = "20"; params["sort"] = String(sort)
@@ -246,6 +387,12 @@ extension Service {
             return VideoCommentBatch(items:[Remark(Wire(row))!],next:nil)
         }
         #endif
+        if subject.type == 1,let scope {
+            let read = try MobileCommentPolicy.Read(subject:subject,root:root,sort:sort,scope:scope,
+                version:playbackRevision,privacy:UserDefaults.standard.bool(forKey:"privateMode"))
+            return try await mobileComments(read,cursor:cursor,expected:expectedCount,followGoods:followGoods,locations:locations)
+        }
+        guard cursor["route"] == nil else { throw Failure("评论入口已变化，请重新加载") }
         let data = try await request(root == nil ? .getReplyListLegacy : .getReplyReply, params)
         let raw = data["replies"].list
         let pinned:[Wire]

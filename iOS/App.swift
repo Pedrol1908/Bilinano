@@ -90,15 +90,18 @@ struct BiliPaiApp: App {
                     if phase == .background { library.privacy.lock() }
                 }
                 .onChange(of:library.historyScope) {
+                    VideoCommentPreviewCache.shared.clear()
                     BpxLifecycleHost.hostChanged(library:library)
                 }
                 .onChange(of:privateMode) {
+                    VideoCommentPreviewCache.shared.clear()
                     BpxLifecycleHost.hostChanged(library:library)
                     library.playbackRelease.flush()
                     library.resetTemporaryQueue()
                     library.discardCaptionShelf()
                 }
                 .onChange(of:library.privacy.locked) {
+                    VideoCommentPreviewCache.shared.clear()
                     BpxLifecycleHost.hostChanged(library:library)
                     if library.privacy.locked {
                         library.playbackRelease.flush()
@@ -106,6 +109,7 @@ struct BiliPaiApp: App {
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    VideoCommentPreviewCache.shared.clear()
                     library.playbackRelease.flush()
                     library.discardCaptionShelf()
                 }
@@ -116,6 +120,7 @@ struct BiliPaiApp: App {
                         ProcessInfo.processInfo.arguments.contains("--season-check") ||
                         ProcessInfo.processInfo.arguments.contains("--actions-check") { return }
                     #endif
+                    VideoCommentPreviewCache.shared.connect(library)
                     await library.restore()
                 }
         }

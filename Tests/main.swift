@@ -16963,5 +16963,292 @@ private func checkCommentProjection701() {
 }
 checkCommentProjection701()
 
+// CommentGrpcRepositoryTest. Unframed fixture bodies only, never use HTTP.
+private func checkCommentListRPC701() throws {
+    typealias RPC = MessageCardRPC
+    typealias Writer = MessageCardRPC.Writer
+    let main = try RPC.listBody(oid:100,root:nil,mode:3,offset:nil)
+    check(main.data == Data([8,100,16,1,72,3]),"main list must not invent a cursor")
+    let next = try RPC.listBody(oid:100,root:nil,mode:2,offset:"a")
+    check(next.data == Data([8,100,16,1,72,2,82,7,8,20,18,1,97,24,0]),"main continuation uses field 10")
+    let floor = try RPC.listBody(oid:100,root:777,mode:2,offset:"a")
+    check(floor.data == Data([8,100,16,1,24,137,6,48,0,56,2,66,7,8,20,18,1,97,24,0]),
+          "detail uses root, explicit zero location, mode and pagination field 8")
+    check((try? RPC.listBody(oid:100,root:0,mode:2,offset:nil)) == nil &&
+          (try? RPC.listBody(oid:0,root:nil,mode:3,offset:nil)) == nil &&
+          (try? RPC.listBody(oid:1,root:nil,mode:1,offset:nil)) == nil &&
+          (try? RPC.listBody(oid:1,root:nil,mode:3,offset:String(repeating:"x",count:8193))) == nil,
+          "invalid video, root, mode or oversized offset never reaches the writer")
+    var cursor = Writer(),page = Writer(),subject = Writer()
+    cursor.int(1,9_007_199_254_740_999)
+    cursor.int(4,0)
+    page.string(1,"a+b/==&amp;")
+    subject.int(1,999)
+    subject.string(17,"精选评论")
+    subject.string(21,"还没有精选评论")
+    subject.int(11,1)
+    subject.int(13,1)
+    subject.string(14,"根占位")
+    subject.string(15,"子占位")
+    subject.int(16,45)
+    var member = Writer(),flags = Writer(),label = Writer()
+    member.int(1,42)
+    member.string(2,"测试用户")
+    member.int(5,6)
+    member.int(6,0)
+    member.int(8,1)
+    flags.int(1,1)
+    flags.string(25,"上海")
+    flags.int(37,2)
+    label.string(1,"充电专属")
+    flags.bytes(19,label.data)
+    var content = Writer(),mention = Writer(),child = Writer(),message = Writer()
+    mention.string(1,"路人")
+    mention.int(2,12345)
+    content.string(1,"原文 &amp; @路人")
+    content.bytes(7,mention.data)
+    message.bytes(1,Data([0xed,0xa0,0xbd,0xed,0xb4,0xb9]))
+    child.int(2,9_007_199_254_740_995)
+    child.int(3,100)
+    child.int(7,777)
+    child.bytes(12,message.data)
+    var row = Writer()
+    row.bytes(1,child.data)
+    row.int(2,777)
+    row.int(3,100)
+    row.int(4,1)
+    row.int(11,6)
+    row.bytes(12,content.data)
+    row.bytes(13,member.data)
+    row.bytes(14,flags.data)
+    var option = Writer(),vote = Writer()
+    option.string(2,"选择零")
+    option.int(3,5)
+    vote.int(1,123)
+    vote.string(2,"投票")
+    vote.int(3,5)
+    vote.bytes(4,option.data)
+    var unselected = Writer()
+    unselected.bytes(23,vote.data)
+    let before = try RPC.listData(unselected.data,oid:100,root:nil)
+    check(!before["vote_card"]["my_vote_option"].exists &&
+          VideoCommentHeaderPolicy(before).card?.myVotes.isEmpty == true,"absent vote is not an implicit vote for zero")
+    vote.int(5,0)
+    var response = Writer()
+    response.bytes(1,cursor.data)
+    response.bytes(2,row.data)
+    response.bytes(3,subject.data)
+    response.bytes(4,row.data)
+    response.bytes(14,row.data)
+    response.bytes(20,page.data)
+    response.bytes(23,vote.data)
+    let data = try RPC.listData(response.data,oid:100,root:nil)
+    let header = VideoCommentHeaderPolicy(data)
+    check(header.disabled && header.notice == "精选评论" && header.empty == "还没有精选评论" &&
+          header.mainHint == "根占位" && header.replyHint == "子占位" && header.card?.myVotes == [0],
+          "comment input restrictions, curated labels and explicit option zero survive translation")
+    check(data["cursor"]["next"].text == "9007199254740999" &&
+          data["cursor"]["pagination_reply"]["next_offset"].text == "a+b/==&amp;" &&
+          VideoCommentPolicy.total(data,thread:false) == 45,"opaque pagination and integer cursor survive without text repair")
+    check(data["upper"]["mid"].int == 999 && data["top"]["upper"]["rpid"].int == 777 &&
+          data["top_replies"].list.first?["rpid"].int == 777,"top comments map to existing REST fields")
+    let comment = data["replies"].list.first.flatMap(Remark.init)
+    check(comment?.text == "原文 & @路人" && comment?.content.verified == true && comment?.content.vip == true &&
+          comment?.content.mentioned["路人"] == 12345 && comment?.charged == true &&
+          comment?.liked == true && comment?.translationAvailable == true,"comment metadata reaches existing Remark model")
+    var detail = Writer()
+    detail.bytes(1,cursor.data)
+    detail.bytes(2,subject.data)
+    detail.bytes(3,row.data)
+    detail.bytes(8,page.data)
+    let thread = try RPC.listData(detail.data,oid:100,root:777)
+    let reply = thread["replies"].list.first.flatMap(Remark.init)
+    check(reply?.id == "9007199254740995" && reply?.threadRoot == "777" && reply?.text == "🔹" &&
+          VideoCommentPolicy.total(thread,thread:true) == 6,"detail returns children of requested root and uses its reply count")
+    check((try? RPC.listData(detail.data,oid:100,root:778)) == nil &&
+          (try? RPC.listData(response.data,oid:101,root:nil)) == nil &&
+          (try? RPC.listData(Data([18,2,128]),oid:100,root:nil)) == nil,
+          "wrong thread, wrong video and truncated fields cannot produce rows")
+    var invalidPage = Writer(),invalidResponse = Writer()
+    invalidPage.bytes(1,Data([0xff]))
+    invalidResponse.bytes(20,invalidPage.data)
+    check((try? RPC.listData(invalidResponse.data,oid:100,root:nil)) == nil,
+          "do not repair invalid UTF-8 pagination as visible text")
+}
+try checkCommentListRPC701()
+
+// CommentReadAccessPolicyTest, MobileCommentPaginationTest and AiReplyFilterTest.
+private func checkCommentLocation701() {
+    typealias Plan = CommentLocationPolicy
+    typealias Item = [String:Any]
+    let large = 9_007_199_254_741_003
+    func row(_ id:Int,_ location:String = "",root:Int = 0,oid:Int = 100,mid:Int = 7,
+             sign:String = "",children:[Item] = []) -> Item {
+        let flags:Item = ["location":location,"translation_switch":2,"is_up_top":true]
+        let author:Item = ["mid":String(mid),"uname":"作者","sign":sign]
+        return ["oid":oid,"type":1,"rpid_str":String(id),"root":root,"mid":mid,"member":author,
+                "reply_control":flags,"content":["message":"原文\(id)"],"like":99,"replies":children]
+    }
+    let pinned = row(88,children:[row(large,root:88)])
+    let cursor:Item = ["is_end":false,"pagination_reply":["next_offset":"ranked"]]
+    let main:Item = ["top":["upper":pinned],"upper":["top":pinned],"top_replies":[pinned],
+                     "cursor":cursor,"vote_card":["vote_id":51],"replies":[row(3),row(2,sign:"已有签名")]]
+    var plan = Plan(Wire(main),oid:100,root:nil)
+    check(plan.page == 1 && Plan.timeout == 4.5,"one bounded supplementary main page")
+    var restPinned = row(88,"上海",children:[row(large,"江苏",root:88)])
+    restPinned["like"] = 0
+    let rest:Item = ["replies":[row(7,sign:"同作者签名"),row(2,"广东"),restPinned],
+                     "vote_card":["vote_id":33],"cursor":["is_end":true]]
+    plan.accept(Wire(rest))
+    let merged = plan.data
+    check(plan.page == nil && merged["vote_card"]["vote_id"].int == 51 &&
+          merged["cursor"]["pagination_reply"]["next_offset"].text == "ranked" &&
+          merged["replies"].list.map({ $0["rpid_str"].text }) == ["3","2"],
+          "REST cannot replace voting, cursor, order or append a row")
+    check(merged["top"]["upper"]["like"].int == 99 &&
+          merged["top"]["upper"]["reply_control"]["translation_switch"].int == 2 &&
+          merged["upper"]["top"]["reply_control"]["location"].text == "上海" &&
+          merged["top_replies"].list.first?["replies"].list.first?["reply_control"]["location"].text == "江苏",
+          "all pinned aliases and large-ID previews receive only the matching location")
+    let results = merged["replies"].list.compactMap(Remark.init)
+    check(results.map({ $0.content.signature }) == ["同作者签名","已有签名"] &&
+          merged["replies"].list.first?["reply_control"]["location"].text == "",
+          "signature follows author, location never follows author alone")
+    check(Plan(Wire(["vote_card":["vote_id":1]]),oid:100,root:nil).page == nil &&
+          Plan(Wire(["hots":[row(1,"北京")],"replies":[row(2)]]),oid:100,root:nil).page == nil,
+          "no supplement for metadata-only pages or when a rendered main row has a location")
+    let children = [row(large,root:88),row(3,"北京",root:88),row(2,root:88)]
+    let detail:Item = ["root":row(88,"上海",children:children),"replies":children,"cursor":cursor]
+    func page(_ pn:Int,_ rows:[Item],total:Int = 80) -> Wire {
+        Wire(["page":["num":pn,"count":total],"root":row(88),"replies":rows] as Item)
+    }
+    var thread = Plan(Wire(detail),oid:100,root:88)
+    thread.accept(page(1,[row(large,"福建",root:99),row(2,"河南",root:88,oid:101),row(3,"广东",root:88)]))
+    check(thread.page == 2 && thread.data["replies"].list.map({ $0["reply_control"]["location"].text }) == ["","北京",""],
+          "reject cross-floor and cross-video supplements and do not override an existing location")
+    thread.accept(page(2,[row(large,"江苏",root:88),row(2,"江西",root:88,mid:13)]))
+    check(thread.page == 3 && thread.data["root"]["replies"].list.first?["reply_control"]["location"].text == "江苏" &&
+          thread.data["replies"].list.last?["reply_control"]["location"].text == "",
+          "both copies of the child are updated and conflicting authors cannot supply location")
+    thread.accept(page(3,[row(77,"云南",root:88)]))
+    check(thread.page == nil && thread.data["cursor"]["pagination_reply"]["next_offset"].text == "ranked",
+          "stop after three supplementary pages and retain DetailList continuation")
+    for response in [page(1,[]),page(1,[row(4)],total:20),page(2,[row(4)]),
+                     page(1,[row(large,"江苏",root:88),row(2,"广西",root:88)])] {
+        var bounded = Plan(Wire(detail),oid:100,root:88)
+        bounded.accept(response)
+        check(bounded.page == nil,"empty, final, stale or complete supplement stops the plan")
+    }
+    check(Plan(Wire(detail),oid:101,root:88).page == nil && Plan(Wire(detail),oid:100,root:89).page == nil,
+          "do not request metadata for an unrelated detail response")
+}
+checkCommentLocation701()
+
+private func checkMobileReplyPaging701() throws {
+    typealias P = MobileCommentPolicy
+    let origin = HistoryScope(primary:7,history:8)
+    let video = Subject(id:"900",type:1)
+    func reader(_ sort:Int = 1,_ root:String? = nil,_ owner:HistoryScope? = nil,
+                version:Int = 8,hidden:Bool = false) throws -> P.Read {
+        try P.Read(subject:video,root:root,sort:sort,scope:owner ?? origin,version:version,privacy:hidden)
+    }
+    let read = try reader()
+    let hot = try read.mainFields(nil)
+    let latest = try reader(0)
+    let replies = try reader(2)
+    let thread = try reader(0,"72")
+    check(hot["mode"] == "3" && hot["pagination_str"] == #"{"offset":""}"# &&
+          latest.mode == 2 && (try? replies.legacyFields(nil))?["sort"] == "2","mobile and reply count ordering")
+    check((try? reader(2,"72")) == nil && (try? reader(3)) == nil &&
+          (try? thread.mainFields(nil)) == nil && (try? replies.mainFields(nil)) == nil,
+          "a sorted thread cannot use a main-page reader")
+    let opaque = #"{"v":"a/==+&"}"#
+    let offset = try P.Position(route:.main,page:2,offset:opaque)
+    let args = try read.mainFields(offset)
+    let encoded = try Wire(data:Data((args["pagination_str"] ?? "").utf8))
+    check(encoded["offset"].text == opaque && args["next"] == nil,"REST quotes the offset exactly once")
+    let marker = try P.Position(route:.main,page:2,next:"9007199254740993")
+    let numbers = try read.mainFields(marker)
+    check(numbers["next"] == "9007199254740993" && numbers["pagination_str"] == nil,
+          "numeric cursor never round-trips through a floating point value")
+    let token = try P.Position(route:.grpc,page:2,offset:opaque)
+    let fields = token.fields(read)
+    check((try? read.position(fields)) == token && (try? read.mainFields(token)) == nil,
+          "only the originating transport can consume an opaque cursor")
+    let other = try P.Read(subject:Subject(id:"901",type:1),root:nil,sort:1,scope:origin,version:8,privacy:false)
+    let foreign = try [other,latest,replies,thread,reader(1,"72"),reader(1,nil,HistoryScope(primary:7,history:8)),
+        reader(1,nil,HistoryScope(primary:9,session:origin.session)),reader(version:9),reader(hidden:true)]
+    for visitor in foreign {
+        check((try? visitor.position(fields)) == nil,"reject cross-video, thread, order, login and privacy cursors")
+    }
+    for extra in [["opaque":"x"],["pn":"1"],["next":"2"],["route":"legacy"],["offset":" "]] {
+        let bad = fields.merging(extra) { _,new in new }
+        check((try? read.position(bad)) == nil,"reject malformed or mixed continuations")
+    }
+    typealias Object = [String:Any]
+    let a:Object = ["rpid":72,"oid":900,"content":["message":"顶"]]
+    let b:Object = ["rpid":73,"oid":900,"content":["message":"正文"]]
+    let next:Object = ["pagination_reply":["next_offset":opaque],"all_count":8]
+    let raw = Wire(["top":["upper":a],"hots":[a],"replies":[a,b,["rpid":74,"oid":901]],"cursor":next] as Object)
+    let page = try P.Page(raw,read:read,first:true)
+    let batch = try page.batch(raw,read:read,route:.grpc,previous:nil)
+    check(batch.items.map(\.id) == ["72","73"] && batch.next == fields && batch.total == 8,
+          "pinned, hot and normal rows share one identity within the requested video")
+    check((try? page.batch(raw,read:read,route:.grpc,previous:token)) == nil &&
+          (try? page.batch(raw,read:read,route:.grpc,previous:marker)) == nil,
+          "same-offset and route-changing continuations cannot advance")
+    let closed = Wire(["control":["input_disable":true]] as Object)
+    let message = try P.Page(closed,read:read,first:true).batch(closed,read:read,route:.grpc,previous:nil)
+    let blank = VideoCommentBatch(items:[],next:nil,total:0)
+    check(!P.unexpected(message,expected:14) && message.next == nil &&
+          !P.unexpected(blank,expected:0) && P.unexpected(blank,expected:4),
+          "only unexplained positive counts justify first-page recovery")
+    let legacy = Wire(["page":["count":21,"size":20,"num":1],"replies":[a]] as Object)
+    let legacyBatch = try P.Page(legacy,read:replies,first:true).batch(legacy,read:replies,route:.legacy,previous:nil)
+    check(P.restRoute(legacy,requested:.main) == .legacy && legacyBatch.next?["pn"] == "2" &&
+          legacyBatch.next?["offset"] == nil && legacyBatch.next?["next"] == nil,"legacy reads only use page numbers")
+    let child = Wire(["replies":[["rpid":84,"root":72],["rpid":85,"root":81]],"cursor":["is_end":true]] as Object)
+    let rows = try P.Page(child,read:thread,first:true).batch(child,read:thread,route:.grpc,previous:nil)
+    check(rows.items.map(\.id) == ["84"] && rows.next == nil,"only the current thread may supply a child")
+    for code in [-101,-352,-412,403,412,429,12002,12061] {
+        check(!P.canFallback(Failure("拒绝",code)),"a denied read is final")
+    }
+    check(!P.canFallback(CancellationError()) && !P.canFallback(URLError(.cancelled)) &&
+          P.canFallback(URLError(.timedOut)) && P.canFallback(Failure("上游不可用",503)),
+          "only transient first-page failures are eligible for fallback")
+    var memo = P.Memo()
+    memo.failed(1,at:5)
+    check(memo.skip(1,at:304.99) && !memo.skip(1,at:305),"expiry is exactly 300 seconds")
+    memo.failed(1,at:5)
+    check(!memo.skip(2,at:6),"new account generation forgets route failure")
+    memo.failed(1,at:5)
+    memo.succeeded()
+    check(!memo.skip(1,at:7),"successful request clears route backoff")
+    var trail = VideoCommentPolicy.PageTrail()
+    let x = ["offset":"a","pn":"2"],y = ["offset":"b","pn":"3"]
+    check(trail.advance(from:[:],to:x,grew:false,requests:1) == .probe &&
+          trail.advance(from:x,to:y,grew:false,requests:3) == .more &&
+          trail.advance(from:y,to:["offset":"a","pn":"4"],grew:true,requests:1) == .stalled,
+          "bounded sparse-page probe remembers offset cycles independently of page number")
+    var search = VideoCommentSearchPolicy(seed:[])
+    let empty = VideoCommentBatch(items:[],next:token.fields(latest))
+    search.accept(empty,for:.init(root:nil,page:1))
+    check(search.next?.cursor == token.fields(latest) && search.requests == 1 && search.end == nil,
+          "search follows the exact cursor through an empty page")
+    if let continuation = search.next {
+        search.accept(empty,for:continuation)
+        check(search.end == .stalled,"search stops if an empty page repeats a cursor")
+    }
+    let url = try MessageCardRPC.listRequest(read,offset:nil,cookies:["DedeUserID":"7","SESSDATA":"demo",
+        "buvid3":"test","bili_jct":"csrf","access_key":"app","sid":"other"])
+    let cookie = url.value(forHTTPHeaderField:"Cookie") ?? ""
+    check(url.url?.host == "grpc.biliapi.net" && url.url?.lastPathComponent == "MainList" &&
+          cookie == "buvid3=test; DedeUserID=7; SESSDATA=demo" && !url.httpShouldHandleCookies,
+          "the read endpoint receives only the primary login and required device identifier")
+    check((try? MessageCardRPC.listRequest(read,offset:nil,cookies:["DedeUserID":"8","SESSDATA":"demo"])) == nil,
+          "the history account cannot supply the primary read login")
+}
+try checkMobileReplyPaging701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

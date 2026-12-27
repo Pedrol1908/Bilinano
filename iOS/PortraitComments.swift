@@ -18,7 +18,7 @@ import SwiftUI
         guard item.kind == .video,item.episode == 0,item.aid > 0,!item.bv.isEmpty,item.cid > 0 else { return nil }
         key = item.key
         aid = item.aid
-        page = VideoCommentPage(aid:item.aid,session:scope)
+        page = VideoCommentPage(aid:item.aid,session:scope,expectedCount:item.commentCount ?? 0)
     }
     func matches(_ engine:Transport,_ library:Library) -> Bool {
         library.ready && !library.privacy.locked && !library.showLogin &&
@@ -30,7 +30,7 @@ import SwiftUI
     }
     func show(_ item:Remark) {
         guard !writing,thread == nil,let current = page.selected.items.first(where:{ $0.id == item.id }) else { return }
-        thread = Thread(root:current,page:VideoCommentPage(aid:aid,session:page.session,threadID:current.id))
+        thread = Thread(root:current,page:VideoCommentPage(aid:aid,session:page.session,threadID:current.id,knownChildren:current.replies))
     }
     func back() { if !writing { thread = nil } }
     func beginWrite() -> Bool {

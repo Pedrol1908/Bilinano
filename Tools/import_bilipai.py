@@ -86,7 +86,7 @@ resume = kotlin("ResumePlaybackPolicy")
 # Resolve Retrofit annotations by method name, retaining the HTTP method.
 names = """
 getNavInfo getSpi getRecommendParams getPopularVideos getRankingVideos getRegionVideos getVideoInfo
-getRelatedVideos getPlayUrl getPlayUrlLegacy getTvPlayUrl getDanmakuView getDanmakuSeg getDanmakuXml getReplyListLegacy getPlayerInfo getInteractEdgeInfo
+getRelatedVideos getPlayUrl getPlayUrlLegacy getTvPlayUrl getDanmakuView getDanmakuSeg getDanmakuXml getReplyListMain getReplyListLegacy getPlayerInfo getInteractEdgeInfo
 getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getDynamicAuthorUpdatesPortal getDynamicAuthorUpdatesPage getDynamicUplist getHistoryList
 getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
 getWatchLaterPage deleteMultipleFromWatchLater clearWatchLater copyWatchLaterToFavorite moveWatchLaterToFavorite
@@ -474,6 +474,8 @@ ports["PlayerSurface.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.
 ports["AdaptiveVideoPolicy.swift DashPolicy.swift PlaybackNetworkSpeedPolicy.swift Transport.swift Account.swift Preferences.swift"] = "AdaptiveDashTrackPolicy VideoPlaybackUseCase VideoResponse SettingsManager SettingsModels PlayerSettingsCache PlaybackSettingsScreen"
 ports["CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift"] = "CommentContentProjection AiReplyFilter RepeatedReplyDetector GoodsReplyFilter ContentFilterRules ReplyComponents"
 ports["Transport.swift PlayerSurface.swift PortraitChrome.swift PlaybackUI.swift FullscreenTools.swift AdaptiveVideoPolicy.swift"] = "QualityMenu PlaybackQualityMode VideoQuality VideoPlaybackUseCase AdaptiveDashTrackPolicy"
+ports["CommentListRPCPolicy.swift MobileCommentPolicy.swift CommentLocationPolicy.swift Network.swift Social.swift VideoCommentPolicy.swift Discussion.swift PortraitComments.swift PlaybackUI.swift"] = "CommentGrpcRepository BiliGrpcClient ProtoWire ResponseModels MobileCommentPagination CommentReadAccessPolicy CommentFirstPageRecovery CommentReadRouteMemo CommentRepository VideoCommentViewModel CommentPagingSession CommentPaginationPolicy SubReplySortPolicy AiReplyFilter"
+ports["CommentExcerpt.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift PlaybackUI.swift CommentProjectionPolicy.swift VideoCommentPreviewCache.swift App.swift Discussion.swift"] = "CommentContentProjection ReplyComponents CommentSearchSheet VideoCommentViewModel TabletVideoLayout CommentSearchWorkGate CommentSearchLoader RepeatedReplyDetector AiReplyFilter VideoCommentLoadPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -481,6 +483,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CommentExcerpt.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift PlaybackUI.swift CommentProjectionPolicy.swift VideoCommentPreviewCache.swift App.swift Discussion.swift": ["VideoCommentViewModelTest", "VideoCommentLoadPolicyTest", "CommentSearchLoaderTest", "CommentSearchWorkGateTest", "TabletVideoLayoutPolicyTest", "AiReplyFilterTest", "RepeatedReplyDetectorTest"],
+    "CommentListRPCPolicy.swift MobileCommentPolicy.swift CommentLocationPolicy.swift Network.swift Social.swift VideoCommentPolicy.swift Discussion.swift PortraitComments.swift PlaybackUI.swift": ["CommentGrpcRepositoryTest", "CommentGrpcPaginationPolicyTest", "MobileCommentPaginationTest", "CommentFirstPageRecoveryTest", "CommentReadAccessPolicyTest", "CommentReadRouteMemoTest", "CommentPagingSessionTest", "SubReplySortPolicyTest"],
     "Transport.swift PlayerSurface.swift PortraitChrome.swift PlaybackUI.swift FullscreenTools.swift AdaptiveVideoPolicy.swift": ["PlaybackQualityModeTest", "AdaptiveDashTrackPolicyTest"],
     "CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift": ["AiReplyFilterTest", "RepeatedReplyDetectorTest", "GoodsReplyFilterTest"],
     "AdaptiveVideoPolicy.swift DashPolicy.swift PlaybackNetworkSpeedPolicy.swift Transport.swift Account.swift Preferences.swift": ["AdaptiveDashTrackPolicyTest", "VideoPlaybackUseCaseAdaptiveSourceTest"],

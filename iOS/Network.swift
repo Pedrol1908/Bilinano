@@ -344,14 +344,14 @@ enum DanmakuGRPC {
 
 // MessageShareGrpcRepository, BiliGrpcClient and ProtoWire. These are
 // unary IM calls. The receiver is a user, and the share is a type-7 card.
-private enum MessageCardRPC {
+enum MessageCardRPC {
     enum Fault:Error { case invalid,login,rejected(Int),changed }
     enum Call {
         case suggestions(Int)
         case send(VideoMessageShare.Token)
     }
     private static let limit = 512 * 1024
-    private struct Writer {
+    struct Writer {
         var data = Data()
         mutating func varint(_ input:Int) {
             var value = UInt(input)
@@ -374,7 +374,7 @@ private enum MessageCardRPC {
         mutating func string(_ field:Int,_ text:String) { bytes(field,Data(text.utf8)) }
         var base64:String { data.base64EncodedString() }
     }
-    private struct Reader {
+    struct Reader {
         let data:Data
         var cursor = 0
         var left:Int { data.count - cursor }
@@ -425,6 +425,27 @@ private enum MessageCardRPC {
         body.bytes(3,packed.data)
         return try readComment(url,body:body,buvid:buvid)
     }
+    static func listRequest(_ read:MobileCommentPolicy.Read,offset:String?,cookies:[String:String]) throws -> URLRequest {
+        let path = read.root == nil ? "MainList" : "DetailList"
+        guard let url = URL(string:"https://grpc.biliapi.net/bilibili.main.community.reply.v1.Reply/" + path)
+        else { throw Fault.invalid }
+        let body = try listBody(oid:read.oid,root:read.root,mode:read.mode,offset:offset)
+        let login = Passport.clean(cookies)
+        var request = try readComment(url,body:body,buvid:login["buvid3"])
+        // Keep login state for likes and votes on the fixed reply endpoint.
+        // The dedicated read must not forward a CSRF token, app token or history login.
+        var fields:[String] = []
+        if let device = request.value(forHTTPHeaderField:"buvid") { fields.append("buvid3=" + device) }
+        if read.scope.primary > 0 {
+            guard login["DedeUserID"] == String(read.scope.primary),let session = login["SESSDATA"],
+                  !session.contains(",") else { throw Fault.changed }
+            fields += ["DedeUserID=\(read.scope.primary)","SESSDATA=" + session]
+        } else if cookies["SESSDATA"]?.isEmpty == false || cookies["DedeUserID"]?.isEmpty == false {
+            throw Fault.changed
+        }
+        if !fields.isEmpty { request.setValue(fields.joined(separator:"; "),forHTTPHeaderField:"Cookie") }
+        return request
+    }
     static func dialogRequest(_ key:VideoConversationPolicy.Key,offset:String?,buvid:String?) throws -> URLRequest {
         let endpoint = "https://grpc.biliapi.net/bilibili.main.community.reply.v1.Reply/DialogList"
         guard let url = URL(string:endpoint) else { throw Fault.invalid }
@@ -446,7 +467,9 @@ private enum MessageCardRPC {
     private static func readComment(_ url:URL,body:Writer,buvid:String?) throws -> URLRequest {
         var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:8)
         request.httpMethod = "POST"
-        request.httpBody = try frame(body.data)
+        let framed = try frame(body.data)
+        request.httpBody = framed
+        if framed.first == 1 { request.setValue("gzip",forHTTPHeaderField:"grpc-encoding") }
         request.httpShouldHandleCookies = false
         request.setValue("application/grpc",forHTTPHeaderField:"Content-Type")
         request.setValue("trailers",forHTTPHeaderField:"TE")
@@ -490,7 +513,7 @@ private enum MessageCardRPC {
     }
     // Decode only fields consumed by the existing video comment row. Keep
     // nested replies out of the result set and never follow arbitrary links.
-    private struct DialogFields {
+    struct DialogFields {
         private var numbers:[Int:Int] = [:]
         private var blobs:[Int:[Data]] = [:]
         private var dimensions:[Int:Double] = [:]
@@ -505,7 +528,7 @@ private enum MessageCardRPC {
                 let field = try reader.next()
                 if let bytes = field.bytes { blobs[field.id,default:[]].append(bytes) }
                 else if let value = field.number { numbers[field.id] = value }
-                else if picture,field.id == 2 || field.id == 3 {
+                else if picture,(2...4).contains(field.id) {
                     guard try before.integer() & 7 == 1 else { continue }
                     let data = try before.block(8)
                     let bits = data.withUnsafeBytes { $0.loadUnaligned(as:UInt64.self) }
@@ -515,6 +538,7 @@ private enum MessageCardRPC {
             }
         }
         func number(_ field:Int) -> Int { numbers[field] ?? 0 }
+        func optionalNumber(_ field:Int) -> Int? { numbers[field] }
         func dimension(_ field:Int) -> Double { dimensions[field] ?? 0 }
         func all(_ field:Int) -> [Data] { blobs[field] ?? [] }
         func raw(_ field:Int) -> Data { blobs[field]?.last ?? Data() }
@@ -792,6 +816,9 @@ private enum MessageCardRPC {
         return request
     }
     static func fetch(_ request:URLRequest,using session:URLSession) async throws -> Data {
+        let readingList = request.url?.host == "grpc.biliapi.net" &&
+            ["MainList","DetailList"].contains(request.url?.lastPathComponent ?? "")
+        let responseLimit = readingList ? 2 * 1024 * 1024 : limit
         try Task.checkCancellation()
         let (bytes,raw) = try await session.bytes(for:request,delegate:VideoActionSessionDelegate())
         let task = bytes.task
@@ -802,12 +829,21 @@ private enum MessageCardRPC {
             case 200:break
             case 401:throw Fault.login
             case 403,412,429:throw Fault.rejected(response.statusCode)
-            default:throw Fault.invalid
+            default:
+                if readingList,![404,408,500,502,503,504].contains(response.statusCode) {
+                    throw Fault.rejected(response.statusCode)
+                }
+                throw Fault.invalid
             }
             if let status = response.value(forHTTPHeaderField:"grpc-status"),status != "0" {
                 let message = response.value(forHTTPHeaderField:"grpc-message")?.removingPercentEncoding ?? ""
                 let code = Int(message)
                 if status == "16" || (status == "2" && code == -101) { throw Fault.login }
+                if readingList,status == "1" { throw CancellationError() }
+                if readingList,status == "2",let code,code != 0 { throw Fault.rejected(code) }
+                if readingList,!["2","3","4","7","8","12","13","14","15"].contains(status) {
+                    throw Fault.rejected(403)
+                }
                 if status == "7" { throw Fault.rejected(403) }
                 if status == "8" { throw Fault.rejected(429) }
                 if status == "3" { throw Fault.rejected(-400) }
@@ -818,7 +854,7 @@ private enum MessageCardRPC {
             }
             guard let mime = response.mimeType?.lowercased(),
                   ["application/grpc","application/grpc+proto"].contains(mime),
-                  response.expectedContentLength <= Int64(limit + 5) else { throw Fault.invalid }
+                  response.expectedContentLength <= Int64(responseLimit + 5) else { throw Fault.invalid }
         }
         guard let first = raw as? HTTPURLResponse else { throw Fault.invalid }
         try accept(first)
@@ -826,7 +862,7 @@ private enum MessageCardRPC {
             var frame = Data()
             for try await byte in bytes {
                 if frame.count % 4096 == 0 { try Task.checkCancellation() }
-                guard frame.count < limit + 5 else { throw Fault.invalid }
+                guard frame.count < responseLimit + 5 else { throw Fault.invalid }
                 frame.append(byte)
             }
             try Task.checkCancellation()
@@ -836,7 +872,7 @@ private enum MessageCardRPC {
             // cannot acknowledge a send. Require a single frame and msg_key.
             let encoding = final.value(forHTTPHeaderField:"grpc-encoding") ?? first.value(forHTTPHeaderField:"grpc-encoding")
             let data = try DanmakuGRPC.unframe(frame,encoding:encoding)
-            guard data.count <= limit else { throw Fault.invalid }
+            guard data.count <= responseLimit else { throw Fault.invalid }
             return data
         },onCancel:{ task.cancel() })
     }
@@ -1004,6 +1040,7 @@ actor Service {
     private var cookies = (try? SessionVault.read().current) ?? [:]
     private var generation = 0
     private var segmentBackoff = DanmakuGRPC.Backoff()
+    private var commentRoutes = MobileCommentPolicy.Memo()
     var playbackRevision:Int { generation }
     private var wbi = ""
     private var broadcasts = CreatorBroadcastCache()
@@ -1631,6 +1668,13 @@ actor Service {
             // The only route here is a successful dynamic or its bound receipt.
             guard let form = token.comment,authorized() else { result = .stale; return result }
             result = .commentUncertain
+            #if canImport(SwiftUI) && os(iOS)
+            let ticket = await MainActor.run {
+                VideoCommentPreviewCache.shared.beginWrite(Subject(id:String(token.target.aid),type:1))
+            }
+            defer { Task { @MainActor in VideoCommentPreviewCache.shared.endWrite(ticket) } }
+            guard authorized() else { result = .stale; return result }
+            #endif
             let reply = try await exchange(.addReply,form,videoAction:true)
             guard authorized() else { result = .stale; return result }
             result = VideoShareDelivery.outcome(try Wire(data:reply.0),comment:true)
@@ -1682,7 +1726,43 @@ actor Service {
     func seasonRequest(_ api:Endpoint,_ fields:[String:String],scope:HistoryScope) async throws -> Wire {
         try await scopedRequest(api,fields,scope:scope)
     }
-    // Story recommendations and their signed HOME fallback are bound to this same login.
+    // These checks cover every individual leg, the 350 ms recovery delay
+    // and both the success and error exits of an in-flight page request.
+    func requireCommentRead(_ read:MobileCommentPolicy.Read) throws {
+        try validateSession(read.scope,version:read.version)
+        guard read.privacy == UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+    }
+    func preferCommentRPC(_ read:MobileCommentPolicy.Read) -> Bool {
+        read.root != nil || !commentRoutes.skip(read.version,at:ProcessInfo.processInfo.systemUptime)
+    }
+    func readCommentRPC(_ read:MobileCommentPolicy.Read,offset:String?) async throws -> Wire {
+        try requireCommentRead(read)
+        do {
+            let request = try MessageCardRPC.listRequest(read,offset:offset,cookies:cookies)
+            let bytes = try await MessageCardRPC.fetch(request,using:http)
+            try requireCommentRead(read)
+            let wire = try MessageCardRPC.listData(bytes,oid:read.oid,root:read.root)
+            if read.root == nil { commentRoutes.succeeded() }
+            return wire
+        } catch {
+            try requireCommentRead(read)
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            if let fault = error as? MessageCardRPC.Fault {
+                switch fault {
+                case .changed:throw CancellationError()
+                case .login:throw Failure("请重新确认登录状态",-101)
+                case .rejected(let code):
+                    if let reason = VideoCommentPolicy.readBlock(code) { throw Failure(reason,code) }
+                    if code == 12006 || code == 12009 { throw Failure("该评论不存在或暂不可见",code) }
+                    if code == 429 || code == -509 { throw Failure("评论请求过于频繁，请稍后再试",code) }
+                    throw Failure("评论服务拒绝了本次请求（\(code)）",code)
+                case .invalid:break
+                }
+            }
+            if read.root == nil { commentRoutes.failed(read.version,at:ProcessInfo.processInfo.systemUptime) }
+            throw Failure(read.root == nil ? "主评论暂时无法读取，请重试" : "暂时无法读取排序后的回复，请重试")
+        }
+    }
     func videoConversation(_ key:VideoConversationPolicy.Key,offset:String?) async throws -> VideoConversationPolicy.Page {
         let version = generation
         try validateSession(key.scope,version:version)
