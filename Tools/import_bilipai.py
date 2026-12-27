@@ -436,6 +436,7 @@ ports["PlayerSurfacePolicy.swift PlaybackSeekPolicy.swift Transport.swift"] = "V
 ports["Recovery.swift Transport.swift Audio.swift PlaybackInformation.swift MiniPlayer.swift Preferences.swift"] = "MiniPlayerManager VideoDetailPlayerFactory PlayerLifecyclePlaybackPolicy BackgroundAudioService SystemMediaPreferences PlaybackSettingsScreen PlaybackSettingDirectory SettingsManager PlaybackPreferencesSettings"
 ports["MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift Transport.swift Preferences.swift"] = "PlayerRotationSensitivity PlayerAutoRotateObserver VideoDetailPlatformPolicy VideoDetailScreenStateHolder ContentDisplayPreferences SettingsManager"
 ports["DashPolicy.swift PlaybackSessionPolicy.swift Network.swift Transport.swift FullscreenTools.swift PlayerSurface.swift PortraitChrome.swift PlaybackUI.swift"] = "VideoPlaybackViewModel VideoPlaybackUseCase NextContinuationPreheater PlaybackQualityMode VideoLoadPolicy"
+ports["PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift ShortVideo.swift PlaybackUI.swift"] = "PlaylistManager PortraitVideoPager PortraitMainPlayerSyncPolicy PortraitPlaybackAdvancePolicy PlaybackCompletionPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -443,6 +444,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift ShortVideo.swift PlaybackUI.swift": ["PlaylistManagerShufflePolicyTest", "PortraitVideoPagerPolicyTest", "PortraitMainPlayerSyncPolicyTest", "PortraitPlaybackAdvancePolicyTest", "PlaybackCompletionPolicyTest"],
     "DashPolicy.swift PlaybackSessionPolicy.swift Network.swift Transport.swift FullscreenTools.swift PlayerSurface.swift PortraitChrome.swift PlaybackUI.swift": ["VideoLoadPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest", "NextContinuationPreheaterTest", "PlaybackTransitionPolicyTest", "PlayInOrderNextPolicyTest"],
     "MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift Transport.swift Preferences.swift": ["PlayerRotationSensitivityTest", "VideoDetailLayoutModePolicyTest", "VideoDetailFullscreenOrientationPolicyTest"],
     "Recovery.swift Transport.swift Audio.swift PlaybackInformation.swift MiniPlayer.swift Preferences.swift": ["BackgroundPlaybackPolicyTest", "BackgroundAudioPolicyTest"],

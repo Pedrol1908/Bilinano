@@ -3087,6 +3087,8 @@ struct DetailPlayer: View {
     @State private var portraitAction = false
     @State private var portraitCover:PortraitMainPlayerSyncPolicy.Visit?
     @State private var portraitPending:PortraitMainPlayerSyncPolicy.Visit?
+    // Session-local only. Never persist a private route's shuffle history.
+    @State private var portraitShuffle:PortraitMainPlayerSyncPolicy.SavedShuffle?
     @State private var portraitSubject:Media?
     private var windowOptions = WindowGestureOptions()
     @State private var windowFeedback = WindowSwipeFeedback()
@@ -4195,7 +4197,8 @@ struct DetailPlayer: View {
         guard canEnterPortraitFeed,let current = engine.source,
               let visit = PortraitMainPlayerSyncPolicy.Visit(current,position:engine.clock,
                   play:engine.relatedPlaybackIntent,scope:library.historyScope,seat:token,
-                  playlist:engine.playlist,watchLater:engine.watchLater) else { return false }
+                  playlist:engine.playlist,watchLater:engine.watchLater,
+                  shuffle:portraitShuffle) else { return false }
         // Both paths relinquish the seat before the parent can disappear.
         // Unstable, external or unsupported outputs retain the snapshot path.
         if !engine.lendToPortrait(visit) {
@@ -4210,6 +4213,7 @@ struct DetailPlayer: View {
     private func portraitDidDismiss() {
         guard let visit = portraitPending,portraitCover == nil else { return }
         visit.dismiss()
+        portraitShuffle = nil
         if visit.author != nil || visit.basVideo != nil || visit.linkedVideo != nil || library.privacy.locked || phase != .active {
             engine.discardPortrait(visit)
         }
@@ -4219,6 +4223,7 @@ struct DetailPlayer: View {
             portraitSubject = nil
             return
         }
+        if !library.privacy.locked { portraitShuffle = visit.savedShuffle }
         // The old navigation item remains the entry point only. Keep the
         // new BV, cover, CID and cursor as a unit even on a later re-entry.
         portraitSubject = visit.snapshot.item

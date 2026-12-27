@@ -422,9 +422,20 @@ struct PortraitSwitchPolicy {
     // PortraitPlaybackAdvancePolicy.kt and PlaybackCompletionPolicy.kt.
     // A page request does not transfer ownership until the scroll settles.
     mutating func finish(key:String,keys:[String],scrolling:Bool,active:Bool,
-                         mode:CompletionChoice,automatic:Bool,externalAutomatic:Bool = false) -> CompletionChoice.Action {
+                         mode:CompletionChoice,automatic:Bool,externalAutomatic:Bool = false,
+                         list:PortraitMainPlayerSyncPolicy.External? = nil) -> CompletionChoice.Action {
         guard active,!scrolling,suspended == nil,advanceTarget == nil,key == committed,
               let index = keys.firstIndex(of:key) else { return .stop }
+        if let list,list.shuffle.enabled {
+            guard mode != .stop else { return .stop }
+            if mode == .repeatOne { return .repeatCurrent }
+            guard let destination = list.adjacent(from:key,next:true,wrap:mode == .loop),
+                  let target = keys.firstIndex(of:destination.key),target != index else { return .stop }
+            let related = Self.nextPart(key,destination.key)
+            guard mode != .automatic || (related ? automatic : externalAutomatic) else { return .stop }
+            advanceTarget = destination.key
+            return .entry(target)
+        }
         let related = index + 1 < keys.count && Self.nextPart(key,keys[index + 1])
         let result = mode.next(current:0,parts:[],index:index,count:keys.count,
                                autoParts:false,autoList:related ? automatic : externalAutomatic)

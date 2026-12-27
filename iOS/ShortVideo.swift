@@ -6,6 +6,7 @@ import Combine
 private struct PortraitPlaylistPicker:View {
     let list:PortraitMainPlayerSyncPolicy.External
     let current:String
+    let queued:String?
     let choose:(Media) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -35,6 +36,9 @@ private struct PortraitPlaylistPicker:View {
                             }
                             Spacer(minLength:4)
                             if selected { Image(systemName:"speaker.wave.2.fill").foregroundStyle(.tint) }
+                            else if queued == row.key {
+                                Label("下一条",systemImage:"shuffle").font(.caption).foregroundStyle(.tint)
+                            }
                         }.contentShape(Rectangle())
                     }
                     .id(row.key).buttonStyle(.plain).disabled(selected)
@@ -208,6 +212,7 @@ struct StoryFeed: View {
         let shared = mainVisit?.shared == true ? sharedPlayer : nil
         borrowed = shared != nil
         _player = State(initialValue:shared ?? Transport())
+        _shuffled = State(initialValue:mainVisit?.external?.shuffle.enabled == true)
     }
     private var ownsPlayer:Bool {
         guard borrowed else { return true }
@@ -237,6 +242,7 @@ struct StoryFeed: View {
     @AppStorage("collectionSwipeSwitchEnabled") private var expandCollections = true
     @AppStorage("continueParts") private var continueParts = false
     @AppStorage("continueList") private var continueList = false
+    @State private var shuffled:Bool
     private var externalList:PortraitMainPlayerSyncPolicy.External? { mainVisit?.external }
     private struct Choice {
         let source:String
@@ -246,6 +252,7 @@ struct StoryFeed: View {
         let id = UUID()
         let key:String
         var manual = false
+        var previous = false
     }
     private var currentSlot:Media? {
         guard let key = pager.committed else { return nil }
@@ -418,7 +425,9 @@ struct StoryFeed: View {
         .sheet(isPresented:$choosing,onDismiss:chooseEpisode) {
             if let list = externalList,let slot = pager.committed {
                 PrivacyGate {
-                    PortraitPlaylistPicker(list:list,current:slot) { row in
+                    let queued = shuffled ? list.adjacent(from:slot,next:true,
+                        wrap:completion == CompletionChoice.loop.rawValue)?.key : nil
+                    PortraitPlaylistPicker(list:list,current:slot,queued:queued) { row in
                         guard choosing,active,pager.committed == slot,owns(slot),!library.privacy.locked else { return }
                         choice = Choice(source:slot,target:row)
                     }
@@ -593,6 +602,19 @@ struct StoryFeed: View {
                     }
                 }
                 Toggle("滑动浏览分 P 和合集",isOn:$expandCollections)
+            }
+            if let list = externalList,list.rows.count > 1,let slot = pager.committed {
+                Toggle(isOn:Binding(get:{ shuffled },set:{ value in
+                    guard acceptsPortrait,owns(slot),pager.committed == slot,player.ready,
+                          !player.busy,player.error == nil,!scrubbing,!manipulating,
+                          library.activeVideo === player,mainVisit?.finished == false else { return }
+                    list.shuffle.set(value,at:slot)
+                    shuffled = list.shuffle.enabled
+                    publishPortraitCommands()
+                })) { Label("竖屏列表随机播放",systemImage:"shuffle") }
+                .disabled(!acceptsPortrait || !player.ready || player.busy || player.error != nil)
+                .accessibilityIdentifier("portrait-queue-shuffle")
+                .accessibilityHint("上下滑动仍按列表原顺序浏览，上一条返回实际播放历史。")
             }
             Toggle("Wi-Fi 扩展预载至三条",isOn:$prefetchVideo)
             Toggle("允许蜂窝网络预取下一条播放信息",isOn:$mobileMetadata)
@@ -846,7 +868,7 @@ struct StoryFeed: View {
     }
     private var episodeTitle:String? {
         if let list = externalList,let key = pager.committed,let index = list.rows.firstIndex(where:{ $0.key == key }) {
-            return "\(list.title) · \(index+1)/\(list.rows.count)"
+            return (shuffled ? "随机 · " : "") + "\(list.title) · \(index+1)/\(list.rows.count)"
         }
         guard let value = series,value.available else { return nil }
         return value.episodes.isEmpty ? "选集 · \(value.parts.count) P" : "选集 · " + value.season.title.or("合集")
@@ -859,7 +881,7 @@ struct StoryFeed: View {
                 let next = list.adjacent(from:row.key,next:true,wrap:wrap)
                 HStack(spacing:12) {
                     Button {
-                        if let previous { selectPlaylistRow(previous,from:row.key) }
+                        if let previous { selectPlaylistRow(previous,from:row.key,previous:true) }
                     } label: { Label("上一条",systemImage:"backward.end.fill").frame(minHeight:44) }
                     .disabled(previous == nil).accessibilityIdentifier("portrait-queue-previous")
                     Divider().frame(height:16)
@@ -1134,7 +1156,7 @@ struct StoryFeed: View {
             activate()
         } else { request = UUID() }
     }
-    private func activate(explicit:Bool = false,early:Bool = false) {
+    private func activate(explicit:Bool = false,early:Bool = false,previous:Bool = false) {
         guard active,pager.pendingPresentation == nil,(!scrolling || early),focus == nil,let key = pager.committed,
               let index = deck.rows.firstIndex(where:{ $0.key == key }) else { return }
         let row = deck.rows[index]
@@ -1151,7 +1173,7 @@ struct StoryFeed: View {
             player.start(row,library:library,jump:saved?.position,part:part,
                          continuing:externalList != nil && player.original != nil,forcedPlay:shouldPlay)
             if let mainVisit,mainVisit.scope == library.historyScope {
-                mainVisit.select(row,part:part,position:saved?.position,play:player.relatedPlaybackIntent)
+                mainVisit.select(row,part:part,position:saved?.position,play:player.relatedPlaybackIntent,previous:previous)
             }
             #if DEBUG && targetEnvironment(simulator)
             loads += 1
@@ -1177,7 +1199,7 @@ struct StoryFeed: View {
             if let old,owns(old),player.ready { remember(old) }
             if selected != key { selected = key }
         }
-        activate(explicit:target?.manual == true)
+        activate(explicit:target?.manual == true,previous:target?.previous == true)
         enrich()
     }
     private func remember(_ key:String) {
@@ -1289,13 +1311,13 @@ struct StoryFeed: View {
             focus = Focus(key:key,manual:true)
         }
     }
-    private func selectPlaylistRow(_ row:Media,from key:String) {
+    private func selectPlaylistRow(_ row:Media,from key:String,previous:Bool = false) {
         guard let list = externalList,acceptsPortrait,!scrubbing,!manipulating,
               !player.inFullScreen,!player.controlsLocked,!player.storySwitching,
               library.activeVideo === player,owns(key),pager.committed == key,
               pager.pendingPresentation == nil,list.rows.contains(row),
               pager.handoff(from:key,to:row.key,keys:keys,completed:false) else { return }
-        focus = Focus(key:row.key,manual:true)
+        focus = Focus(key:row.key,manual:true,previous:previous)
     }
     private func openPlaylistLink(_ item:Media,from key:String) {
         guard let list = externalList,pager.committed == key,owns(key),PortraitDetailPolicy.playable(item) else { return }
@@ -1379,6 +1401,11 @@ struct StoryFeed: View {
         guard keepsPortraitAudio,!portraitBlocked,!scrolling,!scrubbing,!manipulating,
               focus == nil,!player.inFullScreen,let slot = currentSlot,
               player.canAdvancePortraitInBackground() else { return }
+        // Background playback can finish before a SwiftUI progress tick.
+        // Bind the completed source before selecting another random entry.
+        if externalList != nil,let source = player.source {
+            mainVisit?.observe(source,position:player.clock,play:false,final:true)
+        }
         let mode = CompletionChoice.current()
         let automatic = UserDefaults.standard.bool(forKey:"continueParts")
         var pages = deck
@@ -1400,7 +1427,8 @@ struct StoryFeed: View {
             key = destination
         case .feed:
             switch next.finish(key:slot.key,keys:keys,scrolling:false,active:true,mode:mode,automatic:automatic,
-                               externalAutomatic:externalList != nil && UserDefaults.standard.bool(forKey:"continueList")) {
+                               externalAutomatic:externalList != nil && UserDefaults.standard.bool(forKey:"continueList"),
+                               list:externalList) {
             case .entry(let index):key = pages.rows[index].key
             case .repeatCurrent:player.replayPortrait(); return
             case .stop,.part:return
@@ -1466,7 +1494,7 @@ struct StoryFeed: View {
         deck = pages
         pager = next
         player.start(row,library:library,jump:0,part:part,continuing:true,forcedPlay:true)
-        mainVisit.select(row,part:part,position:0,play:player.relatedPlaybackIntent)
+        mainVisit.select(row,part:part,position:0,play:player.relatedPlaybackIntent,previous:!command.next)
         if externalList == nil { feed.visit(row.id) }
         if !background { synchronizePortraitPage() }
         publishPortraitCommands()
@@ -1478,6 +1506,9 @@ struct StoryFeed: View {
         }
         guard let key = pager.committed,owns(key),!player.inFullScreen,!player.inPictureInPicture,
               !player.requestingPicture,canAdvancePortrait,!manipulating,!scrubbing,library.activeVideo === player else { return }
+        if externalList != nil,let source = player.source {
+            mainVisit?.observe(source,position:player.clock,play:false,final:true)
+        }
         let mode = CompletionChoice(rawValue:completion) ?? .automatic
         if let current = series,current.available {
             switch current.end(mode:mode,autoParts:continueParts,autoList:continueParts) {
@@ -1488,7 +1519,7 @@ struct StoryFeed: View {
             }
         }
         switch pager.finish(key:key,keys:keys,scrolling:scrolling,active:active,mode:mode,automatic:continueParts,
-                            externalAutomatic:externalList != nil && continueList) {
+                            externalAutomatic:externalList != nil && continueList,list:externalList) {
         case .entry(let index):focus = Focus(key:deck.rows[index].key)
         case .repeatCurrent:player.replayPortrait()
         case .stop,.part:break

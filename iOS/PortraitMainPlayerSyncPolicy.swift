@@ -4,7 +4,88 @@ import Foundation
 enum PortraitMainPlayerSyncPolicy {
     // A route queue has its own order. Never seed the recommendation cache
     // from watch-later or merge distinct parts just because their BV matches.
+    struct ShuffleCursor {
+        let keys:[String]
+        var current:String
+        private(set) var path = VideoTraversal()
+        init(keys:[String],current:String,previous:ShuffleCursor? = nil) {
+            self.keys = keys
+            self.current = current
+            if let previous {
+                path = previous.path
+                if previous.current != current,keys.contains(previous.current) {
+                    path.back.append(previous.current)
+                }
+            }
+            // Refreshes keep surviving identities, not offsets. A change of
+            // route order invalidates forward history from the former order.
+            path.reconcile(keys,active:current,
+                editing:previous?.keys != keys || previous?.current != current)
+        }
+        func peek(next:Bool,wrap:Bool) -> String? {
+            guard keys.count > 1 else { return nil }
+            if next { return path.peek(current:current,wrap:wrap) }
+            if let last = path.back.last,last != current { return last }
+            return wrap && keys.last != current ? keys.last : nil
+        }
+        mutating func move(to key:String,previous:Bool) {
+            guard key != current,keys.contains(key) else { return }
+            let origin = current
+            if previous && path.back.last == key {
+                path.back.removeLast()
+                path.forward.append(origin)
+                path.played.insert(key)
+            } else if !previous && path.forward.last == key {
+                path.forward.removeLast()
+                path.back.append(origin)
+                path.played.insert(key)
+            } else {
+                // Traversing recorded history never starts a new random
+                // cycle, including after the last unheard entry has played.
+                path.forward.removeAll()
+                path.advance(from:origin,to:key,all:keys,goingBack:false)
+            }
+            current = key
+            if path.back.count > 256 { path.back.removeFirst(path.back.count - 256) }
+            if path.forward.count > 256 { path.forward.removeFirst(path.forward.count - 256) }
+        }
+    }
+    struct SavedShuffle {
+        let scope:HistoryScope
+        let seat:UUID
+        let watchLater:Bool
+        let cursor:ShuffleCursor
+    }
+    // One cursor per explicit presentation. Previewing or requesting a
+    // destination does not record it as played; only an observed load does.
+    final class Shuffle {
+        private let keys:[String]
+        private(set) var confirmed:ShuffleCursor?
+        private var pending:ShuffleCursor?
+        var enabled:Bool { confirmed != nil }
+        init(_ keys:[String]) { self.keys = keys }
+        func set(_ enabled:Bool,at current:String,previous:ShuffleCursor? = nil) {
+            guard enabled != self.enabled,keys.count > 1,keys.contains(current) else { return }
+            pending = nil
+            confirmed = enabled ? ShuffleCursor(keys:keys,current:current,previous:previous) : nil
+        }
+        func stage(_ key:String,previous:Bool) {
+            guard var value = confirmed,keys.contains(key) else { return }
+            value.move(to:key,previous:previous)
+            pending = value
+        }
+        func confirm() {
+            if let pending { confirmed = pending }
+            pending = nil
+        }
+        func peek(from current:String,next:Bool,wrap:Bool) -> String? {
+            let value = pending?.current == current ? pending : confirmed
+            guard let value,value.current == current else { return nil }
+            return value.peek(next:next,wrap:wrap)
+        }
+    }
     struct External {
+        let shuffle:Shuffle
         let original:[Media]
         let rows:[Media]
         let watchLater:Bool
@@ -16,6 +97,7 @@ enum PortraitMainPlayerSyncPolicy {
             let items = entries.filter { PortraitDetailPolicy.playable($0) && seen.insert($0.key).inserted }
             guard let selected = PlayerRemoteSession.playlistIndex(of:current,in:items),
                   Self.matches(items[selected],current) else { return nil }
+            shuffle = Shuffle(items.map(\.key))
             original = entries
             rows = items
             entry = selected
@@ -33,6 +115,10 @@ enum PortraitMainPlayerSyncPolicy {
             return rows[index]
         }
         func adjacent(from key:String,next:Bool,wrap:Bool) -> Media? {
+            if shuffle.enabled {
+                guard let target = shuffle.peek(from:key,next:next,wrap:wrap) else { return nil }
+                return rows.first { $0.key == target }
+            }
             guard let index = PlayerRemoteSession.adjacent(current:rows.firstIndex { $0.key == key },
                 count:rows.count,next:next,wrap:wrap) else { return nil }
             return rows[index]
@@ -101,6 +187,10 @@ enum PortraitMainPlayerSyncPolicy {
         private(set) var snapshot:Snapshot
         let external:External?
         private var pendingRow:Snapshot?
+        var savedShuffle:SavedShuffle? {
+            guard let external,let cursor = external.shuffle.confirmed else { return nil }
+            return .init(scope:scope,seat:seat,watchLater:external.watchLater,cursor:cursor)
+        }
         private(set) var linkedVideo:Media?
         func takeLinkedVideo() -> Media? {
             guard dismissed else { return nil }
@@ -124,7 +214,7 @@ enum PortraitMainPlayerSyncPolicy {
         private(set) var shared = false
         func markShared() { if !finished { shared = true } }
         init?(_ item:Media,position:Double,play:Bool,scope:HistoryScope,seat:UUID,
-              playlist:[Media] = [],watchLater:Bool = false) {
+              playlist:[Media] = [],watchLater:Bool = false,shuffle:SavedShuffle? = nil) {
             guard let initial = Snapshot(item,position:position,play:play),initial.seconds != nil,
                   item.interactive != true else { return nil }
             if playlist.isEmpty {
@@ -132,6 +222,11 @@ enum PortraitMainPlayerSyncPolicy {
                 external = nil
             } else {
                 guard let queue = External(playlist,current:item,watchLater:watchLater) else { return nil }
+                if let shuffle,shuffle.scope == scope,shuffle.seat == seat,shuffle.watchLater == watchLater,
+                   shuffle.cursor.keys.contains(queue.rows[queue.entry].key) ||
+                    queue.rows.contains(where:{ $0.key == shuffle.cursor.current }) {
+                    queue.shuffle.set(true,at:queue.rows[queue.entry].key,previous:shuffle.cursor)
+                }
                 external = queue
             }
             snapshot = initial
@@ -143,7 +238,7 @@ enum PortraitMainPlayerSyncPolicy {
         }
         // Commit the actual activation, including an early midpoint crossing,
         // not a speculative scrollPosition, a warm neighbour or the inline CID.
-        func select(_ item:Media,part:Int?,position:Int?,play:Bool) {
+        func select(_ item:Media,part:Int?,position:Int?,play:Bool,previous:Bool = false) {
             guard !finished else { return }
             var selected = item
             if let part,part > 0 { selected.cid = part }
@@ -151,14 +246,21 @@ enum PortraitMainPlayerSyncPolicy {
             if let external {
                 // A queued load can fail, or the sheet can close before its
                 // initial frame. Keep the last real playback until confirmed.
-                if external.slot(for:selected) != nil { pendingRow = next }
+                if let row = external.rows.first(where:{ $0.key == item.key }) ?? external.slot(for:selected),
+                   row.bv == selected.bv,row.cid == 0 || row.cid == selected.cid {
+                    pendingRow = next
+                    external.shuffle.stage(row.key,previous:previous)
+                }
             } else { snapshot = next }
         }
         func observe(_ source:Media,position:Double,play:Bool,final:Bool = false) {
             guard !finished,(pendingRow ?? snapshot).accepts(source),
                   let next = Snapshot(source,position:position,play:play),next.seconds != nil,
                   pendingRow != nil || final || snapshot.shouldCommit(next) else { return }
-            if let external,pendingRow != nil,external.slot(for:source) == nil { return }
+            if let external,pendingRow != nil {
+                guard external.slot(for:source) != nil else { return }
+                external.shuffle.confirm()
+            }
             pendingRow = nil
             snapshot = next
         }

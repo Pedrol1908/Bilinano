@@ -15022,5 +15022,95 @@ func checkPartQualityMemory968() throws {
 }
 try checkPartQualityMemory968()
 
+
+
+func checkPortraitShuffleHistory() {
+    typealias Sync = PortraitMainPlayerSyncPolicy
+    let seat = UUID(),scope = HistoryScope(primary:73)
+    guard let a = Media(Wire(["bvid":"BV0000000001","cid":100] as [String:Any])) else {
+        check(false,"portrait shuffle fixture")
+        return
+    }
+    var b = a, c = a, d = a, added = a
+    b.cid = 101
+    c.bv = "BV0000000002"
+    c.cid = 200
+    d.bv = "BV0000000003"
+    d.cid = 300
+    added.bv = "BV0000000004"
+    added.cid = 400
+    let rows = [a,b,c,d],keys = rows.map(\.key)
+    guard let visit = Sync.Visit(a,position:9,play:true,scope:scope,seat:seat,playlist:rows,watchLater:true),
+          let list = visit.external else { check(false,"portrait queue visit");return }
+    check(!list.shuffle.enabled && list.adjacent(from:a.key,next:true,wrap:false) == b,"linear order by default")
+    list.shuffle.set(true,at:a.key)
+    var played = [a]
+    for _ in 1..<rows.count {
+        guard let source = played.last,let item = list.adjacent(from:source.key,next:true,wrap:false) else {
+            check(false,"each unplayed external item must be reachable");return
+        }
+        check(!played.contains(item),"no repeat before exhausting current random cycle")
+        check(list.adjacent(from:source.key,next:true,wrap:false) == item,"preview does not consume the next entry")
+        let route = PortraitRemoteRoute(slot:source,inherited:nil,foreground:true,blocked:false)
+        check(route.target(source,list:list,series:nil,next:true,loop:false,reverse:false) == item,
+              "remote and foreground use one shuffle destination")
+        var policy = PortraitSwitchPolicy()
+        _ = policy.seed(keys:keys,at:source.key)
+        let advance = policy.finish(key:source.key,keys:keys,scrolling:false,active:true,mode:.ordered,
+                                    automatic:false,list:list)
+        check(advance == .entry(rows.firstIndex(of:item) ?? -1),"automatic handoff resolves the shuffled slot")
+        visit.select(item,part:item.cid,position:0,play:true)
+        check(visit.savedShuffle?.cursor.current == source.key,"an unresolved request does not commit playback")
+        check(list.adjacent(from:item.key,next:false,wrap:false) == source,"pending queue metadata points to actual origin")
+        visit.observe(item,position:2,play:true)
+        check(visit.savedShuffle?.cursor.current == item.key,"confirmed playback advances the saved cursor")
+        played.append(item)
+    }
+    let last = played[3],prior = played[2]
+    check(Set(played.map(\.key)) == Set(keys),"shuffle keeps every distinct BV and CID")
+    check(list.adjacent(from:last.key,next:true,wrap:false) == nil,"non-looping queue stops once exhausted")
+    check(list.adjacent(from:last.key,next:false,wrap:false) == prior,"previous uses actual history")
+    visit.select(prior,part:prior.cid,position:0,play:true,previous:true)
+    visit.observe(prior,position:3,play:true)
+    check(list.adjacent(from:prior.key,next:true,wrap:false) == last,"forward after back replays the same history")
+    check(visit.savedShuffle?.cursor.path.played == Set(keys),"rewinding a complete cycle does not reset it")
+    let saved = visit.savedShuffle
+    let restored = Sync.Visit(prior,position:3,play:true,scope:scope,seat:seat,playlist:rows,watchLater:true,shuffle:saved)
+    check(restored?.external?.adjacent(from:prior.key,next:true,wrap:false) == last,"same detail re-entry preserves forward history")
+    let changed = [added,prior,last,played[0]]
+    let refreshed = Sync.Visit(prior,position:3,play:true,scope:scope,seat:seat,playlist:changed,watchLater:true,shuffle:saved)
+    check(refreshed?.external?.adjacent(from:prior.key,next:true,wrap:false) == added,"refresh retains played identities and selects an unheard addition")
+    check(refreshed?.external?.adjacent(from:prior.key,next:false,wrap:false) == played[0],"removed row is absent from back history")
+    check(Sync.Visit(prior,position:3,play:true,scope:scope,seat:UUID(),playlist:rows,watchLater:true,shuffle:saved)?.savedShuffle == nil,
+          "another detail cannot inherit private queue history")
+    check(Sync.Visit(prior,position:3,play:true,scope:HistoryScope(primary:73),seat:seat,playlist:rows,watchLater:true,shuffle:saved)?.savedShuffle == nil,
+          "new login cannot restore the former shuffle cursor")
+    check(Sync.Visit(prior,position:3,play:true,scope:scope,seat:seat,playlist:rows,shuffle:saved)?.savedShuffle == nil,
+          "watch-later order cannot leak into another playlist type")
+    visit.select(last,part:last.cid,position:0,play:true)
+    visit.observe(last,position:1,play:true)
+    check(list.adjacent(from:last.key,next:true,wrap:false) == nil,"forward traversal does not open a new cycle")
+    guard let wrapped = list.adjacent(from:last.key,next:true,wrap:true) else {
+        check(false,"looping shuffle should begin another cycle");return
+    }
+    check(wrapped != last,"loop avoids replaying the current row as the first entry")
+    visit.select(wrapped,part:wrapped.cid,position:0,play:true)
+    visit.observe(wrapped,position:1,play:true)
+    check(visit.savedShuffle?.cursor.path.played == Set([last.key,wrapped.key]),"loop starts a fresh cycle only after exhaustion")
+    list.shuffle.set(false,at:wrapped.key)
+    check(visit.savedShuffle == nil && list.adjacent(from:a.key,next:true,wrap:false) == b,"disabling shuffle restores original queue order")
+    guard let pair = Sync.External([a,b],current:a,watchLater:false) else { check(false,"part pair");return }
+    pair.shuffle.set(true,at:a.key)
+    var policy = PortraitSwitchPolicy()
+    _ = policy.seed(keys:[a.key,b.key])
+    check(policy.finish(key:a.key,keys:[a.key,b.key],scrolling:false,active:true,mode:.repeatOne,
+                        automatic:true,list:pair) == .repeatCurrent,"repeat-one does not advance shuffle")
+    check(policy.finish(key:a.key,keys:[a.key,b.key],scrolling:false,active:true,mode:.automatic,
+                        automatic:false,externalAutomatic:true,list:pair) == .stop,"parts veto still applies inside a shuffled list")
+    check(policy.finish(key:a.key,keys:[a.key,b.key],scrolling:false,active:true,mode:.automatic,
+                        automatic:true,externalAutomatic:false,list:pair) == .entry(1),"part continuation follows its own setting")
+}
+checkPortraitShuffleHistory()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
