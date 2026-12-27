@@ -261,6 +261,10 @@ struct BpxLocalTrackSettings:View {
             if script.comments { lines.append("允许读取所选评论的编号、署名和文字。") }
             if script.playbackPosition { lines.append("播放器菜单可以读取触发时的播放位置。") }
         }
+        if !script.imageDomains.isEmpty {
+            lines.append("面板显示时，应用可从以下主机获取图片。对方能看到你的网络地址。")
+            lines.append(script.imageDomains.sorted().joined(separator:"、"))
+        }
         if script.clipboardWrite { lines.append("可提出复制内容，需你点按确认。") }
         if script.openExternalLink { lines.append("可提出打开外部 HTTPS 地址，需你点按确认。") }
         if let panel = script.panel {
@@ -307,7 +311,7 @@ struct BpxLocalTrackSettings:View {
             }
             Section("运行权限") {
                 Text(capabilities(script))
-                Text("仅离线运行。禁止联网、持久存储和读取账号。可更改清单中声明的非敏感设置。")
+                Text("脚本仅在本机执行，不能直接联网或读取账号。图片由应用按上方授权单独获取，不携带登录信息。")
             }
             Section("文件摘要 · SHA-256") {
                 Text(verbatim:script.digest).font(.caption.monospaced()).textSelection(.enabled)

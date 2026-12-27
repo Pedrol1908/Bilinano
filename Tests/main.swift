@@ -16446,5 +16446,73 @@ private func checkBpxMenuManifest701() {
 }
 checkBpxMenuManifest701()
 
+
+private func checkBpxImageCards701() {
+    typealias Policy = BpxImagePolicy
+    typealias Object = [String:Any]
+    let allowed = (try? Policy.domains(["CDN.example.com.","cdn.example.com"])) ?? []
+    check(allowed == ["cdn.example.com"],"BPX image grants normalize exact domain labels")
+    check(["*.example.com","localhost","printer.local","a.internal","x.home.arpa","host.lan","127.0.0.1",
+           "0.0.0.0","a..example.com","https://cdn.example.com"].allSatisfy { (try? Policy.domains([$0])) == nil } &&
+          (try? Policy.domains(Array(repeating:"cdn.example.com",count:65))) == nil,
+          "BPX image domains reject wildcard, address literals, local targets and oversized grants")
+    let cover = "https://cdn.example.com/cover.png?width=312"
+    let url = Policy.url(cover,allowed:allowed)
+    check(url?.host == "cdn.example.com" && Policy.url(cover,allowed:[]) == nil &&
+          ["http://cdn.example.com/a","https://other.cdn.example.com/a","https://cdn.example.com.evil.com/a",
+           "https://user:pass@cdn.example.com/a","https://cdn.example.com/a?token=fixture",
+           "https://cdn.example.com/a%0d%0aX:bad","file:///tmp/img","data:image/png;base64,AQID"]
+            .allSatisfy { Policy.url($0,allowed:allowed) == nil },"BPX URL requires authorized HTTPS without credentials")
+    let request = url.flatMap { Policy.request($0,allowed:allowed) }.map { String(decoding:$0,as:UTF8.self) } ?? ""
+    check(request.hasPrefix("GET /cover.png?width=312 HTTP/1.1\r\nHost: cdn.example.com\r\n") &&
+          !request.contains("Cookie:") && !request.contains("Authorization:") && !request.contains("Referer:"),
+          "BPX image request is isolated from the signed-in account")
+    let local:[[UInt8]] = [[127,0,0,1],[0,0,0,0],[10,0,0,8],[172,23,0,9],[192,168,2,3],
+                           [100,64,0,1],[169,254,169,254],[224,0,0,1],Array(repeating:0,count:15)+[1],
+                           [0xfd]+Array(repeating:0,count:15)]
+    check(local.allSatisfy { !Policy.isPublic(Data($0)) } &&
+          Policy.isPublic(Data([8,8,8,8])),"BPX DNS callback rejects local, private, shared and multicast addresses")
+    func read(_ value:String) -> Data? { Policy.imageData(Data(value.utf8)) }
+    let ok = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n"
+    check(read(ok + "Content-Length: 3\r\n\r\nabc") == Data("abc".utf8) &&
+          read(ok + "Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n") == Data("abc".utf8) &&
+          read(ok + "Content-Length: 4\r\n\r\nabc") == nil &&
+          read(ok + "Transfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\nabc") == nil &&
+          read("HTTP/1.1 302 Found\r\nLocation: https://other.example.com/\r\nContent-Type: image/png\r\n\r\nabc") == nil &&
+          read("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nabc") == nil,
+          "BPX raster transport requires one complete successful response and never follows redirects")
+    func sheet(_ cards:[Object]) -> BpxDocumentPolicy.Document? {
+        let block:Object = ["type":"imageCard","title":"图片","cards":cards]
+        return try? BpxDocumentPolicy.decode(["blocks":[block]],imageDomains:allowed)
+    }
+    let cards = sheet([
+        ["imageUrl":cover,"title":"章节","subtitle":"简介","badge":"重点","meta":"第二章","seekSec":12.5],
+        ["title":"下一页","callbackAction":"next","callbackPayload":"2"],
+        ["title":"返回","navigate":"pop"],
+        ["title":"组合","callbackAction":"next","seekSec":15]
+    ])?.blocks.first?.rows ?? []
+    check(cards.count == 4 && cards.first?.imageURL == url && cards.first?.seekSec == 12.5 &&
+          cards.first?.badge == "重点" && cards.dropFirst().first?.callbackPayload == "2" &&
+          cards.dropFirst(2).first?.back == true && cards.last?.seekSec == nil && cards.last?.callbackAction == nil,
+          "BPX image rows retain labels, local seek and single callback semantics")
+    check(sheet([["title":"hidden","imageUrl":"https://other.example.com/cover","seekSec":3]])?.blocks.first?.type == "notice" &&
+          sheet(Array(repeating:["title":"card"],count:31))?.blocks.first?.rows.count == 30 &&
+          sheet([["title":"too long","callbackAction":String(repeating:"a",count:65)]]) == nil,
+          "BPX undeclared sources, excess cards and invalid callback budgets are bounded")
+}
+checkBpxImageCards701()
+private func checkBpxDocumentProposals() {
+    let buttons:[[String:Any]] = [
+        ["label":"复制","copyText":"样例"],["label":"链接","openUri":"https://example.com/"],
+        ["label":"混合","copyText":"样例","openUri":"https://example.com/"],
+        ["label":"混合跳转","seekSec":7,"copyText":"样例"]
+    ]
+    let result = try? BpxDocumentPolicy.decode(["blocks":[["type":"actions","buttons":buttons]]])
+    let rows = result?.blocks.first?.rows ?? []
+    check(rows.compactMap(\.copyText) == ["样例"] && rows.compactMap(\.openUri) == ["https://example.com/"] &&
+          rows.compactMap(\.seekSec).isEmpty && rows.count == 2,"面板复制和链接仅限单一操作，不混入时间跳转")
+}
+checkBpxDocumentProposals()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

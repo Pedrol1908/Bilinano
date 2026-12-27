@@ -49,14 +49,19 @@ enum BpxDocumentPolicy {
         var callbackAction:String?
         var callbackPayload:String?
         var cells:[String] = []
+        var copyText:String?
+        var openUri:String?
+        var imageCard = false
+        var imageURL:URL?
     }
 
     private typealias Object = [String:Any]
     private static var invalid:Failure { Failure("伴侣面板返回的文档格式不正确。") }
     private enum Notice:String,CaseIterable {
-        case image = "离线面板不加载图片卡片。"
+        case image = "已跳过地址无效或域名未获授权的图片卡片。"
+        case clippedCards = "每组最多显示 30 张图片卡片。"
         case ai = "离线面板不调用托管 AI。"
-        case action = "已停用外链、复制、混合操作或其他不支持的操作。"
+        case action = "已停用混合操作或其他不支持的操作。"
         case markup = "已略过 HTML、链接地址或图片。"
         case unknown = "已略过无法识别的文档块。"
         case clipped = "列表最多显示 60 条，表格最多显示 50 行、6 列。"
@@ -155,10 +160,19 @@ enum BpxDocumentPolicy {
             let back = (block.type == "list" || block.type == "actions") &&
                 (item["navigate"] as? String) == "pop" && (item["seekSec"] == nil || item["seekSec"] is NSNull) &&
                 !hasExtra(item,allowing:fields.union(["navigate"]))
-            let limited = !callback && !back && hasExtra(item,allowing:fields)
+            let copy = try string(item,"copyText")
+            let link = try text(item,"openUri")
+            let mayPropose = (block.type == "list" || block.type == "actions") &&
+                (item["seekSec"] == nil || item["seekSec"] is NSNull)
+            let copying = mayPropose && !copy.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
+                !hasExtra(item,allowing:fields.union(["copyText"]))
+            let opening = mayPropose && !link.isEmpty && !hasExtra(item,allowing:fields.union(["openUri"]))
+            let limited = !callback && !back && !copying && !opening && hasExtra(item,allowing:fields)
             if limited { notices.insert(.action) }
             var row = Row(id:index)
             row.back = back
+            if copying { row.copyText = copy }
+            if opening { row.openUri = link }
             if callback {
                 row.callbackAction = action
                 row.callbackPayload = payload
@@ -180,7 +194,7 @@ enum BpxDocumentPolicy {
                 if !limited { row.seekSec = try time(item,"seekSec") }
             default:
                 row.title = try text(item,"label")
-                if !callback && !back {
+                if !callback && !back && !copying && !opening {
                     guard !limited,let target = try time(item,"seekSec") else { notices.insert(.action); continue }
                     row.seekSec = target
                 }
@@ -188,7 +202,50 @@ enum BpxDocumentPolicy {
             if !row.title.isEmpty || !row.subtitle.isEmpty || row.seekSec != nil { block.rows.append(row) }
         }
     }
-    static func decode(_ payload:[String:Any]) throws -> Document {
+    private static func imageCards(_ object:Object,block:inout Block,notices:inout Set<Notice>,
+                                   domains:Set<String>) throws {
+        let cards:[Object] = try array(object,"cards")
+        let fields:Set<String> = ["id","title","subtitle","badge","meta","imageUrl","seekSec","callbackAction",
+                                  "callbackPayload","navigate","copyText","openUri"]
+        if cards.count > BpxImagePolicy.limit { notices.insert(.clippedCards) }
+        for (index,card) in cards.enumerated() {
+            try checkCallback(card)
+            let address = try text(card,"imageUrl")
+            let url = address.isEmpty ? nil : BpxImagePolicy.url(address,allowed:domains)
+            if !address.isEmpty,url == nil { notices.insert(.image); continue }
+            guard index < BpxImagePolicy.limit else { continue }
+            var row = Row(id:index)
+            row.imageCard = true
+            row.imageURL = url
+            row.title = try text(card,"title")
+            row.subtitle = try text(card,"subtitle")
+            row.badge = try text(card,"badge")
+            row.meta = try text(card,"meta")
+            let seek = try time(card,"seekSec")
+            let action = try string(card,"callbackAction")
+            let invoke = !action.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+            let payload = card["callbackPayload"] as? String
+            let nav = try string(card,"navigate")
+            let copy = try string(card,"copyText")
+            let copying = !copy.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+            let link = try text(card,"openUri")
+            let count = [seek != nil,invoke,!nav.isEmpty,copying,!link.isEmpty].filter { $0 }.count
+            if count > 1 || hasExtra(card,allowing:fields) || (!invoke && !(payload ?? "").isEmpty) ||
+                (!nav.isEmpty && nav != "pop") {
+                notices.insert(.action)
+            } else if invoke {
+                row.callbackAction = action
+                row.callbackPayload = payload
+            } else if nav == "pop" { row.back = true }
+            else if copying { row.copyText = copy }
+            else if !link.isEmpty { row.openUri = link }
+            else { row.seekSec = seek }
+            if url != nil || !row.title.isEmpty || !row.subtitle.isEmpty || !row.badge.isEmpty || !row.meta.isEmpty {
+                block.rows.append(row)
+            }
+        }
+    }
+    static func decode(_ payload:[String:Any],imageDomains:Set<String> = []) throws -> Document {
         // Same output budget as the isolated iOS worker, including ignored fields.
         guard JSONSerialization.isValidJSONObject(payload) else { throw invalid }
         let bytes = try JSONSerialization.data(withJSONObject:payload,options:[.withoutEscapingSlashes])
@@ -226,20 +283,23 @@ enum BpxDocumentPolicy {
                 output.append(block)
                 continue
             case "imageCard":
-                let cards:[Object] = try array(object,"cards")
-                for card in cards { try checkCallback(card) }
-                notices.insert(.image)
-                continue
+                try imageCards(object,block:&block,notices:&notices,domains:imageDomains)
+                if block.rows.isEmpty { continue }
             case "managedAi":notices.insert(.ai); continue
             default:notices.insert(.unknown); continue
             }
-            if hasExtra(object,allowing:["type","title","content","headers","tableRows","rows","items","listItems","buttons"]) {
+            let accepted:Set<String> = kind == "imageCard" ? ["type","title","cards"] :
+                ["type","title","content","headers","tableRows","rows","items","listItems","buttons"]
+            if hasExtra(object,allowing:accepted) {
                 notices.insert(.action)
                 for index in block.rows.indices {
                     block.rows[index].back = false
                     block.rows[index].seekSec = nil
                     block.rows[index].callbackAction = nil
                     block.rows[index].callbackPayload = nil
+                    block.rows[index].copyText = nil
+                    block.rows[index].openUri = nil
+                    block.rows[index].imageURL = nil
                 }
             }
             if !block.title.isEmpty || !block.content.isEmpty || !block.rows.isEmpty || !block.headers.isEmpty {

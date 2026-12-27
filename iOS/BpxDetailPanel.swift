@@ -23,7 +23,7 @@ struct BpxDetailPanel:View {
     private var document:Policy.Document? { pages.visible }
     private func goBack() {
         guard current,phase == .active,!callbacks.busy else { return }
-        if pages.back() { problem = nil }
+        if pages.back() { problem = nil; output = nil; outputID = UUID() }
     }
     @State private var failure:String?
     @State private var retry = 0
@@ -34,6 +34,7 @@ struct BpxDetailPanel:View {
     @State private var problem:String?
     @State private var output:BpxMenuPolicy.Output?
     @State private var outputID = UUID()
+    @State private var focus:UUID?
     @State private var copied = false
     @State private var opened = false
     @Environment(\.openURL) private var openURL
@@ -96,10 +97,12 @@ struct BpxDetailPanel:View {
     private func present(_ map:[String:Any]) throws {
         if visit.menu != nil {
             let result = try BpxMenuPolicy.decode(map,clipboardWrite:visit.script.clipboardWrite,
-                                                  openExternalLink:visit.script.openExternalLink)
+                                                  openExternalLink:visit.script.openExternalLink) {
+                try Policy.decode($0,imageDomains:visit.script.imageDomains)
+            }
             if let sheet = result.sheet { pages.show(sheet) }
             propose(result)
-        } else { pages.show(try Policy.decode(map)) }
+        } else { pages.show(try Policy.decode(map,imageDomains:visit.script.imageDomains)) }
     }
     private func propose(_ result:BpxMenuPolicy.Output) {
         outputID = UUID()
@@ -139,11 +142,27 @@ struct BpxDetailPanel:View {
             Text("此菜单没有返回可显示的内容。").foregroundStyle(.secondary)
         }
     }
+    private func requestAction(_ row:Policy.Row) {
+        guard current,phase == .active,!callbacks.busy else { return }
+        var request:[String:Any] = [:]
+        if let copy = row.copyText { request["copyText"] = copy }
+        if let link = row.openUri { request["openUri"] = link }
+        guard request.count == 1 else { return }
+        do {
+            problem = nil
+            propose(try BpxMenuPolicy.decode(request,clipboardWrite:visit.script.clipboardWrite,
+                                             openExternalLink:visit.script.openExternalLink))
+        } catch {
+            problem = (error as? Failure)?.message ?? "此扩展未获准执行该操作。"
+        }
+    }
     private func start(_ row:Policy.Row) {
         guard current,phase == .active,!callbacks.busy,let action = row.callbackAction else { return }
         problem = nil
         do {
             pending = try callbacks.begin(owner:visit.id,action:action,payload:row.callbackPayload)
+            output = nil
+            outputID = UUID()
         } catch { problem = error.localizedDescription }
     }
     private func respond(_ ticket:BpxCallbackPolicy.Ticket) async {
@@ -178,6 +197,11 @@ struct BpxDetailPanel:View {
             engine.surfaceDuration.isFinite && time < engine.surfaceDuration
     }
     @ViewBuilder private func entry(_ row:Policy.Row) -> some View {
+        if row.imageCard {
+            BpxImageRow(row:row,allowed:visit.script.imageDomains,active:current && phase == .active)
+        } else { ordinaryEntry(row) }
+    }
+    private func ordinaryEntry(_ row:Policy.Row) -> some View {
         VStack(alignment:.leading,spacing:4) {
             if !row.title.isEmpty { Text(verbatim:row.title).fontWeight(.medium) }
             if !row.subtitle.isEmpty { Text(verbatim:row.subtitle).foregroundStyle(.secondary) }
@@ -250,6 +274,14 @@ struct BpxDetailPanel:View {
                     Button { goBack() } label: {
                         HStack { Image(systemName:"chevron.left"); entry(row) }
                     }.disabled(callbacks.busy || !pages.canReturn)
+                } else if row.copyText != nil || row.openUri != nil {
+                    Button { requestAction(row) } label: {
+                        HStack {
+                            entry(row)
+                            Spacer()
+                            Image(systemName:row.copyText == nil ? "arrow.up.right.square" : "doc.on.doc")
+                        }
+                    }.disabled(callbacks.busy)
                 } else if row.callbackAction != nil {
                     Button { start(row) } label: {
                         HStack {
@@ -269,7 +301,7 @@ struct BpxDetailPanel:View {
                     Section {
                         Label(visit.script.title,systemImage:"puzzlepiece.extension")
                         if missingCaptions { Text("没有读取到可用的公开视频字幕。").font(.footnote) }
-                    } footer: { Text("此面板来自本机扩展。扩展不能访问网络，点击时间按钮可跳转到视频对应位置。") }
+                    } footer: { Text("此面板来自本机扩展。应用按授权获取图片，复制与打开外部链接需单独确认。") }
                     if callbacks.busy {
                         HStack {
                             ProgressView("更新面板中")
@@ -279,7 +311,7 @@ struct BpxDetailPanel:View {
                     } else if callbacks.exhausted {
                         Text("已达到本次 12 轮交互上限。重新打开面板后可继续。").font(.footnote)
                     }
-                    if let output { proposal(output).id(outputID) }
+                    if let output { proposal(output).id(outputID).listRowSeparator(.hidden) }
                     if let problem { Text(problem).foregroundStyle(.secondary) }
                     if let failure {
                         Text(failure).foregroundStyle(.secondary)
@@ -294,6 +326,8 @@ struct BpxDetailPanel:View {
                     } else if output == nil { ProgressView("读取面板中") }
                 }
             }
+            .scrollPosition(id:$focus,anchor:.top)
+            .onChange(of:outputID) { if output != nil { focus = outputID } }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if pages.canReturn {

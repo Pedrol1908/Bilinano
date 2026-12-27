@@ -164,6 +164,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
         let priority:Int
     }
     let actions:[Action]
+    let imageDomains:Set<String>
     let clipboardWrite,openExternalLink,comments,playbackPosition:Bool
     func handler(_ mount:Mount,action:Action? = nil) -> String? {
         switch mount {
@@ -306,8 +307,13 @@ struct BpxLocalTrack:Identifiable,Sendable {
         actions = entries
         guard let entry = controller ?? track ?? companion?.handler ?? entries.first?.entry else { throw unsupported }
         var permissions = manifest["permissions"]
+        var domains = Set<String>()
         var copy = false,links = false,canReadComments = false,position = false
         if !entries.isEmpty || companion != nil,var grants = permissions as? [String:Any] {
+            if let raw = grants.removeValue(forKey:"networkDomains") {
+                guard let names = raw as? [String] else { throw unsupported }
+                domains = try BpxImagePolicy.domains(names)
+            }
             if let raw = grants.removeValue(forKey:"clipboardWrite") {
                 guard let flag = Self.flag(raw) else { throw unsupported }
                 copy = flag
@@ -327,6 +333,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
             }
             permissions = grants
         }
+        imageDomains = domains
         clipboardWrite = copy
         openExternalLink = links
         comments = canReadComments
