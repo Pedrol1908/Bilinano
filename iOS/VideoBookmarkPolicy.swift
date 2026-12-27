@@ -31,6 +31,50 @@ enum VideoBookmarkPolicy {
         return record?.items.contains(item) == true
     }
 
+    // The cookbook writes "v:" + bvid independently of "index_v1". Only
+    // open editors need a per-video generation. Keep it out of both the
+    // archive and the webhook, including after the last note is deleted.
+    final class Edition:Sendable {
+        let id = UUID()
+    }
+    struct Editors {
+        private struct Reader { weak var edition:Edition? }
+        private var readers:[String:Reader] = [:]
+        private(set) var archive:UUID?
+
+        mutating func open(_ bvid:String,at revision:UUID?) -> Edition {
+            // An unknown disk generation cannot be attributed to a specific
+            // BV. Invalidate all readers in that case, including empty ones.
+            if archive != revision {
+                readers.removeAll()
+                archive = revision
+            }
+            if let existing = readers[bvid]?.edition { return existing }
+            readers = readers.filter { $0.value.edition != nil }
+            let edition = Edition()
+            readers[bvid] = Reader(edition:edition)
+            return edition
+        }
+        mutating func committed(_ bvid:String,from old:UUID?,to next:UUID) -> Edition {
+            if archive != old { readers.removeAll() }
+            readers[bvid] = nil
+            archive = next
+            return open(bvid,at:next)
+        }
+        func owns(_ edition:Edition,for bvid:String) -> Bool {
+            readers[bvid]?.edition === edition
+        }
+        func authorize(_ change:Change,editing edition:Edition?) throws -> Change {
+            // Clear confirmations retain their exact archive revision. Quick
+            // marks are still merged by the archive with its latest record.
+            guard let edition else { return change }
+            guard case .replace(let record,_) = change,owns(edition,for:record.bvid) else { throw Issue.stale }
+            // Other videos may have changed. The archive must still compare
+            // its on-disk generation before replacing this video's record.
+            return .replace(record,expected:archive)
+        }
+    }
+
     enum Change:Sendable {
         case replace(Record,expected:UUID?)
         case quick(Record,positionMS:Int,tag:String)

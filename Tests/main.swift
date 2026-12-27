@@ -17858,5 +17858,56 @@ private func checkConfirmedCommentWrites701() throws {
 }
 try checkConfirmedCommentWrites701()
 
+private func checkVideoBookmarkEditors701() throws {
+    typealias P = VideoBookmarkPolicy
+    let a = "BV1234567890",b = "BV1234567891"
+    let first = UUID(),second = UUID(),third = UUID()
+    var editors = P.Editors()
+    var otherAccount = P.Editors()
+    var record = P.Record(bvid:a,now:1)
+    let item = try record.add(time:"13",tag:"重点",note:"原稿",now:2)
+    let editor = editors.open(a,at:first)
+    let other = editors.open(b,at:first)
+    check(editors.open(a,at:first) === editor && !editors.owns(editor,for:b) &&
+          !otherAccount.owns(editor,for:a),"only this video in this account owns the live form")
+    let independent = otherAccount.open(a,at:first)
+    var edited = record
+    try edited.edit(id:item.id,time:"14",tag:"灵感",note:"新稿",now:3)
+    let change = P.Change.replace(edited,expected:first)
+    let latestB = editors.committed(b,from:first,to:second)
+    check(editors.open(a,at:second) === editor && !editors.owns(other,for:b) &&
+          editors.owns(latestB,for:b),"changing another BV refreshes the archive while keeping this editor")
+    let approved = try editors.authorize(change,editing:editor)
+    check((try? approved.apply(to:record,revision:second))?.record == edited &&
+          (try? approved.apply(to:record,revision:third)) == nil,
+          "rebased form still requires the exact latest disk generation")
+    check((try? editors.authorize(change,editing:latestB)) == nil &&
+          (try? editors.authorize(change,editing:independent)) == nil,
+          "forms cannot borrow a different video or account's revision")
+    var empty = record
+    empty.clear(now:4)
+    let clear = try editors.authorize(.replace(empty,expected:first),editing:nil)
+    check((try? clear.apply(to:record,revision:second)) == nil,
+          "unrelated edits do not renew destructive confirmation or the global archive revision")
+    let next = editors.committed(a,from:second,to:third)
+    check((try? editors.authorize(change,editing:editor)) == nil && editors.owns(next,for:a) &&
+          otherAccount.owns(independent,for:a),"same BV replacement invalidates all its old editors only")
+    let external = editors.open(b,at:UUID())
+    check(!editors.owns(latestB,for:b) && !editors.owns(next,for:a) && editors.owns(external,for:b),
+          "unknown disk changes cannot be attributed to an unrelated video")
+    var fresh = P.Editors()
+    let pristine = fresh.open(a,at:nil)
+    let add = P.Change.replace(record,expected:nil)
+    _ = fresh.committed(b,from:nil,to:first)
+    let allowed = try fresh.authorize(add,editing:pristine)
+    check((try? allowed.apply(to:nil,revision:first))?.record == record,
+          "an initially empty form can save after another video's first bookmark")
+    _ = fresh.committed(a,from:first,to:second)
+    _ = fresh.committed(a,from:second,to:third)
+    check((try? fresh.authorize(add,editing:pristine)) == nil,
+          "create then delete cannot revive an old empty editor")
+}
+try checkVideoBookmarkEditors701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

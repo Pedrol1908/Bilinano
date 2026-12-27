@@ -12,12 +12,20 @@ import UIKit
         let record:P.Record?
         let index:[P.IndexEntry]
         let revision:UUID?
+        var edition = P.Edition()
     }
     // Keep each account's reads and changes in request order even across
     // suspensions. No task waiting for a slot may touch the archive until
     // its original account and presentation are checked again.
     private static var waiting:[Int:[CheckedContinuation<Void,Never>]] = [:]
+    private static var editors:[Int:P.Editors] = [:]
     private static let disk = VideoBookmarkArchive()
+    static func isCurrent(_ edition:P.Edition,bvid:String,scope:HistoryScope) -> Bool {
+        editors[scope.primary]?.owns(edition,for:bvid) == true
+    }
+    static func isCurrent(_ revision:UUID,scope:HistoryScope) -> Bool {
+        editors[scope.primary]?.archive == revision
+    }
     private static func enter(_ primary:Int) async throws {
         try Task.checkCancellation()
         guard let queue = waiting[primary] else { waiting[primary] = []; return }
@@ -50,16 +58,18 @@ import UIKit
         try await enter(scope.primary)
         defer { leave(scope.primary) }
         try requireAccess(bvid,scope,library,current)
-        let snapshot = try await disk.read(bvid,scope:scope)
+        var snapshot = try await disk.read(bvid,scope:scope)
         try requireAccess(bvid,scope,library,current)
+        snapshot.edition = editors[scope.primary,default:P.Editors()].open(bvid,at:snapshot.revision)
         return snapshot
     }
-    static func save(_ change:P.Change,scope:HistoryScope,library:Library,
+    static func save(_ change:P.Change,editing:P.Edition? = nil,scope:HistoryScope,library:Library,
                      current:@MainActor () -> Bool) async throws -> (snapshot:Snapshot,notice:String?) {
         try await enter(scope.primary)
         defer { leave(scope.primary) }
         try requireAccess(change.bvid,scope,library,current)
-        let pending = try await disk.stage(change,scope:scope)
+        let approved = try editors[scope.primary,default:P.Editors()].authorize(change,editing:editing)
+        let pending = try await disk.stage(approved,scope:scope)
         // The heavy read, JSON validation, encoding and protected-file write
         // have finished off the main actor. Only the atomic directory entry
         // swap is synchronous with the final privacy and ownership checks.
@@ -76,9 +86,14 @@ import UIKit
             await disk.discard(pending)
             throw error
         }
-        let snapshot = pending.snapshot
+        // A cancelled or failed rename must never invalidate a live draft.
+        // No other read or save for this primary can pass enter() yet.
+        var snapshot = pending.snapshot
+        snapshot.edition = editors[scope.primary,default:P.Editors()].committed(
+            change.bvid,from:pending.previous,to:pending.revision)
+        let revision = pending.revision
         DispatchQueue.main.async { [weak library] in
-            guard let library,allowed(scope,library),let revision = snapshot.revision else { return }
+            guard let library,allowed(scope,library) else { return }
             NotificationCenter.default.post(name:changed,object:NSNumber(value:scope.primary),
                                             userInfo:["revision":revision])
         }
@@ -92,6 +107,8 @@ private actor VideoBookmarkArchive {
     struct Pending:Sendable {
         let file,destination:URL
         let snapshot:Snapshot
+        let previous:UUID?
+        let revision:UUID
         let notice:String?
     }
     // One property list commits the video records and the index together.
@@ -231,6 +248,7 @@ private actor VideoBookmarkArchive {
         let page = Page(schema:1,primary:scope.primary,revision:revision,records:records,recent:try encode(index))
         let file = try prepare(page)
         let result = Snapshot(record:record.items.isEmpty ? nil : record,index:index,revision:revision)
-        return Pending(file:file,destination:location(scope),snapshot:result,notice:notice)
+        return Pending(file:file,destination:location(scope),snapshot:result,
+                       previous:old.snapshot.revision,revision:revision,notice:notice)
     }
 }

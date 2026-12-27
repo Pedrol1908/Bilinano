@@ -118,7 +118,7 @@ struct VideoBookmarkSheet:View {
                     confirmClear = false
                     clearRequest = nil
                     if case .sync = sheet { sheet = nil }
-                    status = "书签已在其他页面更新。"
+                    if snapshot.edition !== page.edition { status = "本视频书签已在其他页面更新。" }
                 }
                 snapshot = page
             } catch is CancellationError { return }
@@ -129,10 +129,10 @@ struct VideoBookmarkSheet:View {
             }
         }
     }
-    private func store(_ record:P.Record,expected:UUID?,editor:String?) async throws {
+    private func store(_ record:P.Record,expected:UUID?,editor:String?,editing:P.Edition? = nil) async throws {
         guard current,phase == .active,snapshot != nil,snapshot?.revision == expected,
               editor == sheet?.id else { throw P.Issue.stale }
-        let saved = try await VideoBookmarkStore.save(.replace(record,expected:expected),
+        let saved = try await VideoBookmarkStore.save(.replace(record,expected:expected),editing:editing,
             scope:visit.scope,library:library,current:{
                 current && phase == .active && editor == sheet?.id
             })
@@ -144,17 +144,20 @@ struct VideoBookmarkSheet:View {
     }
     private func draft(_ item:P.Item? = nil,revision:UUID? = nil) {
         guard current,phase == .active,let snapshot,sheet == nil,clearTask == nil else { return }
-        guard item == nil || P.canOpen(item,in:snapshot.record,presented:revision,current:snapshot.revision) else {
+        guard VideoBookmarkStore.isCurrent(snapshot.edition,bvid:visit.item.bv,scope:visit.scope),
+              item == nil || P.canOpen(item,in:snapshot.record,presented:revision,current:snapshot.edition.id) else {
             status = "该书签已更新，请重新选择。"
+            read()
             return
         }
         let now = max(0,Int(exactly:engine.surfaceClock.rounded(.down)) ?? 0)
-        sheet = .edit(BookmarkDraft(revision:snapshot.revision,item:item,
+        sheet = .edit(BookmarkDraft(edition:snapshot.edition,item:item,
             time:P.format(item?.timeSec ?? now),tag:item?.tag ?? tag,note:item?.note ?? ""))
     }
     private func submit(_ draft:BookmarkDraft,remove:Bool) async throws {
-        guard let snapshot,P.canOpen(draft.item,in:snapshot.record,
-              presented:draft.revision,current:snapshot.revision) else { throw P.Issue.stale }
+        guard let snapshot,VideoBookmarkStore.isCurrent(draft.edition,bvid:visit.item.bv,scope:visit.scope),
+              P.canOpen(draft.item,in:snapshot.record,presented:draft.edition.id,current:snapshot.edition.id)
+        else { throw P.Issue.stale }
         var record = BookmarkAccess.prepare(visit,engine:engine,from:snapshot.record)
         if let old = draft.item {
             if remove {
@@ -165,7 +168,7 @@ struct VideoBookmarkSheet:View {
         } else {
             try record.add(time:draft.time,tag:draft.tag,note:draft.note)
         }
-        try await store(record,expected:draft.revision,editor:draft.id.uuidString)
+        try await store(record,expected:snapshot.revision,editor:draft.id.uuidString,editing:draft.edition)
         status = remove ? "已删除书签。" : "已保存书签。"
         sheet = nil
     }
@@ -199,10 +202,14 @@ struct VideoBookmarkSheet:View {
         engine.surfaceSeek(target,session:route)
         dismiss()
     }
-    private func row(_ item:P.Item,record:P.Record,revision:UUID?) -> some View {
+    private func row(_ item:P.Item,record:P.Record,revision:UUID) -> some View {
         let route = engine.dlna.sessionID
         return HStack(alignment:.top,spacing:12) {
-            Button { jump(item.timeSec,route:route) } label: {
+            Button {
+                guard let snapshot,snapshot.edition.id == revision,
+                      VideoBookmarkStore.isCurrent(snapshot.edition,bvid:record.bvid,scope:visit.scope) else { return }
+                jump(item.timeSec,route:route)
+            } label: {
                 Label(P.format(item.timeSec),systemImage:"play.circle.fill").font(.subheadline.monospacedDigit())
             }.buttonStyle(.borderless)
             Button { draft(item,revision:revision) } label: {
@@ -214,7 +221,8 @@ struct VideoBookmarkSheet:View {
             Menu {
                 Button("编辑",systemImage:"pencil") { draft(item,revision:revision) }
                 Button("复制此条",systemImage:"doc.on.doc") {
-                    guard snapshot?.revision == revision else { return }
+                    guard let snapshot,snapshot.edition.id == revision,
+                          VideoBookmarkStore.isCurrent(snapshot.edition,bvid:record.bvid,scope:visit.scope) else { return }
                     copy(record.markdown(item,includeURL:links))
                 }
             } label: { Image(systemName:"ellipsis.circle").padding(.vertical,4) }.accessibilityLabel("书签操作")
@@ -233,13 +241,17 @@ struct VideoBookmarkSheet:View {
         } else if let snapshot {
             if let record = snapshot.record,!record.items.isEmpty {
                 Section("本视频 · \(record.items.count) / \(P.maxItems)") {
-                    ForEach(record.items) { row($0,record:record,revision:snapshot.revision) }
+                    ForEach(record.items) { row($0,record:record,revision:snapshot.edition.id) }
                 }
                 Section {
-                    Button("复制 Markdown",systemImage:"doc.on.doc") { copy(record.markdown(includeURL:links)) }
+                    Button("复制 Markdown",systemImage:"doc.on.doc") {
+                        guard VideoBookmarkStore.isCurrent(snapshot.edition,bvid:record.bvid,scope:visit.scope) else { return }
+                        copy(record.markdown(includeURL:links))
+                    }
                     Button("同步到 Webhook",systemImage:"square.and.arrow.up") {
                         guard current,phase == .active,let revision = snapshot.revision,
-                              self.snapshot?.revision == revision else { return }
+                              self.snapshot?.revision == revision,
+                              VideoBookmarkStore.isCurrent(revision,scope:visit.scope) else { return }
                         do { sheet = .sync(try record.webhook(includeURL:links),revision) }
                         catch { status = error.localizedDescription }
                     }
@@ -266,7 +278,7 @@ struct VideoBookmarkSheet:View {
                               links:links,current:{ current })
             case .sync(let payload,let revision):
                 VideoBookmarkSync(scope:visit.scope,payload:payload,current:{
-                    current && snapshot?.revision == revision
+                    current && snapshot?.revision == revision && VideoBookmarkStore.isCurrent(revision,scope:visit.scope)
                 })
             }
         }
@@ -307,8 +319,12 @@ struct VideoBookmarkSheet:View {
             confirmClear = false
             clearRequest = nil
             if case .sync = sheet { sheet = nil }
-            snapshot = nil
-            status = "书签已在其他页面更新。"
+            // Refresh the shared recent index for every commit. Preserve a
+            // live form during that read when only a different BV changed.
+            if let page = snapshot,!VideoBookmarkStore.isCurrent(page.edition,bvid:visit.item.bv,scope:visit.scope) {
+                snapshot = nil
+                status = "本视频书签已在其他页面更新。"
+            }
             read()
         }
     }
@@ -316,7 +332,7 @@ struct VideoBookmarkSheet:View {
 
 private struct BookmarkDraft:Identifiable {
     let id = UUID()
-    let revision:UUID?
+    let edition:VideoBookmarkPolicy.Edition
     let item:VideoBookmarkPolicy.Item?
     var time,tag,note:String
 }
