@@ -25,6 +25,14 @@ import AVFoundation
         phase == .closed || phase == .failed || player.currentItem !== item || player.rate != 0 ||
         player.status == .failed || item.status == .failed || player.error != nil || item.error != nil
     }
+    // Inspect only the standby item's own error log. The visible player
+    // still belongs to the old part, even when the two use the same CDN.
+    var diagnosticItem:AVPlayerItem { item }
+    var preparationError:NSError? {
+        let engine = player.error as NSError?
+        if SourceRecovery.classify(status:0,error:engine) == .denied { return engine }
+        return (item.error as NSError?) ?? engine
+    }
     func prepared(near position:Double,rate:Float) -> Bool {
         guard !failed,position.isFinite,position >= 0,player.status == .readyToPlay,
               item.status == .readyToPlay,player.timeControlStatus == .paused else { return false }

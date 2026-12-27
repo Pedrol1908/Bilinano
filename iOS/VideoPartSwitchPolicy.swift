@@ -93,6 +93,47 @@ enum VideoPartSwitchPolicy {
             return play
         }
     }
+    // VideoPlaybackPolicies.buildPlaybackCdnFallbackState / mediaFileKey.
+    // Scope this ledger to one target CID. Keep the original signed URLs in
+    // Streams, and retire the failed file on its own track only.
+    struct Routes {
+        private(set) var attempted = MissingMediaFiles()
+        private(set) var renewed = false
+        init(item:String,session:UUID) {
+            attempted.begin(part:item,session:session)
+        }
+        func candidates(_ urls:[URL],audio:Bool,now:TimeInterval) -> [URL] {
+            attempted.remaining(urls,audio:audio).filter { PlaybackCDN.allowed($0,now:now) }
+        }
+        mutating func retire(_ url:URL,audio:Bool) {
+            attempted.stalled(url,audio:audio)
+        }
+        // Distinguish a genuine deadline from a forbidden host, malformed
+        // signature, or a server refusing an otherwise current request.
+        mutating func renewIfExpired(_ urls:[URL],now:TimeInterval) -> Bool {
+            guard !renewed,now.isFinite,now > 0,
+                  let ms = Int64(exactly:(now * 1000).rounded(.down)),
+                  urls.contains(where:{ PlaybackCDN.allowed($0,now:0) &&
+                      SourceRecovery.expired(status:403,video:$0,audio:nil,nowMS:ms) })
+            else { return false }
+            renewed = true
+            return true
+        }
+        static func shouldReplace(start:TimeInterval,now:TimeInterval,ready:Bool,failed:Bool,
+                                  hasBackup:Bool) -> Bool {
+            if failed { return true }
+            guard !ready,hasBackup,now.isFinite,start.isFinite,start >= 0 else { return false }
+            return (now-start)*1000 >= Double(Pai.startTimeoutMS)
+        }
+        static func canRetry(status:Int,error:NSError?,decoder:Bool,stalled:Bool) -> Bool {
+            let fault = SourceRecovery.classify(status:status,error:error)
+            guard !decoder,fault != .denied,status != 403,status != -101,
+                  status != -351,status != -352,status != -403,status != -412 else { return false }
+            // Unknown decoder, DRM or local file errors are not CDN errors.
+            return fault == .network || (stalled && status == 0 && error == nil)
+        }
+    }
+
     // A manually selected part can be prepared at a fixed destination.
     // Expiry belongs to the tap, not the latest route or rate revision.
     struct Preroll:Equatable,Sendable {
@@ -102,6 +143,14 @@ enum VideoPartSwitchPolicy {
         let offset:Int
         let speed:Float
         let output:UUID
+        func keepsPicture(_ other:Self) -> Bool {
+            picture == other.picture && position == other.position &&
+                speed == other.speed && output == other.output
+        }
+        func keepsSound(_ other:Self) -> Bool {
+            audio != nil && audio == other.audio && position == other.position &&
+                offset == other.offset && speed == other.speed && output == other.output
+        }
         enum Step:Equatable { case wait,ready,failed,expired }
         func step(elapsed:TimeInterval,videoReady:Bool,audioReady:Bool,failed:Bool) -> Step {
             guard elapsed.isFinite,elapsed >= 0,elapsed < 10 else { return .expired }

@@ -21703,5 +21703,55 @@ private func checkDanmakuAnchorCapture81() {
 }
 checkDanmakuAnchorCapture81()
 
+private func checkPartRoutesC6() {
+    typealias Routes = VideoPartSwitchPolicy.Routes
+    typealias Plan = VideoPartSwitchPolicy.Preroll
+    guard let image = URL(string:"https://v.bilivideo.com/1.m4s?deadline=1030"),
+          let alternate = URL(string:"https://mirror.bilivideo.com/1.m4s?deadline=1090"),
+          let voice = URL(string:"https://v.bilivideo.com/2.m4s?deadline=1020"),
+          let voiceAgain = URL(string:"https://v.bilivideo.com/2.m4s?deadline=1080"),
+          let other = URL(string:"https://audio.bilivideo.com/2.m4s?deadline=1100"),
+          let rejected = URL(string:"https://invalid.example/2.m4s?deadline=900")
+    else { check(false,"分 P 线路样本"); return }
+    let session = UUID(),output = UUID()
+    var routes = Routes(item:"BV#2",session:session)
+    routes.retire(voice,audio:true)
+    check(routes.candidates([voice,voiceAgain,other],audio:true,now:1000) == [other] &&
+          routes.candidates([image,alternate],audio:false,now:1000) == [image,alternate],
+          "只替换失败的音频文件，同路径新签名不重复试")
+    check(routes.candidates([image,alternate],audio:false,now:1030) == [alternate] &&
+          routes.candidates([rejected],audio:true,now:800).isEmpty,"过期地址和非媒体地址不能充当备选")
+    check(!routes.renewIfExpired([rejected],now:1000) && !routes.renewIfExpired([image],now:1029) &&
+          routes.renewIfExpired([image],now:1030) && !routes.renewIfExpired([other],now:1200),
+          "只对确已过期的平台地址重取一次")
+    let fresh = Routes(item:"BV#3",session:session)
+    check(fresh.candidates([voice],audio:true,now:1000) == [voice],"不同分 P 各自维护线路失败状态")
+    let limit = Double(Pai.startTimeoutMS)/1000
+    check(!Routes.shouldReplace(start:0,now:limit-0.01,ready:false,failed:false,hasBackup:true) &&
+          Routes.shouldReplace(start:0,now:limit,ready:false,failed:false,hasBackup:true) &&
+          !Routes.shouldReplace(start:0,now:limit,ready:true,failed:false,hasBackup:true) &&
+          !Routes.shouldReplace(start:0,now:limit,ready:false,failed:false,hasBackup:false),
+          "仅在有备用且未就绪时使用一次启动等待窗口")
+    for code in [401,403,412,429,451,-101,-351,-352,-403,-412] {
+        check(!Routes.canRetry(status:code,error:nil,decoder:false,stalled:true),"禁止将访问限制当作线路故障")
+    }
+    let denied = NSError(domain:NSURLErrorDomain,code:NSURLErrorUserAuthenticationRequired)
+    check(Routes.canRetry(status:503,error:nil,decoder:false,stalled:false) &&
+          Routes.canRetry(status:0,error:nil,decoder:false,stalled:true) &&
+          !Routes.canRetry(status:503,error:denied,decoder:false,stalled:true) &&
+          !Routes.canRetry(status:503,error:nil,decoder:true,stalled:false),
+          "解码或认证问题不能触发换线")
+    func make(_ video:URL,_ audio:URL,_ offset:Int = 0,_ port:UUID? = nil) -> Plan {
+        Plan(picture:video,audio:audio,position:14,offset:offset,speed:1.25,output:port ?? output)
+    }
+    let initial = make(image,voice)
+    check(initial.keepsPicture(make(image,other)) && !initial.keepsSound(make(image,other)) &&
+          initial.keepsSound(make(alternate,voice)) && !initial.keepsPicture(make(alternate,voice)),
+          "一轨换线不重新加载已准备好的另一轨")
+    check(!initial.keepsSound(make(image,voice,40)) && !initial.keepsPicture(make(image,voice,0,UUID())),
+          "校准或输出设备变化不能复用失效的预载位置")
+}
+checkPartRoutesC6()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

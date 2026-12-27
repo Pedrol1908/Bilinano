@@ -4336,5 +4336,16 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuActionToolbarPolicyTest.kt",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/DanmakuToolbarBubbleUiTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenuPolicyTest.kt"
+  ],
+  "VideoPartSwitchPolicy.swift VideoQualityStandby.swift Recovery.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTracker.kt",
+    "app/src/main/java/com/android/purebilibili/core/cache/PlayUrlCachePolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCdnFallbackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/cache/PlayUrlCachePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt"
   ]
 }
