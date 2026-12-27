@@ -207,6 +207,8 @@
 
 - 同步 `SponsorBlockServerRouter` 的备用地址归一化、优先顺序与节点池隔离。自定义备用列表取代自动备站，默认主站未指定列表时保留原备站。旧版主站可直接查询，备用站只按哈希前缀读取。未编译或联网实测。
 
+- 对照 `SponsorBlockPlaybackSession` 与 `SponsorBlockRepository` 加入可选远程片段计数。仅向用户保存的 HTTPS 来源发送该条 UUID，不带用户 ID、视频编号和本机历史。无痕、离线、本地片段和过期会话不触发。没有实际发送或联网验证。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

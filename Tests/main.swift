@@ -14197,5 +14197,32 @@ func checkSponsorPool953() {
 }
 checkSponsorPool953()
 
+
+
+func checkSponsorTracking954() {
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.userID = "12345678901234567890123456789012"
+    var row = SponsorSegment(start:1,end:10,category:"sponsor",action:"skip",uuid:"only-id",server:SponsorBlock.backupBase)
+    func make(_ offline:Bool = false,_ hidden:Bool = false) -> URLRequest? {
+        SponsorBlockClient.viewRequest(row,config:config,offline:offline,privateMode:hidden)
+    }
+    check(make() == nil,"no implicit view pings")
+    config.communityTrackingEnabled = true
+    check(make() == nil,"no implicit server consent")
+    config.communityTrackingServers = config.readServers
+    let request = make()
+    let json = (try? JSONSerialization.jsonObject(with:request?.httpBody ?? Data())) as? [String:String]
+    check(request?.url?.absoluteString == SponsorBlock.backupBase + "/viewedVideoSponsorTime" &&
+          request?.httpMethod == "POST" && json == ["UUID":"only-id"],"only send the segment identity to its source")
+    check(make(true) == nil && make(false,true) == nil,"offline and private modes")
+    row.local = true
+    check(make() == nil,"local rows never upload")
+    row.local = false
+    row.server = "https://elsewhere.example/api"
+    check(make() == nil,"server outside selected pool")
+}
+checkSponsorTracking954()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -2936,5 +2936,13 @@
     "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockServerRouter.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorFeedBadgePolicyTest.kt"
+  ],
+  "SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
   ]
 }

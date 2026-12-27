@@ -164,6 +164,8 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     // Nil values are old iOS preferences. No implicit opt-in to publishing.
     var dataSourceMode: SponsorMode?
     var contributionEnabled: Bool?
+    var communityTrackingEnabled:Bool?
+    var communityTrackingServers:[String]?
     var minimumSeconds: Int?
     var markerMode: String?
     var categoryColorHex:[String:String]?
@@ -288,6 +290,27 @@ enum SponsorBlockClient {
         request.setValue("application/json",forHTTPHeaderField:"Accept")
     }
 
+    // SponsorBlockRepository.uploadViewedSegment. An anonymous view ping
+    // is distinct from voting and submission. Never send it to a replacement
+    // server or include the configured user ID or the video identifier.
+    static func viewRequest(_ row:SponsorSegment,config:SponsorBlockConfig,
+                            offline:Bool,privateMode:Bool) -> URLRequest? {
+        guard !privateMode,!offline,config.communityTrackingEnabled == true,
+              config.canReadServer(offline:offline),!row.local,!row.rule,!row.chapter,row.inferred == nil,
+              row.action == "skip",!row.uuid.trimmed.isEmpty,let origin = row.server,
+              let base = SponsorBlock.normalizeServerURL(origin),config.readServers.contains(base),
+              config.communityTrackingServers?.contains(base) == true,
+              let url = URL(string:base + "/viewedVideoSponsorTime"),url.scheme?.lowercased() == "https",
+              let body = try? JSONSerialization.data(withJSONObject:["UUID":row.uuid]) else { return nil }
+        var request = URLRequest(url:url)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.httpShouldHandleCookies = false
+        request.timeoutInterval = 8
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        headers(&request)
+        return request
+    }
     static func voteURL(base: String) -> URL? {
         guard let value = SponsorBlock.normalizeServerURL(base) else { return nil }
         return URL(string: value + "/voteOnSponsorTime")

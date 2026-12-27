@@ -6565,6 +6565,19 @@ private final class StereoTap {
         if !offline,!live,!audioOnly,let item = source,let scope = historyScope,
            let library,library.activeVideo === self {
             library.recordSponsorSkip(item,row:marker,automatic:fromPlayback,scope:scope)
+            if sponsorConfig.communityTrackingEnabled == true,remoteSegments.contains(marker) {
+                let token = iteration,config = sponsorConfig
+                Task { @MainActor [weak self,weak library] in
+                    guard let self,let library,self.iteration == token,self.source?.key == item.key,
+                          library.activeVideo === self,!library.privacy.locked,
+                          scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                          !self.offline,self.sponsorConfig == config,config == SponsorBlock.config(),
+                          self.remoteSegments.contains(marker),
+                          let request = SponsorBlockClient.viewRequest(marker,config:config,offline:self.offline,
+                              privateMode:UserDefaults.standard.bool(forKey:"privateMode")) else { return }
+                    _ = try? await SponsorSegmentLoader.shared.write(request)
+                }
+            }
         }
         if resume,transition.terminal { sponsorCompletion.arm(seekRevision) }
         if resume,!fromPlayback,player.rate == 0 {

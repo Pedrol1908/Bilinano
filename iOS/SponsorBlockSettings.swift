@@ -137,6 +137,18 @@ struct SponsorBlockSettings: View {
                 } footer: {
                     Text("最多 8 个，按顺序尝试。默认主站未指定备用地址时使用上游内置备站。备用查询只发送视频哈希前缀。")
                 }
+                Section {
+                    Toggle("允许社区统计跳过次数",isOn:Binding(
+                        get:{ config.communityTrackingEnabled == true },
+                        set:{ config.communityTrackingEnabled = $0 }))
+                    if config.communityTrackingEnabled == true {
+                        ForEach(trackingServers,id:\.self) { value in
+                            Text(verbatim:value).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } footer: {
+                    Text("独立于本机统计和投稿。保存后，跳过社区片段时只向提供该片段的 HTTPS 服务器发送片段编号。无痕、离线和本地片段不发送。")
+                }
                 Section("用户 ID") {
                     TextField("至少 30 位字母数字", text: $userID)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -187,6 +199,10 @@ struct SponsorBlockSettings: View {
         .toolbar { ToolbarItem(placement:.confirmationAction) { Button("保存") { save() } } }
     }
 
+    private var trackingServers:[String] {
+        SponsorBlockConfig.readPool(primary:server,backups:backups.components(separatedBy:.newlines))
+            .filter { URL(string:$0)?.scheme?.lowercased() == "https" }
+    }
     private func save() {
         let candidates = backups.components(separatedBy:.newlines).map(\.trimmed).filter { !$0.isEmpty }
         guard candidates.allSatisfy({ SponsorBlock.normalizeServerURL($0) != nil }) else {
@@ -207,6 +223,12 @@ struct SponsorBlockSettings: View {
         }
         let previous = SponsorBlock.config()
         config.categoryColorHex = config.markerColors
+        if config.mode == .localOnly { config.communityTrackingEnabled = false }
+        if previous.communityTrackingEnabled == true,previous.readServers != config.readServers {
+            config.communityTrackingEnabled = false
+            message = "服务器已更改，社区跳过统计已关闭。可确认新地址后重新开启。"
+        }
+        config.communityTrackingServers = config.communityTrackingEnabled == true ? trackingServers : nil
         SponsorBlock.save(config)
         Task {
             if previous.readServers != config.readServers {
