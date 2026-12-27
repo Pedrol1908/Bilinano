@@ -15428,5 +15428,177 @@ func checkNoteDraft975() throws {
 }
 try checkNoteDraft975()
 
+
+
+private func checkCompanionModelPolicy() {
+    typealias Policy = CompanionModelPolicy
+    check(Policy.providers.count == 11 && Policy.providers.dropLast().allSatisfy {
+        Policy.endpoint($0.endpoint)?.absoluteString == $0.endpoint && !$0.models.isEmpty
+    },"companion provider presets preserve upstream chat endpoints")
+    let base = "https://relay.example"
+    let standard = base + "/v1/chat/completions"
+    check(Policy.endpoint(base)?.absoluteString == standard && Policy.endpoint(base + "/v1/")?.absoluteString == standard,
+          "companion root and versioned endpoint normalization")
+    check(Policy.endpoint(base + "/proxy")?.absoluteString == base + "/proxy/v1/chat/completions" &&
+          Policy.endpoint(base + "/v1beta/openai")?.absoluteString == base + "/v1beta/openai/chat/completions" &&
+          Policy.endpoint(base + "/api/paas/v4/")?.absoluteString == base + "/api/paas/v4/chat/completions",
+          "companion relay, Gemini and GLM endpoint suffixes")
+    let fixed = base + "/custom/chat"
+    check(Policy.endpoint(fixed + "#")?.absoluteString == fixed && Policy.editableAddress(fixed) == fixed + "#" &&
+          Policy.mayReuse(fixed,for:fixed + "#") && !Policy.mayReuse(fixed,for:fixed),
+          "companion exact custom route survives editing without sending secrets to a new path")
+    check(Policy.mayReuse(standard,for:base) && !Policy.mayReuse(standard,for:"https://other.example") &&
+          !Policy.mayReuse(nil,for:base),"companion keys stay bound to a provider slot and final address")
+    check(["http://relay.example","https://user:pass@relay.example",base + "?q=1",base + "#frag",
+           base + "##",base + "/%74oken=unsafe",base + "/a\nb"].allSatisfy { Policy.endpoint($0) == nil },
+          "companion disallows insecure and credential-bearing routes")
+    check(!Policy.keyAllowed("") && !Policy.keyAllowed("bad\nvalue") && Policy.keyAllowed("fixture-123"),
+          "companion header value restrictions")
+    check(["SESSDATA=example","bili_jct=x","Bearer fixture","password: sample","sk-0123456789",
+           "-----BEGIN PRIVATE KEY-----"].allSatisfy(Policy.sensitive) && !Policy.sensitive("介绍这段视频"),
+          "companion prevents credentials in message text")
+    func makeBody(_ model:String,_ user:String,_ role:String = "user") -> [String:Any]? {
+        guard let data = try? Policy.body(model:model,messages:[.init(role:"system",content:"context"),
+                                                                .init(role:role,content:user)],maxTokens:16) else { return nil }
+        return (try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
+    }
+    let modern = makeBody("gpt-5.4-mini","query")
+    let legacy = makeBody("qwen-plus","query")
+    check(modern?["max_completion_tokens"] as? Int == 16 && modern?["max_tokens"] == nil &&
+          legacy?["max_tokens"] as? Int == 16 && legacy?["max_completion_tokens"] == nil &&
+          modern?["tools"] == nil && modern?["stream"] as? Bool == false,
+          "companion request uses the provider token limit field and excludes tools")
+    check(makeBody("qwen-plus","text","tool") == nil && makeBody("qwen-plus","Cookie: fixture") == nil &&
+          makeBody("qwen-plus",String(repeating:"🔵",count:12_000)) == nil,
+          "companion rejects tool roles, secrets and oversized UTF-16 message content")
+    func result(_ text:String) -> String? { try? Policy.response(Data(text.utf8)) }
+    let normal = #"{"choices":[{"message":{"content":"摘要","reasoning_content":"hidden"},"finish_reason":"stop"}]}"#
+    let array = #"{"choices":[{"message":{"content":[{"type":"text","text":"上"},{"type":"reasoning","text":"hidden"},{"type":"text","text":"下"}]}}]}"#
+    check(result(normal) == "摘要" && result(array) == "上下","companion extracts answer text only")
+    let event = #"data: {"choices":[{"delta":{"content":"片段"}}]}"# + "\r\n\r\n"
+    check(result(event + event + "data: [DONE]\r\n\r\n") == "片段片段" && result(event) == nil,
+          "companion requires a completed stream and accepts CRLF events")
+    let limited = #"{"choices":[{"message":{"content":"前半段"},"finish_reason":"length"}]}"#
+    check(result(limited)?.contains("长度限制") == true,"companion discloses answer truncation")
+    check(result(#"{"error":{"message":"do not forward"}}"#) == nil &&
+          result(#"{"choices":[{"message":{"content":"<tool_call>internal"}}]}"#) == nil &&
+          result(#"{"choices":[{"message":{"content":"hidden","tool_calls":[{}]}}]}"#) == nil &&
+          result(#"{"choices":[{"message":{"content":"authorization: fixture"}}]}"#) == nil,
+          "companion drops service errors, tool requests and credential echoes")
+    check(result(normal.replacingOccurrences(of:"摘要",with:String(repeating:"a",count:Policy.maxAnswer+1))) == nil,
+          "companion rejects oversized answer text")
+}
+checkCompanionModelPolicy()
+
+
+private func checkCompanionGenerationAndDirectory() {
+    typealias Policy = CompanionModelPolicy
+    typealias Catalog = CompanionListedModel
+    typealias Prefs = CompanionGeneration
+    func body(_ provider:String,_ model:String,_ effort:Prefs.Effort,_ temp:Prefs.Temperature = .standard,
+              host:String = "relay.example") -> [String:Any] {
+        let request = try? Policy.body(model:model,messages:[.init(role:"user",content:"query")],
+                                       provider:provider,endpoint:Policy.endpoint("https://" + host),
+                                       generation:.init(effort:effort,temperature:temp))
+        guard let request else { return [:] }
+        return (try? JSONSerialization.jsonObject(with:request)) as? [String:Any] ?? [:]
+    }
+    let compat = body("Claude","claude-sonnet-5-5",.max)
+    check(compat["reasoning_effort"] as? String == "max" && compat["messages"] != nil &&
+          compat["tools"] == nil && compat["thinking"] == nil,"Claude uses the upstream text compatibility protocol")
+    let anthropic = Prefs.Profile(provider:"自定义",address:nil,model:"anthropic/claude-preview")
+    check(!anthropic.efforts.contains(.off) && anthropic.efforts.contains(.max),"Anthropic hides unsupported off option")
+    let google = Prefs.Profile(provider:"自定义",address:nil,model:"google/gemini-preview")
+    check(!google.efforts.contains(.max) && google.efforts.contains(.off) &&
+          body("Gemini","gemini-helium",.max)["reasoning_effort"] as? String == "high" &&
+          body("Gemini","gemini-helium",.off)["reasoning_effort"] as? String == "none","Gemini caps compatibility effort at high")
+    let modern = body("OpenAI","gpt-5.4-mini",.max,.creative)
+    check(modern["reasoning_effort"] as? String == "xhigh" && modern["temperature"] == nil,
+          "modern OpenAI model omits unsupported temperature")
+    let defaults = body("DeepSeek","deepseek-flash",.auto,.balanced)
+    let off = body("DeepSeek","deepseek-flash",.off,.precise)
+    check(defaults["model"] != nil && defaults["reasoning_effort"] == nil && defaults["thinking"] == nil &&
+          defaults["temperature"] == nil && (off["thinking"] as? [String:String])?["type"] == "disabled" &&
+          off["temperature"] as? Double == 0.2,"DeepSeek temperature only with thinking off")
+    let router = body("OpenRouter","anthropic/claude",.off)["reasoning"] as? [String:Any]
+    check(router?["exclude"] as? Bool == true && router?["effort"] as? String == "none","router uses reasoning object")
+    check(body("通义千问","qwen-plus",.medium)["thinking_budget"] as? Int == 8192 &&
+          body("SiliconFlow","Qwen/Qwen3.5-4B",.max)["thinking_budget"] as? Int == 32768 &&
+          body("自定义","qwen-plus",.max)["thinking_budget"] as? Int == 38912,
+          "SiliconFlow and DashScope apply different thinking budgets")
+    check(body("Kimi","kimi-k3.1-pro",.off)["reasoning_effort"] as? String == "low" &&
+          body("智谱","glm-5.3",.medium)["reasoning_effort"] as? String == "medium" &&
+          body("xAI","grok-4.7",.max)["reasoning_effort"] as? String == "xhigh",
+          "Kimi K3, GLM and Grok generation controls")
+    let exact = Policy.endpoint("https://relay.example:8443/proxy/chat/completions")
+    check(exact.flatMap { Catalog.catalogURL(for:$0) }?.absoluteString == "https://relay.example:8443/proxy/models" &&
+          Policy.endpoint("https://relay.example/v1beta/openai").flatMap { Catalog.catalogURL(for:$0) }?.path == "/v1beta/openai/models",
+          "catalog uses same scheme, host, port and service prefix")
+    let providerData = #"{"data":[{"id":"claude-test","max_input_tokens":300000,"max_tokens":64000,"capabilities":{"thinking":{"supported":true}}},{"id":"claude-test"},{"id":"relay/model","context_length":512000,"top_provider":{"max_completion_tokens":32768},"supported_parameters":["reasoning"]},{"id":"unknown"}]}"#
+    let providers = try? Catalog.decode(Data(providerData.utf8))
+    check(providers?.count == 3 && providers?.first?.reasoning == true && providers?.first?.context == 300_000 &&
+          providers?.first?.output == 64_000 && providers?.last?.context == nil,
+          "catalog deduplicates Anthropic results and preserves unknown limits")
+    let relay = providers?.first(where:{ $0.id == "relay/model" })
+    check(relay?.reasoning == true && relay?.output == 32768 && relay?.label.contains("32K") == true,
+          "router metadata includes provider-specific output limits")
+    let geminiData = #"{"models":[{"name":"models/gemini-long","inputTokenLimit":2097152,"outputTokenLimit":65536}]}"#
+    let first = (try? Catalog.decode(Data(geminiData.utf8)))?.first
+    check(first?.id == "gemini-long" && first?.label.contains("2M") == true && first?.label.contains("64K") == true,
+          "Gemini name and binary token counts")
+    let excessive = Data(repeating:32,count:Catalog.maxBytes+1)
+    check((try? Catalog.decode(excessive)) == nil &&
+          (try? Catalog.decode(Data(#"{"error":{"message":"private"},"data":[]}"#.utf8))) == nil,
+          "reject provider errors and oversized model catalogs")
+}
+checkCompanionGenerationAndDirectory()
+
+
+
+func checkCompanionContext97x() {
+    typealias Chat = CompanionChatPolicy
+    let cues = [Chat.Cue(startMS: 10_000, text: "  今天我们聊结构化并发  "),
+                Chat.Cue(startMS: 120_000, text: "取消信号\n  自动传播")]
+    func build(_ question: String = "刚才讲了什么？", _ info: Bool = true, _ subs: Bool = true,
+               history: [Chat.Turn] = [], title: String = "深入理解 Kotlin 协程",
+               custom: String = "") -> [Chat.Message] {
+        Chat.messages(question: question, history: history, title: title, description: "讲解挂起函数",
+                      part: "第 2 P / 共 3 P（取消）", position: 125, duration: 600, cues: cues,
+                      attachInfo: info, attachSubtitles: subs, customSystemPrompt: custom)
+    }
+    let chat = build(custom: "回答控制在 100 字以内。")
+    let prompt = chat.last?.content ?? ""
+    check(chat.first?.content.contains("回答控制在 100 字以内。") == true, "伴读自定义指令")
+    check(prompt.contains("深入理解 Kotlin 协程") && prompt.contains("第 2 P") && prompt.contains("02:05 / 10:00"), "伴读分 P 和进度")
+    check(prompt.contains("[02:00] 取消信号 自动传播") && prompt.hasSuffix("用户提问：刚才讲了什么？"), "伴读清理字幕与问题")
+    check(build(" 随便聊聊 ", false, false).last?.content == "随便聊聊", "伴读关闭全部上下文")
+    check(build("测试", true, false).last?.content.contains("视频字幕") == false, "伴读仅信息")
+    check(build("测试", false, true, title: "cookie=fixture").last?.content.hasPrefix("【视频字幕】") == true, "伴读仅字幕不读取未选标题")
+    check(build(" \n ").isEmpty && build("测试", title: "cookie=fixture").isEmpty, "伴读拒绝空白问题与所选凭据")
+    check(build(custom: "Authorization: Bearer fixture").isEmpty && build("api_key=fixture").isEmpty, "伴读指令与问题敏感检查")
+    check(build(history: [.init(question: "旧问题", answer: "SESSDATA=fixture")]).isEmpty, "伴读历史敏感检查")
+    check(!Chat.containsSensitiveSecret("如何安全保存 API Key 和 Cookie？"), "伴读无凭据的技术讨论")
+    check(Chat.limited("a🙂b", to: 2) == "a" && Chat.limited("a🙂b", to: 3) == "a🙂", "伴读 UTF16 上限")
+    check(build(String(repeating: "问", count: 2100), false, false).last?.content.utf16.count == 2000, "伴读输入上限")
+    var history = (1...8).map { Chat.Turn(question: "问\($0)", answer: "答\($0)") }
+    history.append(Chat.Turn(question: "最后", answer: "\n "))
+    let recent = build(history: history)
+    check(recent.count == 14 && recent[1].content == "问3" && recent[12].content == "答8" && recent[12].role == "assistant", "伴读保留六轮有效历史")
+    let longTurn = Chat.Turn(question: "问题", answer: String(repeating: "答", count: Chat.answerLimit))
+    check(build(history: [longTurn, longTurn]).isEmpty, "伴读超出总预算停止发送")
+    check(Chat.timestamps("02:05、09:58、12:30、99:99、02:05", duration: 600) == [125, 598], "伴读时间去重与越界")
+    check(Chat.timestamps("1:02:03 1:60:01 1:59:60 01:05 01:06", duration: 60) == [65], "伴读五秒容差")
+    check(Chat.timestamps("1:02:03 0:00 01:60", duration: 0) == [3723, 0], "伴读时长未知和小时格式")
+    check(Chat.timestamps("00:00 00:01 00:02 00:03 00:04 00:05 00:06 00:07 00:08", duration: Int.max).count == 8, "伴读跳转按钮上限")
+    let longCues = (0..<200).map { Chat.Cue(startMS: $0 * 5000, text: "第 \($0) 句测试字幕内容，优先保留当前播放位置附近的上下文。") }
+    let excerpt = Chat.subtitles(longCues, position: 500, maxChars: 600)
+    check(excerpt.contains("当前播放位置附近的字幕节选") && excerpt.contains("第 100 句") && excerpt.utf16.count <= 600, "伴读就近摘录")
+    check(Chat.subtitles(longCues, position: Int.max, maxChars: 120).contains("第 199 句"), "伴读片尾定位")
+    check(Chat.subtitles(cues, position: 125, maxChars: 10).utf16.count <= 10, "伴读单句超长")
+    check(Chat.subtitles([.init(startMS: 3_601_000, text: "一小时后")], position: 0) == "[60:01] 一小时后", "伴读总分钟格式")
+}
+checkCompanionContext97x()
+
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

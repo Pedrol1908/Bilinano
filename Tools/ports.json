@@ -3224,5 +3224,20 @@
     "app/src/test/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoNoteTimestampRoundTripTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
+  ],
+  "CompanionModelPolicy.swift CompanionModel.swift CompanionChatPolicy.swift PluginSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiModelProtocol.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiModelNativeSpec.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiModelConfigStore.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiToolProtocol.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/AiVideoCompanionHost.kt",
+    "app/src/test/java/com/android/purebilibili/core/ai/AiModelEndpointAndImportTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/ai/AiModelNativeSpecTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/ai/AiSessionGuardTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/ai/AiToolProtocolAndGateTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/settings/AiReasoningAndIntelligentUiTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
   ]
 }
