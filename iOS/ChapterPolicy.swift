@@ -84,15 +84,51 @@ enum ChapterBar {
     // ViewPointSegmentBarPolicy, VideoPlayerProgressContent.
     static let persistentKey = "playerChapterPersistent"
     enum Edge:Equatable,Sendable { case top,bottom }
+    // OverlayPersistentChapterBar. Measure the active AVKit overlay; the
+    // current scene may be a landscape window on a portrait screen.
+    struct NativePlacement:Equatable,Sendable {
+        let size:CGSize
+        let edge:Edge
+        let hit:CGRect
+        let clearance:CGFloat
+        init?(size:CGSize,edge:Edge,top:CGFloat,bottom:CGFloat,left:CGFloat,right:CGFloat) {
+            guard size.width.isFinite,size.height.isFinite,size.width > size.height,
+                  [top,bottom,left,right].allSatisfy({ $0.isFinite && $0 >= 0 }),
+                  size.width-left-right >= 180,size.height-top-bottom >= 100 else { return nil }
+            let height:CGFloat = 36
+            self.size = size
+            self.edge = edge
+            hit = CGRect(x:left,y:edge == .top ? top : size.height-bottom-height,
+                         width:size.width-left-right,height:height)
+            clearance = height + (edge == .top ? top : bottom)
+        }
+    }
     struct Reservation:Equatable,Sendable {
         let mount:UUID
         let media:String
         let edge:Edge
         let full:Bool
         let height:CGFloat
+        var native:NativePlacement? = nil
         func inset(_ side:Edge,key:String?,full:Bool) -> CGFloat {
             guard media == key,self.full == full,edge == side,height.isFinite else { return 0 }
             return max(0,height)
+        }
+        func nativeHit(_ point:CGPoint,key:String?,size:CGSize) -> Bool {
+            guard full,let native,native.size == size,native.edge == edge,
+                  inset(edge,key:key,full:true) == native.clearance else { return false }
+            return native.hit.contains(point)
+        }
+    }
+    struct NativePress:Equatable,Sendable {
+        let bar:Reservation
+        let windowFrame:CGRect
+        let point:CGPoint
+        let seek:UInt
+        func accepts(_ end:CGPoint,bar current:Reservation?,frame:CGRect,size:CGSize,key:String?,seek:UInt) -> Bool {
+            guard current == bar,self.seek == seek,frame == windowFrame,!frame.isEmpty,
+                  bar.nativeHit(point,key:key,size:size),bar.nativeHit(end,key:key,size:size) else { return false }
+            return abs(end.x-point.x) <= 8 && abs(end.y-point.y) <= 8
         }
     }
     static func persistent(_ preference:Int,enabled:Bool,chapters:Bool,full:Bool,landscape:Bool,
@@ -1235,6 +1271,16 @@ struct BulletHostState:Equatable,Sendable {
 struct BulletChrome:Equatable,Sendable {
     var top = 0.0
     var bottom = 0.0
+    // An outgoing control stack may coexist with its persistent replacement
+    // for one transition frame. They occupy the same edge.
+    func reserving(top upper:CGFloat,bottom lower:CGFloat) -> Self {
+        Self(top:max(top,upper),bottom:max(bottom,lower))
+    }
+    func canvas(_ size:CGSize) -> CGRect {
+        let available = band(size.height)
+        guard size.width.isFinite,size.width > 0,available.height > 0 else { return .zero }
+        return CGRect(x:0,y:available.top,width:size.width,height:available.height)
+    }
     struct Band:Equatable {
         let top,bottom:Double
         var height:Double { bottom-top }

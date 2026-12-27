@@ -127,6 +127,9 @@ import SwiftUI
 @MainActor final class FullscreenTools:NSObject,UIGestureRecognizerDelegate {
     private let engine:Transport
     var captionHit:((UITouch) -> Bool)?
+    var chapterHit:((UITouch) -> NativeChapterTouch?)?
+    var visibilityChanged:((Bool) -> Void)?
+    private var chapterPress:(NativeChapterTouch,NativeChapterVisit)?
     private let track = UIPanGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
     private let reveal = UITapGestureRecognizer()
@@ -236,7 +239,7 @@ import SwiftUI
         hold.minimumPressDuration = 0.42
         hold.allowableMovement = 12
         hold.addTarget(self,action:#selector(press(_:)))
-        reveal.addTarget(self,action:#selector(showTools))
+        reveal.addTarget(self,action:#selector(revealed(_:)))
         for gesture in [track,hold,reveal] as [UIGestureRecognizer] {
             if gesture === track,host === engine.customScreen { continue }
             gesture.delegate = self
@@ -266,6 +269,9 @@ import SwiftUI
         reveal.isEnabled = !active
     }
     func unmount() {
+        visibilityChanged = nil
+        chapterHit = nil
+        chapterPress = nil
         if let sheet = chapterSheet,sheet.presentingViewController != nil,!sheet.isBeingDismissed {
             sheet.dismiss(animated:false)
         }
@@ -282,6 +288,15 @@ import SwiftUI
         for gesture in [track,hold,reveal] as [UIGestureRecognizer] { gesture.view?.removeGestureRecognizer(gesture) }
         for view in [button,dim] as [UIView] { view.removeFromSuperview() }
     }
+    @objc private func revealed(_ gesture:UITapGestureRecognizer) {
+        defer { chapterPress = nil }
+        guard let (press,visit) = chapterPress else { showTools(); return }
+        // The visible strip only opens the list. A row in the list owns
+        // the seek, after validating the original item and chapter table.
+        guard gesture.state == .ended,button.isHidden,press.released(gesture,engine:engine),
+              visit.canPresent(engine) else { return }
+        presentChapters(visit)
+    }
     @objc func showTools() {
         hide?.cancel()
         button.accessibilityValue = String(format:"%g×",engine.rate)
@@ -289,6 +304,7 @@ import SwiftUI
         button.setImage(UIImage(systemName:needsSound ? "speaker.slash.fill" : "slider.horizontal.3"),for:.normal)
         button.accessibilityLabel = needsSound ? "选择声音与全屏播放设置" : "全屏播放设置"
         button.isHidden = engine.storyPrompt != nil || engine.live || engine.controlsLocked
+        visibilityChanged?(!button.isHidden)
         let selection = UserDefaults.standard.integer(forKey:"playerControlsTimeout")
         guard !UIAccessibility.isVoiceOverRunning,
               let delay = PlayerSurfacePolicy.controlDelay(selection,defaultSeconds:5) else { return }
@@ -303,6 +319,7 @@ import SwiftUI
             }
             guard !Task.isCancelled,!UIAccessibility.isVoiceOverRunning else { return }
             self?.button.isHidden = true
+            self?.visibilityChanged?(false)
         }
     }
     private func hint(_ value:String,symbol:String = "clock") {
@@ -667,6 +684,7 @@ import SwiftUI
         return UIMenu(title:title,children:ranges)
     }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+        if gestureRecognizer === reveal { chapterPress = nil }
         if isSpeedGuideTouch(touch) { return false }
         if gestureRecognizer === track || gestureRecognizer === hold {
             if captionHit?(touch) == true { return false }
@@ -674,7 +692,15 @@ import SwiftUI
         var node = touch.view
         while let view = node {
             if view is UIControl { return false }
+            if chapterHit != nil,view is UITextView || view.accessibilityTraits.contains(.button) ||
+                view.accessibilityTraits.contains(.adjustable) { return false }
             node = view.superview
+        }
+        if let press = chapterHit?(touch) {
+            guard gestureRecognizer === reveal,gestureRecognizer.numberOfTouches == 0,
+                  !UIAccessibility.isVoiceOverRunning,button.isHidden,
+                  let visit = NativeChapterVisit(engine),visit.canPresent(engine) else { return false }
+            chapterPress = (press,visit)
         }
         return true
     }

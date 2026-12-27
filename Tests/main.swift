@@ -23587,5 +23587,52 @@ private func checkSponsorConflictsE1() {
 }
 checkSponsorConflictsE1()
 
+// OverlayPersistentChapterBar / ViewPointSegmentBarPolicy, native window handoff.
+private func checkNativeChapterWindow701() {
+    typealias Placement = ChapterBar.NativePlacement
+    let view = CGSize(width:810,height:360)
+    guard let top = Placement(size:view,edge:.top,top:12,bottom:22,left:44,right:24),
+          let bottom = Placement(size:view,edge:.bottom,top:12,bottom:22,left:44,right:24) else {
+        check(false,"701 横屏原生播放器缺少安全区内的章节条"); return
+    }
+    check(top.hit == CGRect(x:44,y:12,width:742,height:36) && top.clearance == 48 &&
+          bottom.hit == CGRect(x:44,y:302,width:742,height:36) && bottom.clearance == 58,
+          "701 顶部和底部使用当前窗口安全区，向画面内侧扩展触摸范围")
+    check(Placement(size:CGSize(width:360,height:810),edge:.bottom,top:0,bottom:0,left:0,right:0) == nil &&
+          Placement(size:CGSize(width:230,height:180),edge:.top,top:0,bottom:0,left:30,right:30) == nil &&
+          Placement(size:view,edge:.bottom,top:0,bottom:.nan,left:0,right:0) == nil &&
+          Placement(size:view,edge:.top,top:0,bottom:0,left:0,right:-1) == nil,
+          "701 竖屏全屏、过窄分屏和无效安全区均不产生隐藏点击区域")
+    let bar = ChapterBar.Reservation(mount:UUID(),media:"BV#21",edge:.bottom,full:true,
+                                     height:bottom.clearance,native:bottom)
+    let point = CGPoint(x:112,y:325)
+    check(bar.nativeHit(point,key:"BV#21",size:view) &&
+          !bar.nativeHit(CGPoint(x:20,y:325),key:"BV#21",size:view) &&
+          !bar.nativeHit(CGPoint(x:112,y:340),key:"BV#21",size:view) &&
+          !bar.nativeHit(point,key:"BV#22",size:view),
+          "701 章节条仅响应原视频，避开刘海和系统底部手势区")
+    let frame = CGRect(x:8,y:60,width:view.width,height:view.height)
+    let press = ChapterBar.NativePress(bar:bar,windowFrame:frame,point:point,seek:4)
+    let end = CGPoint(x:115,y:327)
+    check(press.accepts(end,bar:bar,frame:frame,size:view,key:"BV#21",seek:4) &&
+          !press.accepts(CGPoint(x:124,y:325),bar:bar,frame:frame,size:view,key:"BV#21",seek:4) &&
+          !press.accepts(end,bar:nil,frame:frame,size:view,key:"BV#21",seek:4),
+          "701 点击常驻条只委托当前章节列表，拖动与已消失的章节条无效")
+    let remount = ChapterBar.Reservation(mount:UUID(),media:"BV#21",edge:.bottom,full:true,
+                                         height:bottom.clearance,native:bottom)
+    check(!press.accepts(end,bar:remount,frame:frame,size:view,key:"BV#21",seek:4) &&
+          !press.accepts(end,bar:bar,frame:frame.offsetBy(dx:8,dy:0),size:view,key:"BV#21",seek:4) &&
+          !press.accepts(end,bar:bar,frame:frame,size:CGSize(width:360,height:810),key:"BV#21",seek:4) &&
+          !press.accepts(end,bar:bar,frame:frame,size:view,key:"BV#21",seek:5),
+          "701 原生宿主重挂、窗口平移、旋转及跳转不得承接旧按下事件")
+    let oldControls = BulletChrome(top:60,bottom:42)
+    let band = oldControls.reserving(top:top.clearance,bottom:bottom.clearance)
+    check(band == BulletChrome(top:60,bottom:58) && band.canvas(view) == CGRect(x:0,y:60,width:810,height:242) &&
+          !band.canvas(view).contains(point) && band.canvas(view).contains(CGPoint(x:100,y:301)) &&
+          band.canvas(CGSize(width:320,height:88)).isEmpty,
+          "701 控件切换时按两侧实际占用高度让位，弹幕与工具条都不能抢章节条")
+}
+checkNativeChapterWindow701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

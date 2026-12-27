@@ -76,6 +76,7 @@ struct ChapterStripe:View {
     let engine:Transport
     let segments:[Chapter]
     var persistent:ChapterBar.Edge? = nil
+    var nativePlacement:ChapterBar.NativePlacement? = nil
     var open:(() -> Void)? = nil
     @State private var mount = UUID()
     @AppStorage("sakura") private var skin = false
@@ -138,6 +139,7 @@ struct ChapterStripe:View {
         let label = Chapter.at(time,in:segments)?.text ?? "章节间隙"
         let full = engine.inFullScreen
         let owner = mount
+        let native = nativePlacement
         if let persistent,let key = visit.key {
             Button {
                 guard phase == .active,visit.current(engine),engine.inFullScreen == full,
@@ -156,7 +158,8 @@ struct ChapterStripe:View {
             .allowsHitTesting(open != nil && !engine.controlsLocked)
             .accessibilityHidden(open == nil || engine.controlsLocked)
             .onGeometryChange(for:ChapterBar.Reservation.self) { proxy in
-                ChapterBar.Reservation(mount:owner,media:key,edge:persistent,full:full,height:proxy.size.height)
+                ChapterBar.Reservation(mount:owner,media:key,edge:persistent,full:full,
+                                       height:native?.clearance ?? proxy.size.height,native:native)
             } action: { value in reserve(value) }
             .onDisappear { release() }
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:persistent == .top ? .top : .bottom)
@@ -989,6 +992,12 @@ struct PlayerFeedbackLayer:View {
 // AVKit keeps contentOverlayView with the video when it changes presentation.
 // Layout of these non-interactive views is independent of the inline detail page.
 extension Transport {
+    var chapterChrome:BulletChrome {
+        BulletChrome().reserving(top:reservedChapterHeight(.top),bottom:reservedChapterHeight(.bottom))
+    }
+    var canvasChrome:BulletChrome {
+        bulletChrome.reserving(top:reservedChapterHeight(.top),bottom:reservedChapterHeight(.bottom))
+    }
     var customLoadingMessage:String? {
         guard error == nil else { return nil }
         if seekWaiting && !requestingPicture && !checkingMP4 { return "正在定位播放位置" }
@@ -997,11 +1006,88 @@ extension Transport {
     }
 }
 
+// Keep the visibility of our full-screen tools with their actual owner.
+// A detached AVKit content view can briefly outlive the presentation.
+@MainActor @Observable private final class NativeChapterControls {
+    var visible = true
+    var attached = false
+}
+
+private struct NativeChapterOverlay:View {
+    let engine:Transport
+    let tools:NativeChapterControls
+    @AppStorage("chapterPosition") private var position = 1
+    @AppStorage(ChapterBar.persistentKey) private var persistent = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.dynamicTypeSize) private var type
+    private var available:Bool {
+        tools.attached && phase == .active && !type.isAccessibilitySize &&
+            engine.inFullScreen && engine.customScreen == nil && engine.ready && !engine.busy &&
+            engine.error == nil && !engine.portraitPager && !engine.live && !engine.audioOnly &&
+            !engine.dlna.active && !engine.dlna.busy && !engine.usingProjection &&
+            !engine.player.isExternalPlaybackActive && !engine.inPictureInPicture && !engine.requestingPicture &&
+            !engine.storySwitching && engine.storyPrompt == nil && !engine.bulletScrubbing &&
+            engine.dragPreview == nil && engine.surfaceDuration.isFinite && engine.surfaceDuration > 0 &&
+            (engine.controlsLocked || (engine.playing && !engine.buffering))
+    }
+    var body:some View {
+        if persistent,available,!engine.chapters.isEmpty {
+            GeometryReader { proxy in
+                let size = proxy.size
+                let safe = proxy.safeAreaInsets
+                let rtl = direction == .rightToLeft
+                if let edge = ChapterBar.persistent(position,enabled:persistent,chapters:true,
+                       full:true,landscape:size.width > size.height,controls:tools.visible,
+                       locked:engine.controlsLocked,composing:engine.selectedBullet != nil,
+                       occupied:engine.feedback != nil || engine.weakOffer != nil || engine.recoveryHint != nil),
+                   let placement = ChapterBar.NativePlacement(size:size,edge:edge,top:safe.top,bottom:safe.bottom,
+                        left:rtl ? safe.trailing : safe.leading,right:rtl ? safe.leading : safe.trailing) {
+                    // The AVKit content overlay stays passive. The owning
+                    // presenter routes an eligible tap to the chapter sheet.
+                    ChapterStripe(engine:engine,segments:engine.chapters,persistent:edge,nativePlacement:placement)
+                        .frame(width:placement.hit.width,height:placement.hit.height)
+                        .position(x:placement.hit.midX,y:placement.hit.midY)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+@MainActor final class NativeChapterTouch {
+    private weak var layer:UIView?
+    private weak var window:UIWindow?
+    private let press:ChapterBar.NativePress
+    init?(_ touch:UITouch,in layer:UIView,engine:Transport) {
+        let point = touch.location(in:layer)
+        guard let window = layer.window,window === touch.window,engine.inFullScreen,
+              engine.customScreen == nil,!engine.controlsLocked,!engine.captionSeekPending,
+              let bar = engine.chapterReservation,
+              bar.nativeHit(point,key:engine.source?.key,size:layer.bounds.size) else { return nil }
+        self.layer = layer
+        self.window = window
+        press = .init(bar:bar,windowFrame:layer.convert(layer.bounds,to:window),point:point,seek:engine.seekRevision)
+    }
+    func released(_ gesture:UITapGestureRecognizer,engine:Transport) -> Bool {
+        guard let window,let layer,window === layer.window,window === gesture.view?.window,
+              window.windowScene?.activationState == .foregroundActive,
+              engine.inFullScreen,engine.customScreen == nil,!engine.controlsLocked,!engine.bulletScrubbing,
+              !engine.captionSeekPending,!engine.heldRate.pressing,engine.dragPreview == nil,
+              !engine.inPictureInPicture,!engine.requestingPicture,!engine.usingProjection,
+              !engine.player.isExternalPlaybackActive,engine.selectedBullet == nil else { return false }
+        return press.accepts(gesture.location(in:layer),bar:engine.chapterReservation,
+                             frame:layer.convert(layer.bounds,to:window),size:layer.bounds.size,
+                             key:engine.source?.key,seek:engine.seekRevision)
+    }
+}
+
 private struct PlaybackLayers:View {
     let engine:Transport
     let placement:CaptionPlacementTouch
     let captionControls,captionComments:Bool
     let nativeFeedback:Bool
+    let chapterControls:NativeChapterControls
     let host:BulletHostState
     let liveSource:LiveBulletSource?
     let hdr:PlayerHDRHost
@@ -1082,6 +1168,9 @@ private struct PlaybackLayers:View {
                         portraitControls:captionControls,portraitComments:captionComments,chrome:engine.bulletChrome,
                         reservedTop:engine.reservedChapterHeight(.top),reservedBottom:engine.reservedChapterHeight(.bottom))
                 }
+            }
+            if nativeFeedback,!host.covered,!host.background,!host.returning {
+                NativeChapterOverlay(engine:engine,tools:chapterControls)
             }
             if nativeFeedback { PlayerFeedbackLayer(engine:engine) }
         }
@@ -1271,7 +1360,8 @@ private struct FullScreenChoices:View {
     private var seek:UInt = 0
     func capture(_ touch:UITouch,in layer:UIView,engine:Transport) -> Bool {
         let map = engine.bulletHits
-        guard let hit = map.captureHot(touch.location(in:layer),at:engine.bulletMediaTime,
+        guard engine.chapterChrome.canvas(layer.bounds.size).contains(touch.location(in:layer)),
+              let hit = map.captureHot(touch.location(in:layer),at:engine.bulletMediaTime,
                                        revision:engine.bullets.revision,size:layer.bounds.size) else { return false }
         guard layer.window != nil,touch.window === layer.window else { return false }
         self.player = engine
@@ -1312,6 +1402,8 @@ private struct FullScreenChoices:View {
     }
     func selection(in layer:UIView,engine:Transport) -> BulletSelection? {
         guard self.layer === layer,player === engine,let map,map === engine.bulletHits,let pressed,seek == engine.seekRevision,
+              engine.chapterChrome.canvas(layer.bounds.size).contains(pressed.origin),
+              engine.chapterChrome.canvas(layer.bounds.size).contains(location(in:layer)),
               map.confirmHot(pressed,location(in:layer),at:engine.bulletMediaTime,
                              revision:engine.bullets.revision,size:layer.bounds.size) else { return nil }
         return BulletSelection(id:UUID(),row:pressed.item.row,hot:pressed.item.action)
@@ -1458,6 +1550,7 @@ private struct FullScreenChoices:View {
         cancelCapture()
         guard touch.window === layer.window,!engine.captionSeekPending else { return }
         let point = touch.location(in:layer)
+        guard engine.chapterChrome.canvas(layer.bounds.size).contains(point) else { return }
         hits = engine.bulletHits
         surface = layer
         player = engine
@@ -1477,7 +1570,8 @@ private struct FullScreenChoices:View {
         }
     }
     private func current(_ layer:UIView,_ engine:Transport) -> Bool {
-        surface === layer && player === engine && sourceKey != nil && sourceKey == engine.source?.key &&
+        guard let origin,engine.chapterChrome.canvas(layer.bounds.size).contains(origin) else { return false }
+        return surface === layer && player === engine && sourceKey != nil && sourceKey == engine.source?.key &&
             hits === engine.bulletHits && seek == engine.seekRevision && !engine.captionSeekPending &&
             layer.window != nil && layer.window === view?.window
     }
@@ -1564,6 +1658,7 @@ private struct FullScreenChoices:View {
     private weak var layer:UIView?
     private weak var engine:Transport?
     private weak var canvasWindow:UIWindow?
+    private var canvasFrame:CGRect?
     private var press:FullscreenBulletPool.CanvasPress?
     var origin:CGPoint? { press?.point }
     private var hit:Hit?
@@ -1575,6 +1670,7 @@ private struct FullScreenChoices:View {
         discard()
         let point = touch.location(in:layer)
         guard touch.window === layer.window,let window = layer.window,
+              engine.chapterChrome.canvas(layer.bounds.size).contains(point),
               let origin = FullscreenBulletPool.CanvasPress(visit:engine.nativeToolVisit,page:engine.poolPage,
                     seek:engine.seekRevision,size:layer.bounds.size,point:point) else { return false }
         let map = engine.bulletHits
@@ -1592,15 +1688,17 @@ private struct FullScreenChoices:View {
         self.engine = engine
         self.map = map
         self.canvasWindow = window
+        canvasFrame = layer.convert(layer.bounds,to:window)
         press = origin
         beganAt = touch.timestamp
         return true
     }
     private func matches(_ press:FullscreenBulletPool.CanvasPress,layer:UIView,engine:Transport) -> Bool {
-        self.layer === layer && self.engine === engine && map === engine.bulletHits &&
-            !engine.captionSeekPending &&
-            canvasWindow != nil && layer.window === canvasWindow && view?.window === canvasWindow &&
-            canvasWindow?.windowScene?.activationState == .foregroundActive &&
+        guard let canvasWindow,canvasFrame == layer.convert(layer.bounds,to:canvasWindow) else { return false }
+        return self.layer === layer && self.engine === engine && map === engine.bulletHits &&
+            !engine.captionSeekPending && engine.chapterChrome.canvas(layer.bounds.size).contains(press.point) &&
+            layer.window === canvasWindow && view?.window === canvasWindow &&
+            canvasWindow.windowScene?.activationState == .foregroundActive &&
             press.current(visit:engine.nativeToolVisit,page:engine.poolPage,seek:engine.seekRevision,size:layer.bounds.size)
     }
     private func tracks(_ touches:Set<UITouch>,event:UIEvent) -> Bool {
@@ -1609,7 +1707,8 @@ private struct FullScreenChoices:View {
         let cover = captions?(layer)
         func accepts(_ sample:UITouch) -> Bool {
             let point = sample.location(in:layer)
-            guard sample.timestamp >= beganAt,sample.timestamp-beganAt < 0.42 else { return false }
+            guard sample.timestamp >= beganAt,sample.timestamp-beganAt < 0.42,
+                  engine.chapterChrome.canvas(layer.bounds.size).contains(point) else { return false }
             switch hit {
             case .row:
                 let down = DanmakuInteractionPolicy.RowPress(point:press.point,began:beganAt,size:press.size,seek:press.seek)
@@ -1672,6 +1771,7 @@ private struct FullScreenChoices:View {
         layer = nil
         map = nil
         canvasWindow = nil
+        canvasFrame = nil
         action = nil
         released = false
     }
@@ -1840,16 +1940,18 @@ struct NativePlayer: UIViewControllerRepresentable {
         // entering full screen. Use standalone content views so that UIKit
         // never has to reparent a child controller during the transition.
         private var layers:(UIView & UIContentView)?
+        private let chapterControls = NativeChapterControls()
         private func layerConfiguration() -> some UIContentConfiguration {
             let playback = engine
             let native = tap.view == nil
             let state = bulletHost
             let source = liveSource
             let presentation = hdr
+            let chapters = chapterControls
             let placement = self.placement,controls = captionControls,comments = captionComments
             return UIHostingConfiguration {
                 PlaybackLayers(engine:playback,placement:placement,captionControls:controls,captionComments:comments,
-                    nativeFeedback:native,host:state,liveSource:source,hdr:presentation)
+                    nativeFeedback:native,chapterControls:chapters,host:state,liveSource:source,hdr:presentation)
             }
                 .margins(.all,0)
         }
@@ -2440,7 +2542,8 @@ struct NativePlayer: UIViewControllerRepresentable {
                 return
             }
             let safe = window.bounds.inset(by:window.safeAreaInsets)
-            let player = layer.convert(layer.bounds,to:window).intersection(host.convert(host.bounds,to:window))
+            let surface = layer.convert(layer.bounds,to:window).intersection(host.convert(host.bounds,to:window))
+            let player = layer.convert(engine.chapterChrome.canvas(size),to:window).intersection(surface)
             let visible = player.intersection(safe)
             let row = layer.convert(hit.rect,to:window)
             let point = layer.convert(origin,to:window)
@@ -2476,7 +2579,8 @@ struct NativePlayer: UIViewControllerRepresentable {
                           self.layers === layer,toolbar.superview === host,host.window === window,
                           window.windowScene?.activationState == .foregroundActive,layer.window === window,
                           layer.bounds.size == size,window.bounds.inset(by:window.safeAreaInsets) == safe,
-                          layer.convert(layer.bounds,to:window).intersection(host.convert(host.bounds,to:window)) == player,
+                          layer.convert(layer.bounds,to:window).intersection(host.convert(host.bounds,to:window)) == surface,
+                          layer.convert(self.engine.chapterChrome.canvas(size),to:window).contains(placement.frame),
                           self.full == fullscreen,self.engine.portraitPager == portrait,
                           self.canSelectBullet,!self.bulletHost.background,!self.bulletHost.covered,!self.bulletHost.returning,
                           self.engine.bulletToolbarSource == source,self.engine.bulletHits === map,
@@ -2679,6 +2783,12 @@ struct NativePlayer: UIViewControllerRepresentable {
             box.engine = engine
             box.autoresizingMask = [.flexibleWidth,.flexibleHeight]
             let controls = FullscreenTools(engine:engine)
+            if viewport == nil {
+                chapterControls.visible = true
+                chapterControls.attached = true
+                controls.visibilityChanged = { [weak self] visible in self?.chapterControls.visible = visible }
+                controls.chapterHit = { [weak self] touch in self?.nativeChapterHit(touch) }
+            }
             controls.captionHit = { [weak self] touch in self?.reservesPlayerDrag(touch) == true }
             controls.mount(parent.view,overlay:viewport?.view ?? controller?.contentOverlayView)
             tools = controls
@@ -2691,6 +2801,8 @@ struct NativePlayer: UIViewControllerRepresentable {
             surface = box
         }
         private func leaveFullScreen() {
+            chapterControls.attached = false
+            chapterControls.visible = true
             let current = engine.ownsDisplay(controller)
             if current {
                 engine.customScreen = nil
@@ -2798,6 +2910,12 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
             if !scheduled { engine.finishScreenMove(move); leaveFullScreen() }
         }
+        private func nativeChapterHit(_ touch:UITouch) -> NativeChapterTouch? {
+            guard viewport == nil,chapterControls.attached,!chapterControls.visible,
+                  engine.ownsDisplay(controller),!bulletHost.covered,!bulletHost.background,!bulletHost.returning,
+                  let layer = layers,!subtitleCovers(touch) else { return nil }
+            return NativeChapterTouch(touch,in:layer,engine:engine)
+        }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
             let observingCanvas = gestureRecognizer === canvasTap || gestureRecognizer === canvasDouble
             if observingCanvas,gestureRecognizer.numberOfTouches > 0 {
@@ -2812,7 +2930,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 hotTap.cancelCapture()
                 return false
             }
-            if isSpeedGuideTouch(touch) { return false }
+            if isSpeedGuideTouch(touch) || nativeChapterHit(touch) != nil { return false }
             if gestureRecognizer === inlineHold && gestureRecognizer.numberOfTouches > 0 {
                 // The native host has no PlayerContacts to cancel on a second finger.
                 stopInlineHold()
