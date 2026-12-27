@@ -125,7 +125,8 @@ import SwiftUI
         guard let store = try? read(scope),let slot = store.selected,let host = slot.url?.host else { return nil }
         return Destination(host:host,model:slot.model,revision:store.revision)
     }
-    static func answer(scope:HistoryScope,messages:[CompanionModelMessage],expected:UUID) async throws -> String {
+    static func answer(scope:HistoryScope,messages:[CompanionModelMessage],expected:UUID,
+                       onText:(@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
         try Task.checkCancellation()
         let store = try read(scope)
         guard expected == store.revision else { throw Failure("服务商设置已变更，请重新确认后发送") }
@@ -134,15 +135,21 @@ import SwiftUI
         var request = URLRequest(url:target,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:90)
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false
-        request.httpBody = try Policy.body(model:slot.model,messages:messages,provider:store.active ?? "自定义",
-                                           endpoint:target,generation:store.generation ?? .init())
+        let body = try Policy.body(model:slot.model,messages:messages,provider:store.active ?? "自定义",
+                                   endpoint:target,generation:store.generation ?? .init())
+        request.httpBody = try CompanionStreamPolicy.streamingBody(body)
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        request.setValue("application/json, text/event-stream",forHTTPHeaderField:"Accept")
+        request.setValue("text/event-stream, application/json",forHTTPHeaderField:"Accept")
         request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
         request.setValue("no-store",forHTTPHeaderField:"Cache-Control")
         authorize(&request,key:slot.key)
         do {
-            let value = try await send(request)
+            let value = try await send(request,key:slot.key,preview:onText != nil) { text in
+                try Task.checkCancellation()
+                guard try read(scope).revision == expected else { throw Failure("模型设置已更改，本次回答已取消") }
+                onText?(text)
+                try Task.checkCancellation()
+            }
             try Task.checkCancellation()
             guard try read(scope).revision == store.revision else { throw Failure("模型设置已更改，本次回答已取消") }
             guard !value.contains(slot.key) else { throw Failure("回答可能含有密钥，已隐藏") }
@@ -198,14 +205,39 @@ import SwiftUI
         }
     }
     private nonisolated static func listedModels(_ request:URLRequest) async throws -> [CompanionListedModel] {
-        let data = try await readResponse(request)
-        return try CompanionListedModel.decode(data)
+        try await readResponse(request) { bytes,limit in
+            var data = Data()
+            for try await byte in bytes {
+                if data.count % 1024 == 0 { try Task.checkCancellation() }
+                guard data.count < limit else { throw Failure("模型响应过大，请缩短提问后再试") }
+                data.append(byte)
+            }
+            try Task.checkCancellation()
+            return try CompanionListedModel.decode(data)
+        }
     }
-    private nonisolated static func send(_ request:URLRequest) async throws -> String {
-        let data = try await readResponse(request)
-        return try Policy.response(data)
+    private nonisolated static func send(_ request:URLRequest,key:String,preview:Bool,
+                                         publish:@MainActor @Sendable (String) throws -> Void) async throws -> String {
+        // A JSON response is another encoding of this one call. Never replay a billable POST.
+        try await readResponse(request) { bytes,limit in
+            var stream = CompanionStreamPolicy()
+            for try await byte in bytes {
+                if stream.count % 1024 == 0 { try Task.checkCancellation() }
+                guard stream.count < limit else { throw Failure("模型响应过大，请缩短提问后再试") }
+                let changed = try stream.feed(byte)
+                if stream.ended { break }
+                if changed,preview,let text = try stream.preview(key:key,at:ProcessInfo.processInfo.systemUptime) {
+                    try await publish(text)
+                }
+            }
+            try Task.checkCancellation()
+            let result = try stream.finish(key:key)
+            if preview,result != stream.published { try await publish(result) }
+            return result
+        }
     }
-    private nonisolated static func readResponse(_ request:URLRequest) async throws -> Data {
+    private nonisolated static func readResponse<T:Sendable>(_ request:URLRequest,
+        consume:@Sendable (URLSession.AsyncBytes,Int) async throws -> T) async throws -> T {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
@@ -215,8 +247,15 @@ import SwiftUI
         config.timeoutIntervalForResource = 180
         let client = URLSession(configuration:config)
         defer { client.invalidateAndCancel() }
-        try Task.checkCancellation()
-        let (bytes,raw) = try await client.bytes(for:request,delegate:NoExternalRedirect())
+        return try await withTaskCancellationHandler(operation:{
+            try Task.checkCancellation()
+            let (bytes,raw) = try await client.bytes(for:request,delegate:NoExternalRedirect())
+            try Task.checkCancellation()
+            let limit = try responseLimit(request,raw)
+            return try await consume(bytes,limit)
+        },onCancel:{ client.invalidateAndCancel() })
+    }
+    private nonisolated static func responseLimit(_ request:URLRequest,_ raw:URLResponse) throws -> Int {
         guard let http = raw as? HTTPURLResponse else { throw Failure("伴读服务响应异常") }
         switch http.statusCode {
         case 200..<300:break
@@ -232,14 +271,7 @@ import SwiftUI
             (http.mimeType == "application/json" ? Policy.maxEventBytes : Policy.maxStreamBytes)
         let oversized = Failure("模型响应过大，请缩短提问后再试")
         guard http.expectedContentLength <= Int64(limit) else { throw oversized }
-        var data = Data()
-        for try await byte in bytes {
-            if data.count % 1024 == 0 { try Task.checkCancellation() }
-            guard data.count < limit else { throw oversized }
-            data.append(byte)
-        }
-        try Task.checkCancellation()
-        return data
+        return limit
     }
 }
 

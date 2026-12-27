@@ -3268,5 +3268,13 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/AiSkillSettingsComponents.kt",
     "app/src/test/java/com/android/purebilibili/core/ai/AiSkillAndCapabilitiesTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
+  ],
+  "CompanionModel.swift CompanionStreamPolicy.swift VideoCompanion.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiModelProtocol.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiModelConfigStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatSheet.kt",
+    "app/src/test/java/com/android/purebilibili/feature/settings/SettingsAssistantProtocolTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
   ]
 }

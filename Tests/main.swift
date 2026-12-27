@@ -15740,5 +15740,76 @@ func checkCompanionSkills98x() {
 }
 checkCompanionSkills98x()
 
+
+
+private func checkCompanionStreaming() throws {
+    typealias Stream = CompanionStreamPolicy
+    typealias Policy = CompanionModelPolicy
+    let key = "fixture-secret"
+    func decode(_ wire:String) -> String? {
+        var stream = Stream()
+        do {
+            for byte in wire.utf8 { _ = try stream.feed(byte) }
+            return try stream.finish(key:key)
+        } catch { return nil }
+    }
+    let request = try Policy.body(model:"gpt-5-mini",messages:[.init(role:"user",content:"你好")],
+                                  maxTokens:63,generation:.init(effort:.medium))
+    let body = try JSONSerialization.jsonObject(with:Stream.streamingBody(request)) as? [String:Any]
+    check(body?["stream"] as? Bool == true && body?["max_completion_tokens"] as? Int == 63 &&
+          body?["reasoning_effort"] as? String == "medium" &&
+          (body?["messages"] as? [[String:String]])?.last?["content"] == "你好",
+          "companion streaming preserves generation settings and request messages")
+    let images = #"{"messages":[{"content":[{"type":"image_url","image_url":{"url":"fixture"}}]}]}"#
+    let mixed = try JSONSerialization.jsonObject(with:Stream.streamingBody(Data(images.utf8))) as? [String:Any]
+    let parts = (mixed?["messages"] as? [[String:Any]])?.last?["content"] as? [[String:Any]]
+    check((parts?.last?["image_url"] as? [String:String])?["url"] == "fixture",
+          "companion streaming preserves nested image parts")
+    let first = #"data: {"choices":[{"delta":{"content":"你好🔵"}}]}"# + "\r\n\r\n"
+    let second = #"data: {"choices":[{"delta":{},"message":{"content":"世界"}}]}"# + "\n\n"
+    let usage = #"data: {"choices":[],"usage":{"total_tokens":6}}"# + "\n\n"
+    let done = "data: [DONE]"
+    let reasoning = #"data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}"# + "\n\n"
+    let multiline = "data: {\"choices\":\r\ndata: [{\"delta\":{\"content\":\"首段\"}}]}\r\n\r\n"
+    let response = "\u{FEFF}: keep-alive\r\n\r\n" + reasoning + multiline + first + usage + second + done
+    check(decode(response) == "首段你好🔵世界","companion keepalive, multiline SSE, reasoning isolation and final unterminated DONE")
+    let filtered = #"data: {"choices":[{"finish_reason":"content_filter"}]}"#
+    let stop = #"data: {"choices":[{"finish_reason":"stop"}]}"#
+    check(decode(first + filtered)?.contains("服务商已过滤") == true &&
+          decode(first + stop + "\r\r" + second) == "你好🔵",
+          "companion terminal reason closes the current stream without accepting trailing events")
+    let plain = #"{"choices":[{"message":{"content":[{"type":"reasoning","text":"hidden"},{"type":"output_text","text":"摘要"}]},"finish_reason":"length"}]}"#
+    check(decode("\u{FEFF}\n  " + plain.replacingOccurrences(of:"[{",with:"[\n{")) == "摘要\n\n（回答达到模型长度限制）",
+          "companion accepts one JSON reply without replaying the question")
+    check(decode(first) == nil && decode(done) == nil && decode(first + "data: broken\n\n" + done) == nil &&
+          decode(first + #"data: {"error":{"message":"hidden"}}"# + "\n\n" + done) == nil,
+          "companion refuses interrupted, empty, malformed or failed responses")
+    check(decode(first + #"data: {"choices":[{"delta":{"tool_calls":[{}]}}]}"# + "\n\n" + done) == nil &&
+          decode(first.replacingOccurrences(of:"你好🔵",with:"<think>hidden") + done) == nil &&
+          decode(first.replacingOccurrences(of:"你好🔵",with:"cookie: fixture") + done) == nil,
+          "companion streaming drops provider tools, control text and credential echoes")
+    check(decode(String(repeating:"a",count:Policy.maxEventBytes + 1)) == nil &&
+          decode(first.replacingOccurrences(of:"你好🔵",with:String(repeating:"🔵",count:1 + Policy.maxAnswer/2)) + done) == nil,
+          "companion enforces event bytes and UTF-16 answer limits")
+    var stream = Stream()
+    for byte in first.utf8 { _ = try stream.feed(byte) }
+    let initial = try stream.preview(key:key,at:0)
+    for byte in second.utf8 { _ = try stream.feed(byte) }
+    let suppressed = try stream.preview(key:key,at:0.01)
+    let cumulative = try stream.preview(key:key,at:0.025)
+    for byte in (second + done).utf8 { _ = try stream.feed(byte) }
+    let last = try stream.finish(key:key)
+    check(initial == "你好🔵" && suppressed == nil && cumulative == "你好🔵世界" &&
+          stream.published == cumulative && last == "你好🔵世界世界",
+          "companion throttles cumulative snapshots while retaining unpublished terminal text")
+    var split = Stream()
+    for byte in first.replacingOccurrences(of:"你好🔵",with:"fixture-").utf8 { _ = try split.feed(byte) }
+    let held = try split.preview(key:key,at:0)
+    for byte in (first.replacingOccurrences(of:"你好🔵",with:"secret") + done).utf8 { _ = try split.feed(byte) }
+    let hidden = try? split.finish(key:key)
+    check(held == nil && hidden == nil,"companion never previews an active key split between deltas")
+}
+try checkCompanionStreaming()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

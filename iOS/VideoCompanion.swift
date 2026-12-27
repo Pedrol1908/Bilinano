@@ -67,6 +67,7 @@ import AVFoundation
         runner?.cancel()
         runner = nil
         if let id = currentTurn,let index = turns.firstIndex(where:{ $0.id == id }) {
+            turns[index].answer = ""
             turns[index].status = .stopped
         }
         currentTurn = nil
@@ -137,7 +138,13 @@ import AVFoundation
             guard authorized(),self.visit?.id == visit.id else { self.forget(); return }
             do {
                 let value = try await CompanionModel.answer(scope:visit.scope,messages:request,
-                                                           expected:destination.revision)
+                                                           expected:destination.revision) { [weak self] partial in
+                    guard let self,!Task.isCancelled,self.currentTurn == turn.id,
+                          self.visit?.id == visit.id,self.destination == destination,authorized(),
+                          let index = self.turns.firstIndex(where:{ $0.id == turn.id }),
+                          self.turns[index].status == .pending else { return }
+                    self.turns[index].answer = partial
+                }
                 try Task.checkCancellation()
                 guard self.currentTurn == turn.id,self.visit?.id == visit.id,authorized(),
                       let index = self.turns.firstIndex(where:{ $0.id == turn.id }) else { return }
@@ -147,6 +154,7 @@ import AVFoundation
                 guard self.currentTurn == turn.id,self.visit?.id == visit.id,!Task.isCancelled,
                       let index = self.turns.firstIndex(where:{ $0.id == turn.id }) else { return }
                 guard authorized() else { self.forget(); return }
+                self.turns[index].answer = ""
                 self.turns[index].status = .failed
                 self.message = (error as? Failure)?.message ?? "伴读请求未完成，请稍后再试。"
                 self.refreshModel()
@@ -321,7 +329,11 @@ struct VideoCompanionSheet:View {
                 Label(name,systemImage:"wand.and.stars").font(.caption).foregroundStyle(.secondary)
             }
             switch turn.status {
-            case .pending: ProgressView("正在生成回答")
+            case .pending:
+                if !turn.answer.isEmpty {
+                    Text(verbatim:turn.answer).lineSpacing(3)
+                }
+                ProgressView("正在生成回答").controlSize(.small)
             case .failed,.stopped:
                 HStack {
                     Text(turn.status == .stopped ? "已停止生成" : "生成失败")

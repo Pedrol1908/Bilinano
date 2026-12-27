@@ -926,6 +926,7 @@
     "app/src/test/java/com/android/purebilibili/feature/settings/AiReasoningAndIntelligentUiTest.kt": "066cd15354e74b8fb4eabd7b0fec7d9bbd3fb9ba5b485f2846b045e33e7c1c7a",
     "app/src/test/java/com/android/purebilibili/feature/settings/PlaybackConsolidatedPolicyTest.kt": "0b70b74f6bd407ab0512700eae70e852b41eae659feb78570a652de9e1f66220",
     "app/src/test/java/com/android/purebilibili/feature/settings/PlaybackSettingsSelectionPolicyTest.kt": "fef3694c9c07be85ecf85d6ad4d6fe222a0c0e0dbb8ab4df1c866ae6b19e2c60",
+    "app/src/test/java/com/android/purebilibili/feature/settings/SettingsAssistantProtocolTest.kt": "726ea98414a9234f4a193b86efd6d008e2ae66d333cd8a068bfd02d234f4d04d",
     "app/src/test/java/com/android/purebilibili/feature/share/ContentSharePolicyTest.kt": "92aa2f0d9a14bdf3a068cf73515183a4e37c9146f0325a052a1260cfe581587c",
     "app/src/test/java/com/android/purebilibili/feature/space/SpaceLoadPolicyTest.kt": "62a859ffde3d21f1727f232228bb2e08c69f3ded71a24b04786117e825e82fb3",
     "app/src/test/java/com/android/purebilibili/feature/space/SpaceVideoPagingSourceTest.kt": "00f027f7f852aabdccb0841e44f758f93ffc1bcbd007ffdfced5d57e50204c8f",
