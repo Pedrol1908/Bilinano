@@ -2,6 +2,131 @@
 import Foundation
 import Compression
 
+// Android picks the font by fullscreen state and the other scoped
+// values by window direction. A video rectangle is not the window.
+struct LiveBulletStyle:Equatable,Sendable {
+    var fullscreen = false
+    var scale = 1.0
+    var opacity = 0.9
+    var speed = 1.0
+    var duration = DanmakuFlow.defaultScroll
+    var pinned = DanmakuFlow.defaultPinned
+    var fixed = false
+    var moving = false
+    var massive = false
+    var hideScroll = false
+    var hideTop = false
+    var hideBottom = false
+    var hideColor = false
+    var area = 1.0
+    var spacing = 1.2
+
+    static func clamp(_ value:Double,_ range:ClosedRange<Double>,fallback:Double) -> Double {
+        value.isFinite ? min(range.upperBound,max(range.lowerBound,value)) : fallback
+    }
+    var font:Double { (fullscreen ? 18 : 15) * Self.clamp(scale,0.5...2.5,fallback:1) }
+    var line:Double { font * Self.clamp(spacing,1...3,fallback:1.2) }
+    var share:Double { Self.clamp(area,0.25...1,fallback:1) }
+    func flow(displayScale:Double) -> DanmakuFlow {
+        DanmakuFlow(duration:duration,pinnedDuration:pinned,speedFactor:speed,
+                    fixedVelocity:fixed,staticToScroll:moving,displayScale:displayScale)
+    }
+    func lanes(height:Double,stroke:Double,density:Double) -> Int {
+        // Inputs are points. The upstream estimator adds 12 physical pixels.
+        let visible = height * share
+        guard visible.isFinite,visible >= line else { return 0 }
+        let factor = density.isFinite && density > 0 ? density : 1
+        let estimate = (font + DanmakuContrast.width(stroke) + 12/factor) * (line/font)
+        let minimum = share <= 0.25 ? 2 : share <= 0.5 ? 3 : share <= 0.75 ? 5 : 6
+        // The room holds at most 120 events. More empty lanes have no effect.
+        let estimated = max(minimum,Int(min(120,visible/estimate)))
+        let requested = massive ? min(40,estimated*2) : estimated
+        return min(requested,Int(min(120,visible/line)))
+    }
+}
+
+struct LiveBulletProfiles:RawRepresentable,Equatable,Sendable {
+    static let key = "liveDanmakuProfiles"
+    struct Slot:Codable,Equatable,Sendable {
+        var scale:Double?
+        var opacity:Double?
+        var speed:Double?
+        var duration:Double?
+        var pinned:Double?
+        var fixed:Bool?
+        var moving:Bool?
+        var massive:Bool?
+        var hideScroll:Bool?
+        var hideTop:Bool?
+        var hideBottom:Bool?
+        var hideColor:Bool?
+        mutating func sanitize() {
+            scale = scale.map { LiveBulletStyle.clamp($0,0.5...2.5,fallback:1) }
+            opacity = opacity.map { LiveBulletStyle.clamp($0,0...1,fallback:0.8) }
+            speed = speed.map(DanmakuFlow.factor)
+            duration = duration.map { LiveBulletStyle.clamp($0,1...50,fallback:8) }
+            pinned = pinned.map { LiveBulletStyle.clamp($0,1...50,fallback:4) }
+        }
+    }
+    var portrait = Slot()
+    var landscape = Slot()
+    init() {}
+    init?(rawValue:String) {
+        guard rawValue.utf8.count <= 8192,
+              let slots = try? JSONDecoder().decode([Slot].self,from:Data(rawValue.utf8)),slots.count == 2
+        else { return nil }
+        portrait = slots[0]
+        landscape = slots[1]
+        portrait.sanitize()
+        landscape.sanitize()
+    }
+    var rawValue:String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var slots = [portrait,landscape]
+        slots[0].sanitize()
+        slots[1].sanitize()
+        guard let data = try? encoder.encode(slots) else { return "[{},{}]" }
+        return String(decoding:data,as:UTF8.self)
+    }
+    func resolve(wide:Bool,full:Bool,legacy:LiveBulletStyle) -> LiveBulletStyle {
+        let current = wide ? landscape : portrait
+        let other = wide ? portrait : landscape
+        let font = full ? landscape : portrait
+        let opposite = full ? portrait : landscape
+        var output = legacy
+        output.fullscreen = full
+        output.scale = LiveBulletStyle.clamp(font.scale ?? opposite.scale ?? legacy.scale,0.5...2.5,fallback:1)
+        output.opacity = LiveBulletStyle.clamp(current.opacity ?? other.opacity ?? legacy.opacity,0...1,fallback:0.8)
+        output.speed = DanmakuFlow.factor(current.speed ?? legacy.speed)
+        output.duration = LiveBulletStyle.clamp(current.duration ?? legacy.duration,1...50,fallback:8)
+        output.pinned = LiveBulletStyle.clamp(current.pinned ?? legacy.pinned,1...50,fallback:4)
+        output.fixed = current.fixed ?? legacy.fixed
+        output.moving = current.moving ?? legacy.moving
+        output.massive = current.massive ?? legacy.massive
+        output.hideScroll = current.hideScroll ?? legacy.hideScroll
+        output.hideTop = current.hideTop ?? legacy.hideTop
+        output.hideBottom = current.hideBottom ?? legacy.hideBottom
+        output.hideColor = current.hideColor ?? legacy.hideColor
+        output.spacing = LiveBulletStyle.clamp(legacy.spacing,1...3,fallback:1.2)
+        output.area = legacy.share
+        return output
+    }
+    mutating func setScale(_ value:Double,full:Bool,legacy:LiveBulletStyle) {
+        // Freeze the other font's inherited value in the same write. Without
+        // this, a first fullscreen edit would silently rescale inline playback.
+        let preserved = resolve(wide:!full,full:!full,legacy:legacy).scale
+        let next = LiveBulletStyle.clamp(value,0.5...2.5,fallback:1)
+        if full {
+            if portrait.scale == nil { portrait.scale = preserved }
+            landscape.scale = next
+        } else {
+            if landscape.scale == nil { landscape.scale = preserved }
+            portrait.scale = next
+        }
+    }
+}
+
 struct LivePacket {
     let op:Int
     let body:Data

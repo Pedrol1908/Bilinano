@@ -914,6 +914,7 @@
     "app/src/test/java/com/android/purebilibili/feature/dynamic/components/DynamicRichTextPolicyTest.kt": "9cc3288581b40ef56d8bc0c54a64919548de47d493d9e41f24be4d637eff5417",
     "app/src/test/java/com/android/purebilibili/feature/home/components/ScrollCompactNavigationPolicyTest.kt": "bd7fb0793b483fb6843312a6dcb21db8e34ee246fc3fb979cb3c1e853cf26809",
     "app/src/test/java/com/android/purebilibili/feature/home/components/cards/VideoCardScrollLiteVisualPolicyTest.kt": "3838cdbd029467d4e578f49017ce139f0a4a5ab738ec9b2ae03bd72913efc354",
+    "app/src/test/java/com/android/purebilibili/feature/live/LiveDanmakuSettingsPolicyTest.kt": "2b087a51d95ea21dd24c5b43a566abd70840b0e57655d6545787d5c95990e9c6",
     "app/src/test/java/com/android/purebilibili/feature/live/LivePlayerPipPolicyTest.kt": "a23dc6c3942f092394f08adc729186aefa983582626e78958acc2c7686d54acb",
     "app/src/test/java/com/android/purebilibili/feature/live/LiveRealtimeMessagePolicyTest.kt": "e5a7b7dfbaf2c7afbd8933007b01fbf3ef8321cea03c81ba8f8803f95584160b",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRangeRequestTest.kt": "1da76dd4a54fea7b496603146df7f498d259ff42d40d1a60c83f26623c243ad0",

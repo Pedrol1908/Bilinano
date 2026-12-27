@@ -26,6 +26,7 @@ struct DanmakuContrast:Equatable,Sendable {
         case "dmTextColor":suffix = "text_color"
         case "dmFontWeight":suffix = "font_weight"
         case "dmStrokeWidth":suffix = "stroke_width"
+        case "dmLineHeight":suffix = "line_height"
         case "dmDarkBgAdaptiveStroke":return "danmaku_dark_bg_adaptive_stroke"
         default:return key
         }

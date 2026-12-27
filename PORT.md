@@ -283,6 +283,8 @@
 
 - 按 701 的 BpxSandboxRuntime 识别同一份本机扩展的 player.track 与 player.control。分别选择函数、裁剪输入、限制时长和处理结果。安装时默认关闭，不支持联网、持久化或其他挂载，未编译或实际加载扩展。
 
+- 根据 LiveRoomPreferences 及 DanmakuSettingsStore 区分播放窗口方向和全屏状态。文字颜色、描边、行高和区域共用。未设置的直播参数沿用现有偏好，不改普通视频全局参数。未编译或直播实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

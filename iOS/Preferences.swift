@@ -27,7 +27,7 @@ enum ConfigProfile {
         "playback":["storyDirectPortrait","storyOnlyVertical","storyVerticalRatio","quality",PlaybackQualityMode.mobileKey,PlaybackQualityMode.autoKey,PlaybackQualityMode.saverKey,"firstCodec","secondCodec","defaultAudio","autoplay",BluetoothPlaybackResume.key,MediaButtonMode.key,PlayerRouteAudioPolicy.key,StereoPCM.Mode.monoKey,StereoPCM.Mode.normalizeKey,PlaybackSoundPreset.key,PlayerEnhancement.key,PlayerEnhancement.pluginKey,"weakPlaybackPrompt",PlaybackIssuePolicy.key,QualitySwitchFailure.enabledKey,QualitySwitchFailure.onceKey,"listenVideoAutoResume",ListenOrderPolicy.rememberKey,"skipOpEd","completionChoice","continueParts","continueList","prefetchVideo","showOnlineCount","videoDetailShowOwnerFollow",VideoPreviewDrag.key,"videoInfoDefaultExpanded","videoDetailBGM","video_argue_msg_shown","playerGlass","videoAmbient","videoAmbientStrength","videoAmbientSaving",OfficialVibration.master,OfficialVibration.enabled,"screenDrags","collectionSwipeSwitchEnabled","centerSwipeToFullscreenEnabled","portraitSwipeToFullscreenEnabled","portraitSwipeDownMinimizeEnabled","fullscreenGestureReverse","videoPageStoryEnabled","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback",SpeedHint.hiddenKey,SpeedHint.scaleKey,SpeedHint.alphaKey,SpeedLockGuide.closeKey,SpeedLockGuide.shownKey,"initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember",PlaybackResumeNoticePolicy.key,"keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","doubleTapForwardSeconds","doubleTapBackwardSeconds","chapterPosition","speedGesture","pointerControl","wideSidePanel","tabletCommentPanelWidth","tabletCommentsFirst","videoFreeDragReturn","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion",PlayerRotation.enabledKey,PlayerRotation.holdKey,PlayerRotation.sensitivityKey,"landscapeBackShowsComments",FullscreenMenu.key,"hideCenterPlayback","bottomProgressBehavior","playerControlsTimeout","playerCollapseMode","pauseOnPlayerCollapse","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit",PlaybackAudioFocus.key,AudioBarPolicy.enabledKey,AudioBarPolicy.opensAudioKey,AudioBarPolicy.closeKey,BpxControl.Study.key,BpxControl.Study.skipKey,BpxControl.Study.rateKey,"nextVideoPrompt",RelatedVisibility.key,"playerDrawerHint","continueRelated"] + PlayerHeaderItem.allCases.map(\.rawValue),
         "subtitles":[CaptionPlacementPolicy.lockKey,CaptionPlacementPolicy.normalKey,CaptionPlacementPolicy.portraitKey,"captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords",CaptionPalette.textKey,CaptionPalette.strokeKey],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmFontWeight","dmDuration","dmArea",
-            "dmTextColor","dmStrokeWidth","dmDarkBgAdaptiveStroke",
+            "dmTextColor","dmStrokeWidth","dmDarkBgAdaptiveStroke","dmLineHeight","liveDanmaku",LiveBulletProfiles.key,
             "dmMerge","dmWindow","dmCount","dmSuppress","dmWeight","dmAdvanced","dmInteractiveCommands","dmOffset","dmTap","dmHotBar",
             "dmSpeed","dmStaticDuration","dmFixedVelocity","dmStaticToScroll","dmRefreshMode","dmPortraitArea","dmOfficialMask"],
         "comments":["commentPreviewVisible","commentPreviewLimit","subReplyThreadedEnabled","showVideoDetailCommentCount","videoBackToTop"],
@@ -63,7 +63,13 @@ enum ConfigProfile {
                 let source = section == "danmaku" ? DanmakuContrast.preference(key,exists:{ group[$0].exists }) : key
                 guard group[source].exists else { continue }
                 let raw = group[source]
-                if key == "dmTextColor" {
+                if key == LiveBulletProfiles.key {
+                    if let text = group.valueMap?[key] as? String,let profiles = LiveBulletProfiles(rawValue:text) {
+                        values[key] = profiles.rawValue
+                    }
+                } else if key == "dmLineHeight" {
+                    if let height = Double(raw.text),height.isFinite { values[key] = min(3,max(1,height)) }
+                } else if key == "dmTextColor" {
                     if let n = Int(raw.text),let value = DanmakuContrast.normalize(n) { values[key] = value }
                 } else if key == "dmStrokeWidth" {
                     if let n = Double(raw.text),n.isFinite { values[key] = DanmakuContrast.width(n) }

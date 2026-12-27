@@ -16014,5 +16014,57 @@ private func checkLocalPlayerDualMount() {
 }
 checkLocalPlayerDualMount()
 
+
+private func checkLiveBulletProfiles() {
+    let old = LiveBulletStyle(scale:1.25,opacity:0.72,speed:1.1,duration:9,pinned:3,
+                              fixed:true,hideColor:true,area:0.5,spacing:1.4)
+    var settings = LiveBulletProfiles()
+    check(settings.resolve(wide:false,full:false,legacy:old) == old,"unset live profiles inherit the legacy video values")
+    settings.setScale(2.3,full:true,legacy:old)
+    check(settings.portrait.scale == 1.25 && settings.landscape.scale == 2.3,
+          "editing fullscreen scale freezes the other inherited font")
+    settings.setScale(0.7,full:false,legacy:old)
+    settings.portrait.opacity = 0.4
+    settings.portrait.speed = 0.55
+    settings.landscape.moving = true
+    settings.landscape.hideTop = true
+    check(settings.resolve(wide:true,full:false,legacy:old).opacity == 0.4 &&
+          settings.resolve(wide:true,full:false,legacy:old).speed == old.speed,
+          "only opacity and font may inherit the other orientation")
+    settings.landscape.opacity = 0
+    for wide in [false,true] {
+        for full in [false,true] {
+            let value = settings.resolve(wide:wide,full:full,legacy:old)
+            check(value.scale == (full ? 2.3 : 0.7) && value.font == (full ? 18.0 : 15.0)*value.scale &&
+                  value.opacity == (wide ? 0.0 : 0.4) && value.speed == (wide ? old.speed : 0.55),
+                  "live font follows fullscreen state while styles follow window direction")
+            check(value.hideTop == wide && value.moving == wide && value.hideColor && value.fixed &&
+                  value.area == 0.5 && value.spacing == 1.4,"live scoped toggles preserve shared style and legacy filters")
+        }
+    }
+    check(LiveBulletProfiles(rawValue:settings.rawValue) == settings &&
+          LiveBulletProfiles(rawValue:"[]") == nil && LiveBulletProfiles(rawValue:"broken") == nil,
+          "live profile backups require both orientation slots")
+    let rescued = LiveBulletProfiles(rawValue:#"[{"scale":8,"opacity":-3,"speed":0.01},{"pinned":88}]"#)
+    check(rescued?.portrait.scale == 2.5 && rescued?.portrait.opacity == 0 && rescued?.portrait.speed == 0.5 &&
+          rescued?.landscape.pinned == 50,"live profile import normalizes numeric ranges")
+    var area = LiveBulletStyle(fullscreen:true,area:0.25)
+    let quarter = area.lanes(height:360,stroke:1,density:3)
+    area.area = 0.5
+    let half = area.lanes(height:360,stroke:1,density:3)
+    area.area = 1
+    let full = area.lanes(height:360,stroke:1,density:3)
+    check(quarter < half && half < full && Double(quarter)*area.line <= 90 &&
+          area.lanes(height:1,stroke:1,density:3) == 0,"visible live lanes fit the selected portion of the screen")
+    area.massive = true
+    let dense = area.lanes(height:360,stroke:1,density:3)
+    check(dense >= full && dense <= 40 && Double(dense)*area.line <= 360 &&
+          area.lanes(height:100_000,stroke:0,density:3) == 40,"massive live density never exceeds the row or height budget")
+    let keys = Set(["danmaku_portrait_line_height","danmaku_landscape_line_height"])
+    check(DanmakuContrast.preference("dmLineHeight",exists:{ keys.contains($0) }) == "danmaku_landscape_line_height",
+          "shared line height uses the authoritative landscape value before legacy portrait")
+}
+checkLiveBulletProfiles()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

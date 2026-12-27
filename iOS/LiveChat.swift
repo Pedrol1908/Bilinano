@@ -176,7 +176,9 @@ struct LiveMessages: View {
     @State private var sending = false
     @State private var votes = false
     @State private var paused:[LiveLine]?
-    init(chat:LiveChat,owner:Int) {
+    let landscape:Bool
+    init(chat:LiveChat,owner:Int,landscape:Bool = false) {
+        self.landscape = landscape
         self.chat = chat
         _level = AppStorage(wrappedValue:0,"liveLevel-\(owner)")
         _members = AppStorage(wrappedValue:false,"liveMembers-\(owner)")
@@ -216,7 +218,7 @@ struct LiveMessages: View {
                     Text("开启实时直播弹幕后，新的文字消息才会出现在画面中。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                if overlayEnabled { BulletContrastControls(live:true) }
+                if overlayEnabled { LiveBulletControls(landscape:landscape) }
             }
             DisclosureGroup("弹幕过滤") {
                 Stepper("最低等级 \(level)",value:$level,in:0...60)

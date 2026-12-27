@@ -1489,6 +1489,7 @@ struct BulletOverlay: View {
     var videoFlip = VideoFlip()
     var lightBackground = false
     var livePresentation:BulletPresentation? = nil
+    var liveStyle:LiveBulletStyle? = nil
     @AppStorage("dmTextColor") private var configuredColor = DanmakuContrast.original
     @AppStorage("dmDarkBgAdaptiveStroke") private var adaptiveStroke = false
     @AppStorage("dmStrokeWidth") private var strokeWidth = DanmakuContrast.defaultWidth
@@ -1556,9 +1557,10 @@ struct BulletOverlay: View {
         let face = DanmakuTypeface.level(typeWeight)
         let contrast = DanmakuContrast(color:configuredColor,adaptive:livePresentation == nil && adaptiveStroke,
                                        width:strokeWidth,light:lightBackground)
-        let flow = DanmakuFlow(duration:duration,pinnedDuration:pinnedDuration,speedFactor:speedFactor,
-            fixedVelocity:fixedVelocity,staticToScroll:staticToScroll,displayScale:Double(displayScale),
-            playbackRate:playbackRate)
+        let flow = liveStyle?.flow(displayScale:Double(displayScale)) ??
+            DanmakuFlow(duration:duration,pinnedDuration:pinnedDuration,speedFactor:speedFactor,
+                fixedVelocity:fixedVelocity,staticToScroll:staticToScroll,displayScale:Double(displayScale),
+                playbackRate:playbackRate)
         // Capture this frame's order here, before Canvas schedules drawing.
         let portraitMode = portraitArea
         let issued = DispatchTime.now().uptimeNanoseconds
@@ -1599,7 +1601,7 @@ struct BulletOverlay: View {
             }
         }
         .onDisappear { hotCounts.clear(); releaseHits(); releaseTimeline() }
-        .opacity(opacity).allowsHitTesting(false).accessibilityHidden(true)
+        .opacity(liveStyle?.opacity ?? opacity).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func draw(_ timeline:BulletPresentation,hot:HotDanmakuBar.Settings?,issued:UInt64,in context:inout GraphicsContext,size:CGSize,
@@ -1624,13 +1626,25 @@ struct BulletOverlay: View {
             hits?.publishHot(bar.hits,at:clock.media,revision:timeline.revision,size:size,owner:hotOwner,issued:issued)
         }
         visibleCount += bar.layout.entries.count
-        let band = BulletChrome.Band(top:available.top+bar.slot,bottom:available.bottom)
-        let share = livePresentation != nil ? LiveBulletSource.area(area) : (region?.fill == true ? 1.0 : max(0.2,min(area,1.0)))
-        let lanes = max(1,min(10,Int(band.height * share / (25*fontScale)) - 1))
+        let sourceBand = BulletChrome.Band(top:available.top+bar.slot,bottom:available.bottom)
+        let band:BulletChrome.Band
+        let lanes:Int
+        if let liveStyle {
+            band = BulletChrome.Band(top:sourceBand.top,bottom:sourceBand.top+sourceBand.height*liveStyle.share)
+            lanes = liveStyle.lanes(height:sourceBand.height,stroke:contrast.width,density:Double(displayScale))
+            guard lanes > 0 else { return }
+        } else {
+            band = sourceBand
+            let share = region?.fill == true ? 1.0 : max(0.2,min(area,1.0))
+            lanes = max(1,min(10,Int(band.height * share / (25*fontScale)) - 1))
+        }
         var occupied = Array(repeating:DanmakuLane(),count:lanes)
         var fixed = [4: -1.0,5: -1.0]
         var drawn:[BulletHitMap.Hit] = []
         var standard = context
+        if liveStyle != nil {
+            standard.clip(to:Path(CGRect(x:0,y:band.top,width:size.width,height:band.height)))
+        }
         if let region { standard.clip(to:Path(region.rect)) }
         let placement = officialMask?.placed(in:portraitFrame?.video ?? videoBounds,flip:videoFlip)
         if let mask = placement {
@@ -1666,8 +1680,8 @@ struct BulletOverlay: View {
         let normal = DanmakuTypeface.weight(face)
         let emphasized = DanmakuTypeface.weight(max(8,face)) // preserve plugin emphasis
         func styled(_ row:Bullet) -> Text {
-            Text(verbatim:row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
-                weight:row.bold ? emphasized : normal))
+            let size = liveStyle?.font ?? (Double(row.size) * 0.63 * fontScale)
+            return Text(verbatim:row.text).font(.system(size:CGFloat(size),weight:row.bold ? emphasized : normal))
         }
         func paintText(_ row:Bullet,_ text:GraphicsContext.ResolvedText,at center:CGPoint,width:CGFloat) {
             let ink = palette.ink(row.color)
@@ -1705,7 +1719,10 @@ struct BulletOverlay: View {
             let center:CGPoint
             if pinned {
                 fixed[row.mode] = row.start + timing.pinned
-                let wanted = row.mode == 4 ? band.bottom-32 : band.top+16
+                let wanted:Double
+                if let liveStyle {
+                    wanted = row.mode == 4 ? band.bottom-liveStyle.line/2 : band.top+liveStyle.line/2
+                } else { wanted = row.mode == 4 ? band.bottom-32 : band.top+16 }
                 guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
                 center = CGPoint(x:bounds.midX,y:y)
             } else {
@@ -1716,7 +1733,8 @@ struct BulletOverlay: View {
                 occupied[lane] = DanmakuLane(start:row.start,width:width,reverse:backwards)
                 let distance = bounds.width + metrics.width
                 let x = bounds.width + metrics.width/2 - distance * CGFloat(progress)
-                let wanted = band.top + Double(lane+1) * 23 * fontScale
+                let wanted = band.top + (liveStyle.map { (Double(lane)+0.5) * $0.line } ??
+                    (Double(lane+1) * 23 * fontScale))
                 guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
                 center = CGPoint(x:row.mode == 6 ? bounds.maxX-x : bounds.minX+x,y:y)
             }
@@ -4353,7 +4371,7 @@ struct DetailPlayer: View {
                 NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded,portraitAction:portraitAction,
                              liveSource:engine.live && entry.kind == .live && realtime && phase == .active &&
                                 !library.privacy.locked && engine.seat.detail == token
-                                ? LiveBulletSource(chat:chat,scope:library.historyScope,room:entry.room) : nil,
+                                ? LiveBulletSource(chat:chat,scope:library.historyScope,room:entry.room,landscape:landscapeBounds) : nil,
                              bulletHost:BulletHostState(covered:covered,background:phase == .background,
                                                        dragging:returningVideo,removing:leavingDetail),
                              windowSwipe:windowGesture(landscape:landscape,covered:covered),windowMove:windowMove,
@@ -4565,7 +4583,7 @@ struct DetailPlayer: View {
                       systemImage:"arrow.triangle.branch")
             }.disabled(!engine.canPresentStory)
         }
-        if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0).id(library.historyScope) }
+        if engine.live { LiveMessages(chat:chat,owner:library.account?.id ?? 0,landscape:landscapeBounds).id(library.historyScope) }
         if engine.offline { partList }
         if !engine.live && !engine.offline {
             if entry.episode == 0 { actionBar }

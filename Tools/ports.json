@@ -3327,5 +3327,17 @@
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibilityTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/BpxPlayerTrackMergePolicyTest.kt"
+  ],
+  "LiveProtocol.swift LiveBulletDisplay.swift PlaybackUI.swift LiveChat.swift Preferences.swift DanmakuColorPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuSettingsPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuConfig.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/danmaku/DanmakuSettingsStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LivePlayerScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuSettingsPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveRoomPreferences.kt",
+    "app/src/main/java/com/android/purebilibili/feature/live/LiveDanmakuAdvancedSettings.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/LiveDanmakuRenderPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/live/LiveDanmakuSettingsPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/LiveDanmakuRenderPolicyTest.kt"
   ]
 }
