@@ -433,6 +433,8 @@
 
 - 按 SsdpCastClient.cast 和 refreshPlaybackState 对同一设备的发现别名去重，在首次投送、重投和换机提交前重新读取设备描述。旧电视不返回 TrackURI 时手动控制前再次判断设备。换机时读取原电视的实际媒体、播放状态和进度，未确认时不向新电视投送。
 
+- 移植 PagesSelector 和 CollectionRow，按 CID 定位当前分 P，保留真实 P 号、播放指示与取消切换。列表显示顺序与播放顺序分开保存。合集显示封面与发布时间，忽略无效子页。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

@@ -239,6 +239,7 @@ struct EpisodeGuide:Sendable {
         var parentID:String?
         var partTitle = ""
         var outerDuration = 0
+        var publishedAt = 0
         var anchor:String { parentID ?? id }
         fileprivate var publication:Int { item.date > 0 ? item.date : Int.max }
         func matches(_ query:String) -> Bool {
@@ -385,9 +386,9 @@ struct EpisodeGuide:Sendable {
                 item.duration = p.duration
                 item.progress = 0
                 item.viewedAt = 0
-                let label = "P\(p.number > 0 ? p.number : index + 1)"
-                let title = p.title.hasPrefix(label + " ") ? String(p.title.dropFirst(label.count)).trimmed : p.title
-                return Row(id:"p-\(p.id)",number:label,title:title.or("第\(index+1)P"),cover:p.cover,item:item,part:true)
+                let preview = EpisodeSheetPolicy.Preview(p,index:index)
+                return Row(id:"p-\(p.id)",number:"P\(preview.number)",title:preview.title,
+                           cover:p.cover,item:item,part:true)
             }
             groups.append(Group(id:-1,name:"分 P",rows:rows))
         }
@@ -415,7 +416,8 @@ struct EpisodeGuide:Sendable {
                 video.aid = episode["aid"].int > 0 ? episode["aid"].int : arc["aid"].int
                 video.title = episode["title"].text.trimmed.or(arc["title"].text.trimmed).or("第\(index+1)集")
                 video.cover = arc["pic"].text.or(season["cover"].text)
-                video.date = arc["pubdate"].int > 0 ? arc["pubdate"].int : max(0,arc["ctime"].int)
+                let publishedAt = max(0,arc["pubdate"].int)
+                video.date = publishedAt > 0 ? publishedAt : max(0,arc["ctime"].int)
                 let views = Self.count(arc["stat"]["view"])
                 let dm = Self.count(arc["stat"]["danmaku"])
                 video.views = views ?? 0
@@ -425,7 +427,11 @@ struct EpisodeGuide:Sendable {
                 let access = known ? "充电专属" : EpisodeSheetPolicy.label(episode,arc)
                 let pages = episode["pages"].list
                 var seen = Set<Int>()
-                for (offset,page) in (pages.isEmpty ? [Wire()] : pages).enumerated() {
+                // A page without its own CID cannot be selected. Do not let it
+                // inherit the outer CID and shadow a later, playable part.
+                let validPages = pages.enumerated().filter { $0.element["cid"].int > 0 }
+                let children = validPages.isEmpty ? [(offset:0,element:Wire())] : validPages
+                for (offset,page) in children {
                     var target = video
                     if page["cid"].int > 0 { target.cid = page["cid"].int }
                     if video.bv == collectionBV,target.cid > 0,collectionPositions[target.cid] == nil {
@@ -433,14 +439,15 @@ struct EpisodeGuide:Sendable {
                     }
                     guard seen.insert(target.cid).inserted else { continue }
                     let n = page["page"].int > 0 ? page["page"].int : offset+1
-                    let label = pages.count > 1 ? "\(index+1) · P\(n)" : "\(index+1)"
-                    let suffix = pages.count > 1 ? " · " + page["part"].text.trimmed.or("第\(n)P") : ""
-                    target.duration = max(0,pages.isEmpty ? arc["duration"].int : page["duration"].int)
+                    let multipart = pages.count > 1 && !validPages.isEmpty
+                    let label = multipart ? "\(index+1) · P\(n)" : "\(index+1)"
+                    let suffix = multipart ? " · " + page["part"].text.trimmed.or("第\(n)P") : ""
+                    target.duration = max(0,validPages.isEmpty ? arc["duration"].int : page["duration"].int)
                     rows.append(Row(id:"s-\(section)-\(index)-\(offset)",number:label,title:video.title+suffix,
                         cover:page["first_frame"].text.or(video.cover),item:target,access:access,views:views,bullets:dm,episodeIndex:index,
-                        parentID:pages.count > 1 ? "season-\(section)-\(index)" : nil,
+                        parentID:multipart ? "season-\(section)-\(index)" : nil,
                         partTitle:"P\(n)" + (page["part"].text.trimmed.isEmpty ? "" : " · " + page["part"].text.trimmed),
-                        outerDuration:max(0,arc["duration"].int)))
+                        outerDuration:max(0,arc["duration"].int),publishedAt:publishedAt))
                 }
             }
             if !rows.isEmpty {

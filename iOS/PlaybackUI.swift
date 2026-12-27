@@ -5703,60 +5703,10 @@ struct DetailPlayer: View {
                              part:resume.cid,continuing:true,forcedPlay:true,selectedEpisode:true)
             }.buttonStyle(.bordered)
         }
-        if engine.episodeGuide.available {
-            HStack(spacing:10) {
-                if engine.episodeGuide.hasParts {
-                    Button {
-                        showCollection = false
-                        selectingEpisode = true
-                    } label: { Label("选集 · \(engine.parts.count) P",systemImage:"list.number") }
-                }
-                if engine.episodeGuide.hasCollection {
-                    Button {
-                        showCollection = true
-                        selectingEpisode = true
-                    } label: {
-                        HStack(spacing:5) {
-                            Label(engine.episodeGuide.title,systemImage:"rectangle.stack").lineLimit(1)
-                            if let position = engine.episodeGuide.collectionPosition(entry) {
-                                Text(position).font(.caption.monospacedDigit()).fixedSize()
-                            }
-                        }
-                    }
-                    CollectionButton(engine:engine,compact:true)
-                }
-                Spacer(minLength:0)
-            }.font(.subheadline.bold()).disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)
-        }
-        if engine.parts.count > 1 {
-            if let pending = engine.pendingPartCID,let page = engine.parts.first(where:{ $0.id == pending }) {
-                HStack(spacing:8) {
-                    ProgressView().controlSize(.small)
-                    Text(verbatim:"正在载入 " + page.title).lineLimit(1)
-                    Spacer(minLength:4)
-                    Button("取消") {
-                        if engine.pendingPartCID == pending { engine.cancelPartSelection() }
-                    }.accessibilityIdentifier("pai-part-cancel")
-                }.font(.footnote).accessibilityElement(children:.contain)
-            }
-            ScrollView(.horizontal) {
-                LazyHStack {
-                    ForEach(engine.playbackParts) { part in
-                        Button(part.title) {
-                            if part.id == entry.cid { engine.cancelPartSelection() }
-                            else {
-                                engine.start(engine.original ?? item,library:library,part:part.id,continuing:true,
-                                             cacheOnly:engine.offline,selectedEpisode:true)
-                            }
-                        }.disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)
-                            .buttonStyle(.bordered).tint(part.id == entry.cid ? Color.accentColor : .secondary)
-                            .lineLimit(1).font(.footnote).frame(maxWidth: 240)
-                    }
-                }
-            }.scrollIndicators(.hidden)
-            .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { partBounds = $0 }
-            .onDisappear { partBounds = .zero }
-        }
+        DetailEpisodeSelector(engine:engine,entry:entry,open:{ collection in
+            showCollection = collection
+            selectingEpisode = true
+        },partBounds:$partBounds)
     }
     private var noteList: some View {
         let notes = library.notes.filter { $0.item.key == entry.key }

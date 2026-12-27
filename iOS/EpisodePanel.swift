@@ -1,6 +1,182 @@
 // GPL-3.0 · BiliPai EpisodeSelectionSheet, CollectionRow and VideoInfoSection.
 import SwiftUI
 
+// PagesSelector.PlayingEqualizerIcon and CollectionRow. Only the active
+// indicator redraws, and only while it is visible and playback is advancing.
+private struct EpisodePlaybackBars:View {
+    let engine:Transport
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @AppStorage("reduceMotion") private var steady = false
+    @State private var visible = false
+    var body:some View {
+        let playing = engine.surfacePlaying && !engine.surfaceBuffering
+        let running = playing && visible && phase == .active && !reduced && !steady
+        TimelineView(.animation(minimumInterval:1.0/24.0,paused:!running)) { tick in
+            let t = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:0.9)
+            let wave = t / 0.9 * 2 * Double.pi
+            let idle = [0.45,0.90,0.60]
+            HStack(spacing:2) {
+                ForEach(0..<3,id:\.self) { i in
+                    let height = running ? 0.64 + 0.36 * sin(wave + Double(i) * 2.1) : idle[i]
+                    Capsule().frame(width:2.6,height:CGFloat(12 * height))
+                }
+            }.frame(width:13,height:12)
+        }
+        .foregroundStyle(.tint)
+        .onScrollVisibilityChange(threshold:0.1) { visible = $0 }
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(engine.surfaceBuffering ? "缓冲中" : playing ? "正在播放" : "已暂停")
+    }
+}
+
+// VideoContentSection and TabletVideoLayout use separate full-width rows.
+// Keep the hit-test exclusion on the horizontal scroller alone so the
+// surrounding vertical feed and the collection row stay draggable.
+struct DetailEpisodeSelector:View {
+    let engine:Transport
+    let entry:Media
+    let open:(Bool) -> Void
+    @Binding var partBounds:CGRect
+    private var enabled:Bool {
+        engine.source?.key == entry.key && engine.ready && !engine.storySwitching && engine.storyPrompt == nil
+    }
+    var body:some View {
+        let guide = engine.episodeGuide
+        if guide.hasCollection {
+            HStack(spacing:6) {
+                Button { if enabled { open(true) } } label: {
+                    HStack(spacing:6) {
+                        Image(systemName:"rectangle.stack")
+                        Text(guide.title).fontWeight(.medium).lineLimit(1)
+                        Spacer(minLength:0)
+                        if let position = guide.collectionPosition(entry) {
+                            EpisodePlaybackBars(engine:engine)
+                            Text(position).font(.caption.monospacedDigit()).fixedSize()
+                        }
+                        Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal,10).frame(minHeight:48)
+                    .background(.quaternary,in:.rect(cornerRadius:8)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityHint("查看合集")
+                .accessibilityIdentifier("detail-open-collection")
+                CollectionButton(engine:engine,compact:true)
+            }.font(.subheadline).disabled(!enabled)
+        }
+        if guide.hasParts,let parts = guide.groups.first(where:{ $0.id == -1 })?.rows,parts.count > 1 {
+            DetailPartPreview(engine:engine,entry:entry,parts:parts,open:{ if enabled { open(false) } },
+                              bounds:$partBounds,enabled:enabled)
+        }
+    }
+}
+
+private struct DetailPartPreview:View {
+    typealias Preview = EpisodeSheetPolicy.Preview
+    let engine:Transport
+    let entry:Media
+    let parts:[EpisodeGuide.Row]
+    let open:() -> Void
+    @Binding var bounds:CGRect
+    let enabled:Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @AppStorage("reduceMotion") private var steady = false
+    @AppStorage(OfficialVibration.master) private var haptics = true
+    @State private var pulse = false
+    @State private var previous:EpisodeSheetPolicy.PreviewPosition?
+    private func label(_ row:EpisodeGuide.Row) -> String { row.number + " · " + row.title }
+
+    private var heading:some View {
+        let current = parts.first { $0.item.key == entry.key }
+        return HStack(spacing:8) {
+            Text("视频选集").font(.subheadline.weight(.semibold)).fixedSize()
+            if let current {
+                Text(label(current)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    .accessibilityLabel("当前 " + label(current))
+            }
+            Spacer(minLength:0)
+            Button(action:open) {
+                HStack(spacing:3) {
+                    Text("共\(parts.count)P")
+                    Image(systemName:"chevron.right")
+                }.font(.caption.weight(.medium)).fixedSize().padding(.horizontal,9).padding(.vertical,5)
+                    .background(Color.accentColor.opacity(0.1),in:.capsule)
+                    .frame(minHeight:44).contentShape(Rectangle())
+            }
+            .disabled(!enabled).accessibilityLabel("展开选集，共 \(parts.count) P")
+            .accessibilityIdentifier("detail-open-parts")
+        }
+    }
+    @ViewBuilder private var pending:some View {
+        if let cid = engine.pendingPartCID,let page = parts.first(where:{ $0.item.cid == cid }) {
+            HStack(spacing:8) {
+                ProgressView().controlSize(.small)
+                Text("正在载入 " + label(page)).lineLimit(1)
+                Spacer(minLength:4)
+                Button("取消") {
+                    if engine.source?.key == entry.key,engine.pendingPartCID == cid { engine.cancelPartSelection() }
+                }.accessibilityIdentifier("pai-part-cancel")
+            }.font(.footnote).accessibilityElement(children:.contain)
+        }
+    }
+    private func card(_ row:EpisodeGuide.Row) -> some View {
+        let selected = row.item.key == entry.key
+        let loading = row.item.cid == engine.pendingPartCID
+        return Button {
+            guard enabled,engine.source?.key == entry.key,engine.ready,!engine.storySwitching,
+                  engine.storyPrompt == nil,row.item.id == entry.id else { return }
+            if selected { engine.cancelPartSelection() }
+            else if !loading {
+                if haptics { pulse.toggle() }
+                engine.selectEpisode(row)
+            }
+        } label: {
+            HStack(spacing:6) {
+                if selected { EpisodePlaybackBars(engine:engine) }
+                else if loading { Image(systemName:"hourglass") }
+                Text(label(row)).font(.footnote).lineLimit(1)
+            }
+            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+            .padding(.horizontal,8).frame(width:Preview.width,alignment:.leading).frame(minHeight:35)
+            .background(selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.1),
+                        in:.rect(cornerRadius:6))
+            .frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!enabled || (loading && !selected))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("detail-part-\(row.item.cid)")
+    }
+    var body:some View {
+        let position = EpisodeSheetPolicy.PreviewPosition(source:entry.id,ids:parts.map(\.item.cid),
+            current:entry.cid,viewport:bounds.width)
+        VStack(spacing:2) {
+            heading
+            pending
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing:Preview.spacing) {
+                        ForEach(parts) { row in card(row).id(row.item.cid) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { bounds = $0 }
+                .task(id:position) {
+                    guard let cid = position.target else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled,engine.source?.key == entry.key else { return }
+                    let move = position.animates(from:previous,reduced:reduced || steady)
+                    previous = position
+                    let anchor = UnitPoint(x:Preview.anchor(viewport:position.viewport),y:0.5)
+                    withAnimation(move ? .easeInOut(duration:0.24) : nil) {
+                        proxy.scrollTo(cid,anchor:anchor)
+                    }
+                }
+                .onDisappear { bounds = .zero; previous = nil }
+            }
+        }
+        .sensoryFeedback(.impact(weight:.light),trigger:pulse)
+    }
+}
+
 struct CollectionButton:View {
     let engine:Transport
     let compact:Bool
@@ -115,6 +291,11 @@ struct EpisodePanel:View {
     @State private var flippedSections:Set<Int> = []
     @State private var query = ""
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @AppStorage("reduceMotion") private var steady = false
+    @AppStorage(OfficialVibration.master) private var haptics = true
+    @State private var previousList:EpisodeSheetPolicy.ListPosition?
+    @State private var sortShift:CGFloat = 0
+    @State private var pulse = false
     @State private var temporaryRecent = false
     private var nested:Bool { collection && engine.regularEpisodes && !engine.episodeGuide.published.isEmpty }
     private var recent:Bool {
@@ -126,15 +307,16 @@ struct EpisodePanel:View {
         if nested { temporaryRecent = value == .recent }
         guard value != .recent,reversed != (value == .descending) else { return }
         if rearrangesSeason { engine.reverseSeason() }
-        else if !collection && engine.canReverseParts { engine.flipParts() }
+        else if !collection { partsDescending.toggle() }
         else { reverseDisplay.toggle() }
     }
+    @State private var partsDescending = false
     @State private var reverseDisplay = false
     private var rearrangesSeason:Bool {
         collection && (engine.episodeGuide.published.count > 1 || (nested && engine.episodeGuide.collectionID > 0))
     }
     private var reversed:Bool {
-        if !collection && engine.canReverseParts { return engine.reversedParts }
+        if !collection { return partsDescending }
         return rearrangesSeason ? engine.reversedSeason : reverseDisplay
     }
     @State private var collection:Bool
@@ -157,6 +339,8 @@ struct EpisodePanel:View {
         let anchor = nested ? active?.anchor : active?.id
         let showingCurrent = filtered.contains { group in group.rows.contains { $0.id == active?.id } }
         let target = showingCurrent ? anchor : (flipped ? edges?.last : edges?.first)
+        let position = EpisodeSheetPolicy.ListPosition(collection:collection,section:section,order:order,
+            flipped:flipped,search:!query.trimmed.isEmpty,target:target)
         NavigationStack {
             ScrollViewReader { scroll in
                 VStack(spacing:0) {
@@ -196,6 +380,8 @@ struct EpisodePanel:View {
                     }
                 }
                 .listStyle(.plain)
+                .offset(y:sortShift)
+                .opacity(1 - Double(abs(sortShift)) / 12 * 0.14)
                 }
                 .searchable(text:$query,prompt:"搜索标题、集数或 BV 号")
                 .navigationTitle(collection ? guide.title : "选集")
@@ -221,11 +407,24 @@ struct EpisodePanel:View {
                             .disabled(library.privacy.locked)
                             .accessibilityIdentifier("episode-order")
                         } else {
-                            Button { selectOrder(reversed ? .ascending : .descending) } label: {
-                                let follows = !collection && engine.canReverseParts
-                                Label(reversed ? "恢复正序" : (follows ? "倒序播放" : "倒序显示"),
-                                      systemImage:reversed ? "arrow.up" : "arrow.down")
+                            if !collection,engine.canReverseParts {
+                                Button {
+                                    let before = engine.reversedParts
+                                    engine.flipParts()
+                                    if haptics,before != engine.reversedParts { pulse.toggle() }
+                                } label: {
+                                    Label(engine.reversedParts ? "改为正序播放" : "改为倒序播放",
+                                          systemImage:engine.reversedParts ? "arrow.up.circle.fill" : "arrow.down.circle")
+                                }
+                                .accessibilityValue(engine.reversedParts ? "当前倒序播放" : "当前正序播放")
+                                .accessibilityIdentifier("episode-part-play-order")
                             }
+                            Button { selectOrder(reversed ? .ascending : .descending) } label: {
+                                Label(reversed ? "正序显示" : "倒序显示",
+                                      systemImage:reversed ? "line.3.horizontal.decrease" : "arrow.up.arrow.down")
+                            }
+                            .accessibilityValue(reversed ? "当前倒序显示" : "当前正序显示")
+                            .accessibilityIdentifier("episode-display-order")
                         }
                     }
                     ToolbarItemGroup(placement:.bottomBar) {
@@ -251,10 +450,19 @@ struct EpisodePanel:View {
                         }
                     }
                 }
-                .task(id:"\(collection)-\(order.rawValue)-\(section ?? -1)-\(flipped)-\(target ?? "")-\(query.isEmpty)") {
-                    guard query.isEmpty,let target else { return }
+                .sensoryFeedback(.impact(weight:.light),trigger:pulse)
+                .task(id:position) {
+                    let shift = position.sortDirection(from:previousList,reduced:reducedMotion || steady)
+                    previousList = position
+                    sortShift = (shift ?? 0) * 12
+                    guard !position.search,let target else { return }
                     await Task.yield()
-                    if !Task.isCancelled { scroll.scrollTo(target,anchor:showingCurrent ? .center : .top) }
+                    guard !Task.isCancelled else { return }
+                    if shift != nil,haptics { pulse.toggle() }
+                    withAnimation(shift == nil ? nil : .easeOut(duration:0.24)) {
+                        sortShift = 0
+                        scroll.scrollTo(target,anchor:showingCurrent ? .center : .top)
+                    }
                 }
             }
         }
@@ -290,7 +498,7 @@ struct EpisodePanel:View {
     }
     private func jump(_ id:String?,_ anchor:UnitPoint,_ scroll:ScrollViewProxy) {
         guard let id else { return }
-        withAnimation(reducedMotion ? nil : .easeInOut(duration:0.24)) { scroll.scrollTo(id,anchor:anchor) }
+        withAnimation(reducedMotion || steady ? nil : .easeInOut(duration:0.24)) { scroll.scrollTo(id,anchor:anchor) }
     }
     @ViewBuilder private func queueActions(_ row:EpisodeGuide.Row) -> some View {
         if engine.canShowDrawer,let source = engine.source,VideoUpNext.valid(row.item,current:source) {
@@ -313,7 +521,8 @@ struct EpisodePanel:View {
                 play(first)
                 close()
             } label: {
-                EpisodeLine(row:first,active:selected,progress:multiple ? nil : progress(first),grouped:multiple,
+            EpisodeLine(row:first,active:selected,progress:multiple ? nil : progress(first),grouped:multiple,
+                            regular:engine.regularEpisodes,online:!engine.offline,
                             lookup:nested && !engine.offline && !privateMode)
             }.buttonStyle(.plain)
                 .accessibilityIdentifier("episode-\(multiple ? card.id : first.id)")
@@ -424,14 +633,25 @@ private struct EpisodeLine:View {
     let active:Bool
     let progress:Double?
     let grouped:Bool
+    let regular:Bool
+    let online:Bool
     let lookup:Bool
     var body:some View {
-        let cover = grouped ? row.item.cover.or(row.cover) : row.cover
-        let duration = grouped ? row.outerDuration : row.item.duration
+        let source = grouped ? row.item.cover.or(row.cover) : row.cover
+        let cover = regular && online ? source.or(row.item.cover) : source
+        let duration = grouped && row.outerDuration > 0 ? row.outerDuration : row.item.duration
+        let date = regular ? EpisodeSheetPolicy.published(row.publishedAt) : nil
         HStack(spacing:10) {
             if !cover.isEmpty {
-                Cover(cover).frame(width:88,height:52)
-                    .overlay(alignment:.topLeading) { EpisodeAccessBadge(row:row,lookup:lookup).padding(3) }
+                Cover(cover).frame(width:regular ? 112 : 88,height:regular ? 70 : 52)
+                    .overlay(alignment:.topTrailing) { EpisodeAccessBadge(row:row,lookup:lookup).padding(3) }
+                    .overlay(alignment:.bottomTrailing) {
+                        if regular,duration > 0 {
+                            Text(Format.clock(duration)).font(.caption2.monospacedDigit())
+                                .foregroundStyle(.white).padding(.horizontal,4).padding(.vertical,2)
+                                .background(.black.opacity(0.65),in:.rect(cornerRadius:4)).padding(3)
+                        }
+                    }
                     .clipShape(.rect(cornerRadius:7))
             }
             VStack(alignment:.leading,spacing:5) {
@@ -440,15 +660,16 @@ private struct EpisodeLine:View {
                     Text(grouped ? String(row.episodeIndex+1) : row.number).monospacedDigit()
                     if cover.isEmpty { EpisodeAccessBadge(row:row,lookup:lookup) }
                     Spacer(minLength:2)
-                    if duration > 0 { Text(Format.clock(duration)).monospacedDigit() }
+                    if (!regular || cover.isEmpty),duration > 0 { Text(Format.clock(duration)).monospacedDigit() }
                 }.font(.caption.weight(.medium)).foregroundStyle(active ? Color.accentColor : Color.secondary)
                 Text(grouped ? row.item.title : row.title).lineLimit(2).font(.subheadline.weight(active ? .semibold : .regular))
                     .foregroundStyle(active ? Color.accentColor : Color.primary)
-                if row.views != nil || row.bullets != nil || row.item.date > 0 && !row.part {
+                if let date { Text(date).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                if row.views != nil || row.bullets != nil || !regular && row.item.date > 0 && !row.part {
                     HStack(spacing:9) {
                         if let views = row.views { Label(Format.count(views),systemImage:"play.circle") }
                         if let bullets = row.bullets { Label(Format.count(bullets),systemImage:"text.bubble") }
-                        if row.item.date > 0 { Text("发布于 " + RelatedVideoCardPolicy.published(row.item.date)) }
+                        if !regular,row.item.date > 0 { Text("发布于 " + RelatedVideoCardPolicy.published(row.item.date)) }
                     }.lineLimit(1).font(.caption2).foregroundStyle(.secondary)
                 }
                 if let progress { ProgressView(value:progress).accessibilityLabel("观看进度") }

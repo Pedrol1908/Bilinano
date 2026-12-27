@@ -20239,5 +20239,44 @@ private func checkCastReceiverControl701() {
 }
 checkCastReceiverControl701()
 
+private func checkEpisodeSelector701() {
+    typealias P = EpisodeSheetPolicy
+    let row = P.Preview(Part(id:9,title:"P7  片尾曲",duration:31,number:7),index:2)
+    check(row.id == 9 && row.number == 7 && row.title == "片尾曲","分 P 标题去掉重复的服务端编号，原 CID 和跳号不变")
+    let offline = P.Preview(Part(id:9,title:"",duration:31),index:2)
+    check(offline.number == 3 && offline.title == "第3P","离线缺标题时使用原始列表顺序")
+    check(P.Preview.anchor(viewport:300) == 0.5 && P.Preview.anchor(viewport:450) == 0.25 &&
+          P.Preview.anchor(viewport:180) == 1 && P.Preview.anchor(viewport:0) == 0,
+          "宽屏保留半张卡片，窄屏优先完整展示当前卡片")
+    let first = P.PreviewPosition(source:"A",ids:[3,8,9],current:3,viewport:300)
+    let next = P.PreviewPosition(source:"A",ids:[3,8,9],current:9,viewport:300)
+    let wrong = P.PreviewPosition(source:"B",ids:[3,8],current:9,viewport:300)
+    check(first.target == 3 && !first.animates(from:nil,reduced:false) && wrong.target == nil,
+          "首次定位不滚动过渡，不把不存在的 CID 当成第一 P")
+    check(next.animates(from:first,reduced:false) && !next.animates(from:first,reduced:true) &&
+          !next.animates(from:wrong,reduced:false),"选中项切换可平滑定位，减弱动态效果或换片不沿用旧动画")
+    let a = P.ListPosition(collection:true,section:1,order:.ascending,flipped:false,search:false,target:"a")
+    let b = P.ListPosition(collection:true,section:1,order:.descending,flipped:false,search:false,target:"a")
+    let c = P.ListPosition(collection:true,section:2,order:.descending,flipped:true,search:false,target:"c")
+    check(b.sortDirection(from:a,reduced:false) == -1 && a.sortDirection(from:b,reduced:false) == 1 &&
+          c.sortDirection(from:b,reduced:false) == nil && b.sortDirection(from:a,reduced:true) == nil,
+          "手动倒序和正序方向相反，跨分区与减少动态时不移动")
+    guard let raw = try? Wire(data:Data(#"""
+    {"bvid":"BV0000000010","cid":27,"ugc_season":{"sections":[{"episodes":[
+        {"bvid":"BV0000000010","cid":27,"arc":{"ctime":55},
+         "pages":[{"cid":0,"page":1,"part":"无效"},{"cid":27,"page":2,"part":"第 2 讲"}]},
+        {"bvid":"BV0000000011","cid":30,"arc":{"pubdate":3601,"duration":71},"pages":[{"cid":0}]}
+    ]}]}}
+    """#.utf8)),let media = Media(raw),let utc = TimeZone(secondsFromGMT:0)
+    else { check(false,"构造选集元数据"); return }
+    let rows = EpisodeGuide(raw,media:media,parts:[]).groups.first?.rows ?? []
+    check(rows.map(\.item.cid) == [27,30] && rows.first?.partTitle == "P2 · 第 2 讲" &&
+          rows.last?.item.duration == 71,"无效子页不能借用外层 CID 覆盖有效分 P，全部无效时保留外层条目")
+    check(rows.first?.publishedAt == 0 && rows.first?.item.date == 55 &&
+          P.published(rows.last?.publishedAt ?? 0,zone:utc) == "1970-01-01 01:00" &&
+          P.published(0) == nil,"合集发布时间单独显示，ctime 只能参与排序")
+}
+checkEpisodeSelector701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

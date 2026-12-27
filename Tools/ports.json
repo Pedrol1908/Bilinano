@@ -4065,5 +4065,19 @@
     "app/src/test/java/com/android/purebilibili/feature/cast/SsdpCastClientTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/cast/SsdpDiscoveryPolicyTest.kt"
+  ],
+  "EpisodePanel.swift EpisodeGuide.swift EpisodeSheetPolicy.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenu.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionRow.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionEpisodePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSortTransition.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PagesSelector.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PagePreviewNestedScrollTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuPolicyTest.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/ui/components/PlayerEpisodeMenuUiTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CollectionEpisodePolicyTest.kt"
   ]
 }

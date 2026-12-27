@@ -532,6 +532,7 @@ ports["Discussion.swift VideoCommentPreviewCache.swift VideoCommentPolicy.swift"
 ports["VideoBookmarkSheet.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift"] = "BpxActionMenus BpxVideoDetailSlots BpxNetworkGuard BpxSandboxRuntime"
 ports["Recovery.swift Transport.swift PlayerRouteAudioPolicy.swift"] = "BluetoothAudioExperiencePolicy MiniPlayerManager PlayerLifecyclePlaybackPolicy"
 ports["PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerCastContinuationPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift"] = "SsdpCastClient DlnaCastPlugin VideoPlayerOverlay"
+ports["EpisodePanel.swift EpisodeGuide.swift EpisodeSheetPolicy.swift PlaybackUI.swift"] = "PagesSelector CollectionRow VideoContentSection TabletVideoLayout PlayerEpisodeMenu EpisodeSortTransition CollectionSheet CollectionEpisodePolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -539,6 +540,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "EpisodePanel.swift EpisodeGuide.swift EpisodeSheetPolicy.swift PlaybackUI.swift": ["PagePreviewNestedScrollTest", "PlayerEpisodeMenuPolicyTest", "PlayerEpisodeMenuUiTest", "CollectionEpisodePolicyTest"],
     "PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerCastContinuationPolicy.swift PlayerDLNAController.swift PlayerDLNAPanel.swift": ["SsdpCastClientTest", "VideoPlayerOverlayCastPolicyTest", "SsdpDiscoveryPolicyTest"],
     "Recovery.swift Transport.swift PlayerRouteAudioPolicy.swift": ["BluetoothAudioExperiencePolicyTest", "PlayerLifecyclePlaybackPolicyTest"],
     "VideoBookmarkSheet.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift": ["BpxV2CorePolicyTest", "BpxQuickJsEngineTest"],
