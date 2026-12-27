@@ -24851,5 +24851,31 @@ private func checkFloorReturn392() throws {
 }
 try checkFloorReturn392()
 
+private func checkPartSelectionStage392() {
+    typealias Switch = VideoPartSwitchPolicy
+    typealias Stage = Switch.Progress.Stage
+    let old = Switch.Origin(scope:HistoryScope(primary:14),visit:UUID(),pair:UUID(),detail:UUID(),
+                            bv:"BV1234567890",cid:1,seek:2)
+    let first = Switch.Selection(origin:old,cid:2,play:true,command:1,initiallyRunning:true)
+    var another = Switch.Selection(origin:old,cid:2,play:true,command:1,initiallyRunning:true)
+    another.stage = .audio
+    check(another.canCancel(another.id,at:old) && !another.canCancel(first.id,at:old) &&
+          !another.canCancel(nil,at:old) && !another.canCancel(another.id,at:nil),
+          "同一分 P 再次打开时只允许当前菜单取消自己的请求")
+    check(Stage.preroll(picture:false,separate:true,audio:false) == .pair &&
+          Stage.preroll(picture:false,separate:true,audio:true) == .picture &&
+          Stage.preroll(picture:true,separate:true,audio:false) == .audio &&
+          Stage.preroll(picture:true,separate:false,audio:false) == .handoff &&
+          Stage.preroll(picture:true,separate:true,audio:true) == .handoff,
+          "选集进度区分等待声音、画面和单文件")
+    guard let item = Media(Wire(["bvid":old.bv,"cid":1])),let end = SleepTimer.Target(item) else {
+        check(false,"分 P 睡眠定时目标"); return
+    }
+    var next = item
+    next.cid = 2
+    check(end.keeps(item) && !end.keeps(next),"手动切分 P 只解除上一分 P 的播完暂停")
+}
+checkPartSelectionStage392()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

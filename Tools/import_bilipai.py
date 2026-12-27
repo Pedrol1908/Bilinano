@@ -606,6 +606,7 @@ ports["MiniPlayerPolicy.swift Transport.swift PlaybackUI.swift"] = "VideoDetailS
 ports["VideoPartSwitchPolicy.swift Transport.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies PlayerErrorRecoveryPolicy PlaybackLoadPreferences NetworkUtils PlayUrlCachePolicy"
 ports["ShortVideo.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift Transport.swift"] = "PortraitVideoPager PortraitPageSupplement PbpProgressPolicy"
 ports["Discussion.swift LocatedDiscussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift"] = "SubReplyDetailComponents SubReplyThreadRows SubReplySheet SubReplySortPolicy VideoCommentViewModel"
+ports["VideoPartSwitchPolicy.swift Transport.swift EpisodePanel.swift FullscreenTools.swift"] = "VideoPlaybackViewModel MiniPlayerManager PlaybackCompletionPolicy VideoPlayerSection EpisodeSelectionSheet CollectionRow"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -613,6 +614,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoPartSwitchPolicy.swift Transport.swift EpisodePanel.swift FullscreenTools.swift": ["VideoLoadRequestPolicyTest", "PlayerSleepTimerPolicyTest", "PlaybackCompletionPolicyTest", "PlaybackFirstFrameTrackerTest"],
     "Discussion.swift LocatedDiscussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift": ["SubReplyThreadRowsTest", "SubReplyDetailPresentationPolicyTest", "VideoCommentThreadRecoveryTest"],
     "ShortVideo.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift Transport.swift": ["PortraitPageSupplementUiTest", "PortraitVideoPagerPolicyTest", "PbpProgressPolicyTest"],
     "VideoPartSwitchPolicy.swift Transport.swift": ["PlaybackCdnFallbackPolicyTest", "PlayerErrorRecoveryPolicyTest", "PlayUrlCachePolicyTest", "PlaybackStallRecoveryPolicyTest", "VideoLoadRequestPolicyTest"],

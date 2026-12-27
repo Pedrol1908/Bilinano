@@ -4822,5 +4822,17 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt"
+  ],
+  "VideoPartSwitchPolicy.swift Transport.swift EpisodePanel.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/EpisodeSelectionSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionRow.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerSleepTimerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt"
   ]
 }

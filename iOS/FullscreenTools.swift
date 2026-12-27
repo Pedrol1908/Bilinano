@@ -455,7 +455,10 @@ import SwiftUI
         result.append(action(bullets ? "关闭弹幕" : "开启弹幕") { _ in UserDefaults.standard.set(!bullets,forKey:"danmaku") })
         if let source = engine.source,engine.episodeGuide.available {
             let current = engine.episodeGuide.current(source,collection:true)
-            if let ticket = engine.partRetry {
+            let request = engine.pendingPartToken
+            if let progress = engine.pendingPartProgress {
+                result.append(action(progress.title + " · 取消") { $0.cancelPartRequest(progress.id) })
+            } else if let ticket = engine.partRetry {
                 result.append(action("重试 " + ticket.title) { $0.retryPart(ticket) })
             }
             if engine.canReverseParts {
@@ -471,7 +474,7 @@ import SwiftUI
                         let pending = row.item.bv == source.bv && row.item.cid == engine.pendingPartCID
                         return action(pending ? label + " · 载入中" : label,checked:row.id == active) {
                             if active != row.id { $0.selectEpisode(row) }
-                            else { $0.cancelPartSelection() }
+                            else { $0.cancelPartRequest(request) }
                         }
                     }
                     if entries.count > 1 { return pagedMenu(card.first.item.title,entries) }

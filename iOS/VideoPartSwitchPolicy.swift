@@ -99,6 +99,33 @@ enum VideoPartSwitchPolicy {
             return true
         }
     }
+    // Mirror pendingPageSwitchCid without publishing the incoming CID as
+    // the active page. Even two taps on the same part get different IDs
+    // when the first one has been cancelled.
+    struct Progress:Identifiable,Sendable,Equatable {
+        enum Stage:String,Sendable {
+            case path = "正在连接网络"
+            case manifest = "正在获取播放地址"
+            case history = "正在读取续播位置"
+            case offline = "等待网络恢复"
+            case saver = "正在获取省流画质"
+            case renew = "正在刷新过期地址"
+            case picture = "正在准备画面"
+            case audio = "正在准备声音"
+            case pair = "正在准备音视频"
+            case route = "正在切换线路"
+            case handoff = "正在确认播放位置"
+
+            static func preroll(picture:Bool,separate:Bool,audio:Bool) -> Self {
+                if separate && !audio { return picture ? .audio : .pair }
+                return picture ? .handoff : .picture
+            }
+        }
+        let id:UUID
+        let number:Int
+        let stage:Stage
+        var title:String { "P\(number) · " + stage.rawValue }
+    }
     struct Selection:Sendable,Equatable {
         let id = UUID()
         let origin:Origin
@@ -107,7 +134,11 @@ enum VideoPartSwitchPolicy {
         let command:UInt
         let initiallyRunning:Bool
         var completedAt:UInt?
+        var stage:Progress.Stage = .path
 
+        func canCancel(_ token:UUID?,at current:Origin?) -> Bool {
+            token == id && current == origin
+        }
         func current(_ selection:Self?,at current:Origin?) -> Bool {
             selection?.id == id && current == origin
         }

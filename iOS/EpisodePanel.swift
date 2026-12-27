@@ -71,6 +71,21 @@ struct DetailEpisodeSelector:View {
     }
 }
 
+private struct LoadingPartActions:View {
+    let engine:Transport
+    let progress:VideoPartSwitchPolicy.Progress
+    var body:some View {
+        HStack(spacing:8) {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(progress.title).lineLimit(2).accessibilityIdentifier("pai-part-stage")
+            Spacer(minLength:4)
+            Button("取消") { engine.cancelPartRequest(progress.id) }
+                .buttonStyle(.borderless).accessibilityIdentifier("pai-part-cancel")
+                .accessibilityLabel("取消切换到 P\(progress.number)")
+        }.font(.footnote).accessibilityElement(children:.contain)
+    }
+}
+
 private struct FailedPartActions:View {
     let engine:Transport
     let ticket:VideoPartSwitchPolicy.Retry
@@ -126,15 +141,8 @@ private struct DetailPartPreview:View {
         }
     }
     @ViewBuilder private var pending:some View {
-        if let cid = engine.pendingPartCID,let page = parts.first(where:{ $0.item.cid == cid }) {
-            HStack(spacing:8) {
-                ProgressView().controlSize(.small)
-                Text("正在载入 " + label(page)).lineLimit(1)
-                Spacer(minLength:4)
-                Button("取消") {
-                    if engine.source?.key == entry.key,engine.pendingPartCID == cid { engine.cancelPartSelection() }
-                }.accessibilityIdentifier("pai-part-cancel")
-            }.font(.footnote).accessibilityElement(children:.contain)
+        if enabled,let progress = engine.pendingPartProgress {
+            LoadingPartActions(engine:engine,progress:progress)
         } else if enabled,let ticket = engine.partRetry {
             FailedPartActions(engine:engine,ticket:ticket)
         }
@@ -142,10 +150,11 @@ private struct DetailPartPreview:View {
     private func card(_ row:EpisodeGuide.Row) -> some View {
         let selected = row.item.key == entry.key
         let loading = row.item.cid == engine.pendingPartCID
+        let request = engine.pendingPartToken
         return Button {
             guard enabled,engine.source?.key == entry.key,engine.ready,!engine.storySwitching,
                   engine.storyPrompt == nil,row.item.id == entry.id else { return }
-            if selected { engine.cancelPartSelection() }
+            if selected { engine.cancelPartRequest(request) }
             else if !loading {
                 if haptics { pulse.toggle() }
                 engine.selectEpisode(row)
@@ -374,7 +383,9 @@ struct EpisodePanel:View {
                     sectionTabs(groups,selected:section)
                 }
                 List {
-                    if !collection,query.isEmpty,let ticket = engine.partRetry {
+                    if let progress = engine.pendingPartProgress {
+                        LoadingPartActions(engine:engine,progress:progress)
+                    } else if !collection,query.isEmpty,let ticket = engine.partRetry {
                         FailedPartActions(engine:engine,ticket:ticket)
                     }
                     if collection,query.isEmpty {
@@ -538,9 +549,10 @@ struct EpisodePanel:View {
         let first = card.first
         let multiple = card.rows.count > 1
         let selected = card.contains(active)
+        let request = engine.pendingPartToken
         return VStack(alignment:.leading,spacing:6) {
             Button {
-                guard !selected else { engine.cancelPartSelection(); return }
+                guard !selected else { engine.cancelPartRequest(request); return }
                 play(first)
                 close()
             } label: {
@@ -559,8 +571,9 @@ struct EpisodePanel:View {
                 LazyHStack(spacing:8) {
                     ForEach(card.rows) { row in
                         let selected = row.id == active?.id
+                        let request = engine.pendingPartToken
                         Button {
-                            guard !selected else { engine.cancelPartSelection(); return }
+                            guard !selected else { engine.cancelPartRequest(request); return }
                             play(row)
                             close()
                         } label: {

@@ -4937,6 +4937,20 @@ private final class StereoTap {
     @ObservationIgnored private var outgoingFailure:OutgoingFailure?
     var pendingPartCID:Int? { partSelection?.cid }
     var pendingPartToken:UUID? { partSelection?.id }
+    var pendingPartProgress:VideoPartSwitchPolicy.Progress? {
+        guard let pending = partSelection,pending.origin == partOrigin,
+              let page = parts.first(where:{ $0.id == pending.cid }) else { return nil }
+        return .init(id:pending.id,number:page.number,stage:pending.stage)
+    }
+    func cancelPartRequest(_ token:UUID?) {
+        guard let pending = partSelection,pending.canCancel(token,at:partOrigin) else { return }
+        cancelPartSelection()
+        showFeedback(.message("已取消切换分 P","xmark.circle"))
+    }
+    private func partStage(_ stage:VideoPartSwitchPolicy.Progress.Stage,for selected:VideoPartSwitchPolicy.Selection) {
+        guard partSelection?.id == selected.id,partSelection?.stage != stage else { return }
+        partSelection?.stage = stage
+    }
     private struct PartItems {
         let plan:VideoPartSwitchPolicy.Preroll
         let routes:VideoPartSwitchPolicy.Routes
@@ -5179,6 +5193,7 @@ private final class StereoTap {
             let next = path.status == .satisfied ? Self.playbackConnection(path) : nil
             switch link.update(next,now:ProcessInfo.processInfo.systemUptime) {
             case .wait:
+                partStage(.offline,for:selected)
                 discardPair()
                 try await Task.sleep(for:.milliseconds(100))
                 continue
@@ -5190,6 +5205,7 @@ private final class StereoTap {
             let normal = network.initial(defaults,portrait:false,video:true)
             let policy = inherited?.effectiveRequest(saving:normal.saving) ?? normal
             if streams.isDash,link.needsSaver(initial:initialQuality,policy:policy,tiers:streams.choices.map(\.id)) {
+                partStage(.saver,for:selected)
                 discardPair()
                 let voice = streams.language
                 let preference = TrackPreference.saved(defaults)
@@ -5251,6 +5267,7 @@ private final class StereoTap {
                     throw Failure("所选分 P 的音视频没有可用的备用线路")
                 }
                 discardPair()
+                partStage(.renew,for:selected)
                 showFeedback(.message("分 P 地址已过期，正在重新获取","arrow.clockwise"))
                 let voice = streams.language
                 let fresh = try await Service.shared.replacementStreams(for:target,quality:policy.discoveryQuality,
@@ -5290,12 +5307,14 @@ private final class StereoTap {
             let v = picture.preparedForPart(at:Double(position),rate:rate,requiring:.video)
             let targetTime = SoundCalibration.position(Double(position),offset:plan.offset,duration:total)
             let a = audio?.preparedForPart(at:targetTime,rate:rate,requiring:.audio) ?? false
+            partStage(.preroll(picture:v,separate:audio != nil,audio:a),for:selected)
             let elapsed = ProcessInfo.processInfo.systemUptime
             let replacePicture = VideoPartSwitchPolicy.Routes.shouldReplace(start:pictureStart,now:elapsed,ready:v,
                 failed:picture.failed,hasBackup:pictures.count > 1)
             let replaceAudio = audio != nil && VideoPartSwitchPolicy.Routes.shouldReplace(start:audioStart,
                 now:elapsed,ready:a,failed:audio?.failed == true,hasBackup:sounds.count > 1)
             if replacePicture || replaceAudio {
+                partStage(.route,for:selected)
                 let imageReport = await Self.mediaStatus(picture.diagnosticItem)
                 let soundReport = await Self.mediaStatus(audio?.diagnosticItem)
                 let currentRevision = await Service.shared.playbackRevision
@@ -5397,6 +5416,12 @@ private final class StereoTap {
         guard let page,let target = try? detail.playbackSelection(request,requireExact:true).item,
               target.cid == cid,target.bv == origin.bv,target.interactive != true,
               online || !library.stored.contains(where:{ $0.id == target.key }) else { return false }
+        // MiniPlayerManager.cancelSleepAfterCurrentForSwitch runs on the
+        // accepted tap, before the playurl request. Waiting until installation
+        // lets the outgoing end notification cancel this new selection.
+        if let sleepTarget,!sleepTarget.keeps(target) {
+            installSleepTimer(sleepClock,target:nil)
+        }
         cancelPartSelection()
         selectionChanged()
         choosingCDN = nil
@@ -5447,6 +5472,7 @@ private final class StereoTap {
             guard owns() else { return }
             let normal = initial.initial(defaults,portrait:false,video:true)
             let mode = inherited?.effectiveRequest(saving:normal.saving) ?? normal
+            self.partStage(.manifest,for:selected)
             do {
                 async let history:Wire? = remote ?
                     (try? Service.shared.historyCall(.progress,fields,scope:origin.scope)) : nil
@@ -5464,6 +5490,7 @@ private final class StereoTap {
                         preference:preference,discovering:true,revision:revision,scope:origin.scope)
                 }
                 guard owns() else { return }
+                if remote { self.partStage(.history,for:selected) }
                 let progress = await history
                 guard await Service.shared.playbackRevision == revision,owns() else { return }
                 guard let available = result.compatible(with:VideoCodec.available.subtracting(partCodecs.failed)) else {
