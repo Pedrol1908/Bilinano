@@ -45,6 +45,40 @@ struct Chapter: Identifiable, Equatable, Codable, Sendable {
     }
 }
 
+// ChapterListPanel uses the original fromMs for the list, even when the
+// normalized progress ribbon clips the start of an overlapping segment.
+struct NativeChapterList {
+    struct Row:Identifiable,Equatable {
+        let id:Int
+        let chapter:Chapter
+        let from,to:Int
+        let limit:Double
+        func contains(_ position:Double) -> Bool {
+            position >= chapter.seek && position < limit
+        }
+    }
+    let rows:[Row]
+    init(_ chapters:[Chapter],duration:Double) {
+        guard duration.isFinite,duration > 0 else { rows = []; return }
+        rows = chapters.enumerated().compactMap { offset,value -> Row? in
+            let end = min(duration,value.end)
+            guard value.seek.isFinite,value.seek >= 0,value.end.isFinite,value.seek < end,
+                  let from = Int(exactly:value.seek.rounded(.down)),
+                  let to = Int(exactly:end.rounded(.down)) else { return nil }
+            return Row(id:offset,chapter:value,from:from,to:to,limit:end)
+        }
+    }
+    func current(_ position:Double) -> Row? {
+        guard position.isFinite,position >= 0 else { return nil }
+        return rows.last { $0.contains(position) }
+    }
+    func focus(_ position:Double) -> Int? { current(position)?.id ?? rows.first?.id }
+    func mayJump(_ row:Row,in available:[Chapter],duration:Double) -> Bool {
+        duration.isFinite && row.chapter.seek < duration && rows.contains(row) &&
+            available.indices.contains(row.id) && available[row.id] == row.chapter
+    }
+}
+
 // Two short, same-side two-finger taps on a single part, with a centre dead zone.
 enum ChapterBar {
     static func buttonWidth(width:CGFloat,choice:Int,hasChapters:Bool,large:Bool) -> CGFloat {

@@ -3,6 +3,125 @@ import UIKit
 import AVKit
 import SwiftUI
 
+// A menu can stay open across a part change, a player replacement or a
+// receiver handoff. Never route an old action to the current item by index.
+@MainActor private struct NativeChapterVisit {
+    private let key:String
+    private let pair:UUID?
+    private let session:UUID?
+    private weak var owner:FullscreenTools?
+    private weak var item:AVPlayerItem?
+    private let chapters:[Chapter]
+    let list:NativeChapterList
+    init?(_ engine:Transport) {
+        guard let source = engine.source,!engine.chapters.isEmpty else { return nil }
+        let table = NativeChapterList(engine.chapters,duration:engine.surfaceDuration)
+        guard !table.rows.isEmpty else { return nil }
+        list = table
+        key = source.key
+        pair = engine.logPair
+        session = engine.dlna.sessionID
+        owner = engine.fullscreenTools
+        item = engine.player.currentItem
+        chapters = engine.chapters
+    }
+    private func valid(_ engine:Transport) -> Bool {
+        guard let owner,engine.fullscreenTools === owner,
+              engine.inFullScreen,engine.ready,!engine.busy,!engine.live,!engine.audioOnly,
+              !engine.controlsLocked,!engine.inPictureInPicture,!engine.requestingPicture,
+              engine.error == nil,!engine.storySwitching,engine.storyPrompt == nil,
+              engine.source?.key == key,engine.logPair == pair,engine.dlna.sessionID == session,
+              engine.surfaceSeekable,engine.chapters == chapters else { return false }
+        if session != nil { return engine.dlna.active }
+        guard let item else { return false }
+        return engine.player.currentItem === item
+    }
+    func canPresent(_ engine:Transport) -> Bool {
+        session == nil && engine.customScreen == nil && !engine.dlna.active && valid(engine)
+    }
+    func jump(_ row:NativeChapterList.Row,in engine:Transport) {
+        guard valid(engine),list.mayJump(row,in:engine.chapters,duration:engine.surfaceDuration) else { return }
+        if list.current(engine.surfaceClock)?.id != row.id,
+           UserDefaults.standard.object(forKey:OfficialVibration.master) as? Bool != false {
+            UIImpactFeedbackGenerator(style:.light).impactOccurred()
+        }
+        // Re-selecting the current chapter restarts it at the original fractional timestamp.
+        engine.jumpChapter(row.chapter)
+    }
+}
+
+@MainActor private struct NativeChapterPanel:View {
+    let engine:Transport
+    let visit:NativeChapterVisit
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("chapterPosition") private var position = 1
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var ribbon:some View {
+        ChapterRibbon(engine:engine,segments:engine.chapters)
+    }
+    private func entry(_ row:NativeChapterList.Row,active:Bool) -> some View {
+        Button {
+            if visit.canPresent(engine) { visit.jump(row,in:engine) }
+            dismiss()
+        } label: {
+            HStack(spacing:12) {
+                if !engine.offline,!row.chapter.image.isEmpty,!typeSize.isAccessibilitySize {
+                    Cover(row.chapter.image).frame(width:80,height:45).clipShape(.rect(cornerRadius:7))
+                }
+                VStack(alignment:.leading,spacing:5) {
+                    Text(row.chapter.text).font(.body.weight(active ? .semibold : .regular))
+                        .foregroundStyle(active ? Color.accentColor : Color.primary)
+                        .fixedSize(horizontal:false,vertical:true)
+                    Text(Format.clock(row.from) + " – " + Format.clock(row.to))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Spacer(minLength:4)
+                if active {
+                    Image(systemName:"waveform").foregroundStyle(Color.accentColor).accessibilityHidden(true)
+                }
+            }.frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityIdentifier("native-chapter-row-\(row.id)")
+    }
+    var body:some View {
+        let active = visit.list.current(engine.surfaceClock)?.id
+        let visible = visit.canPresent(engine)
+        NavigationStack {
+            ScrollViewReader { proxy in
+                VStack(spacing:0) {
+                    if visible,position == 2 { ribbon }
+                    List(visit.list.rows) { row in
+                        entry(row,active:row.id == active).id(row.id)
+                    }
+                    .listStyle(.plain)
+                    .onAppear {
+                        // Only auto-scroll at entry. Do not pull a reader away from another chapter.
+                        if let target = visit.list.focus(engine.surfaceClock) { proxy.scrollTo(target,anchor:.center) }
+                    }
+                    if visible,position == 1 { ribbon }
+                }
+                .navigationTitle("视频章节")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement:.cancellationAction) {
+                        Button("关闭") { dismiss() }.accessibilityIdentifier("native-chapters-close")
+                    }
+                    ToolbarItemGroup(placement:.topBarTrailing) {
+                        Button {
+                            if let active { proxy.scrollTo(active,anchor:.center) }
+                        } label: { Label("定位当前章",systemImage:"scope") }
+                        .disabled(active == nil).accessibilityIdentifier("native-chapters-locate")
+                        ChapterPlacementMenu()
+                    }
+                }
+            }
+        }
+        .disabled(!visible)
+        .onChange(of:visible,initial:true) { _,available in if !available { dismiss() } }
+    }
+}
+
 // Own only the recognizers and controls that we install on the presentation
 // controller. Leave AVKit's transport, dismissal and accessibility views intact.
 @MainActor final class FullscreenTools:NSObject,UIGestureRecognizerDelegate {
@@ -12,6 +131,8 @@ import SwiftUI
     private let hold = UILongPressGestureRecognizer()
     private let reveal = UITapGestureRecognizer()
     private let button = UIButton(type:.system)
+    private weak var chapterHost:UIViewController?
+    private weak var chapterSheet:UIViewController?
     private let dim = UIView()
     private var hide:Task<Void,Never>?
     private var mode:ScreenDrag? {
@@ -67,6 +188,8 @@ import SwiftUI
 
     init(engine:Transport) { self.engine = engine }
     func mount(_ host:UIView,overlay:UIView?) {
+        // attachChoices passes the presentation controller's root view.
+        chapterHost = host.next as? UIViewController
         if let overlay {
             dim.frame = overlay.bounds
             dim.autoresizingMask = [.flexibleWidth,.flexibleHeight]
@@ -132,6 +255,11 @@ import SwiftUI
         reveal.isEnabled = !active
     }
     func unmount() {
+        if let sheet = chapterSheet,sheet.presentingViewController != nil,!sheet.isBeingDismissed {
+            sheet.dismiss(animated:false)
+        }
+        chapterSheet = nil
+        chapterHost = nil
         NotificationCenter.default.removeObserver(self,name:UIAccessibility.voiceOverStatusDidChangeNotification,object:nil)
         cancelEpisode()
         engine.dragPreview = nil
@@ -233,13 +361,25 @@ import SwiftUI
                 result.append(UIMenu(title:engine.missingVideoSound ? "选择声音" : "音质",children:choices))
             }
         }
-        if !engine.chapters.isEmpty {
-            let active = Chapter.at(engine.surfaceClock,in:engine.chapters)
-            let rows:[UIMenuElement] = engine.chapters.map { chapter in
-                let title = Format.clock(Int(chapter.seek)) + "  " + chapter.text
-                return action(title,checked:chapter == active) { $0.jumpChapter(chapter) }
+        if let visit = NativeChapterVisit(engine) {
+            let list = visit.list
+            let current = list.current(engine.surfaceClock)?.id
+            let rows:[UIMenuElement] = list.rows.map { row in
+                let title = Format.clock(row.from) + "  " + row.chapter.text
+                return action(title,checked:row.id == current) { owner in
+                    visit.jump(row,in:owner)
+                }
             }
-            result.append(pagedMenu("视频章节",rows))
+            let quick = pagedMenu("视频章节",rows)
+            if chapterHost != nil,visit.canPresent(engine) {
+                let panel = action("图文章节 · \(rows.count) 节") { [weak self] _ in
+                    self?.presentChapters(visit)
+                }
+                panel.image = UIImage(systemName:"list.bullet.rectangle")
+                var items:[UIMenuElement] = [panel]
+                items.append(contentsOf:quick.children)
+                result.append(UIMenu(title:"视频章节",children:items))
+            } else { result.append(quick) }
         }
         let subtitles = engine.subtitles
         if subtitles.primary != nil || subtitles.secondary != nil {
@@ -286,6 +426,21 @@ import SwiftUI
         }))
         result.append(action("锁定全屏操作") { $0.lockControls(true) })
         return result
+    }
+    private func presentChapters(_ visit:NativeChapterVisit) {
+        guard let host = chapterHost,host.viewIfLoaded?.window != nil,!host.isBeingDismissed,
+              chapterSheet == nil,host.presentedViewController == nil,engine.fullscreenTools === self,
+              visit.canPresent(engine) else { return }
+        let panel = UIHostingController(rootView:NativeChapterPanel(engine:engine,visit:visit))
+        panel.modalPresentationStyle = .pageSheet
+        if let sheet = panel.sheetPresentationController {
+            sheet.detents = [.medium(),.large()]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersEdgeAttachedInCompactHeight = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+        }
+        chapterSheet = panel
+        host.present(panel,animated:true)
     }
     private func pagedMenu(_ title:String,_ rows:[UIMenuElement]) -> UIMenu {
         if rows.count <= 50 { return UIMenu(title:title,children:rows) }

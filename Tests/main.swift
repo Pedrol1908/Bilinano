@@ -15900,5 +15900,41 @@ private func checkCompanionPrompt() {
 }
 checkCompanionPrompt()
 
+
+
+private func checkNativeChapterList701() {
+    let first = Chapter(start:0,end:10,seek:0,text:"开场",image:"cover")
+    let second = Chapter(start:10,end:22.5,seek:8.125,text:"重叠章节",image:"")
+    let last = Chapter(start:26,end:37,seek:26,text:"结语",image:"")
+    let chapters = [first,second,last]
+    let list = NativeChapterList(chapters,duration:33.25)
+    check(list.rows.count == 3 && list.rows.last?.to == 33 && list.rows.last?.limit == 33.25,
+          "native chapter display clips the final range to the real media duration")
+    check(list.current(8.124)?.id == 0 && list.current(8.125)?.id == 1 &&
+          list.current(9)?.chapter.seek == 8.125 && list.rows.dropFirst().first?.from == 8,
+          "native chapter selection uses the latest original fractional fromMs in overlaps")
+    check(list.current(22.5) == nil && list.current(25) == nil && list.current(33.25) == nil &&
+          list.current(.nan) == nil && list.current(-1) == nil,
+          "native chapter gaps and exclusive endpoints never highlight an unrelated chapter")
+    check(list.focus(30) == 2 && list.focus(23) == 0 &&
+          NativeChapterList([],duration:33).focus(0) == nil,
+          "native chapter entry scrolls to current with first-row fallback")
+    if let row = list.rows.last {
+        check(list.mayJump(row,in:chapters,duration:33) &&
+              !list.mayJump(row,in:[first,second],duration:33) &&
+              !list.mayJump(row,in:[first,second,first],duration:33) &&
+              !list.mayJump(row,in:chapters,duration:26) &&
+              !list.mayJump(row,in:chapters,duration:.infinity),
+              "native chapter actions refuse replaced, truncated or unavailable destinations")
+    }
+    let bad = Chapter(start:0,end:.infinity,seek:.nan,text:"bad",image:"")
+    let rejected = NativeChapterList([bad,first],duration:10)
+    check(rejected.rows.count == 1 && rejected.focus(1) == 1 &&
+          NativeChapterList(chapters,duration:.nan).rows.isEmpty &&
+          NativeChapterList(chapters,duration:0).rows.isEmpty,
+          "native chapter list validates time conversion without changing source indices")
+}
+checkNativeChapterList701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
