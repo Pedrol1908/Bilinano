@@ -2743,7 +2743,11 @@
   "SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerSponsorSegmentsPanel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorDetectorTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlayerSponsorSegmentsPanelTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorStoreTest.kt"
@@ -4652,5 +4656,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBar.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicyTest.kt"
+  ],
+  "Recovery.swift Transport.swift TrackControls.swift PlayerSurface.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCdnFallbackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicyTest.kt"
   ]
 }

@@ -395,7 +395,7 @@ ports["VideoPartOrderPolicy.swift Transport.swift NextWatchPolicy.swift EpisodeG
 ports["ChapterPolicy.swift PlayerSurfacePolicy.swift PlayerSurface.swift FullscreenTools.swift Transport.swift ChapterControls.swift ShortVideo.swift"] = "PlaybackOrderDisplayPolicy PlaybackOrderSelectionSheetPolicy PlaybackOrderSelectionSheet VideoPlayerMenuEntries PlaybackCompletionBehaviorSyncPolicy VideoPlaybackViewModel PortraitVideoPager SettingsModels"
 ports["SponsorLibraryPolicy.swift Transport.swift"] = "PluginPollingPolicy SponsorBlockPlaybackSession SponsorBlockPlugin VideoPlaybackViewModel"
 ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift"] = "SponsorContributionEditorState SponsorContributionDraftMemory VideoPlaybackViewModel SponsorBlockPlaybackSession SponsorBlockSessionApi"
-ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "PlayerSponsorSegmentsPanel SponsorBlockModels LocalSponsorStore SponsorBlockPlaybackSession VideoPlaybackViewModel"
+ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "PlayerSponsorSegmentsPanel SponsorBlockModels LocalSponsorStore SponsorBlockPlaybackSession VideoPlaybackViewModel SponsorBlockPlugin"
 ports["SponsorInferencePolicy.swift SponsorBlockPolicy.swift OfflineSponsorPolicy.swift SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift PlayerTools.swift"] = "LocalSponsorDetector LocalSponsorStore SponsorBlockPlaybackSession SponsorBlockPlugin AiSummaryFetchPolicy VideoPlaybackViewModel"
 ports["SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "LocalSponsorDetector SponsorBlockPlugin SponsorBlockPlaybackSession SubtitleContentRepository SubtitleCueMemoryCache"
 ports["SponsorSocialPolicy.swift SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "LocalSponsorDetector SponsorBlockPlugin CommentRepository SponsorBlockPlaybackSession"
@@ -588,8 +588,8 @@ ports["BpxMenuPolicy.swift BpxDetailPanel.swift VideoBookmarkSheet.swift PlayerS
 ports["Recovery.swift Transport.swift ContinuationPolicy.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies CdnUrlClassifier CdnMirrorPoolPolicy"
 ports["ContinuationPolicy.swift Transport.swift Recovery.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies PlayUrlCachePolicy VideoPlaybackUseCase"
 ports["VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift FrameNotePolicy.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteModels VideoNoteTagPolicy VideoNoteEditorStatePolicy"
-ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "SponsorBlockPlugin SponsorBlockPlaybackSession VideoPlaybackViewModel"
 ports["ChapterPolicy.swift ChapterControls.swift DanmakuRenderView.swift FullscreenTools.swift"] = "VideoPlayerOverlay VideoPlayerProgressContent ViewPointSegmentBar ViewPointSegmentBarPolicy VideoPlayerSection"
+ports["Recovery.swift Transport.swift TrackControls.swift PlayerSurface.swift FullscreenTools.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoPlayerSection"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -597,8 +597,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Recovery.swift Transport.swift TrackControls.swift PlayerSurface.swift FullscreenTools.swift": ["PlaybackCdnFallbackPolicyTest", "PlaybackFirstFrameTrackerTest", "PiliPlayerMenuPolicyTest"],
     "ChapterPolicy.swift ChapterControls.swift DanmakuRenderView.swift FullscreenTools.swift": ["ViewPointSegmentBarPolicyTest"],
-    "SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest"],
     "VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift FrameNotePolicy.swift": ["VideoNoteContentCodecTest", "VideoNoteEditorStatePolicyTest", "VideoNoteTagPolicyTest", "VideoNoteTimestampRoundTripTest"],
     "ContinuationPolicy.swift Transport.swift Recovery.swift DashPolicy.swift": ["PlaybackCdnFallbackPolicyTest", "PlayUrlCachePolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "Recovery.swift Transport.swift ContinuationPolicy.swift DashPolicy.swift": ["PlaybackCdnFallbackPolicyTest", "CdnUrlClassifierTest", "PremiumAudioPlaybackFailurePolicyTest"],
@@ -789,7 +789,7 @@ for target, cases in {
     "SponsorSocialPolicy.swift SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest"],
     "SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest"],
     "SponsorInferencePolicy.swift SponsorBlockPolicy.swift OfflineSponsorPolicy.swift SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift PlayerTools.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest", "LocalSponsorStoreTest"],
-    "SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift": ["PlayerSponsorSegmentsPanelTest", "SponsorBlockPlaybackSessionTest", "LocalSponsorStoreTest"],
+    "SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift": ["LocalSponsorDetectorTest", "PlayerSponsorSegmentsPanelTest", "SponsorBlockPlaybackSessionTest", "LocalSponsorStoreTest"],
     "SponsorLibraryPolicy.swift SponsorBlockSettings.swift": ["SponsorBlockPlaybackSessionTest", "VideoPlaybackViewModelSponsorBlockPolicyTest", "SponsorContributionDraftMemoryTest"],
     "SponsorLibraryPolicy.swift Transport.swift": ["PluginPollingPolicyTest", "SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest", "VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "ChapterPolicy.swift PlayerSurfacePolicy.swift PlayerSurface.swift FullscreenTools.swift Transport.swift ChapterControls.swift ShortVideo.swift": ["PlaybackOrderDisplayPolicyTest", "PlaybackOrderSelectionSheetPolicyTest", "PlaybackCompletionBehaviorSyncPolicyTest", "PlaybackCompletionPolicyTest", "PortraitPlaybackAdvancePolicyTest"],

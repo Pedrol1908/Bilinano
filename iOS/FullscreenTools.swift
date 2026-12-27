@@ -390,10 +390,12 @@ import SwiftUI
                 }))
             }
             let cdn = engine.cdnOptions
-            if !cdn.isEmpty {
-                result.append(UIMenu(title:"播放线路 · CDN",children:cdn.map { row in
+            if let identity = cdn.first?.identity {
+                let next = action("切换到下一条线路") { $0.chooseNextCDN(identity) }
+                let lines = cdn.map { row in
                     action(row.title,checked:row.current) { $0.chooseCDN(row) }
-                }))
+                }
+                result.append(UIMenu(title:"播放线路 · CDN",children:[next] + lines))
             }
             if let menu = engine.trackMenu,engine.codecOptions.count > 1 {
                 result.append(UIMenu(title:"首选视频编码",children:engine.codecOptions.map { option in

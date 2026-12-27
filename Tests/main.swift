@@ -23634,5 +23634,27 @@ private func checkNativeChapterWindow701() {
 }
 checkNativeChapterWindow701()
 
+private func checkCycleCDNE1() {
+    typealias C = PlaybackCDN
+    let identity = C.Identity(item:"v",session:UUID(),iteration:UUID(),response:UUID(),pair:UUID())
+    let first = C.Option(id:1,identity:identity,title:"声音",current:false)
+    let playing = C.Option(id:6,identity:identity,title:"正在播放",current:true)
+    let last = C.Option(id:11,identity:identity,title:"备用",current:false)
+    let rows = [first,playing,last]
+    check(C.next(rows,after:nil) == last && C.next(rows,after:last) == first,
+          "cycle through displayed audio/video pairs with sparse ids")
+    check(C.next(rows,after:first) == playing && C.next([playing],after:nil) == nil,
+          "wrapping to the active pair can cancel a pending request")
+    check(C.next([first,last],after:nil) == first && C.next([first,playing],after:last) == nil,
+          "retired active row uses first surviving route, expired pending selection cannot carry over")
+    let receipt = C.Receipt(pair:identity.pair,output:UUID(),detail:UUID(),seek:5,message:"OK")
+    check(receipt.belongs(pair:identity.pair,output:receipt.output,detail:receipt.detail,seek:5) &&
+          !receipt.belongs(pair:identity.pair,output:UUID(),detail:receipt.detail,seek:5) &&
+          !receipt.belongs(pair:UUID(),output:receipt.output,detail:receipt.detail,seek:5) &&
+          !receipt.belongs(pair:identity.pair,output:receipt.output,detail:receipt.detail,seek:6),
+          "only the installing pair can report recovery on the original output and timeline")
+}
+checkCycleCDNE1()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

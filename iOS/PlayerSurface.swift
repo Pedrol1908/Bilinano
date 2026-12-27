@@ -1072,6 +1072,16 @@ private struct FullPlayerHeader:View {
             let rows = engine.cdnOptions
             if !rows.isEmpty {
                 Menu {
+                    if let identity = rows.first?.identity {
+                        Button {
+                            guard canSelectTrack(visit) else { return }
+                            reveal()
+                            engine.chooseNextCDN(identity)
+                        } label: {
+                            Label("切换到下一条线路",systemImage:"arrow.triangle.2.circlepath")
+                        }
+                        Divider()
+                    }
                     ForEach(rows) { row in
                         Button {
                             guard canSelectTrack(visit),engine.cdnOptions.contains(row) else { return }

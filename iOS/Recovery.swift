@@ -179,6 +179,27 @@ struct PlaybackCDN {
                 seek == self.seek && !option.current && choices.contains(option)
         }
     }
+    // switchCdn(): display order, not arithmetic on the sparse pair id.
+    // A second tap can wrap back to the playing line and cancel a pending switch.
+    static func next(_ rows:[Option],after pending:Option?) -> Option? {
+        guard let first = rows.first,rows.allSatisfy({ $0.identity == first.identity }),
+              rows.contains(where:{ !$0.current }) else { return nil }
+        if let pending {
+            guard let index = rows.firstIndex(of:pending) else { return nil }
+            return rows[(index+1) % rows.count]
+        }
+        guard let index = rows.firstIndex(where:{ $0.current }) else { return first }
+        return rows[(index+1) % rows.count]
+    }
+    struct Receipt:Equatable {
+        let pair,output:UUID
+        let detail:UUID?
+        let seek:UInt
+        let message:String
+        func belongs(pair:UUID,output:UUID,detail:UUID?,seek:UInt) -> Bool {
+            self.pair == pair && self.output == output && self.detail == detail && self.seek == seek
+        }
+    }
     struct Change {
         let video:[URL]
         let audio:[URL]

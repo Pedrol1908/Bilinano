@@ -1689,6 +1689,7 @@ private final class StereoTap {
     private var cdnHealth = PlaybackCDNHealth()
     @ObservationIgnored private var chosenMirrors:(video:URL,audio:URL?)?
     private var choosingCDN:PlaybackCDN.Selection?
+    @ObservationIgnored private var cdnReceipt:PlaybackCDN.Receipt?
     var pendingCDN:PlaybackCDN.Option? { choosingCDN?.option }
     private var playbackCDN:PlaybackCDN? {
         guard ready,!busy,!audioOnly,!offline,!live,!compatible,!checkingMP4,!usingProjection,
@@ -1855,6 +1856,34 @@ private final class StereoTap {
         (currentAudio == nil ? sound.currentItem == nil : sound.currentItem?.status == .readyToPlay) &&
         sound.status != .failed && UIApplication.shared.applicationState == .active
     }
+    func chooseNextCDN(_ identity:PlaybackCDN.Identity) {
+        guard let rows = playbackCDN?.options,rows.first?.identity == identity else { return }
+        guard let next = PlaybackCDN.next(rows,after:pendingCDN) else {
+            showFeedback(.message("没有其他可用线路","network.slash"))
+            return
+        }
+        chooseCDN(next)
+    }
+    private func awaitCDNOutput(_ message:String) {
+        guard ready,logPair == failurePair,!audioOnly,!usingProjection,!live,!offline else { return }
+        cdnReceipt = .init(pair:failurePair,output:outputRevision,detail:seat.detail,seek:seekRevision,message:message)
+    }
+    private func settleCDNOutput(_ main:AVPlayerItem) {
+        guard let receipt = cdnReceipt else { return }
+        guard receipt.belongs(pair:failurePair,output:outputRevision,detail:seat.detail,seek:seekRevision),
+              logPair == failurePair,let library,library.activeVideo === self,!library.showLogin,
+              !inPictureInPicture,!requestingPicture,!usingProjection,!dlna.active,!dlna.busy,
+              !player.isExternalPlaybackActive,!interruption.active,displacedIntent == nil,
+              UIApplication.shared.applicationState == .active else {
+            cdnReceipt = nil
+            return
+        }
+        guard localOutputReady(main) else { return }
+        cdnReceipt = nil
+        if !controlsLocked,feedback == nil,choosingCDN == nil,!storySwitching,partSelection == nil {
+            showFeedback(.message(receipt.message,"checkmark.circle"),seconds:1.8)
+        }
+    }
     func chooseCDN(_ option:PlaybackCDN.Option) {
         guard let plan = playbackCDN,plan.options.contains(option),allowPartTrackChange() else { return }
         if option.current {
@@ -1912,6 +1941,7 @@ private final class StereoTap {
                 self.recoveryHint = "正在更换播放线路"
                 self.install(video:video,audio:change.audio.first,jump:at,autoplay:resume,retainingSound:keepSound)
             }
+            self.awaitCDNOutput("已切换至 " + option.title)
         }
     }
     @ObservationIgnored private var videoHosts = [URL]()
@@ -6098,6 +6128,7 @@ private final class StereoTap {
         initialQualityCheck = nil
         qualityFailure = nil
         choosingCDN = nil
+        cdnReceipt = nil
         reportedDenial = nil
     }
 
@@ -7419,6 +7450,7 @@ private final class StereoTap {
             recoveryHint = "正在更换音频线路"
             replaceAudio(url,main:main)
             if suspended,requestedPlay,!interruption.active { player.playImmediately(atRate:rate) }
+            awaitCDNOutput(plan.ordinary.map { "已改用 " + $0.label } ?? "音频线路已切换")
             return true
         }
         let keepSound = nextVideo && !nextAudio && canKeepMirrorAudio(audioHosts)
@@ -7426,6 +7458,7 @@ private final class StereoTap {
         recoveryHint = nextVideo ? "正在更换视频线路" : "正在更换音频线路"
         install(video:videoHosts[0],audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay,
                 retainingSound:keepSound)
+        awaitCDNOutput(nextVideo && nextAudio ? "音视频线路已切换" : nextVideo ? "视频线路已切换" : "音频线路已切换")
         return true
     }
 
@@ -8182,7 +8215,9 @@ private final class StereoTap {
             // user's last audio preference or restart a disconnected output.
             if applyRoutePreference() { return true }
         }
-        if main.status == .readyToPlay,!buffering,sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
+        settleCDNOutput(main)
+        if cdnReceipt == nil,main.status == .readyToPlay,!buffering,
+           sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
             recoveryHint = nil
         }
         if player.timeControlStatus == .playing {
