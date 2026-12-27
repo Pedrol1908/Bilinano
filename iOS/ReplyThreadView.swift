@@ -7,18 +7,24 @@ import SwiftUI
 struct ReplyThreadViewport {
     let reader:ScrollViewProxy
     let motion:Binding<UInt>
+    let leading:Binding<String?>
+    let moving:Binding<Bool>
 }
 
 struct LocatedReplyScroll<Content:View>:View {
     @State private var motion:UInt = 0
+    @State private var leading:String?
+    @State private var moving = false
     @ViewBuilder let content:(ReplyThreadViewport) -> Content
     var body:some View {
         ScrollViewReader { reader in
             ScrollView {
-                content(ReplyThreadViewport(reader:reader,motion:$motion))
+                content(ReplyThreadViewport(reader:reader,motion:$motion,leading:$leading,moving:$moving))
             }
+            .scrollPosition(id:$leading,anchor:.top)
             .onScrollPhaseChange { _,phase in
                 if phase == .interacting { motion &+= 1 }
+                moving = phase == .interacting || phase == .decelerating || phase == .animating
             }
         }
     }

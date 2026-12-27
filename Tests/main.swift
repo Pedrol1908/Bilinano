@@ -18782,5 +18782,76 @@ private func checkLandscapeComposer701() {
 }
 checkLandscapeComposer701()
 
+// SubReplyDetailComponents, SubReplySortPolicy and SubReplyThreadRows (701).
+private func checkManualReplyReading701() throws {
+    typealias Entry = VideoCommentPolicy.Entry
+    typealias Tree = ReplyThreadPolicy
+    let subject = Subject(id:"99",type:1),scope = HistoryScope(primary:12)
+    guard let root = Remark(Wire(["rpid":25,"oid":99,"type":1])),
+          let child = Remark(Wire(["rpid":28,"root":25,"oid":99,"type":1])),
+          let key = Entry.Key(subject:subject,scope:scope,root:root,target:child),
+          let other = Entry.Key(subject:subject,scope:HistoryScope(primary:12),root:root,target:child)
+    else { throw Failure("楼中楼手动接管样本创建失败") }
+    var entry = Entry()
+    entry.enter(key,sort:0)
+    guard let opening = entry.run else { throw Failure("楼层定位启动失败") }
+    check(entry.continuation == nil && entry.accepts(opening,motion:0) && !entry.accepts(opening,motion:1),
+          "a finger drag supersedes an entry before the view's change callback runs")
+    entry.interrupt()
+    check(entry.canResume && !entry.accepts(opening,motion:0) && !entry.more(key,sort:0,found:true,cursor:nil),
+          "a late page cannot trigger a jump after a manual interruption")
+    check(!entry.resume(other,sort:0,motion:1) && !entry.resume(key,sort:1,motion:1) &&
+          entry.resume(key,sort:0,motion:1),"only this session and sort can explicitly continue")
+    guard let resumed = entry.continuation else { throw Failure("无法恢复楼层定位") }
+    check(entry.accepts(resumed,motion:1) && !entry.accepts(resumed,motion:2) &&
+          !entry.more(key,sort:0,found:true,cursor:nil) && entry.state == .ready,
+          "a new tap can immediately locate an already loaded real row")
+    entry.interrupt()
+    check(!entry.consume(key,sort:0,visible:true) && entry.resume(key,sort:0,motion:1) &&
+          !entry.accepts(resumed,motion:1),"tapping a fold between layout and scroll retires the previous run")
+    entry.enter(key,sort:1,motion:1)
+    entry.enter(key,sort:0,motion:1)
+    check(!entry.canResume && entry.continuation == nil && !entry.resume(key,sort:0,motion:1),
+          "a sort round trip never resurrects a consumed request")
+
+    let floor = VideoCommentPolicy.Floor(subject:subject,root:"25",scope:scope)
+    let context = Tree.Folds.Context(floor:floor,target:"28")
+    var folds = Tree.Folds()
+    let links:[Tree.Link] = [.init(id:"26",parent:"25"),.init(id:"28",parent:"27"),
+        .init(id:"29",parent:"26"),.init(id:"30",parent:"25"),.init(id:"31",parent:"30")]
+    let before = Tree.build(links,root:"25",threaded:true,collapsed:[])
+    let shown = Tree.display(before,collapsed:[],target:nil)
+    folds.toggle("26",collapsed:false,shown:shown,in:context)
+    folds.toggle("30",collapsed:false,shown:shown,in:context)
+    let prior = Tree.display(before,collapsed:folds.collapsed(in:context),target:nil)
+    check(prior.rows.map(\.id) == ["26","28","30"],"orphan is readable before its parent arrives")
+    let tree = Tree.build(links + [.init(id:"27",parent:"26")],root:"25",threaded:true,collapsed:[])
+    folds.retain(context)
+    let page = Tree.display(tree,collapsed:folds.collapsed(in:context),target:nil)
+    check(page.rows.map(\.id) == ["26","30"] &&
+          Tree.pagingFallback("28",tree:tree,visible:page.rows) == "26",
+          "the visible outer branch replaces a late-attached first reply without reopening the fold")
+    check(Tree.pagingFallback("30",tree:tree,visible:page.rows) == nil &&
+          Tree.pagingFallback("999",tree:tree,visible:page.rows) == nil &&
+          Tree.pagingFallback("28",tree:tree,visible:tree) == nil,
+          "no forced scroll on a missing, visible or merely reordered reply")
+    let focused = Tree.display(tree,collapsed:folds.collapsed(in:context),target:"28")
+    folds.toggle("26",collapsed:false,shown:focused,in:context)
+    check(folds.collapsed(in:context) == ["26","30"],
+          "a visibly open temporary ancestor can be closed on the first tap")
+    folds.toggle("27",collapsed:false,shown:focused,in:context)
+    check(folds.collapsed(in:context) == ["27","30"],
+          "closing a nested branch keeps its path open and an unrelated sibling closed")
+    let folded = Tree.display(tree,collapsed:folds.collapsed(in:context),target:nil)
+    folds.toggle("27",collapsed:true,shown:folded,in:context)
+    check(folds.collapsed(in:context) == ["30"],"the rendered expand button opens only its own branch")
+    let otherSession = Tree.Folds.Context(floor:.init(subject:subject,root:"25",scope:other.scope),target:"28")
+    check(folds.collapsed(in:otherSession).isEmpty &&
+          folds.collapsed(in:.init(floor:floor,target:"29")).isEmpty,"folds never leak to another target or session")
+    folds.retain(otherSession)
+    check(folds.collapsed(in:context).isEmpty,"leaving the floor discards old fold state")
+}
+try checkManualReplyReading701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -102,12 +102,34 @@ enum VideoCommentPolicy {
             }
         }
         enum State:Equatable { case idle,searching,ready,paused,missing,retained,consumed }
+        // One navigation intent may span several server pages. A drag or a
+        // new explicit intent must invalidate both in-flight pages and the
+        // pending post-layout jump, even within the very same floor.
+        struct Run:Equatable {
+            let key:Key
+            let sort:Int
+            let motion:UInt
+            let resumed:Bool
+            private let token = UUID()
+            init(_ key:Key,sort:Int,motion:UInt,resumed:Bool) {
+                self.key = key
+                self.sort = sort
+                self.motion = motion
+                self.resumed = resumed
+            }
+        }
         private(set) var key:Key?
         private(set) var state = State.idle
+        private(set) var run:Run?
+        var continuation:Run? { run?.resumed == true ? run : nil }
+        var canResume:Bool { state == .paused || state == .retained }
+        func accepts(_ candidate:Run,motion:UInt) -> Bool {
+            run == candidate && candidate.motion == motion && (state == .searching || state == .ready)
+        }
         private var sort = 0
         private var seen = Set<[String:String]>()
         private var remaining = 0
-        mutating func enter(_ requested:Key?,sort:Int) {
+        mutating func enter(_ requested:Key?,sort:Int,motion:UInt = 0) {
             guard requested != key else {
                 if self.sort != sort { cancel() }
                 return
@@ -116,6 +138,7 @@ enum VideoCommentPolicy {
             guard let requested else { return }
             key = requested
             self.sort = sort
+            run = Run(requested,sort:sort,motion:motion,resumed:false)
             state = .searching
             remaining = PageTrail.pageBudget - 1
         }
@@ -127,14 +150,15 @@ enum VideoCommentPolicy {
         mutating func more(_ requested:Key,sort:Int,found:Bool,cursor:[String:String]?) -> Bool {
             guard matches(requested,sort:sort),state == .searching else { return false }
             if found { state = .ready; return false }
-            guard let cursor,!cursor.isEmpty,!seen.contains(cursor) else { state = .missing; return false }
-            guard remaining > 0 else { state = .paused; return false }
+            guard let cursor,!cursor.isEmpty,!seen.contains(cursor) else { run = nil; state = .missing; return false }
+            guard remaining > 0 else { run = nil; state = .paused; return false }
             seen.insert(cursor)
             remaining -= 1
             return true
         }
-        mutating func resume(_ requested:Key,sort:Int) -> Bool {
-            guard matches(requested,sort:sort),state == .paused else { return false }
+        mutating func resume(_ requested:Key,sort:Int,motion:UInt = 0) -> Bool {
+            guard matches(requested,sort:sort),canResume else { return false }
+            run = Run(requested,sort:sort,motion:motion,resumed:true)
             remaining = PageTrail.pageBudget
             state = .searching
             return true
@@ -146,16 +170,18 @@ enum VideoCommentPolicy {
         }
         mutating func cancel() {
             guard key != nil else { return }
+            run = nil
             seen.removeAll()
             state = .consumed
         }
         mutating func interrupt() {
             // Keep the verified excerpt under the user's finger. A tap or
             // drag stops navigation without removing that view mid-action.
-            if state == .searching || state == .paused {
+            if state == .searching || state == .paused || state == .ready {
+                run = nil
                 seen.removeAll()
                 state = .retained
-            } else if state == .ready { cancel() }
+            }
         }
     }
     // A sort change discards the remote cursor, not accepted replies for

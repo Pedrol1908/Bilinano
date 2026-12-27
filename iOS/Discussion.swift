@@ -737,8 +737,15 @@ struct Discussion: View {
     @State private var removedHighlight = false
     @State private var location = VideoCommentPolicy.Entry()
     @State private var flash:VideoCommentPolicy.Entry.Key?
-    @State private var continueLocation:UUID?
-    private enum ReplyTop:Hashable { case head }
+    private enum ReplyTop { static let head = "subreply-root-header" }
+    private struct PageReading:Equatable {
+        let first:String
+        let count:Int
+        let motion:UInt
+        let list:ListKey
+        let cursor:ObjectIdentifier
+    }
+    @State private var pageReading:PageReading?
     var seek: ((Double)->Void)? = nil
     var initial:VideoCommentPage? = nil
     var duration = 0
@@ -821,7 +828,11 @@ struct Discussion: View {
     @Environment(\.accessibilityReduceTransparency) private var clearReplies
     @Environment(\.displayScale) private var replyScale
     @State private var indentLimit = 2
-    @State private var foldedBranches = Set<String>()
+    @State private var folds = ReplyThreadPolicy.Folds()
+    private var foldContext:ReplyThreadPolicy.Folds.Context? {
+        guard canStyleReplies,let root else { return nil }
+        return .init(floor:.init(subject:subject,root:root.id,scope:library.historyScope),target:highlighted?.id)
+    }
     @State private var departingStyle:Bool?
     @State private var requestedStyle:Bool?
     @State private var focusProgress = 0.0
@@ -850,7 +861,7 @@ struct Discussion: View {
         let old = departingStyle ?? threadedPreference
         let next = !threadedPreference
         finishStyle()
-        foldedBranches.removeAll()
+        stopLocating(keepExcerpt:true)
         styleFeedback &+= 1
         if !reduceStyle,old != next {
             departingStyle = old
@@ -896,14 +907,20 @@ struct Discussion: View {
         .sensoryFeedback(.selection,trigger:styleFeedback)
     }
     private func nestedReply(_ node:ReplyThreadPolicy.Row,index:Int,shown:[Remark],filter:LocalCommentFilter,
-                             expanded:Set<String>) -> some View {
+                             display:ReplyThreadPolicy.Display) -> some View {
         let item = shown[node.source]
         let parent = node.parent.map { shown[$0].name }
         let annotation = parent.flatMap { name in
             node.depth > indentLimit && !ReplyThreadPolicy.alreadyMentions(item.text,name:name) ? name : nil
         }
-        return ReplyThreadBranch(row:node,limit:indentLimit,collapsed:foldedBranches.contains(node.id) && !expanded.contains(node.id),toggle:{
-            if !foldedBranches.insert(node.id).inserted { foldedBranches.remove(node.id) }
+        let context = foldContext
+        let cursor = page
+        let collapsed = folds.collapsed(in:context).contains(node.id) && !display.expanded.contains(node.id)
+        return ReplyThreadBranch(row:node,limit:indentLimit,collapsed:collapsed,toggle:{
+            guard let context,context == foldContext,cursor === page,canAct,threading,!working,
+                  !library.privacy.locked,!library.showLogin else { return }
+            stopLocating(keepExcerpt:true)
+            folds.toggle(node.id,collapsed:collapsed,shown:display,in:context)
         }) {
             measuredComment(item,index:index,filter:filter,replyTo:annotation,tree:node.depth > 0)
         }
@@ -1153,21 +1170,35 @@ struct Discussion: View {
         return highlighted
     }
     private func stopLocating(keepExcerpt:Bool = false) {
+        pageReading = nil
         guard location.key != nil else { return }
         if keepExcerpt { location.interrupt() }
         else { location.cancel() }
         flash = nil
-        continueLocation = nil
+    }
+    private func preserveReading(_ snapshot:PageReading?,tree:[ReplyThreadPolicy.Row],
+                                 visible:[ReplyThreadPolicy.Row]) async {
+        guard let snapshot,let replyViewport else { return }
+        await Task.yield()
+        guard !Task.isCancelled,pageReading == snapshot else { return }
+        pageReading = nil
+        guard canAct,threading,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
+              snapshot.list == listKey,snapshot.cursor == ObjectIdentifier(page),
+              snapshot.motion == replyViewport.motion.wrappedValue,!replyViewport.moving.wrappedValue,
+              page.started,!page.busy,page.error == nil,page.items.count > snapshot.count,
+              location.run == nil,let parent = ReplyThreadPolicy.pagingFallback(snapshot.first,tree:tree,visible:visible)
+        else { return }
+        replyViewport.reader.scrollTo(parent,anchor:.top)
     }
     private struct Arrival:Equatable {
-        let key:VideoCommentPolicy.Entry.Key
+        let run:VideoCommentPolicy.Entry.Run
         let cursor:ObjectIdentifier
         let visible:Bool
         let expanded:Set<String>
     }
     private func arrival(_ display:ReplyThreadPolicy.Display,key:VideoCommentPolicy.Entry.Key?) -> Arrival? {
-        guard let key,location.matches(key,sort:sort),!page.busy,page.started,page.error == nil else { return nil }
-        return Arrival(key:key,cursor:ObjectIdentifier(page),visible:display.rows.contains { $0.id == key.id },
+        guard let key,let run = location.run,location.matches(key,sort:sort),!page.busy,page.started,page.error == nil else { return nil }
+        return Arrival(run:run,cursor:ObjectIdentifier(page),visible:display.rows.contains { $0.id == key.id },
                        expanded:display.expanded)
     }
     private func reveal(_ arrival:Arrival?) async {
@@ -1175,19 +1206,22 @@ struct Discussion: View {
         // Let the LazyVStack register the new row before consuming the
         // one-shot request. A finger drag or another sheet wins the race.
         await Task.yield()
-        guard !Task.isCancelled,entryKey == arrival.key,ObjectIdentifier(page) == arrival.cursor,
+        let key = arrival.run.key
+        guard !Task.isCancelled,entryKey == key,ObjectIdentifier(page) == arrival.cursor,let context = foldContext,
               canAct,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
-              replyViewport.motion.wrappedValue == 0,!page.busy,
-              location.consume(arrival.key,sort:sort,visible:arrival.visible) else { return }
-        foldedBranches.subtract(arrival.expanded)
-        replyViewport.reader.scrollTo(arrival.key.id,anchor:.center)
-        flash = arrival.key
+              location.accepts(arrival.run,motion:replyViewport.motion.wrappedValue),!page.busy,
+              location.consume(key,sort:sort,visible:arrival.visible) else { return }
+        folds.reveal(arrival.expanded,in:context)
+        replyViewport.reader.scrollTo(key.id,anchor:.center)
+        flash = key
     }
-    private func locate(_ key:VideoCommentPolicy.Entry.Key,cursor:CursorPage<Remark>) async {
+    private func locate(_ run:VideoCommentPolicy.Entry.Run,cursor:CursorPage<Remark>) async {
         guard let replyViewport else { return }
-        while !Task.isCancelled,canAct,entryKey == key,location.matches(key,sort:sort),
+        let key = run.key
+        while !Task.isCancelled,canAct,entryKey == key,run.sort == sort,
               page === cursor,cursor.started,!cursor.busy,cursor.error == nil,readBlock == nil,
-              !blocksDetailReturn,!library.privacy.locked,!library.showLogin,replyViewport.motion.wrappedValue == 0 {
+              !blocksDetailReturn,!library.privacy.locked,!library.showLogin,
+              location.accepts(run,motion:replyViewport.motion.wrappedValue) {
             let found = displayedRows.contains { $0.id == key.id }
             guard location.more(key,sort:sort,found:found,cursor:privateComments ? nil : cursor.more) else { return }
             await readPage(false)
@@ -1362,15 +1396,21 @@ struct Discussion: View {
             }
         }
     }
+    private func resumeLocation(_ key:VideoCommentPolicy.Entry.Key) -> some View {
+        Button("继续定位这条回复",systemImage:"scope") {
+            guard let replyViewport,canAct,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
+                  entryKey == key,!page.busy,page.started,page.error == nil,readBlock == nil else { return }
+            _ = location.resume(key,sort:sort,motion:replyViewport.motion.wrappedValue)
+        }
+        .accessibilityIdentifier("subreply-resume-location")
+        .disabled(!canAct || blocksDetailReturn || page.busy || !page.started || page.error != nil || readBlock != nil)
+    }
     @ViewBuilder private func targetPreview(_ row:Remark,filter:LocalCommentFilter) -> some View {
         VStack(alignment:.leading,spacing:8) {
             if location.state == .missing {
                 Label("当前楼层列表未返回这条回复，保留定位内容",systemImage:"info.circle")
-            } else if location.state == .paused,let key = entryKey {
-                Button("继续定位这条回复",systemImage:"scope") {
-                    guard entryKey == key,!page.busy,location.resume(key,sort:sort) else { return }
-                    continueLocation = UUID()
-                }.disabled(working || !canAct)
+            } else if location.canResume,let key = entryKey,!filter.blocks(row.content) {
+                resumeLocation(key)
             } else {
                 Label(location.state == .searching && page.busy ? "正在定位楼层中的回复" : "定位到的回复",
                       systemImage:"scope").font(.caption).foregroundStyle(.tint)
@@ -1398,12 +1438,16 @@ struct Discussion: View {
         let shown = visible.filter { $0.id != retained?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }
         let classified = detection == nil || projected?.input == detection
         let pending = location.state == .ready && classified ? entryKey : nil
+        let continuation = location.continuation
         let allBranches = canStyleReplies ? ReplyThreadPolicy.build(
             shown.map { .init(id:$0.id,parent:$0.threadParent) },root:root?.id ?? "",
             threaded:threading,collapsed:[]) : []
-        let display = ReplyThreadPolicy.display(allBranches,collapsed:threading ? foldedBranches : [],target:pending?.id)
+        let display = ReplyThreadPolicy.display(allBranches,collapsed:threading ? folds.collapsed(in:foldContext) : [],target:pending?.id)
         let branches = display.rows
         let destination = arrival(display,key:pending)
+        let reading:PageReading? = pageReading.flatMap { snapshot in
+            classified && !page.busy && page.items.count > snapshot.count ? snapshot : nil
+        }
         LazyVStack(alignment: .leading, spacing: 16) {
             if let root,dialogVisit == nil {
                 Group {
@@ -1463,6 +1507,12 @@ struct Discussion: View {
             else if privateComments { Text("无痕模式下仅显示本地已有的对话").font(.footnote).foregroundStyle(.secondary) }
             else if inputDisabled { Text("此对话已关闭回复").font(.footnote).foregroundStyle(.secondary) }
             if let retained { targetPreview(retained,filter:filter) }
+            else if location.canResume,let key = entryKey,location.matches(key,sort:sort),
+                    classified,shown.contains(where:{ $0.id == key.id }) {
+                // An in-flight page may have supplied the real row after a drag.
+                // Offer an explicit jump without drawing a second copy of it.
+                resumeLocation(key)
+            }
             if rep && enhancedIDs == ids && !pins.isEmpty, let seek {
                 GroupBox("热评指路速览") {
                     ForEach(pins.indices,id:\.self) { idx in
@@ -1483,7 +1533,7 @@ struct Discussion: View {
             }
             if canStyleReplies {
                 ForEach(Array(branches.enumerated()),id:\.element.id) { index,node in
-                    nestedReply(node,index:index,shown:shown,filter:filter,expanded:display.expanded).id(node.id)
+                    nestedReply(node,index:index,shown:shown,filter:filter,display:display).id(node.id)
                 }
             } else {
                 ForEach(Array(shown.enumerated()),id:\.element.id) { index,item in
@@ -1516,32 +1566,39 @@ struct Discussion: View {
         }
         .task(id:focusToken) { await animateStyle(focusToken) }
         .task(id:destination) { await reveal(destination) }
-        .task(id:continueLocation) {
-            guard continueLocation != nil,let entryKey else { return }
-            await locate(entryKey,cursor:page)
+        .task(id:reading) { await preserveReading(reading,tree:allBranches,visible:branches) }
+        .task(id:continuation) {
+            guard let continuation else { return }
+            await locate(continuation,cursor:page)
         }
         .task(id:flash) {
             guard let key = flash else { return }
             do { try await Task.sleep(for:.milliseconds(1400)) } catch { return }
             if !Task.isCancelled,flash == key { flash = nil }
         }
-        .onChange(of:replyViewport?.motion.wrappedValue) { stopLocating(keepExcerpt:true) }
+        .onChange(of:replyViewport?.motion.wrappedValue) { _,motion in
+            if motion != location.run?.motion { stopLocating(keepExcerpt:true) }
+        }
         .onChange(of:blocksDetailReturn) { if blocksDetailReturn { stopLocating(keepExcerpt:true) } }
         .onChange(of:library.privacy.locked || library.showLogin) { if library.privacy.locked || library.showLogin { stopLocating() } }
         .onChange(of:reduceStyle) { if reduceStyle { finishStyle() } }
         .onChange(of:threadedPreference) { _,next in
-            foldedBranches.removeAll()
+            stopLocating(keepExcerpt:true)
             if next != requestedStyle { finishStyle() }
         }
-        .onDisappear { if focusToken != nil { finishStyle() } }
+        .onDisappear {
+            stopLocating(keepExcerpt:true)
+            if focusToken != nil { finishStyle() }
+        }
         .task(id:detection) { await refreshDetection(detection) }
-        .onChange(of:listKey) { revealedComments.removeAll() }
+        .onChange(of:listKey) { pageReading = nil; revealedComments.removeAll() }
         .task(id:listKey) {
             let entry = entryKey
-            location.enter(entry,sort:sort)
-            if entry != nil,standalone.started,location.state == .consumed || location.state == .retained { return }
+            let sameEntry = entry != nil && location.key == entry
+            folds.retain(foldContext)
+            location.enter(entry,sort:sort,motion:replyViewport?.motion.wrappedValue ?? 0)
+            if sameEntry,standalone.started { return }
             childHeader = nil
-            foldedBranches.removeAll()
             if focusToken != nil { finishStyle() }
             previews.removeAll()
             if let dialogVisit {
@@ -1555,10 +1612,11 @@ struct Discussion: View {
             } else {
                 standalone = CursorPage()
                 let cursor = standalone
+                let initialRun = location.run
                 let first = usedThreadStart ? nil : threadStart
                 usedThreadStart = true
                 await readPage(true,first:first)
-                if let entry { await locate(entry,cursor:cursor) }
+                if let initialRun { await locate(initialRun,cursor:cursor) }
             }
         }
         .task(id:ids) {
@@ -1939,7 +1997,14 @@ struct Discussion: View {
     private func load(_ reset: Bool) async {
         // Explicit pagination, retry and refresh are user navigation.
         // Neither should replay an entry jump from a previous page.
-        stopLocating()
+        stopLocating(keepExcerpt:!reset && location.canResume)
+        if !reset,threading,!blocksDetailReturn,canAct,!page.busy,page.more != nil,
+           let replyViewport,!replyViewport.moving.wrappedValue,
+           let first = replyViewport.leading.wrappedValue,first != ReplyTop.head,
+           page.items.contains(where:{ $0.id == first }) {
+            pageReading = PageReading(first:first,count:page.items.count,motion:replyViewport.motion.wrappedValue,
+                                      list:listKey,cursor:ObjectIdentifier(page))
+        }
         await readPage(reset)
     }
     private func readPage(_ reset:Bool,first:MobileCommentPolicy.ThreadStart? = nil) async {

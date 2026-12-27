@@ -102,6 +102,53 @@ enum ReplyThreadPolicy {
         let rows:[Row]
         let expanded:Set<String>
     }
+    // A page arriving later can attach an orphan to an already collapsed
+    // ancestor. Only move to a real, still-visible enclosing branch. Scroll
+    // position keeps the original id when it survives the reordering.
+    static func pagingFallback(_ first:String,tree:[Row],visible:[Row]) -> String? {
+        guard let index = tree.firstIndex(where:{ $0.id == first }),
+              !visible.contains(where:{ $0.id == first }) else { return nil }
+        let ids = Set(visible.map(\.id))
+        for i in (0..<index).reversed() where tree[i].descendants >= index-i && ids.contains(tree[i].id) {
+            return tree[i].id
+        }
+        return nil
+    }
+    struct Folds {
+        // Match remember(threadRootId, oid, targetReplyId), scoped to the
+        // current account. Neither sorting nor classic mode forgets a fold.
+        struct Context:Equatable {
+            let floor:VideoCommentPolicy.Floor
+            let target:String?
+        }
+        private var context:Context?
+        private var ids = Set<String>()
+        func collapsed(in current:Context?) -> Set<String> {
+            context == current ? ids : []
+        }
+        mutating func retain(_ current:Context?) {
+            if context != current { ids.removeAll(); context = current }
+        }
+        mutating func reveal(_ expanded:Set<String>,in current:Context) {
+            retain(current)
+            ids.subtract(expanded)
+        }
+        mutating func toggle(_ id:String,collapsed:Bool,shown:Display,in current:Context) {
+            guard let index = shown.rows.firstIndex(where:{ $0.id == id }),
+                  shown.rows[index].descendants > 0 else { return }
+            retain(current)
+            // Keep the tapped branch reachable when navigation is interrupted.
+            // Only commit temporary expansions on its path, not unrelated ones.
+            var depth = shown.rows[index].depth
+            for row in shown.rows[..<index].reversed() where row.depth < depth {
+                if shown.expanded.contains(row.id) { ids.remove(row.id) }
+                depth = row.depth
+                if depth <= 1 { break }
+            }
+            if collapsed { ids.remove(id) }
+            else { ids.insert(id) }
+        }
+    }
     // SubReplyThreadRows.collapsedBranchesHiding. A flattened tree stores
     // every descendant in a contiguous span. Reveal only the enclosing
     // spans, leaving siblings and the target's own children untouched.
