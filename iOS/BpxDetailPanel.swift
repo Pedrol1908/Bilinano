@@ -17,7 +17,12 @@ struct BpxDetailPanel:View {
     @Environment(\.scenePhase) private var phase
     @AppStorage(BpxLocalTrackStore.revisionKey) private var revision = ""
     @AppStorage("privateMode") private var privacy = false
-    @State private var document:Policy.Document?
+    @State private var pages = Policy.Pages()
+    private var document:Policy.Document? { pages.visible }
+    private func goBack() {
+        guard current,phase == .active,!callbacks.busy else { return }
+        if pages.back() { problem = nil }
+    }
     @State private var failure:String?
     @State private var retry = 0
     @State private var missingCaptions = false
@@ -42,7 +47,7 @@ struct BpxDetailPanel:View {
         problem = nil
         callbacks.reset(owner:visit.id)
         original = [:]
-        document = nil
+        pages = Policy.Pages()
         missingCaptions = false
         let item = visit.video.item
         let page = VideoSummaryPolicy.Part(item.cid,in:engine.parts.map(\.id))
@@ -70,7 +75,7 @@ struct BpxDetailPanel:View {
                                                                     input:input,budget:25)
             guard current,!Task.isCancelled else { return }
             guard let map = result.valueMap else { throw Failure("面板未返回有效内容。") }
-            document = try Policy.decode(map)
+            pages.show(try Policy.decode(map))
             original = input
         } catch {
             guard current,!Task.isCancelled else { return }
@@ -94,7 +99,7 @@ struct BpxDetailPanel:View {
                 input:original,budget:25,callback:ticket)
             guard current,callbacks.isCurrent(ticket,owner:visit.id),!Task.isCancelled else { return }
             guard let map = result.valueMap else { throw Failure("面板未返回有效内容。") }
-            document = try Policy.decode(map)
+            pages.show(try Policy.decode(map))
         } catch {
             guard current,callbacks.isCurrent(ticket,owner:visit.id),!Task.isCancelled else { return }
             problem = (error as? Failure)?.message ?? "本次操作没有完成，可在原面板重试。"
@@ -108,7 +113,7 @@ struct BpxDetailPanel:View {
         callbacks.cancel()
         pending = nil
         original = [:]
-        document = nil
+        pages = Policy.Pages()
         dismiss()
     }
     private func canSeek(_ time:Double) -> Bool {
@@ -172,6 +177,10 @@ struct BpxDetailPanel:View {
                             entry(row).foregroundStyle(.primary)
                         }
                     }.disabled(!canSeek(time))
+                } else if row.back {
+                    Button { goBack() } label: {
+                        HStack { Image(systemName:"chevron.left"); entry(row) }
+                    }.disabled(callbacks.busy || !pages.canReturn)
                 } else if row.callbackAction != nil {
                     Button { start(row) } label: {
                         HStack {
@@ -216,7 +225,14 @@ struct BpxDetailPanel:View {
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { close() } } }
+            .toolbar {
+                if pages.canReturn {
+                    ToolbarItem(placement:.cancellationAction) {
+                        Button("上一页",systemImage:"chevron.left",action:goBack).disabled(callbacks.busy)
+                    }
+                }
+                ToolbarItem(placement:.confirmationAction) { Button("完成") { close() } }
+            }
         }
         .presentationDetents([.medium,.large])
         .presentationDragIndicator(.visible)

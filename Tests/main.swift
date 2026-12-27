@@ -16115,7 +16115,7 @@ private func checkBpxOfflineCompanion701() {
     check(mixed?.blocks.first?.rows.compactMap(\.seekSec) == [3.5] &&
           mixed?.blocks.first?.rows.compactMap(\.callbackAction).isEmpty == true &&
           mixed?.blocks.first?.rows.first?.badge == "开始" &&
-          mixed?.blocks.first?.rows.first?.meta == "00:03" && mixed?.blocks.last?.content.contains("导航") == true,
+          mixed?.blocks.first?.rows.first?.meta == "00:03" && mixed?.navigation == "push" && mixed?.blocks.last?.type == "notice",
           "BPX mixed capabilities never fall through to a local seek")
     let many = Array(repeating:list[0],count:61)
     let clipped = unpack([["type":"list","listItems":many]])
@@ -16247,6 +16247,30 @@ func checkBpxCallback98x() {
     } catch { check(false,"BPX 有效回调不应抛出错误") }
 }
 checkBpxCallback98x()
+
+
+private func checkBpxLocalPages() {
+    typealias P = BpxDocumentPolicy
+    var pages = P.Pages()
+    func make(_ title:String,_ action:String) -> P.Document {
+        .init(title:title,blocks:[],navigation:action)
+    }
+    pages.show(make("概览","replace"))
+    pages.show(make("正文","push"))
+    pages.show(make("新正文","replace"))
+    check(pages.canReturn && pages.history.count == 1 && pages.visible?.title == "新正文","替换页面不清除已有历史")
+    pages.show(make("回退","pop"))
+    check(!pages.canReturn && pages.visible?.title == "概览" && !pages.back(),"BPX 面板本地返回不重新请求")
+    pages.show(make("空栈回退","pop"))
+    check(pages.visible?.title == "空栈回退","空栈时显示传入内容")
+    for n in 0..<10 { pages.show(make(String(n),"push")) }
+    check(pages.history.count == 8 && pages.visible?.title == "9","BPX 面板最多保留八层历史")
+    let buttons:[[String:Any]] = [["label":"返回","navigate":"pop"],["label":"混合","navigate":"pop","seekSec":2]]
+    let decoded = try? P.decode(["blocks":[["type":"actions","buttons":buttons]]])
+    check(decoded?.blocks.first?.rows.count == 1 && decoded?.blocks.first?.rows.first?.back == true &&
+          decoded?.blocks.first?.rows.first?.seekSec == nil,"单一返回操作不触发片内跳转")
+}
+checkBpxLocalPages()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

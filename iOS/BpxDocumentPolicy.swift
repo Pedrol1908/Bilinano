@@ -5,6 +5,29 @@ enum BpxDocumentPolicy {
     struct Document:Equatable,Sendable {
         let title:String
         let blocks:[Block]
+        var navigation = "replace"
+    }
+    // A page belongs only to its presenting video, account and installation.
+    // Going back restores the displayed result without running another handler.
+    struct Pages:Sendable {
+        private(set) var visible:Document?
+        private(set) var history:[Document] = []
+        var canReturn:Bool { !history.isEmpty }
+        mutating func show(_ document:Document) {
+            switch document.navigation {
+            case "push":
+                if let current = visible,history.count < 8 { history.append(current) }
+            case "pop":
+                if back() { return }
+            default:break
+            }
+            visible = document
+        }
+        @discardableResult mutating func back() -> Bool {
+            guard let prior = history.popLast() else { return false }
+            visible = prior
+            return true
+        }
     }
     struct Block:Identifiable,Equatable,Sendable {
         let id:Int
@@ -21,6 +44,7 @@ enum BpxDocumentPolicy {
         var badge = ""
         var meta = ""
         var seekSec:Double? = nil
+        var back = false
         var callbackAction:String?
         var callbackPayload:String?
         var cells:[String] = []
@@ -32,7 +56,6 @@ enum BpxDocumentPolicy {
         case form = "离线面板不支持表单和提交。"
         case image = "离线面板不加载图片卡片。"
         case ai = "离线面板不调用托管 AI。"
-        case navigation = "离线面板不执行页面导航。"
         case action = "已停用外链、复制、混合操作或其他不支持的操作。"
         case markup = "已略过 HTML、链接地址或图片。"
         case unknown = "已略过无法识别的文档块。"
@@ -129,9 +152,13 @@ enum BpxDocumentPolicy {
                 !action.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
                 (item["seekSec"] == nil || item["seekSec"] is NSNull) &&
                 !hasExtra(item,allowing:fields.union(["callbackAction","callbackPayload"]))
-            let limited = !callback && hasExtra(item,allowing:fields)
+            let back = (block.type == "list" || block.type == "actions") &&
+                (item["navigate"] as? String) == "pop" && (item["seekSec"] == nil || item["seekSec"] is NSNull) &&
+                !hasExtra(item,allowing:fields.union(["navigate"]))
+            let limited = !callback && !back && hasExtra(item,allowing:fields)
             if limited { notices.insert(.action) }
             var row = Row(id:index)
+            row.back = back
             if callback {
                 row.callbackAction = action
                 row.callbackPayload = payload
@@ -153,7 +180,7 @@ enum BpxDocumentPolicy {
                 if !limited { row.seekSec = try time(item,"seekSec") }
             default:
                 row.title = try text(item,"label")
-                if !callback {
+                if !callback && !back {
                     guard !limited,let target = try time(item,"seekSec") else { notices.insert(.action); continue }
                     row.seekSec = target
                 }
@@ -171,7 +198,6 @@ enum BpxDocumentPolicy {
         guard ["","replace","push","pop"].contains(navigation) else { throw invalid }
         guard let blocks = payload["blocks"] as? [Object] else { throw invalid }
         var notices = Set<Notice>()
-        if navigation == "push" || navigation == "pop" { notices.insert(.navigation) }
         if hasExtra(payload,allowing:["title","blocks","navigation","pageId"]) { notices.insert(.unknown) }
         var output:[Block] = []
         for (index,object) in blocks.enumerated() {
@@ -204,6 +230,7 @@ enum BpxDocumentPolicy {
             if hasExtra(object,allowing:["type","title","content","headers","tableRows","rows","items","listItems","buttons"]) {
                 notices.insert(.action)
                 for index in block.rows.indices {
+                    block.rows[index].back = false
                     block.rows[index].seekSec = nil
                     block.rows[index].callbackAction = nil
                     block.rows[index].callbackPayload = nil
@@ -218,6 +245,6 @@ enum BpxDocumentPolicy {
             let content = info.isEmpty ? "扩展没有返回可显示的内容。" : info.joined(separator:"\n")
             output.append(Block(id:blocks.count,type:"notice",content:content))
         }
-        return Document(title:title,blocks:output)
+        return Document(title:title,blocks:output,navigation:navigation.isEmpty ? "replace" : navigation)
     }
 }
