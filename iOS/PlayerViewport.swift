@@ -4,6 +4,27 @@ import AVKit
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 
+struct TabletFullscreenLayer:ViewModifier,Animatable {
+    let motion:TabletFullscreenMotion?
+    var animatableData:CGFloat
+    func body(content:Content) -> some View {
+        let layer = motion?.frame(animatableData) ?? TabletFullscreenMotion.Frame()
+        return content
+            .clipShape(RoundedRectangle(cornerRadius:layer.radius,style:.continuous))
+            .scaleEffect(x:layer.sx,y:layer.sy,anchor:.center)
+            .offset(x:layer.x,y:layer.y)
+            .allowsHitTesting(motion == nil)
+    }
+}
+
+struct TabletFullscreenChrome:ViewModifier,Animatable {
+    let motion:TabletFullscreenMotion?
+    var animatableData:CGFloat
+    func body(content:Content) -> some View {
+        content.opacity(motion?.frame(animatableData).chrome ?? 1).allowsHitTesting(motion == nil)
+    }
+}
+
 // Animate the viewport in the existing SwiftUI hierarchy. The same
 // AVPlayerViewController stays attached to its item in both directions.
 private struct PortraitWindowStage:ViewModifier,Animatable {

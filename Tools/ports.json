@@ -2816,5 +2816,13 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/ContinuousPlayerTransitionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailBackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlayPolicyTest.kt"
+  ],
+  "LargeScreenDetailPolicy.swift PlayerViewport.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlayerTransitionHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenInWindowFullscreenMotion.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletPortraitFullscreenStructureTest.kt"
   ]
 }

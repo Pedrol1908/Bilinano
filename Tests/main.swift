@@ -13889,5 +13889,24 @@ func checkInlineReturn938() {
 }
 checkInlineReturn938()
 
+
+
+func checkTabletMotion939() {
+    let inline = CGRect(x:200,y:0,width:600,height:480)
+    let window = CGSize(width:1200,height:800)
+    func movement(_ enter:Bool,shared:Bool = true,reduced:Bool = false) -> TabletFullscreenMotion? {
+        TabletFullscreenMotion(key:"a",inline:inline,window:window,entering:enter,shared:shared,reduced:reduced)
+    }
+    guard let enter = movement(true),let exit = movement(false) else { check(false,"missing split host"); return }
+    let a = enter.frame(0),b = exit.frame(0)
+    check(a.sx == 0.5 && a.sy == 0.6 && a.x == -100 && a.y == -160,"start at exact three column slot")
+    check(b.sx == 2 && b.x == 100 && b.y == 160 && b.chrome == 0,"exit starts at window center")
+    check(enter.frame(1) == .init() && exit.frame(1) == .init(),"settle without a residual transform")
+    check(exit.frame(0.2).chrome == 0 && abs(exit.frame(0.6).chrome-0.5) < 0.001,"delay chrome on exit")
+    check(movement(true,shared:false) == nil && movement(false,reduced:true) == nil,"non-transformable player or reduced motion")
+    check(enter.id != exit.id,"independent completion handlers")
+}
+checkTabletMotion939()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

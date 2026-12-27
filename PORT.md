@@ -177,6 +177,8 @@
 
 - 按 `ContinuousPlayerTransitionPolicy` 和 `VideoDetailBackPolicy` 接入全屏按钮、返回、键盘和滑动退出。复用同一控制器和已有旋转超时，按请求区分过期拒绝回调。原本横屏、同窗竖屏、iPad、系统 AVKit 全屏保持各自行为。未编译或实测旋转。
 
+- 按 `LargeScreenInWindowFullscreenMotion` 在原 AVKit 宿主外应用独立的两轴比例、中心偏移和圆角。按同一窗口和播放键冻结几何，完成回调只结束自己的过渡。退出时侧栏延后恢复。未编译或测量真机动画。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

@@ -2,6 +2,43 @@
 // TabletVideoLayoutPolicy and TabletVideoLayout (BiliPai 700).
 import Foundation
 
+// LargeScreenInWindowFullscreenMotion. The destination view is laid out
+// once. Only its presentation scale, translation and corner radius change.
+struct TabletFullscreenMotion:Equatable,Sendable,Identifiable {
+    struct Frame:Equatable,Sendable {
+        var x:CGFloat = 0
+        var y:CGFloat = 0
+        var sx:CGFloat = 1
+        var sy:CGFloat = 1
+        var radius:CGFloat = 0
+        var chrome:CGFloat = 1
+    }
+    let id = UUID()
+    let key:String
+    let inline:CGRect
+    let window:CGSize
+    let entering:Bool
+    init?(key:String,inline:CGRect,window:CGSize,entering:Bool,shared:Bool,reduced:Bool) {
+        guard shared,!reduced,!key.isEmpty,window.width.isFinite,window.height.isFinite,
+              window.width > 1,window.height > 1,inline.width > 1,inline.height > 1,
+              inline.minX >= -1,inline.minY >= -1,inline.maxX <= window.width+1,
+              inline.maxY <= window.height+1 else { return nil }
+        self.key = key
+        self.inline = inline
+        self.window = window
+        self.entering = entering
+    }
+    func frame(_ progress:CGFloat) -> Frame {
+        guard progress.isFinite,progress < 0.999 else { return Frame() }
+        let p = max(0,progress),left = 1-p
+        let start = entering ? inline : CGRect(origin:.zero,size:window)
+        let end = entering ? CGRect(origin:.zero,size:window) : inline
+        return Frame(x:(start.midX-end.midX)*left,y:(start.midY-end.midY)*left,
+                     sx:p + start.width/end.width*left,sy:p + start.height/end.height*left,
+                     radius:entering ? 12*left : 0,chrome:entering ? 1 : max(0,(p-0.2)/0.8))
+    }
+}
+
 struct LargeScreenDetailPolicy:Equatable,Sendable {
     enum Width:Int,CaseIterable,Sendable {
         case compact,standard,wide,ultraWide

@@ -2523,13 +2523,13 @@ struct DetailPlayer: View {
         return mode.section(requestedDetailArea,commentsFirst:tabletCommentsFirst,
                      comments:!engine.offline && !engine.live && entry.aid > 0)
     }
-    private func detailLayout(_ size:CGSize) -> LargeScreenDetailPolicy {
+    private func detailLayout(_ size:CGSize,forInline:Bool = false) -> LargeScreenDetailPolicy {
         var legacy:CGFloat?
         if engine.live || engine.offline || entry.episode != 0 || entry.aid <= 0 {
             let tablet = TabletVideoLayoutPolicy.resolve(widthDp:Int(size.width),heightDp:Int(size.height))
             legacy = min(CGFloat(tablet.infoMaxWidthDp),size.width * CGFloat(1 - tablet.primaryRatio))
         }
-        return .resolve(size,enabled:widePanel && !expanded && !theater,vertical:inlinePresentation.vertical,
+        return .resolve(size,enabled:widePanel && (forInline || !expanded) && !theater,vertical:inlinePresentation.vertical,
                         preset:.init(rawValue:tabletSideWidth) ?? .standard,legacy:legacy)
     }
     private var related:[Media] {
@@ -2545,7 +2545,58 @@ struct DetailPlayer: View {
     private var expansionBinding:Binding<Bool> {
         Binding(get:{ expanded },set:{ requestExpansion($0) })
     }
+    @State private var tabletMotion:TabletFullscreenMotion?
+    @State private var tabletProgress:CGFloat = 1
+    private func tabletTransition(_ next:Bool) -> TabletFullscreenMotion? {
+        guard UIDevice.current.userInterfaceIdiom == .pad,custom,!portraitAction,!engine.portraitPager,
+              !returningVideo,!leavingDetail,!selectingEpisode,!engine.dlna.active,phase == .active,
+              ownsEntry,engine.ready,entry.episode == 0,!engine.usingProjection else { return nil }
+        let size = playerHostSize
+        let target = detailLayout(size,forInline:true)
+        guard target.mode.side,target.mode != .legacy else { return nil }
+        let pane = inlinePane(size,expandedHeight:target.playerHeight,singleColumn:target.mode == .square,
+                              stacked:target.mode == .square)
+        guard !pane.folded,pane.progress == 0 else { return nil }
+        let rect = CGRect(x:target.mode == .three ? target.infoWidth : 0,y:0,
+                          width:target.playerWidth,height:target.playerHeight)
+        return TabletFullscreenMotion(key:entry.key,inline:rect,window:size,entering:next,
+            shared:engine.canMovePortraitOutput(for:entry.key),reduced:reduceReturnMotion || steadyPlayer)
+    }
+    private func applyTabletTransition(_ next:Bool) {
+        guard let motion = tabletTransition(next) else { tabletMotion = nil; expanded = next; return }
+        var transaction = Transaction(animation:nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            tabletMotion = motion
+            tabletProgress = 0
+            expanded = next
+        }
+    }
+    private func activeTabletMotion(_ size:CGSize) -> TabletFullscreenMotion? {
+        guard let motion = tabletMotion,motion.window == size,motion.entering == expanded,
+              motion.key == entry.key,phase == .active,!reduceReturnMotion,!steadyPlayer,
+              !selectingEpisode,custom,!engine.dlna.active,engine.canMovePortraitOutput(for:entry.key) else { return nil }
+        return motion
+    }
+    private func animateTablet(_ id:UUID?) async {
+        guard let id else { return }
+        await Task.yield()
+        guard !Task.isCancelled,let motion = tabletMotion,motion.id == id else { return }
+        let stiffness:Double = motion.entering ? 420 : 460
+        let spring = Animation.interpolatingSpring(mass:1,stiffness:stiffness,
+            damping:2*stiffness.squareRoot(),initialVelocity:0)
+        withAnimation(spring,completionCriteria:.removed) {
+            tabletProgress = 1
+        } completion: {
+            if tabletMotion?.id == id { tabletMotion = nil }
+        }
+    }
     private func requestExpansion(_ next:Bool) {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            guard next != expanded else { return }
+            applyTabletTransition(next)
+            return
+        }
         if next {
             guard !expanded else { return }
             inlineReturn = InlineRotationReturn()
@@ -3106,6 +3157,8 @@ struct DetailPlayer: View {
             let landscape = geo.size.width > geo.size.height * 1.15
             let tabletPolicy = TabletVideoLayoutPolicy.resolve(widthDp: Int(geo.size.width), heightDp: Int(geo.size.height))
             let metrics = detailLayout(geo.size)
+            let motion = activeTabletMotion(geo.size)
+            let chrome = TabletFullscreenChrome(motion:motion,animatableData:tabletProgress)
             let split = metrics.mode.side
             let stacked = metrics.mode == .square
             let preferred = split ? metrics.playerHeight : inlineHeight(geo.size,tablet:tabletPolicy)
@@ -3121,6 +3174,7 @@ struct DetailPlayer: View {
                     pinnedDetails(metrics,height:geo.size.height)
                         .frame(width:metrics.infoWidth)
                         .overlay(alignment:.trailing) { Color.secondary.opacity(0.26).frame(width:0.5).allowsHitTesting(false) }
+                        .modifier(chrome)
                 }
                 // Keep the player in this slot across rotations and resizes.
                 VStack(spacing:0) {
@@ -3133,6 +3187,8 @@ struct DetailPlayer: View {
                         .accessibilityHidden(pane.folded)
                         .allowsHitTesting(!pane.folded)
                         .overlay { inlineToolbar(pane) }
+                        .modifier(TabletFullscreenLayer(motion:motion,animatableData:tabletProgress))
+                        .zIndex(motion == nil ? 0 : 1)
                     if bar && chapterPosition == 1 { ChapterRibbon(engine:engine,segments:segments) }
                     if stacked {
                         HStack(spacing:0) {
@@ -3142,8 +3198,9 @@ struct DetailPlayer: View {
                                 .frame(width:metrics.sideWidth)
                                 .overlay(alignment:.leading) { Color.secondary.opacity(0.26).frame(width:0.5).allowsHitTesting(false) }
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                            .modifier(chrome)
                     } else if metrics.mode == .landscape {
-                        pinnedDetails(metrics,height:geo.size.height-preferred)
+                        pinnedDetails(metrics,height:geo.size.height-preferred).modifier(chrome)
                     } else if !expanded && !split {
                         details(pane,relatedWidth:geo.size.width,mode:.phone)
                     }
@@ -3152,12 +3209,14 @@ struct DetailPlayer: View {
                 .animation(correction,value:pane.layout.compact)
                 .animation(correction,value:pane.layout.enabled)
                 .animation(correction,value:theater)
+                .zIndex(motion == nil ? 0 : 1)
                 if metrics.mode.fullHeightSide {
                     let room = CGSize(width:metrics.sideWidth,height:geo.size.height)
                     details(inlinePane(room,expandedHeight:0,singleColumn:false),
                             relatedWidth:metrics.sideWidth,mode:metrics.mode)
                         .frame(width:metrics.sideWidth)
                         .overlay(alignment:.leading) { Color.secondary.opacity(0.26).frame(width:0.5).allowsHitTesting(false) }
+                        .modifier(chrome)
                 }
             }
             .padding(.trailing,selectingEpisode && expanded && episodeFrame.side ? episodeFrame.width : 0)
@@ -3193,6 +3252,7 @@ struct DetailPlayer: View {
             }
         }
         .task(id:inlineReturn.revision) { await waitForInline(inlineReturn.revision) }
+        .task(id:tabletMotion?.id) { await animateTablet(tabletMotion?.id) }
         .accessibilityHidden(drawerOpen || commentsOpen || inlineDM != nil)
         .allowsHitTesting(inlineDM == nil)
         .overlay {
@@ -3255,7 +3315,10 @@ struct DetailPlayer: View {
             engine.refreshTelevisionRemote()
         }
         .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { bounds in
-            if playerHostSize != bounds.size { cancelReturn(reset:true) }
+            if playerHostSize != bounds.size {
+                if let motion = tabletMotion,motion.window != bounds.size { tabletMotion = nil }
+                cancelReturn(reset:true)
+            }
             playerHostBounds = bounds
         }
         .onAppear { leavingDetail = false }
