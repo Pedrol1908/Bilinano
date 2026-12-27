@@ -595,6 +595,7 @@ ports["SponsorCommunityBackupPolicy.swift SponsorBlockPolicy.swift SponsorLibrar
 ports["PlaybackSeekPolicy.swift Transport.swift Recovery.swift"] = "PlaybackTransitionPolicy PlaybackSeekController VideoPlaybackViewModel VideoPlaybackPolicies"
 ports["RemotePlaybackPolicy.swift Transport.swift Recovery.swift PlayerRouteAudioPolicy.swift"] = "MiniPlayerManager PlayerLifecyclePlaybackPolicy BackgroundAudioService VideoPlayerState"
 ports["VideoNoteEditor.swift VideoNoteSheet.swift VideoNotePolicy.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteEditorStatePolicy VideoNoteTagPolicy"
+ports["PlayerRouteAudioPolicy.swift Transport.swift Recovery.swift RemotePlaybackPolicy.swift"] = "AudioOutputRouteMonitor BluetoothAudioExperiencePolicy PlayerLifecyclePlaybackPolicy BackgroundAudioService"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -602,6 +603,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlayerRouteAudioPolicy.swift Transport.swift Recovery.swift RemotePlaybackPolicy.swift": ["BluetoothAudioExperiencePolicyTest", "PlayerLifecyclePlaybackPolicyTest", "BackgroundPlaybackPolicyTest"],
     "VideoNoteEditor.swift VideoNoteSheet.swift VideoNotePolicy.swift": ["RichTextClipboardCompatibilityTest", "VideoNoteEditorStatePolicyTest", "VideoNoteContentCodecTest", "VideoNoteTimestampRoundTripTest"],
     "RemotePlaybackPolicy.swift Transport.swift Recovery.swift PlayerRouteAudioPolicy.swift": ["PlayerLifecyclePlaybackPolicyTest", "MiniPlayerMediaControlPolicyTest", "BackgroundPlaybackPolicyTest"],
     "PlaybackSeekPolicy.swift Transport.swift Recovery.swift": ["PlaybackTransitionPolicyTest", "PlaybackSeekControllerTest", "PlaybackStallRecoveryPolicyTest"],

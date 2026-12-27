@@ -24095,5 +24095,33 @@ private func checkContinuousNote667() throws {
 }
 try checkContinuousNote667()
 
+private func checkRouteReturn667() {
+    typealias Route = PlayerRouteAudioPolicy
+    let living = Route(.other,uid:"AirPlay/a"),kitchen = Route(.other,uid:"AirPlay/b")
+    let cable = Route(.other,uid:"HDMI/a"),phone = Route(.speaker)
+    check(living.afterCall(on:living) == .resume && living.effectKey == nil && living.syncKey == nil,
+          "同一外部接收端可恢复，不把设备身份写成偏好")
+    check(living.afterCall(on:kitchen) == .cancel && living.afterCall(on:cable) == .cancel &&
+          phone.afterCall(on:living) == .cancel && Route(.other).afterCall(on:Route(.other)) == .cancel,
+          "不同电视、不同接口及无身份的接收端不能共享恢复建议")
+    let headset = Route(.bluetooth,uid:"pair-a")
+    check(Route(.bluetooth).afterCall(on:Route(.bluetooth)) == .cancel &&
+          Route(.unknown).afterCall(on:headset) == .cancel && Route(.call).afterCall(on:headset) == .fade,
+          "通用音效档案不确认耳机身份，HFP 切回已识别的蓝牙媒体时淡入")
+    var history = Route.Session()
+    history.moved(to:headset,now:1)
+    history.moved(to:Route(.call),now:2)
+    history.moved(to:Route(.unknown),now:3)
+    check(history.beforeChange(nil) == headset && history.beforeChange(Route(.call)) == headset &&
+          history.beforeChange(phone) == phone,"空路由不会掩盖耳机断开，明确的上一设备优先")
+    history.moved(to:living,now:4)
+    history.moved(to:Route(.unknown),now:5)
+    check(history.beforeChange(Route(.unknown)) == living,"无旧设备描述时保留最后的外部输出")
+    history.moved(to:phone,now:6)
+    history.moved(to:Route(.unknown),now:7)
+    check(history.interruptionOrigin == Route(.unknown),"不从旧扬声器推断新的外放许可")
+}
+checkRouteReturn667()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

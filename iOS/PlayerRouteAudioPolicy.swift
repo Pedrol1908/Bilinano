@@ -7,8 +7,13 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
     enum Output:String,Sendable { case bluetooth,wired,usb,speaker,call,unknown,other }
     let output:Output
     let profile:String?
+    // AirPlay, HDMI and other receivers have no stored sound profile. A
+    // process-local identity still prevents a call from moving output to a
+    // different receiver. Never include device information in diagnostics.
+    private let receiver:Int?
     init(_ output:Output,uid:String = "") {
         self.output = output
+        receiver = output == .other && !uid.trimmed.isEmpty ? uid.hashValue : nil
         switch output {
         case .speaker: profile = "speaker"
         case .bluetooth,.wired,.usb:
@@ -36,11 +41,12 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
         // Zero or multiple outputs are not confirmation of a safe route,
         // even if the interruption also began during a route transition.
         if current.output == .call || current.output == .unknown { return .wait }
-        // A call may temporarily conceal the media device. Never use an
-        // automatic recommendation to transfer headphones to the speaker.
-        if current.output == .speaker && output != .speaker { return .cancel }
-        if headphone && self != current { return .cancel }
-        if output == .call && current.output != .bluetooth { return .cancel }
+        // A generic profile is useful for settings, but is not proof that
+        // the same physical device returned. HFP may precede installation.
+        if current.headphone && current.profile?.hasSuffix("_generic") == true { return .cancel }
+        if output == .call && current.output == .bluetooth { return .fade }
+        guard self == current else { return .cancel }
+        if output == .other && receiver == nil { return .cancel }
         return current.output == .bluetooth ? .fade : .resume
     }
 
@@ -62,9 +68,13 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
     struct Session {
         private(set) var route = PlayerRouteAudioPolicy(.unknown)
         // AVAudioSession can publish HFP or an empty route before the
-        // interruption. Retain only the last confirmed headphone profile.
-        private var lastHeadphone:PlayerRouteAudioPolicy?
-        var interruptionOrigin:PlayerRouteAudioPolicy { lastHeadphone ?? route }
+        // interruption. Never infer speaker consent from a missing route.
+        private var lastPrivateRoute:PlayerRouteAudioPolicy?
+        var interruptionOrigin:PlayerRouteAudioPolicy { lastPrivateRoute ?? route }
+        func beforeChange(_ prior:PlayerRouteAudioPolicy?) -> PlayerRouteAudioPolicy {
+            guard let prior,prior.output != .unknown,prior.output != .call else { return interruptionOrigin }
+            return prior
+        }
         private(set) var preferred:Int?
         private(set) var manual:PlayerRouteAudioPolicy?
         private(set) var pending = false
@@ -89,7 +99,7 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
             // The output can disappear or enter HFP while the media device
             // is unchanged. Retain its manual selection until it is identified.
             guard output.output != .unknown,output.output != .call else { pending = false; return }
-            lastHeadphone = output.headphone ? output : nil
+            lastPrivateRoute = output.headphone || output.output == .other ? output : nil
             if manual?.output == .unknown || manual?.output == .call { manual = output }
             else if manual != output { manual = nil }
             settingsChanged(now:now)

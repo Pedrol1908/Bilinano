@@ -4714,5 +4714,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodecTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoNoteTimestampRoundTripTest.kt"
+  ],
+  "PlayerRouteAudioPolicy.swift Transport.swift Recovery.swift RemotePlaybackPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/AudioOutputRouteMonitor.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt"
   ]
 }

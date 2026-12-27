@@ -3876,7 +3876,9 @@ private final class StereoTap {
         case .usbAudio: return .init(.usb,uid:port.uid)
         case .builtInSpeaker: return .init(.speaker)
         case .bluetoothHFP: return .init(.call)
-        default: return .init(.other)
+        default:
+            let identity = port.uid.trimmed.isEmpty ? "" : port.portType.rawValue + "/" + port.uid
+            return .init(.other,uid:identity)
         }
     }
     func setDeviceEffect(_ effect:PlaybackSoundPreset?,revision:UUID) {
@@ -4323,7 +4325,7 @@ private final class StereoTap {
                 let changed = raw == AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue
                 let local = route.outputs.count == 1 && route.outputs.first?.portType == .builtInSpeaker
                 let owned = self.library.map { self.ownsMute($0) } == true && !self.dlna.active && !self.dlna.busy
-                let from = prior.map { Self.profileForRoute($0) } ?? self.routeAudio.route
+                let from = self.routeAudio.beforeChange(prior.map { Self.profileForRoute($0) })
                 if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
                     let current = Self.bluetoothRoute(route)
                     let pair = self.failurePair
@@ -4340,7 +4342,8 @@ private final class StereoTap {
                     self.lostAudioOutput(previous:from.output == .bluetooth ? .media : .other,current:.other)
                 } else if PlaybackAudioFocus.returnedToSpeaker(
                     configurationChanged:changed,
-                    hadReceiver:prior?.outputs.contains(where:{ $0.portType == .airPlay || $0.portType == .HDMI }) == true,
+                    hadReceiver:from.output == .other ||
+                        prior?.outputs.contains(where:{ $0.portType == .airPlay || $0.portType == .HDMI }) == true,
                     nowLocal:local,owned:owned) {
                     // Cancel pending resume as well, even if the old track
                     // was still buffering when the receiver disappeared.
