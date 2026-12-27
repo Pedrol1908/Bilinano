@@ -2,9 +2,21 @@
 import SwiftUI
 
 struct VideoBookmarkSettings:View {
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privacy = false
     @AppStorage("bookmarks.enabled") private var enabled = false
     @AppStorage("bookmarks.tag") private var tag = "重点"
     @AppStorage("bookmarks.links") private var links = true
+    private struct Configuration:Identifiable {
+        let id = UUID()
+        let scope:HistoryScope
+    }
+    @State private var configuration:Configuration?
+    private func available(_ scope:HistoryScope) -> Bool {
+        !privacy && library.ready && !library.privacy.locked && !library.showLogin &&
+            scope.accepts(library.historyScope,loggedIn:library.account?.id)
+    }
     var body:some View {
         Form {
             Section {
@@ -20,7 +32,25 @@ struct VideoBookmarkSettings:View {
                 Text("每个视频最多 50 条。按 BV 号归档，同一视频各分 P 共用一组书签。最近列表显示 60 个视频。")
                 Text("按主账号保存在本机，游客单独保存。无痕模式下不读写。关闭此开关不会删除内容。可选同步在书签页中单独确认。")
             }
+            Section {
+                Button("自定义 Webhook 同步设置",systemImage:"lock.shield") {
+                    let scope = library.historyScope
+                    guard phase == .active,available(scope),configuration == nil else { return }
+                    configuration = Configuration(scope:scope)
+                }
+                .disabled(phase != .active || !available(library.historyScope))
+                .accessibilityIdentifier("bookmark-webhook-settings")
+            } footer: {
+                Text("即使没有书签或已关闭书签功能，也可以管理当前账号的接口和令牌。这里不会发送任何内容。")
+            }
         }.navigationTitle("视频书签与笔记")
+        .sheet(item:$configuration) { page in
+            VideoBookmarkSync(scope:page.scope,payload:nil,current:{
+                configuration?.id == page.id && available(page.scope)
+            }).id(page.id)
+        }
+        .onChange(of:library.historyScope) { configuration = nil }
+        .onChange(of:available(library.historyScope)) { if !available(library.historyScope) { configuration = nil } }
     }
 }
 
@@ -93,12 +123,12 @@ struct VideoBookmarkSheet:View {
     private enum Panel:Identifiable {
         case edit(BookmarkDraft)
         case index
-        case sync(Data,UUID)
+        case sync(VideoBookmarkSyncPolicy.Selection)
         var id:String {
             switch self {
             case .edit(let draft):return draft.id.uuidString
             case .index:return "index"
-            case .sync(_,let id):return id.uuidString
+            case .sync(let selection):return selection.id.uuidString
             }
         }
     }
@@ -118,8 +148,10 @@ struct VideoBookmarkSheet:View {
                 if let snapshot,snapshot.revision != page.revision {
                     confirmClear = false
                     clearRequest = nil
-                    if case .sync = sheet { sheet = nil }
-                    if snapshot.edition !== page.edition { status = "本视频书签已在其他页面更新。" }
+                    if snapshot.edition !== page.edition {
+                        if case .sync = sheet { sheet = nil }
+                        status = "本视频书签已在其他页面更新。"
+                    }
                 }
                 snapshot = page
             } catch is CancellationError { return }
@@ -261,10 +293,14 @@ struct VideoBookmarkSheet:View {
                         copy(BookmarkAccess.prepare(visit,engine:engine,from:record).markdown(includeURL:links))
                     }
                     Button("同步到 Webhook",systemImage:"square.and.arrow.up") {
-                        guard current,phase == .active,let revision = snapshot.revision,
-                              self.snapshot?.revision == revision,
-                              VideoBookmarkStore.isCurrent(revision,scope:visit.scope) else { return }
-                        do { sheet = .sync(try record.webhook(includeURL:links),revision) }
+                        guard current,phase == .active,sheet == nil,clearTask == nil,
+                              self.snapshot?.edition === snapshot.edition,
+                              VideoBookmarkStore.isCurrent(snapshot.edition,bvid:record.bvid,scope:visit.scope) else { return }
+                        let prepared = BookmarkAccess.prepare(visit,engine:engine,from:record)
+                        do {
+                            sheet = .sync(try .init(scope:visit.scope,edition:snapshot.edition.id,
+                                                   includeURL:links,record:prepared))
+                        }
                         catch { status = error.localizedDescription }
                     }
                     Button("清空本视频书签",role:.destructive) {
@@ -291,9 +327,12 @@ struct VideoBookmarkSheet:View {
             case .index:
                 BookmarkIndex(scope:visit.scope,bvid:visit.item.bv,rows:snapshot?.index ?? [],revision:snapshot?.revision,
                               links:links,current:{ current })
-            case .sync(let payload,let revision):
-                VideoBookmarkSync(scope:visit.scope,payload:payload,current:{
-                    current && snapshot?.revision == revision && VideoBookmarkStore.isCurrent(revision,scope:visit.scope)
+            case .sync(let selection):
+                VideoBookmarkSync(scope:visit.scope,payload:selection.payload,current:{
+                    guard current,sheet?.id == selection.id.uuidString,let snapshot,let record = snapshot.record,
+                          VideoBookmarkStore.isCurrent(snapshot.edition,bvid:visit.item.bv,scope:visit.scope) else { return false }
+                    return selection.matches(scope:visit.scope,edition:snapshot.edition.id,includeURL:links,
+                        record:BookmarkAccess.prepare(visit,engine:engine,from:record))
                 })
             }
         }
@@ -337,10 +376,10 @@ struct VideoBookmarkSheet:View {
                   change.userInfo?["revision"] as? UUID != snapshot?.revision else { return }
             confirmClear = false
             clearRequest = nil
-            if case .sync = sheet { sheet = nil }
             // Refresh the shared recent index for every commit. Preserve a
             // live form during that read when only a different BV changed.
             if let page = snapshot,!VideoBookmarkStore.isCurrent(page.edition,bvid:visit.item.bv,scope:visit.scope) {
+                if case .sync = sheet { sheet = nil }
                 snapshot = nil
                 status = "本视频书签已在其他页面更新。"
             }

@@ -2,6 +2,28 @@ import Foundation
 
 enum VideoBookmarkSyncPolicy {
     enum Method:String,Codable,Sendable,CaseIterable { case post = "POST",put = "PUT" }
+    // The cookbook sends loadVideoRecord(bvid, ctx), never index_v1.
+    // Keep the current part's metadata and link option tied to that record
+    // even when another video advances the archive's shared generation.
+    struct Selection:Identifiable,Sendable {
+        let id = UUID()
+        let scope:HistoryScope
+        let edition:UUID
+        let includeURL:Bool
+        let record:VideoBookmarkPolicy.Record
+        let payload:Data
+        init(scope:HistoryScope,edition:UUID,includeURL:Bool,record:VideoBookmarkPolicy.Record) throws {
+            guard !record.items.isEmpty else { throw VideoBookmarkPolicy.Issue.missing }
+            self.scope = scope
+            self.edition = edition
+            self.includeURL = includeURL
+            self.record = record
+            payload = try record.webhook(includeURL:includeURL)
+        }
+        func matches(scope:HistoryScope,edition:UUID,includeURL:Bool,record:VideoBookmarkPolicy.Record) -> Bool {
+            self.scope == scope && self.edition == edition && self.includeURL == includeURL && self.record == record
+        }
+    }
     struct Settings:Equatable,Sendable,Codable {
         let revision:UUID
         let endpoint:URL

@@ -7,6 +7,7 @@ import Network
 // unchanged, exact endpoint in the same primary account can inherit a token.
 @MainActor private enum BookmarkHookVault {
     typealias Policy = VideoBookmarkSyncPolicy
+    static let changed = Notification.Name("BiliPai.VideoBookmarkWebhook.changed")
     private struct Slot:Codable {
         let settings:Policy.Settings
         let token:String
@@ -212,11 +213,14 @@ import Network
 struct VideoBookmarkSync:View {
     private typealias Policy = VideoBookmarkSyncPolicy
     let scope:HistoryScope
-    let payload:Data
+    // Settings can be managed even after the final bookmark is deleted.
+    // The standalone settings surface never has a payload or a send action.
+    let payload:Data?
     let current:@MainActor () -> Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privacy = false
+    @State private var origin = UUID()
     @State private var ready = false
     @State private var saved:Policy.Settings?
     @State private var enabled = false
@@ -229,7 +233,7 @@ struct VideoBookmarkSync:View {
     @State private var task:Task<Void,Never>?
     @State private var message:String?
 
-    init(scope:HistoryScope,payload:Data,current:@escaping @MainActor () -> Bool) {
+    init(scope:HistoryScope,payload:Data?,current:@escaping @MainActor () -> Bool) {
         self.scope = scope
         self.payload = payload
         self.current = current
@@ -251,7 +255,7 @@ struct VideoBookmarkSync:View {
         ready = true
     }
     private func load() {
-        guard valid else { return }
+        guard valid,phase == .active else { return }
         do { populate(try BookmarkHookVault.settings(scope)); message = nil }
         catch { message = "无法读取同步设置，请解锁后重试。" }
     }
@@ -267,10 +271,13 @@ struct VideoBookmarkSync:View {
                                                   method:method,token:token,keep:keep)
             populate(next)
             message = next == nil ? "已关闭同步并清除当前账号的设置。" : "已保存。发送前还需确认内容。"
+            // No endpoint, token or bookmark content on the notification bus.
+            NotificationCenter.default.post(name:BookmarkHookVault.changed,object:NSNumber(value:scope.primary),
+                                            userInfo:["origin":origin])
         } catch { message = (error as? Failure)?.message ?? "设置未保存，请重新打开后再试。" }
     }
     private func prepare() {
-        guard valid,phase == .active,unchanged,let saved,client == nil else { return }
+        guard valid,phase == .active,unchanged,let payload,let saved,client == nil else { return }
         do {
             let page = try Policy.review(scope:scope,settings:saved,payload:payload)
             // Reject an expired endpoint or secret echo before showing the preview.
@@ -289,8 +296,20 @@ struct VideoBookmarkSync:View {
         token = ""
         if sending { message = "已停止等待。发送中的内容可能已到达接收端，请先核对再试。" }
     }
+    private func settingsChanged() {
+        let sending = client != nil
+        cancel()
+        saved = nil
+        ready = false
+        address = ""
+        enabled = false
+        keep = false
+        method = .post
+        message = sending ? "同步设置已变化，已停止等待。已发出的内容可能已到达接收端，请先核对再试。" :
+            "同步设置已变化，旧预览和未保存的令牌已清除。请重新读取设置。"
+    }
     private func send(_ page:Policy.Review) {
-        guard valid,phase == .active,unchanged,client == nil,page == review,
+        guard valid,phase == .active,unchanged,let payload,client == nil,page == review,
               page.matches(scope:scope,settings:saved,payload:payload) else { return }
         let job = BookmarkHookClient()
         client = job
@@ -346,9 +365,9 @@ struct VideoBookmarkSync:View {
                     .disabled(!ready || unchanged || phase != .active)
             }
         } header: { Text("自建笔记服务") } footer: {
-            Text("默认关闭。地址和令牌仅保存在此设备上，按当前账号区分。更换地址后如需鉴权，请重新输入令牌。保存不会发送书签。")
+            Text("默认关闭。地址和令牌只保存在这台设备上，按当前账号区分。更换地址后请重新输入令牌。关闭后点按清除按钮才能删除本机设置，远端令牌需要在接收端撤销。保存不会发送书签。")
         }
-        if unchanged {
+        if payload != nil,unchanged {
             Section {
                 Button("预览本次同步内容") { prepare() }.disabled(phase != .active)
                     .accessibilityIdentifier("bookmark-webhook-preview")
@@ -390,7 +409,7 @@ struct VideoBookmarkSync:View {
                     else { Button("重新读取同步设置") { load() } }
                 }
             }
-            .navigationTitle(review == nil ? "视频书签同步" : "确认同步")
+            .navigationTitle(payload == nil ? "书签同步设置" : review == nil ? "视频书签同步" : "确认同步")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) {
@@ -404,7 +423,19 @@ struct VideoBookmarkSync:View {
         }
         .onChange(of:scope) { cancel(); dismiss() }
         .onChange(of:payload) { cancel(); message = "书签内容已变化，请重新确认。" }
-        .onChange(of:phase) { if phase != .active { cancel() } }
+        .onReceive(NotificationCenter.default.publisher(for:BookmarkHookVault.changed)) { change in
+            guard (change.object as? NSNumber)?.intValue == scope.primary,
+                  change.userInfo?["origin"] as? UUID != origin else { return }
+            settingsChanged()
+        }
+        .onChange(of:phase) {
+            if phase != .active { cancel(); return }
+            guard valid else { return }
+            if !ready { load(); return }
+            do {
+                if try BookmarkHookVault.settings(scope) != saved { settingsChanged() }
+            } catch { settingsChanged() }
+        }
         .onDisappear { cancel() }
     }
 }

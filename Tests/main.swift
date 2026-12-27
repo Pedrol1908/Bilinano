@@ -20103,5 +20103,53 @@ private func checkCommentRemovalRelay701() {
 }
 checkCommentRemovalRelay701()
 
+// official.cookbook.video_bookmarks: loadVideoRecord and handleWebhookSync.
+private func checkBookmarkSyncSelection701() throws {
+    typealias Sync = VideoBookmarkSyncPolicy
+    typealias P = VideoBookmarkPolicy
+    let scope = HistoryScope(primary:33)
+    let bv = "BV1234567890"
+    let part = "https://www.bilibili.com/video/" + bv + "?p=3"
+    var records = P.Editors()
+    let revision = UUID()
+    let original = records.open(bv,at:revision)
+    var stored = P.Record(bvid:bv,title:"旧标题",ownerName:"旧作者",now:1)
+    check((try? Sync.Selection(scope:scope,edition:original.id,includeURL:true,record:stored)) == nil,
+          "没有书签时只能管理设置，不能生成同步预览")
+    _ = try stored.quick(positionMS:41_100,now:2)
+    var current = stored
+    current.refresh(title:"当前标题",ownerName:"当前作者",url:part)
+    let selection = try Sync.Selection(scope:scope,edition:original.id,includeURL:true,record:current)
+    let json = try JSONSerialization.jsonObject(with:selection.payload) as? [String:Any]
+    check(json?["title"] as? String == "当前标题" && json?["ownerName"] as? String == "当前作者" &&
+          json?["url"] as? String == part && (json?["content"] as? String)?.contains(part + "&t=41") == true &&
+          stored.url != current.url,"同步采用当前分 P 的标题、作者及完整跳转链接，旧记录不变")
+    let next = UUID()
+    _ = records.committed("BV0987654321",from:revision,to:next)
+    let unchanged = records.open(bv,at:next)
+    check(selection.matches(scope:scope,edition:unchanged.id,includeURL:true,record:current),
+          "其他视频更新最近索引时保留本视频的同步确认")
+    check(!selection.matches(scope:scope,edition:unchanged.id,includeURL:false,record:current) &&
+          !selection.matches(scope:scope,edition:unchanged.id,includeURL:true,record:stored),
+          "链接偏好或分 P 上下文变化时原预览失效")
+    check(!selection.matches(scope:HistoryScope(primary:33),edition:unchanged.id,includeURL:true,record:current) &&
+          !selection.matches(scope:HistoryScope(primary:34),edition:unchanged.id,includeURL:true,record:current),
+          "重新登录或切换账号后不得复用旧同步确认")
+    let replaced = records.committed(bv,from:next,to:UUID())
+    check(!selection.matches(scope:scope,edition:replaced.id,includeURL:true,record:current),
+          "同一视频的书签已重写时即使正文相同也要重开预览")
+    guard let endpoint = Sync.endpoint("https://notes.example.org/webhook") else {
+        check(false,"书签配置地址")
+        return
+    }
+    let settings = Sync.Settings(revision:UUID(),endpoint:endpoint,method:.post,authenticated:true)
+    let review = try Sync.review(scope:scope,settings:settings,payload:selection.payload)
+    let cleared = Sync.Settings(revision:UUID(),endpoint:endpoint,method:.post,authenticated:false)
+    check(!review.matches(scope:scope,settings:nil,payload:selection.payload) &&
+          !review.matches(scope:scope,settings:cleared,payload:selection.payload) &&
+          (try? Sync.request(review,token:"")) == nil,"关闭同步或撤销令牌后原确认不可复用")
+}
+try checkBookmarkSyncSelection701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
