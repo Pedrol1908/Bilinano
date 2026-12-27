@@ -23656,5 +23656,104 @@ private func checkCycleCDNE1() {
 }
 checkCycleCDNE1()
 
+// VideoNoteSection.addTextAfterSelection, VideoNoteTimestampRoundTripTest,
+// VideoNoteContentCodecTest, VideoNoteTagPolicyTest and VideoNoteEditorStatePolicyTest (701).
+private func checkNoteTimestampE2() throws {
+    typealias Surface = VideoNoteSelection
+    let raw = #"""
+    [{"insert":"A👋BC","attributes":{"italic":true,"font":"保留","privateStyle":{"v":11}},"origin":77},
+     {"insert":"引文\n","attributes":{"blockquote":true,"indent":2}},
+     {"insert":{"tag":{"cid":102,"index":1,"seconds":30,"cidCount":2,"title":"00:30","opaque":19}}},
+     {"insert":"尾段","attributes":{"bold":true,"custom":1}}]
+    """#
+    let base = try FrameNotePolicy.Baseline.read(Wire(["title":"双分 P","content":raw]),id:"701",aid:8)
+    guard let original = base.saved else { throw Failure("光标样本缺少原笔记") }
+    let stamp = VideoNoteStamp(seconds:30,cid:101,index:0,cidCount:2,label:"00:30")
+    var editor = original
+    var draft = VideoNoteDraftState(original,savedCount:4)
+    var history = Surface.History()
+    let text = Surface(editor).string as NSString
+    let selection = text.range(of:"👋B")
+    let applied = history.toggle(.highlight,range:selection,shown:Surface(editor),editor:&editor)
+    let styled = editor
+    let before = Surface(editor)
+    guard let caret = history.insert(stamp,range:selection,shown:before,editor:&editor,draft:&draft),
+          case .text(let head) = editor.blocks[0],case .text(let tail) = editor.blocks[2]
+    else { throw Failure("选区末尾插入失败") }
+    let changed = editor
+    check(applied && head.text == "A👋B" && editor.blocks[1] == .stamp(stamp) && tail.text == "C" &&
+          tail.italic && tail.continuedSource == 0 && draft.origins == [0,nil,nil,1,2,3],
+          "insert after the selected text, split style runs and preserve the source of both sides")
+    check(caret.length == 0 && (Surface(editor).string as NSString).substring(to:caret.location) == "A👋B[P1 00:30]" &&
+          Surface(editor).active(selection)?.contains(.highlight) == true,
+          "the cursor follows the inserted marker and the selected highlight remains on the original graphemes")
+    let stale = history.insert(stamp,range:selection,shown:before,editor:&editor,draft:&draft)
+    check(stale == nil && editor == changed &&
+          history.insert(stamp,range:NSRange(location:NSNotFound,length:0),shown:Surface(editor),
+                         editor:&editor,draft:&draft) == nil,"stale and invalid selections cannot duplicate a timestamp")
+
+    let undone = history.restore(&editor,draft:&draft,redo:false)
+    check(undone == selection && editor == styled && draft.origins == [0,1,2,3],
+          "timestamp undo restores the original mapping and selection without undoing the prior format")
+    _ = history.restore(&editor,draft:&draft,redo:false)
+    check(editor == original,"the previous format and timestamp are separate reversible operations")
+    _ = history.restore(&editor,draft:&draft,redo:true)
+    let redone = history.restore(&editor,draft:&draft,redo:true)
+    check(redone == caret && editor == changed && draft.origins == [0,nil,nil,1,2,3],
+          "redo restores the split exactly once including the new caret and cloud indices")
+    let clean = try draft.normalized(editor)
+    let encoded = try base.encode(clean.document,origins:clean.origins)
+    guard let rows = try JSONSerialization.jsonObject(with:Data(encoded.content.utf8)) as? [[String:Any]],
+          let tags = try JSONSerialization.jsonObject(with:Data(encoded.tags.utf8)) as? [[String:Any]],
+          rows.count == 7,tags.count == 2 else { throw Failure("时间点和正文片段的编码数不符") }
+    let inherited = [0,1,3].allSatisfy { index in
+        let attributes = rows[index]["attributes"] as? [String:Any]
+        return rows[index]["origin"] as? Int == 77 && attributes?["font"] as? String == "保留" &&
+            attributes?["italic"] as? Bool == true && (attributes?["privateStyle"] as? [String:Any])?["v"] as? Int == 11
+    }
+    check(inherited && (rows[4]["attributes"] as? [String:Any])?["indent"] as? Int == 2 &&
+          ((rows[5]["insert"] as? [String:Any])?["tag"] as? [String:Any])?["opaque"] as? Int == 19,
+          "source metadata survives an inline split while the quote and old timestamp stay untouched")
+    check(tags[0]["cid"] as? Int == 101 && tags[0]["pos"] as? Int == 2 &&
+          tags[1]["cid"] as? Int == 102 && tags[1]["pos"] as? Int == 5,
+          "equal labels in different parts keep their owners and use the final operation indices")
+    let remote = VideoNoteCodec.decode(title:editor.title,content:encoded.content)
+    let groups = remote.lines(cloud:remote.blocks.indices.map { Optional($0) })
+    check(remote == editor.operations.document && groups.first?.indices == (0..<4) &&
+          groups.map(\.indices) == [0..<4,4..<5,5..<7] && Surface(remote).string.hasPrefix("A👋B[P1 00:30]C"),
+          "reloaded adjacent inline runs present as one line, with an independent quote and a navigable marker")
+
+    let protected = (Surface(editor).string as NSString).range(of:"引文")
+    let splitQuote = NSRange(location:protected.location+1,length:0)
+    _ = history.insert(stamp,range:splitQuote,shown:Surface(editor),editor:&editor,draft:&draft)
+    check(editor.blocks[3] == original.blocks[1] && editor.blocks[4] == .stamp(stamp) &&
+          draft.origins == [0,nil,nil,1,nil,2,3],"a cursor inside a quotation inserts after the protected block")
+    _ = history.restore(&editor,draft:&draft,redo:false)
+    editor.blocks.removeFirst()
+    draft.removeRow(0)
+    let suffix = try base.encode(editor,origins:draft.origins)
+    guard let copied = try JSONSerialization.jsonObject(with:Data(suffix.content.utf8)) as? [[String:Any]] else {
+        throw Failure("拆分后的后半段无法编码")
+    }
+    check(copied[1]["insert"] as? String == "C" && copied[1]["origin"] as? Int == 77,
+          "deleting the prefix cannot detach the surviving suffix from its source metadata")
+
+    var bullet = VideoNoteDocument(title:"列表",blocks:[.text(.init(text:"一\n🙌二\n",bold:true,list:true))])
+    var state = VideoNoteDraftState(bullet)
+    var cursorHistory = Surface.History()
+    let insideEmoji = NSRange(location:3,length:0)
+    _ = cursorHistory.insert(stamp,range:insideEmoji,shown:Surface(bullet),editor:&bullet,draft:&state)
+    let listContent = VideoNoteCodec.encode(bullet).content
+    let listDocument = VideoNoteCodec.decode(title:"列表",content:listContent)
+    check(VideoNoteCodec.plainText(listDocument) == "一\n🙌[00:30]二" &&
+          listDocument.blocks.last == .text(.init(text:"二\n",bold:true,list:true)),
+          "a cursor inside a surrogate pair moves to the grapheme end without adding a list newline")
+    let lines = VideoNoteDocument(title:"分段",blocks:[.text(.init(text:"甲")), .text(.init(text:"乙\n",bold:true)),
+                                                      .text(.init(text:"丙"))])
+    check(lines.lines().map(\.indices) == [0..<2,2..<3] &&
+          lines.lines(cloud:[nil,nil,nil]).count == 3,"a real newline ends the displayed paragraph and new fields stay editable")
+}
+try checkNoteTimestampE2()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -12,6 +12,9 @@ struct VideoNoteText: Equatable, Sendable {
     // Local inline runs share the source operation until serialization.
     // An empty array denotes a uniform paragraph, as in the cloud model.
     var runs:[Run] = []
+    // Only a local split at an inserted timestamp can produce this hint.
+    // It is never read from an untrusted server field or sent over the wire.
+    var continuedSource:Int? = nil
     struct Run:Equatable,Sendable {
         var text:String
         var formats:Set<VideoNoteStyles.Format>
@@ -81,6 +84,44 @@ struct VideoNoteText: Equatable, Sendable {
         }
         setSegments(head+tail)
     }
+
+    func split(at offset:Int,origin:Int?) -> (left:VideoNoteText,right:VideoNoteText)? {
+        guard offset > 0,offset < text.utf16.count,
+              Range(NSRange(location:0,length:offset),in:text) != nil else { return nil }
+        var head:[Run] = [],tail:[Run] = []
+        var start = 0
+        for part in segments {
+            let value = part.text as NSString
+            let cut = min(value.length,max(0,offset-start))
+            if cut > 0 { head.append(.init(text:value.substring(to:cut),formats:part.formats)) }
+            if cut < value.length { tail.append(.init(text:value.substring(from:cut),formats:part.formats)) }
+            start += value.length
+        }
+        // The unfinished line continues after the timestamp. Only its
+        // terminating run owns the bullet and the corresponding newline.
+        var first = head.count
+        while first > 0 {
+            first -= 1
+            let part = head[first]
+            if let end = part.text.lastIndex(of:"\n") {
+                let after = part.text.index(after:end)
+                if after < part.text.endIndex,part.formats.contains(.list) {
+                    head[first].text = String(part.text[..<after])
+                    head.insert(.init(text:String(part.text[after...]),formats:part.formats.subtracting([.list])),
+                                at:first+1)
+                }
+                break
+            }
+            head[first].formats.remove(.list)
+        }
+        var left = self,right = self
+        left.setSegments(head)
+        right.setSegments(tail)
+        right.continuedSource = origin ?? continuedSource
+        guard !left.text.isEmpty,!right.text.isEmpty,(left.text+right.text).utf8.elementsEqual(text.utf8)
+        else { return nil }
+        return (left,right)
+    }
 }
 
 struct VideoNoteQuote: Equatable, Sendable { var text:String }
@@ -107,8 +148,14 @@ struct VideoNoteDocument: Equatable, Sendable {
     var operations:(document:VideoNoteDocument,source:[Int]) {
         var output:[VideoNoteBlock] = [],source:[Int] = []
         for (index,block) in blocks.enumerated() {
-            guard case .text(let row) = block,!row.runs.isEmpty else {
+            guard case .text(var row) = block else {
                 output.append(block)
+                source.append(index)
+                continue
+            }
+            if row.runs.isEmpty {
+                row.continuedSource = nil
+                output.append(.text(row))
                 source.append(index)
                 continue
             }

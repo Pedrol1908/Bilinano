@@ -57,6 +57,11 @@ struct VideoNoteDraftState:Sendable {
         if let editor { origins = editor.blocks.indices.map { $0 < savedCount ? $0 : nil } }
     }
     mutating func addRow() { origins.append(nil) }
+    mutating func insertLocal(at index:Int,count:Int) {
+        guard index >= 0,index <= origins.count,count == 1 || count == 2 else { return }
+        origins.insert(contentsOf:Array(repeating:nil,count:count),at:index)
+    }
+    mutating func restoreRows(_ state:Self) { origins = state.origins }
     mutating func removeRow(_ index:Int) {
         if origins.indices.contains(index) { origins.remove(at:index) }
     }
@@ -185,6 +190,47 @@ enum VideoNotePlayback {
 
 // VideoNoteSection: both timestamp controls and the preview use the
 // current draft, including stamps that have not been saved yet.
+extension VideoNoteDocument {
+    struct Line:Identifiable {
+        let indices:Range<Int>
+        var id:Int { indices.lowerBound }
+    }
+    // A Quill style change can divide one paragraph into many operations.
+    // The newline belongs to the text, not to the boundary of an operation.
+    func joinsPrevious(_ index:Int) -> Bool {
+        guard index > 0,blocks.indices.contains(index) else { return false }
+        switch blocks[index] {
+        case .quote:return false
+        case .text(let row) where row.text.isEmpty:return false
+        default:break
+        }
+        switch blocks[index-1] {
+        case .quote:return false
+        case .text(let row):return !row.text.isEmpty && !row.text.hasSuffix("\n") && !row.list
+        case .stamp:
+            if case .stamp = blocks[index] { return false }
+            return true
+        }
+    }
+    func lines(cloud:[Int?]? = nil) -> [Line] {
+        guard !blocks.isEmpty else { return [] }
+        var start = 0,lines:[Line] = []
+        for index in blocks.indices.dropFirst() {
+            // Keep fresh input fields independent while writing. Existing
+            // cloud operations can be unfolded for individual editing.
+            let existing = cloud.map { origins in
+                origins.indices.contains(index) && origins[index-1] != nil && origins[index] != nil
+            } ?? true
+            if !existing || !joinsPrevious(index) {
+                lines.append(.init(indices:start..<index))
+                start = index
+            }
+        }
+        lines.append(.init(indices:start..<blocks.count))
+        return lines
+    }
+}
+
 struct VideoNoteReading {
     struct Row:Identifiable {
         let id:Int
@@ -314,7 +360,7 @@ struct VideoNoteSelection {
                 value = "[" + part + stamp.label + "]"
             }
             guard !value.isEmpty else { continue }
-            if length > 0,!text.hasSuffix("\n") { text += "\n"; length += 1 }
+            if length > 0,!text.hasSuffix("\n"),!document.joinsPrevious(i) { text += "\n"; length += 1 }
             let count = value.utf16.count
             parts.append(.init(index:i,range:NSRange(location:length,length:count)))
             text += value
@@ -385,9 +431,14 @@ struct VideoNoteSelection {
         return output
     }
     struct History {
+        private struct Insertion {
+            let before,after:VideoNoteDraftState
+            let cursor:NSRange
+        }
         private struct Change {
             let before,after:[VideoNoteBlock]
             let range:NSRange
+            var insertion:Insertion? = nil
         }
         private var past:[Change] = []
         private var future:[Change] = []
@@ -406,6 +457,7 @@ struct VideoNoteSelection {
             return true
         }
         mutating func restore(_ editor:inout VideoNoteDocument,redo:Bool) -> NSRange? {
+            guard (redo ? future.last : past.last)?.insertion == nil else { return nil }
             let change:Change
             if redo {
                 guard canRedo(editor) else { return nil }
@@ -418,6 +470,73 @@ struct VideoNoteSelection {
                 editor.blocks = change.before
                 future.append(change)
             }
+            return change.range
+        }
+        // VideoNoteSection.addTextAfterSelection: a selection is retained
+        // in the body. Use its upper bound, never replace its characters.
+        mutating func insert(_ stamp:VideoNoteStamp,range:NSRange,shown:VideoNoteSelection,
+                             editor:inout VideoNoteDocument,draft:inout VideoNoteDraftState) -> NSRange? {
+            guard stamp.cid > 0,stamp.seconds >= 0,stamp.index >= 0,stamp.index < stamp.cidCount,
+                  !stamp.label.trimmed.isEmpty,shown.source == editor.blocks,
+                  draft.origins.count == editor.blocks.count,range.location >= 0,range.length >= 0,
+                  range.location <= shown.string.utf16.count,
+                  range.length <= shown.string.utf16.count-range.location else { return nil }
+            let end = range.location+range.length
+            var output = editor
+            var state = draft
+            var position = output.blocks.count
+            var inserted = 1
+            if let part = shown.parts.first(where:{ NSMaxRange($0.range) >= end }) {
+                let index = part.index
+                let offset = end-part.range.location
+                if offset <= 0 { position = index }
+                else {
+                    position = index+1
+                    if offset < part.range.length,case .text(let row) = shown.source[index] {
+                        let text = row.text as NSString
+                        let safe = NSMaxRange(text.rangeOfComposedCharacterSequence(at:offset-1))
+                        if safe < text.length {
+                            guard let split = row.split(at:safe,origin:draft.origins[index]) else { return nil }
+                            output.blocks[index] = .text(split.left)
+                            output.blocks.insert(.text(split.right),at:position)
+                            inserted = 2
+                        }
+                    }
+                    // Quotes and existing tags are atomic. A cursor in
+                    // their display label lands after the original block.
+                }
+            }
+            output.blocks.insert(.stamp(stamp),at:position)
+            state.insertLocal(at:position,count:inserted)
+            guard state.origins.count == output.blocks.count,
+                  let marker = VideoNoteSelection(output).parts.first(where:{ $0.index == position }) else { return nil }
+            let cursor = NSRange(location:NSMaxRange(marker.range),length:0)
+            if !canUndo(editor) { past.removeAll() }
+            future.removeAll()
+            past.append(.init(before:editor.blocks,after:output.blocks,range:range,
+                insertion:.init(before:draft,after:state,cursor:cursor)))
+            if past.count > 40 { past.removeFirst() }
+            editor = output
+            draft = state
+            return cursor
+        }
+        mutating func restore(_ editor:inout VideoNoteDocument,draft:inout VideoNoteDraftState,
+                              redo:Bool) -> NSRange? {
+            guard let change = redo ? future.last : past.last,let insertion = change.insertion else {
+                return restore(&editor,redo:redo)
+            }
+            // Change only the row map. A subsequent refresh may have
+            // updated the save receipt or append tokens independently.
+            let expected = redo ? insertion.before : insertion.after
+            guard draft.origins == expected.origins,redo ? canRedo(editor) : canUndo(editor) else { return nil }
+            draft.restoreRows(redo ? insertion.after : insertion.before)
+            if redo {
+                past.append(future.removeLast())
+                editor.blocks = change.after
+                return insertion.cursor
+            }
+            future.append(past.removeLast())
+            editor.blocks = change.before
             return change.range
         }
     }

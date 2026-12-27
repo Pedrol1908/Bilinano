@@ -117,12 +117,20 @@ enum FrameNotePolicy {
             // Validate the caller's unique source order before expanding it.
             // Only slices derived locally from a single text block may
             // inherit the same cloud operation and its unknown metadata.
-            for case let origin? in indices {
-                guard origin > last,original.indices.contains(origin) else { throw Failure("原笔记段落次序已变化") }
-                last = origin
+            var sources = indices
+            for index in indices.indices {
+                if case .text(let row) = editor.blocks[index],let origin = row.continuedSource {
+                    guard indices[index] == nil,origin >= last,original.indices.contains(origin),
+                          case .text = saved.blocks[origin] else { throw Failure("原笔记续写位置已变化") }
+                    sources[index] = origin
+                    last = origin
+                } else if let origin = indices[index] {
+                    guard origin > last,original.indices.contains(origin) else { throw Failure("原笔记段落次序已变化") }
+                    last = origin
+                }
             }
             for index in result.indices {
-                guard let origin = indices[expanded.source[index]] else { continue }
+                guard let origin = sources[expanded.source[index]] else { continue }
                 let before = saved.blocks[origin],after = document.blocks[index]
                 let encodedRow = result[index]
                 result[index] = original[origin]
