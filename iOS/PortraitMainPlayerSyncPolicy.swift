@@ -211,6 +211,23 @@ enum PortraitMainPlayerSyncPolicy {
         }
     }
 
+    // A profile or linked video can outlive the old portrait transport.
+    // Restoring the screen and starting its sound are separate decisions.
+    struct Departure:Equatable {
+        enum Action { case yieldToOwner, preparePaused, resume }
+        let scope:HistoryScope
+        let listener:UUID?
+        let output:PlayerRouteAudioPolicy?
+        func action(scope current:HistoryScope,listener currentListener:UUID?,audioActive:Bool,
+                    occupied:Bool,output currentOutput:PlayerRouteAudioPolicy,play:Bool) -> Action {
+            guard scope == current,!occupied,!audioActive,
+                  currentListener == nil || currentListener == listener else { return .yieldToOwner }
+            guard play,let output,output == currentOutput,
+                  output.headphone || output.output == .speaker else { return .preparePaused }
+            return .resume
+        }
+    }
+
     // One presentation at a time may borrow the detail player's transport.
     // The renderer can change and the pager can load another video. On return,
     // compare with the *committed* snapshot, not the original entry route.
@@ -338,8 +355,11 @@ enum PortraitMainPlayerSyncPolicy {
             pendingRow = nil
             snapshot = next
         }
-        func finish(author:Media? = nil,bas:(item:Media,seconds:Int)? = nil,linked:Media? = nil) {
+        private(set) var departure:Departure?
+        func finish(author:Media? = nil,bas:(item:Media,seconds:Int)? = nil,linked:Media? = nil,
+                    departure:Departure? = nil) {
             guard !finished else { return }
+            self.departure = departure
             finished = true
             if let author,author.kind == .user,author.mid > 0 { self.author = author }
             else if let linked,external != nil,PortraitDetailPolicy.playable(linked) { linkedVideo = linked }

@@ -400,6 +400,7 @@ struct StoryFeed: View {
     private typealias PagePosition = PortraitSwitchPolicy.Layout
     @State private var detail:Destination?
     @State private var pendingDetail:UUID?
+    @State private var detailDeparture:PortraitMainPlayerSyncPolicy.Departure?
     @State private var refreshID = UUID()
     #if DEBUG && targetEnvironment(simulator)
     @State private var loads = 0
@@ -693,6 +694,16 @@ struct StoryFeed: View {
             // Never take playback from an explicit mini player or PiP session.
             await Task.yield()
             guard !Task.isCancelled,active else { return }
+            if let returning = pendingDetail {
+                // Let a just-dismissed child detach before deciding whether
+                // another window now owns playback. Never stop that owner.
+                for _ in 0..<24 {
+                    guard let other = library.activeVideo,other !== player,
+                          library.mini == nil,library.pictureOwner == nil else { break }
+                    do { try await Task.sleep(for:.milliseconds(30)) } catch { return }
+                    guard !Task.isCancelled,active,pendingDetail == returning else { return }
+                }
+            }
             pendingDetail = nil
             detailSeries = nil
             if pager.pendingPresentation != nil {
@@ -929,6 +940,7 @@ struct StoryFeed: View {
                 let route = Destination(item:item,position:request.target.seconds,play:true,
                                         scope:request.origin.scope,fromBas:true)
                 detailSeries = nil
+                detailDeparture = player.portraitDeparture(in:library)
                 pendingDetail = route.id
                 player.stop()
                 detail = route
@@ -1374,7 +1386,7 @@ struct StoryFeed: View {
     private func finishInDetail(author:Media? = nil,bas:(item:Media,seconds:Int)? = nil,linked:Media? = nil) {
         guard !portraitLocked,let mainVisit,!mainVisit.finished,let finishMainVisit else { return }
         captureForDetail()
-        mainVisit.finish(author:author,bas:bas,linked:linked)
+        mainVisit.finish(author:author,bas:bas,linked:linked,departure:player.portraitDeparture(in:library))
         leave()
         finishMainVisit()
     }
@@ -1417,6 +1429,7 @@ struct StoryFeed: View {
         choosing = false
         choice = nil
         returnedKey = nil
+        detailDeparture = nil
         detailSeries = nil
         selected = nil
         scrolling = false
@@ -1469,7 +1482,16 @@ struct StoryFeed: View {
             guard explicit || (library.mini == nil && library.pictureOwner == nil) else { return }
             let saved = pager.restore(key:key)
             let part = deck.cid(row)
-            let shouldPlay:Bool? = explicit ? true : (saved?.play ?? (externalList != nil ? true : nil))
+            var shouldPlay:Bool? = explicit ? true : (saved?.play ?? (externalList != nil ? true : nil))
+            if !explicit,let gate = detailDeparture {
+                let auto = UserDefaults.standard.object(forKey:"autoplay") as? Bool ?? true
+                switch player.portraitArrival(gate,in:library,play:shouldPlay ?? auto) {
+                case .yieldToOwner: return
+                case .preparePaused: shouldPlay = false
+                case .resume: shouldPlay = true
+                }
+            }
+            detailDeparture = nil
             let cursor = PortraitMainPlayerSyncPolicy.Cursor(row,part:part,seconds:saved?.position,
                                                              scope:library.historyScope)
             player.start(row,library:library,jump:cursor == nil && saved?.position == 0 ? 0 : nil,part:part,
@@ -1870,6 +1892,7 @@ struct StoryFeed: View {
                 return
             }
             let route = Destination(item:preview.author,position:nil,play:false,scope:preview.scope)
+            detailDeparture = player.portraitDeparture(in:library)
             pendingDetail = route.id
             player.stop()
             detail = route
@@ -1897,6 +1920,7 @@ struct StoryFeed: View {
                                 play:player.relatedPlaybackIntent,scope:scope,cursor:cursor,
                                 origin:.init(key:row.key,generation:pageGeneration))
         remember(row.key)
+        detailDeparture = player.portraitDeparture(in:library)
         pendingDetail = route.id
         player.stop()
         detail = route

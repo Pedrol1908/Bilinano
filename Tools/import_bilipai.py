@@ -570,6 +570,7 @@ ports["VideoNoteEditor.swift VideoNoteSheet.swift Transport.swift"] = "PiliVideo
 ports["Discussion.swift VideoCommentPolicy.swift ReplyThreadView.swift PortraitComments.swift"] = "SubReplyDetailComponents SubReplyThreadRows VideoContentSection"
 ports["CaptionPlacementPolicy.swift SubtitleUI.swift PlayerSurface.swift PlaybackUI.swift PlayerDrawer.swift LandscapeComments.swift"] = "VideoPlayerSection PlayerPanelViewport LandscapeSidePanel VideoPlayerSectionPolicy PiliSubtitleTools PiliSubtitleSession PortraitSubtitleOverlay"
 ports["PortraitMainPlayerSyncPolicy.swift ShortVideo.swift Transport.swift PlayerRouteAudioPolicy.swift"] = "PortraitVideoPager PlayerLifecyclePlaybackPolicy BluetoothAudioExperiencePolicy MiniPlayerManager PortraitMainPlayerSyncPolicy"
+ports["PortraitMainPlayerSyncPolicy.swift PlaybackUI.swift ShortVideo.swift Transport.swift"] = "PortraitMainPlayerSyncPolicy VideoDetailScreenStateHolder VideoDetailPortraitOverlayAdapter PortraitVideoPager MiniPlayerManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -577,6 +578,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PortraitMainPlayerSyncPolicy.swift PlaybackUI.swift ShortVideo.swift Transport.swift": ["PortraitMainPlayerSyncPolicyTest", "PortraitVideoPagerPolicyTest", "PortraitProgressSyncPolicyTest"],
     "PortraitMainPlayerSyncPolicy.swift ShortVideo.swift Transport.swift PlayerRouteAudioPolicy.swift": ["PortraitVideoPagerPolicyTest", "PortraitMainPlayerSyncPolicyTest", "PlayerLifecyclePlaybackPolicyTest", "BluetoothAudioExperiencePolicyTest"],
     "CaptionPlacementPolicy.swift SubtitleUI.swift PlayerSurface.swift PlaybackUI.swift PlayerDrawer.swift LandscapeComments.swift": ["PlayerPanelViewportTest", "LandscapeEndDrawerLayoutPolicyTest", "VideoPlayerSectionPolicyTest", "BiliSubtitlePolicyTest", "PortraitSubtitleOverlayPolicyTest"],
     "Discussion.swift VideoCommentPolicy.swift ReplyThreadView.swift PortraitComments.swift": ["SubReplyDetailPresentationPolicyTest", "SubReplyThreadRowsTest"],

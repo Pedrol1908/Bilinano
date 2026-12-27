@@ -3320,6 +3320,31 @@ private final class StereoTap {
                      aid:source.aid,cid:source.cid,pair:ready ? failurePair : nil,output:output,
                      window:window,deadline:countdown,afterCurrent:afterCurrent)
     }
+    func portraitDeparture(in library:Library) -> PortraitMainPlayerSyncPolicy.Departure {
+        let safe = portraitPager && library.activeVideo === self && !library.privacy.locked &&
+            historyScope == library.historyScope && owner == library.account?.id &&
+            !queuedAudioPause && !interruption.active && audioHandoff == nil && !bluetoothResume.pending &&
+            !sleepDeadlinePassed && displacedIntent == nil && !player.isExternalPlaybackActive &&
+            !usingProjection && !dlna.busy && !dlna.active
+        return .init(scope:library.historyScope,listener:library.listener.audioBarID,
+                     output:safe ? Self.policyForOutput(AVAudioSession.sharedInstance()) : nil)
+    }
+    func portraitArrival(_ departure:PortraitMainPlayerSyncPolicy.Departure?,
+                         in library:Library,play:Bool) -> PortraitMainPlayerSyncPolicy.Departure.Action {
+        let listener = library.listener
+        let audio = listener.audioBarID != nil && (listener.playing || listener.requestedPlay ||
+            listener.buffering || listener.audioHandoff != nil || listener.bluetoothResume.pending ||
+            listener.player.rate != 0 || listener.sound.rate != 0)
+        let busyElsewhere = library.activeVideo.map { $0 !== self } == true ||
+            library.mini != nil || library.pictureOwner != nil ||
+            library.resumedVideo.map { $0.session.engine !== self } == true
+        let session = AVAudioSession.sharedInstance()
+        let wantsPlay = play && departure != nil && library.sleepFinished == nil &&
+            !library.privacy.locked && !library.showLogin && !session.isOtherAudioPlaying
+        let gate = departure ?? .init(scope:library.historyScope,listener:nil,output:nil)
+        return gate.action(scope:library.historyScope,listener:listener.audioBarID,audioActive:audio,
+                           occupied:busyElsewhere,output:Self.policyForOutput(session),play:wantsPlay)
+    }
     var portraitSuspendedIntent:Bool {
         guard let previous = portraitPause else { return false }
         return previous.permits(portraitPauseOwner,now:.now)

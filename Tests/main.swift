@@ -22576,5 +22576,39 @@ private func checkPortraitInactivity7b() {
 }
 checkPortraitInactivity7b()
 
+// PortraitMainPlayerSyncPolicy.shouldApplyDeferredPortraitRestoreOnResume.
+// A child may open a different player or take over the listen queue.
+private func checkPortraitReturn7b() {
+    typealias Sync = PortraitMainPlayerSyncPolicy
+    let scope = HistoryScope(primary:11),listener = UUID()
+    let headset = PlayerRouteAudioPolicy(.bluetooth,uid:"wireless-A")
+    let leave = Sync.Departure(scope:scope,listener:listener,output:headset)
+    func result(_ id:UUID?,_ current:PlayerRouteAudioPolicy,_ play:Bool = true,
+                _ busy:Bool = false,_ audio:Bool = false) -> Sync.Departure.Action {
+        leave.action(scope:scope,listener:id,audioActive:audio,occupied:busy,output:current,play:play)
+    }
+    check(result(listener,headset) == .resume && result(nil,headset) == .resume,
+          "prior inactive queue or removed queue permits the original source to resume")
+    check(result(listener,headset,false) == .preparePaused && result(listener,.init(.speaker)) == .preparePaused &&
+          result(listener,.init(.bluetooth,uid:"wireless-B")) == .preparePaused,
+          "user pause or a different output restores the video without starting sound")
+    check(result(UUID(),headset) == .yieldToOwner && result(listener,headset,true,false,true) == .yieldToOwner,
+          "a new queue and a resumed pre-existing queue both retain the listener")
+    check(result(nil,headset,true,true) == .yieldToOwner &&
+          leave.action(scope:HistoryScope(primary:11),listener:nil,audioActive:false,
+                       occupied:false,output:headset,play:true) == .yieldToOwner,
+          "another window or a renewed account never transfers control to the old detail")
+    var item = Media()
+    item.bv = "BV17x411w7KC"
+    item.cid = 45
+    guard let visit = Sync.Visit(item,position:6.27,play:true,scope:scope,seat:UUID())
+    else { check(false,"portrait return fixture"); return }
+    visit.finish(departure:leave)
+    visit.dismiss()
+    check(visit.departure == leave && visit.snapshot.seconds == 6.27,
+          "a second disappearance cannot overwrite the original exit route or time")
+}
+checkPortraitReturn7b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

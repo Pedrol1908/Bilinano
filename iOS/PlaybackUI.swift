@@ -3352,6 +3352,7 @@ struct DetailPlayer: View {
     @State private var portraitAction = false
     @State private var portraitCover:PortraitMainPlayerSyncPolicy.Visit?
     @State private var portraitPending:PortraitMainPlayerSyncPolicy.Visit?
+    @State private var portraitWait:UUID?
     // Session-local only. Never persist a private route's shuffle history.
     @State private var portraitShuffle:PortraitMainPlayerSyncPolicy.SavedShuffle?
     @State private var portraitSubject:Media?
@@ -4048,7 +4049,7 @@ struct DetailPlayer: View {
             engine.recommendations = []
             commentsOpen = false
             departure.cancel()
-            if let visit = portraitPending,visit.shared {
+            if let visit = portraitPending {
                 visit.finish()
                 engine.discardPortrait(visit)
                 portraitCover = nil
@@ -4415,11 +4416,33 @@ struct DetailPlayer: View {
                 }.interactiveDismissDisabled()
             }
             .onChange(of:library.privacy.locked) {
-                if library.privacy.locked,let visit = portraitPending,visit.shared {
+                if library.privacy.locked,let visit = portraitPending {
                     visit.finish()
                     engine.discardPortrait(visit)
                     if portraitCover?.id == visit.id { portraitCover = nil }
                 } else if !library.privacy.locked,portraitPending != nil { enterPlayback() }
+            }
+            .onChange(of:library.showLogin) {
+                if !library.showLogin,portraitPending != nil { enterPlayback() }
+            }
+            .onChange(of:descriptionRoute) {
+                if descriptionRoute == nil,portraitPending != nil { enterPlayback() }
+                else { portraitWait = nil }
+            }
+            .task(id:portraitWait) {
+                // On a UIKit pop the parent can become visible before
+                // the outgoing child detaches its player. Wait only while
+                // that transition could still be in progress.
+                guard let id = portraitWait else { return }
+                for _ in 0..<24 {
+                    guard let active = library.activeVideo,active !== engine,
+                          library.mini == nil,library.pictureOwner == nil else { break }
+                    do { try await Task.sleep(for:.milliseconds(30)) } catch { return }
+                    guard id == portraitPending?.id,descriptionRoute == nil,phase == .active else { break }
+                }
+                guard !Task.isCancelled,portraitWait == id else { return }
+                portraitWait = nil
+                if portraitPending?.id == id { enterPlayback(waited:id) }
             }
             .onChange(of:phase) {
                 if phase == .active,portraitPending != nil { enterPlayback() }
@@ -4996,9 +5019,10 @@ struct DetailPlayer: View {
     }
     private func openEntry() {
         guard entryShown,!leavingDetail,library.ready else { return }
+        let subject = portraitPending?.snapshot.item ?? portraitSubject ?? item
         if entryWork.stagger,entryWork.phase == .content,!restoring,engine.original == nil,
-           !item.cover.isEmpty,!library.stored.contains(where:{ $0.id == item.key }) {
-            engine.stageEntryCover(item.cover)
+           !subject.cover.isEmpty,!library.stored.contains(where:{ $0.id == subject.key }) {
+            engine.stageEntryCover(subject.cover)
         }
         enterPlayback()
     }
@@ -5225,7 +5249,7 @@ struct DetailPlayer: View {
         restoreScroll = nil
         relatedRoute = child
     }
-    private func enterPlayback() {
+    private func enterPlayback(waited:UUID? = nil) {
         guard entryCanPrepare else { return }
         if let visit = portraitPending {
             guard portraitCover == nil,visit.dismissed,phase == .active,!library.privacy.locked,
@@ -5261,16 +5285,18 @@ struct DetailPlayer: View {
                     engine.interacting = editing
                     return
                 }
-                // Never take a newer detail, mini player or PiP away from
-                // another playback owner while falling back to exact resume.
                 engine.discardPortrait(visit)
-                if let active = library.activeVideo,active !== engine {
-                    portraitPending = nil
-                    close()
-                    return
-                }
             }
-            guard library.mini == nil,library.pictureOwner == nil,engine.seat.floating == nil,
+            // A standalone portrait player can also disappear while an
+            // author profile starts music or opens another window's detail.
+            let arrival = engine.portraitArrival(visit.departure,in:library,play:visit.snapshot.play)
+            if arrival == .yieldToOwner,waited != visit.id,let other = library.activeVideo,
+               other !== engine,library.mini == nil,library.pictureOwner == nil {
+                portraitWait = visit.id
+                return
+            }
+            portraitWait = nil
+            guard arrival != .yieldToOwner,engine.seat.floating == nil,
                   engine.seat.detail == nil,engine.original == nil else {
                 portraitPending = nil
                 close()
@@ -5288,7 +5314,7 @@ struct DetailPlayer: View {
             engine.seat.enter(token)
             let cursor = PortraitMainPlayerSyncPolicy.Cursor(selected.item,part:selected.part,
                 seconds:selected.seconds,scope:visit.scope)
-            engine.start(selected.item,library:library,part:selected.part,forcedPlay:selected.play,
+            engine.start(selected.item,library:library,part:selected.part,forcedPlay:arrival == .resume,
                          selectedEpisode:selected.part != nil,portraitCursor:cursor)
             return
         }
