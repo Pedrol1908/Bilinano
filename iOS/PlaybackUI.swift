@@ -5105,7 +5105,7 @@ struct DetailPlayer: View {
                             Button { engine.selectQuality(row,pair:pair) } label: {
                                 if engine.quality == row.id { Label(row.title,systemImage:"checkmark") }
                                 else { Text(row.title) }
-                            }.disabled(!row.available || row.id == engine.quality)
+                            }.disabled(!row.available)
                         }
                     }
                 }

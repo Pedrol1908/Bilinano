@@ -14980,5 +14980,47 @@ do {
           !Turn.wholeWindow(CGSize(width:360,height:800),screen:screen),"ignore insets up to six percent but not floating windows")
 }
 
+
+
+func checkPartQualityMemory968() throws {
+    typealias Mode = PlaybackQualityMode
+    guard let source = Media(Wire(["bvid":"BV1234567890","cid":101])),
+          let other = Media(Wire(["bvid":"BV1234567891","cid":102])) else {
+        throw Failure("无法创建同视频切换画质样本")
+    }
+    func transition(_ id:Int,_ q:Int,_ pending:Int? = nil,_ known:Bool = true,_ item:Media? = nil) -> Mode? {
+        Mode.part(from:source,to:item ?? source,cid:id,known:known,current:q,pendingPrevious:pending)
+    }
+    let next = transition(102,80)
+    check(next?.key == 80 && next?.discoveryQuality == 80 && next?.automatic == false,
+          "same BV requests committed quality on a different CID")
+    check(transition(102,120,64)?.key == 64,"an uncommitted quality cannot follow a page switch")
+    check(transition(101,80) == nil && transition(0,80) == nil && transition(102,0) == nil &&
+          transition(102,80,nil,false) == nil,"reject same, missing, unconfirmed and invalid part choices")
+    check(transition(102,80,nil,true,other) == nil,"another BV reads its own startup settings")
+    check(transition(102,127)?.discoveryQuality == 127 && transition(102,129)?.key == 129,
+          "8K and HDR Vivid remain precise in transitions")
+    check(transition(102,125)?.warningTarget(actual:120) == nil,
+          "next part may use a lower available tier without a startup warning")
+    let tracks:[[String:Any]] = [126,120,116,80].map {
+        ["id":$0,"baseUrl":"https://video.test/part-\($0).m4s","codecs":"hev1"]
+    }
+    let stream = try Streams(Wire(["dash":["video":tracks]]),available:[.hevc])
+    let actual = Mode.select(stream,key:125,saving:false,codecs:VideoCodecSession(),hdr:true,dolby:true)
+    check(actual?.id == 120 && transition(103,actual?.id ?? 0)?.key == 120,
+          "an unavailable previous tier falls back and the actual selection follows the next part")
+    let domain = "bilinano.part.quality." + UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:domain) else { throw Failure("无法创建分 P 画质设置样本") }
+    defer { prefs.removePersistentDomain(forName:domain) }
+    prefs.set(116,forKey:"quality")
+    prefs.set(true,forKey:Mode.autoKey)
+    prefs.set(Mode.Saver.always.rawValue,forKey:Mode.saverKey)
+    let startup = Mode.read(prefs,portrait:false,cellular:false)
+    check(startup.key == 32 && transition(102,80)?.key == 80 &&
+          Mode.read(prefs,portrait:false,cellular:false) == startup && prefs.integer(forKey:"quality") == 116,
+          "manual part selection stays temporary and does not rewrite the next video's preferences")
+}
+try checkPartQualityMemory968()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

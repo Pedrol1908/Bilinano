@@ -305,7 +305,7 @@ struct PortraitChrome:View {
                     } label: {
                         if row.id == engine.quality { Label(row.title,systemImage:"checkmark") }
                         else { Text(row.title) }
-                    }.disabled(!row.available || row.id == engine.quality)
+                    }.disabled(!row.available)
                 }
             } label: {
                 Text(current).fontWeight(.medium).lineLimit(1)

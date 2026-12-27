@@ -208,7 +208,7 @@ import SwiftUI
                 result.append(UIMenu(title:"清晰度",children:qualities.map { row in
                     let selected = engine.quality == row.id
                     let entry = action(row.title,checked:selected) { $0.selectQuality(row,pair:pair) }
-                    if !row.available || selected { entry.attributes.insert(.disabled) }
+                    if !row.available { entry.attributes.insert(.disabled) }
                     return entry
                 }))
             }

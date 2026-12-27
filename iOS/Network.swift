@@ -1130,7 +1130,7 @@ actor Service {
         let item = try detail.playbackSelection(target,requireExact:true).item
         guard item.cid > 0,item.interactive != true,item.key != key.source,
               !wbi.isEmpty,Date.now.timeIntervalSince(keyTime) < 1800 else { throw CancellationError() }
-        let qn = Streams.initialQuality(key.quality)
+        let qn = key.discoveryQuality
         let params = ["bvid":item.bv,"cid":String(item.cid),"qn":String(qn),"fnver":"0","fnval":"4048",
                       "fourk":"1","voice_balance":"1"]
         let fields = WBI.signed(params,secret:wbi,time:Int(Date.now.timeIntervalSince1970))

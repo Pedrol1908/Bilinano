@@ -837,6 +837,7 @@
     "app/src/test/java/com/android/purebilibili/data/repository/SponsorBlockClientPolicyTest.kt": "f18a580bbcc957691a352a1a40d20e29dc3c04f6da6aa5f0f3a76b7f7d4d0139",
     "app/src/test/java/com/android/purebilibili/data/repository/VideoCastPolicyTest.kt": "61890ba2b0e6b6e7543d8603bdbbf19e57939a5793b322da8d4f7a207e7cb835",
     "app/src/test/java/com/android/purebilibili/data/repository/VideoInteractionStatusCacheTest.kt": "d5c477f16e102c893f7ba8877fde22ac58066973fc9133abfe7af0aa82a4b054",
+    "app/src/test/java/com/android/purebilibili/data/repository/VideoLoadPolicyTest.kt": "ae3931809f4caa6665716f111733e5b8986f104ce44ae342a9ea86528304569d",
     "app/src/test/java/com/android/purebilibili/feature/anime4k/Anime4KDisplayPolicyTest.kt": "8cff799d95ca3a8de8d30b47d6a96f050eeb92cfbac83a8a5dd73cc1f2f650d0",
     "app/src/test/java/com/android/purebilibili/feature/anime4k/Anime4KFirstFrameFallbackPolicyTest.kt": "3f6be98e40baed720aa5d51cbfb0ce1d5c3694d301cdc6fefda6798e10cef002",
     "app/src/test/java/com/android/purebilibili/feature/anime4k/Anime4KOutputPolicyTest.kt": "5023d04dfd531224e421fbfe5b4430321992f84221859662d337ffd6978a4bf2",

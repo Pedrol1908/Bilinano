@@ -55,6 +55,18 @@ struct PlaybackQualityMode:Equatable,Sendable {
     let preferred:Int
     let automatic:Bool
     let saving:Bool
+    var continuingPart = false
+    // A part transition requests the currently committed quality. A pending
+    // switch still owns its old track until the replacement is presented.
+    static func part(from source:Media,to target:Media,cid:Int,known:Bool,current:Int,
+                     pendingPrevious:Int?) -> Self? {
+        let quality = pendingPrevious ?? current
+        guard known,source.kind == .video,target.kind == .video,source.episode == 0,target.episode == 0,
+              source.interactive != true,target.interactive != true,source.bv.hasPrefix("BV"),
+              source.bv == target.bv,source.cid > 0,cid > 0,source.cid != cid,quality > 0 else { return nil }
+        return Self(preferred:quality,automatic:false,saving:false,continuingPart:true)
+    }
+    var discoveryQuality:Int { continuingPart ? request : Streams.initialQuality(request) }
     var limited:Bool { saving && (automatic || preferred > 32) }
     var lockedQuality:Int? {
         if limited { return 32 }
@@ -74,7 +86,9 @@ struct PlaybackQualityMode:Equatable,Sendable {
                     saving:video && saver(defaults).active(cellular:cellular))
     }
     func warningTarget(actual:Int) -> Int? {
-        guard actual > 0 else { return nil }
+        // switchPage accepts a different playable tier without treating
+        // the old part's quality as a fresh request from the user.
+        guard !continuingPart,actual > 0 else { return nil }
         if limited { return automatic ? 0 : preferred }
         guard !automatic,preferred >= 80,actual < preferred else { return nil }
         return preferred

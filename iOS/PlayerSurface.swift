@@ -343,7 +343,7 @@ private struct SurfaceQualityMenu:View {
                     } label: {
                         if engine.quality == row.id { Label(row.title,systemImage:"checkmark") }
                         else { Text(row.title) }
-                    }.disabled(!row.available || row.id == engine.quality)
+                    }.disabled(!row.available)
                 }
             } label: {
                 if named { Label("选择清晰度 · " + title,systemImage:"display") }

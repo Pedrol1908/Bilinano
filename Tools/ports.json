@@ -3118,5 +3118,17 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSensitivityTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailLayoutModePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailFullscreenOrientationPolicyTest.kt"
+  ],
+  "DashPolicy.swift PlaybackSessionPolicy.swift Network.swift Transport.swift FullscreenTools.swift PlayerSurface.swift PortraitChrome.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/NextContinuationPreheater.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/policy/PlaybackQualityMode.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/VideoLoadPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/NextContinuationPreheaterTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackTransitionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlayInOrderNextPolicyTest.kt"
   ]
 }

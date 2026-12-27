@@ -545,6 +545,16 @@ private final class StereoTap {
     func selectQuality(_ item:Streams.QualityOption,pair:UUID?) {
         guard let pair,pair == logPair,item.available,streams?.response == item.response,
               let library,historyScope == library.historyScope,qualityMenu.contains(item) else { return }
+        if item.id == quality {
+            guard ready,!busy,!controlsLocked,!dlna.busy,!dlna.active,!storySwitching,
+                  !changingLanguage,storyPrompt == nil else { return }
+            if qualitySwitch.pending != nil {
+                showFeedback(.message("正在切换清晰度","clock"))
+            } else {
+                showFeedback(.message("已是当前清晰度","checkmark.circle"))
+            }
+            return
+        }
         changeQuality(item.id)
     }
     func qualityTitle(_ code:Int) -> String {
@@ -2099,6 +2109,14 @@ private final class StereoTap {
             cellular:path.usesInterfaceType(.cellular),expensive:path.isExpensive,constrained:path.isConstrained)
     }
 
+    private func partQuality(_ target:Media,cid:Int?,library:Library) -> PlaybackQualityMode? {
+        guard let source,let cid,historyScope == library.historyScope,owner == library.account?.id,
+              !library.privacy.locked,!offline,!audioOnly,!live,!portraitPager,!usingProjection,
+              !dlna.active,!dlna.busy,!compatible,!checkingMP4,!storySwitching,error == nil,
+              streams?.isDash == true,let currentVideo,ready || qualitySwitch.pending != nil else { return nil }
+        return PlaybackQualityMode.part(from:source,to:target,cid:cid,known:parts.contains { $0.id == cid },
+                                        current:currentVideo.id,pendingPrevious:qualitySwitch.pending?.previous.id)
+    }
     private func preheatIntent() -> (key:NextContinuation.Key,target:Media)? {
         let prefs = UserDefaults.standard
         guard prefs.bool(forKey:"prefetchVideo"),let source,let library,let scope = historyScope,
@@ -2127,9 +2145,11 @@ private final class StereoTap {
         guard let target = NextContinuation.target(source:source,action:plan,entries:entries,queued:queued),
               !library.stored.contains(where:{ $0.id == target.key }) else { return nil }
         // Ordinary continuation preheating is already Wi-Fi only.
-        let qualityMode = PlaybackQualityMode.read(prefs,portrait:false,cellular:false)
+        let qualityMode = partQuality(target,cid:target.cid,library:library) ??
+            PlaybackQualityMode.read(prefs,portrait:false,cellular:false)
         let key = NextContinuation.Key(scope:scope,source:source.key,target:target.key,
-            quality:qualityMode.key,preference:.saved(prefs),speed:rate,saving:qualityMode.saving)
+            quality:qualityMode.key,preference:.saved(prefs),speed:rate,saving:qualityMode.saving,
+            continuingPart:qualityMode.continuingPart)
         return (key,target)
     }
 
@@ -3550,6 +3570,10 @@ private final class StereoTap {
         if !audioOnly { library.listener.pause() }
         library.activeVideo = audioOnly ? nil : self
         let sameScope = historyScope == library.historyScope
+        // Capture the committed source before resetPlayback destroys the old
+        // ledger. The next resolve owns this immutable snapshot exclusively.
+        let inherited = continuing && !audioOnly && !cacheOnly ?
+            partQuality(input,cid:part,library:library) : nil
         let deadline = sameScope ? countdown : nil
         let originalMinutes = sameScope ? sleepMinutes : nil
         let stopAtEnd = sameScope ? sleepTarget : nil
@@ -3618,7 +3642,8 @@ private final class StereoTap {
         runner = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly,selectedEpisode:selectedEpisode,warmNext:warmNext)
+                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly,
+                                       selectedEpisode:selectedEpisode,warmNext:warmNext,inherited:inherited)
                 try Task.checkCancellation()
             } catch {
                 if token == self.iteration && !Task.isCancelled {
@@ -3638,7 +3663,8 @@ private final class StereoTap {
         }
     }
 
-    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool,selectedEpisode:Bool,warmNext:WarmContinuation? = nil) async throws {
+    private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool,selectedEpisode:Bool,
+                         warmNext:WarmContinuation? = nil,inherited:PlaybackQualityMode? = nil) async throws {
         guard let library else { return }
         #if DEBUG && targetEnvironment(simulator)
         if portraitPager,ProcessInfo.processInfo.arguments.contains("--story-check") {
@@ -3726,13 +3752,13 @@ private final class StereoTap {
             cellular = await startupCellular()
             try Task.checkCancellation()
         }
-        let qualityMode = PlaybackQualityMode.read(defaults,portrait:portraitPager,cellular:cellular,video:!audioOnly)
-        let target = qualityMode.request
+        let normal = PlaybackQualityMode.read(defaults,portrait:portraitPager,cellular:cellular,video:!audioOnly)
+        let provisional = inherited ?? normal
         // VideoPlaybackUseCase starts both calls when the feed already supplied a CID.
         // Do not install a speculative stream before the server confirms the selected part.
         let early = input.episode == 0 && input.cid > 0 && input.bv.hasPrefix("BV")
         let discover = !audioOnly && input.episode == 0 && input.bv.hasPrefix("BV")
-        let firstQuality = discover ? Streams.initialQuality(target) : target
+        let firstQuality = discover ? provisional.discoveryQuality : provisional.request
         let preference = TrackPreference.saved(defaults)
         let revision = await Service.shared.playbackRevision
         try Task.checkCancellation()
@@ -3741,7 +3767,8 @@ private final class StereoTap {
            (portraitPager || defaults.bool(forKey:"prefetchVideo")),!defaults.bool(forKey:"privateMode"),
            !ProcessInfo.processInfo.isLowPowerModeEnabled,historyScope.accepts(library.historyScope,loggedIn:library.account?.id) {
             let criteria = NextContinuation.Key(scope:historyScope,source:value.key.source,target:input.key,
-                quality:qualityMode.key,preference:preference,speed:rate,saving:qualityMode.saving)
+                quality:provisional.key,preference:preference,speed:rate,saving:provisional.saving,
+                continuingPart:provisional.continuingPart)
             if value.key.reusable(for:criteria,revision:value.revision,currentRevision:revision,created:value.created,
                                   now:ProcessInfo.processInfo.systemUptime) { preparedNext = value }
         }
@@ -3798,14 +3825,18 @@ private final class StereoTap {
         async let history:Wire? = loadRemote ? (try? Service.shared.historyCall(.progress,fields,scope:scope)) : nil
         postLoad = PlaybackPostLoad()
         stage = "playurl"
+        // An obsolete part may have been replaced by metadata resolution.
+        // Do not pass the old choice or speculative response to that item.
+        let qualityMode = Streams.matchesInitial(input,item) && item.interactive != true ? provisional : normal
+        let target = qualityMode.request
         var result:Streams
         if let preparedNext,preparedNext.part == item.key,item.interactive != true {
             result = preparedNext.streams
-        } else if early,Streams.matchesInitial(input,item),let fetched = try await initial {
+        } else if early,qualityMode == provisional,Streams.matchesInitial(input,item),let fetched = try await initial {
             result = fetched
         } else {
             let ordinary = discover && item.episode == 0
-            result = try await Service.shared.streams(for:item,quality:ordinary ? firstQuality : target,
+            result = try await Service.shared.streams(for:item,quality:ordinary ? qualityMode.discoveryQuality : target,
                                                        preference:preference,discovering:ordinary)
         }
         try Task.checkCancellation()
@@ -5117,8 +5148,12 @@ private final class StereoTap {
         if main.status == .readyToPlay,pendingSeek == nil,
            sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
             if initialQualityCheck != nil,firstFrame || !requestedPlay { checkInitialQuality() }
-            if let track = currentVideo,
+            if let track = currentVideo,let change = qualitySwitch.pending,
                qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive,current:track) {
+                if change.previous.id != track.id,pendingCodec == nil,logPair != nil,!controlsLocked,
+                   !player.isExternalPlaybackActive,!inPictureInPicture,!audioOnly,!storySwitching {
+                    showFeedback(.message("已切换至 " + (Pai.quality[track.id] ?? String(track.id)),"checkmark.circle"))
+                }
                 if let codec = pendingCodec,codec == currentCodec {
                     let preference = TrackPreference.saved().prioritizing(codec)
                     UserDefaults.standard.set(preference.first.rawValue,forKey:"firstCodec")

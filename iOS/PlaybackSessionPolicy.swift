@@ -9,12 +9,15 @@ enum NextContinuation {
         let source,target:String
         let quality:Int
         let saving:Bool
+        let continuingPart:Bool
+        var discoveryQuality:Int { continuingPart && quality > 0 ? quality : Streams.initialQuality(quality) }
         let audio:Int
         let first,second:VideoCodec
         let speed:Float
         init(scope:HistoryScope,source:String,target:String,quality:Int,preference:TrackPreference,speed:Float,
-             saving:Bool = false) {
+             saving:Bool = false,continuingPart:Bool = false) {
             self.saving = saving
+            self.continuingPart = continuingPart
             self.scope = scope
             self.source = source
             self.target = target
