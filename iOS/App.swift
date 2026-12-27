@@ -87,6 +87,7 @@ struct BiliPaiApp: App {
                 .tint(skin ? Color.sakura("bottomBarSelectedTint") : Color(pai:tint))
                 .preferredColorScheme(style == 1 ? .light : style == 2 ? .dark : nil)
                 .onChange(of:phase) {
+                    library.miniApplicationChanged(phase)
                     if phase != .active { library.playbackRelease.flush() }
                     if phase == .background { library.privacy.lock() }
                 }

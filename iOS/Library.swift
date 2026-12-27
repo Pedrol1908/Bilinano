@@ -61,8 +61,54 @@ private struct Shelf: Codable {
     @ObservationIgnored var playbackMute = PlayerMuteSession()
     @ObservationIgnored weak var activeVideo:Transport?
     @ObservationIgnored weak var remoteOwner:Transport?
-    var mini:MiniSession?
-    var resumedVideo:MiniResume?
+    var miniWindows = MiniWindowRouting()
+    var mini:MiniSession? {
+        didSet {
+            if let mini { miniWindows.route(mini.id,scene:mini.origin) }
+        }
+    }
+    var resumedVideo:MiniResume? {
+        didSet {
+            if let session = resumedVideo?.session { miniWindows.route(session.id,scene:session.origin) }
+        }
+    }
+    func miniHost(_ id:UUID,controls engine:Transport?) -> Bool {
+        guard let engine else { return miniWindows.front == id }
+        if let mini,mini.engine === engine { return miniWindows.owns(id,session:mini.id) }
+        if let session = resumedVideo?.session,session.engine === engine {
+            return miniWindows.owns(id,session:session.id)
+        }
+        if let scene = engine.miniSceneID { return miniWindows.belongs(id,scene:scene) }
+        return miniWindows.front == id
+    }
+    func disconnectMiniWindow(_ scene:String) {
+        let previous = miniWindows.owner
+        let retired = miniWindows.scene(previous) == scene
+        miniWindows.disconnect(scene)
+        guard retired,let current = resumedVideo,let host = miniWindows.owner,previous != host,
+              miniWindows.owns(host,session:current.session.id) else { return }
+        let engine = current.session.engine
+        // AVKit's restore callbacks retain their own claim. Otherwise give
+        // the new detail a fresh token before the old view can disappear.
+        guard !engine.inPictureInPicture,!engine.requestingPicture,pictureOwner == nil else { return }
+        guard engine.seat.detail == current.id,activeVideo === engine,let media = engine.source,
+              current.session.scope == historyScope,!privacy.locked else { resumedVideo = nil; return }
+        let next = MiniResume(session:current.session,media:media,expanded:current.expanded)
+        engine.seat.enter(next.id)
+        resumedVideo = next
+    }
+    // The listener has no video window. Use App's aggregate phase, not
+    // the phase of a scene unrelated to the currently playing queue.
+    @ObservationIgnored private var miniAppInBackground = false
+    func miniApplicationChanged(_ phase:ScenePhase) {
+        guard phase == .active || phase == .background else { return }
+        let background = phase == .background
+        guard miniAppInBackground != background else { return }
+        miniAppInBackground = background
+        guard activeVideo == nil,listener.audioOnly else { return }
+        if background { listener.applyExitBehavior(.read(),backgrounded:true) }
+        else { listener.refreshSleepTimerAfterWake() }
+    }
     private(set) var audioBarSession:AudioBarPolicy.Session?
     private var audioBarAllowed:Bool {
         ready && !privacy.locked && !temporaryListening &&
@@ -116,6 +162,46 @@ private struct Shelf: Codable {
         guard mini?.id == session.id,session.engine.seat.take(session.id,detail:nil) else { return }
         mini = nil
         session.engine.stop()
+    }
+    func listenFromMini(_ session:MiniSession,host:UUID,expected:MiniListenTarget) {
+        let engine = session.engine
+        guard ready,!privacy.locked,!showLogin,sleepFinished == nil,session.current(self),
+              miniWindows.owns(host,session:session.id),resumedVideo == nil,pictureOwner == nil,
+              engine.supportsMini,let item = engine.source,
+              MiniListenTarget(session:session.id,scope:historyScope,item:item,cached:engine.offline,
+                               online:engine.onlineRequested) == expected else { return }
+        let available = !expected.cached || stored.contains { $0.id == expected.key && $0.playableFiles }
+        guard available else { message = "当前分 P 的缓存已移除或缺少音轨"; return }
+        guard let seconds = engine.listeningPosition(item),let timer = engine.sleepForListening(item),
+              expected.accepts(timer,item:item,cacheAvailable:available) else {
+            if sleepFinished == nil { message = "当前播放状态暂时无法切换到听视频" }
+            return
+        }
+        closeMini(session)
+        startVideoListening(item,jump:seconds,cached:expected.cached,online:expected.online,timer:timer)
+    }
+    // Share the same path with the ordinary detail's explicit audio action.
+    // Pass intent at start, before the resolver can apply its own autoplay
+    // preference. A paused handoff must never leak a transient play intent.
+    func startVideoListening(_ item:Media,jump:Int,cached:Bool,online:Bool,timer:SleepTimer.ListenerTransfer) {
+        guard activeVideo == nil,mini == nil,!privacy.locked,!showLogin,item.kind == .video,item.cid > 0,
+              timer.scope.accepts(historyScope,loggedIn:account?.id),timer.key == item.key else { return }
+        if cached {
+            endWatchQueue()
+            offlineQueue = [item]
+        } else {
+            if temporaryListening { endWatchQueue() }
+            if !UserDefaults.standard.bool(forKey:"privateMode"),!shelf.queue.contains(where:{ $0.key == item.key }) {
+                shelf.queue.append(item)
+                save()
+                listener.listenOrderChanged()
+            }
+        }
+        listener.watchLater = false
+        openListenTab()
+        listener.start(item,library:self,audioOnly:true,jump:jump,part:item.cid,forcedPlay:timer.play,
+                       online:!cached && online,cacheOnly:cached,selectedEpisode:true)
+        listener.acceptListeningTimer(timer)
     }
     private(set) var account: Account?
     private(set) var ready = false

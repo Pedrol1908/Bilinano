@@ -7,6 +7,12 @@ struct MiniSession:Identifiable {
     let id = UUID()
     let engine:Transport
     let scope:HistoryScope
+    let origin:String?
+    @MainActor init(engine:Transport,scope:HistoryScope,scene:String? = nil) {
+        self.engine = engine
+        self.scope = scope
+        origin = scene ?? engine.miniSceneID
+    }
     @MainActor func current(_ library:Library) -> Bool {
         library.mini?.id == id && engine.seat.floating == id && library.activeVideo === engine &&
             scope == library.historyScope && !library.privacy.locked
@@ -149,7 +155,41 @@ struct SleepFinishedPrompt:View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var miniPresentationOwner:UUID? = nil
+}
+
+// Capture the exact scene containing this SwiftUI root. A temporary loss
+// of its window during a full-screen presentation is not a disconnection.
+private struct MiniWindowProbe:UIViewRepresentable {
+    let id:UUID
+    let library:Library
+    final class Probe:UIView {
+        weak var library:Library?
+        var id:UUID?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window,let scene = window.windowScene,let id else { return }
+            Task { @MainActor [weak self,weak scene,weak window] in
+                guard let self,let scene,let window,self.window === window,window.windowScene === scene,
+                      let library = self.library else { return }
+                library.miniWindows.attach(id,scene:scene.session.persistentIdentifier,
+                    foreground:scene.activationState != .background,key:window.isKeyWindow)
+            }
+        }
+    }
+    func makeUIView(context:Context) -> Probe {
+        let view = Probe()
+        view.library = library
+        view.id = id
+        view.isUserInteractionEnabled = false
+        return view
+    }
+    func updateUIView(_ uiView:Probe,context:Context) {}
+}
+
 struct MiniPlayerHost:ViewModifier {
+    @State private var host = UUID()
     @AppStorage(PlaybackAudioFocus.key) private var audioFocus = true
     @State private var rotation:MiniFullscreenRotation?
     @AppStorage("phoneExpansion") private var phoneDirection = 0
@@ -157,11 +197,25 @@ struct MiniPlayerHost:ViewModifier {
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     private var exitSelection = PlaybackExitSelection()
+    private func owns(_ session:MiniSession) -> Bool {
+        library.miniWindows.owns(host,session:session.id)
+    }
+    private var destination:Binding<MiniResume?> {
+        let expected = library.resumedVideo?.id
+        return Binding(get:{
+            guard let value = library.resumedVideo,owns(value.session) else { return nil }
+            return value
+        },set:{ value in
+            guard value == nil,let current = library.resumedVideo,current.id == expected,owns(current.session) else { return }
+            library.resumedVideo = nil
+        })
+    }
     func body(content:Content) -> some View {
-        @Bindable var model = library
-        return content.overlay {
-            if let mini = library.mini,mini.current(library),!library.privacy.enabled || phase == .active {
-                MiniOverlay(session:mini) { full in returnToVideo(mini,full:full) }
+        content.environment(\.miniPresentationOwner,host)
+        .background { MiniWindowProbe(id:host,library:library).allowsHitTesting(false) }
+        .overlay {
+            if let mini = library.mini,owns(mini),mini.current(library),!library.privacy.enabled || phase == .active {
+                MiniOverlay(session:mini,host:host) { full in returnToVideo(mini,full:full) }
                     .id(mini.id)
                     .onGeometryChange(for:CGSize.self) { $0.size } action: { size in
                         guard let rotation,rotation.session == mini.id,let scene = rotation.scene else { return }
@@ -179,18 +233,35 @@ struct MiniPlayerHost:ViewModifier {
         .onChange(of:library.mini?.id) {
             if let rotation,rotation.session != library.mini?.id { cancelRotation() }
         }
+        .onChange(of:library.miniWindows.owner) {
+            if library.miniWindows.owner != host { cancelRotation() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIScene.didDisconnectNotification)) { note in
+            guard let scene = note.object as? UIWindowScene else { return }
+            let id = scene.session.persistentIdentifier
+            if library.miniWindows.belongs(host,scene:id) { cancelRotation() }
+            library.disconnectMiniWindow(id)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIWindow.didBecomeKeyNotification)) { note in
+            guard let window = note.object as? UIWindow,let scene = window.windowScene,
+                  scene.activationState == .foregroundActive,
+                  library.miniWindows.belongs(host,scene:scene.session.persistentIdentifier) else { return }
+            library.miniWindows.activate(host,foreground:true)
+        }
         .onDisappear { cancelRotation() }
-        .overlay { if library.resumedVideo == nil { SleepFinishedPrompt() } }
-        .fullScreenCover(item:$model.resumedVideo) { destination in
+        .overlay {
+            if library.resumedVideo == nil,library.miniHost(host,controls:library.activeVideo) { SleepFinishedPrompt() }
+        }
+        .fullScreenCover(item:destination) { destination in
             let session = destination.session
             NavigationStack {
-                if session.scope == library.historyScope,!library.privacy.locked {
+                if owns(session),session.scope == library.historyScope,!library.privacy.locked {
                     DetailPlayer(item:destination.media,playlist:session.engine.playlist,
                                  watchLater:session.engine.watchLater,resume:destination,finishRestore:{
-                        if library.resumedVideo?.id == destination.id { library.resumedVideo = nil }
+                        if owns(session),library.resumedVideo?.id == destination.id { library.resumedVideo = nil }
                     })
                 }
-            }.overlay { SleepFinishedPrompt() }
+            }.environment(\.miniPresentationOwner,host).overlay { SleepFinishedPrompt() }
                 .overlay(alignment:.top) { NearbyBanner().environment(library) }
         }
         .onChange(of:library.privacy.locked) { if library.privacy.locked { invalidate() } }
@@ -198,17 +269,23 @@ struct MiniPlayerHost:ViewModifier {
         .onChange(of:audioFocus) {
             // This observes both switches and profile imports. Only the
             // current owner may touch the single AVAudioSession.
+            guard library.miniHost(host,controls:library.activeVideo) else { return }
             if let current = library.activeVideo { current.applyAudioFocusPreference() }
             else if library.listener.audioOnly { library.listener.applyAudioFocusPreference() }
         }
         .onChange(of:exitSelection.value) {
+            guard library.miniHost(host,controls:library.activeVideo) else { return }
             library.activeVideo?.discardWindowPause()
             library.activeVideo?.applyExitBehavior(exitSelection.value,backgrounded:phase == .background)
             if library.listener.audioOnly {
-                library.listener.applyExitBehavior(exitSelection.value,backgrounded:phase == .background)
+                library.listener.applyExitBehavior(exitSelection.value,backgrounded:UIApplication.shared.applicationState == .background)
             }
         }
         .onChange(of:phase) {
+            let controls = library.miniHost(host,controls:library.activeVideo)
+            if phase != .inactive { library.miniWindows.activate(host,foreground:phase == .active) }
+            if phase == .background { cancelRotation() }
+            guard controls else { return }
             // Inactive can mean a visible split window or Control Center.
             // Only a real departure from the foreground owns a pause.
             if phase == .active {
@@ -217,15 +294,10 @@ struct MiniPlayerHost:ViewModifier {
                 if let video = library.activeVideo {
                     video.refreshSleepTimerAfterWake()
                     video.playbackWindowReturned()
-                } else if library.listener.audioOnly {
-                    library.listener.refreshSleepTimerAfterWake()
                 }
             } else if phase == .background {
                 if library.privacy.enabled { invalidate() }
                 library.activeVideo?.playbackWindowStopped(exitSelection.value)
-                if library.listener.audioOnly {
-                    library.listener.applyExitBehavior(exitSelection.value,backgrounded:true)
-                }
             }
         }
     }
@@ -242,7 +314,7 @@ struct MiniPlayerHost:ViewModifier {
         pending?.cancel()
     }
     private func returnToVideo(_ mini:MiniSession,full:Bool) {
-        guard library.resumedVideo == nil,mini.current(library),!mini.engine.inPictureInPicture,
+        guard owns(mini),phase == .active,!library.showLogin,library.resumedVideo == nil,mini.current(library),!mini.engine.inPictureInPicture,
               !mini.engine.requestingPicture,let item = mini.engine.source else { return }
         if let rotation {
             if full,rotation.session == mini.id { return }
@@ -264,7 +336,7 @@ struct MiniPlayerHost:ViewModifier {
     }
     private func finishRotation(_ pending:MiniFullscreenRotation) {
         guard rotation === pending else { return }
-        guard phase == .active,library.resumedVideo == nil,let mini = library.mini,
+        guard phase == .active,!library.showLogin,library.resumedVideo == nil,let mini = library.mini,owns(mini),
               mini.id == pending.session,mini.current(library),let scene = pending.scene,
               scene.activationState == .foregroundActive,scene === mini.engine.miniPlaybackScene,
               !mini.engine.inPictureInPicture,!mini.engine.requestingPicture,
@@ -415,6 +487,7 @@ private struct MiniEdgeStage:ViewModifier,Animatable {
 
 private struct MiniOverlay:View {
     let session:MiniSession
+    let host:UUID
     let restore:(Bool) -> Void
     @Environment(Library.self) private var library
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -449,7 +522,9 @@ private struct MiniOverlay:View {
     }
     private func reveal() { visible = true; revision &+= 1 }
     private func action(_ task:() -> Void) {
-        guard !moving,!engine.inPictureInPicture,session.current(library) else { return }
+        guard phase == .active,!moving,!engine.inPictureInPicture,!engine.requestingPicture,
+              !library.showLogin,library.sleepFinished == nil,library.miniWindows.owns(host,session:session.id),
+              session.current(library) else { return }
         reveal()
         task()
     }
@@ -483,6 +558,15 @@ private struct MiniOverlay:View {
             Button { action { restore(false) } } label: { Label("返回播放详情",systemImage:"pip.exit") }
                 .accessibilityIdentifier("mini-detail")
             Button { action { restore(true) } } label: { Label("展开到全屏",systemImage:"arrow.up.left.and.arrow.down.right") }
+            if engine.supportsMini,let target = MiniListenTarget(session:session.id,scope:session.scope,
+                item:engine.source,cached:engine.offline,online:engine.onlineRequested) {
+                Button {
+                    action { library.listenFromMini(session,host:host,expected:target) }
+                } label: {
+                    Label("切换到听视频",systemImage:"headphones")
+                }
+                .accessibilityIdentifier("mini-listen")
+            }
             Button(engine.toggleWillPause ? "暂停" : "播放") { action { engine.toggle() } }.disabled(!engine.ready)
             if canSeek {
                 Button("快退 10 秒") { action { skip(-10) } }

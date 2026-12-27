@@ -4304,5 +4304,16 @@
     "app/src/test/java/com/android/purebilibili/feature/cast/SsdpCastClientTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/cast/SsdpLocalNetworkPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
+  ],
+  "MiniPlayer.swift MiniPlayerPolicy.swift App.swift Library.swift Transport.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPositionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/AudioModeMusicPlayer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlayerTransitionHost.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerManagerLeakCleanupTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerMediaControlPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/AudioModeSleepTimerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/AudioModeSourcePolicyTest.kt"
   ]
 }

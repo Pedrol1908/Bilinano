@@ -469,6 +469,8 @@
 
 - 对照 SsdpCastClient 和 SsdpLocalNetworkPolicy，DLNA 会话绑定本机网卡索引、地址和子网掩码；切换电视前重读原电视身份。一次失联即暂停遥控，设备重新可达时按媒体地址确认原会话。没有 TrackURI 的设备在连续连接期间保留经设备确认的手动遥控，中断后须重新投屏。同一网卡、地址和掩码不能单独区分两个相同网段的 Wi-Fi。
 
+- 对照 MiniPlayerManager、MiniPlayerOverlay、VideoDetailPlayerTransitionHost 和 AudioModeMusicPlayer，WindowGroup 仅由原场景承载小窗和恢复详情，短暂失去焦点不迁移。应用层统一处理听视频前后台，小窗与详情共用切换到听视频入口，保留分 P、离在线来源、暂停意图与睡眠设置。听视频使用独立播放器，切换可能需要缓冲。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

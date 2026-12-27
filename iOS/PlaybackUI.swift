@@ -3899,10 +3899,11 @@ struct DetailPlayer: View {
     private var drawerUnavailable:Bool {
         engine.storyPrompt != nil || engine.controlsLocked || engine.inPictureInPicture || engine.error != nil
     }
+    @Environment(\.miniPresentationOwner) private var miniPresentationOwner
     private func handOffToMini() -> Bool {
         guard let explicit = miniRequest,phase == .active else { return false }
         let navigating = relatedRoute != nil || descriptionRoute != nil
-        guard engine.transferToMini(from:token,explicit:explicit,navigating:navigating) else { return false }
+        guard engine.transferToMini(from:token,explicit:explicit,navigating:navigating,host:miniPresentationOwner) else { return false }
         miniRequest = nil
         return true
     }
@@ -4276,11 +4277,13 @@ struct DetailPlayer: View {
         }
         let cached = engine.offline
         let online = engine.onlineRequested
+        guard !cached || library.stored.contains(where:{ $0.id == input.key && $0.playableFiles }) else {
+            engine.notice = "当前分 P 的缓存已移除或缺少音轨"
+            return
+        }
         engine.stop()
         close()
-        if cached { library.listenFromCache(input,jump:position) }
-        else { library.enqueue(input,play:true,jump:position,online:online) }
-        library.listener.acceptListeningTimer(timer)
+        library.startVideoListening(input,jump:position,cached:cached,online:online,timer:timer)
     }
 
     private var playbackSheets:some View {

@@ -1070,6 +1070,8 @@
     "app/src/test/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinatorTest.kt": "d56a6adceb4b2ca574be2a9a528b2cd116eb4854da89b5fd5e64e5a359756fcb",
     "app/src/test/java/com/android/purebilibili/feature/video/postcard/VideoPostcardPolicyTest.kt": "22cc441b612697d183e65025609428fa9a03643396f4580dcedac6705e990d15",
     "app/src/test/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicyTest.kt": "534b3ba24e6d9a3d4fa3330f59a42a1db16ae2b20c6b44763466dbfc35eb64c4",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/AudioModeSleepTimerPolicyTest.kt": "4fe84b45a2cd956c44d5793382d240cba6df0bb41d13a3c945656794e3483870",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/AudioModeSourcePolicyTest.kt": "2f0e2c91d3957efc7252e02ae9454ea53bab624da55a1d1dda25239dba5ffa8c",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/ContinuousPlayerTransitionPolicyTest.kt": "dc238d9bbb43b8cc3e8b6082a70bcf3a539f5a34247f0bcfe60c119ddb349c64",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/DetailRelatedVisibilityTest.kt": "de7d3968bbd79fe44f3563b93453f60e6e89c563f11d0d32962f1119b8602d11",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/FullscreenPlaybackPositionPolicyTest.kt": "27ca2ddae76896a215e20c65785c10f5c4342ae14a68db905d4d35fc01b27a2d",

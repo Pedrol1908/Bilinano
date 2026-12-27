@@ -1,6 +1,77 @@
 // GPL-3.0 · MiniPlayerManager, MiniPlayerOverlayLayout/Position/ChromePolicy.
 import Foundation
 
+// MiniPlayerManager keeps a single active output across activities. A SwiftUI
+// WindowGroup can have several foreground scenes using the same Library.
+// Keep one presentation owner through mini -> detail and temporary inactivity.
+struct MiniWindowRouting {
+    private struct Window {
+        let scene:String
+        var foreground:Bool
+    }
+    private var windows:[UUID:Window] = [:]
+    private var order:[UUID] = []
+    private var session:UUID?
+    private var preferred:String?
+    private(set) var owner:UUID?
+    var front:UUID? { order.last(where:{ windows[$0]?.foreground == true }) ?? order.last }
+    func owns(_ id:UUID,session:UUID) -> Bool { owner == id && self.session == session }
+    func scene(_ id:UUID?) -> String? { id.flatMap { windows[$0]?.scene } }
+    func belongs(_ id:UUID,scene:String) -> Bool { windows[id]?.scene == scene }
+    private mutating func choose() {
+        guard session != nil,owner == nil else { return }
+        if let preferred {
+            owner = order.last(where:{ windows[$0]?.scene == preferred })
+        } else {
+            owner = front
+        }
+    }
+    mutating func route(_ session:UUID,scene:String?) {
+        if self.session != session {
+            self.session = session
+            preferred = scene
+            owner = nil
+        }
+        choose()
+    }
+    mutating func attach(_ id:UUID,scene:String,foreground:Bool,key:Bool) {
+        guard !scene.isEmpty else { return }
+        // A new host can mount before the old host's detach callback.
+        if let old = order.first(where:{ $0 != id && windows[$0]?.scene == scene }) {
+            if owner == old { owner = id }
+            windows[old] = nil
+            order.removeAll { $0 == old }
+        }
+        if let previous = windows[id],previous.scene != scene,owner == id {
+            owner = nil
+            preferred = nil
+        }
+        windows[id] = Window(scene:scene,foreground:foreground)
+        order.removeAll { $0 == id }
+        if key { order.append(id) } else { order.insert(id,at:0) }
+        choose()
+    }
+    mutating func activate(_ id:UUID,foreground:Bool) {
+        guard windows[id] != nil else { return }
+        windows[id]?.foreground = foreground
+        if foreground {
+            order.removeAll { $0 == id }
+            order.append(id)
+        }
+        choose()
+    }
+    mutating func disconnect(_ scene:String) {
+        if preferred == scene { preferred = nil }
+        let retired = order.filter { windows[$0]?.scene == scene }
+        for id in retired {
+            if owner == id { owner = nil }
+            windows[id] = nil
+        }
+        order.removeAll { retired.contains($0) }
+        choose()
+    }
+}
+
 // An explicit PiP launch belongs to one host and one pair of AVPlayerItems.
 // AVKit may prepare a new layer while a seek or the first frame is pending.
 struct PictureLaunch:Equatable,Sendable {
@@ -231,6 +302,29 @@ enum PictureReturn {
         guard current,authorized,!restoring else { return .refuse }
         if attached { return .keep }
         return otherPresentation ? .refuse : .rebuild
+    }
+}
+
+// AudioModeMusicPlayer adopts the playing CID, not the first part of a BV.
+// A menu can outlive autoplay, a change of route or even another login.
+struct MiniListenTarget:Equatable {
+    let session:UUID
+    let scope:HistoryScope
+    let key:String
+    let cid:Int
+    let cached,online:Bool
+    init?(session:UUID,scope:HistoryScope,item:Media?,cached:Bool,online:Bool) {
+        guard let item,VideoUpNext.eligible(item),item.cid > 0 else { return nil }
+        self.session = session
+        self.scope = scope
+        key = item.key
+        cid = item.cid
+        self.cached = cached
+        self.online = online
+    }
+    func accepts(_ transfer:SleepTimer.ListenerTransfer,item:Media,cacheAvailable:Bool) -> Bool {
+        transfer.scope == scope && transfer.key == key && item.key == key && item.cid == cid &&
+            (transfer.target == nil || transfer.target == SleepTimer.Target(item)) && (!cached || cacheAvailable)
     }
 }
 

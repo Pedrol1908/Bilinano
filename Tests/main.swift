@@ -21513,5 +21513,69 @@ private func checkCastReceiverNetwork81() {
 }
 checkCastReceiverNetwork81()
 
+// MiniPlayerManager single-owner handoff across WindowGroup presentations.
+private func checkMiniScene81() {
+    let left = UUID(),right = UUID(),remount = UUID(),first = UUID(),next = UUID()
+    var windows = MiniWindowRouting()
+    windows.attach(right,scene:"B",foreground:true,key:true)
+    windows.route(first,scene:"A")
+    check(windows.owner == nil && !windows.owns(right,session:first),
+          "另一窗口先装载不能抢走已有来源的小窗")
+    windows.attach(left,scene:"A",foreground:true,key:false)
+    check(windows.owns(left,session:first) && !windows.owns(right,session:first) &&
+          windows.scene(left) == "A","小窗与恢复详情只绑定原场景")
+    windows.activate(left,foreground:false)
+    windows.activate(right,foreground:true)
+    windows.route(first,scene:"B")
+    check(windows.front == right && windows.owns(left,session:first),
+          "非所属场景获得焦点不影响已选小窗和恢复详情")
+    windows.attach(remount,scene:"A",foreground:true,key:true)
+    windows.activate(left,foreground:true)
+    check(windows.owns(remount,session:first) && !windows.belongs(left,scene:"A"),
+          "同一场景重建后过期根视图不能恢复所有权")
+    windows.disconnect("A")
+    windows.disconnect("A")
+    check(windows.owns(right,session:first) && !windows.owns(remount,session:first),
+          "真实断开时移交保留窗口，重复通知无副作用")
+    windows.route(next,scene:nil)
+    check(windows.owns(right,session:next) && !windows.owns(right,session:first),
+          "没有来源的恢复入口使用最近前台窗口，旧会话失效")
+    windows.disconnect("B")
+    check(windows.owner == nil && windows.front == nil,"所有场景断开时没有显示宿主")
+    windows.attach(left,scene:"C",foreground:true,key:true)
+    check(windows.owns(left,session:next),"重连后只挂载一次")
+    var seat = VideoSeat()
+    let original = UUID(),replacement = UUID()
+    seat.enter(original)
+    seat.enter(replacement)
+    check(!seat.leave(original,to:nil) && seat.ownsDetail && seat.detail == replacement,
+          "旧窗口的最后一次消失不能停止替代详情")
+}
+checkMiniScene81()
+
+private func checkMiniListener81() throws {
+    func item(_ cid:Int) throws -> Media {
+        guard let value = Media(Wire(["aid":889,"bvid":"BV1234567890","cid":cid,"title":"分 P"]))
+        else { throw Failure("小窗听视频样本创建失败") }
+        return value
+    }
+    let a = try item(101),b = try item(102)
+    let session = UUID(),scope = HistoryScope(primary:33),listener = UUID()
+    let paused = SleepTimer.ListenerTransfer(previous:listener,scope:scope,key:a.key,play:false,
+                                           countdown:nil,target:SleepTimer.Target(a))
+    let stale = SleepTimer.ListenerTransfer(previous:listener,scope:HistoryScope(primary:33),key:a.key,play:true,
+                                          countdown:nil,target:nil)
+    guard let target = MiniListenTarget(session:session,scope:scope,item:a,cached:true,online:false)
+    else { throw Failure("无法建立小窗转纯听目标") }
+    check(target.accepts(paused,item:a,cacheAvailable:true) && !paused.play &&
+          !target.accepts(paused,item:a,cacheAvailable:false) && !target.accepts(paused,item:b,cacheAvailable:true),
+          "原分 P 暂停状态转纯听，拒绝丢失缓存或已切换的分 P")
+    check(!target.accepts(stale,item:a,cacheAvailable:true) &&
+          target != MiniListenTarget(session:UUID(),scope:scope,item:a,cached:true,online:false) &&
+          target != MiniListenTarget(session:session,scope:scope,item:a,cached:false,online:true),
+          "旧菜单不能跨登录会话、小窗实例或离在线来源生效")
+}
+try checkMiniListener81()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

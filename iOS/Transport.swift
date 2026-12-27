@@ -182,6 +182,13 @@ private final class StereoTap {
         return (scene,origin)
     }
     @ObservationIgnored var sensorLandscape:(mask:UIInterfaceOrientationMask,source:PlayerRotation.Source)?
+    @ObservationIgnored private weak var miniPictureScene:UIWindowScene?
+    var miniSceneID:String? {
+        let live = display?.viewIfLoaded?.window?.windowScene
+        let retained = (inPictureInPicture || requestingPicture || detachedPicture) ? miniPictureScene : nil
+        guard let scene = live ?? retained,scene.activationState != .unattached else { return nil }
+        return scene.session.persistentIdentifier
+    }
     var miniPlaybackScene:UIWindowScene? {
         guard seat.floating != nil,let display,display.player === player else { return nil }
         return display.viewIfLoaded?.window?.windowScene
@@ -498,11 +505,11 @@ private final class StereoTap {
             storyPrompt == nil && source.interactive != true && library.activeVideo === self &&
             historyScope == library.historyScope && owner == library.account?.id && !library.privacy.locked
     }
-    func transferToMini(from token:UUID,explicit:Bool,navigating:Bool) -> Bool {
+    func transferToMini(from token:UUID,explicit:Bool,navigating:Bool,host:UUID? = nil) -> Bool {
         guard let library,library.mini == nil,let scope = historyScope else { return false }
         guard sessionExit(.read()).allowsMini(active:supportsMini,navigating:navigating,
                                               explicit:explicit) else { return false }
-        let session = MiniSession(engine:self,scope:scope)
+        let session = MiniSession(engine:self,scope:scope,scene:library.miniWindows.scene(host))
         guard seat.leave(token,to:session.id) else { return false }
         discardWindowPause()
         invalidateFoldPause()
@@ -542,6 +549,7 @@ private final class StereoTap {
             previous.delegate.engine.stop()
         }
         clearScreenMove()
+        miniPictureScene = controller.viewIfLoaded?.window?.windowScene
         let handoff = PictureHandoff(launch:launch,mini:seat.floating)
         library.pictureOwner = PictureSession(controller:controller,delegate:delegate,handoff:handoff)
         requestingPicture = true

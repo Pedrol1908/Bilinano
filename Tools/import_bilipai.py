@@ -553,6 +553,7 @@ ports["Social.swift Discussion.swift VideoCommentPolicy.swift CommentBlockPolicy
 ports["BpxStickerPolicy.swift BpxStickerPanel.swift BpxComposerPolicy.swift BpxImageRow.swift BpxCommentFormatter.swift"] = "BpxLocalStickerPackImporter BpxStickerCache BpxOfflineCodec BpxComposerPolicy BpxComposerPanelContent CommentInputDialog BpxModels BpxPolicy BpxInstaller PluginsScreen"
 ports["PlayerRouteAudioPolicy.swift RemotePlaybackPolicy.swift Transport.swift ListenQueuePolicy.swift ListenOrderPolicy.swift"] = "BluetoothAudioExperiencePolicy AudioOutputRouteMonitor BackgroundAudioService MiniPlayerManager PlayerVolumeFadeController PlayerLifecyclePlaybackPolicy PlaylistManager"
 ports["PlayerDLNAController.swift PlayerDLNAMonitorPolicy.swift PlayerDLNAPanel.swift PlayerSurface.swift PlaybackUI.swift Transport.swift"] = "SsdpCastClient SsdpLocalNetworkPolicy DlnaCastPlugin VideoPlayerOverlay"
+ports["MiniPlayer.swift MiniPlayerPolicy.swift App.swift Library.swift Transport.swift PlaybackUI.swift"] = "MiniPlayerManager MiniPlayerOverlay MiniPlayerOverlayPositionPolicy VideoDetailPlayerTransitionHost AudioModeMusicPlayer"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -560,6 +561,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "MiniPlayer.swift MiniPlayerPolicy.swift App.swift Library.swift Transport.swift PlaybackUI.swift": ["MiniPlayerManagerLeakCleanupTest", "MiniPlayerMediaControlPolicyTest", "AudioModeSleepTimerPolicyTest", "AudioModeSourcePolicyTest"],
     "PlayerDLNAController.swift PlayerDLNAMonitorPolicy.swift PlayerDLNAPanel.swift PlayerSurface.swift PlaybackUI.swift Transport.swift": ["SsdpCastClientTest", "SsdpLocalNetworkPolicyTest", "VideoPlayerOverlayCastPolicyTest"],
     "PlayerRouteAudioPolicy.swift RemotePlaybackPolicy.swift Transport.swift ListenQueuePolicy.swift ListenOrderPolicy.swift": ["BluetoothAudioExperiencePolicyTest", "BackgroundPlaybackPolicyTest", "MediaQueueSyncPolicyTest", "PlayerLifecyclePlaybackPolicyTest"],
     "BpxStickerPolicy.swift BpxStickerPanel.swift BpxComposerPolicy.swift BpxImageRow.swift BpxCommentFormatter.swift": ["BpxComposerPolicyTest", "BpxV2CorePolicyTest"],
