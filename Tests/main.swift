@@ -14508,5 +14508,59 @@ private func checkSpeedHintsAndMemory956() throws {
 }
 try checkSpeedHintsAndMemory956()
 
+
+
+func checkInitialQualityFailure959() throws {
+    func track(_ id:Int,_ codec:String = "avc1") -> [String:Any] {
+        ["id":id,"baseUrl":"https://media.test/\(id).m4s","codecs":codec]
+    }
+    let formats:[[String:Any]] = [["quality":80,"need_login":true],["quality":116,"need_vip":true],
+                                 ["quality":120,"need_vip":true],["quality":127],["quality":129]]
+    let root:[String:Any] = ["support_formats":formats,"accept_quality":[64,80,112,116,120,127,129],
+                             "dash":["video":[track(64),track(120,"av01")]]]
+    let catalog = try Streams(Wire(["video_info":root]),available:[.avc])
+    let pair = UUID()
+    func resolve(_ target:Int,_ login:Bool = true,_ vip:Bool? = nil,_ waiting:Bool = false,
+                 _ menu:Streams? = nil) -> QualitySwitchFailure? {
+        QualitySwitchFailure.initial(pair:pair,target:target,actual:catalog.select(64),streams:menu ?? catalog,
+            codecs:VideoCodecSession(),loggedIn:login,vip:vip,awaitingTiers:waiting)
+    }
+    check(resolve(80,false)?.reason == .initialLogin && resolve(80,true)?.reason == .initialListed,
+          "initial login notice requires an explicit login flag and a guest")
+    check(resolve(116,true,false)?.reason == .initialVIP && resolve(116,false)?.reason == .initialGuestVIP,
+          "initial VIP requirement comes from support_formats")
+    check(resolve(116,true,nil)?.reason == .initialListed && resolve(116,true,true)?.reason == .initialListed,
+          "unknown or active membership never diagnosed as expired")
+    check(resolve(112,true,false)?.reason == .initialListed && resolve(112,false)?.reason == .initialListed,
+          "a tier number alone does not establish VIP or login requirements")
+    check(resolve(120,false)?.reason == .initialCodec && catalog.receivedQualities.contains(120),
+          "a delivered but incompatible representation beats account assumptions")
+    check(resolve(125)?.reason == .initialMissing && resolve(127)?.requested == 127 && resolve(129)?.requested == 129,
+          "preserve concrete iOS quality preferences including 8K and HDR Vivid")
+    check(resolve(64) == nil && resolve(32) == nil && resolve(80,false,nil,true) == nil,
+          "suppress fulfilled or low target and wait for pending tier discovery")
+    let full = try Streams(Wire(["dash":["video":[track(80)]]]),available:[.avc])
+    let merged = catalog.addingVideos(full)
+    check(resolve(80,false,false,false,merged) == nil && merged.loginQualities.contains(80) &&
+          merged.receivedQualities.contains(80),"late exact representation wins over a restriction label")
+    let reversed = full.addingVideos(catalog)
+    check(reversed.loginQualities.contains(80) && reversed.receivedQualities.contains(120),
+          "merged responses retain requirement and prefilter evidence")
+    let single = try Streams(Wire(["durl":[track(64)]]))
+    check(resolve(80,false,false,false,single) == nil,"ignore single URL fallback without a DASH ladder")
+    if let guest = resolve(80,false),let member = resolve(116,true,false) {
+        var policy = PlaybackIssuePolicy()
+        policy.recordFailure(guest,now:1)
+        policy.recordFailure(member,now:2)
+        let exported = policy.events.joined() + guest.report + member.report
+        check(guest.title.contains("未能使用") && guest.message.contains("720P") &&
+              !guest.message.contains("重新选择"),"initial notice distinguishes startup from rollback")
+        check(!exported.contains("未登录") && !exported.contains("当前账号") &&
+              !exported.contains(pair.uuidString) && !exported.contains("media.test"),
+              "initial event and report remove account state, source and playback identity")
+    } else { check(false,"missing initial prompt fixtures") }
+}
+try checkInitialQualityFailure959()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

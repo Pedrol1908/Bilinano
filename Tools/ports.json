@@ -3007,5 +3007,16 @@
     "app/src/test/java/com/android/purebilibili/core/store/PlayerSettingsStoreParityTest.kt",
     "settings-core/src/test/java/com/android/purebilibili/core/store/PlaybackSpeedPreferencePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/store/ContentDisplayPreferencesTest.kt"
+  ],
+  "DashPolicy.swift PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailOverlayHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/controller/QualityManager.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/controller/QualityManagerDeviceCapabilityTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/model/response/BangumiPlayUrlResponseParsingTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/PlaybackQualityDiscoveryTest.kt"
   ]
 }

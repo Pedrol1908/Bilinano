@@ -22,6 +22,13 @@ struct QualitySwitchFailure:Equatable,Identifiable {
     }
     enum Reason:Equatable {
         case timeout,network,decoder,incomplete
+        case initialLogin,initialVIP,initialGuestVIP,initialCodec,initialListed,initialMissing
+        var initial:Bool {
+            switch self {
+            case .timeout,.network,.decoder,.incomplete:return false
+            default:return true
+            }
+        }
         static func resolve(status:Int,error:NSError?,decoder:Bool,network:Bool) -> Self {
             if status == 408 || status == 504 { return .timeout }
             var cause = error
@@ -39,6 +46,12 @@ struct QualitySwitchFailure:Equatable,Identifiable {
             case .network:return "未能加载新轨道，请检查网络后重试。"
             case .decoder:return "播放器未能解码新轨道，可以尝试其他编码。"
             case .incomplete:return "已找到目标轨道，但播放器未能完成切换。"
+            case .initialLogin:return "平台标记此画质需要登录，当前未登录。"
+            case .initialVIP:return "平台标记此画质需要大会员，当前账号未显示有效大会员权益。"
+            case .initialGuestVIP:return "平台标记此画质需要大会员，请先登录后再选择。"
+            case .initialCodec:return "已收到目标画质的轨道，当前播放器没有可用的兼容编码。"
+            case .initialListed:return "画质列表中有此档位，但本次没有取得对应的可用轨道。"
+            case .initialMissing:return "本次取流未提供所选画质的可用轨道。"
             }
         }
     }
@@ -52,11 +65,46 @@ struct QualitySwitchFailure:Equatable,Identifiable {
         let quality = code > 0 ? Pai.quality[code] ?? String(code) : "自动"
         return codec.map { quality + " · " + $0.title } ?? quality
     }
-    var title:String { "切换到 " + label(requested,targetCodec) + " 失败" }
-    var message:String {
-        reason.explanation + "已重新选择 " + label(previous,previousCodec) + "。"
+    // resolveInitialQualityUnavailableReason. iOS has concrete 8K and
+    // HDR Vivid preferences. The high discovery qn is not a user choice.
+    static func initial(pair:UUID,target:Int,actual:Streams.Track,streams:Streams,codecs:VideoCodecSession,
+                        loggedIn:Bool,vip:Bool?,awaitingTiers:Bool) -> Self? {
+        guard !awaitingTiers,streams.isDash,target >= 80,actual.id > 0,actual.id < target,
+              Pai.quality[target] != nil || streams.advertised.contains(target),
+              streams.variants.contains(actual),codecs.exact(streams,target) == nil else { return nil }
+        let reason:Reason
+        if streams.receivedQualities.contains(target) {
+            reason = .initialCodec
+        } else if streams.vipQualities.contains(target),!loggedIn {
+            reason = .initialGuestVIP
+        } else if streams.vipQualities.contains(target),vip == false {
+            reason = .initialVIP
+        } else if streams.loginQualities.contains(target),!loggedIn {
+            reason = .initialLogin
+        } else {
+            reason = streams.advertised.contains(target) ? .initialListed : .initialMissing
+        }
+        return Self(id:UUID(),pair:pair,requested:target,previous:actual.id,targetCodec:nil,
+                    previousCodec:VideoCodec.family(actual.codec),reason:reason)
     }
-    var report:String { title + "\n" + message }
+    var title:String {
+        let target = label(requested,targetCodec)
+        return reason.initial ? "未能使用 " + target : "切换到 " + target + " 失败"
+    }
+    private var selected:String {
+        (reason.initial ? "本次使用 " : "已重新选择 ") + label(previous,previousCodec) + "。"
+    }
+    var message:String { reason.explanation + selected }
+    // The export may describe public format requirements, never whether
+    // this device has an account or a particular subscription.
+    var diagnosticMessage:String {
+        switch reason {
+        case .initialLogin:return "目标画质标记为需登录，未取得可用轨道。" + selected
+        case .initialVIP,.initialGuestVIP:return "目标画质标记为需大会员，未取得可用轨道。" + selected
+        default:return message
+        }
+    }
+    var report:String { title + "\n" + diagnosticMessage }
 }
 
 struct PlaybackIssuePolicy {
@@ -132,7 +180,7 @@ struct PlaybackIssuePolicy {
     }
     mutating func recordFailure(_ failure:QualitySwitchFailure,now:Double) {
         guard now.isFinite else { return }
-        append(failure.title + "  " + failure.message,now:now)
+        append(failure.title + "  " + failure.diagnosticMessage,now:now)
     }
     mutating func record(_ action:Action,sample:Sample,now:Double) {
         pending = nil

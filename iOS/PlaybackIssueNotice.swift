@@ -57,7 +57,7 @@ struct QualityFailureSettings:View {
         Toggle("画质切换失败时提示",isOn:$enabled)
             .accessibilityIdentifier("quality-failure-enabled")
         QualityFailureOnceToggle().disabled(!enabled)
-        Text("画质或编码切换失败时显示原因。只提醒一次会在你关闭提示或导出后生效，关闭此选项可重新计数。")
+        Text("首次加载未达到优先画质或切换失败时显示原因。只提醒一次会在你关闭提示或导出后生效，关闭此选项可重新计数。")
             .font(.caption).foregroundStyle(.secondary)
     }
 }

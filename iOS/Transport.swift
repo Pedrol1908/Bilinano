@@ -505,6 +505,8 @@ private final class StereoTap {
         return Int(exactly:(seconds*1000).rounded(.down))
     }
     @ObservationIgnored private var tierWork:Task<Void,Never>?
+    @ObservationIgnored private var loadingQualityTiers:UUID?
+    @ObservationIgnored private var initialQualityCheck:(pair:UUID,response:UUID,target:Int)?
     var qualityMenu:[Streams.QualityOption] {
         guard let streams,let library,owner == library.account?.id,!library.privacy.locked,
               !offline,!live,!compatible,!usingProjection,!checkingMP4,!audioOnly else { return [] }
@@ -523,7 +525,13 @@ private final class StereoTap {
                              revision:Int,preference:TrackPreference) {
         let token = iteration
         tierWork?.cancel()
+        loadingQualityTiers = original.response
         tierWork = Task { [weak self] in
+            defer {
+                if let self,self.iteration == token,self.loadingQualityTiers == original.response {
+                    self.loadingQualityTiers = nil
+                }
+            }
             guard let richer = try? await original.enriched(at:quality,fetch:{ tier in
                 try await Service.shared.supplement(for:item,quality:tier,revision:revision,preference:preference)
             }) else { return }
@@ -533,7 +541,8 @@ private final class StereoTap {
                   self.streams?.response == original.response,self.error == nil,
                   !self.compatible,!self.offline,!self.usingProjection,
                   richer.variants != original.variants || richer.advertised != original.advertised ||
-                  richer.vipQualities != original.vipQualities || richer.castRestricted != original.castRestricted ||
+                  richer.vipQualities != original.vipQualities || richer.loginQualities != original.loginQualities ||
+                  richer.receivedQualities != original.receivedQualities || richer.castRestricted != original.castRestricted ||
                   richer.clipRestricted != original.clipRestricted || richer.vibrationFile != original.vibrationFile else { return }
             // This only updates the menu. An explicit selection is required
             // to change the installed track, bitrate or playback position.
@@ -1116,6 +1125,25 @@ private final class StereoTap {
         let failure = QualitySwitchFailure(id:change.id,pair:pair,requested:change.target.id,
             previous:change.previous.id,targetCodec:VideoCodec.family(change.target.codec),
             previousCodec:VideoCodec.family(change.previous.codec),reason:reason)
+        publishQualityFailure(failure)
+    }
+    private func checkInitialQuality() {
+        guard let check = initialQualityCheck else { return }
+        let awaiting = loadingQualityTiers == check.response
+        guard !awaiting else { return }
+        initialQualityCheck = nil
+        guard check.pair == logPair,let streams,streams.response == check.response,
+              let library,let currentVideo,quality == currentVideo.id,qualityFailure == nil,
+              qualitySwitch.pending == nil,!compatible,!checkingMP4,!live,!audioOnly,!offline,
+              !player.isExternalPlaybackActive,!storySwitching,error == nil else { return }
+        guard let failure = QualitySwitchFailure.initial(pair:check.pair,target:check.target,actual:currentVideo,
+            streams:streams,codecs:codecs,loggedIn:library.account != nil,vip:library.account?.activeVIP,
+            awaitingTiers:awaiting) else { return }
+        publishQualityFailure(failure)
+    }
+    private func publishQualityFailure(_ failure:QualitySwitchFailure) {
+        let defaults = UserDefaults.standard
+        guard logPair == failure.pair,!defaults.bool(forKey:"privateMode") else { return }
         if defaults.object(forKey:PlaybackIssuePolicy.key) as? Bool ?? PlaybackIssuePolicy.defaultEnabled {
             playbackIssues.recordFailure(failure)
         }
@@ -3762,6 +3790,12 @@ private final class StereoTap {
         if let video = confirmedNext?.video,main?.asset === video { warmPicture = main }
         if let audio = confirmedNext?.audio,separate?.asset === audio { warmSound = separate }
         install(track:track,streams:result,jump:Double(at),autoplay:requestedPlay,selection:choice,prepared:main,preparedAudio:separate)
+        // Select the warning target from the requested preference, not
+        // firstQuality. An optional lookup can still add an exact track.
+        if !audioOnly,result.isDash,target >= 80,track.id > 0,track.id < target,
+           !defaults.bool(forKey:"privateMode"),let pair = logPair {
+            initialQualityCheck = (pair,result.response,target)
+        }
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -3995,6 +4029,7 @@ private final class StereoTap {
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
         failurePair = UUID()
+        initialQualityCheck = nil
         qualityFailure = nil
         choosingCDN = nil
         reportedDenial = nil
@@ -4985,6 +5020,7 @@ private final class StereoTap {
         }
         if main.status == .readyToPlay,pendingSeek == nil,
            sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
+            if initialQualityCheck != nil,firstFrame || !requestedPlay { checkInitialQuality() }
             if let track = currentVideo,
                qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive,current:track) {
                 if let codec = pendingCodec,codec == currentCodec {

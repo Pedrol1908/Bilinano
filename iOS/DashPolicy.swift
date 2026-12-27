@@ -153,6 +153,9 @@ struct Streams: Sendable {
     private let supported:Set<Int>
     private var discoveryFinished = false
     private(set) var vipQualities:Set<Int>
+    private(set) var loginQualities:Set<Int>
+    // Valid DASH URLs before device filtering. Retain tier numbers only.
+    private(set) var receivedQualities:Set<Int>
     private(set) var advertised:Set<Int>
     let isDash:Bool
     let sounds:[Sound]
@@ -188,10 +191,12 @@ struct Streams: Sendable {
         let formats = info["support_formats"].list
         supported = Set(formats.map { $0["quality"].int }.filter { $0 > 0 })
         vipQualities = Set(formats.filter { $0["need_vip"].yes }.map { $0["quality"].int }.filter { $0 > 0 })
+        loginQualities = Set(formats.filter { $0["need_login"].yes }.map { $0["quality"].int }.filter { $0 > 0 })
         advertised = supported.union(info["accept_quality"].list.compactMap { $0.actionCount.intValue }.filter { $0 > 0 })
         languages = Translation.read(info["ai_audio"])
         language = info["cur_language"].exists ? info["cur_language"].text.trimmed : requestedLanguage
         let candidates = dash["video"].list.compactMap(Track.init).filter { $0.id > 0 }
+        receivedQualities = Set(candidates.map(\.id))
         let video = candidates.filter { track in
             guard let family = VideoCodec.family(track.codec) else { return track.codec.isEmpty }
             return available.contains(family)
@@ -268,6 +273,8 @@ struct Streams: Sendable {
         result.clipRestricted = clipRestricted || extra.clipRestricted
         result.advertised.formUnion(extra.advertised)
         result.vipQualities.formUnion(extra.vipQualities)
+        result.loginQualities.formUnion(extra.loginQualities)
+        result.receivedQualities.formUnion(extra.receivedQualities)
         result.discoveryFinished = true
         result.vibrationFile = vibrationFile ?? extra.vibrationFile
         result.variants = merged.sorted { $0.id > $1.id }

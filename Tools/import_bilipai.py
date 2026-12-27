@@ -426,6 +426,7 @@ ports["DashPolicy.swift Models.swift Transport.swift PlayerSurface.swift Playbac
 ports["PortraitSwitchPolicy.swift ShortVideo.swift Transport.swift"] = "PortraitVideoPager PortraitPlaybackAdvancePolicy PortraitCollectionPolicy PortraitPagerSwitchPolicy"
 ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackUI.swift Transport.swift ChapterControls.swift Preferences.swift"] = "VideoDetailOverlayHost VideoPlaybackPolicies VideoPlaybackViewModel SettingsManager SettingsModels PlaybackSettingsScreen"
 ports["ChapterPolicy.swift ChapterControls.swift Transport.swift Preferences.swift Account.swift"] = "SettingsModels PlaybackSettingsScreen VideoPlayerGestureFeedback VideoPlayerSectionPolicy TwoFingerSpeedFeedbackOverlay VideoPlayerSection PlayerSettingsStore SettingsManager ContentDisplayPreferences FullscreenPlayerOverlay ContentDisplayPreferencesUi"
+ports["DashPolicy.swift PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel QualityManager VideoResponse VideoDetailOverlayHost"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -433,6 +434,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "DashPolicy.swift PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift": ["VideoLoadRequestPolicyTest", "QualityManagerDeviceCapabilityTest", "BangumiPlayUrlResponseParsingTest", "PlaybackQualityDiscoveryTest"],
     "ChapterPolicy.swift ChapterControls.swift Transport.swift Preferences.swift Account.swift": ["LongPressSpeedHintSettingsPolicyTest", "VideoPlayerSectionPolicyTest", "VideoGestureFeedbackPolicyTest", "TwoFingerSpeedGesturePolicyTest", "PlayerSettingsStoreParityTest", "PlaybackSpeedPreferencePolicyTest", "ContentDisplayPreferencesTest"],
     "PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackUI.swift Transport.swift ChapterControls.swift Preferences.swift": ["QualitySwitchFailureDialogStructureTest", "VideoLoadRequestPolicyTest", "PlaybackSettingsSelectionPolicyTest"],
     "PortraitSwitchPolicy.swift ShortVideo.swift Transport.swift": ["PortraitVideoPagerPolicyTest", "PortraitPlaybackAdvancePolicyTest", "PortraitCollectionPolicyTest", "PortraitPagerSwitchPolicyTest"],
