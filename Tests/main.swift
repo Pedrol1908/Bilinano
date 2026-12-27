@@ -20810,5 +20810,86 @@ private func checkWeakQualitySelection701() throws {
 }
 try checkWeakQualitySelection701()
 
+// CommentSearchSheet builds a filtered pool, then applies range and ordering.
+private func checkSearchFloorVisibility701() throws {
+    typealias Search = VideoCommentSearchPolicy
+    let subject = Subject(id:"932",type:1)
+    func fields(_ id:Int,_ text:String,root:Int = 0,oid:Int = 932,children:[[String:Any]] = []) -> [String:Any] {
+        ["rpid":id,"mid":id,"oid":oid,"type":1,"root":root,"like":id,
+         "member":["mid":id,"uname":"作者 \(id)"],"content":["message":text],"replies":children]
+    }
+    let first = fields(41,"搜索父楼",children:[
+        fields(42,"搜索首个回复"),fields(43,"搜索另一个回复",root:41),
+        fields(44,"搜索外部回复",root:41,oid:933),fields(45,"搜索其他楼回复",root:50)])
+    let second = fields(50,"搜索下一个楼",children:[
+        fields(42,"搜索重复编号",root:50),fields(41,"搜索主楼冲突",root:50)])
+    guard let a = Remark(Wire(first)),let b = Remark(Wire(second)),
+          let clash = Remark(Wire(fields(42,"搜索错误的主楼"))),
+          let foreign = Remark(Wire(fields(55,"搜索外部视频",oid:933))) else { throw Failure("无法建立楼层搜索样本") }
+    let pool = Search(seed:[a,b,clash,foreign],subject:subject)
+    let clean = LocalCommentFilter(LocalCommentRules())
+    let all = pool.results("搜索",scope:.all,sort:.likes,mid:0,filter:clean)
+    check(all.map(\.id) == ["50","43","42","41"] && pool.count == 4 &&
+          pool.detectionRows.map(\.replyID) == ["41","42","43","50"] &&
+          pool.detectionRows[1].rootID == "41","搜索池拒绝跨视频、跨楼及主子楼冲突，预览缺失根编号时只绑定一次")
+    guard let child = all.first(where:{ $0.id == "42" }) else { throw Failure("搜索样本缺少原始回复") }
+    check(child.root.id == "41" && child.row.text == "搜索首个回复" &&
+          pool.available(child,filter:clean,confirmed:nil) &&
+          !pool.available(.init(root:b,row:child.row),filter:clean,confirmed:nil),"同一编号不能借用另一楼的返回入口")
+    var options = CommentProjectionPolicy.Options()
+    options.ai = true
+    options.hide = false
+    options.set(.confirm,for:41)
+    var folded = clean
+    folded.projection = CommentProjectionPolicy.project(pool.detectionRows,options:options,creator:42,viewer:0)
+    check(pool.results("搜索",scope:.creator,sort:.likes,mid:42,filter:folded).isEmpty &&
+          pool.results("搜索",scope:.all,sort:.likes,mid:42,filter:folded).map(\.id) == ["50"] &&
+          !pool.available(child,filter:folded,confirmed:nil),"已折叠主楼不向搜索或返回入口暴露任何子回复")
+    options.set(.reset,for:41)
+    options.keywordFilteringEnabled = true
+    options.repeated = true
+    var projection = CommentProjectionPolicy.Result(options:options,exempt:[])
+    projection.repeated = ["42"]
+    folded.projection = projection
+    check(pool.results("搜索",scope:.all,sort:.likes,mid:0,filter:folded).map(\.id) == ["50","43","41"] &&
+          !pool.available(child,filter:folded,confirmed:nil) && pool.available(child,filter:clean,confirmed:nil) &&
+          pool.requests == 0,"只折叠命中重复的子回复，改回规则可用当前搜索数据恢复")
+    var confirmed = CommentWritePolicy(subject:subject,scope:HistoryScope(primary:11))
+    _ = confirmed.record(.removed("41"),under:nil)
+    check(!pool.available(child,filter:clean,confirmed:confirmed),"主楼被删除后旧搜索详情不能继续跳转")
+}
+try checkSearchFloorVisibility701()
+
+// SubReplyDetailPresentationPolicyTest: leaving conversation restores saved scroll.
+private func checkReplySheetReturn701() throws {
+    typealias Thread = ReplyThreadPolicy
+    typealias Reading = Thread.Reading
+    let cursor = NSObject(),page = NSObject(),replacement = NSObject()
+    let session = HistoryScope(primary:9)
+    func owner(_ scope:HistoryScope,root:String = "10",target:String? = nil,sort:Int = 0,
+               motion:UInt = 2,privacy:Bool = false,replaced:Bool = false) -> Reading.Owner {
+        let floor = VideoCommentPolicy.Floor(subject:Subject(id:"99",type:1),root:root,scope:scope)
+        return .init(context:.init(floor:floor,target:target),cursor:ObjectIdentifier(cursor),
+                     source:ObjectIdentifier(replaced ? replacement : page),sort:sort,motion:motion,privacy:privacy)
+    }
+    let current = owner(session)
+    let tree = Thread.build([.init(id:"11",parent:"10"),.init(id:"12",parent:"11"),.init(id:"13",parent:"10")],
+                            root:"10",threaded:true,collapsed:[])
+    guard let saved = Reading(owner:current,first:"12",visible:tree) else { throw Failure("缺少楼中楼返回位置") }
+    check(saved.destination(owner:current,first:"12",tree:tree,visible:tree) == nil &&
+          saved.destination(owner:current,first:"13",tree:tree,visible:tree) == "12",
+          "在原位置返回时保留偏移，滚动容器丢失原行时才恢复")
+    let collapsed = Thread.display(tree,collapsed:["11"],target:nil).rows
+    check(saved.destination(owner:current,first:nil,tree:tree,visible:collapsed) == "11" &&
+          saved.destination(owner:current,first:nil,tree:collapsed,visible:collapsed) == "13" &&
+          saved.destination(owner:current,first:nil,tree:[],visible:[]) == nil,
+          "折叠时返回可见父级，删除或屏蔽后返回近邻，不跳转到无关回复")
+    let others = [owner(HistoryScope(primary:9)),owner(session,root:"11"),owner(session,target:"12"),
+                  owner(session,sort:1),owner(session,motion:3),owner(session,privacy:true),owner(session,replaced:true)]
+    check(others.allSatisfy { saved.destination(owner:$0,first:nil,tree:tree,visible:tree) == nil },
+          "更换登录会话、楼层、入口、排序、滚动代次、无痕状态或视频页面后旧位置作废")
+}
+try checkReplySheetReturn701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

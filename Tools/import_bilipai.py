@@ -542,6 +542,7 @@ ports["VideoQueuePolicy.swift Transport.swift NearbyPlayback.swift PlayerSurface
 ports["NearbyFailurePolicy.swift NearbyLink.swift NearbySession.swift"] = "NearbyConnectionFailure NearbyDuplexConnection NearbySession NearbySocketLifecycle"
 ports["NearbyReceiveStage.swift NearbyStagePolicy.swift NearbyHost.swift NearbyPanel.swift NearbySession.swift NearbyPolicy.swift NearbySendStage.swift NearbyPreferenceHint.swift NearbyReceive.swift"] = "NearbyReceiveStageOverlay NearbyRemotePlaybackBanner NearbyFlightMotion NearbyHandoffHost NearbyHandoffRuntime NearbySendStageOverlay NearbySession NearbyProtocol NearbyPlaybackProgress NearbyDevicesPanel"
 ports["AdaptiveVideoPolicy.swift Transport.swift NearbyPlayback.swift"] = "VideoPlaybackViewModel VideoPlayerOverlay WeakNetworkQualityDegradeBanner WeakNetworkPromptLearningPolicy NearbyPlaybackBridge"
+ports["VideoCommentSearchPolicy.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Discussion.swift"] = "CommentSearchSheet VideoCommentViewModel SubReplyDetailComponents"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -549,6 +550,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoCommentSearchPolicy.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Discussion.swift": ["CommentSearchLoaderTest", "CommentSearchWorkGateTest", "SubReplyDetailPresentationPolicyTest"],
     "AdaptiveVideoPolicy.swift Transport.swift NearbyPlayback.swift": ["SoftwareDecodeOverloadBannerPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "NearbyReceiveStage.swift NearbyStagePolicy.swift NearbyHost.swift NearbyPanel.swift NearbySession.swift NearbyPolicy.swift NearbySendStage.swift NearbyPreferenceHint.swift NearbyReceive.swift": ["NearbyProtocolTest", "NearbyPlaybackProgressTest"],
     "NearbyFailurePolicy.swift NearbyLink.swift NearbySession.swift": ["NearbyConnectionFailureTest", "NearbyDuplexConnectionTest"],

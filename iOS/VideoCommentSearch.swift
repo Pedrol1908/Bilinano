@@ -12,12 +12,31 @@ struct VideoCommentSearch:View {
     @State private var query = ""
     @State private var scope = Search.Scope.all
     @State private var sort = Search.Sort.likes
-    @State private var selection:Search.Match?
+    private struct Selection:Identifiable {
+        let id = UUID()
+        let page:ObjectIdentifier
+        let query:Search.Query
+        let hit:Search.Match
+    }
+    @State private var selection:Selection?
     @State private var editingRules = false
     @State private var reading:Search.Reading?
     // Visibility changes should not rerun a full-text search on every scroll.
     private final class Window {
-        var ids = Set<String>()
+        private var rows = [UUID:String]()
+        var ids:Set<String> { Set(rows.values) }
+        func set(_ row:String?,for token:UUID) { rows[token] = row }
+    }
+    private struct Visibility:ViewModifier {
+        let window:Window
+        let row:String
+        @State private var token = UUID()
+        func body(content:Content) -> some View {
+            content.onScrollVisibilityChange(threshold:0.01) { shown in
+                window.set(shown ? row : nil,for:token)
+            }
+            .onDisappear { window.set(nil,for:token) }
+        }
     }
     @State private var window = Window()
     private struct Return:Equatable {
@@ -42,7 +61,7 @@ struct VideoCommentSearch:View {
         self.duration = duration
         self.current = current
         self.seek = seek
-        _data = State(initialValue:VideoCommentSearchPolicy(seed:page.selected.items))
+        _data = State(initialValue:VideoCommentSearchPolicy(seed:page.selected.items,subject:page.subject))
     }
     private var available:Bool {
         !hidden && current() && page.session == library.historyScope && !library.privacy.locked &&
@@ -67,7 +86,7 @@ struct VideoCommentSearch:View {
     }
     private var published:Publication? {
         guard available,let publication,publication.input.owner == owner,
-              selection != nil || publication.input.revision == page.confirmed.revision else { return nil }
+              publication.input.revision == page.confirmed.revision else { return nil }
         return publication
     }
     private struct Work:Equatable {
@@ -85,7 +104,7 @@ struct VideoCommentSearch:View {
         let revision:UInt
     }
     private var projectionInput:ProjectionInput? {
-        active ? ProjectionInput(owner:owner,requests:data.requests,revision:page.confirmed.revision) : nil
+        available ? ProjectionInput(owner:owner,requests:data.requests,revision:page.confirmed.revision) : nil
     }
     // VideoCommentViewModel.fullSearchReplies + contentFiltered(mapLatest).
     // Reading a cursor and reprojecting the accepted rows are independent.
@@ -172,7 +191,7 @@ struct VideoCommentSearch:View {
         return Button {
             guard valid() else { return }
             saveReading(selected:hit.id)
-            selection = hit
+            selection = Selection(page:ObjectIdentifier(page),query:searchKey,hit:hit)
         } label: {
             HStack(alignment:.top,spacing:10) {
                 Cover(row.face,symbol:"person.fill").frame(width:34,height:34).clipShape(Circle())
@@ -220,11 +239,7 @@ struct VideoCommentSearch:View {
                     ForEach(hits) { hit in
                         result(hit,snapshot:snapshot)
                             .id(hit.id)
-                            .onScrollVisibilityChange(threshold:0.01) { shown in
-                                if shown { window.ids.insert(hit.id) }
-                                else { window.ids.remove(hit.id) }
-                            }
-                            .onDisappear { window.ids.remove(hit.id) }
+                            .modifier(Visibility(window:window,row:hit.id))
                     }
                 }
             }
@@ -273,32 +288,67 @@ struct VideoCommentSearch:View {
             } else { ProgressView("正在整理评论") }
         }.padding(.horizontal,14)
     }
-    private func detail(_ hit:Search.Match) -> some View {
-        NavigationStack {
+    private func owns(_ visit:Selection) -> Bool {
+        selection?.id == visit.id && visit.query == searchKey && ObjectIdentifier(page) == visit.page &&
+            page.session == library.historyScope && !page.confirmed.deleted(visit.hit.id) &&
+            !page.confirmed.deleted(visit.hit.root.id)
+    }
+    private func permits(_ visit:Selection) -> Bool {
+        guard owns(visit),let snapshot = published else { return false }
+        return snapshot.rows.available(visit.hit,filter:snapshot.filter,confirmed:page.confirmed)
+    }
+    // Preserve the editor, loaded cursor and nested settings while the
+    // search evidence is recomputed. The sheet's own Discussion observes
+    // current rules. Hide it meanwhile and recheck each timestamp action.
+    @ViewBuilder private func thread(_ visit:Selection,filter:LocalCommentFilter?) -> some View {
+        let hit = visit.hit
+        let jump:(Double) -> Void = { seconds in
+            guard permits(visit) else { return }
+            selection = nil
+            seek(seconds)
+        }
+        if let child = hit.child,let oid = Int(page.subject.id),let root = Int(hit.root.id),
+           let target = Int(child.id),let anchor = CommentAnchor(type:page.subject.type,oid:oid,root:root,target:target) {
+            LocatedDiscussion(anchor:anchor,parentComments:page,duration:duration,creator:creator,
+                              filter:filter,seek:jump)
+        } else if hit.child == nil {
+            LocatedReplyScroll { viewport in
+                Discussion(subject:page.subject,root:hit.root,replyViewport:viewport,seek:jump,
+                           duration:duration,commentCreator:creator,parentComments:page)
+            }
+        } else {
+            Label("无法定位这条回复",systemImage:"info.circle")
+        }
+    }
+    private func detail(_ visit:Selection) -> some View {
+        let show = permits(visit)
+        return NavigationStack {
             Group {
-                if let snapshot = published,selection?.id == hit.id,
-                   !snapshot.filter.blocks(hit.root.content),!snapshot.filter.blocks(hit.row.content) {
-                    let jump:(Double) -> Void = { seconds in
-                        guard published?.id == snapshot.id,selection?.id == hit.id else { return }
-                        selection = nil
-                        seek(seconds)
-                    }
-                    if let child = hit.child,let oid = Int(page.subject.id),let root = Int(hit.root.id),
-                       let target = Int(child.id),let anchor = CommentAnchor(type:page.subject.type,oid:oid,root:root,target:target) {
-                        LocatedDiscussion(anchor:anchor,parentComments:page,duration:duration,
-                                          creator:creator,filter:snapshot.filter,seek:jump)
-                    } else {
-                        LocatedReplyScroll { viewport in
-                            Discussion(subject:page.subject,root:hit.root,replyViewport:viewport,seek:jump,
-                                       duration:duration,commentCreator:creator,parentComments:page)
+                if owns(visit) {
+                    thread(visit,filter:show ? published?.filter : nil)
+                        .opacity(show ? 1 : 0)
+                        .accessibilityHidden(!show)
+                        .allowsHitTesting(show)
+                        .overlay {
+                            if !show {
+                                if published == nil {
+                                    ProgressView("正在更新评论显示")
+                                } else {
+                                    VStack(spacing:16) {
+                                        Label("这条评论或所在楼层已不在当前搜索结果中",systemImage:"eye.slash")
+                                        NavigationLink("管理评论屏蔽") { CommentBlockSettings() }
+                                    }
+                                    .padding()
+                                    .accessibilityIdentifier("video-comment-search-unavailable")
+                                }
+                            }
                         }
-                    }
                 }
             }
-            .id(hit.id)
-            .navigationTitle(hit.child == nil ? "评论详情" : "定位到的回复")
+            .id(visit.id)
+            .navigationTitle(visit.hit.child == nil ? "评论详情" : "定位到的回复")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("返回搜索") { selection = nil } }
+            .toolbar { Button("返回搜索") { if selection?.id == visit.id { selection = nil } } }
             .destinations()
         }
     }
@@ -320,7 +370,7 @@ struct VideoCommentSearch:View {
                 ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } }
             }
             .searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),prompt:"搜索正文或作者")
-            .sheet(item:$selection) { hit in detail(hit) }
+            .sheet(item:$selection) { visit in detail(visit) }
             .sheet(isPresented:$editingRules) {
                 NavigationStack {
                     CommentBlockSettings().toolbar {
@@ -332,10 +382,9 @@ struct VideoCommentSearch:View {
             .task(id:input) { await publish(input) }
         }
         .presentationDetents([.large])
-        .onChange(of:searchKey) { reading = nil }
-        .onChange(of:rules) { selection = nil }
+        .onChange(of:searchKey) { reading = nil; selection = nil }
         .onChange(of:page.confirmed.revision) {
-            if let selection,page.confirmed.deleted(selection.id) || page.confirmed.deleted(selection.root.id) {
+            if let selection,!owns(selection) {
                 self.selection = nil
             }
         }

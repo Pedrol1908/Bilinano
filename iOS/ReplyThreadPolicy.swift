@@ -114,6 +114,47 @@ enum ReplyThreadPolicy {
         }
         return nil
     }
+    // SubReplyDetailComponents saves the all-replies list upon entry to a
+    // conversation. iOS keeps the original scroll view mounted. Preserve its
+    // pixel offset whenever the leading id survived at its original place.
+    struct Reading {
+        struct Owner:Equatable {
+            let context:Folds.Context
+            let cursor:ObjectIdentifier
+            let source:ObjectIdentifier?
+            let sort:Int
+            let motion:UInt
+            let privacy:Bool
+        }
+        let id = UUID()
+        let owner:Owner
+        private let order:[String]
+        private let index:Int
+        init?(owner:Owner,first:String?,visible:[Row]) {
+            guard let first,let index = visible.firstIndex(where:{ $0.id == first }) else { return nil }
+            self.owner = owner
+            self.index = index
+            order = visible.map(\.id)
+        }
+        func destination(owner current:Owner,first:String?,tree:[Row],visible:[Row]) -> String? {
+            guard owner == current,!visible.isEmpty else { return nil }
+            let anchor = order[index]
+            let live = Set(visible.map(\.id))
+            if live.contains(anchor) { return first == anchor ? nil : anchor }
+            if let parent = ReplyThreadPolicy.pagingFallback(anchor,tree:tree,visible:visible) {
+                return first == parent ? nil : parent
+            }
+            // A deleted or filtered row has no remaining branch. Prefer
+            // a known neighbour over a new item at the old numeric index.
+            for distance in 1..<order.count {
+                for offset in [index+distance,index-distance] where order.indices.contains(offset) {
+                    let id = order[offset]
+                    if live.contains(id) { return first == id ? nil : id }
+                }
+            }
+            return nil
+        }
+    }
     struct Folds {
         // Match remember(threadRootId, oid, targetReplyId), scoped to the
         // current account. Neither sorting nor classic mode forgets a fold.

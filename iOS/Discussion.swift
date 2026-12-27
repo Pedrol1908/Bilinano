@@ -779,6 +779,7 @@ struct Discussion: View {
         let cursor:ObjectIdentifier
     }
     @State private var pageReading:PageReading?
+    @State private var threadReading:ReplyThreadPolicy.Reading?
     var seek: ((Double)->Void)? = nil
     var initial:VideoCommentPage? = nil
     var duration = 0
@@ -1247,6 +1248,45 @@ struct Discussion: View {
         else { return }
         replyViewport.reader.scrollTo(parent,anchor:.top)
     }
+    private struct ThreadReturn:Equatable {
+        let bookmark:UUID
+        let revision:UInt
+        let rules:Data
+        let count:Int
+    }
+    private var readingOwner:ReplyThreadPolicy.Reading.Owner? {
+        guard let context = foldContext,let replyViewport,canAct,!picture,
+              !library.privacy.locked,!library.showLogin else { return nil }
+        if let parentComments {
+            guard parentComments.session == context.floor.scope,parentComments.subject == subject else { return nil }
+        }
+        return .init(context:context,cursor:ObjectIdentifier(page),source:parentComments.map { ObjectIdentifier($0) },
+                     sort:sort,motion:replyViewport.motion.wrappedValue,privacy:privateComments)
+    }
+    private func rememberThread(_ visible:[ReplyThreadPolicy.Row]) {
+        guard let owner = readingOwner,let replyViewport,!replyViewport.moving.wrappedValue else {
+            threadReading = nil
+            return
+        }
+        threadReading = .init(owner:owner,first:replyViewport.leading.wrappedValue,visible:visible)
+    }
+    private var threadReturn:ThreadReturn? {
+        guard let saved = threadReading,!blocksDetailReturn,readingOwner == saved.owner,
+              !page.busy,location.run == nil,focusToken == nil else { return nil }
+        return ThreadReturn(bookmark:saved.id,revision:confirmed.revision,rules:commentRules,count:page.items.count)
+    }
+    private func returnToThread(_ request:ThreadReturn?,tree:[ReplyThreadPolicy.Row],
+                                visible:[ReplyThreadPolicy.Row]) async {
+        guard let request else { return }
+        await Task.yield()
+        guard !Task.isCancelled,threadReturn == request,let saved = threadReading,let owner = readingOwner,
+              let replyViewport else { return }
+        threadReading = nil
+        guard !replyViewport.moving.wrappedValue,
+              let destination = saved.destination(owner:owner,first:replyViewport.leading.wrappedValue,
+                                                  tree:tree,visible:visible) else { return }
+        replyViewport.reader.scrollTo(destination,anchor:.top)
+    }
     private struct Arrival:Equatable {
         let run:VideoCommentPolicy.Entry.Run
         let cursor:ObjectIdentifier
@@ -1524,6 +1564,7 @@ struct Discussion: View {
         let display = ReplyThreadPolicy.display(allBranches,collapsed:threading ? folds.collapsed(in:foldContext) : [],target:pending?.id)
         let branches = display.rows
         let destination = arrival(display,key:pending)
+        let back = classified ? threadReturn : nil
         let reading:PageReading? = pageReading.flatMap { snapshot in
             classified && !page.busy && page.items.count > snapshot.count ? snapshot : nil
         }
@@ -1661,6 +1702,7 @@ struct Discussion: View {
         .task(id:focusToken) { await animateStyle(focusToken) }
         .task(id:destination) { await reveal(destination) }
         .task(id:reading) { await preserveReading(reading,tree:allBranches,visible:branches) }
+        .task(id:back) { await returnToThread(back,tree:allBranches,visible:branches) }
         .task(id:continuation) {
             guard let continuation else { return }
             await locate(continuation,cursor:page)
@@ -1671,10 +1713,16 @@ struct Discussion: View {
             if !Task.isCancelled,flash == key { flash = nil }
         }
         .onChange(of:replyViewport?.motion.wrappedValue) { _,motion in
+            threadReading = nil
             if motion != location.run?.motion { stopLocating(keepExcerpt:true) }
         }
+        .onChange(of:conversation != nil || showRules) { _,presented in
+            if presented { rememberThread(branches) }
+        }
         .onChange(of:blocksDetailReturn) { if blocksDetailReturn { stopLocating(keepExcerpt:true) } }
-        .onChange(of:library.privacy.locked || library.showLogin) { if library.privacy.locked || library.showLogin { stopLocating() } }
+        .onChange(of:library.privacy.locked || library.showLogin) {
+            if library.privacy.locked || library.showLogin { threadReading = nil; stopLocating() }
+        }
         .onChange(of:reduceStyle) { if reduceStyle { finishStyle() } }
         .onChange(of:threadedPreference) { _,next in
             stopLocating(keepExcerpt:true)
@@ -1685,7 +1733,7 @@ struct Discussion: View {
             if focusToken != nil { finishStyle() }
         }
         .task(id:detection) { await refreshDetection(detection) }
-        .onChange(of:listKey) { pageReading = nil; revealedComments.removeAll() }
+        .onChange(of:listKey) { pageReading = nil; threadReading = nil; revealedComments.removeAll() }
         .onChange(of:previewRevision) { _,revision in
             previews = previews.filter { $0.key.revision == revision }
         }
@@ -1755,6 +1803,7 @@ struct Discussion: View {
         .onChange(of:canExportReply) { if !canExportReply { replyExport = nil } }
         .interactiveDismissDisabled(dialogVisit != nil && working)
         .onChange(of:privateComments) { _,hidden in
+            threadReading = nil
             if hidden || projected?.input.privacy == true {
                 privateReplyIDs.formUnion(projected?.input.rows.map(\.replyID) ?? [])
             }
@@ -1783,13 +1832,18 @@ struct Discussion: View {
         }
         .onChange(of:picture) { if picture { conversation = nil; openedThread = nil } }
         .sheet(item:$openedThread) { item in
+            let expected = listKey
+            let source = videoPage
             NavigationStack {
-                ScrollView {
-                    Discussion(subject:subject,root:item,seek:{ time in
+                LocatedReplyScroll { viewport in
+                    Discussion(subject:subject,root:item,replyViewport:viewport,seek:{ time in
+                        guard openedThread?.id == item.id,canAct,!picture,!confirmed.deleted(item.id),
+                              expected == listKey,source === videoPage else { return }
                         openedThread = nil
                         seek?(time)
-                    },duration:duration,commentCreator:commentCreator,parentComments:videoPage)
+                    },duration:duration,commentCreator:commentCreator,parentComments:source)
                 }
+                .id(expected)
                 .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement:.confirmationAction) { Button("完成") { openedThread = nil } }
@@ -1844,6 +1898,7 @@ struct Discussion: View {
         .problem($failure)
         .onChange(of:listKey) { _,_ in
             conversation = nil
+            openedThread = nil
             if target != nil { publishing?.cancel(); target = nil }
         }
         .onChange(of:library.historyScope) {

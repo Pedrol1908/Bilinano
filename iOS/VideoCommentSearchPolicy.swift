@@ -68,29 +68,53 @@ struct VideoCommentSearchPolicy {
     private var roots:[String:Remark] = [:]
     private var ids:[String:[String]] = [:]
     private var children:[String:Remark] = [:]
+    private var parents:[String:String] = [:]
     private var floors:[String] = []
     private var index = 0
     private var lastIDs:[String] = []
     private var remoteRoots = Set<String>()
     private var trail = VideoCommentPolicy.PageTrail()
     private let limit:Int
-    init(seed:[Remark],limit:Int = 300) {
+    private let subject:Subject?
+    init(seed:[Remark],limit:Int = 300,subject:Subject? = nil) {
+        self.subject = subject
         self.limit = max(1,min(300,limit))
         for row in seed { add(row,root:nil) }
     }
-    private mutating func add(_ row:Remark,root:String?) {
-        guard row.canReply else { return }
+    private func belongs(_ row:Remark,root:String?) -> Bool {
+        guard row.canReply,!row.content.invisible else { return false }
+        let raw = row.content
+        if let subject {
+            guard raw.replyType == 0 || raw.replyType == subject.type,
+                  raw.objectID.isEmpty || raw.objectID == "0" || raw.objectID == subject.id else { return false }
+        }
+        // An inline preview sometimes omits root. Bind the inferred parent
+        // once and never let a later page move this id into another floor.
         if let root {
-            guard row.id != root,roots[root] != nil,roots[row.id] == nil,
-                  row.threadRoot.isEmpty || row.threadRoot == "0" || row.threadRoot == root else { return }
-            if children[row.id] == nil { ids[root,default:[]].append(row.id); count += 1 }
+            return row.id != root && roots[root] != nil && roots[row.id] == nil &&
+                (parents[row.id] == nil || parents[row.id] == root) &&
+                (row.threadRoot.isEmpty || row.threadRoot == "0" || row.threadRoot == root) &&
+                (raw.rootID.isEmpty || raw.rootID == root)
+        }
+        return parents[row.id] == nil && (raw.rootID.isEmpty || raw.rootID == row.id) &&
+            (row.threadRoot.isEmpty || row.threadRoot == "0" || row.threadRoot == row.id)
+    }
+    @discardableResult
+    private mutating func add(_ row:Remark,root:String?) -> Bool {
+        guard belongs(row,root:root) else { return false }
+        if let root {
+            if children[row.id] == nil {
+                parents[row.id] = root
+                ids[root,default:[]].append(row.id)
+                count += 1
+            }
             children[row.id] = row
         } else {
-            guard row.threadRoot.isEmpty || row.threadRoot == "0" || row.threadRoot == row.id else { return }
             if roots[row.id] == nil { order.append(row.id); count += 1 }
             roots[row.id] = row
             for child in row.searchChildren { add(child,root:row.id) }
         }
+        return true
     }
     private mutating func stop(_ reason:End) {
         next = nil
@@ -135,7 +159,7 @@ struct VideoCommentSearchPolicy {
         }
         for value in raw {
             guard let row = Remark(value) else { incomplete = true; continue }
-            add(row,root:request.root)
+            guard add(row,root:request.root) else { incomplete = true; continue }
             if request.loadingRoot { remoteRoots.insert(row.id) }
         }
         let more:Bool
@@ -168,7 +192,7 @@ struct VideoCommentSearchPolicy {
         if request.loadingRoot { total = max(total,data.total ?? 0) }
         let before = count
         for row in data.items {
-            add(row,root:request.root)
+            guard add(row,root:request.root) else { incomplete = true; continue }
             if request.loadingRoot { remoteRoots.insert(row.id) }
         }
         let step = trail.advance(from:request.cursor,to:data.next,grew:count > before,requests:requests)
@@ -210,6 +234,21 @@ struct VideoCommentSearchPolicy {
         }
         return rows
     }
+    // CommentSearchSheet builds its search pool *after* excluding folded
+    // floors. A folded root removes all descendants, even a creator reply.
+    private func searchable(_ row:Remark,under root:String?,filter:LocalCommentFilter,
+                            confirmed:CommentWritePolicy?) -> Bool {
+        let content = row.content.enclosing(root)
+        return confirmed?.deleted(row.id) != true && filter.classified(content) &&
+            !filter.blocks(content) && filter.projection?.decision(content).label == nil
+    }
+    func available(_ hit:Match,filter:LocalCommentFilter,confirmed:CommentWritePolicy?) -> Bool {
+        guard let root = roots[hit.root.id],root.content == hit.root.content,
+              searchable(root,under:nil,filter:filter,confirmed:confirmed) else { return false }
+        guard let child = hit.child else { return hit.row.content == root.content }
+        guard parents[child.id] == root.id,children[child.id]?.content == child.content else { return false }
+        return searchable(child,under:root.id,filter:filter,confirmed:confirmed)
+    }
     func results(_ query:String,scope:Scope,sort:Sort,mid:Int,filter:LocalCommentFilter,
                  confirmed:CommentWritePolicy? = nil) -> [Match] {
         let key = query.trimmed
@@ -224,11 +263,11 @@ struct VideoCommentSearchPolicy {
             }
         }
         for id in order {
-            guard let original = roots[id],confirmed?.deleted(id) != true,!filter.blocks(original.content) else { continue }
+            guard let original = roots[id],searchable(original,under:nil,filter:filter,confirmed:confirmed) else { continue }
             let root = confirmed?.reaction(original) ?? original
             include(root,under:root)
             for child in ids[id] ?? [] {
-                if let row = children[child],confirmed?.deleted(child) != true,!filter.blocks(row.content) {
+                if let row = children[child],searchable(row,under:id,filter:filter,confirmed:confirmed) {
                     include(confirmed?.reaction(row) ?? row,under:root)
                 }
             }
