@@ -249,12 +249,15 @@ enum PortraitMainPlayerSyncPolicy {
             if !shared { return loan == nil }
             return loan?.owns(self,scope:current,user:user,seat:seat) == true
         }
-        // Commit the actual activation, including an early midpoint crossing,
-        // not a speculative scrollPosition, a warm neighbour or the inline CID.
+        // Only settled pages and explicit playback commands own activation.
+        // A warmed neighbour never supplies its CID to the detail snapshot.
         func select(_ item:Media,part:Int?,position:Int?,play:Bool,previous:Bool = false) {
             guard !finished else { return }
             var selected = item
-            if let part,part > 0 { selected.cid = part }
+            if let part,part > 0 {
+                guard item.cid <= 0 || item.cid == part else { return }
+                selected.cid = part
+            }
             guard let next = Snapshot(selected,position:position.map { Double($0) },play:play) else { return }
             if let external {
                 // A queued load can fail, or the sheet can close before its

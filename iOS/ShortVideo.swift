@@ -342,6 +342,7 @@ struct StoryFeed: View {
     @State private var visible = false
     @State private var request:UUID?
     @State private var settled:PagePosition?
+    @State private var swipeStart:PagePosition?
     @State private var pageGeneration:UInt = 0
     @State private var shownDetail:UUID?
     @State private var deck = PortraitDeck()
@@ -371,6 +372,11 @@ struct StoryFeed: View {
     private var currentSlot:Media? {
         guard let key = pager.committed else { return nil }
         return deck.rows.first { $0.key == key }
+    }
+    private var progressSource:Media? {
+        guard let slot = currentSlot,ownsSlot(slot),let source = player.source,
+              deck.accepts(source,slot:slot) else { return nil }
+        return source
     }
     private func owns(_ key:String) -> Bool {
         if !borrowed,player.original?.key == key { return true }
@@ -408,6 +414,7 @@ struct StoryFeed: View {
         let play:Bool
         let scope:HistoryScope
         var fromBas = false
+        var origin:PortraitSwitchPolicy.DetailOrigin? = nil
     }
     private var currentStory:Bool {
         visible && library.ready && detail == nil && shownDetail == nil &&
@@ -461,7 +468,8 @@ struct StoryFeed: View {
         .scrollDisabled(!portraitUserScroll)
         .onScrollGeometryChange(for:PagePosition.self) {
             PagePosition(generation:generation,height:Double($0.contentSize.height),
-                         offset:Double($0.contentOffset.y + $0.contentInsets.top),keys:layoutKeys)
+                         offset:Double($0.contentOffset.y + $0.contentInsets.top),keys:layoutKeys,
+                         width:Double($0.containerSize.width))
         } action: { _,position in
             guard position.matches(keys,generation:pageGeneration) else { return }
             if scrolling { slideWindow(position) }
@@ -474,18 +482,24 @@ struct StoryFeed: View {
         .background(.black)
         .onScrollPhaseChange { old,now,context in
             guard generation == pageGeneration else { return }
+            let position = PagePosition(generation:generation,height:Double(context.geometry.contentSize.height),
+                offset:Double(context.geometry.contentOffset.y + context.geometry.contentInsets.top),keys:layoutKeys,
+                width:Double(context.geometry.containerSize.width))
             #if DEBUG && targetEnvironment(simulator)
             if now == .interacting && old != .interacting { drags += 1 }
             #endif
             if now == .interacting {
                 focus = nil
                 pager.userBeganScrolling()
+                swipeStart = position
+            } else if now == .animating,!scrolling,focus == nil,pager.pendingPresentation == nil {
+                // An accessibility page action can animate without a touch.
+                // Keep the last viewport so a resize cannot act as that action.
+                swipeStart = settled
             }
             // Touch tracking alone must not cancel taps, horizontal seeks,
-            // pinch or long press before the scroll view chooses an axis.
-            scrolling = now != .idle && now != .tracking
-            let position = PagePosition(generation:generation,height:Double(context.geometry.contentSize.height),
-                offset:Double(context.geometry.contentOffset.y + context.geometry.contentInsets.top),keys:layoutKeys)
+            // pinch or long press. Touching an existing fling is not a settle.
+            if now != .tracking { scrolling = now != .idle }
             if scrolling {
                 settled = nil
                 slideWindow(position)
@@ -504,7 +518,7 @@ struct StoryFeed: View {
                 PortraitDetailProgress(visit:mainVisit,player:player,
                     current:(active || (mainVisit.external != nil && keepsPortraitAudio)) &&
                         !library.privacy.locked && library.activeVideo === player &&
-                        mainVisit.scope == library.historyScope && pager.committed.map(owns) == true)
+                        mainVisit.scope == library.historyScope && progressSource != nil)
             }
         }
         .onChange(of:windowIntent,initial:true) { refreshPortraitWindow() }
@@ -822,12 +836,8 @@ struct StoryFeed: View {
                   pageHeight:geometry.pageHeight,count:deck.rows.count,
                   committed:index,scrolling:true) else { return }
         if next != window { window = next }
-        guard let page = next.early,!player.inFullScreen,library.activeVideo === player else { return }
-        if owns(key),player.ready { remember(key) }
-        guard pager.cross(page,keys:keys) != nil else { return }
-        // Leave SwiftUI's bound scroll position alone until the swipe settles.
-        // Reassigning it here would snap a slow drag to a different page.
-        activate(early:true)
+        // PortraitVideoPager 701 keeps both playing tracks until idle. The
+        // crossed midpoint is a preload priority, never a playback request.
     }
     @State private var basGate = BasNavigation.Gate()
     @State private var showingBas = false
@@ -1373,7 +1383,7 @@ struct StoryFeed: View {
               phase == .active,!library.privacy.locked,library.activeVideo === player,
               let key = pager.committed,owns(key),player.ready,!player.busy,player.error == nil,
               mainVisit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
-              let source = player.source else { return }
+              let source = progressSource else { return }
         let intent = pager.suspendedIntent(key:key,pause:player.portraitRemotePause) ?? player.relatedPlaybackIntent
         mainVisit.observe(source,position:player.clock,play:intent,final:true)
     }
@@ -1400,6 +1410,7 @@ struct StoryFeed: View {
         pager = PortraitSwitchPolicy()
         pageGeneration &+= 1
         settled = nil
+        swipeStart = nil
         deck = PortraitDeck()
         focus = nil
         choosing = false
@@ -1445,8 +1456,8 @@ struct StoryFeed: View {
             activate()
         } else { request = UUID() }
     }
-    private func activate(explicit:Bool = false,early:Bool = false,previous:Bool = false) {
-        guard active,pager.pendingPresentation == nil,(!scrolling || early),focus == nil,let key = pager.committed,
+    private func activate(explicit:Bool = false,previous:Bool = false) {
+        guard active,pager.pendingPresentation == nil,!scrolling,focus == nil,let key = pager.committed,
               let index = deck.rows.firstIndex(where:{ $0.key == key }) else { return }
         let row = deck.rows[index]
         if ownsSlot(row) {
@@ -1473,22 +1484,29 @@ struct StoryFeed: View {
         if externalList == nil,deck.rows.count-index-1 <= (onlyVertical ? 4 : 1),!feed.exhausted,!feed.busy,
            feed.message == nil,request == nil { request = UUID() }
     }
-    private func settle(_ geometry:PagePosition) {
+    private func settle(_ geometry:PagePosition,recenter:Bool = true) {
         guard active,!scrolling,geometry.matches(keys,generation:pageGeneration),
               !player.inPictureInPicture,!player.requestingPicture else { return }
         let old = pager.committed
         let target = focus
-        if let target {
-            guard geometry.centered == target.key else { return }
-            focus = nil
+        switch geometry.landing(from:swipeStart,owner:old,target:target?.key ?? pager.pendingPresentation,
+                               scrolling:scrolling) {
+        case .wait:return
+        case .restore:
+            swipeStart = nil
+            if recenter,let old,keys.contains(old) { focus = Focus(key:old) }
+            return
+        case .commit:
+            swipeStart = nil
+            if target != nil { focus = nil }
         }
         if let key = pager.settle(candidate:target?.key ?? selected,keys:keys,scrolling:scrolling,
                                   offset:geometry.offset,height:geometry.pageHeight) {
             if let old,owns(old),player.ready { remember(old) }
             if selected != key { selected = key }
         } else if let key = geometry.centered,key == pager.committed,selected != key {
-            // The midpoint already committed this page. ScrollPosition may
-            // still carry the old key even though the frame is now aligned.
+            // A reversal or interrupted fling can leave ScrollPosition
+            // pointing to a neighbour even after returning to this page.
             selected = key
         }
         guard pager.pendingPresentation == nil,selected == pager.committed else { return }
@@ -1496,20 +1514,21 @@ struct StoryFeed: View {
         enrich()
     }
     private func remember(_ key:String) {
-        guard player.ready,owns(key) else { return }
-        if let current = player.source,let slot = deck.rows.first(where:{ $0.key == key }) {
-            deck.confirm(current,slot:slot)
-        }
+        guard player.ready,owns(key),let current = player.source,
+              let slot = deck.rows.first(where:{ $0.key == key }),deck.accepts(current,slot:slot) else { return }
+        deck.confirm(current,slot:slot)
         let play = pager.resume(key:key,pause:player.portraitRemotePause) ?? player.relatedPlaybackIntent
         pager.remember(key:key,position:player.clock,play:play)
     }
     private func suspend() {
         guard ownsPlayer,!borrowed || mainVisit?.finished == false else { return }
+        let interrupted = scrolling || swipeStart != nil
+        swipeStart = nil
         if let mainVisit,mainVisit.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id),
            scope == mainVisit.scope,
            library.activeVideo === player,let key = pager.committed,owns(key),player.ready,
            mainVisit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
-           !player.busy,player.error == nil,let source = player.source {
+           !player.busy,player.error == nil,let source = progressSource {
             // Keep the original intent on the second inactive/background event,
             // but never inherit another queue row's pause or play selection.
             let previous = mainVisit.snapshot
@@ -1524,6 +1543,13 @@ struct StoryFeed: View {
         player.releaseSpeed(force:true)
         player.dragPreview = nil
         cancelFocus()
+        if interrupted {
+            // UIKit may not deliver the idle event after scene suspension.
+            // Align to whichever page still owns playback on foregrounding.
+            scrolling = false
+            settled = nil
+            if pager.pendingPresentation == nil { selected = pager.committed }
+        }
         guard visible,!player.inPictureInPicture,!player.requestingPicture,
               let key = pager.committed,owns(key) else { return }
         if keepsPortraitAudio {
@@ -1546,6 +1572,7 @@ struct StoryFeed: View {
         lockedPortrait = nil
         visible = false
         scrolling = false
+        swipeStart = nil
         request = nil
         cancelFocus()
         if let key = pager.committed,owns(key),player.ready {
@@ -1650,7 +1677,13 @@ struct StoryFeed: View {
         guard let ticket = focus else { return }
         for _ in 0..<3 {
             await Task.yield()
-            guard !Task.isCancelled,active,!scrolling,focus?.id == ticket.id else { return }
+            guard !Task.isCancelled,active,focus?.id == ticket.id else { return }
+            if scrolling {
+                // A layout-driven animation can start before this task runs.
+                // An actual touch revokes the ticket in onScrollPhaseChange.
+                do { try await Task.sleep(for:.milliseconds(140)) } catch { return }
+                continue
+            }
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
@@ -1664,7 +1697,7 @@ struct StoryFeed: View {
         // A cancelled programmatic scroll cannot hold the next swipe hostage.
         guard !Task.isCancelled,focus?.id == ticket.id else { return }
         cancelFocus()
-        if let settled { settle(settled) }
+        if let settled { settle(settled,recenter:false) }
     }
     @State private var lastPortraitEnd:UUID?
     private func receivePortraitEnd(_ event:UUID) {
@@ -1843,15 +1876,19 @@ struct StoryFeed: View {
         focus = Focus(key:key,manual:true)
     }
     private func open(_ row:Media) {
-        guard active,!scrolling,focus == nil,let scope,owns(row.key) else { return }
+        guard active,!scrolling,focus == nil,let scope,pager.committed == row.key,owns(row.key) else { return }
         if mainVisit != nil {
             finishInDetail()
             return
         }
         detailSeries = series
-        let video = player.source ?? row
-        let route = Destination(item:video,position:player.ready ? Int(max(0,player.clock)) : nil,
-                                play:player.relatedPlaybackIntent,scope:scope)
+        var video = progressSource ?? row
+        if let part = deck.cid(row) { video.cid = part }
+        let clock = player.clock
+        let canResume = player.ready && progressSource != nil && clock.isFinite && clock < Double(Int.max)
+        let route = Destination(item:video,position:canResume ? Int(max(0,clock)) : nil,
+                                play:player.relatedPlaybackIntent,scope:scope,
+                                origin:.init(key:row.key,generation:pageGeneration))
         remember(row.key)
         pendingDetail = route.id
         player.stop()
@@ -1866,11 +1903,15 @@ struct StoryFeed: View {
                 DetailPlayer(item:route.item,jump:route.position,exactEntry:route.item.cid > 0,
                              firstPlay:route.play,portraitReturn:{ item,time,play in
                     guard !route.fromBas,pendingDetail == route.id,scope == route.scope,library.historyScope == route.scope,
-                          let key = pager.committed else { return }
-                    if item.key == route.item.key {
-                        pager.remember(key:key,position:time,play:play)
+                          let origin = route.origin,let slot = currentSlot,
+                          origin.matches(slot:slot.key,generation:pageGeneration),
+                          time.isFinite,time < Double(Int.max) else { return }
+                    if route.item.bv == item.bv,(route.item.cid == 0 || route.item.cid == item.cid),
+                       deck.accepts(item,slot:slot) {
+                        deck.confirm(item,slot:slot)
+                        pager.remember(key:slot.key,position:time,play:play)
                     } else if let origin = detailSeries,origin.identity == route.item.key,
-                              let destination = deck.select(item,from:key,series:origin) {
+                              let destination = deck.select(item,from:slot.key,series:origin) {
                         pager.remember(key:destination,position:time,play:play)
                         returnedKey = destination
                     }

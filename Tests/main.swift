@@ -20972,5 +20972,102 @@ private func checkCaptionLayout701() {
 }
 checkCaptionLayout701()
 
+private func checkPartTransition19b() {
+    typealias P = VideoPartSwitchPolicy
+    let loading = P.Phase(pending:true,opening:false)
+    let opening = P.Phase(pending:false,opening:true)
+    check(!loading.mayChangeTracks && !opening.mayChangeTracks && loading.message != opening.message,
+          "载入旧画面和确认新画面时都不能让旧音画菜单换轨")
+    check(P.Phase(pending:true,opening:true) == .loading &&
+          P.Phase(pending:false,opening:false).mayChangeTracks,"新的分 P 请求优先，确认完成后允许换轨")
+    check(P.Preroll.usableTrack(enabled:true,at:64.12,target:64) &&
+          !P.Preroll.usableTrack(enabled:false,at:64,target:64) &&
+          !P.Preroll.usableTrack(enabled:true,at:65,target:64) &&
+          !P.Preroll.usableTrack(enabled:true,at:.nan,target:0) &&
+          !P.Preroll.usableTrack(enabled:true,at:0,target:.infinity),
+          "画面及独立音轨必须各自定位，不能用一段已载入的数据代替正确轨道")
+    let scope = HistoryScope(primary:114)
+    let origin = P.Origin(scope:scope,visit:UUID(),pair:UUID(),detail:UUID(),bv:"BV1xx411c7mD",cid:43,seek:4)
+    let held = P.Outgoing(origin)
+    func action(_ pending:Bool,scope alternate:HistoryScope? = nil,pair:UUID? = nil,
+                visit:UUID? = nil,cid:Int = 43,denied:Bool = false) -> P.Outgoing.Action {
+        held.action(scope:alternate ?? scope,visit:visit ?? origin.visit,pair:pair ?? origin.pair,
+                    bv:origin.bv,cid:cid,pending:pending,denied:denied)
+    }
+    check(action(true) == .wait && action(false) == .recover,"切换失败或取消后才处理同一旧播放器的错误")
+    check(action(false,pair:UUID()) == .discard && action(false,visit:UUID()) == .discard &&
+          action(false,cid:44) == .discard,"换轨、换会话或换 CID 后不再恢复旧轨")
+    check(action(true,denied:true) == .stop && action(false,scope:HistoryScope(primary:114)) == .stop,
+          "访问拒绝和重新登录都不得自动重开原分 P")
+    func output(_ playing:Bool,_ main:Bool,sound:Bool = true,delta:Double = 0) -> Bool {
+        P.Opening.confirmed(frame:true,seeking:false,playing:playing,requiresSound:true,
+            soundReady:true,soundPlaying:sound,soundDelta:delta,mainPlaying:main)
+    }
+    check(!output(true,false) && !output(true,true,sound:false) && !output(true,true,delta:1) &&
+          output(true,true) && output(false,false,sound:false),"双轨播放需同时推进，暂停后无需等音画发声")
+}
+checkPartTransition19b()
+
+// PortraitPagerSwitchPolicy.resolveCommittedPage / PortraitMainPlayerSyncPolicy.
+private func checkPortraitSettledSelection19b() {
+    typealias Policy = PortraitSwitchPolicy
+    typealias Layout = Policy.Layout
+    let keys = ["BV1#1","BV1#2","BV2#3"]
+    let start = Layout(generation:4,height:2400,offset:0,keys:keys,width:390)
+    let half = Layout(generation:4,height:2400,offset:460,keys:keys,width:390)
+    let second = Layout(generation:4,height:2400,offset:800,keys:keys,width:390)
+    let end = Layout(generation:4,height:2400,offset:1600,keys:keys,width:390)
+    check(half.landing(from:start,owner:keys[0],target:nil,scrolling:false) == .wait &&
+          second.landing(from:start,owner:keys[0],target:nil,scrolling:true) == .wait,
+          "a midpoint or a centered page in a fling can only warm neighbours")
+    var pager = Policy()
+    _ = pager.seed(keys:keys)
+    check(start.landing(from:start,owner:pager.committed,target:nil,scrolling:false) == .commit &&
+          pager.settle(candidate:keys[1],keys:keys,scrolling:false,offset:start.offset,height:start.pageHeight) == nil &&
+          pager.committed == keys[0],"a reversed drag keeps the original playing item")
+    check(end.landing(from:start,owner:pager.committed,target:nil,scrolling:false) == .commit &&
+          pager.settle(candidate:keys[1],keys:keys,scrolling:false,offset:end.offset,height:end.pageHeight) == keys[2],
+          "a fast flick skips the intermediate CID and commits the final page once")
+    check(second.landing(from:nil,owner:keys[0],target:nil,scrolling:false) == .restore &&
+          second.landing(from:nil,owner:keys[0],target:keys[2],scrolling:false) == .wait &&
+          end.landing(from:nil,owner:keys[0],target:keys[2],scrolling:false) == .commit,
+          "layout alone cannot select a neighbour and an explicit jump waits for its actual target")
+    let rotated = Layout(generation:4,height:1170,offset:390,keys:keys,width:800)
+    let resized = Layout(generation:4,height:2400,offset:800,keys:keys,width:510)
+    let renewed = Layout(generation:5,height:2400,offset:800,keys:keys,width:390)
+    check([rotated,resized,renewed].allSatisfy {
+        $0.landing(from:start,owner:keys[0],target:nil,scrolling:false) == .restore
+    },"rotation, split-view resize and a new generation cannot complete an earlier gesture")
+    let appended = Layout(generation:4,height:3200,offset:1600,keys:keys + ["BV3#4"],width:390)
+    check(appended.landing(from:start,owner:keys[0],target:nil,scrolling:false) == .commit,
+          "appending recommendations keeps a real gesture in the same viewport valid")
+    let origin = Policy.DetailOrigin(key:keys[0],generation:4)
+    check(origin.matches(slot:keys[0],generation:4) && !origin.matches(slot:keys[1],generation:4) &&
+          !origin.matches(slot:keys[0],generation:5),"detail handback belongs to one slot and feed generation")
+    guard let first = Media(Wire(["bvid":"BV1xx411c7mD","cid":12,"aid":4] as [String:Any])),
+          let visit = PortraitMainPlayerSyncPolicy.Visit(first,position:7.5,play:false,
+              scope:HistoryScope(primary:41),seat:UUID()) else { check(false,"portrait detail setup"); return }
+    var slot = first,secondPart = first,conflict = first
+    slot.cid = 0
+    secondPart.cid = 13
+    conflict.aid = 9
+    var deck = PortraitDeck()
+    deck.append([slot])
+    check(deck.accepts(first,slot:slot) && !deck.accepts(conflict,slot:slot),
+          "only a consistent resolved source can claim an unresolved feed entry")
+    deck.confirm(first,slot:slot)
+    deck.confirm(secondPart,slot:slot)
+    check(deck.cid(slot) == 12 && deck.accepts(first,slot:slot) && !deck.accepts(secondPart,slot:slot),
+          "a late part callback cannot rewrite a known CID or its position")
+    visit.select(first,part:13,position:60,play:true)
+    check(visit.snapshot.item.cid == 12 && visit.snapshot.seconds == 7.5 && !visit.snapshot.play,
+          "a conflicting explicit CID cannot replace the paused detail snapshot")
+    visit.select(slot,part:13,position:2,play:true)
+    visit.observe(first,position:55,play:false,final:true)
+    check(visit.snapshot.item.cid == 13 && visit.snapshot.seconds == 2 && visit.snapshot.play,
+          "the resolved destination ignores a delayed final progress update from the old part")
+}
+checkPortraitSettledSelection19b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

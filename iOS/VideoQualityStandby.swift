@@ -56,10 +56,13 @@ import AVFoundation
     }
     // Manual part selection never chases the old part's moving playhead.
     // An audio edit list can start just after zero even after successful preroll.
-    func preparedForPart(at position:Double,rate:Float) -> Bool {
+    func preparedForPart(at position:Double,rate:Float,requiring type:AVMediaType) -> Bool {
         let buffered = prepared(near:position,rate:rate)
         guard !failed,phase == .ready,item.status == .readyToPlay,player.status == .readyToPlay,
               player.timeControlStatus == .paused else { return false }
+        let enabled = item.tracks.contains { $0.isEnabled && $0.assetTrack?.mediaType == type }
+        guard VideoPartSwitchPolicy.Preroll.usableTrack(enabled:enabled,at:item.currentTime().seconds,
+                                                        target:position) else { return false }
         if buffered { return true }
         return position == 0 && !item.isPlaybackBufferEmpty && item.loadedTimeRanges.contains {
             let range = $0.timeRangeValue

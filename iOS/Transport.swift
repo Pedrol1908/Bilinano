@@ -757,7 +757,6 @@ private final class StereoTap {
               pair == logPair,UIApplication.shared.applicationState == .active,
               tierRequest?.quality != row.id else { return }
         selectionChanged()
-        cancelPartSelection()
         cancelTierRequest()
         cancelUpgrade()
         automaticVideo?.interrupt()
@@ -829,6 +828,10 @@ private final class StereoTap {
         guard let pair,let activePair = logPair,item.selectable,let streams,streams.response == item.response,!interruption.active,
               let library,library.activeVideo === self,historyScope == library.historyScope,
               !library.showLogin else { return }
+        if !partPhase.mayChangeTracks {
+            if pair == activePair { _ = allowPartTrackChange() }
+            return
+        }
         if changingLanguage {
             if pair == activePair { showFeedback(.message("正在切换配音，请稍后选择画质","clock")) }
             return
@@ -1515,7 +1518,7 @@ private final class StereoTap {
     }
     func changeCodec(_ codec:VideoCodec) {
         guard let streams,codecOptions.contains(codec),codec != currentCodec,
-              library?.privacy.locked == false,!dlna.busy,!dlna.active else { return }
+              library?.privacy.locked == false,!dlna.busy,!dlna.active,allowPartTrackChange() else { return }
         guard canStartTrackChange else {
             showFeedback(.message("请等当前音画切换完成后再试","clock"))
             return
@@ -1562,7 +1565,7 @@ private final class StereoTap {
     func selectSound(_ id:Int) {
         guard ready || awaitingSound,owner == library?.account?.id,!usingProjection,!compatible,!checkingMP4,
               !storySwitching,!changingLanguage,storyPrompt == nil,
-              let option = audioOptions.first(where:{ $0.id == id }) else { return }
+              let option = audioOptions.first(where:{ $0.id == id }),allowPartTrackChange() else { return }
         if !ordinaryAudio,option.kind != .standard,rate > Pai.premiumAudioSpeed { selectRate(1,store:false) }
         changeAudio(id)
     }
@@ -1716,12 +1719,14 @@ private final class StereoTap {
     }
 
     private var canStartTrackChange:Bool {
-        !interruption.active && displacedIntent == nil &&
+        partPhase.mayChangeTracks && !interruption.active && displacedIntent == nil &&
         !requestingPicture && !inPictureInPicture && choosingCDN == nil && pendingSeek == nil && audioSeek == nil &&
         qualitySwitch.pending == nil && audioSwitch.pending == nil
     }
     private var trackChangePlayIntent:Bool {
-        !interruption.active && displacedIntent == nil &&
+        // Pausing failed output while a new CID loads is not a Pause command.
+        if outgoingFailure != nil { return tapPlaybackIntent }
+        return !interruption.active && displacedIntent == nil &&
             PlaybackCDN.resume(paused:player.timeControlStatus == .paused,requested:requestedPlay,
                                running:player.rate > 0,buffering:buffering)
     }
@@ -1732,7 +1737,8 @@ private final class StereoTap {
         sound.status != .failed && UIApplication.shared.applicationState == .active
     }
     func chooseCDN(_ option:PlaybackCDN.Option) {
-        guard !option.current,choosingCDN == nil,playbackCDN?.change(option) != nil else { return }
+        guard !option.current,choosingCDN == nil,playbackCDN?.change(option) != nil,
+              allowPartTrackChange() else { return }
         guard canReplaceCDN,let main = player.currentItem else {
             showFeedback(.message("请等当前音画切换完成后再试","clock"))
             return
@@ -3563,7 +3569,7 @@ private final class StereoTap {
             available:Set(streams.sounds.map(\.id)),ordinary:streams.ordinary != nil)
     }
     private func applyRoutePreference() -> Bool {
-        guard routeAudio.canApply(now:ProcessInfo.processInfo.systemUptime),bluetoothFadeTask == nil,
+        guard partPhase.mayChangeTracks,routeAudio.canApply(now:ProcessInfo.processInfo.systemUptime),bluetoothFadeTask == nil,
               ready,!busy,!live,!offline,!usingProjection,!compatible,!checkingMP4,
               !player.isExternalPlaybackActive,!changingLanguage,!storySwitching,storyPrompt == nil,
               !interruption.active,audioHandoff == nil,!bluetoothResume.pending,!requestingPicture,
@@ -4348,6 +4354,14 @@ private final class StereoTap {
     @ObservationIgnored private var videoDetailSnapshot:VideoMetadata?
     @ObservationIgnored private var partSelectionWork:Task<Void,Never>?
     private var partSelection:VideoPartSwitchPolicy.Selection?
+    private struct OutgoingFailure {
+        let id = UUID()
+        let owner:VideoPartSwitchPolicy.Outgoing
+        var picture:Bool
+        var sound:Bool
+        var reason:NSError?
+    }
+    @ObservationIgnored private var outgoingFailure:OutgoingFailure?
     var pendingPartCID:Int? { partSelection?.cid }
     private struct PartItems {
         let plan:VideoPartSwitchPolicy.Preroll
@@ -4377,20 +4391,30 @@ private final class StereoTap {
     }
     private struct PartOpening {
         let guardID:VideoPartSwitchPolicy.Opening
-        let previous:PartCheckpoint
+        let previous:PartCheckpoint?
         let detail:VideoMetadata
         let network:PlaybackQualityMode.Connection
     }
-    @ObservationIgnored private var partOpening:PartOpening?
+    private var partOpening:PartOpening?
+    private var partPhase:VideoPartSwitchPolicy.Phase {
+        .init(pending:partSelection != nil,opening:partOpening != nil)
+    }
+    // A second part tap can supersede the first one. Track menu actions
+    // still refer to the displayed part and must never cancel the new CID.
+    private func allowPartTrackChange() -> Bool {
+        guard let message = partPhase.message else { return true }
+        showFeedback(.message(message,"clock"))
+        return false
+    }
 
     private func partCheckpoint(before target:Media,revision:Int) -> PartCheckpoint? {
         if let opening = partOpening {
             // A fast third tap cannot turn an unconfirmed second part into
             // the recovery destination. Retain only the last committed part.
-            let prior = opening.previous
+            guard let prior = opening.previous else { return nil }
             return prior.revision == revision && prior.item.bv == target.bv && prior.item.cid != target.cid ? prior : nil
         }
-        guard let source,source.bv == target.bv,source.cid != target.cid,source.cid > 0,
+        guard outgoingFailure == nil,let source,source.bv == target.bv,source.cid != target.cid,source.cid > 0,
               let streams,let track = currentVideo,let videoURL = videoHosts.first,
               firstFrame,player.status == .readyToPlay,player.currentItem?.status == .readyToPlay,
               (player.currentItem?.asset as? AVURLAsset)?.url == videoURL,
@@ -4407,16 +4431,27 @@ private final class StereoTap {
         return snapshot.playable(at:Date.now.timeIntervalSince1970) ? snapshot : nil
     }
 
-    private func observePartOpening() {
-        guard let opening = partOpening else { return }
-        let other = sound.currentItem
-        let readySound = other?.status == .readyToPlay && sound.status == .readyToPlay &&
-            other?.tracks.contains(where:{ $0.isEnabled && $0.assetTrack?.mediaType == .audio }) == true
-        let settled = VideoPartSwitchPolicy.Opening.confirmed(frame:firstFrame,
+    // A ready AVPlayerItem alone does not mean a separate DASH track
+    // is present, selected or synchronized with the new picture.
+    private func localOutputReady(_ main:AVPlayerItem) -> Bool {
+        guard player.currentItem === main,player.status == .readyToPlay,main.status == .readyToPlay,
+              main.error == nil,player.error == nil,reportedDenial == nil else { return false }
+        let secondary = audioOnly ? player : sound
+        let track = secondary.currentItem
+        let requiresSound = audioOnly || currentAudio != nil || track != nil
+        let readySound = requiresSound && track?.status == .readyToPlay && secondary.status == .readyToPlay &&
+            track?.error == nil && secondary.error == nil &&
+            track?.tracks.contains(where:{ $0.isEnabled && $0.assetTrack?.mediaType == .audio }) == true
+        let delta = audioOnly ? 0 : sound.currentTime().seconds - audioTarget(player.currentTime().seconds)
+        return VideoPartSwitchPolicy.Opening.confirmed(frame:audioOnly || firstFrame,
             seeking:pendingSeek != nil || audioSeek != nil,playing:requestedPlay || player.rate > 0,
-            requiresSound:currentAudio != nil,soundReady:readySound,
-            soundPlaying:sound.timeControlStatus == .playing && sound.rate > 0,
-            soundDelta:sound.currentTime().seconds - audioTarget(player.currentTime().seconds))
+            requiresSound:requiresSound,soundReady:readySound,
+            soundPlaying:secondary.timeControlStatus == .playing && secondary.rate > 0,
+            soundDelta:delta,mainPlaying:player.timeControlStatus == .playing && player.rate > 0)
+    }
+    private func observePartOpening(_ main:AVPlayerItem) {
+        guard let opening = partOpening else { return }
+        let settled = localOutputReady(main)
         let valid = opening.guardID.accepts(scope:historyScope,visit:iteration,pair:failurePair,
             response:streams?.response,output:outputRevision,detail:seat.detail,bv:source?.bv,cid:source?.cid,
             seek:seekRevision,now:ProcessInfo.processInfo.systemUptime)
@@ -4444,8 +4479,7 @@ private final class StereoTap {
               !interruption.active,displacedIntent == nil,audioHandoff == nil,
               UIApplication.shared.applicationState == .active,!sleepDeadlinePassed,
               sleepPausedPlayer != iteration,library.sleepFinished == nil else { return false }
-        let prior = opening.previous
-        guard prior.revision == revision,prior.item.bv == source?.bv,prior.item.cid != source?.cid,
+        guard let prior = opening.previous,prior.revision == revision,prior.item.bv == source?.bv,prior.item.cid != source?.cid,
               prior.playable(at:Date.now.timeIntervalSince1970),
               prior.streams.selection(prior.request,rate:rate).sound == prior.sound,
               opening.detail.parts.contains(where:{ $0.id == prior.item.cid }) else { return false }
@@ -4490,6 +4524,29 @@ private final class StereoTap {
         partSelection = nil
         partSelectionWork?.cancel()
         partSelectionWork = nil
+        resumeOutgoingFailure()
+    }
+    // A second tap cancels the old task and assigns a new target on this
+    // same actor turn. Wait for it before deciding who owns the failure.
+    private func resumeOutgoingFailure() {
+        guard let id = outgoingFailure?.id else { return }
+        Task { @MainActor [weak self] in
+            guard let self,let held = self.outgoingFailure,held.id == id else { return }
+            let scope = self.library?.historyScope
+            let action = held.owner.action(scope:scope,visit:self.iteration,pair:self.failurePair,
+                bv:self.source?.bv,cid:self.source?.cid,pending:self.partSelection != nil,
+                denied:self.reportedDenial != nil)
+            if action == .wait { return }
+            self.outgoingFailure = nil
+            guard action != .discard,self.ready else { return }
+            guard action != .stop,let library = self.library,library.activeVideo === self,
+                  self.historyScope == scope,self.owner == library.account?.id,
+                  !library.privacy.locked,!library.showLogin else {
+                self.finishRecovery("原分 P 的会话或权限已变化，请重新打开视频",code:0)
+                return
+            }
+            self.recover(video:held.picture,sound:held.sound,error:held.reason)
+        }
     }
     private func preparePartItems(_ target:Media,streams initialStreams:Streams,progress:Wire?,jump:Int?,
                                   inherited:AdaptiveVideoPolicy.Part?,library:Library,
@@ -4595,9 +4652,9 @@ private final class StereoTap {
                 checked = nil
             }
             guard let picture else { throw CancellationError() }
-            let v = picture.preparedForPart(at:Double(position),rate:rate)
+            let v = picture.preparedForPart(at:Double(position),rate:rate,requiring:.video)
             let targetTime = SoundCalibration.position(Double(position),offset:plan.offset,duration:total)
-            let a = audio?.preparedForPart(at:targetTime,rate:rate) ?? false
+            let a = audio?.preparedForPart(at:targetTime,rate:rate,requiring:.audio) ?? false
             switch plan.step(elapsed:ProcessInfo.processInfo.systemUptime - began,videoReady:v,audioReady:a,
                              failed:picture.failed || audio?.failed == true) {
             case .wait:
@@ -4639,6 +4696,8 @@ private final class StereoTap {
               target.cid == cid,target.bv == origin.bv,target.interactive != true,
               online || !library.stored.contains(where:{ $0.id == target.key }) else { return false }
         cancelPartSelection()
+        selectionChanged()
+        choosingCDN = nil
         cancelTierRequest()
         cancelUpgrade()
         cancelLanguageRequest()
@@ -4664,6 +4723,7 @@ private final class StereoTap {
                 if let self,self.partSelection?.id == selected.id {
                     self.partSelection = nil
                     self.partSelectionWork = nil
+                    self.resumeOutgoingFailure()
                 }
             }
             guard let self,let library else { return }
@@ -5206,12 +5266,15 @@ private final class StereoTap {
             premiumStart = PremiumStart(visit:iteration,pair:pair,response:result.response,output:outputRevision,
                 revision:revision,scope:scope,voice:result.language)
         }
-        if let preparedPart,let previous = preparedPart.previous,ready,previous.item.bv == item.bv,
-           previous.item.cid != item.cid,previous.revision == revision {
+        // End-of-part and rapid follow-up selections may have no usable
+        // checkpoint. Still defer the queue cursor and history until output.
+        if let preparedPart,preparedPart.items != nil,ready,preparedPart.revision == revision,
+           preparedPart.item.key == item.key,preparedPart.scope == scope {
             let guardID = VideoPartSwitchPolicy.Opening(scope:scope,visit:iteration,pair:failurePair,
                 response:result.response,output:outputRevision,detail:seat.detail,bv:item.bv,cid:item.cid,
                 seek:seekRevision,began:ProcessInfo.processInfo.systemUptime)
-            partOpening = PartOpening(guardID:guardID,previous:previous,detail:preparedPart.detail,network:network)
+            partOpening = PartOpening(guardID:guardID,previous:preparedPart.previous,
+                                      detail:preparedPart.detail,network:network)
         }
         if qualityMode.continuingPart,!inheritedVoice.isEmpty,result.language != inheritedVoice {
             audioHint = "此分 P 没有所选配音，已使用默认音轨。"
@@ -5485,6 +5548,8 @@ private final class StereoTap {
     }
 
     private func clearFailureObservers(retainingSound:Bool = false) {
+        outgoingFailure = nil
+        pendingPartAudio = false
         partOpening = nil
         voiceReturn = nil
         liveRequest?.cancel()
@@ -5563,6 +5628,30 @@ private final class StereoTap {
 
     private func recover(video:Bool,sound:Bool,error:NSError?) {
         guard ready,let main = player.currentItem,video || self.sound.currentItem != nil else { return }
+        if let pending = partSelection,pending.current(partSelection,at:partOrigin),
+           reportedDenial == nil,SourceRecovery.classify(status:0,error:error) != .denied {
+            if var held = outgoingFailure {
+                held.picture = held.picture || video
+                held.sound = held.sound || sound
+                if held.reason == nil { held.reason = error }
+                outgoingFailure = held
+            } else {
+                outgoingFailure = .init(owner:.init(pending.origin),picture:video,sound:sound,reason:error)
+                monitor?.cancel()
+                if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
+                finishToken = nil
+                // Silence a still-running companion track. Play/Pause keep
+                // changing requestedPlay while the replacement is loading.
+                player.pause()
+                self.sound.pause()
+                vibration.pause()
+                playing = false
+                buffering = false
+                updateNowPlaying()
+            }
+            return
+        }
+        outgoingFailure = nil
         selectionChanged()
         cancelPreheat()
         let token = iteration
@@ -6373,7 +6462,7 @@ private final class StereoTap {
 
     @ObservationIgnored private var recoverySelection = AdaptiveVideoPolicy.Selection()
     private var preparingSelection:Bool {
-        tierRequest != nil || upgrade != nil || choosingCDN != nil || changingLanguage
+        partSelection != nil || tierRequest != nil || upgrade != nil || choosingCDN != nil || changingLanguage
     }
     private func selectionChanged() {
         recoverySelection.changed()
@@ -6680,7 +6769,8 @@ private final class StereoTap {
 
     func changeAudio(_ request:Int,automatic:Bool = false) {
         guard ready || awaitingSound,owner == library?.account?.id,!usingProjection,!compatible,!checkingMP4,!storySwitching, !changingLanguage,
-              (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }) else { return }
+              (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }),
+              automatic ? partPhase.mayChangeTracks : allowPartTrackChange() else { return }
         selectionChanged()
         audioRecovery = AudioRecovery()
         if let streams {
@@ -6695,10 +6785,18 @@ private final class StereoTap {
         refreshAudio()
     }
 
+    @ObservationIgnored private var pendingPartAudio = false
     // Keep the video and its clock running while changing only the separate DASH sound.
     private func refreshAudio() {
         guard ready || awaitingSound,!usingProjection,let streams,let video = videoHosts.first,!offline,!live else { return }
         let choice = streams.selection(audioRequest,rate:rate)
+        if !partPhase.mayChangeTracks {
+            // A held or native rate change can require a different audio
+            // representation. Re-evaluate the last speed if the tap fails.
+            pendingPartAudio = choice.sound != currentAudio
+            return
+        }
+        pendingPartAudio = false
         if let track = currentVideo,awaitingSound || streams.needsSound(choice,listen:audioOnly) {
             samplePosition()
             install(track:track,streams:streams,jump:requestedTime,autoplay:requestedPlay)
@@ -6770,7 +6868,7 @@ private final class StereoTap {
     @ObservationIgnored private var voiceReturn:VoiceReturn?
 
     func changeLanguage(_ value:String,menu:AdaptiveVideoPolicy.VoiceMenu) {
-        guard voiceMenu == menu else { return }
+        guard voiceMenu == menu,allowPartTrackChange() else { return }
         switch menu.tap(value,selected:language,requested:requestedLanguage,available:languages) {
         case .ignore:return
         case .cancel:cancelLanguageRequest(); return
@@ -6784,7 +6882,6 @@ private final class StereoTap {
         let qn = effectiveVideoMode.request(current:quality,saving:automaticSaving)
         let listening = audioOnly
         selectionChanged()
-        cancelPartSelection()
         cancelTierRequest()
         cancelUpgrade()
         cancelLanguageRequest()
@@ -7202,7 +7299,14 @@ private final class StereoTap {
         observeAutomaticVideo(main)
         checkWeakPlayback(main)
         if inspectOutput(main) || switchStalledTrack(main) { return false }
-        observePartOpening()
+        observePartOpening(main)
+        if pendingPartAudio,partPhase.mayChangeTracks,canStartTrackChange,!changingLanguage,
+           !dlna.active,!dlna.busy,!usingProjection,!player.isExternalPlaybackActive {
+            pendingPartAudio = false
+            let prior = failurePair
+            refreshAudio()
+            if prior != failurePair { return false }
+        }
         syncVibration()
         if live {
             let elapsed = player.currentTime().seconds
@@ -7239,16 +7343,13 @@ private final class StereoTap {
         }
         if main.status == .readyToPlay,pendingSeek == nil,
            sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
-            if voiceReturn != nil,audioSeek == nil,
-               !requestedPlay || (player.timeControlStatus == .playing &&
-                    (audioOnly || (firstFrame && sound.timeControlStatus == .playing &&
-                        abs(sound.currentTime().seconds - audioTarget(player.currentTime().seconds)) < 0.35))) {
-                voiceReturn = nil
-            }
+            let settling = voiceReturn != nil || qualitySwitch.pending != nil || audioSwitch.pending != nil
+            let local = settling && localOutputReady(main)
+            let remote = player.isExternalPlaybackActive || (dlna.active && !requestedPlay && audioSeek == nil)
+            if voiceReturn != nil,local { voiceReturn = nil }
             if initialQualityCheck != nil,firstFrame || !requestedPlay { checkInitialQuality() }
             if let track = currentVideo,let change = qualitySwitch.pending,
-               qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive ||
-                   (dlna.active && !requestedPlay && audioSeek == nil),current:track) {
+               qualitySwitch.commit(ifReady:local || remote,current:track) {
                 let manual = pendingManualQuality == change.id
                 let premium = pendingPremium == change.id && !manual
                 pendingManualQuality = nil
@@ -7271,9 +7372,8 @@ private final class StereoTap {
                 previousCodecs = nil
                 pendingCodec = nil
             }
-            if audioOnly || sound.currentItem == nil || sound.currentItem?.status == .readyToPlay, let currentAudio,
-               let id = audioSwitch.pending?.id,
-               audioSwitch.commit(ifReady: true, current: AudioChoiceState(request:audioRequest,sound:currentAudio)) {
+            if let currentAudio,let id = audioSwitch.pending?.id,
+               audioSwitch.commit(ifReady:local || remote,current:AudioChoiceState(request:audioRequest,sound:currentAudio)) {
                 if let manual = manualSound,manual.id == id {
                     routeAudio.chose(audioRequest,at:manual.route)
                     UserDefaults.standard.set(audioRequest,forKey:"lastAudio")
@@ -8580,6 +8680,10 @@ private final class StereoTap {
         }
         guard ready else {
             if busy,!interruption.active,error == nil { requestedPlay = true }
+            return
+        }
+        if outgoingFailure != nil {
+            if !interruption.active { requestedPlay = true }
             return
         }
         invalidateFoldPause()
@@ -11885,7 +11989,7 @@ extension Transport {
               source.episodeRestriction == nil,!interruption.active,audioHandoff == nil,
               !bluetoothResume.pending,!sleepDeadlinePassed,!heldRate.pressing,
               !changingLanguage,!awaitingSound,qualitySwitch.pending == nil,audioSwitch.pending == nil,
-              !seekWaiting,pendingSeek == nil,audioSeek == nil,partSelection == nil,
+              !seekWaiting,pendingSeek == nil,audioSeek == nil,partPhase.mayChangeTracks,
               let item = player.currentItem,item.status == .readyToPlay,
               item.error == nil,player.error == nil,rate.isFinite,rate > 0 else { return nil }
         // A native pause or rate command can arrive before the next tick.
@@ -11916,7 +12020,7 @@ extension Transport {
         !interacting && !heldRate.pressing && !controlsLocked && dragPreview == nil && !checkingMP4 &&
         !inPictureInPicture && !requestingPicture && !usingProjection && !player.isExternalPlaybackActive &&
         !dlna.active && !dlna.busy && castAttempt == nil && !storySwitching && storyPrompt == nil &&
-        partSelection == nil && !changingLanguage && qualitySwitch.pending == nil && audioSwitch.pending == nil
+        partPhase.mayChangeTracks && !changingLanguage && qualitySwitch.pending == nil && audioSwitch.pending == nil
     }
     var nearbyOutputAttached:Bool {
         if audioOnly { return true }

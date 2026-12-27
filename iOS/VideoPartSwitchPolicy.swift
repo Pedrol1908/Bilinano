@@ -4,6 +4,22 @@
 import Foundation
 
 enum VideoPartSwitchPolicy {
+    // A request still belongs to the old CID during loading. The new
+    // CID owns AVKit during opening, but may still need its previous pair.
+    enum Phase:Equatable,Sendable {
+        case idle,loading,opening
+        init(pending:Bool,opening:Bool) {
+            self = pending ? .loading : opening ? .opening : .idle
+        }
+        var mayChangeTracks:Bool { self == .idle }
+        var message:String? {
+            switch self {
+            case .loading:return "正在载入分 P，请稍后再切换音画或线路"
+            case .opening:return "正在确认新分 P 的画面和声音，请稍候"
+            case .idle:return nil
+            }
+        }
+    }
     struct Origin:Sendable,Equatable {
         let scope:HistoryScope
         let visit,pair:UUID
@@ -17,6 +33,25 @@ enum VideoPartSwitchPolicy {
     static func startPosition(jump:Int?,local:Int,remote:Int?,duration:Double) -> Int {
         if let jump { return max(0,jump) }
         return PlayerRestart.position(Double(max(0,remote ?? local)),duration:duration) ?? 0
+    }
+    // VideoPlaybackViewModel.recoverPlaybackSource. The old item's error
+    // may belong to a pair that will be replaced by the selected part.
+    struct Outgoing:Equatable,Sendable {
+        let scope:HistoryScope
+        let visit,pair:UUID
+        let bv:String
+        let cid:Int
+        init(_ origin:Origin) {
+            scope = origin.scope; visit = origin.visit; pair = origin.pair
+            bv = origin.bv; cid = origin.cid
+        }
+        enum Action:Equatable { case discard,wait,recover,stop }
+        func action(scope:HistoryScope?,visit:UUID,pair:UUID,bv:String?,cid:Int?,
+                    pending:Bool,denied:Bool) -> Action {
+            guard self.visit == visit,self.pair == pair,self.bv == bv,self.cid == cid else { return .discard }
+            guard self.scope == scope,!denied else { return .stop }
+            return pending ? .wait : .recover
+        }
     }
     struct Path:Sendable {
         enum Action:Equatable { case wait,prepare,restart,expired }
@@ -73,6 +108,13 @@ enum VideoPartSwitchPolicy {
             guard !failed,position >= 0,speed.isFinite,speed > 0 else { return .failed }
             return videoReady && (audio == nil || audioReady) ? .ready : .wait
         }
+        // A loaded range alone may refer to the wrong kind of track.
+        // Do not detach the previous player until the required media
+        // types are enabled and positioned at their own target times.
+        static func usableTrack(enabled:Bool,at position:Double,target:Double) -> Bool {
+            enabled && position.isFinite && target.isFinite && target >= 0 &&
+                position >= 0 && abs(position-target) <= 0.35
+        }
         func reusable(video:URL,sound:URL?,at:Int,speed:Float,now:TimeInterval) -> Bool {
             guard picture == video,audio == sound,position == at,self.speed == speed,
                   PlaybackCDN.allowed(video,now:now) else { return false }
@@ -99,8 +141,9 @@ enum VideoPartSwitchPolicy {
                 self.cid == cid && self.seek == seek
         }
         static func confirmed(frame:Bool,seeking:Bool,playing:Bool,requiresSound:Bool,
-                              soundReady:Bool,soundPlaying:Bool,soundDelta:Double) -> Bool {
-            guard frame,!seeking else { return false }
+                              soundReady:Bool,soundPlaying:Bool,soundDelta:Double,
+                              mainPlaying:Bool = true) -> Bool {
+            guard frame,!seeking,!playing || mainPlaying else { return false }
             guard requiresSound else { return true }
             guard soundReady else { return false }
             return !playing || (soundPlaying && soundDelta.isFinite && abs(soundDelta) < 0.35)

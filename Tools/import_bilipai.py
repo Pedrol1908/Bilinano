@@ -545,6 +545,8 @@ ports["AdaptiveVideoPolicy.swift Transport.swift NearbyPlayback.swift"] = "Video
 ports["VideoCommentSearchPolicy.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Discussion.swift"] = "CommentSearchSheet VideoCommentViewModel SubReplyDetailComponents"
 ports["CommandDanmakuPolicy.swift CommandDanmakuView.swift PlaybackUI.swift"] = "PlayerControlRows VideoPlayerSection VideoPlayerSectionHosts CommandDanmakuOverlay"
 ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift"] = "VideoPlayerSection PiliSubtitleSession PlayerSubtitleSettingsPanel PortraitSubtitleOverlay BiliSubtitlePolicy"
+ports["Transport.swift VideoPartSwitchPolicy.swift VideoQualityStandby.swift ContinuationPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoDetailSessionPolicy PlaybackFirstFrameTracker VideoPlaybackUseCase"
+ports["ShortVideo.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift"] = "PortraitVideoPager PortraitPagerSwitchPolicy PortraitMainPlayerSyncPolicy PortraitProgressSyncPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -552,6 +554,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "ShortVideo.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift": ["PortraitPagerSwitchPolicyTest", "PortraitMainPlayerSyncPolicyTest"],
+    "Transport.swift VideoPartSwitchPolicy.swift VideoQualityStandby.swift ContinuationPolicy.swift": ["PlaybackStallRecoveryPolicyTest", "PlaybackFirstFrameTrackerTest", "VideoLoadRequestPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift": ["PiliSubtitleSessionTest", "PortraitSubtitleOverlayPolicyTest"],
     "CommandDanmakuPolicy.swift CommandDanmakuView.swift PlaybackUI.swift": ["CommandDanmakuOverlayPolicyTest", "CommandDanmakuOverlayStateTest"],
     "VideoCommentSearchPolicy.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Discussion.swift": ["CommentSearchLoaderTest", "CommentSearchWorkGateTest", "SubReplyDetailPresentationPolicyTest"],

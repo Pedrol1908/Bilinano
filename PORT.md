@@ -453,6 +453,10 @@
 
 - 对照 701 的 PlayerControlRows、VideoPlayerSection、CommandDanmakuOverlay 和 PiliSubtitleSession。互动弹幕初次布局按窗口和控制栏估计可用高度，控件淡出保留之前的高度，切集、切换窗口方向和章节时更新。同步双语顺序、主轨空档的副轨提升、玻璃默认样式与自定义字幕的边距、字号、透明度和行数。仅处理互动弹幕和控件的重叠，未实现所有普通弹幕按字幕轮廓自动避让。系统材质、字体、阴影、窄窗和真实回放效果未测。
 
+- 按 701 的 VideoPlaybackViewModel.switchPage、requestQuality、recoverPlaybackSource 与 PlaybackFirstFrameTracker 处理手动分 P 切换。选定分 P 后清除旧线路选择，载入和首帧期间点击音画选项会提示稍候，新分 P 请求仍可替换旧请求。移交前要求相应类型的轨道已启用并定位在目标附近。原播放器加载失败时先保留用户最新播放意图，切换成功丢弃旧错误，切换失败或主动取消后仅在仍属于原会话时尝试恢复。切换后的画质、音质和配音等待本地音画就绪再确认，暂停时不强制起播。未运行断言、编译或真机验证。
+
+- 按 PortraitVideoPager 与 PortraitPagerSwitchPolicy 处理竖屏翻页。滑动经过的条目只用于预取，停稳且居中才交出播放器。旋转、分屏尺寸变化及反向回拖时保留原页。返回详情按原页面、播放代次和 BV、CID 判断是否写回。进度仍按整秒保存，iOS 滚动、旋转和场景回调顺序待测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

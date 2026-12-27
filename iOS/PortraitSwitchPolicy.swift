@@ -117,8 +117,16 @@ struct PortraitDeck {
         return original.key == slot.key ||
             (original.bv == slot.bv && original.cid > 0 && original.cid == cid(slot))
     }
+    // A CID-less slot gains an alias once. A late callback for another part
+    // of this BV must not retarget the slot or inherit the saved position.
+    func accepts(_ source:Media,slot:Media) -> Bool {
+        guard source.kind == .video,slot.kind == .video,source.episode == 0,slot.episode == 0,
+              !slot.bv.isEmpty,source.bv == slot.bv,source.cid > 0,
+              source.aid <= 0 || slot.aid <= 0 || source.aid == slot.aid else { return false }
+        return cid(slot).map { $0 == source.cid } ?? true
+    }
     mutating func confirm(_ current:Media,slot:Media) {
-        if current.cid > 0,current.bv == slot.bv,slot.cid == 0 { resolved[slot.key] = current.cid }
+        if slot.cid == 0,accepts(current,slot:slot) { resolved[slot.key] = current.cid }
     }
     private mutating func activate(_ series:PortraitSeries) {
         guard !series.episodes.isEmpty else { return }
@@ -128,8 +136,7 @@ struct PortraitDeck {
     // Resolve the original CID-less recommendation as an alias, keeping
     // its existing scroll identity, AVKit host and saved snapshot intact.
     @discardableResult mutating func expand(_ series:PortraitSeries,at slot:Media,enabled:Bool,reverse:Bool) -> Int {
-        guard let i = rows.firstIndex(where:{ $0.key == slot.key }),series.source.bv == slot.bv,
-              slot.cid == 0 || slot.cid == series.source.cid else { return 0 }
+        guard let i = rows.firstIndex(where:{ $0.key == slot.key }),accepts(series.source,slot:slot) else { return 0 }
         confirm(series.source,slot:slot)
         guard enabled,series.available else { return 0 }
         let include = slot.bv == initialBV || activated.contains(series.season.collectionID)
@@ -263,12 +270,14 @@ struct PortraitSwitchPolicy {
     struct Layout:Equatable,Sendable {
         let generation:UInt
         let offset,pageHeight:Double
+        let width:Double
         private let count:Int
         private let index:Int?
         private let slot:String?
-        init(generation:UInt,height:Double,offset:Double,keys:[String]) {
+        init(generation:UInt,height:Double,offset:Double,keys:[String],width:Double = 0) {
             self.generation = generation
             self.offset = offset
+            self.width = width
             count = keys.count
             pageHeight = keys.isEmpty ? 0 : height / Double(keys.count)
             guard pageHeight.isFinite,pageHeight > 1,offset.isFinite else {
@@ -293,11 +302,34 @@ struct PortraitSwitchPolicy {
             guard let index,abs(offset - Double(index)*pageHeight) <= min(1,pageHeight/4) else { return nil }
             return slot
         }
+
+        // PortraitVideoPager commits settledPage only. Rotation can place
+        // another page exactly at the old offset without any swipe. Compare
+        // page dimensions, not total height, so appending rows is harmless.
+        enum Landing:Equatable { case wait,restore,commit }
+        func landing(from start:Layout?,owner:String?,target:String?,scrolling:Bool) -> Landing {
+            guard !scrolling,let key = centered,let owner else { return .wait }
+            if let target { return key == target ? .commit : .wait }
+            if key == owner { return .commit }
+            guard let start,start.generation == generation,start.pageHeight > 1,
+                  abs(start.pageHeight - pageHeight) <= 1,abs(start.width - width) <= 1 else { return .restore }
+            return .commit
+        }
     }
 
     struct Snapshot:Equatable {
         let position:Int
         let play:Bool
+    }
+
+    // The detail may disappear after a feed reset or a second navigation
+    // to the same BV. The original slot and generation must both survive.
+    struct DetailOrigin:Hashable,Sendable {
+        let key:String
+        let generation:UInt
+        func matches(slot:String,generation:UInt) -> Bool {
+            !key.isEmpty && slot == key && generation == self.generation
+        }
     }
 
     private(set) var committed:String?
@@ -343,8 +375,8 @@ struct PortraitSwitchPolicy {
         pendingPresentation = key
     }
 
-    // Commit once per crossed midpoint. A reversal may return to the
-    // previous key. Programmatic handoffs still wait for their final frame.
+    // Explicit ownership transfer only. The live drag path warms neighbours
+    // without passing through this method, then commits via settle.
     mutating func cross(_ page:Int,keys:[String]) -> String? {
         guard pendingPresentation == nil,advanceTarget == nil,keys.indices.contains(page),!keys[page].isEmpty,
               keys[page] != committed else { return nil }
@@ -420,8 +452,8 @@ struct PortraitSwitchPolicy {
         order.removeAll { $0 == key }
     }
 
-    // At a manual midpoint or a final programmatic settle, save before calling
-    // restore for the new page. Match the pager's 128-entry insertion order.
+    // Save at the settled handoff before restoring the new page. Match
+    // the pager's 128-entry insertion order.
     mutating func remember(key:String,position:Double,play:Bool) {
         guard !key.isEmpty,key != advancedFrom,position.isFinite,position < Double(Int.max) else { return }
         if snapshots[key] == nil { order.append(key) }
