@@ -593,6 +593,7 @@ ports["Recovery.swift Transport.swift TrackControls.swift PlayerSurface.swift Fu
 ports["VideoPartSwitchPolicy.swift PlaybackResumeNoticePolicy.swift EpisodePanel.swift Transport.swift FullscreenTools.swift"] = "VideoPlaybackViewModel VideoDetailSessionPolicy PlaybackResumeNoticePolicy VideoPlayerSection"
 ports["SponsorCommunityBackupPolicy.swift SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift CacheTransfer.swift OfflineSponsorPolicy.swift"] = "LocalSponsorCommunityBackup LocalSponsorStore LocalSponsorDetector SponsorBlockPlugin SponsorBlockPlaybackSession OfflineSponsorPlayback VideoPlaybackViewModel"
 ports["PlaybackSeekPolicy.swift Transport.swift Recovery.swift"] = "PlaybackTransitionPolicy PlaybackSeekController VideoPlaybackViewModel VideoPlaybackPolicies"
+ports["RemotePlaybackPolicy.swift Transport.swift Recovery.swift PlayerRouteAudioPolicy.swift"] = "MiniPlayerManager PlayerLifecyclePlaybackPolicy BackgroundAudioService VideoPlayerState"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -600,6 +601,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "RemotePlaybackPolicy.swift Transport.swift Recovery.swift PlayerRouteAudioPolicy.swift": ["PlayerLifecyclePlaybackPolicyTest", "MiniPlayerMediaControlPolicyTest", "BackgroundPlaybackPolicyTest"],
     "PlaybackSeekPolicy.swift Transport.swift Recovery.swift": ["PlaybackTransitionPolicyTest", "PlaybackSeekControllerTest", "PlaybackStallRecoveryPolicyTest"],
     "SponsorCommunityBackupPolicy.swift SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift CacheTransfer.swift OfflineSponsorPolicy.swift": ["LocalSponsorCommunityBackupTest", "LocalSponsorStoreTest", "LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest"],
     "VideoPartSwitchPolicy.swift PlaybackResumeNoticePolicy.swift EpisodePanel.swift Transport.swift FullscreenTools.swift": ["PlaybackResumeNoticePolicyTest", "VideoLoadRequestPolicyTest", "PlaybackFirstFrameTrackerTest"],

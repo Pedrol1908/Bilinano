@@ -455,6 +455,26 @@ final class PlayerRemoteInbox:@unchecked Sendable {
         pending.append(.init(action:action,timestamp:time,arrived:arrived,mode:mode))
         return schedule
     }
+    // MediaPlayer reports a toggle without its intended direction. At a
+    // route or decoder boundary keep an already requested pause as a pause.
+    // An old Play, skip or seek cannot be reinterpreted on the new item.
+    func preservePause(in session:PlayerRemoteSession,active:Bool,through cutoff:ContinuousClock.Instant) {
+        guard active else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var previous = session
+        for i in pending.indices {
+            let press = pending[i]
+            guard press.arrived <= cutoff,press.action == .pause || press.action == .toggle,
+                  previous.receive(session:session.id,time:press.timestamp,active:true,
+                                   command:press.action,arrived:press.arrived) else { continue }
+            if press.action == .toggle {
+                pending[i] = Press(action:.pause,timestamp:press.timestamp,arrived:press.arrived,mode:nil)
+            }
+            // Only the first pause has authority to stop outgoing playback.
+            return
+        }
+    }
     // AVAudioSession can offer a resume before the handler's actor hop.
     // Consult a copy so neither ordering nor delivery is consumed here.
     func hasPendingPause(in session:PlayerRemoteSession) -> Bool {

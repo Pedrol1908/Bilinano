@@ -4695,5 +4695,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackTransitionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekControllerTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackStallRecoveryPolicyTest.kt"
+  ],
+  "RemotePlaybackPolicy.swift Transport.swift Recovery.swift PlayerRouteAudioPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerMediaControlPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt"
   ]
 }

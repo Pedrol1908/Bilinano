@@ -4238,9 +4238,10 @@ private final class StereoTap {
         }
         refreshStereo()
     }
-    private func updateRoute(_ session:AVAudioSession,preservingPause:Bool = false) {
+    private func updateRoute(_ session:AVAudioSession) {
         choosingCDN = nil
-        discardPendingRemote(preservingPause:preservingPause || interruption.active || audioHandoff != nil || portraitPause != nil)
+        // Rebinding the same session must not throw away a delivered Stop.
+        discardPendingRemote(preservingPause:true)
         discardWindowPause()
         removeStereoTap()
         outputRevision = UUID()
@@ -4384,8 +4385,9 @@ private final class StereoTap {
         // A detached listener may still be observing the shared session.
         // Returning ownership to it later cannot authorize this old hint.
         let target = audioHandoffOwner
-        let wasPlaying = target != nil && playing
-        let intended = target != nil && requestedPlay
+        let resumeAllowed = target != nil && !queuedAudioPause
+        let wasPlaying = resumeAllowed && playing
+        let intended = resumeAllowed && requestedPlay
         let prior = routeAudio.interruptionOrigin
         pause()
         releaseSpeed(force:true)
@@ -5343,6 +5345,9 @@ private final class StereoTap {
         // arrive again. Suppress this initial start without inheriting a
         // permanent interruption or the other player's delayed permission.
         let waitingForRoute = audioHandoff?.authorizedAt != nil || outgoing.audioHandoff?.authorizedAt != nil
+        // A prepared part takes over the current session's controls. Read
+        // Pause before resetPlayback releases the old MediaPlayer inbox.
+        let pausedBeforeHandoff = preparedPart != nil && queuedAudioPause
         if let old = library.mini,old.engine !== self { library.closeMini(old) }
         if let active = library.pictureOwner?.delegate.engine,active !== self { active.stop() }
         if let other = library.activeVideo,other !== self { other.giveWay() }
@@ -5429,7 +5434,7 @@ private final class StereoTap {
         errorCode = 0
         stage = "start"
         installSleepTimer(retainedClock,target:stopAtEnd?.keeps(chosen) == true ? stopAtEnd : nil)
-        requestedPlay = !keepReceiver && !interruption.active && !waitingForRoute &&
+        requestedPlay = !keepReceiver && !interruption.active && !waitingForRoute && !pausedBeforeHandoff &&
             PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
             continuing:continuing,audio:audioOnly,autoplay:UserDefaults.standard.object(forKey:"autoplay") as? Bool ?? true)
         automaticEntry = requestedPlay
@@ -5803,7 +5808,7 @@ private final class StereoTap {
             // preferred speed, network or calibration change. Resolve again
             // against the final manifest without reviving a failed file.
             let session = AVAudioSession.sharedInstance()
-            if Self.policyForOutput(session) != routeAudio.route { updateRoute(session,preservingPause:true) }
+            if Self.policyForOutput(session) != routeAudio.route { updateRoute(session) }
             audioRequest = routeRequest(result)
             finalChoice = result.selection(audioRequest,rate:rate)
             routeAudio.handled()
@@ -6167,7 +6172,7 @@ private final class StereoTap {
         if !retainingSound || stereoTask != nil || stereoItem !== sound.currentItem { removeStereoTap() }
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
-        discardPendingRemote(preservingPause:interruption.active || audioHandoff != nil || portraitPause != nil)
+        discardPendingRemote(preservingPause:true)
         releaseBulletScrub()
         bulletJump = nil
         failurePair = UUID()
@@ -6391,7 +6396,7 @@ private final class StereoTap {
                    main.status == .readyToPlay,player.status != .failed {
                     ready = true
                     replaceAudio(url,main:main)
-                    if requestedPlay && !interruption.active { player.playImmediately(atRate:rate) }
+                    resumeAfterSoundReplacement()
                 } else {
                     discardFailedPlayers()
                     install(track:track,streams:streams,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
@@ -7504,7 +7509,7 @@ private final class StereoTap {
             ready = true; busy = false
             recoveryHint = "正在更换音频线路"
             replaceAudio(url,main:main)
-            if suspended,requestedPlay,!interruption.active { player.playImmediately(atRate:rate) }
+            if suspended { resumeAfterSoundReplacement() }
             awaitCDNOutput(plan.ordinary.map { "已改用 " + $0.label } ?? "音频线路已切换")
             return true
         }
@@ -7575,6 +7580,13 @@ private final class StereoTap {
         }
     }
 
+    private func resumeAfterSoundReplacement() {
+        if queuedAudioPause { pause(); return }
+        guard requestedPlay,ready,!interruption.active,audioHandoff == nil,displacedIntent == nil,
+              !dlna.active,!dlna.busy,!usingProjection,!player.isExternalPlaybackActive,
+              let library,ownsMute(library),!library.privacy.locked,!expireSleepTimer() else { return }
+        player.playImmediately(atRate:rate)
+    }
     // Preserve AVKit's surface and the video decoder when only sound failed.
     private func replaceAudio(_ url:URL,main:AVPlayerItem,prepared:AVPlayerItem? = nil) {
         suspendWeakPlayback()
@@ -7926,7 +7938,7 @@ private final class StereoTap {
             ready = true
             busy = false
             replaceAudio(url,main:main)
-            if suspended,resume { player.playImmediately(atRate:rate) }
+            if suspended,resume { resumeAfterSoundReplacement() }
         } else {
             discardFailedPlayers()
             install(video:mainURL,audio:url,jump:requestedTime,autoplay:resume)
@@ -8075,7 +8087,8 @@ private final class StereoTap {
             movePlayhead(jump,automatic:false,resumingSource:true,retainingSound:retainingSound)
         } else if separate && (syncOffset < 0 || retainingSound) { syncToPicture() }
         if !expireSleepTimer() {
-            if let grant = audioHandoff,grant.authorizedAt != nil { resumeAudioHandoff(grant) }
+            if queuedAudioPause { pause() }
+            else if let grant = audioHandoff,grant.authorizedAt != nil { resumeAudioHandoff(grant) }
             else if portraitResumeOnInstall { restorePortraitPlayback(allowed:true) }
             else if requestedPlay { play() }
         }
@@ -9642,7 +9655,7 @@ private final class StereoTap {
             // A synchronous activation can itself deliver route and focus
             // changes. Only a manual start can clear a previous suppression.
             if restoringAudio == nil { interruption = PlaybackInterruption() }
-            updateRoute(session,preservingPause:true)
+            updateRoute(session)
             if let (route,grant) = restoringAudio {
                 let output = Self.policyForOutput(session)
                 let valid = !interruption.active && audioHandoff == nil && !queuedAudioPause &&
@@ -10998,7 +11011,13 @@ private final class StereoTap {
     // callbacks must not discard commands for the television.
     private func discardPendingRemote(preservingPause:Bool = false) {
         guard televisionRemoteID == nil else { return }
-        remoteSession?.discardPending(preservingPause:preservingPause)
+        let cutoff = ContinuousClock().now
+        if preservingPause,controlsThisSession,let remoteSession {
+            let active = requestedPlay || playing || buffering || player.rate > 0 || sound.rate > 0 ||
+                audioHandoff != nil || portraitPause != nil || windowPause.pending
+            remoteInbox?.preservePause(in:remoteSession,active:active,through:cutoff)
+        }
+        remoteSession?.discardPending(preservingPause:preservingPause,at:cutoff)
     }
 
     private var controlsThisSession:Bool {

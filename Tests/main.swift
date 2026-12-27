@@ -23956,5 +23956,36 @@ private func checkSeekSoundE1() {
 }
 checkSeekSoundE1()
 
+private func checkMediaPause667() {
+    let start = ContinuousClock().now
+    let at = start.advanced(by:.milliseconds(3))
+    let stop = start.advanced(by:.milliseconds(5))
+    let inbox = PlayerRemoteInbox()
+    var session = PlayerRemoteSession(UUID())
+    session.discardPending(at:start)
+    _ = inbox.enqueue(.toggle,time:1,arrived:start)
+    _ = inbox.enqueue(.next,time:2,arrived:start.advanced(by:.milliseconds(1)))
+    _ = inbox.enqueue(.toggle,time:3,arrived:at)
+    _ = inbox.enqueue(.toggle,time:4,arrived:stop.advanced(by:.milliseconds(1)))
+    inbox.preservePause(in:session,active:true,through:stop)
+    session.discardPending(preservingPause:true,at:stop)
+    check(inbox.hasPendingPause(in:session),"发给旧解码器的暂停不能被换轨清掉")
+    let batch = inbox.drain()
+    check(batch.map(\.action) == [.toggle,.next,.pause,.toggle],"只保留在当前播放会话中已经送达的暂停")
+    let accepted = batch.filter {
+        session.receive(session:session.id,time:$0.timestamp,active:true,command:$0.action,arrived:$0.arrived)
+    }
+    check(accepted.map(\.action) == [.pause,.toggle],"切线前的下一首不能改成新媒体的操作，后续按键正常处理")
+    _ = inbox.enqueue(.toggle,time:5,arrived:stop.advanced(by:.milliseconds(3)))
+    let next = stop.advanced(by:.milliseconds(4))
+    inbox.preservePause(in:session,active:false,through:next)
+    session.discardPending(preservingPause:true,at:next)
+    check(!inbox.hasPendingPause(in:session),"暂停时的旧播放键不能替新媒体发出命令")
+    _ = inbox.enqueue(.pause,time:6,arrived:next.advanced(by:.milliseconds(1)))
+    session.discardPending(at:next.advanced(by:.milliseconds(3)))
+    check(!inbox.hasPendingPause(in:session),"退出会话后普通丢弃仍撤销全部旧命令")
+}
+checkMediaPause667()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
