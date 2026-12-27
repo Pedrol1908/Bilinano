@@ -13,6 +13,7 @@ struct Endpoint: Sendable {
     static let getRelatedVideos = Endpoint(url: "https://api.bilibili.com/x/web-interface/archive/related", post: false)
     static let getPlayUrl = Endpoint(url: "https://api.bilibili.com/x/player/wbi/playurl", post: false)
     static let getPlayUrlLegacy = Endpoint(url: "https://api.bilibili.com/x/player/playurl", post: false)
+    static let getPlayUrlApp = Endpoint(url: "https://api.bilibili.com/x/player/playurl", post: false)
     static let getTvPlayUrl = Endpoint(url: "https://api.bilibili.com/x/tv/playurl", post: false)
     static let getDanmakuView = Endpoint(url: "https://api.bilibili.com/x/v2/dm/web/view", post: false)
     static let getDanmakuSeg = Endpoint(url: "https://api.bilibili.com/x/v2/dm/web/seg.so", post: false)

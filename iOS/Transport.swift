@@ -598,6 +598,7 @@ private final class StereoTap {
     }
     private weak var library: Library?
     private var streams: Streams?
+    private var hasHDPlaybackAccess = false
     @ObservationIgnored private let vibration = OfficialVibrationPlayer()
     @ObservationIgnored private var vibrationFallback:URL?
 
@@ -718,7 +719,8 @@ private final class StereoTap {
         guard let streams,let library,owner == library.account?.id,!library.privacy.locked,
               !offline,!live,!compatible,!usingProjection,!checkingMP4,!audioOnly else { return [] }
         var options = streams.qualityMenu(codecs:codecs,loggedIn:library.account != nil,
-                                          vip:library.account?.activeVIP,offerLookup:canRequestTier)
+                                          vip:library.account?.activeVIP,offerLookup:canRequestTier,
+                                          hdAccess:hasHDPlaybackAccess,hdrOutput:AVPlayer.eligibleForHDRPlayback)
         if automaticMenuCap != nil {
             options.insert(.init(id:0,response:streams.response,name:"自动（本次播放）",reason:nil),at:0)
         }
@@ -4598,8 +4600,14 @@ private final class StereoTap {
                 try await Service.shared.supplement(for:confirmed,quality:qn,revision:revision,preference:preference)
             }
         }
+        // Only a capability flag crosses to UI. Credentials stay in Service.
+        var hasHD = false
+        if !audioOnly,item.episode == 0,scope.primary > 0,library.account?.activeVIP == true {
+            hasHD = await Service.shared.hasHDPlaybackAccess(scope:scope,revision:revision)
+        }
         guard await Service.shared.playbackRevision == revision,!Task.isCancelled,
               scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
+        hasHDPlaybackAccess = hasHD
         streams = result
         if case .background(let tier) = plan {
             updateTiers(result,quality:tier,item:item,scope:scope,revision:revision,preference:preference)
@@ -8951,6 +8959,7 @@ private final class StereoTap {
         showFeedback(nil)
         obsoleteQueuePart = nil
         resumeNotices = PlaybackResumeNoticePolicy()
+        hasHDPlaybackAccess = false
         source = nil; original = nil; streams = nil; resumeSuggestion = nil
         liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
         liveProbes = [:]; probingLive = false

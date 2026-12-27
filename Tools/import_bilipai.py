@@ -86,7 +86,7 @@ resume = kotlin("ResumePlaybackPolicy")
 # Resolve Retrofit annotations by method name, retaining the HTTP method.
 names = """
 getNavInfo getSpi getRecommendParams getPopularVideos getRankingVideos getRegionVideos getVideoInfo
-getRelatedVideos getPlayUrl getPlayUrlLegacy getTvPlayUrl getDanmakuView getDanmakuSeg getDanmakuXml getReplyListMain getReplyListLegacy getPlayerInfo getInteractEdgeInfo
+getRelatedVideos getPlayUrl getPlayUrlLegacy getPlayUrlApp getTvPlayUrl getDanmakuView getDanmakuSeg getDanmakuXml getReplyListMain getReplyListLegacy getPlayerInfo getInteractEdgeInfo
 getLiveRecommendList getLiveList getLivePlayUrl getDynamicFeed getDynamicAuthorUpdatesPortal getDynamicAuthorUpdatesPage getDynamicUplist getHistoryList
 getFavFolders getFavoriteList getWatchLaterList addToWatchLater deleteFromWatchLater
 getWatchLaterPage deleteMultipleFromWatchLater clearWatchLater copyWatchLaterToFavorite moveWatchLaterToFavorite
@@ -511,6 +511,7 @@ ports["AdaptiveVideoPolicy.swift VideoQualityStandby.swift Transport.swift Track
 ports["SleepTimerPolicy.swift MiniPlayer.swift Transport.swift PlaybackUI.swift AudioBar.swift NativePlaybackPanel.swift"] = "MiniPlayerManager SleepTimerFadePolicy SleepTimerWindDownComponents PlayerSleepTimerSettings AppNavigation"
 ports["Danmaku.swift PlaybackUI.swift Transport.swift"] = "DanmakuManager DanmakuSegmentWindowPolicy DanmakuPlaybackSyncPolicy ByteDanceDanmakuEngine"
 ports["LocatedDiscussion.swift VideoConversationPolicy.swift Discussion.swift"] = "VideoCommentViewModel SubReplyDetailComponents"
+ports["DashPolicy.swift Transport.swift Network.swift Passport.swift"] = "VideoRepository PlaybackStreamDataSource PlaybackQualityDiscovery ApiClient AppSignUtils"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -518,6 +519,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "DashPolicy.swift Transport.swift Network.swift Passport.swift": ["PlaybackStreamDataSourceTest", "PlaybackQualityDiscoveryTest", "HdQrLoginPolicyTest"],
     "LocatedDiscussion.swift VideoConversationPolicy.swift Discussion.swift": ["VideoCommentViewModelTest", "SubReplyDetailPresentationPolicyTest"],
     "Danmaku.swift PlaybackUI.swift Transport.swift": ["DanmakuSegmentWindowPolicyTest", "DanmakuPlaybackSyncPolicyTest"],
     "SleepTimerPolicy.swift MiniPlayer.swift Transport.swift PlaybackUI.swift AudioBar.swift NativePlaybackPanel.swift": ["SleepTimerFadePolicyTest"],

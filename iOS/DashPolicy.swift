@@ -489,6 +489,21 @@ struct Streams: Sendable {
             return Int(min(120,ceil(until-now)))
         }
     }
+    // PlaybackStreamDataSource.buildSignedAppPlayUrlParams, HD credentials only.
+    // No Web discovery, automatic upgrade or prefetch may call this method.
+    static func vividFields(_ media:Media,language:String,access:String?,timestamp:Int) -> [String:String]? {
+        guard media.kind == .video,media.episode == 0,media.interactive != true,media.episodeRestriction == nil,
+              media.bv.hasPrefix("BV"),media.bv.utf8.count == 12,
+              media.bv.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }),
+              media.cid > 0,timestamp > 0,language.isEmpty || Translation.valid(language),
+              let access,!access.isEmpty,access.utf8.count <= 1024,
+              access.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+        var fields = ["bvid":media.bv,"cid":String(media.cid),"qn":"129","fnval":"20432","fnver":"0",
+                      "fourk":"1","access_key":access,"ts":String(timestamp),"platform":"android",
+                      "mobi_app":"android_hd","device":"android"]
+        if !language.isEmpty { fields["cur_language"] = language; fields["lang"] = language }
+        return Passport.hd(fields)
+    }
     static func explicitQualityFields(_ media:Media,quality:Int,language:String) -> [String:String]? {
         // Upstream uses an App-specific source for a requested 129. Do not
         // turn that selection into an unrelated Web discovery request.
@@ -502,7 +517,8 @@ struct Streams: Sendable {
         return fields
     }
     func qualityMenu(codecs:VideoCodecSession,loggedIn:Bool,vip:Bool?,
-                     allowPremiumAPIOnly:Bool = true,offerLookup:Bool = false) -> [QualityOption] {
+                     allowPremiumAPIOnly:Bool = true,offerLookup:Bool = false,
+                     hdAccess:Bool = false,hdrOutput:Bool = false) -> [QualityOption] {
         guard isDash else { return [] }
         let ids = advertised.union(choices.map(\.id))
         return ids.filter { $0 > 0 }.sorted(by:>).compactMap { id -> QualityOption? in
@@ -510,7 +526,8 @@ struct Streams: Sendable {
             if !playable && !allowPremiumAPIOnly && id >= 112 { return nil }
             let needsVIP = vipQualities.contains(id)
             let paid = needsVIP || id == 100 || id >= 112
-            let lookup = offerLookup && loggedIn && !playable && (80..<129).contains(id) &&
+            let canFetch = (80..<129).contains(id) || (id == 129 && hdAccess && hdrOutput)
+            let lookup = offerLookup && loggedIn && !playable && canFetch &&
                 (Pai.quality[id] != nil || id == 100) && advertised.contains(id) &&
                 !receivedQualities.contains(id) && (!paid || vip == true)
             let reason:String?
@@ -518,7 +535,9 @@ struct Streams: Sendable {
             else if paid && (!loggedIn || vip == false) {
                 reason = "需要大会员"
             } else if (id >= 80 || loginQualities.contains(id)) && !loggedIn { reason = "登录后可用" }
-            else if lookup { reason = "按需获取" }
+            else if lookup { reason = id == 129 ? "通过 Bili HD 获取" : "按需获取" }
+            else if id == 129,offerLookup,vip == true,!receivedQualities.contains(id),!hdrOutput { reason = "当前设备未启用 HDR" }
+            else if id == 129,offerLookup,vip == true,!receivedQualities.contains(id),!hdAccess { reason = "需要 Bili HD 登录" }
             else { reason = "当前视频不可切换" }
             let label = (Pai.quality[id] ?? String(id)) + (playable && needsVIP ? " · 大会员" : "")
             return QualityOption(id:id,response:response,name:label,reason:reason,requestable:lookup)

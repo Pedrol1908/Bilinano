@@ -3893,5 +3893,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModelTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt"
+  ],
+  "DashPolicy.swift Transport.swift Network.swift Passport.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/network/AppSignUtils.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/PlaybackQualityDiscovery.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/PlaybackStreamDataSource.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/PlaybackStreamDataSourceTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/PlaybackQualityDiscoveryTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/HdQrLoginPolicyTest.kt"
   ]
 }

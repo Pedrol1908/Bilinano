@@ -19290,5 +19290,37 @@ private func checkUnavailableFloorDialog701() throws {
 }
 try checkUnavailableFloorDialog701()
 
+private func checkVividTier701() throws {
+    let track:[String:Any] = ["id":64,"baseUrl":"https://video.bilivideo.com/64.m4s","codecs":"avc1"]
+    let menu = try Streams(Wire(["accept_quality":[129,64],"dash":["video":[track]]] as [String:Any]),available:[.avc])
+    func offered(_ auth:Bool,_ display:Bool,_ vip:Bool?,_ explicit:Bool = true) -> Bool {
+        menu.qualityMenu(codecs:VideoCodecSession(),loggedIn:true,vip:vip,
+                         offerLookup:explicit,hdAccess:auth,hdrOutput:display).contains { $0.id == 129 && $0.requestable }
+    }
+    check(offered(true,true,true) && !offered(true,true,false) && !offered(true,true,nil),
+          "App-only HDR Vivid needs a confirmed membership")
+    check(!offered(false,true,true) && !offered(true,false,true) && !offered(true,true,true,false),
+          "no App request during automatic selection or without HD authorization and HDR output")
+    guard var item = Media(Wire(["bvid":"BV1234567890","cid":17] as [String:Any])) else {
+        throw Failure("HDR Vivid 样本创建失败")
+    }
+    func fields(_ code:String,_ token:String? = "fixture") -> [String:String]? {
+        Streams.vividFields(item,language:code,access:token,timestamp:1000)
+    }
+    let plain = fields("")
+    check(plain?["appkey"] == Pai.hdApp && plain?["mobi_app"] == "android_hd" &&
+          plain?["fnval"] == "20432" && plain?["qn"] == "129" && plain?["cid"] == "17" &&
+          plain?["bvid"] == item.bv && plain?["sign"]?.isEmpty == false && plain?["lang"] == nil &&
+          plain?["cur_language"] == nil,"HD playback request retains the visible part and uses the App interface")
+    let translated = fields("ja")
+    check(translated?["lang"] == "ja" && translated?["cur_language"] == "ja" &&
+          translated?["sign"] != plain?["sign"],"both voice fields belong to the signed App request")
+    check(fields("",nil) == nil && fields("","") == nil && fields("","a\nb") == nil &&
+          fields("invalid/lang") == nil,"Web-only, missing and malformed authorization must never trigger this request")
+    item.cid = 0
+    check(fields("") == nil,"no HDR lookup without a resolved part")
+}
+try checkVividTier701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

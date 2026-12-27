@@ -1340,7 +1340,8 @@ actor Service {
                   let csrf = session["bili_jct"],!csrf.trimmed.isEmpty,fields["csrf"] == csrf,
                   let json,!json.isEmpty,request.httpBody == json else { throw URLError(.badURL) }
         }
-        let (data, response) = try await http.data(for: request, delegate:(videoAction || publicSpace || videoShare || api.url == Endpoint.doVote.url) ? VideoActionSessionDelegate() : nil)
+        let sensitive = api.url == Endpoint.getPlayUrlApp.url && query["access_key"] != nil
+        let (data, response) = try await http.data(for: request, delegate:(sensitive || videoAction || publicSpace || videoShare || api.url == Endpoint.doVote.url) ? VideoActionSessionDelegate() : nil)
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse, response.url?.host == host else { throw URLError(.badServerResponse) }
@@ -1436,16 +1437,81 @@ actor Service {
         return result
     }
 
+    private func hdPlaybackToken(scope:HistoryScope,revision:Int) throws -> String {
+        guard scope.primary > 0,generation == revision,!Task.isCancelled else { throw CancellationError() }
+        let vault = try SessionVault.read()
+        guard vault.active == scope.primary,vault.scope == scope,
+              cookies["DedeUserID"] == String(scope.primary),
+              let session = cookies["SESSDATA"],!session.isEmpty,
+              let profile = vault.entries.first(where:{ $0.user.id == scope.primary }),
+              profile.values["SESSDATA"] == session else { throw CancellationError() }
+        guard profile.user.activeVIP == true,let token = profile.hdAccess,!token.isEmpty else {
+            throw Failure("该画质需要已授权的 Bili HD 大会员账号")
+        }
+        return token
+    }
+    func hasHDPlaybackAccess(scope:HistoryScope,revision:Int) -> Bool {
+        (try? hdPlaybackToken(scope:scope,revision:revision)) != nil
+    }
+    private func vividResponse(_ media:Media,language:String,scope:HistoryScope,revision:Int) async throws -> Wire {
+        let access = try hdPlaybackToken(scope:scope,revision:revision)
+        guard let fields = Streams.vividFields(media,language:language,access:access,
+                                                timestamp:Int(Date.now.timeIntervalSince1970)) else {
+            throw Failure("无法为当前分 P 获取 HDR Vivid")
+        }
+        let raw:Data
+        do {
+            // An App-authorized GET has its own identity. Do not send Web
+            // cookies, follow a redirect or expose a failing URL in the UI.
+            raw = try await exchange(.getPlayUrlApp,fields,override:[:]).0
+        } catch is CancellationError { throw CancellationError() }
+        catch {
+            guard generation == revision,!Task.isCancelled else { throw CancellationError() }
+            if (error as? Failure)?.code == 412 {
+                qualityCooldown.record(-412,voucher:false,revision:revision,now:ProcessInfo.processInfo.systemUptime)
+                throw Failure("平台要求先完成验证",-412)
+            }
+            throw Failure("无法获取 HDR Vivid，请稍后重试")
+        }
+        guard try hdPlaybackToken(scope:scope,revision:revision) == access else { throw CancellationError() }
+        let root = try Wire(data:raw)
+        guard root["code"].exists,let code = Int(root["code"].text) else {
+            throw Failure("未收到有效的 HDR Vivid 响应")
+        }
+        let payload = root.payload
+        let voucher = !payload["v_voucher"].text.trimmed.isEmpty ||
+            !payload["video_info"]["v_voucher"].text.trimmed.isEmpty || !root["v_voucher"].text.trimmed.isEmpty
+        if voucher || [-351,-352,-412].contains(code) {
+            qualityCooldown.record(code,voucher:voucher,revision:revision,now:ProcessInfo.processInfo.systemUptime)
+            throw Failure("平台要求先完成验证",-352)
+        }
+        guard code == 0 else {
+            throw Failure(code == -101 ? "Bili HD 授权已失效" : "平台未提供 HDR Vivid（\(code)）",code)
+        }
+        try Streams.requireAccess(payload)
+        let info = payload["video_info"].exists ? payload["video_info"] : payload
+        guard info["dash"]["video"].list.contains(where:{ Streams.Track($0)?.id == 129 }) else {
+            throw Failure("平台本次没有提供 HDR Vivid")
+        }
+        return payload
+    }
+
     // A manual advertised tier is a single account-bound, signed read.
     // A denial, different part or challenge can never trigger a guest retry.
     func fetchVideoTier(_ media:Media,quality:Int,language:String,scope:HistoryScope,
                         revision:Int,preference:TrackPreference) async throws -> Streams {
-        guard scope.primary > 0,let fields = Streams.explicitQualityFields(media,quality:quality,language:language)
-        else { throw CancellationError() }
+        guard scope.primary > 0 else { throw CancellationError() }
         try validateSession(scope,version:revision)
         let wait = qualityCooldown.remaining(for:quality,revision:revision,now:ProcessInfo.processInfo.systemUptime)
         guard wait == 0 else { throw Failure("平台要求验证，请在 \(wait) 秒后再尝试获取该画质") }
-        let data = try await scopedRequest(.getPlayUrl,fields,scope:scope,signed:true)
+        let data:Wire
+        if quality == 129 {
+            data = try await vividResponse(media,language:language,scope:scope,revision:revision)
+        } else {
+            guard let fields = Streams.explicitQualityFields(media,quality:quality,language:language)
+            else { throw CancellationError() }
+            data = try await scopedRequest(.getPlayUrl,fields,scope:scope,signed:true)
+        }
         try validateSession(scope,version:revision)
         try Streams.requireAccess(data)
         let payload = data["video_info"].exists ? data["video_info"] : data
