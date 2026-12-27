@@ -148,6 +148,7 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     var feedBadgeEnabled: Bool?
     var localAutoDetectEnabled: Bool?
     var localDetectChaptersEnabled: Bool?
+    var localDetectAiSummaryEnabled: Bool?
     var localLowConfidenceManualOnly: Bool?
     var mode: SponsorMode { dataSourceMode ?? .remoteOnly }
     var minimum: Double { Double(min(300,max(0,minimumSeconds ?? 0))) }
@@ -178,6 +179,8 @@ struct SponsorSegment: Equatable, Sendable {
     var server: String?
     var locked = 0
     var votes = 0
+    var inferred:SponsorInference.Source? = nil
+    var confidence:Double? = nil
     var coversRange: Bool { action == "skip" || action == "mute" }
     var startMs: Int { SponsorBlockContribution.ms(start) ?? 0 }
     var endMs: Int { SponsorBlockContribution.ms(end) ?? 0 }

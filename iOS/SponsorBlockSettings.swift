@@ -24,15 +24,18 @@ struct SponsorBlockSettings: View {
                 }
                 NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView() }
                 if config.localEnabled {
-                    Toggle("离线时根据章节提示空降",isOn:Binding(get:{
-                        config.localAutoDetectEnabled != false && config.localDetectChaptersEnabled != false
-                    },set:{
-                        if $0 { config.localAutoDetectEnabled = true }
-                        config.localDetectChaptersEnabled = $0
-                    }))
-                    .accessibilityIdentifier("sponsor-offline-chapters")
-                    if config.localAutoDetectEnabled != false,config.localDetectChaptersEnabled != false {
-                        Toggle("章节识别结果仅手动跳过",isOn:Binding(get:{
+                    Toggle("本地自动识别",isOn:Binding(get:{
+                        config.localAutoDetectEnabled != false
+                    },set:{ config.localAutoDetectEnabled = $0 }))
+                    if config.localAutoDetectEnabled != false {
+                        Toggle("根据视频章节识别",isOn:Binding(get:{
+                            config.localDetectChaptersEnabled != false
+                        },set:{ config.localDetectChaptersEnabled = $0 }))
+                        .accessibilityIdentifier("sponsor-offline-chapters")
+                        Toggle("根据在线 AI 总结识别",isOn:Binding(get:{
+                            config.localDetectAiSummaryEnabled != false
+                        },set:{ config.localDetectAiSummaryEnabled = $0 }))
+                        Toggle("低置信度结果仅手动跳过",isOn:Binding(get:{
                             config.localLowConfidenceManualOnly != false
                         },set:{config.localLowConfidenceManualOnly = $0}))
                     }
@@ -46,7 +49,7 @@ struct SponsorBlockSettings: View {
                 Stepper("最短跳过时长 \(config.minimumSeconds ?? 0) 秒",
                         value:Binding(get:{Int(config.minimum)},set:{config.minimumSeconds = $0}),in:0...300)
             } footer: {
-                Text("仅本地时不连接社区服务器。远程优先会用本地标注和 UP 主规则补充未覆盖区间。选择社区来源后，新下载会保存当前分 P 的片段。离线播放仅使用相同服务器的缓存。没有可用的社区片段时，可按本地章节标题提示，识别可能有误。打开列表标记后，会按片段来源查询可见视频是否含赞助片段。旧版自定义服务器需要发送 BV 号。")
+                Text("仅本地时不连接社区服务器。远程优先会用本地标注和 UP 主规则补充未覆盖区间。选择社区来源后，新下载会保存当前分 P 的片段。离线播放仅使用相同服务器的缓存。没有可用的社区片段时，可根据章节识别。开启在线 AI 总结识别后，登录用户播放普通视频时可能请求哔哩哔哩的总结。识别可能有误。打开列表标记后，会按片段来源查询可见视频是否含赞助片段。旧版自定义服务器需要发送 BV 号。")
             }
             if config.mode != .localOnly {
                 Section("服务器") {

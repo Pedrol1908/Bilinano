@@ -13703,5 +13703,34 @@ func checkSponsorPanel930() {
 }
 checkSponsorPanel930()
 
+
+
+func checkSponsorInference931() {
+    let outline = [VideoNoteOutline(seconds:0,title:"开箱与外观"),
+                   VideoNoteOutline(seconds:120,title:"感谢金主赞助介绍"),
+                   VideoNoteOutline(seconds:175,title:"性能实测")]
+    let hits = SponsorInference.summary(outline,duration:360)
+    check(hits.count == 1 && hits.first?.start == 120 && hits.first?.end == 175,"AI summary interval")
+    let parts = [VideoNoteOutline(seconds:10,title:"恰饭",parts:[
+        .init(seconds:100,content:""),.init(seconds:103,content:"正文")])]
+    check(SponsorInference.summary(parts,duration:350).isEmpty,"short part excluded")
+    check(SponsorInference.summary([.init(seconds:0,title:"商单")],duration:211).isEmpty,"coarse interval excluded")
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.dataSourceMode = .hybrid
+    let input = SponsorInference(outline:outline)
+    let chapters = [Chapter(start:118,end:179,seek:118,text:"恰饭",image:"")]
+    let rows = input.rows(official:chapters,duration:360,config:config)
+    check(rows.count == 2 && rows.first?.chapter == true && rows.last?.inferred == .summary,"independent evidence")
+    if let chapter = rows.first {
+        check(config.behavior(chapter) == .manual && chapter.localConfidence > 0.8,"weak chapter remains manual")
+    }
+    config.localDetectAiSummaryEnabled = false
+    check(input.rows(official:chapters,duration:360,config:config).count == 1,"turn off AI")
+    config.dataSourceMode = .remoteOnly
+    check(input.rows(official:chapters,duration:360,config:config).isEmpty,"remote mode suppresses inference")
+}
+checkSponsorInference931()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -636,6 +636,9 @@ struct VideoSummary:View {
                 let data = try await Service.shared.scopedRequest(.getAiConclusion,visit.fields,scope:visit.scope,signed:true)
                 guard !Task.isCancelled,ticket == id,current else { return }
                 state = Policy.response(data)
+                if case .available(let content) = state {
+                    engine.acceptSponsorOutline(content.outline,for:visit)
+                }
             } catch {
                 guard !Task.isCancelled,ticket == id,current else { return }
                 guard let diagnosis = Policy.failure(error) else { close(); return }

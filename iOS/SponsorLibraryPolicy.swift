@@ -99,7 +99,7 @@ extension LocalSponsorLibrary {
                   saved.startMs == row.startMs,saved.endMs == row.endMs else { throw Failure("本地片段已变化") }
             try changeCategory(row.uuid,to:category,now:now)
         } else {
-            guard row.chapter || row.rule else { throw Failure("该片段已移除") }
+            guard row.chapter || row.rule || row.inferred != nil else { throw Failure("该片段已移除") }
             // A generated interval has no persistent record. Override this
             // occurrence without altering the creator's rule for other videos.
             let draft = SponsorSegmentDraft(startMs:row.startMs,endMs:row.endMs,category:category,actionType:row.action)
@@ -215,7 +215,10 @@ enum SponsorResolution {
                 let longA = !a.coversRange || a.end-a.start >= config.minimum
                 let longB = !b.coversRange || b.end-b.start >= config.minimum
                 if longA != longB { return longA }
-                if a.chapter != b.chapter { return !a.chapter }
+                let inferredA = a.chapter || a.inferred != nil
+                let inferredB = b.chapter || b.inferred != nil
+                if inferredA != inferredB { return !inferredA }
+                if inferredA,a.localConfidence != b.localConfidence { return a.localConfidence > b.localConfidence }
                 if a.rule != b.rule { return !a.rule }
                 return a.start < b.start
             }

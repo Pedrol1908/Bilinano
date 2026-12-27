@@ -137,13 +137,15 @@ enum OfflineSponsorPolicy {
 extension SponsorBlockConfig {
     func behavior(_ row:SponsorSegment) -> SponsorBehavior {
         let value = behavior(row.category)
-        if value.skips,row.local,row.chapter,row.locked == 0,localLowConfidenceManualOnly != false { return .manual }
+        if row.coversRange,row.end-row.start < minimum,value != .disabled { return .marker }
+        if value.skips,row.local,row.localConfidence < 0.85,row.locked == 0,localLowConfidenceManualOnly != false { return .manual }
         return value
     }
 }
 
 extension SponsorSegment {
     func sourceLabel(offline:Bool) -> String {
+        if let inferred { return inferred.rawValue }
         if chapter { return "章节识别" }
         if rule { return "UP 规则" }
         if local { return "本地" }

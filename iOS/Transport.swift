@@ -5546,6 +5546,7 @@ private final class StereoTap {
         }
         readLastPart(info,history:false)
         officialChapters = Chapter.normalized(info["view_points"].list,duration:duration)
+        resolveOnlineSponsor()
         chapters = extensionResult?.chapters(official:officialChapters,duration:duration) ?? officialChapters
         refreshHighlights()
         let data = info["subtitle"]
@@ -5767,7 +5768,74 @@ private final class StereoTap {
         } else { play() }
     }
     // A new part owns its own cursor, draft and request. Library edits only refresh local rows.
+    @ObservationIgnored private var sponsorInference = SponsorInference()
+    @ObservationIgnored private var sponsorInput:(target:SponsorDraftTarget,library:LocalSponsorLibrary)?
+    @ObservationIgnored private var sponsorAI:Task<Void,Never>?
+    @ObservationIgnored private var requestedSponsorAI = false
+    private func resetSponsorInference() {
+        sponsorAI?.cancel()
+        sponsorAI = nil
+        requestedSponsorAI = false
+        sponsorInput = nil
+        sponsorInference = SponsorInference()
+    }
+
+    func acceptSponsorOutline(_ outline:[VideoNoteOutline],for visit:VideoSummaryPolicy.Visit) {
+        guard !offline,!live,let library,!library.privacy.locked,
+              visit.owns(source,seat:seat.detail,scope:library.historyScope,loggedIn:library.account?.id),
+              sponsorConfig.localEnabled,sponsorConfig.localAutoDetectEnabled != false,
+              sponsorConfig.localDetectAiSummaryEnabled != false else { return }
+        sponsorAI?.cancel()
+        sponsorAI = nil
+        sponsorInference.outline = outline
+        resolveOnlineSponsor()
+    }
+
+    private func resolveOnlineSponsor() {
+        guard !offline,!live,let input = sponsorInput,input.target == draftTarget,let item = source,
+              historyScope == library?.historyScope,sponsorConfig.enabled else { return }
+        let config = sponsorConfig
+        let library = input.library
+        let visible = library.visible(remoteSegments,for:item,config:config)
+        var local = config.localEnabled ? library.query(item,duration:duration) : []
+        if visible.isEmpty,config.localEnabled,config.localAutoDetectEnabled != false {
+            let inferred = sponsorInference.rows(official:officialChapters,duration:duration,config:config)
+            local += library.visible(inferred,for:item,config:config)
+            requestSponsorOutline(item,target:input.target)
+        }
+        let next = SponsorResolution.segments(remote:visible,local:local,config:config,duration:duration)
+        if next != sponsorSegments || next.isEmpty { publishSponsorRows(next) }
+    }
+
+    private func requestSponsorOutline(_ item:Media,target:SponsorDraftTarget) {
+        guard !requestedSponsorAI,sponsorInference.outline == nil,sponsorConfig.localDetectAiSummaryEnabled != false,
+              let scope = historyScope,let library,!library.privacy.locked,library.account != nil,
+              !UserDefaults.standard.bool(forKey:"privateMode"),item.aid > 0,item.mid > 0,
+              item.kind == .video,item.episode == 0,!audioOnly else { return }
+        requestedSponsorAI = true
+        let token = iteration,config = sponsorConfig
+        sponsorAI = Task { @MainActor [weak self,weak library] in
+            func current() -> Bool {
+                guard let self,let library,!Task.isCancelled,!library.privacy.locked,
+                      !UserDefaults.standard.bool(forKey:"privateMode"),
+                      self.iteration == token,self.draftTarget == target,self.historyScope == scope,
+                      scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                      self.sponsorConfig == config,self.sponsorInference.outline == nil,
+                      !self.offline,!self.live,!self.audioOnly else { return false }
+                return true
+            }
+            do { try await Task.sleep(for:.milliseconds(900)) } catch { return }
+            guard current() else { return }
+            let fields = ["bvid":item.bv,"cid":String(item.cid),"up_mid":String(item.mid)]
+            guard let data = try? await Service.shared.scopedRequest(.getAiConclusion,fields,scope:scope,signed:true),
+                  current(),case .available(let value) = VideoSummaryPolicy.response(data) else { return }
+            self?.sponsorInference.outline = value.outline
+            self?.resolveOnlineSponsor()
+        }
+    }
+
     private func loadSponsorSegments(_ item: Media) {
+        resetSponsorInference()
         sponsorCursor = SponsorCursor()
         sponsorMemory = SponsorDraftMemory()
         remoteSegments = []
@@ -5780,7 +5848,8 @@ private final class StereoTap {
         let config = SponsorBlock.config()
         let changed = sponsorConfig != config
         sponsorConfig = config
-        if changed { sponsorCursor = SponsorCursor(); applySponsorMute() }
+        sponsorInput = nil
+        if changed { resetSponsorInference(); sponsorCursor = SponsorCursor(); applySponsorMute() }
         sponsorBehaviors = Dictionary(uniqueKeysWithValues:SponsorBlock.categories.map { ($0.key,config.behavior($0.key)) })
         sponsorMarker = nil
         sponsorTracks = []
@@ -5819,15 +5888,17 @@ private final class StereoTap {
                 guard !Task.isCancelled,self.iteration == token,self.draftTarget == context,self.offline,
                       self.localCopy?.id == cached.id,self.sponsorConfig == config else { return }
             } else {
-                let local = library.query(item,duration:self.duration)
-                let visible = library.visible(self.remoteSegments,for:item,config:config)
-                rows = SponsorResolution.segments(remote:visible,local:local,config:config,duration:self.duration)
+                self.sponsorInput = (context,library)
+                self.resolveOnlineSponsor()
+                return
             }
             self.publishSponsorRows(rows)
         }
     }
     private func publishSponsorRows(_ rows:[SponsorSegment]) {
         sponsorSegments = rows
+        if let sponsorMarker,!rows.contains(sponsorMarker) { self.sponsorMarker = nil }
+        if let lastSponsorSkip,!rows.contains(lastSponsorSkip) { dismissSponsorSkip() }
         let mode = sponsorConfig.markerMode ?? "all"
         sponsorTracks = rows.filter { mode == "all" || (mode == "sponsor" && $0.category == "sponsor") }
         if rows.isEmpty { sponsorCursor = SponsorCursor() }
@@ -6424,6 +6495,7 @@ private final class StereoTap {
         liveResolved = nil; liveQualities = []; liveQuality = 0; liveLine = 0; liveURLIndex = 0
         liveProbes = [:]; probingLive = false
         dismissSponsorSkip()
+        resetSponsorInference()
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorTracks = []; sponsorMarker = nil
         remoteSegments = []; sponsorMemory = SponsorDraftMemory(); sponsorCursor = SponsorCursor()
         applySponsorMute()
