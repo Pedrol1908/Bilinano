@@ -17250,5 +17250,181 @@ private func checkMobileReplyPaging701() throws {
 }
 try checkMobileReplyPaging701()
 
+do {
+    var old = PlaybackInterruption()
+    old.begin(playing:false,requested:true)
+    var next = PlaybackInterruption.replacement(interrupted:old.active)
+    check(next.active && !next.end(allowed:true) && !next.active,
+          "a new CID stays suppressed until the system ends the call, without inheriting auto-resume")
+    var handoff = PlaybackInterruption.replacement(interrupted:true)
+    handoff.begin(playing:true,requested:true)
+    check(!handoff.end(allowed:true),"duplicate system notices do not arm the replacement listener")
+    var idle = PlaybackInterruption.replacement(interrupted:false)
+    check(!idle.active && !idle.end(allowed:true),"normal handoff ignores stale recommendations")
+    old.cancelResume()
+    check(!old.end(allowed:true),"a subsequent remote pause cancels the original buffering intent")
+}
+
+do {
+    func speaker(_ change:Bool,_ prior:Bool,_ local:Bool,_ owned:Bool) -> Bool {
+        PlaybackAudioFocus.returnedToSpeaker(configurationChanged:change,hadReceiver:prior,nowLocal:local,owned:owned)
+    }
+    check(speaker(true,true,true,true) && !speaker(false,true,true,true) &&
+          !speaker(true,false,true,true) && !speaker(true,true,false,true) && !speaker(true,true,true,false),
+          "only the local owner pauses on an implicit receiver-to-speaker configuration change")
+}
+
+// AdaptiveDashTrackPolicyTest / VideoPlaybackUseCaseQualitySwitchTest.
+private func checkAdaptiveContinuations701() throws {
+    typealias Policy = AdaptiveVideoPolicy
+    let initial = Policy.Mode.automatic(cap:120,explicit:false)
+    let automatic = Policy.Mode.automatic(cap:120,explicit:true)
+    let locked = Policy.Mode.manual(80)
+    check(initial.active(automatic:false,segments:true) == .preset &&
+          initial.active(automatic:true,segments:false) == .preset &&
+          initial.active(automatic:true,segments:true) == initial,
+          "settings gate the automatic default independently from an in-player selection")
+    check(automatic.active(automatic:false,segments:false) == automatic &&
+          locked.active(automatic:true,segments:true) == locked,
+          "an explicit automatic or manual choice lasts for this playback")
+    check(automatic.request(current:64,saving:false) == 64 &&
+          automatic.request(current:127,saving:false) == 120 &&
+          automatic.request(current:80,saving:true) == 32 && locked.request(current:64,saving:true) == 80,
+          "automatic downgrade is not a lock and respects the current bandwidth cap")
+    guard let source = Media(Wire(["bvid":"BV1234567890","cid":101])),
+          let other = Media(Wire(["bvid":"BV1234567891","cid":103])) else {
+        throw Failure("分 P 样本创建失败")
+    }
+    let next = Policy.part(from:source,to:source,cid:102,known:true,current:32,
+        pendingPrevious:64,mode:automatic,language:"zh-CN")
+    check(next?.request.preferred == 64 && next?.mode.cap == 120 && next?.language == "zh-CN",
+          "a part transfer keeps committed tier, automatic ceiling and selected voice")
+    check(next?.effectiveRequest(saving:true).request == 32 &&
+          next?.effectiveRequest(saving:false).request == 64,
+          "new connection may limit an automatic same-BV transition")
+    let fixed = Policy.part(from:source,to:source,cid:102,known:true,current:80,
+        pendingPrevious:nil,mode:locked,language:"zh/CN")
+    check(fixed?.effectiveRequest(saving:true).request == 80 &&
+          fixed?.mode.locked == 80 && fixed?.language == "",
+          "manual tier is independent of the automatic saver and invalid language is dropped")
+    check(Policy.part(from:source,to:other,cid:103,known:true,current:80,
+                      pendingPrevious:nil,mode:locked,language:"en") == nil &&
+          Policy.part(from:source,to:source,cid:102,known:false,current:80,
+                      pendingPrevious:nil,mode:automatic,language:"en") == nil,
+          "no language, manual lock or automatic override leaks to an unrelated or unknown part")
+    let tracks:[[String:Any]] = [120,64,32].map {
+        ["id":$0,"baseUrl":"https://example.org/source-\($0).m4s","codecs":"avc1","bandwidth":$0*10_000,
+         "segment_base":["initialization":"0-599","index_range":"600-800"]]
+    }
+    let stream = try Streams(Wire(["dash":["video":tracks]]),available:[.avc])
+    let codecs = VideoCodecSession()
+    var policy = Policy()
+    let top = stream.select(120)
+    let ladder = Policy.ladder(stream,current:top,codecs:codecs,cap:120)
+    check(policy.restrictedTarget(ladder,current:top,cap:32,now:1)?.id == 32 &&
+          policy.restrictedTarget(ladder,current:top,cap:16,now:2) == nil,
+          "a saver transition respects the cap without inventing an inaccessible tier")
+    check(automatic.replacing(stream,current:64,saving:false,codecs:codecs)?.id == 64 &&
+          automatic.replacing(stream,current:80,saving:false,codecs:codecs)?.id == 64 &&
+          automatic.replacing(stream,current:64,saving:true,codecs:codecs)?.id == 32,
+          "language reload retains the automatic tier or selects a real lower track")
+    check(locked.replacing(stream,current:80,saving:false,codecs:codecs) == nil &&
+          Policy.Mode.manual(64).replacing(stream,current:64,saving:true,codecs:codecs)?.id == 64,
+          "language reload cannot silently replace an explicitly locked quality")
+    check(automatic.replacing(stream,current:125,saving:false,codecs:codecs) == nil,
+          "automatic reload cannot mix HDR with an SDR ladder")
+}
+try checkAdaptiveContinuations701()
+
+do {
+    let points = [0.0,0.9,1,15.5,15.5,99,99.5,100].map { at in
+        Chapter(start:max(at,10),end:110,seek:at,text:"章节",image:"")
+    }
+    check(PortraitProgressPolicy.chapterMarks(points,duration:100) == [0.01,0.155,0.99],
+          "portrait marks use original timestamps, deduplicate overlaps and suppress edge noise")
+    check(PortraitProgressPolicy.chapterMarks(points,duration:.nan).isEmpty &&
+          PortraitProgressPolicy.chapterMarks(points,duration:0).isEmpty,
+          "portrait chapter markers wait for a valid duration")
+    let scope = HistoryScope(primary:7,history:7)
+    let source = BulletWindow.Source(session:UUID(),key:"BVportrait#1",cid:1,offline:false,scope:scope)
+    var window = BulletWindow()
+    window.move(to:source,time:0,duration:720)
+    let first = window.next(now:0)!
+    check(window.densitySegment(source,index:1,now:0) == .pending && window.pending == first,
+          "reading a density segment never cancels the active danmaku request")
+    let row = Bullet(start:10,text:"服务端",id:"9")
+    window.accept(first,rows:[row],now:1)
+    _ = window.supplement([Bullet(start:5,text:"附加",id:"10")],for:source)
+    window.add(Bullet(start:6,text:"刚发送",id:"11",isSelf:true,localMID:7),for:source)
+    check(window.densitySegment(source,index:1,now:1) == .ready([row]),
+          "portrait density reuses the exact loaded segment and excludes supplements and echoes")
+    let otherScope = BulletWindow.Source(session:source.session,key:source.key,cid:1,offline:false,
+                                        scope:HistoryScope(primary:7,history:7))
+    let otherCID = BulletWindow.Source(session:source.session,key:source.key,cid:2,offline:false,scope:scope)
+    check(window.densitySegment(otherScope,index:1,now:1) == .missing &&
+          window.densitySegment(otherCID,index:1,now:1) == .missing,
+          "the same slot does not share rows across CIDs or login generations")
+    let second = window.next(now:1)!
+    window.accept(second,rows:nil,now:2)
+    check(window.densitySegment(source,index:2,now:16) == .cooldown &&
+          window.densitySegment(source,index:2,now:17) == .missing,
+          "density honors the timeline's network backoff")
+    let retry = window.next(now:17)!
+    window.accept(retry,rows:[],now:17)
+    check(window.densitySegment(source,index:2,now:18) == .ready([]),
+          "an empty server segment is a cache hit")
+    window.reset()
+    window.move(to:source,time:0,duration:720)
+    let denied = window.next(now:20)!
+    window.accept(denied,rows:nil,now:21,stop:true)
+    check(window.densitySegment(source,index:1,now:22) == .blocked,
+          "a stopped danmaku window forbids fallback requests")
+}
+
+// video-bookmarks.bpx.js / onQuickBookmark and saveVideoRecord.
+// These fixtures exercise queued changes without file or network access.
+private func checkBookmarkRevisions701() throws {
+    typealias P = VideoBookmarkPolicy
+    let bv = "BV1234567890"
+    let first = UUID(),second = UUID()
+    var old = P.Record(bvid:bv,title:"示例",now:1)
+    let item = try old.add(time:"12",tag:"重点",note:"初稿",now:2)
+    var latest = old
+    _ = try latest.edit(id:item.id,time:"13",tag:"灵感",note:"已修改",now:3)
+    check(P.canOpen(item,in:old,presented:first,current:first) &&
+          !P.canOpen(item,in:latest,presented:first,current:second) &&
+          !P.canOpen(item,in:latest,presented:second,current:second),
+          "a stale menu cannot acquire a new revision or overwrite a newer item with the same ID")
+    let stale = P.Change.replace(old,expected:first)
+    check((try? stale.apply(to:latest,revision:second)) == nil &&
+          (try? stale.apply(to:nil,revision:second)) == nil,
+          "old drafts cannot overwrite another edit or resurrect deleted bookmarks")
+    var cleared = old
+    cleared.clear(now:4)
+    let remove = P.Change.replace(cleared,expected:first)
+    check((try? remove.apply(to:latest,revision:second)) == nil &&
+          (try? remove.apply(to:old,revision:first))?.record.items.isEmpty == true,
+          "clearing only applies to the exact revision that was confirmed")
+    let initial = P.Change.replace(old,expected:nil)
+    check((try? initial.apply(to:nil,revision:nil))?.record == old &&
+          (try? initial.apply(to:nil,revision:second)) == nil,
+          "a pristine archive differs from a later empty generation")
+    let context = P.Record(bvid:bv,title:"同一稿件",url:"https://www.bilibili.com/video/"+bv+"?p=2",now:8)
+    let mark = P.Change.quick(context,positionMS:15_999,tag:"踩坑")
+    let next = try mark.apply(to:latest,revision:second,now:9)
+    check(next.record.items.count == 1 && next.record.items.first?.timeSec == 15 &&
+          next.record.items.first?.note == "已修改" && next.record.items.first?.tag == "灵感" &&
+          next.record.markdown().contains("?p=2&t=15") && next.notice != nil,
+          "queued marking uses captured part and timestamp but preserves the latest edited text and tag")
+    let extra = P.Change.quick(context,positionMS:18_000,tag:"待复盘")
+    let final = try extra.apply(to:next.record,revision:UUID(),now:10)
+    check(final.record.items.map(\.timeSec) == [15,18] &&
+          P.updatedIndex([],saving:final.record).first?.count == 2,
+          "quick marks over two seconds apart remain distinct and update the same BV index")
+    check((try? mark.apply(to:P.Record(bvid:"BV1234567899"),revision:first)) == nil,
+          "never merge a queued mark with a different video")
+}
+try checkBookmarkRevisions701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

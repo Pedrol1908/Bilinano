@@ -341,8 +341,8 @@ private struct SurfaceQualityMenu:View {
                         engine.selectQuality(row,pair:pair)
                         reveal()
                     } label: {
-                        if engine.quality == row.id { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
-                        else { Text(row.title) }
+                        if engine.qualitySelected(row) { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
+                        else { Text(engine.qualityActionTitle(row)) }
                     }.disabled(!row.available)
                 }
             } label: {

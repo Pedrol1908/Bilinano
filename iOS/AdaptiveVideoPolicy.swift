@@ -3,6 +3,60 @@
 import Foundation
 
 struct AdaptiveVideoPolicy:Sendable {
+    // A representation is a transient result. Do not confuse the bitrate
+    // we switched to under load with a tier explicitly picked by the user.
+    struct MissingVoice:LocalizedError {
+        var errorDescription:String? { "没有取得所选配音，原音轨已保留" }
+    }
+    enum Mode:Equatable,Sendable {
+        case preset
+        case manual(Int)
+        case automatic(cap:Int,explicit:Bool)
+        var locked:Int? {
+            if case .manual(let id) = self { return id }
+            return nil
+        }
+        var cap:Int? {
+            if case .automatic(let value,_) = self,value > 0 { return value }
+            return nil
+        }
+        func active(automatic:Bool,segments:Bool) -> Self {
+            if case .automatic(_,let explicit) = self,!explicit && !(automatic && segments) { return .preset }
+            return self
+        }
+        func request(current:Int,saving:Bool) -> Int {
+            if let locked { return locked }
+            let actual = current > 0 ? current : 80
+            guard let cap else { return actual }
+            return min(actual,saving ? min(32,cap) : cap)
+        }
+        func replacing(_ streams:Streams,current:Int,saving:Bool,codecs:VideoCodecSession) -> Streams.Track? {
+            let target = request(current:current,saving:saving)
+            if locked != nil { return codecs.exact(streams,target) }
+            guard cap != nil,streams.isDash else { return codecs.select(streams,target) }
+            let supported = streams.choices.compactMap { codecs.exact(streams,$0.id) }
+            // Keep the presently visible tier on language changes, even if
+            // the session may subsequently step back up to its original cap.
+            let limit = saving ? min(32,cap ?? target) : cap ?? target
+            let compatible = supported.filter { $0.id <= limit && AdaptiveVideoPolicy.sameRange(current,$0.id) }
+            return compatible.first { $0.id <= target } ?? compatible.last
+        }
+    }
+    struct Part:Sendable {
+        let request:PlaybackQualityMode
+        let mode:Mode
+        let language:String
+        func effectiveRequest(saving:Bool) -> PlaybackQualityMode {
+            guard saving,mode.cap != nil else { return request }
+            return PlaybackQualityMode(preferred:request.preferred,automatic:false,saving:true,continuingPart:true)
+        }
+    }
+    static func part(from source:Media,to target:Media,cid:Int,known:Bool,current:Int,
+                     pendingPrevious:Int?,mode:Mode,language:String) -> Part? {
+        guard let part = PlaybackQualityMode.part(from:source,to:target,cid:cid,known:known,
+                                                   current:current,pendingPrevious:pendingPrevious) else { return nil }
+        return Part(request:part,mode:mode,language:Translation.valid(language) ? language : "")
+    }
     private static func sameRange(_ a:Int,_ b:Int) -> Bool {
         // HDR, Dolby Vision and HDR Vivid are distinct output modes. Keep
         // each isolated, including when both representations decode as HEVC.
@@ -69,6 +123,19 @@ struct AdaptiveVideoPolicy:Sendable {
         stalled = Evidence()
         slow = Evidence()
         fast = Evidence()
+    }
+
+    // A data-saver cap is a limit, not a measurement of available
+    // throughput. Leaving the restricted path still observes upgrade delay.
+    mutating func restrictedTarget(_ tracks:[Streams.Track],current:Streams.Track,cap:Int,now:Double) -> Streams.Track? {
+        guard cap > 0,current.id > cap,now.isFinite,now >= 0,tracks.contains(current),
+              let family = VideoCodec.family(current.codec) else { return nil }
+        let target = tracks.filter {
+            $0.id > 0 && $0.id <= cap && $0.bandwidth > 0 && $0.hasDashByteRanges &&
+                VideoCodec.family($0.codec) == family && Self.sameRange($0.id,current.id)
+        }.max { a,b in a.id != b.id ? a.id < b.id : a.bandwidth < b.bandwidth }
+        if target != nil { decision = now; interrupt() }
+        return target
     }
 
     // Supply a monotonic timestamp and recent video-only throughput in

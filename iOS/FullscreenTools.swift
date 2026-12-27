@@ -334,7 +334,7 @@ import SwiftUI
             if !qualities.isEmpty,!engine.dlna.active,!engine.dlna.busy {
                 let pair = engine.logPair
                 result.append(UIMenu(title:"清晰度",children:qualities.map { row in
-                    let selected = engine.quality == row.id
+                    let selected = engine.qualitySelected(row)
                     let entry = action(engine.qualityActionTitle(row),checked:selected) { $0.selectQuality(row,pair:pair) }
                     if !row.available { entry.attributes.insert(.disabled) }
                     return entry

@@ -66,6 +66,17 @@ enum PortraitProgressPolicy {
         guard duration.isFinite,duration > 0 else { return 0 }
         return clamped(seconds,duration:duration)/duration
     }
+    // VideoProgressBar uses the original fromMs, not the overlap-clipped
+    // ribbon boundary. Edge markers would obscure the start/end of the track.
+    static func chapterMarks(_ chapters:[Chapter],duration:Double) -> [Double] {
+        guard duration.isFinite,duration > 0 else { return [] }
+        var seen = Set<Double>()
+        return chapters.compactMap { chapter in
+            let position = chapter.seek / duration
+            guard (0.01...0.99).contains(position),seen.insert(position).inserted else { return nil }
+            return position
+        }
+    }
     static func holding(_ pending:Double?,clock:Double) -> Bool {
         guard let pending,pending.isFinite,pending >= 0 else { return false }
         return !clock.isFinite || abs(pending-clock) > 0.5

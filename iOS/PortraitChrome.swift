@@ -303,8 +303,8 @@ struct PortraitChrome:View {
                               selectableQuality else { return }
                         engine.selectQuality(row,pair:pair)
                     } label: {
-                        if row.id == engine.quality { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
-                        else { Text(row.title) }
+                        if engine.qualitySelected(row) { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
+                        else { Text(engine.qualityActionTitle(row)) }
                     }.disabled(!row.available)
                 }
             } label: {

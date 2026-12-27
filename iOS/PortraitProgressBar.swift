@@ -4,11 +4,19 @@ import SwiftUI
 import AVFoundation
 import UIKit
 
-private struct PortraitTrackOwner:Equatable {
+private struct PortraitShotOwner:Equatable {
     let page:String
     let source:String
+    let aid,cid:Int
     let scope:HistoryScope
     let item:ObjectIdentifier
+    let captions:UUID
+    let pair:UUID?
+    let offline:Bool
+}
+
+private struct PortraitTrackOwner:Equatable {
+    let media:PortraitShotOwner
     let revision:UInt
     let width:Double
     let duration:Double
@@ -104,6 +112,7 @@ private struct PortraitTrackPreview:View {
     let aspect:Double?
     let size:PortraitProgressPolicy.Preview?
     let text:String
+    let chapter:String?
     let layout:PortraitProgressPolicy.Layout
     let trackWidth,center,top:Double
     let tilt:Double
@@ -120,18 +129,25 @@ private struct PortraitTrackPreview:View {
         let compact = image != nil && size != nil
         let width = min(trackWidth,compact ? (size?.width ?? 0) : layout.font*9.5)
         let x = PortraitProgressPolicy.left(x:center,width:trackWidth,bubble:width)
-        let y = compact ? (size?.offset ?? layout.bubbleY) : layout.bubbleY
+        let extra = !compact && chapter != nil ? layout.font : 0
+        let y = compact ? (size?.offset ?? layout.bubbleY) : layout.bubbleY-extra
         ZStack(alignment:.bottom) {
             if let image,let size {
                 Image(decorative:image,scale:1).resizable().scaledToFill()
                     .frame(width:width,height:size.height).clipped()
             }
-            Text(verbatim:text)
-                .font(.system(size:compact ? layout.font*0.72 : layout.font,weight:.semibold,design:.rounded))
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
-                .padding(.horizontal,compact ? 4 : layout.paddingX).padding(.vertical,layout.paddingY)
-                .frame(width:width).foregroundStyle(.white)
-                .background(.black.opacity(compact ? 0.68 : 0.82))
+            VStack(spacing:2) {
+                if let chapter {
+                    Text(verbatim:chapter).font(.system(size:layout.font*0.72,weight:.medium))
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                Text(verbatim:text)
+                    .font(.system(size:compact ? layout.font*0.72 : layout.font,weight:.semibold,design:.rounded))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+            }
+            .padding(.horizontal,compact ? 4 : layout.paddingX).padding(.vertical,layout.paddingY)
+            .frame(width:width).foregroundStyle(.white)
+            .background(.black.opacity(compact ? 0.68 : 0.82))
         }
         .clipShape(.rect(cornerRadius:layout.bubbleCorner))
         .rotationEffect(.degrees(reduceMotion ? 0 : tilt),anchor:.bottom)
@@ -215,13 +231,14 @@ struct PortraitProgressBar:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("playerRelativeDrag") private var relative = false
     @AppStorage("playerShowShots") private var showShots = true
+    @AppStorage("chapterPosition") private var chapterPosition = 1
     @AppStorage("playerGlass") private var glass = true
     @AppStorage("reduceMotion") private var steady = false
     @AppStorage(OfficialVibration.master) private var haptics = true
     @State private var drag:Policy.Drag?
     @State private var owner:PortraitTrackOwner?
     @State private var shots:PlayerShots?
-    @State private var loadedKey:String?
+    @State private var loadedKey:PortraitShotOwner?
     @State private var tilt:Double = 0
     @State private var movement:UInt = 0
     @State private var pending:Double?
@@ -239,8 +256,10 @@ struct PortraitProgressBar:View {
     }
     private func identity(_ width:Double) -> PortraitTrackOwner? {
         guard visible,width > 1,let item = engine.player.currentItem,let source = engine.source else { return nil }
-        return PortraitTrackOwner(page:row.key,source:source.key,scope:library.historyScope,
-                                  item:ObjectIdentifier(item),revision:engine.seekRevision,width:width,duration:engine.duration)
+        let media = PortraitShotOwner(page:row.key,source:source.key,aid:source.aid,cid:source.cid,
+            scope:library.historyScope,item:ObjectIdentifier(item),captions:engine.subtitles.identity,
+            pair:engine.logPair,offline:engine.offline)
+        return PortraitTrackOwner(media:media,revision:engine.seekRevision,width:width,duration:engine.duration)
     }
     private var time:Double {
         if let drag { return drag.target }
@@ -296,24 +315,25 @@ struct PortraitProgressBar:View {
         case .cancel: clearDrag()
         }
     }
-    private func loadShots(for key:String?) async {
-        guard let key,loadedKey != key,visible,showShots,!engine.offline,let source = engine.source,
-              source.bv.hasPrefix("BV"),source.cid > 0,source.key == key else { return }
-        let scope = library.historyScope
+    private func loadShots(for snapshot:PortraitTrackOwner?) async {
+        guard let snapshot,loadedKey != snapshot.media,showShots,!engine.offline,
+              !Task.isCancelled,owner == snapshot,identity(snapshot.width) == snapshot,
+              let source = engine.source,source.bv.hasPrefix("BV"),source.cid > 0 else { return }
         let fields = ["bvid":source.bv,"cid":String(source.cid),"index":"1"]
         guard let data = try? await Service.shared.request(.getVideoshot,fields),!Task.isCancelled,
-              visible,scope == library.historyScope,engine.source?.key == key else { return }
+              showShots,owner == snapshot,identity(snapshot.width) == snapshot else { return }
         shots = PlayerShots(data,duration:engine.duration)
-        loadedKey = key
+        loadedKey = snapshot.media
     }
     private func preview(_ value:Policy.Drag,at x:Double,top:Double,size:CGSize,layout:Policy.Layout) -> some View {
-        let frame = showShots && engine.source?.key == loadedKey ? shots?.frame(at:value.target) : nil
+        let frame = showShots && !engine.offline && owner?.media == loadedKey ? shots?.frame(at:value.target) : nil
         let natural = frame.map { Double($0.width)/Double($0.height) } ?? 16.0/9
         let aspect = engine.videoPresentationAspect ?? natural
         let metrics = Policy.preview(width:size.width,height:size.height,aspect:aspect)
         let delta = Int((value.target-value.origin).rounded())
         let text = Format.clock(Int(value.target)) + "  " + (delta > 0 ? "+" : "") + String(delta) + " 秒"
-        return PortraitTrackPreview(frame:frame,aspect:aspect,size:metrics,text:text,layout:layout,
+        let chapter = ChapterBar.current(at:value.target,chapters:engine.chapters)?.text
+        return PortraitTrackPreview(frame:frame,aspect:aspect,size:metrics,text:text,chapter:chapter,layout:layout,
                                     trackWidth:value.width,center:x,top:top,tilt:tilt)
     }
     private func track(_ snapshot:PortraitTrackOwner,layout:Policy.Layout) -> some View {
@@ -323,6 +343,9 @@ struct PortraitProgressBar:View {
         let buffer = width * Policy.fraction(engine.bufferedTo,duration:snapshot.duration)
         let thumb = min(layout.thumb,width)
         let shape = RoundedRectangle(cornerRadius:layout.corner)
+        let marks = chapterPosition == 0 ? [] : Policy.chapterMarks(engine.chapters,duration:snapshot.duration)
+        let chapter = ChapterBar.current(at:time,chapters:engine.chapters)?.text
+        let spoken = Format.clock(Int(time))+" / "+Format.clock(Int(snapshot.duration))+(chapter.map { "，"+$0 } ?? "")
         return ZStack(alignment:.leading) {
             if let heat {
                 PortraitHeatRidge(heat:heat,duration:snapshot.duration,thickness:bar)
@@ -331,6 +354,16 @@ struct PortraitProgressBar:View {
             shape.fill(.white.opacity(0.3)).frame(width:width,height:bar)
             shape.fill(.white.opacity(0.55)).frame(width:buffer,height:bar)
             shape.fill(.white.opacity(0.9)).frame(width:x,height:bar)
+            if !marks.isEmpty {
+                Canvas { context,size in
+                    for mark in marks {
+                        let rect = CGRect(x:size.width*mark-1,y:0,width:2,height:size.height)
+                        context.fill(Path(rect),with:.color(.black.opacity(0.75)))
+                    }
+                }
+                .frame(width:width,height:bar)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
             if drag != nil {
                 Circle().fill(.white.opacity(glass ? 0.85 : 1))
                     .frame(width:thumb,height:thumb)
@@ -344,7 +377,7 @@ struct PortraitProgressBar:View {
         .animation(steady || reduceMotion ? nil : .easeOut(duration:0.14),value:drag != nil)
         .accessibilityElement(children:.ignore)
         .accessibilityLabel("竖屏播放进度")
-        .accessibilityValue(Text(Format.clock(Int(time))+" / "+Format.clock(Int(snapshot.duration))))
+        .accessibilityValue(Text(verbatim:spoken))
         .accessibilityAdjustableAction { direction in
             guard !scrubbing else { return }
             commit(time + (direction == .increment ? 10 : -10),for:snapshot)
@@ -375,7 +408,7 @@ struct PortraitProgressBar:View {
                 if next == nil || pendingRevision != next?.revision { clearPending() }
             }
         }
-        .task(id:showShots ? owner?.source : nil) { await loadShots(for:owner?.source) }
+        .task(id:showShots ? owner : nil) { await loadShots(for:owner) }
         .task(id:movement) {
             guard tilt != 0 else { return }
             do { try await Task.sleep(for:.milliseconds(85)) } catch { return }

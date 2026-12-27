@@ -451,7 +451,7 @@ private final class StereoTap {
     }
     func beginPicture(_ controller:AVPlayerViewController,delegate:NativePlayer.Coordinator) {
         guard controller === display,controller.player === player,player.currentItem != nil,
-              validPictureOwner,let library else { return }
+              pictureLaunch != nil,!inPictureInPicture,let library else { return }
         discardWindowPause()
         if let previous = library.pictureOwner,previous.delegate.engine !== self {
             previous.delegate.engine.stop()
@@ -548,19 +548,42 @@ private final class StereoTap {
     var qualityMenu:[Streams.QualityOption] {
         guard let streams,let library,owner == library.account?.id,!library.privacy.locked,
               !offline,!live,!compatible,!usingProjection,!checkingMP4,!audioOnly else { return [] }
-        return streams.qualityMenu(codecs:codecs,loggedIn:library.account != nil,vip:library.account?.activeVIP)
+        var options = streams.qualityMenu(codecs:codecs,loggedIn:library.account != nil,vip:library.account?.activeVIP)
+        if automaticMenuCap != nil {
+            options.insert(.init(id:0,response:streams.response,name:"自动（本次播放）",reason:nil),at:0)
+        }
+        return options
+    }
+    func qualitySelected(_ row:Streams.QualityOption) -> Bool {
+        row.response == streams?.response && row.id == (hasAdaptiveChoices ? 0 : quality)
     }
     func selectQuality(_ item:Streams.QualityOption,pair:UUID?) {
-        guard let pair,pair == logPair,item.available,streams?.response == item.response,
-              let library,historyScope == library.historyScope,qualityMenu.contains(item) else { return }
+        guard let pair,pair == logPair,item.available,streams?.response == item.response,!interruption.active,
+              let library,library.activeVideo === self,historyScope == library.historyScope,
+              !library.showLogin,qualityMenu.contains(item) else { return }
+        if item.id == 0 {
+            guard ready,!busy,!controlsLocked,!dlna.busy,!dlna.active,!storySwitching,
+                  !changingLanguage,storyPrompt == nil,canStartTrackChange,error == nil,
+                  let cap = automaticMenuCap else { return }
+            if !hasAdaptiveChoices || effectiveVideoMode != .automatic(cap:cap,explicit:true) ||
+               automaticVideo?.rejected.isEmpty == false {
+                // A one-video opt-in does not change either global setting.
+                setVideoMode(.automatic(cap:cap,explicit:true))
+                weakOffer = nil
+                initialQualityCheck = nil
+            }
+            showFeedback(.message("本次播放按网络和缓冲自动调整画质","checkmark.circle"))
+            return
+        }
         if item.id == quality {
             guard ready,!busy,!controlsLocked,!dlna.busy,!dlna.active,!storySwitching,
                   !changingLanguage,storyPrompt == nil else { return }
-            if qualitySwitch.pending != nil {
+            if !canStartTrackChange {
                 showFeedback(.message("正在切换清晰度","clock"))
             } else {
                 let automatic = hasAdaptiveChoices
-                automaticVideo = nil
+                setVideoMode(.manual(item.id))
+                initialQualityCheck = nil
                 showFeedback(.message(automatic ? "本次播放已锁定当前清晰度" : "已是当前清晰度","checkmark.circle"))
             }
             return
@@ -1107,15 +1130,16 @@ private final class StereoTap {
         let track = next.select(streams,quality)
         guard track.id == quality,VideoCodec.family(track.codec) == codec else { return }
         samplePosition()
-        let resume = requestedPlay || player.rate > 0 || buffering
+        let resume = trackChangePlayIntent
         let position = clock
         if previousCodecs == nil { previousCodecs = codecs }
-        automaticVideo = nil
+        automaticVideo?.interrupt()
         pendingCodec = codec
         codecs = next
         codecHint = nil
         recovery = SourceRecovery()
         qualitySwitch.begin(from:currentVideo ?? track,to:track,position:position,autoplay:resume)
+        pendingManualQuality = qualitySwitch.pending?.id
         install(track:track,streams:streams,jump:position,autoplay:resume)
     }
     private(set) var currentAudio:Streams.Sound?
@@ -1149,6 +1173,7 @@ private final class StereoTap {
     var codecName:String? { currentVideo.flatMap { VideoCodec.family($0.codec)?.title } ?? localCopy?.resources?.codecLabel }
     var audioName:String? { currentAudio?.label ?? localCopy?.resources?.audioLabel }
     private var cdnHealth = PlaybackCDNHealth()
+    @ObservationIgnored private var chosenMirrors:(video:URL,audio:URL?)?
     @ObservationIgnored private var choosingCDN:UUID?
     private var playbackCDN:PlaybackCDN? {
         guard ready,!busy,!audioOnly,!offline,!live,!compatible,!checkingMP4,!usingProjection,
@@ -1279,8 +1304,14 @@ private final class StereoTap {
     }
 
     private var canStartTrackChange:Bool {
+        !interruption.active && displacedIntent == nil &&
         !requestingPicture && !inPictureInPicture && choosingCDN == nil && pendingSeek == nil && audioSeek == nil &&
         qualitySwitch.pending == nil && audioSwitch.pending == nil
+    }
+    private var trackChangePlayIntent:Bool {
+        !interruption.active && displacedIntent == nil &&
+            PlaybackCDN.resume(paused:player.timeControlStatus == .paused,requested:requestedPlay,
+                               running:player.rate > 0,buffering:buffering)
     }
     private var canReplaceCDN:Bool {
         canStartTrackChange &&
@@ -1314,7 +1345,8 @@ private final class StereoTap {
                                              requested:self.requestedPlay,running:self.player.rate > 0,buffering:self.buffering)
             // An explicit route wins over a later automatic representation
             // change, which would rebuild both lists from the response.
-            self.automaticVideo = nil
+            self.chosenMirrors = (video,change.audio.first)
+            if self.effectiveVideoMode.locked == nil { self.setVideoMode(.preset) }
             self.videoHosts = change.video
             self.audioHosts = change.audio
             self.warmSound = nil
@@ -1631,77 +1663,126 @@ private final class StereoTap {
     private(set) var highlights:[Double] = []
     private(set) var jumpSuggestion:NextHighlight?
     @ObservationIgnored private var suggestionTimer:Task<Void,Never>?
+    // PortraitPageSupplement. Keep one successful curve in the current transport,
+    // separate from whether the current host is displaying it.
+    @ObservationIgnored private var heatCache:(key:String,scope:HistoryScope,curve:ProgressHeat,density:BulletWindow.Source?)?
+    @ObservationIgnored private var heatOperation = UUID()
     var heatKey:String {
         guard ready,!audioOnly,!live,!storySwitching,let item = source,
               item.cid > 0,duration.isFinite,duration > 0,duration <= 86400 else { return "" }
-        return "\(iteration)-\(item.key)-\(offline)"
+        return "\(iteration)-\(item.key)-\(item.bv)-\(item.aid)-\(offline || localCopy != nil)"
     }
     private func refreshHighlights() {
         highlights = heat?.peaks(duration:duration,chapters:chapters) ?? []
     }
-    func loadHeat(_ key:String) async {
+    private func canReadDensity(_ identity:BulletWindow.Source) -> Bool {
+        identity == permittedBulletSource && !(bulletWindow.source == identity && bulletWindow.stopped)
+    }
+    func loadHeat(_ key:String,portraitOwner:(@MainActor @Sendable () -> Bool)? = nil) async {
+        // A detail task may finish while this player is on loan to the pager.
+        // Neither host may invalidate the next owner's load, even on disable.
+        guard !Task.isCancelled,portraitOwner?() ?? !portraitPager,
+              key.isEmpty || key == heatKey else { return }
+        let operation = UUID()
+        heatOperation = operation
+        if !key.isEmpty,let cached = heatCache,cached.key == key,
+           cached.scope == historyScope,cached.scope == library?.historyScope,
+           cached.density.map({ canReadDensity($0) }) ?? true {
+            heat = cached.curve
+            refreshHighlights()
+            return
+        }
+        if let jumpSuggestion,highlights.contains(jumpSuggestion.time) { clearJumpSuggestion() }
         heat = nil
         highlights = []
-        guard !key.isEmpty,key == heatKey,let item = source else { return }
+        guard !key.isEmpty,let item = source,let scope = historyScope,scope == library?.historyScope else { return }
+        heatCache = nil
         #if DEBUG && targetEnvironment(simulator)
         if testingMedia || BranchPreview.enabled { return }
         #endif
+        let current:@MainActor @Sendable () -> Bool = { [weak self] in
+            guard let self,!Task.isCancelled,self.heatOperation == operation,key == self.heatKey,
+                  self.historyScope == scope,self.library?.historyScope == scope else { return false }
+            return portraitOwner?() ?? !self.portraitPager
+        }
         let total = duration
         let copy = localCopy
         guard !offline || copy != nil else { return }
         // Give the player and its current segment priority.
         do { try await Task.sleep(for:.milliseconds(750)) } catch { return }
-        guard !Task.isCancelled,key == heatKey,historyScope == library?.historyScope else { return }
+        guard current() else { return }
         var result:ProgressHeat?
-        if !offline {
+        var densitySource:BulletWindow.Source?
+        var complete = true
+        if !offline,copy == nil {
             do { result = try await Service.shared.progressHeat(item,duration:total) }
             catch { if Danmaku.stopRequests(error) { return } }
         }
-        guard !Task.isCancelled,key == heatKey,historyScope == library?.historyScope else { return }
+        guard current() else { return }
         if result == nil {
-            guard let identity = bulletSource,identity.cid == item.cid,
-                  bulletRestriction?.source != identity else { return }
+            guard let identity = bulletSource,identity.cid == item.cid,canReadDensity(identity) else { return }
+            densitySource = identity
             do {
-                result = try await Self.density(identity,duration:total,local:copy) { [weak self] in
-                    guard let self,key == self.heatKey,identity == self.bulletSource else { return false }
-                    return self.bulletRestriction?.source != identity
+                (result,complete) = try await Self.density(identity,duration:total,local:copy) { [weak self] section in
+                    guard let self,current(),self.canReadDensity(identity) else { return .blocked }
+                    return self.bulletWindow.densitySegment(identity,index:section,now:ProcessInfo.processInfo.systemUptime)
                 }
             } catch {
-                if !Task.isCancelled,!identity.offline,key == heatKey {
+                if current(),!identity.offline,canReadDensity(identity) {
                     noteBulletRefusal(error,target:identity)
                 }
                 return
             }
+            guard canReadDensity(identity) else { return }
         }
-        guard !Task.isCancelled,key == heatKey,historyScope == library?.historyScope else { return }
+        guard current(),let result else { return }
+        if complete { heatCache = (key,scope,result,densitySource) }
         heat = result
         refreshHighlights()
     }
     private nonisolated static func density(_ target:BulletWindow.Source,duration:Double,local:SavedVideo?,
-                                           current:@MainActor @Sendable () -> Bool) async throws -> ProgressHeat? {
-        guard var bins = DanmakuDensity(duration:duration) else { return nil }
+        segment:@MainActor @Sendable (Int) -> BulletWindow.DensitySegment) async throws -> (ProgressHeat?,Bool) {
+        guard var bins = DanmakuDensity(duration:duration) else { return (nil,false) }
         let count = CacheInventory.count(duration:Int(ceil(duration)))
+        var complete = true
         // Reduce each segment immediately so long videos don't retain every comment.
         for section in 1...count {
-            guard !Task.isCancelled,await current() else { return nil }
-            let rows:[Bullet]
-            do {
-                if let local {
-                    rows = try await CacheTransfer.bullets(local,segment:section)
-                } else {
-                    guard !target.offline,let scope = target.scope else { return nil }
-                    let data = try await Service.shared.segment(cid:target.cid,number:section,scope:scope,requireWeights:false)
-                    rows = try Danmaku.parseOnline(data)
-                }
-            } catch {
-                if Task.isCancelled { return nil }
-                if Danmaku.stopRequests(error) { throw error }
-                continue
+            try Task.checkCancellation()
+            var existing = await segment(section)
+            // Let the active timeline finish its own request. A timeout is a
+            // temporary gap, never permission for a duplicate or a cache hit.
+            for _ in 0..<20 {
+                guard case .pending = existing else { break }
+                try await Task.sleep(for:.milliseconds(100))
+                existing = await segment(section)
             }
-            guard !Task.isCancelled,await current() else { return nil }
+            let rows:[Bullet]
+            switch existing {
+            case .blocked: return (nil,false)
+            case .pending,.cooldown: complete = false; continue
+            case .ready(let cached): rows = cached
+            case .missing:
+                do {
+                    try Task.checkCancellation()
+                    if let local {
+                        rows = try await CacheTransfer.bullets(local,segment:section)
+                    } else {
+                        guard !target.offline,let scope = target.scope else { return (nil,false) }
+                        let data = try await Service.shared.segment(cid:target.cid,number:section,scope:scope,requireWeights:false)
+                        try Task.checkCancellation()
+                        rows = try Danmaku.parseOnline(data)
+                    }
+                } catch {
+                    try Task.checkCancellation()
+                    if Danmaku.stopRequests(error) { throw error }
+                    complete = false
+                    continue
+                }
+            }
+            try Task.checkCancellation()
             for row in rows { bins.add(row.start) }
         }
-        return bins.heat
+        return (bins.heat,complete)
     }
     private func clearJumpSuggestion() {
         suggestionTimer?.cancel()
@@ -2152,13 +2233,30 @@ private final class StereoTap {
             cellular:path.usesInterfaceType(.cellular),expensive:path.isExpensive,constrained:path.isConstrained)
     }
 
-    private func partQuality(_ target:Media,cid:Int?,library:Library) -> PlaybackQualityMode? {
+    private nonisolated static func partStreams(_ item:Media,quality:Int,language:String,
+                                                 preference:TrackPreference,discovering:Bool,
+                                                 revision:Int) async throws -> Streams {
+        try Task.checkCancellation()
+        guard await Service.shared.playbackRevision == revision else { throw CancellationError() }
+        do {
+            return try await Service.shared.streams(for:item,quality:quality,language:language,
+                preference:preference,discovering:discovering)
+        } catch is AdaptiveVideoPolicy.MissingVoice where !language.isEmpty {
+            // Only the local missing-language result permits one fallback.
+            // Access, login, region and network failures still propagate.
+            try Task.checkCancellation()
+            guard await Service.shared.playbackRevision == revision else { throw CancellationError() }
+            return try await Service.shared.streams(for:item,quality:quality,preference:preference,discovering:discovering)
+        }
+    }
+    private func partQuality(_ target:Media,cid:Int?,library:Library) -> AdaptiveVideoPolicy.Part? {
         guard let source,let cid,historyScope == library.historyScope,owner == library.account?.id,
               !library.privacy.locked,!offline,!audioOnly,!live,!portraitPager,!usingProjection,
               !dlna.active,!dlna.busy,!compatible,!checkingMP4,!storySwitching,error == nil,
               streams?.isDash == true,let currentVideo,ready || qualitySwitch.pending != nil else { return nil }
-        return PlaybackQualityMode.part(from:source,to:target,cid:cid,known:parts.contains { $0.id == cid },
-                                        current:currentVideo.id,pendingPrevious:qualitySwitch.pending?.previous.id)
+        return AdaptiveVideoPolicy.part(from:source,to:target,cid:cid,known:parts.contains { $0.id == cid },
+            current:currentVideo.id,pendingPrevious:qualitySwitch.pending?.previous.id,
+            mode:effectiveVideoMode,language:language)
     }
     private func preheatIntent() -> (key:NextContinuation.Key,target:Media)? {
         let prefs = UserDefaults.standard
@@ -2188,7 +2286,8 @@ private final class StereoTap {
         guard let target = NextContinuation.target(source:source,action:plan,entries:entries,queued:queued),
               !library.stored.contains(where:{ $0.id == target.key }) else { return nil }
         // Ordinary continuation preheating is already Wi-Fi only.
-        let qualityMode = partQuality(target,cid:target.cid,library:library) ??
+        let qualityMode = partQuality(target,cid:target.cid,library:library)?.effectiveRequest(
+            saving:PlaybackQualityMode.saver(prefs).active(cellular:false)) ??
             PlaybackQualityMode.read(prefs,portrait:false,cellular:false)
         let key = NextContinuation.Key(scope:scope,source:source.key,target:target.key,
             quality:qualityMode.key,preference:.saved(prefs),speed:rate,saving:qualityMode.saving,
@@ -3304,8 +3403,8 @@ private final class StereoTap {
             MainActor.assumeIsolated {
                 guard let self,self.iteration == token else { return }
                 let output = AVAudioSession.sharedInstance()
+                let prior = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
                 if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                    let prior = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
                     let current = Self.bluetoothRoute(output.currentRoute)
                     let pair = self.failurePair
                     let previous = self.bluetoothHistory.removed(prior.map { Self.bluetoothRoute($0) },
@@ -3313,6 +3412,14 @@ private final class StereoTap {
                     if previous != .call || current != .media {
                         self.lostAudioOutput(previous:previous,current:current)
                     }
+                } else if PlaybackAudioFocus.returnedToSpeaker(
+                    configurationChanged:raw == AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue,
+                    hadReceiver:prior?.outputs.contains(where:{ $0.portType == .airPlay || $0.portType == .HDMI }) == true,
+                    nowLocal:output.currentRoute.outputs.count == 1 && output.currentRoute.outputs.first?.portType == .builtInSpeaker,
+                    owned:self.library.map { self.ownsMute($0) } == true && !self.dlna.active && !self.dlna.busy) {
+                    // Cancel pending resume as well, even if the old track
+                    // was still buffering when the receiver disappeared.
+                    self.pause()
                 }
                 self.refreshProjectionRemote(routeChanged:true)
                 self.updateRoute(output)
@@ -3331,8 +3438,12 @@ private final class StereoTap {
     private func interruptionBegan() {
         vibration.pause()
         guard !interruption.active else { return }
-        let wasPlaying = playing
-        let intended = requestedPlay
+        // A detached listener may still be observing the shared session.
+        // Returning ownership to it later cannot authorize this old hint.
+        let owned = library.map { ownsMute($0) && !$0.privacy.locked && !$0.showLogin } == true &&
+            !dlna.active && !dlna.busy && !player.isExternalPlaybackActive
+        let wasPlaying = owned && playing
+        let intended = owned && requestedPlay
         pause()
         releaseSpeed(force:true)
         interruption.begin(playing:wasPlaying,requested:intended)
@@ -3345,6 +3456,7 @@ private final class StereoTap {
             duration > 0 && clock >= duration
         let keep = sessionExit(.read()).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture)
         let valid = source != nil && error == nil && storyPrompt == nil && !storySwitching &&
+            library?.showLogin == false && !player.isExternalPlaybackActive && !bluetoothResume.pending &&
             (countdown.map { $0 > Date.now } ?? true) &&
             PlaybackAudioFocus.canRestore(owned:library.map { ownsMute($0) } == true,
                 unlocked:library?.privacy.locked == false,receiver:dlna.active || dlna.busy,
@@ -3627,6 +3739,10 @@ private final class StereoTap {
     }
 
     func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false,cacheOnly:Bool = false,selectedEpisode:Bool = false) {
+        // Read the currently audible owner's state before closing a mini
+        // player or handing off between video and the listening queue.
+        let outgoing = library.activeVideo ?? library.listener
+        let suppressed = interruption.active || (outgoing.source != nil && outgoing.interruption.active)
         if let old = library.mini,old.engine !== self { library.closeMini(old) }
         if let active = library.pictureOwner?.delegate.engine,active !== self { active.stop() }
         if let other = library.activeVideo,other !== self { other.giveWay() }
@@ -3663,6 +3779,7 @@ private final class StereoTap {
             dlna.active && !dlna.busy && castState != nil && castState?.context == castContext &&
             library.privacy.locked == false
         resetPlayback(keepingPicture:keepPicture,keepingReceiver:keepReceiver)
+        interruption = .replacement(interrupted:suppressed)
         displacedIntent = nil
         if replace { discardFailedPlayers() }
         self.library = library
@@ -3694,7 +3811,7 @@ private final class StereoTap {
         countdown = deadline
         sleepMinutes = originalMinutes
         sleepTarget = stopAtEnd?.keeps(chosen) == true ? stopAtEnd : nil
-        requestedPlay = !keepReceiver && PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
+        requestedPlay = !keepReceiver && !interruption.active && PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
             continuing:continuing,audio:audioOnly,autoplay:UserDefaults.standard.object(forKey:"autoplay") as? Bool ?? true)
         automaticEntry = requestedPlay
         // Pauses, another player taking over, and audio route notifications
@@ -3727,7 +3844,7 @@ private final class StereoTap {
     }
 
     private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool,selectedEpisode:Bool,
-                         warmNext:WarmContinuation? = nil,inherited:PlaybackQualityMode? = nil) async throws {
+                         warmNext:WarmContinuation? = nil,inherited:AdaptiveVideoPolicy.Part? = nil) async throws {
         guard let library else { return }
         #if DEBUG && targetEnvironment(simulator)
         if portraitPager,ProcessInfo.processInfo.arguments.contains("--story-check") {
@@ -3817,7 +3934,8 @@ private final class StereoTap {
         }
         let normal = PlaybackQualityMode.read(defaults,portrait:portraitPager,cellular:network.cellular,
                                               video:!audioOnly,wifi:network.wifi)
-        let provisional = inherited ?? normal
+        let provisional = inherited?.effectiveRequest(saving:normal.saving) ?? normal
+        let inheritedVoice = inherited?.language ?? ""
         // VideoPlaybackUseCase starts both calls when the feed already supplied a CID.
         // Do not install a speculative stream before the server confirms the selected part.
         let early = input.episode == 0 && input.cid > 0 && input.bv.hasPrefix("BV")
@@ -3827,7 +3945,7 @@ private final class StereoTap {
         let revision = await Service.shared.playbackRevision
         try Task.checkCancellation()
         var preparedNext:WarmContinuation?
-        if let value = warmNext,let historyScope,discover,!library.privacy.locked,
+        if let value = warmNext,let historyScope,discover,inheritedVoice.isEmpty,!library.privacy.locked,
            (portraitPager || defaults.bool(forKey:"prefetchVideo")),!defaults.bool(forKey:"privateMode"),
            !ProcessInfo.processInfo.isLowPowerModeEnabled,historyScope.accepts(library.historyScope,loggedIn:library.account?.id) {
             let criteria = NextContinuation.Key(scope:historyScope,source:value.key.source,target:input.key,
@@ -3837,7 +3955,8 @@ private final class StereoTap {
                                   now:ProcessInfo.processInfo.systemUptime) { preparedNext = value }
         }
         let needsInitial = early && preparedNext == nil
-        async let initial:Streams? = needsInitial ? Service.shared.streams(for:input,quality:firstQuality,preference:preference,discovering:discover) : nil
+        async let initial:Streams? = needsInitial ? Self.partStreams(input,quality:firstQuality,language:inheritedVoice,
+            preference:preference,discovering:discover,revision:revision) : nil
         var item = input
         if item.episode == 0 {
             stage = "view"
@@ -3900,13 +4019,15 @@ private final class StereoTap {
             result = fetched
         } else {
             let ordinary = discover && item.episode == 0
-            result = try await Service.shared.streams(for:item,quality:ordinary ? qualityMode.discoveryQuality : target,
-                                                       preference:preference,discovering:ordinary)
+            result = try await Self.partStreams(item,quality:ordinary ? qualityMode.discoveryQuality : target,
+                language:qualityMode.continuingPart ? inheritedVoice : "",preference:preference,
+                discovering:ordinary,revision:revision)
         }
         try Task.checkCancellation()
         guard scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
         let confirmed = item
-        let plan:Streams.Supplement = discover && item.episode == 0 ? result.supplement(target:target) : .none
+        let plan:Streams.Supplement = discover && item.episode == 0 && result.language.isEmpty ?
+            result.supplement(target:target) : .none
         if case .beforeStart(let tier) = plan {
             result = try await result.enriched(at:tier) { qn in
                 try await Service.shared.supplement(for:confirmed,quality:qn,revision:revision,preference:preference)
@@ -3972,8 +4093,12 @@ private final class StereoTap {
         }
         if let video = confirmedNext?.video,main?.asset === video { warmPicture = main }
         if let audio = confirmedNext?.audio,separate?.asset === audio { warmSound = separate }
-        beginAutomaticVideo(qualityMode,track:track,streams:result,item:item)
+        beginAutomaticVideo(qualityMode,track:track,streams:result,item:item,
+            inherited:qualityMode.continuingPart ? inherited?.mode : nil)
         install(track:track,streams:result,jump:Double(at),autoplay:requestedPlay,selection:choice,prepared:main,preparedAudio:separate)
+        if qualityMode.continuingPart,!inheritedVoice.isEmpty,result.language != inheritedVoice {
+            audioHint = "此分 P 没有所选配音，已使用默认音轨。"
+        }
         // Select the warning target from the requested preference, not
         // firstQuality. An optional lookup can still add an exact track.
         if !audioOnly,result.isDash,let warning = qualityMode.warningTarget(actual:track.id),
@@ -4023,6 +4148,19 @@ private final class StereoTap {
         return AVPlayerItem(asset: AVURLAsset(url: url, options: options))
     }
 
+    // Reuse a manual mirror only through a URL supplied for the new track.
+    // Never splice in a host or bring back an expired or retired URL.
+    private func routeOrder(_ urls:[URL],preferred:URL?) -> [URL] {
+        let candidates = missingMedia.preferred(urls)
+        guard let preferred,let host = preferred.host?.lowercased(),let source,let historyScope else { return candidates }
+        let now = Date.now.timeIntervalSince1970,uptime = ProcessInfo.processInfo.systemUptime
+        let eligible = candidates.filter {
+            $0.host?.lowercased() == host && PlaybackCDN.allowed($0,now:now) &&
+                !cdnHealth.cooling($0,item:source.key,session:historyScope.session,now:uptime)
+        }
+        guard let first = eligible.first(where:{ $0 == preferred }) ?? eligible.first else { return candidates }
+        return [first] + candidates.filter { $0 != first }
+    }
     private func install(track:Streams.Track,streams:Streams,jump:Double,autoplay:Bool,
                          selection:Streams.AudioChoice? = nil,prepared:AVPlayerItem? = nil,preparedAudio:AVPlayerItem? = nil) {
         currentVideo = track
@@ -4030,11 +4168,11 @@ private final class StereoTap {
         quality = track.id
         backupVariants = codecs.alternatives(streams,after:track)
         if let source,let historyScope { missingMedia.begin(part:source.key,session:historyScope.session) }
-        videoHosts = missingMedia.preferred(track.urls)
+        videoHosts = routeOrder(track.urls,preferred:chosenMirrors?.video)
         let choice = selection ?? streams.selection(audioRequest,rate:rate)
         audioHint = audioMessage(choice)
         currentAudio = choice.sound
-        audioHosts = missingMedia.preferred(choice.sound?.track.urls ?? [])
+        audioHosts = routeOrder(choice.sound?.track.urls ?? [],preferred:chosenMirrors?.audio)
         if streams.needsSound(choice,listen:audioOnly) {
             monitor?.cancel()
             discardFailedPlayers()
@@ -4391,7 +4529,7 @@ private final class StereoTap {
                 manualSound = nil
                 audioRequest = rolled.previous.request
                 currentAudio = rolled.previous.sound
-                audioHosts = missingMedia.preferred(rolled.previous.sound?.track.urls ?? [])
+                audioHosts = routeOrder(rolled.previous.sound?.track.urls ?? [],preferred:chosenMirrors?.audio)
                 recoveryHint = nil
                 self.error = nil
                 if !video,!audioOnly,let url = audioHosts.first,let main = player.currentItem,
@@ -4408,7 +4546,10 @@ private final class StereoTap {
             }
         }
         if let track = currentVideo,let streams,let rolled = qualitySwitch.rollback(for:track) {
-            automaticVideo = nil
+            let automatic = pendingManualQuality != rolled.id && automaticVideo != nil
+            pendingManualQuality = nil
+            automaticVideo?.interrupt()
+            if automatic { automaticVideo?.rejected.append(rolled.target) }
             if let previous = previousCodecs { codecs = previous }
             previousCodecs = nil
             pendingCodec = nil
@@ -4418,8 +4559,12 @@ private final class StereoTap {
             install(track:rolled.previous,streams:streams,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
             // install() replaces failurePair. Publish only against the new
             // pair and do not claim that it has already produced a frame.
-            reportQualityRollback(rolled,reason:.resolve(status:status,error:error,
-                                                         decoder:Self.decoderFailed(error),network:network))
+            if automatic {
+                notice = "自动调整画质失败，正在恢复原画质。"
+            } else {
+                reportQualityRollback(rolled,reason:.resolve(status:status,error:error,
+                                                             decoder:Self.decoderFailed(error),network:network))
+            }
             return
         }
         if live, let resolved = liveResolved {
@@ -4474,6 +4619,10 @@ private final class StereoTap {
                     refreshSource(media)
                     return
                 case .lower(let qn):
+                    if effectiveVideoMode.locked != nil {
+                        finishRecovery("手动锁定的画质暂时无法播放，请重新选择画质或重试。",code:error?.code ?? status)
+                        return
+                    }
                     discardFailedPlayers()
                     recoveryHint = "备用线路不可用，正在尝试较低画质"
                     install(track:codecs.select(streams,qn),streams:streams,jump:requestedTime,autoplay:requestedPlay)
@@ -4526,11 +4675,16 @@ private final class StereoTap {
                       self.library?.historyScope == expectedScope,self.library?.privacy.locked == false else {
                     throw Failure("播放会话已变化，请重新打开视频")
                 }
+                let mode = self.effectiveVideoMode
+                guard let track = mode.replacing(updated,current:qn,saving:self.automaticSaving,codecs:self.codecs) else {
+                    throw Failure("新播放地址无法提供当前画质，请重试。")
+                }
                 self.streams = updated
                 if !updated.languages.isEmpty { self.languages = updated.languages }
                 self.busy = false
                 self.discardFailedPlayers()
-                self.install(track:self.codecs.select(updated,qn),streams:updated,jump:self.requestedTime,autoplay:self.requestedPlay)
+                self.setVideoMode(mode)
+                self.install(track:track,streams:updated,jump:self.requestedTime,autoplay:self.requestedPlay)
             } catch {
                 guard let self,self.iteration == token,!Task.isCancelled,self.player.currentItem === expected else { return }
                 self.finishRecovery(error.localizedDescription,code:(error as? Failure)?.code ?? (error as NSError).code)
@@ -4667,6 +4821,7 @@ private final class StereoTap {
     // returned for this video. Never substitute an advertised quality.
     private final class AutomaticVideo {
         let cap:Int
+        var rejected:[Streams.Track] = []
         let network = NWPathMonitor()
         var policy = AdaptiveVideoPolicy()
         var handlingStarvation = false
@@ -4689,29 +4844,68 @@ private final class StereoTap {
         }
     }
     private var automaticVideo:AutomaticVideo?
+    private var videoMode:AdaptiveVideoPolicy.Mode = .preset
+    @ObservationIgnored private var pendingManualQuality:UUID?
+    private var effectiveVideoMode:AdaptiveVideoPolicy.Mode {
+        let defaults = UserDefaults.standard
+        return videoMode.active(automatic:defaults.bool(forKey:PlaybackQualityMode.autoKey),
+                                segments:defaults.bool(forKey:PlaybackQualityMode.segmentKey))
+    }
+    private func setVideoMode(_ mode:AdaptiveVideoPolicy.Mode) {
+        videoMode = mode
+        automaticVideo = effectiveVideoMode.cap.map { AutomaticVideo(cap:$0) }
+    }
+    private var automaticSaving:Bool {
+        let path = automaticVideo?.network.currentPath
+        return path?.isConstrained == true ||
+            PlaybackQualityMode.saver().active(cellular:path?.usesInterfaceType(.cellular) == true)
+    }
+    private func adaptiveTracks(_ streams:Streams,_ current:Streams.Track,cap:Int) -> [Streams.Track] {
+        let all = AdaptiveVideoPolicy.ladder(streams,current:current,codecs:codecs,cap:cap)
+        guard let preferred = chosenMirrors?.video,let host = preferred.host?.lowercased(),
+              let source,let historyScope else { return all }
+        let now = Date.now.timeIntervalSince1970,uptime = ProcessInfo.processInfo.systemUptime
+        guard !cdnHealth.cooling(preferred,item:source.key,session:historyScope.session,now:uptime) else { return [] }
+        return all.filter { track in
+            track == current || missingMedia.alternatives(track.urls).contains {
+                $0.host?.lowercased() == host && PlaybackCDN.allowed($0,now:now)
+            }
+        }
+    }
+    private var automaticMenuCap:Int? {
+        guard let streams,let track = currentVideo,let source,source.kind == .video,
+              source.episode == 0,source.interactive != true,currentAudio?.track.hasDashByteRanges == true,
+              !usingProjection,!compatible,!offline,!live,!audioOnly else { return nil }
+        let tracks = adaptiveTracks(streams,track,cap:0)
+        guard tracks.count > 1 else { return nil }
+        return tracks.map(\.id).max()
+    }
     private var hasAdaptiveChoices:Bool {
-        guard let mode = automaticVideo,let streams,let track = currentVideo,
-              currentAudio?.track.hasDashByteRanges == true,!compatible,!offline,!live,
-              !dlna.active,!usingProjection,track.id == quality else { return false }
-        return !AdaptiveVideoPolicy.ladder(streams,current:track,codecs:codecs,cap:mode.cap).isEmpty
+        guard automaticVideo != nil,effectiveVideoMode.cap != nil,!dlna.active,
+              currentVideo?.id == quality else { return false }
+        return automaticMenuCap != nil
     }
     var qualityControlTitle:String {
         let tier = Pai.quality[quality] ?? "清晰度"
         return hasAdaptiveChoices ? "自动 · " + tier : tier
     }
     func qualityActionTitle(_ row:Streams.QualityOption) -> String {
+        if row.id == 0 { return hasAdaptiveChoices ? qualityControlTitle : row.title }
         guard row.id == quality,row.available,hasAdaptiveChoices else { return row.title }
         return row.title + " · 自适应中，点按锁定"
     }
     private func beginAutomaticVideo(_ mode:PlaybackQualityMode,track:Streams.Track,
-                                     streams:Streams,item:Media) {
-        automaticVideo = nil
-        guard mode.automatic,!mode.continuingPart,!mode.limited,
-              UserDefaults.standard.bool(forKey:PlaybackQualityMode.segmentKey),
-              item.kind == .video,item.episode == 0,item.interactive != true,
-              !audioOnly,!offline,!live,streams.isDash,track.hasDashByteRanges,
-              track.id > 0,track.bandwidth > 0 else { return }
-        automaticVideo = AutomaticVideo(cap:track.id)
+                                     streams:Streams,item:Media,inherited:AdaptiveVideoPolicy.Mode?) {
+        guard item.kind == .video,item.episode == 0,item.interactive != true,
+              !audioOnly,!offline,!live,streams.isDash,track.id > 0 else { setVideoMode(.preset); return }
+        if let inherited {
+            // A manual tier that is absent from this part uses the confirmed
+            // playable fallback, not a fictitious lock on an unavailable URL.
+            setVideoMode(inherited.locked == nil ? inherited : .manual(track.id))
+        } else if mode.automatic,UserDefaults.standard.bool(forKey:PlaybackQualityMode.segmentKey),
+                  track.hasDashByteRanges,track.bandwidth > 0 {
+            setVideoMode(.automatic(cap:track.id,explicit:false))
+        } else { setVideoMode(.preset) }
     }
     private func canAdaptVideo(_ main:AVPlayerItem) -> Bool {
         guard ready,firstFrame,requestedPlay,!busy,!live,!audioOnly,!offline,!usingProjection,
@@ -4724,7 +4918,8 @@ private final class StereoTap {
               canStartTrackChange,error == nil,recoveryHint == nil,qualityFailure == nil,
               UIApplication.shared.applicationState == .active,
               let library,library.activeVideo === self,!library.showLogin,!library.privacy.locked,
-              let source,source.episode == 0,source.interactive != true,
+              let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id,let source,source.episode == 0,source.interactive != true,
               let picture = currentVideo,picture.id == quality,picture.hasDashByteRanges,
               let audio = currentAudio,audio.track.hasDashByteRanges,
               let soundItem = sound.currentItem,soundItem.status == .readyToPlay,
@@ -4737,9 +4932,7 @@ private final class StereoTap {
         guard let session = automaticVideo else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard now - session.lastPoll >= 0.85 else { return }
-        let defaults = UserDefaults.standard
-        guard defaults.bool(forKey:PlaybackQualityMode.segmentKey),
-              defaults.bool(forKey:PlaybackQualityMode.autoKey) else { automaticVideo = nil; return }
+        guard effectiveVideoMode.cap != nil else { setVideoMode(.preset); return }
         if session.ticket != nil {
             guard now - session.lastPoll > 3 else { return }
             session.interrupt()
@@ -4784,12 +4977,12 @@ private final class StereoTap {
     private func applyVideoSample(_ sample:PlaybackNetworkSpeedPolicy.Sample?,main:AVPlayerItem,
                                   session:AutomaticVideo,path:NWPath) {
         let defaults = UserDefaults.standard
-        guard defaults.bool(forKey:PlaybackQualityMode.segmentKey),defaults.bool(forKey:PlaybackQualityMode.autoKey),
+        guard effectiveVideoMode.cap != nil,automaticVideo === session,
               let streams,let current = currentVideo,let audio = currentAudio else { return }
         let saving = PlaybackQualityMode.saver(defaults).active(cellular:path.usesInterfaceType(.cellular))
         let cap = saving || path.isConstrained ? min(32,session.cap) : session.cap
-        let ladder = AdaptiveVideoPolicy.ladder(streams,current:current,codecs:codecs,cap:session.cap)
-        guard !ladder.isEmpty else { session.interrupt(); return }
+        let ladder = adaptiveTracks(streams,current,cap:session.cap).filter { !session.rejected.contains($0) }
+        guard ladder.count > 1 else { session.interrupt(); return }
         // Only count bytes transferred by this video item. A stale observed
         // bitrate, the declared media bitrate and the audio log cannot promote it.
         var throughput:Double = 0
@@ -4802,8 +4995,14 @@ private final class StereoTap {
         let choices = ladder.filter { $0.id <= cap || $0 == current }
         session.handlingStarvation = choices.contains { $0.bandwidth < current.bandwidth && $0.id <= current.id }
         if session.handlingStarvation,weakOffer != nil { weakOffer = nil }
-        let target = session.policy.target(ladder:choices,current:current,now:ProcessInfo.processInfo.systemUptime,
-            throughput:throughput,buffer:Self.forward(main),waiting:waiting,rate:Double(rate))
+        let now = ProcessInfo.processInfo.systemUptime
+        let target:Streams.Track?
+        if current.id > cap {
+            target = session.policy.restrictedTarget(choices,current:current,cap:cap,now:now)
+        } else {
+            target = session.policy.target(ladder:choices,current:current,now:now,
+                throughput:throughput,buffer:Self.forward(main),waiting:waiting,rate:Double(rate))
+        }
         guard let target,target != current,target.id <= cap else { return }
         samplePosition()
         guard clock.isFinite,clock > 0,requestedPlay,player.timeControlStatus != .paused else { return }
@@ -4901,7 +5100,7 @@ private final class StereoTap {
         guard weakAllowed,offer == weakOffer,offer.valid(weakIdentity(),choices:qualities),
               weakScope == offer.scope,player.timeControlStatus != .paused else { return }
         learnWeakPlayback(accept ? .accepted : .dismissed)
-        if accept { changeQuality(offer.quality) }
+        if accept { changeQuality(offer.quality,lock:effectiveVideoMode.cap == nil) }
     }
 
     private func switchStalledTrack(_ main:AVPlayerItem) -> Bool {
@@ -5067,7 +5266,7 @@ private final class StereoTap {
         guard let next = choice.sound, currentAudio != next else { return }
         let resume = player.rate > 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         currentAudio = next
-        audioHosts = missingMedia.preferred(next.track.urls)
+        audioHosts = routeOrder(next.track.urls,preferred:chosenMirrors?.audio)
         if audioOnly || !ready {
             install(video:video,audio:audioHosts.first,jump:clock,autoplay:resume)
         } else if let main = player.currentItem,let url = audioHosts.first {
@@ -5107,29 +5306,56 @@ private final class StereoTap {
 
     func changeLanguage(_ value:String) {
         guard !usingProjection,!compatible,!checkingMP4,let item = source, item.episode == 0, !offline, !live, ready, !changingLanguage,
-              !storySwitching, storyPrompt == nil, let library, library.account?.id == owner, value != language,
+              !busy,!storySwitching,storyPrompt == nil,!dlna.busy,!dlna.active,canStartTrackChange,
+              let library,library.account?.id == owner,!library.privacy.locked,!library.showLogin,
+              let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              let response = streams?.response,value != language,
               value.isEmpty || languages.contains(where:{ $0.id == value }) else { return }
         let token = iteration
-        let qn = quality > 0 ? quality : 80
+        let pair = failurePair
+        let qn = effectiveVideoMode.request(current:quality,saving:automaticSaving)
         changingLanguage = true
+        automaticVideo?.interrupt()
         languageWork?.cancel()
         languageWork = Task { [weak self] in
-            defer { if let self, self.iteration == token { self.changingLanguage = false } }
+            defer { if let self,self.iteration == token { self.changingLanguage = false } }
+            func current(_ player:Transport) -> Bool {
+                !Task.isCancelled && player.iteration == token && player.failurePair == pair &&
+                    player.source?.key == item.key && player.streams?.response == response &&
+                    player.owner == library.account?.id && player.historyScope == scope &&
+                    scope.accepts(library.historyScope,loggedIn:library.account?.id) &&
+                    !library.privacy.locked && !library.showLogin &&
+                    (player.audioOnly ? library.listener === player : library.activeVideo === player) &&
+                    player.ready && !player.busy && player.storyPrompt == nil && !player.storySwitching &&
+                    !player.dlna.busy && !player.dlna.active && !player.usingProjection &&
+                    player.changingLanguage && player.canStartTrackChange
+            }
             do {
+                let revision = await Service.shared.playbackRevision
+                guard let self,current(self) else { return }
                 let updated = try await Service.shared.streams(for:item,quality:qn,language:value)
-                try Task.checkCancellation()
-                guard let self,self.iteration == token,self.source?.key == item.key,self.owner == library.account?.id,
-                      self.ready,self.storyPrompt == nil,!self.storySwitching else { return }
-                guard updated.language == value,updated.selection(self.audioRequest,rate:self.rate).sound != nil else {
+                guard await Service.shared.playbackRevision == revision,current(self) else { return }
+                let selection = updated.selection(self.audioRequest,rate:self.rate)
+                guard updated.language == value,selection.sound != nil else {
                     throw Failure("没有取得所选配音，已保留原音轨")
                 }
-                let resume = self.player.rate > 0 || self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                let mode = self.effectiveVideoMode
+                guard let track = mode.replacing(updated,current:self.quality,saving:self.automaticSaving,codecs:self.codecs) else {
+                    throw Failure("所选配音不支持当前画质，已保留原音轨")
+                }
+                // The user may have paused, sought, or changed speed while
+                // the request was pending. Read both position and intent now.
+                self.samplePosition()
+                let resume = self.trackChangePlayIntent
+                self.cancelPreheat()
+                self.tierWork?.cancel()
+                self.initialQualityCheck = nil
                 self.streams = updated
                 if !updated.languages.isEmpty { self.languages = updated.languages }
-                let track = self.codecs.select(updated,qn)
-                self.install(track:track,streams:updated,jump:self.clock,autoplay:resume)
+                self.setVideoMode(mode)
+                self.install(track:track,streams:updated,jump:self.clock,autoplay:resume,selection:selection)
             } catch {
-                guard let self, self.iteration == token, !Task.isCancelled else { return }
+                guard let self,current(self) else { return }
                 self.audioHint = "配音切换失败。\(error.localizedDescription)"
             }
         }
@@ -5325,6 +5551,18 @@ private final class StereoTap {
             recover(video:failedVideo,sound:failedAudio,error:failure)
             return false
         }
+        if interruption.active {
+            // AVKit may restore the old rate during an item replacement,
+            // PiP return or route change. Silence both tracks before tick
+            // can turn that rate into a fresh request to play. Do not call
+            // pause() here: only an explicit pause revokes the stored intent.
+            if player.rate != 0 || player.timeControlStatus != .paused { player.pause() }
+            if sound.rate != 0 || sound.timeControlStatus != .paused { sound.pause() }
+            playing = false
+            buffering = false
+            if countdown != nil { _ = expireSleepTimer() }
+            return true
+        }
         restoreScreenMove(main)
         if onlineSeek != nil { observeOnlineSeek(main) }
         if offline,pendingSeek != nil || audioSeek != nil,
@@ -5373,9 +5611,13 @@ private final class StereoTap {
             if initialQualityCheck != nil,firstFrame || !requestedPlay { checkInitialQuality() }
             if let track = currentVideo,let change = qualitySwitch.pending,
                qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive,current:track) {
+                let manual = pendingManualQuality == change.id
+                pendingManualQuality = nil
+                if manual { setVideoMode(.manual(track.id)) }
                 if change.previous.id != track.id,pendingCodec == nil,logPair != nil,!controlsLocked,
                    !player.isExternalPlaybackActive,!inPictureInPicture,!audioOnly,!storySwitching {
-                    showFeedback(.message("已切换至 " + (Pai.quality[track.id] ?? String(track.id)),"checkmark.circle"))
+                    let prefix = !manual && automaticVideo != nil ? "自动调整至 " : "已切换至 "
+                    showFeedback(.message(prefix + (Pai.quality[track.id] ?? String(track.id)),"checkmark.circle"))
                 }
                 if let codec = pendingCodec,codec == currentCodec {
                     let preference = TrackPreference.saved().prioritizing(codec)
@@ -5621,6 +5863,9 @@ private final class StereoTap {
                     self.changingLanguage = false; self.checkingMP4 = false
                     self.compatible = false; self.priorStreams = nil; self.priorQuality = 0
                     self.timeoutRecovery.reset(); self.qualitySwitch.reset(); self.audioSwitch.reset()
+                    self.pendingManualQuality = nil
+                    self.chosenMirrors = nil
+                    self.setVideoMode(.preset)
                     self.previousCodecs = nil; self.pendingCodec = nil
                     self.preparedInfo = nil; self.consumedCuts = []
                     self.chapters = []
@@ -6369,10 +6614,11 @@ private final class StereoTap {
               selectedEpisode:source.episode == 0 && next.episode == 0 && !portraitPager)
     }
 
-    func changeQuality(_ q: Int) {
+    func changeQuality(_ q:Int,lock:Bool = true) {
         guard ready,!busy,!usingProjection,!compatible,!checkingMP4,let streams,q != quality,!storySwitching,
               !changingLanguage,storyPrompt == nil,!controlsLocked,!offline,!live,!audioOnly,
-              !dlna.busy,!dlna.active,let library,!library.privacy.locked,owner == library.account?.id,
+              !dlna.busy,!dlna.active,let library,library.activeVideo === self,!library.privacy.locked,
+              !library.showLogin,owner == library.account?.id,historyScope == library.historyScope,
               let track = codecs.exact(streams,q) else { return }
         guard canStartTrackChange else {
             showFeedback(.message("请等当前音画切换完成后再试","clock"))
@@ -6380,11 +6626,13 @@ private final class StereoTap {
         }
         recovery = SourceRecovery()
         samplePosition()
-        let resume = requestedPlay || player.rate > 0 || buffering
-        automaticVideo = nil
+        let resume = trackChangePlayIntent
+        automaticVideo?.interrupt()
+        initialQualityCheck = nil
         if track.id < quality,!weakTracker.dismissed,weakAllowed,let scope = weakScope,
            weakIdentity() == scope,weakTracker.recent(weakNow) { learnWeakPlayback(.manual) }
         qualitySwitch.begin(from:currentVideo ?? streams.select(quality),to:track,position:clock,autoplay:resume)
+        pendingManualQuality = lock ? qualitySwitch.pending?.id : nil
         quality = track.id
         install(track:track,streams:streams,jump:clock,autoplay:resume)
     }
@@ -6495,7 +6743,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     private func resumeAlignedSound() {
-        guard hasSeparateAudio,player.timeControlStatus == .playing,
+        guard !interruption.active,displacedIntent == nil,hasSeparateAudio,player.timeControlStatus == .playing,
               sound.rate == 0,sound.timeControlStatus == .paused,
               player.currentItem?.status == .readyToPlay,sound.currentItem?.status == .readyToPlay else { return }
         let now = player.currentTime().seconds
@@ -7465,7 +7713,9 @@ private final class StereoTap {
         removeStereoTap()
         outputRevision = UUID()
         gainRequest = nil
-        automaticVideo = nil
+        setVideoMode(.preset)
+        pendingManualQuality = nil
+        chosenMirrors = nil
         stopWeakPlayback()
         cachedAdvance?.cancel(); cachedAdvance = nil
         cancelPreheat()
@@ -7486,6 +7736,8 @@ private final class StereoTap {
         bulletRestriction = nil
         clearJumpSuggestion()
         recommendations = []
+        heatOperation = UUID()
+        heatCache = nil
         heat = nil; highlights = []
         cancelSpeedGuide()
         if let saved = heldRate.release(force:true) { rate = saved; player.defaultRate = saved }

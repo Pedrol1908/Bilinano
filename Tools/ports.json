@@ -3545,5 +3545,45 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletVideoLayoutPolicyTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/AiReplyFilterTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/RepeatedReplyDetectorTest.kt"
+  ],
+  "AdaptiveVideoPolicy.swift DashPolicy.swift Catalog.swift Transport.swift PlaybackUI.swift PortraitChrome.swift PlayerSurface.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRegionPolicy.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/policy/PlaybackQualityMode.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseAdaptiveSourceTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRegionPolicyTest.kt"
+  ],
+  "Recovery.swift Transport.swift SystemPicture.swift MiniPlayerPolicy.swift PlayerRouteAudioPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryAction.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryActionTest.kt"
+  ],
+  "ShortVideo.swift PortraitProgressBar.swift PortraitProgressPolicy.swift Transport.swift Danmaku.swift ChapterPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuSegmentWindowPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ChapterListPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPageSupplement.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/PortraitPageSupplementUiTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSegmentWindowPolicyTest.kt"
   ]
 }

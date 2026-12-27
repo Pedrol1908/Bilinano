@@ -417,6 +417,25 @@ struct BulletWindow {
         loaded[segment] = requireWeights ? (cloud[segment] ?? rows) : rows
     }
     private var loaded:[Int:[Bullet]] = [:]
+    // PortraitPageSupplement uses the same segment as the playing timeline.
+    // Read only server/cache rows. Do not include local echoes or extensions,
+    // take ownership of pending requests, or treat a loaded [] as a miss.
+    enum DensitySegment:Equatable,Sendable {
+        case ready([Bullet]), pending, missing, cooldown, blocked
+    }
+    func densitySegment(_ identity:Source,index:Int,now:Double) -> DensitySegment {
+        guard index > 0,now.isFinite else { return .blocked }
+        guard source == identity else { return .missing }
+        guard !stopped else { return .blocked }
+        if let rows = loaded[index] {
+            return .ready(recalled.isEmpty ? rows : rows.filter { !recalled.contains($0.id) })
+        }
+        if let limit = retryAt[index],limit > now { return .cooldown }
+        if pending?.segment == index || (segments.contains(index) && (metadata != nil || pending != nil)) {
+            return .pending
+        }
+        return .missing
+    }
     func sponsorCache(_ identity:Source,indices:[Int]) -> [Int:[Bullet]] {
         guard source == identity,!identity.offline,!stopped else { return [:] }
         var cache = [Int:[Bullet]]()

@@ -9,7 +9,7 @@ enum VideoBookmarkPolicy {
     static var nowMS:Int { Int(Date().timeIntervalSince1970 * 1000) }
 
     enum Issue:LocalizedError,Equatable {
-        case noVideo,emptyNote,invalidTime,full,missing,invalidRecord
+        case noVideo,emptyNote,invalidTime,full,missing,invalidRecord,stale
         var errorDescription:String? {
             switch self {
             case .noVideo:return "未获取到当前视频信息，无法记书签。"
@@ -18,6 +18,43 @@ enum VideoBookmarkPolicy {
             case .full:return "单个视频最多保存 50 条书签，请先清理旧条目。"
             case .missing:return "该书签已不存在。"
             case .invalidRecord:return "书签数据不完整，请保留原文件并重新读取。"
+            case .stale:return "书签已在其他页面更新。请先复制未保存的草稿，重新打开后再修改。"
+            }
+        }
+    }
+
+    // A menu can still be open when another window edits or deletes the
+    // target. A new revision must never be paired with an old menu item.
+    static func canOpen(_ item:Item?,in record:Record?,presented:UUID?,current:UUID?) -> Bool {
+        guard presented == current else { return false }
+        guard let item else { return true }
+        return record?.items.contains(item) == true
+    }
+
+    enum Change:Sendable {
+        case replace(Record,expected:UUID?)
+        case quick(Record,positionMS:Int,tag:String)
+        var bvid:String {
+            switch self {
+            case .replace(let next,_),.quick(let next,_,_):return next.bvid
+            }
+        }
+        // Quick marks are relative to the latest durable record, even when
+        // two taps queue together. Forms and clear requests are conditional
+        // replacements and must never be rebased onto a different revision.
+        func apply(to existing:Record?,revision:UUID?,now:Int = VideoBookmarkPolicy.nowMS) throws
+            -> (record:Record,notice:String?) {
+            guard existing == nil || existing?.bvid == bvid else { throw Issue.invalidRecord }
+            switch self {
+            case .replace(let next,let expected):
+                guard expected == revision else { throw Issue.stale }
+                return (next,nil)
+            case .quick(let context,let ms,let tag):
+                guard ms >= 0 else { throw Issue.invalidTime }
+                var record = existing ?? Record(bvid:bvid,now:now)
+                record.refresh(title:context.title,ownerName:context.ownerName,url:context.url)
+                let text = try record.quick(positionMS:ms,tag:tag,now:now)
+                return (record,text)
             }
         }
     }

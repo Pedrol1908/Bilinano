@@ -596,6 +596,12 @@ enum PlaybackAudioFocus {
         // exclusive output from a settings screen until playback starts.
         owned && local && !interrupted && (playing || mixing)
     }
+    // Some receivers disappear with a configuration change, not a device
+    // removal. Never turn a route picker override into an unplug event.
+    static func returnedToSpeaker(configurationChanged:Bool,hadReceiver:Bool,
+                                  nowLocal:Bool,owned:Bool) -> Bool {
+        configurationChanged && hadReceiver && nowLocal && owned
+    }
     static func canRestore(owned:Bool,unlocked:Bool,receiver:Bool,background:Bool,
                            keepAudio:Bool,finished:Bool) -> Bool {
         owned && unlocked && !receiver && (!background || keepAudio) && !finished
@@ -611,6 +617,13 @@ struct PlaybackInterruption {
         guard !active else { return }
         previousIntent = playing || requested
         active = true
+    }
+    // A different item inherits only system suppression. Neither a source
+    // change nor the old session's recommendation is a new Play command.
+    static func replacement(interrupted:Bool) -> Self {
+        var result = Self()
+        if interrupted { result.begin(playing:false,requested:false) }
+        return result
     }
     mutating func cancelResume() { previousIntent = false }
     mutating func end(allowed:Bool) -> Bool {

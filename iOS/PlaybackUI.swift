@@ -3145,12 +3145,7 @@ struct DetailPlayer: View {
         guard !showingSummary,phase == .active,bookmarkEnabled,!privateOwnerMode,
               BookmarkAccess.available(visit,engine:engine,library:library) else { return }
         guard quick else { bookmarkVisit = visit; return }
-        do {
-            let message = try BookmarkAccess.mark(visit,engine:engine,library:library,tag:bookmarkTag)
-            engine.showFeedback(.message(message,"bookmark.fill"))
-        } catch {
-            engine.showFeedback(.message(error.localizedDescription,"exclamationmark.circle"))
-        }
+        BookmarkAccess.mark(visit,engine:engine,library:library,tag:bookmarkTag)
     }
     @AppStorage(BpxLocalTrackStore.revisionKey) private var panelRevision = ""
     private var showingSummary:Bool { summaryVisit != nil || companionVisit != nil || localPanel != nil || bookmarkVisit != nil }
@@ -5272,8 +5267,8 @@ struct DetailPlayer: View {
                     Section("清晰度") {
                         ForEach(engine.qualityMenu) { row in
                             Button { engine.selectQuality(row,pair:pair) } label: {
-                                if engine.quality == row.id { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
-                                else { Text(row.title) }
+                                if engine.qualitySelected(row) { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
+                                else { Text(engine.qualityActionTitle(row)) }
                             }.disabled(!row.available)
                         }
                     }

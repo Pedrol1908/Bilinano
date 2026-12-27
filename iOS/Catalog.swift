@@ -510,7 +510,7 @@ extension Service {
         try Streams.requireAccess(primary)
         if !language.isEmpty {
             let translated = try Streams(primary,preference:preference,requestedLanguage:language)
-            guard translated.language == language, !translated.sounds.isEmpty else { throw Failure("没有取得所选配音，原音轨已保留") }
+            guard translated.language == language, !translated.sounds.isEmpty else { throw AdaptiveVideoPolicy.MissingVoice() }
             return translated
         }
         if let playable = try? Streams(primary,preference:preference) { return playable }
