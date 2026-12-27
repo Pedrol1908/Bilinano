@@ -19781,5 +19781,36 @@ private func checkStallRoutes701() {
 }
 checkStallRoutes701()
 
+private func checkPartRoute701() {
+    typealias Switch = VideoPartSwitchPolicy
+    typealias Mode = PlaybackQualityMode
+    let wifi = Mode.Connection(wifi:true,cellular:false)
+    let cell = Mode.Connection(wifi:false,cellular:true,constrained:true,expensive:true)
+    var path = Switch.Path(began:100)
+    check(path.update(wifi,now:100) == .restart && path.update(wifi,now:101) == .prepare,
+          "分 P 静音准备仅在同一网络上保持")
+    check(path.update(nil,now:102) == .wait && path.update(wifi,now:102.3) == .restart,
+          "断网立即撤掉旧双轨，原 Wi-Fi 恢复时也不能沿用旧准备")
+    check(path.update(cell,now:103) == .restart && path.update(cell,now:104) == .prepare &&
+          path.update(wifi,now:110) == .expired,"蜂窝换网或多次改选不重置同一选择的时限")
+    let preset = AdaptiveVideoPolicy.Part(request:.init(preferred:80,automatic:false,saving:false,continuingPart:true),
+        mode:.preset,language:"en")
+    let constrained = preset.effectiveRequest(saving:true)
+    check(constrained.request == 32 && preset.effectiveRequest(saving:false).request == 80,
+          "非手动锁定的分 P 在省流网络下采用低档请求")
+    check(!path.needsSaver(initial:80,policy:constrained,tiers:[80,16]) &&
+          !path.needsSaver(initial:32,policy:constrained,tiers:[80]),"已有低档或之前已查询低档时不重复请求")
+    check(path.needsSaver(initial:80,policy:constrained,tiers:[80,64]) &&
+          !path.needsSaver(initial:80,policy:constrained,tiers:[80,64]),"切网后同一选择至多追加一次省流清单")
+    check(Switch.startPosition(jump:nil,local:98,remote:nil,duration:100) == 0 &&
+          Switch.startPosition(jump:nil,local:41,remote:95,duration:100) == 0 &&
+          Switch.startPosition(jump:nil,local:2,remote:94,duration:100) == 94,
+          "本地与服务器记录都在该分 P 真实时长的末五秒重新起播")
+    check(Switch.startPosition(jump:98,local:30,remote:55,duration:100) == 98 &&
+          Switch.startPosition(jump:nil,local:31,remote:nil,duration:0) == 31,
+          "用户明确跳转优先，未知时长保留有效位置")
+}
+checkPartRoute701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

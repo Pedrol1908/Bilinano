@@ -12,6 +12,32 @@ enum VideoPartSwitchPolicy {
         let cid:Int
         let seek:UInt
     }
+    // Page duration is sometimes absent from the detail but available
+    // on the media response. Both players must use the same restart rule.
+    static func startPosition(jump:Int?,local:Int,remote:Int?,duration:Double) -> Int {
+        if let jump { return max(0,jump) }
+        return PlayerRestart.position(Double(max(0,remote ?? local)),duration:duration) ?? 0
+    }
+    struct Path:Sendable {
+        enum Action:Equatable { case wait,prepare,restart,expired }
+        let began:TimeInterval
+        private(set) var last:PlaybackQualityMode.Connection?
+        private(set) var queriedSaver = false
+        init(began:TimeInterval) { self.began = began }
+        mutating func update(_ next:PlaybackQualityMode.Connection?,now:TimeInterval) -> Action {
+            let elapsed = now - began
+            guard elapsed.isFinite,elapsed >= 0,elapsed < 10 else { return .expired }
+            guard let next else { last = nil; return .wait }
+            defer { last = next }
+            return last == next ? .prepare : .restart
+        }
+        mutating func needsSaver(initial:Int,policy:PlaybackQualityMode,tiers:[Int]) -> Bool {
+            guard !queriedSaver,initial > 32,policy.saving,policy.request <= 32,
+                  !tiers.contains(where:{ $0 > 0 && $0 <= policy.request }) else { return false }
+            queriedSaver = true
+            return true
+        }
+    }
     struct Selection:Sendable,Equatable {
         let id = UUID()
         let origin:Origin

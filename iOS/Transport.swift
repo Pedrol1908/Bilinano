@@ -4281,25 +4281,73 @@ private final class StereoTap {
         partSelectionWork?.cancel()
         partSelectionWork = nil
     }
-    private func preparePartItems(_ target:Media,streams:Streams,progress:Wire?,jump:Int?,
+    private func preparePartItems(_ target:Media,streams initialStreams:Streams,progress:Wire?,jump:Int?,
                                   inherited:AdaptiveVideoPolicy.Part?,library:Library,
-                                  probe:NWPathMonitor,initial:PlaybackQualityMode.Connection,
+                                  probe:NWPathMonitor,initialQuality:Int,
                                   selected:VideoPartSwitchPolicy.Selection,revision:Int) async throws
-                                  -> (PartItems,PlaybackQualityMode.Connection) {
+                                  -> (PartItems,PlaybackQualityMode.Connection,Streams) {
         let began = ProcessInfo.processInfo.systemUptime
+        var link = VideoPartSwitchPolicy.Path(began:began)
+        var streams = initialStreams
         let defaults = UserDefaults.standard
         let total = Double(streams.duration > 0 ? streams.duration : target.duration)
         let scope = selected.origin.scope
         var prior:VideoPartSwitchPolicy.Preroll?
         var picture:VideoQualityStandby?
         var audio:VideoQualityStandby?
-        defer { picture?.stop(); audio?.stop() }
         var checked:VideoPartSwitchPolicy.Preroll?
+        func discardPair() {
+            picture?.stop(); audio?.stop()
+            picture = nil; audio = nil; prior = nil; checked = nil
+        }
+        defer { discardPair() }
         while !Task.isCancelled,selected.current(partSelection,at:partOrigin),self.library === library {
             let path = probe.currentPath
-            let network = path.status == .satisfied ? Self.playbackConnection(path) : initial
+            let next = path.status == .satisfied ? Self.playbackConnection(path) : nil
+            switch link.update(next,now:ProcessInfo.processInfo.systemUptime) {
+            case .wait:
+                discardPair()
+                try await Task.sleep(for:.milliseconds(100))
+                continue
+            case .restart:discardPair()
+            case .prepare:break
+            case .expired:throw Failure("所选分 P 的网络或音视频准备超时")
+            }
+            guard let network = next else { continue }
             let normal = network.initial(defaults,portrait:false,video:true)
             let policy = inherited?.effectiveRequest(saving:normal.saving) ?? normal
+            if streams.isDash,link.needsSaver(initial:initialQuality,policy:policy,tiers:streams.choices.map(\.id)) {
+                discardPair()
+                let voice = streams.language
+                let preference = TrackPreference.saved(defaults)
+                let quality = policy.request
+                // A route change cannot repeatedly query the platform. Use
+                // exactly this user's current part and voice and keep the
+                // shorter of the optional lookup and remaining tap budgets.
+                let left = 10 - (ProcessInfo.processInfo.systemUptime - began)
+                guard left > 0 else { throw Failure("切换网络时分 P 准备超时") }
+                let limit = min(1500,max(1,Int(left * 1000)))
+                let extra = try await withThrowingTaskGroup(of:Streams.self) { group in
+                    group.addTask {
+                        try await Service.shared.replacementStreams(for:target,quality:quality,language:voice,
+                            preference:preference,discovering:false,scope:scope,revision:revision)
+                    }
+                    group.addTask {
+                        try await Task.sleep(for:.milliseconds(limit))
+                        throw Failure("移动网络下获取省流画质超时")
+                    }
+                    defer { group.cancelAll() }
+                    guard let response = try await group.next() else { throw CancellationError() }
+                    return response
+                }
+                guard extra.isDash,extra.language == voice,
+                      let merged = streams.addingVideos(extra).compatible(with:VideoCodec.available.subtracting(codecs.failed)),
+                      merged.choices.contains(where:{ $0.id <= quality }) else {
+                    throw Failure("当前网络要求省流画质，但所选分 P 未提供可用的低档位")
+                }
+                streams = merged
+                continue
+            }
             guard let video = Self.startupVideo(streams,key:policy.key,saving:policy.saving,codecs:codecs) else {
                 throw Failure("所选分 P 没有可用的画质或编码")
             }
@@ -4314,10 +4362,8 @@ private final class StereoTap {
             let mayRead = scope.shouldRead(item:target,remember:remember,privateMode:defaults.bool(forKey:"privateMode"),
                 enabled:defaults.object(forKey:"cloudResume") as? Bool != false,jump:jump,watchLater:watchLater)
             let saved = remember ? max(0,library.savedPosition(target)) : 0
-            let local = jump.map { max(0,$0) } ??
-                PlayerRestart.position(Double(saved),duration:Double(target.duration)) ?? 0
             let remote = mayRead ? progress.flatMap { HistoryScope.resumeSeconds($0,cid:target.cid) } : nil
-            let position = HistoryScope.initialPosition(local:local,remote:remote,duration:total)
+            let position = VideoPartSwitchPolicy.startPosition(jump:jump,local:saved,remote:remote,duration:total)
             let plan = VideoPartSwitchPolicy.Preroll(picture:video.url,audio:choice.sound?.track.urls.first,
                 position:position,offset:syncOffset,speed:rate,output:outputRevision)
             let now = Date.now.timeIntervalSince1970
@@ -4360,7 +4406,7 @@ private final class StereoTap {
                 guard let main = picture.take() else { throw Failure("所选分 P 的画面准备失败") }
                 let sound = audio?.take()
                 guard plan.audio == nil || sound != nil else { throw Failure("所选分 P 的声音准备失败") }
-                return (PartItems(plan:plan,picture:main,audio:sound),network)
+                return (PartItems(plan:plan,picture:main,audio:sound),network,streams)
             }
         }
         throw CancellationError()
@@ -4445,11 +4491,11 @@ private final class StereoTap {
                 guard let available = result.compatible(with:VideoCodec.available.subtracting(self.codecs.failed)) else {
                     throw Failure("所选分 P 没有可用的画质或编码")
                 }
-                let (items,network) = try await self.preparePartItems(target,streams:available,progress:progress,
-                    jump:jump,inherited:inherited,library:library,probe:probe,initial:initial,
+                let (items,network,preparedStreams) = try await self.preparePartItems(target,streams:available,progress:progress,
+                    jump:jump,inherited:inherited,library:library,probe:probe,initialQuality:mode.discoveryQuality,
                     selected:selected,revision:revision)
                 guard owns(),let latest = self.partSelection,!self.expireSleepTimer() else { return }
-                let resolved = PreparedPart(items:items,detail:detail,item:target,streams:available,revision:revision,
+                let resolved = PreparedPart(items:items,detail:detail,item:target,streams:preparedStreams,revision:revision,
                     scope:origin.scope,network:network,codecs:self.codecs,history:progress,
                     previous:self.partCheckpoint(before:target,revision:revision),returning:nil)
                 let autoplay = latest.autoplay(command:self.castReturnIntent,running:self.trackChangePlayIntent)
@@ -4646,7 +4692,9 @@ private final class StereoTap {
             }
             guard remember,resolved.episode == 0 || !defaults.bool(forKey:"privateMode") else { return 0 }
             let saved = max(0,library.savedPosition(resolved))
-            if explicitPart { return PlayerRestart.position(Double(saved),duration:Double(resolved.duration)) ?? 0 }
+            // Explicit prepared selections apply the end threshold once,
+            // against the final duration from this part's media response.
+            if explicitPart,preparedPart?.items == nil { return PlayerRestart.position(Double(saved),duration:Double(resolved.duration)) ?? 0 }
             return saved
         }
         if !onlineRequested,!library.privacy.locked,library.stored.contains(where:{ $0.id == input.key }) {
@@ -4868,7 +4916,9 @@ private final class StereoTap {
             }
         }
         let local = startPosition(item)
-        let at = HistoryScope.initialPosition(local:local,remote:remote,duration:duration)
+        let at = preparedPart?.items != nil ?
+            VideoPartSwitchPolicy.startPosition(jump:jump,local:local,remote:remote,duration:duration) :
+            HistoryScope.initialPosition(local:local,remote:remote,duration:duration)
         if let origin = resumeOrigin {
             let allowed = jump == nil && remember && !defaults.bool(forKey:"privateMode") &&
                 defaults.object(forKey:"remember") as? Bool != false
@@ -4887,6 +4937,7 @@ private final class StereoTap {
         // change or a different resume decision may invalidate either item.
         var pair:PartItems?
         if let part = preparedPart,let items = part.items,part.streams.response == result.response,
+           part.network == network,items.plan.offset == syncOffset,
            let video = missingMedia.preferred(selected.urls).first,
            items.plan.reusable(video:video,sound:warmAudio,at:at,speed:rate,now:Date.now.timeIntervalSince1970),
            items.picture.status != .failed,items.audio?.status != .failed,

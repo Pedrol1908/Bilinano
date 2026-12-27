@@ -182,7 +182,9 @@ struct AdaptiveVideoPolicy:Sendable {
         let mode:Mode
         let language:String
         func effectiveRequest(saving:Bool) -> PlaybackQualityMode {
-            guard saving,mode.cap != nil else { return request }
+            // Only a deliberate manual lock overrides the data saver. A
+            // preset has no adaptive ladder to lower it after the handoff.
+            guard saving,mode.locked == nil else { return request }
             return PlaybackQualityMode(preferred:request.preferred,automatic:false,saving:true,continuingPart:true)
         }
     }
