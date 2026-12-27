@@ -1,6 +1,51 @@
 // GPL-3.0 · BiliPai player actions, AI summary and live danmaku.
 import SwiftUI
 
+// One set of playback preferences for inline, fullscreen and portrait.
+// The send composer's own RGB selection and VIP gradient remain independent.
+private struct BulletContrastControls:View {
+    @AppStorage("dmTextColor") private var color = DanmakuContrast.original
+    @AppStorage("dmStrokeWidth") private var width = DanmakuContrast.defaultWidth
+    @AppStorage("dmDarkBgAdaptiveStroke") private var adaptive = false
+    @State private var lastColor = 0xFFFFFF
+    private var mode:Binding<Int> {
+        Binding(get:{ color == 0 || color == 1 ? color : 2 },set:{ value in
+            if color != 0 && color != 1 { lastColor = color & 0xFFFFFF }
+            color = value == 2 ? DanmakuContrast.opaque(lastColor) : value
+        })
+    }
+    private var custom:Binding<Int> {
+        Binding(get:{ color & 0xFFFFFF },set:{ rgb in
+            lastColor = rgb & 0xFFFFFF
+            color = DanmakuContrast.opaque(lastColor)
+        })
+    }
+    var body:some View {
+        Picker("弹幕文字颜色",selection:mode) {
+            Text("原色").tag(0)
+            Text("自动对比度").tag(1)
+            Text("自定义").tag(2)
+        }.accessibilityIdentifier("danmaku-text-palette")
+        if color == DanmakuContrast.automatic {
+            Text("根据弹幕区域的画面亮度切换深浅文字。画面无法读取时使用白字黑边。")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else if color != DanmakuContrast.original {
+            DanmakuColorView(selection:custom,vip:false)
+            Text("统一显示颜色会隐藏渐变，不改变发送颜色。").font(.footnote).foregroundStyle(.secondary)
+        }
+        VStack(alignment:.leading) {
+            LabeledContent("弹幕描边",value:width == 0 ? "关闭" : String(format:"%.1f",DanmakuContrast.width(width)))
+            Slider(value:$width,in:0...5,step:0.1)
+                .accessibilityLabel("弹幕描边宽度")
+                .accessibilityIdentifier("danmaku-stroke-width")
+        }
+        Toggle("深色背景弹幕优化",isOn:$adaptive)
+            .accessibilityIdentifier("danmaku-adaptive-stroke")
+        Text("为深色文字换用白描边，保留原有字色。描边宽度为零时不生效。普通播放、全屏和竖屏共用字重、字色与描边。")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+}
+
 struct BulletPreferences: View {
     var engine:Transport? = nil
     @AppStorage("dmOfficialMask") private var useOfficialMask = false
@@ -80,6 +125,7 @@ struct BulletPreferences: View {
                     Text("弹幕字重 \(typeWeight)").fontWeight(DanmakuTypeface.weight(typeWeight))
                 }
                 .accessibilityIdentifier("danmaku-font-weight")
+                BulletContrastControls()
                 control("显示区域",$area,0.2...1)
                 Picker("竖屏连播弹幕区域",selection:$portraitArea) {
                     Text("视频画面").tag(PortraitDanmakuFrame.Mode.video.rawValue)
@@ -119,6 +165,9 @@ struct BulletPreferences: View {
             Button("恢复默认样式") {
                 scale = 1
                 typeWeight = DanmakuTypeface.standard
+                UserDefaults.standard.removeObject(forKey:"dmTextColor")
+                UserDefaults.standard.removeObject(forKey:"dmStrokeWidth")
+                UserDefaults.standard.removeObject(forKey:"dmDarkBgAdaptiveStroke")
                 duration = DanmakuFlow.defaultScroll
                 pinnedDuration = DanmakuFlow.defaultPinned
                 speedFactor = 1

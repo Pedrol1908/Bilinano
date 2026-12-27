@@ -200,6 +200,7 @@ struct StoryFeed: View {
     @State private var sharing:PortraitShareVisit?
     @State private var loginAfterShare:PortraitShareVisit?
     @State private var showEnhancement = false
+    @State private var showBulletPreferences = false
     @State private var scrubbing = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
@@ -399,6 +400,18 @@ struct StoryFeed: View {
         .onChange(of:player.error) { if player.error != nil { chromeVisible = true; player.portraitClean = false } }
         .onChange(of:pager.committed) { resetPortraitInput() }
         .sheet(isPresented:$showEnhancement) { PrivacyGate { PlayerEnhancementPanel(engine:player) } }
+        .sheet(isPresented:$showBulletPreferences) {
+            PrivacyGate {
+                NavigationStack {
+                    BulletPreferences(engine:player)
+                        .toolbar {
+                            ToolbarItem(placement:.confirmationAction) {
+                                Button("完成") { showBulletPreferences = false }
+                            }
+                        }
+                }
+            }
+        }
         .sheet(item:Binding(get:{ player.selectedBullet },set:{ player.selectedBullet = $0 })) { selection in
             PrivacyGate { BulletMenu(selection:selection,engine:player) }
                 .onDisappear { player.bulletHits.release(selection.id) }
@@ -617,6 +630,11 @@ struct StoryFeed: View {
                 .accessibilityIdentifier("portrait-queue-shuffle")
                 .accessibilityHint("上下滑动仍按列表原顺序浏览，上一条返回实际播放历史。")
             }
+            Button {
+                guard acceptsPortrait,!manipulating,!scrubbing else { return }
+                showBulletPreferences = true
+            } label: { Label("弹幕样式与屏蔽",systemImage:"text.bubble") }
+            .disabled(!acceptsPortrait).accessibilityIdentifier("portrait-danmaku-style")
             Toggle("Wi-Fi 扩展预载至三条",isOn:$prefetchVideo)
             Toggle("允许蜂窝网络预取下一条播放信息",isOn:$mobileMetadata)
                 .accessibilityHint("只请求视频资料和播放地址，不在蜂窝网络预缓冲音视频。")
@@ -781,7 +799,8 @@ struct StoryFeed: View {
     }
     private var portraitBlocked:Bool { portraitOverlayBusy || basWaiting }
     private var portraitOverlayBusy:Bool {
-        introVisit != nil || choosing || showEnhancement || chromeModal || engagementModal || comments != nil || authorPreview != nil ||
+        introVisit != nil || choosing || showEnhancement || showBulletPreferences || chromeModal || engagementModal ||
+            comments != nil || authorPreview != nil ||
             sharing != nil || loginAfterShare != nil || player.selectedBullet != nil ||
             library.privacy.locked || library.showLogin || player.inPictureInPicture || player.requestingPicture
     }
@@ -843,6 +862,7 @@ struct StoryFeed: View {
         manipulating = false
         scrubbing = false
         showEnhancement = false
+        showBulletPreferences = false
         comments = nil
         authorPreview = nil
         sharing = nil

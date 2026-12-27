@@ -3171,5 +3171,19 @@
     "app/src/test/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingVisibilityPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingBarMotionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/ui/BottomBarScrollHidePolicyTest.kt"
+  ],
+  "DanmakuColorPolicy.swift Preferences.swift PlayerTools.swift ShortVideo.swift DanmakuRenderView.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuSettingsPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuConfig.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSettingsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/danmaku/DanmakuSettingsStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/render/draw/text/TextDrawItem.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuAdaptiveContrastPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuAdaptiveContrastPolicyTest.kt",
+    "danmaku-engine/src/test/java/com/bytedance/danmaku/render/engine/render/draw/text/TextDrawItemStrokeColorTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/store/DanmakuSettingsMappingPolicyTest.kt"
   ]
 }

@@ -15246,5 +15246,67 @@ private func checkIndependentAudioBar973() {
 }
 checkIndependentAudioBar973()
 
+
+
+func checkDanmakuAdaptiveContrast() {
+    typealias Contrast = DanmakuContrast
+    check(Contrast.normalize(0) == 0 && Contrast.normalize(1) == 1,"original and auto remain distinct modes")
+    check(Contrast.normalize(-1) == 0xFFFFFFFF && Contrast.normalize(0x66CCFF) == 0xFF66CCFF,
+          "signed Android ARGB and legacy RGB retain opaque color")
+    check(Contrast.opaque(0) == 0xFF000000 && Contrast.opaque(1) == 0xFF000001,"custom RGB zero and one are literal colors")
+    check(Contrast.normalize(Int.max) == nil && Contrast.normalize(Int.min) == nil,"malformed profile colors are ignored")
+    check(Contrast.width(.nan) == 1 && Contrast.width(7) == 5 && Contrast.width(-1) == 0,"stroke bounds")
+    let original = Contrast(color:0,adaptive:false,width:1,light:true)
+    check(original.preservesGradient && original.textOverride == 0 && original.baseStroke == 0xFF000000 &&
+          original.ink(0x333333).fill == 0xFF333333,"original palette retains sender RGB and VIP gradients")
+    let fixed = Contrast(color:0xFF66CCFF,adaptive:false,width:1,light:true)
+    check(!fixed.preservesGradient && fixed.textOverride == 0xFF66CCFF && fixed.baseStroke == 0xFF000000,
+          "fixed override ignores the video background")
+    var auto = Contrast(color:1,adaptive:false,width:1,light:false)
+    check(!auto.preservesGradient && auto.ink(0).fill == 0xFFFFFFFF && auto.baseStroke == 0xFF000000,
+          "auto dark background uses light text with black outline")
+    auto.light = true
+    check(auto.ink(0xFFFFFF).fill == 0xFF141414 && auto.ink(0).stroke == 0xE6FFFFFF,
+          "auto light background uses dark text with translucent white outline")
+    let black = 0xFF000000
+    check(Contrast.stroke(fill:0,base:black,adaptive:false) == black,"dark-text optimization is opt-in")
+    for color in [0xFFFFFF,0xFFFF00,0x66CCFF,0xFF0000,0x3E3E3E] {
+        check(Contrast.stroke(fill:color,base:black,adaptive:true) == black,"light colors and standard red retain dark outline")
+    }
+    for color in [0x000000,0x333333,0x1A237E,0x4A148C,0x3D3D3D] {
+        check(Contrast.stroke(fill:color,base:0x61000000,adaptive:true) == 0x61FFFFFF,
+              "dark fill chooses white while preserving original stroke alpha")
+    }
+    check(Contrast.stroke(fill:0,explicit:0xFFFF0000,base:black,adaptive:true) == 0xFFFF0000,
+          "authored stroke takes precedence")
+    check(Contrast.sampleRows(18,area:0) == 2 && Contrast.sampleRows(18,area:0.5) == 9 &&
+          Contrast.sampleRows(18,area:2) == 18,"display-area crop uses the top fraction at sample resolution")
+    let pixels = [UInt8](repeating:255,count:32) + [UInt8](repeating:0,count:32)
+    check(abs(Contrast.luminance(pixels,width:4,height:4,area:0.5)-1) < 0.001 &&
+          abs(Contrast.luminance(pixels,width:4,height:4,area:1)-0.5) < 0.001,"only included display rows influence the palette")
+    check(abs(Contrast.luminance([0,255,0,255],width:1,height:1,area:1)-0.7152) < 0.00001,
+          "adaptive luminance uses green channel weighting")
+    check(Contrast.luminance([],width:0,height:4,area:1) == 0 &&
+          Contrast.luminance([1,2,3],width:Int.max,height:Int.max,area:1) == 0,"incomplete frame input is bounded")
+    check(!Contrast.light(0.55,previous:false) && Contrast.light(0.62,previous:false) &&
+          Contrast.light(0.55,previous:true) && !Contrast.light(0.48,previous:true) &&
+          Contrast.light(.nan,previous:true),"hysteresis switches only at the two thresholds")
+    let full = "danmaku_landscape_text_color",portrait = "danmaku_portrait_text_color",legacy = "danmaku_text_color"
+    check(Contrast.preference("dmTextColor",exists:{ [portrait,full,legacy].contains($0) }) == full &&
+          Contrast.preference("dmTextColor",exists:{ [portrait,legacy].contains($0) }) == portrait &&
+          Contrast.preference("dmTextColor",exists:{ [full,"dmTextColor"].contains($0) }) == "dmTextColor",
+          "shared preferences prefer native then fullscreen then former portrait values")
+    let profile = Data(#"""
+    {"app":"BiliPai","schemaVersion":1,"sections":{"danmaku":{
+     "danmaku_landscape_font_weight":7,"danmaku_portrait_font_weight":2,
+     "danmaku_portrait_stroke_width":2.4,"danmaku_text_color":1,"danmaku_dark_bg_adaptive_stroke":true}}}
+    """#.utf8)
+    let decoded = try? ConfigProfile.inspect(profile)
+    check(decoded?["dmFontWeight"] as? Int == 7 && decoded?["dmTextColor"] as? Int == 1 &&
+          decoded?["dmStrokeWidth"] as? Double == 2.4 && decoded?["dmDarkBgAdaptiveStroke"] as? Bool == true,
+          "cross-mode preference import keeps stroke, color, weight and global opt-in")
+}
+checkDanmakuAdaptiveContrast()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

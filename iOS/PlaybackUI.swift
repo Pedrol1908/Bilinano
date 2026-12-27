@@ -1487,6 +1487,10 @@ struct BulletOverlay: View {
     var playbackRate:Double = 1
     var officialMask:MaskDrawing? = nil
     var videoFlip = VideoFlip()
+    var lightBackground = false
+    @AppStorage("dmTextColor") private var configuredColor = DanmakuContrast.original
+    @AppStorage("dmDarkBgAdaptiveStroke") private var adaptiveStroke = false
+    @AppStorage("dmStrokeWidth") private var strokeWidth = DanmakuContrast.defaultWidth
     @Environment(\.displayScale) private var displayScale
     @AppStorage("opacity") private var opacity = 0.9
     @AppStorage("dmWords") private var words = ""
@@ -1548,6 +1552,7 @@ struct BulletOverlay: View {
         // Read the preferences during body evaluation. A slider change while
         // paused can repaint without downloading or filtering the timeline.
         let face = DanmakuTypeface.level(typeWeight)
+        let contrast = DanmakuContrast(color:configuredColor,adaptive:adaptiveStroke,width:strokeWidth,light:lightBackground)
         let flow = DanmakuFlow(duration:duration,pinnedDuration:pinnedDuration,speedFactor:speedFactor,
             fixedVelocity:fixedVelocity,staticToScroll:staticToScroll,displayScale:Double(displayScale),
             playbackRate:playbackRate)
@@ -1557,7 +1562,7 @@ struct BulletOverlay: View {
         Canvas { context,size in
             guard let timeline,let special,size.width > 0,size.height > 0 else { return }
             draw(timeline,hot:hot,issued:issued,in:&context,size:size,clock:clock,special:special,owner:owner,
-                 flow:flow,face:face,portraitMode:portraitMode)
+                 flow:flow,face:face,portraitMode:portraitMode,contrast:contrast)
         }
         .overlay {
             if animateCounts,let timeline {
@@ -1596,7 +1601,7 @@ struct BulletOverlay: View {
 
     private func draw(_ timeline:BulletPresentation,hot:HotDanmakuBar.Settings?,issued:UInt64,in context:inout GraphicsContext,size:CGSize,
                       clock:DanmakuPlaybackTime,special:TimedDanmakuWindow<Bullet>.Frame,owner:UUID?,
-                      flow:DanmakuFlow,face:Int,portraitMode:Int) {
+                      flow:DanmakuFlow,face:Int,portraitMode:Int,contrast:DanmakuContrast) {
         var visibleCount = 0
         let cursor = clock.ordinaryCursor
         let fontScale = max(0.6,min(scale,2.0))
@@ -1639,18 +1644,41 @@ struct BulletOverlay: View {
                 }
             }
         }
-        standard.addFilter(.shadow(color:.black.opacity(0.9),radius:1,x:1,y:1))
+        var palette = contrast
+        // A landscape video inside the portrait pager may put the entire
+        // ordinary layer in a black letterbox, above the sampled picture.
+        if region?.fill == true { palette.light = false }
+        let radius = CGFloat(palette.width/2)
+        var offsets:[CGPoint] = []
+        if radius > 0 {
+            offsets = [CGPoint(x:-radius,y:0),CGPoint(x:radius,y:0),
+                       CGPoint(x:0,y:-radius),CGPoint(x:0,y:radius)]
+            if radius > 0.75 {
+                let diagonal = radius * 0.7071067811865476
+                offsets += [CGPoint(x:-diagonal,y:-diagonal),CGPoint(x:diagonal,y:-diagonal),
+                            CGPoint(x:-diagonal,y:diagonal),CGPoint(x:diagonal,y:diagonal)]
+            }
+        }
         let frozen = owner != nil ? hits?.frozen(revision:timeline.revision,size:size,owner:owner) : nil
         let normal = DanmakuTypeface.weight(face)
         let emphasized = DanmakuTypeface.weight(max(8,face)) // preserve plugin emphasis
         func styled(_ row:Bullet) -> Text {
-            let label = Text(row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
+            Text(verbatim:row.text).font(.system(size:CGFloat(row.size) * 0.63 * fontScale,
                 weight:row.bold ? emphasized : normal))
-            return row.vipGradient ? label : label.foregroundColor(Color(pai:row.color))
         }
         func paintText(_ row:Bullet,_ text:GraphicsContext.ResolvedText,at center:CGPoint,width:CGFloat) {
+            let ink = palette.ink(row.color)
+            if !offsets.isEmpty {
+                var edge = text
+                let alpha = Double((ink.stroke >> 24) & 255)/255
+                edge.shading = .color(Color(pai:ink.stroke).opacity(alpha))
+                for offset in offsets {
+                    standard.draw(edge,at:CGPoint(x:center.x+offset.x,y:center.y+offset.y))
+                }
+            }
             var label = text
-            if row.vipGradient,width > 0 {
+            label.shading = .color(Color(pai:ink.fill))
+            if row.vipGradient,palette.preservesGradient,width > 0 {
                 // Anchor the gradient to the moving glyphs, including when frozen.
                 label.shading = .linearGradient(Gradient(colors:DanmakuColorPolicy.stops.map { Color(pai:$0) }),
                     startPoint:CGPoint(x:center.x-width/2,y:center.y),

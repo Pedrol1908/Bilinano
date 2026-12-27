@@ -2,6 +2,87 @@
 // DanmakuProto, TextDrawItem, DanmakuViewportPolicy and PortraitVideoPager.
 import Foundation
 
+// Stored overrides use opaque ARGB. The two small values are modes,
+// so custom #000000 and #000001 must always include their alpha byte.
+struct DanmakuContrast:Equatable,Sendable {
+    static let original = 0
+    static let automatic = 1
+    static let sampleWidth = 32
+    static let sampleHeight = 18
+    static let interval = 650
+    static let defaultWidth = 1.0
+    static func opaque(_ rgb:Int) -> Int { 0xFF000000 | (rgb & 0xFFFFFF) }
+    static func normalize(_ raw:Int) -> Int? {
+        guard (Int(Int32.min)...Int(UInt32.max)).contains(raw) else { return nil }
+        return raw == original || raw == automatic ? raw : opaque(raw)
+    }
+    static func width(_ value:Double) -> Double {
+        value.isFinite ? min(5,max(0,value)) : defaultWidth
+    }
+    static func preference(_ key:String,exists:(String) -> Bool) -> String {
+        if exists(key) { return key }
+        let suffix:String
+        switch key {
+        case "dmTextColor":suffix = "text_color"
+        case "dmFontWeight":suffix = "font_weight"
+        case "dmStrokeWidth":suffix = "stroke_width"
+        case "dmDarkBgAdaptiveStroke":return "danmaku_dark_bg_adaptive_stroke"
+        default:return key
+        }
+        for prefix in ["danmaku_landscape_","danmaku_portrait_","danmaku_"] {
+            if exists(prefix + suffix) { return prefix + suffix }
+        }
+        return key
+    }
+    static func sampleRows(_ height:Int,area:Double) -> Int {
+        guard height > 0,height <= Int.max/2 else { return 0 }
+        let fraction = area.isFinite ? min(1,max(0.125,area)) : 1
+        return min(height,max(1,Int(Double(height)*fraction)))
+    }
+    static func luminance(_ rgba:[UInt8],width:Int,height:Int,area:Double) -> Double {
+        guard width > 0,height > 0,width <= rgba.count/4,height <= rgba.count/4/width else { return 0 }
+        let count = width * sampleRows(height,area:area)
+        guard count > 0 else { return 0 }
+        var sum = 0.0
+        for index in stride(from:0,to:count*4,by:4) {
+            let red = Double(rgba[index]),green = Double(rgba[index+1]),blue = Double(rgba[index+2])
+            sum += 0.2126*red + 0.7152*green + 0.0722*blue
+        }
+        return min(1,max(0,sum/(Double(count)*255)))
+    }
+    static func light(_ luminance:Double,previous:Bool) -> Bool {
+        guard luminance.isFinite else { return previous }
+        return previous ? luminance > 0.48 : luminance >= 0.62
+    }
+    static func stroke(fill:Int,explicit:Int? = nil,base:Int,adaptive:Bool) -> Int {
+        if let explicit { return explicit }
+        guard adaptive else { return base }
+        let red = (fill >> 16) & 255,green = (fill >> 8) & 255,blue = fill & 255
+        let luma = 299*red + 587*green + 114*blue
+        return luma < 61200 ? ((base & 0xFF000000) | 0xFFFFFF) : base
+    }
+    let configured:Int
+    let adaptive:Bool
+    let width:Double
+    var light:Bool
+    init(color:Int,adaptive:Bool,width:Double,light:Bool) {
+        configured = Self.normalize(color) ?? Self.original
+        self.adaptive = adaptive
+        self.width = Self.width(width)
+        self.light = light
+    }
+    var preservesGradient:Bool { configured == Self.original }
+    var textOverride:Int {
+        if configured != Self.automatic { return configured }
+        return light ? 0xFF141414 : 0xFFFFFFFF
+    }
+    var baseStroke:Int { configured == Self.automatic && light ? 0xE6FFFFFF : 0xFF000000 }
+    func ink(_ original:Int,explicit:Int? = nil) -> (fill:Int,stroke:Int) {
+        let fill = configured == Self.original ? Self.opaque(original) : textOverride
+        return (fill,Self.stroke(fill:fill,explicit:explicit,base:baseStroke,adaptive:adaptive))
+    }
+}
+
 enum DanmakuColorPolicy {
     static let gradientOption = -1
     static let gradientCode = 60001

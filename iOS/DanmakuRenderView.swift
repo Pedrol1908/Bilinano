@@ -4,6 +4,8 @@ import AVKit
 import Combine
 import UIKit
 import QuartzCore
+import CoreImage
+import CoreVideo
 
 // Canvas may render off the main thread. Report the actual count after lane
 // assignment and clipping, independently of whether tap hit-testing is enabled.
@@ -256,6 +258,45 @@ private struct MaskLoader:View {
     }
 }
 
+// Sample only the decoded video. Text and the player's own controls cannot
+// feed back into the contrast decision. No frame is persisted or uploaded.
+private actor DanmakuLumaReader {
+    private lazy var context = CIContext(options:[.cacheIntermediates:false])
+    private let rgb = CGColorSpace(name:CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    func measure(_ input:CVReadOnlyPixelBuffer,transform:CGAffineTransform,area:Double,flipped:Bool) -> Double? {
+        guard !Task.isCancelled else { return nil }
+        return input.withUnsafeBuffer { buffer -> Double? in
+            let source = CIImage(cvPixelBuffer:buffer).transformed(by:transform)
+            let box = source.extent
+            guard box.width.isFinite,box.height.isFinite,box.minX.isFinite,box.minY.isFinite,
+                  box.width > 0,box.height > 0 else { return nil }
+            let w = DanmakuContrast.sampleWidth,h = DanmakuContrast.sampleHeight
+            let rows = DanmakuContrast.sampleRows(h,area:area)
+            let origin = source.transformed(by:CGAffineTransform(translationX:-box.minX,y:-box.minY))
+            let tiny = origin.transformed(by:CGAffineTransform(scaleX:CGFloat(w)/box.width, scaleY:CGFloat(h)/box.height))
+            // Core Image's origin is bottom-left. Crop the top display rows
+            // before readback so the byte order inside that crop is immaterial.
+            let bounds = CGRect(x:0,y:flipped ? 0 : h-rows,width:w,height:rows)
+            var bytes = [UInt8](repeating:0,count:w*rows*4)
+            bytes.withUnsafeMutableBytes { destination in
+                if let base = destination.baseAddress {
+                    context.render(tiny,toBitmap:base,rowBytes:w*4,bounds:bounds,format:.RGBA8,colorSpace:rgb)
+                }
+            }
+            guard !Task.isCancelled else { return nil }
+            return DanmakuContrast.luminance(bytes,width:w,height:rows,area:1)
+        }
+    }
+}
+
+private struct DanmakuContrastRun:Equatable {
+    let item:ObjectIdentifier
+    let area:Double
+    let flipped:Bool
+    let moving:Bool
+    let seek:UInt
+}
+
 private struct DanmakuCanvas:View {
     let engine:Transport
     let state:DanmakuDisplayState
@@ -267,6 +308,57 @@ private struct DanmakuCanvas:View {
     @AppStorage("danmaku") private var showBullets = true
     @State private var visibleMask:OfficialMask.Window?
     @State private var trimmedTarget:OfficialMask.Target?
+    @AppStorage("dmTextColor") private var configuredColor = DanmakuContrast.original
+    @AppStorage("dmArea") private var displayArea = 1.0
+    @Environment(\.scenePhase) private var phase
+    @State private var contrastSample:(item:ObjectIdentifier,light:Bool)?
+    private var contrastRun:DanmakuContrastRun? {
+        guard configuredColor == DanmakuContrast.automatic,showBullets,!hidden,!state.release,
+              phase == .active,state.thermal != .critical,let item = state.item,
+              engine.firstFrame,engine.ready,engine.error == nil,!engine.audioOnly,
+              !engine.usingProjection,!engine.player.isExternalPlaybackActive,
+              !engine.inPictureInPicture,!engine.requestingPicture,engine.dragPreview == nil else { return nil }
+        return .init(item:item,area:displayArea.isFinite ? displayArea : 1,
+                     flipped:engine.videoFlip.vertical,moving:state.motion,seek:state.jump)
+    }
+    private func sampleContrast(_ run:DanmakuContrastRun?) async {
+        guard !Task.isCancelled else { return }
+        guard let run,let item = engine.player.currentItem,ObjectIdentifier(item) == run.item else {
+            contrastSample = nil
+            return
+        }
+        if contrastSample?.item != run.item { contrastSample = nil }
+        guard (try? await item.asset.load(.hasProtectedContent)) == false,!Task.isCancelled else { return }
+        var transform = CGAffineTransform.identity
+        if let track = try? await item.asset.loadTracks(withMediaType:.video).first {
+            transform = (try? await track.load(.preferredTransform)) ?? .identity
+        }
+        guard !Task.isCancelled,item === engine.player.currentItem,item.status == .readyToPlay else { return }
+        let reader = DanmakuLumaReader()
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes:CVPixelBufferAttributes())
+        output.suppressesPlayerRendering = false
+        item.add(output)
+        defer {
+            if item.outputs.contains(where:{ $0 === output }) { item.remove(output) }
+        }
+        var retries = 0
+        while !Task.isCancelled,item === engine.player.currentItem,item.status == .readyToPlay {
+            let time = item.currentTime()
+            if time.isNumeric,let buffer = output.pixelBufferAndDisplayTime(forItemTime:time).pixelBuffer,
+               let luma = await reader.measure(buffer,transform:transform,area:run.area,flipped:run.flipped) {
+                guard !Task.isCancelled,item === engine.player.currentItem else { return }
+                let wasLight = contrastSample?.light == true
+                let light = DanmakuContrast.light(luma,previous:wasLight)
+                if contrastSample == nil || light != wasLight { contrastSample = (run.item,light) }
+                if !run.moving { return }
+            } else if !run.moving {
+                retries += 1
+                if retries >= 3 { return }
+            }
+            do { try await Task.sleep(for:.milliseconds(run.moving ? DanmakuContrast.interval : 120)) }
+            catch { return }
+        }
+    }
     private func resetMask() {
         trimmedTarget = nil
         visibleMask = nil
@@ -281,13 +373,16 @@ private struct DanmakuCanvas:View {
         // This lets new rows wake a sleeping layer even when the other is busy.
         let times = pulse.times(playing:state.motion && showAdvanced,jump:state.jump,
                                 revision:state.revision,thermal:state.thermal,media:clock.media)
+        let sample = contrastRun
+        let light = sample != nil && contrastSample?.item == sample?.item && contrastSample?.light == true
         BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.bulletChrome,
             portraitFrame:engine.portraitBulletFrame,
             hotVotes:engine.portraitPager || state.release ? nil : engine.hotDanmakuVotes,
             hotVoteRevision:engine.hotVoteRevision,
             hotCanSend:!engine.offline && engine.bulletSendingRestriction == nil && !engine.inPictureInPicture,
-            paint:!hidden,renderProbe:probe,playback:clock,specialTime:nil,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip)
+            paint:!hidden,renderProbe:probe,playback:clock,specialTime:nil,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip,lightBackground:light)
+            .task(id:sample) { await sampleContrast(sample) }
             .environment(\.specialDanmakuTimes,times)
             .onChange(of:state.motion) { pulse = SpecialDanmakuSchedule() }
             .onChange(of:state.release) { pulse = SpecialDanmakuSchedule() }
