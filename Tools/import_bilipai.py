@@ -397,6 +397,7 @@ ports["SponsorLibraryPolicy.swift Transport.swift"] = "PluginPollingPolicy Spons
 ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift"] = "SponsorContributionEditorState SponsorContributionDraftMemory VideoPlaybackViewModel SponsorBlockPlaybackSession SponsorBlockSessionApi"
 ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "PlayerSponsorSegmentsPanel SponsorBlockModels LocalSponsorStore SponsorBlockPlaybackSession VideoPlaybackViewModel"
 ports["SponsorInferencePolicy.swift SponsorBlockPolicy.swift OfflineSponsorPolicy.swift SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift PlayerTools.swift"] = "LocalSponsorDetector LocalSponsorStore SponsorBlockPlaybackSession SponsorBlockPlugin AiSummaryFetchPolicy VideoPlaybackViewModel"
+ports["SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "LocalSponsorDetector SponsorBlockPlugin SponsorBlockPlaybackSession SubtitleContentRepository SubtitleCueMemoryCache"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -404,6 +405,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest"],
     "SponsorInferencePolicy.swift SponsorBlockPolicy.swift OfflineSponsorPolicy.swift SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift PlayerTools.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest", "LocalSponsorStoreTest"],
     "SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift": ["PlayerSponsorSegmentsPanelTest", "SponsorBlockPlaybackSessionTest", "LocalSponsorStoreTest"],
     "SponsorLibraryPolicy.swift SponsorBlockSettings.swift": ["SponsorBlockPlaybackSessionTest", "VideoPlaybackViewModelSponsorBlockPolicyTest", "SponsorContributionDraftMemoryTest"],

@@ -1129,6 +1129,7 @@
     "core-data/src/main/java/com/android/purebilibili/data/repository/SharedContentRepository.kt": "e1aaa121b7bd67a1b33e9256a36e71080408a7c22a29b269736ea1d2c1365a13",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SpaceProfileRepository.kt": "8aac65d09d152dc4081982db9e82bde9bccea4093a07c0463b885191b2643e8b",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SubtitleContentRepository.kt": "58f66a87e839eac2980a2937d864351e4782f64d17c6f488c8e9cd09bce8474e",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/SubtitleCueMemoryCache.kt": "36ca5ecc96d98194dcaf0fdb4db97257d18ca3ce8c80522f4ac6e03b1d2acf6a",
     "core-data/src/main/java/com/android/purebilibili/data/repository/SuggestionRequests.kt": "352550c6cea1b80e5fcacf2ef1a06a63120f09d35a408a4496fd294e228da29f",
     "core-data/src/main/java/com/android/purebilibili/data/repository/UserActionRepository.kt": "b105d0dc7a9e5874ec99f8636100376598bbca2e9ffb5c3ec7d7c48a954ff29c",
     "core-data/src/main/java/com/android/purebilibili/data/repository/UserContentRepository.kt": "f6fdb57f85c6be718556e82052e1518f376ca23dd7e751f8c72d0e97f6aea609",

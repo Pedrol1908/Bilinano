@@ -5546,12 +5546,12 @@ private final class StereoTap {
         }
         readLastPart(info,history:false)
         officialChapters = Chapter.normalized(info["view_points"].list,duration:duration)
-        resolveOnlineSponsor()
         chapters = extensionResult?.chapters(official:officialChapters,duration:duration) ?? officialChapters
         refreshHighlights()
         let data = info["subtitle"]
         subtitles.prepare(CaptionTrack.read(data["subtitles"].list),preferred:data["lan"].text,
                           saved:nil,muted:mutedByUser || volume == 0)
+        resolveOnlineSponsor()
         if let extensionResult {
             subtitles.installExtension(extensionResult,muted:mutedByUser || volume == 0)
         }
@@ -5772,7 +5772,12 @@ private final class StereoTap {
     @ObservationIgnored private var sponsorInput:(target:SponsorDraftTarget,library:LocalSponsorLibrary)?
     @ObservationIgnored private var sponsorAI:Task<Void,Never>?
     @ObservationIgnored private var requestedSponsorAI = false
+    @ObservationIgnored private var sponsorCaptionJob:Task<Void,Never>?
+    @ObservationIgnored private var sponsorCaptionTrack:CaptionTrack?
     private func resetSponsorInference() {
+        sponsorCaptionJob?.cancel()
+        sponsorCaptionJob = nil
+        sponsorCaptionTrack = nil
         sponsorAI?.cancel()
         sponsorAI = nil
         requestedSponsorAI = false
@@ -5802,9 +5807,49 @@ private final class StereoTap {
             let inferred = sponsorInference.rows(official:officialChapters,duration:duration,config:config)
             local += library.visible(inferred,for:item,config:config)
             requestSponsorOutline(item,target:input.target)
+            requestSponsorCaptions(input.target)
         }
         let next = SponsorResolution.segments(remote:visible,local:local,config:config,duration:duration)
         if next != sponsorSegments || next.isEmpty { publishSponsorRows(next) }
+    }
+
+    private func requestSponsorCaptions(_ target:SponsorDraftTarget) {
+        guard sponsorConfig.localDetectSubtitlesEnabled != false,subtitles.initialized,
+              let track = SponsorInference.preferredTrack(subtitles.tracks),track != sponsorCaptionTrack,
+              !audioOnly,!offline,!live,!UserDefaults.standard.bool(forKey:"privateMode"),
+              let scope = historyScope,let library,!library.privacy.locked else { return }
+        let token = iteration,session = subtitles.identity,config = sponsorConfig,length = duration
+        sponsorCaptionJob?.cancel()
+        sponsorCaptionTrack = track
+        sponsorInference.captionHits = []
+        sponsorCaptionJob = Task { @MainActor [weak self,weak library] in
+            func current() -> Bool {
+                guard let self,let library,!Task.isCancelled,!library.privacy.locked,
+                      self.sponsorCaptionTrack == track,self.subtitles.identity == session,
+                      self.iteration == token,self.draftTarget == target,self.historyScope == scope,
+                      self.sponsorConfig == config,!self.offline,!self.live,!self.audioOnly,
+                      !UserDefaults.standard.bool(forKey:"privateMode"),
+                      scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return false }
+                return true
+            }
+            // Let an already selected subtitle track load first. Never switch
+            // the displayed language, consume an import, or apply a user offset.
+            do { try await Task.sleep(for:.milliseconds(900)) } catch { return }
+            while current(),self?.subtitles.busy == true {
+                do { try await Task.sleep(for:.milliseconds(180)) } catch { return }
+            }
+            guard current(),let available = self?.subtitles.rows(track) else { return }
+            let cues:[Subtitle]
+            if !available.isEmpty { cues = available }
+            else if let fetched = try? await Service.shared.captionLines(track) { cues = fetched }
+            else { return }
+            guard current() else { return }
+            let worker = Task.detached(priority:.utility) { SponsorInference.subtitles(cues,duration:length) }
+            let result = await withTaskCancellationHandler(operation:{ await worker.value },onCancel:{ worker.cancel() })
+            guard current() else { return }
+            self?.sponsorInference.captionHits = result
+            self?.resolveOnlineSponsor()
+        }
     }
 
     private func requestSponsorOutline(_ item:Media,target:SponsorDraftTarget) {

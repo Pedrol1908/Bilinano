@@ -149,6 +149,7 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     var localAutoDetectEnabled: Bool?
     var localDetectChaptersEnabled: Bool?
     var localDetectAiSummaryEnabled: Bool?
+    var localDetectSubtitlesEnabled: Bool?
     var localLowConfidenceManualOnly: Bool?
     var mode: SponsorMode { dataSourceMode ?? .remoteOnly }
     var minimum: Double { Double(min(300,max(0,minimumSeconds ?? 0))) }

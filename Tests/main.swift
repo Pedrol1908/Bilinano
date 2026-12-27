@@ -13732,5 +13732,26 @@ func checkSponsorInference931() {
 }
 checkSponsorInference931()
 
+
+
+func checkSponsorCaptions932() {
+    let opening = Subtitle(start:60,end:62,text:"先说一下本期的品牌合作")
+    let body = Subtitle(start:62.1,end:64,text:"优惠码在简介里")
+    let back = Subtitle(start:65,end:67,text:"现在回到本期主题")
+    let hits = SponsorInference.subtitles([back,opening,body],duration:300)
+    check(hits.count == 1 && hits.first?.start == 60 && hits.first?.end == 65,"complete short promotion")
+    check(SponsorInference.subtitles([opening,back],duration:300).isEmpty,"no followup")
+    check(SponsorInference.subtitles([opening,body],duration:300).isEmpty,"short interval lacks return")
+    let tail = SponsorInference.subtitles([Subtitle(start:275,end:277,text:"一键三连"),
+        Subtitle(start:290,end:291,text:"下期再见")],duration:300)
+    check(tail.first?.category == "outro" && tail.first?.start == 275 && tail.first?.end == 300,"outro with interaction")
+    let normal = SponsorInference.subtitles([Subtitle(start:60,end:65,text:"本期视频由某品牌赞助播出"),
+        Subtitle(start:66,end:72,text:"评论区置顶链接点击即可领券下单"),
+        Subtitle(start:95,end:98,text:"好了言归正传我们继续分析")],duration:300)
+    check(normal.first?.end == 95 && normal.first?.localConfidence == 0.78,"promotion until topic resumes")
+    check(SponsorInference.preferredTrack([.legacy]) == nil,"never load offline or custom files")
+}
+checkSponsorCaptions932()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
