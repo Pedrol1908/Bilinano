@@ -78,6 +78,43 @@ enum VideoCommentPolicy {
         let root:String
         let scope:HistoryScope
     }
+    // VideoCommentViewModel.pendingDeletes and applyDeletedSubComment.
+    // A delete belongs to the video session even when the originating
+    // dialog or sort has disappeared by the time the server answers.
+    struct Removals {
+        struct Ticket:Equatable {
+            let stamp = UUID()
+            let subject:Subject
+            let scope:HistoryScope
+            let id:String
+            let root:String?
+        }
+        private var pending = [String:Ticket]()
+        func contains(_ id:String) -> Bool { pending[id] != nil }
+        mutating func begin(_ row:Remark,under parent:Remark?,writes:CommentWritePolicy) -> Ticket? {
+            let subject = writes.subject
+            guard subject.type == 1,row.canReply,!writes.deleted(row.id),!contains(row.id),
+                  row.content.replyType == 0 || row.content.replyType == subject.type,
+                  ["","0",subject.id].contains(row.content.objectID) else { return nil }
+            if let parent {
+                guard parent.canReply,!writes.deleted(parent.id),parent.id != row.id,
+                      ["","0",subject.id].contains(parent.content.objectID),
+                      ["","0",parent.id].contains(row.threadRoot) else { return nil }
+            } else if !["","0",row.id].contains(row.threadRoot) { return nil }
+            let ticket = Ticket(subject:subject,scope:writes.scope,id:row.id,root:parent?.id)
+            pending[row.id] = ticket
+            return ticket
+        }
+        mutating func end(_ ticket:Ticket) {
+            if pending[ticket.id] == ticket { pending[ticket.id] = nil }
+        }
+        mutating func confirm(_ ticket:Ticket,under parent:Remark?,writes:inout CommentWritePolicy) -> Int? {
+            guard pending[ticket.id] == ticket,writes.matches(ticket.subject,ticket.scope),
+                  parent?.id == ticket.root else { return nil }
+            end(ticket)
+            return writes.record(.removed(ticket.id),under:parent)
+        }
+    }
     // SubReplyDetailComponents: an entry request is consumed once. Unlike
     // a reading position it must not replay on refresh, resort or return.
     struct Entry {

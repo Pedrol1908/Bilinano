@@ -1,5 +1,5 @@
 // GPL-3.0 · BiliSubtitlePolicy, PiliSubtitleTools, SubtitleControlModel,
-// VideoPlayerSectionPolicy and PortraitSubtitleOverlay (BiliPai 700).
+// VideoPlayerSection.VideoSubtitleOverlayHost and PortraitSubtitleOverlay (BiliPai 701).
 import Foundation
 
 enum CaptionPlacementPolicy {
@@ -34,22 +34,30 @@ enum CaptionPlacementPolicy {
         let padding = max(0,base) + CGFloat(min(200,max(0,margin))) + shift
         return min(max(0,padding),max(0,height-max(0,lines)))
     }
+    // A seek inside one six-minute segment can change the displayed lines
+    // without changing the session, track keys, viewport or text dimensions.
+    struct Timing:Equatable,Sendable {
+        let revision:UUID
+        let seek:UInt
+        let offset:Double
+    }
     struct Owner:Equatable,Sendable {
         let mount,session:UUID
         let size:CGSize
         let portrait,full,top,locked:Bool
         let mode:Int
         let primary,secondary:String?
+        var timing:Timing? = nil
         func accepts(session:UUID,size:CGSize,portrait:Bool,full:Bool,mode:Int,
-                     primary:String?,secondary:String?) -> Bool {
+                     primary:String?,secondary:String?,timing:Timing? = nil) -> Bool {
             !locked && matches(session:session,size:size,portrait:portrait,full:full,mode:mode,
-                               primary:primary,secondary:secondary)
+                               primary:primary,secondary:secondary,timing:timing)
         }
         // A position lock only disables dragging. A visible line can still
         // hide a danmaku row or a button painted on the video behind it.
         func matches(session:UUID,size:CGSize,portrait:Bool,full:Bool,mode:Int,
-                     primary:String?,secondary:String?) -> Bool {
-            self.session == session && self.portrait == portrait && self.full == full &&
+                     primary:String?,secondary:String?,timing:Timing? = nil) -> Bool {
+            self.session == session && self.timing == timing && self.portrait == portrait && self.full == full &&
                 mode != 0 && self.mode == mode && self.primary == primary && self.secondary == secondary &&
                 self.size.width.isFinite && self.size.height.isFinite &&
                 self.size.width > 1 && self.size.height > 1 &&
@@ -59,12 +67,28 @@ enum CaptionPlacementPolicy {
     struct Hit:Equatable,Sendable {
         let owner:Owner
         let box:CGRect
+        var second:CGRect? = nil
+        // Keep the actual backgrounds separate. A narrow translation does
+        // not cover the full width of the first line, or the gap between.
+        static func lines(_ measured:[Self],owner:Owner) -> Self? {
+            let viewport = CGRect(origin:.zero,size:owner.size)
+            let boxes = measured.compactMap { sample -> CGRect? in
+                let rect = sample.box
+                guard sample.owner == owner,rect.origin.x.isFinite,rect.origin.y.isFinite,
+                      rect.width.isFinite,rect.height.isFinite,rect.width > 0,rect.height > 0,
+                      rect.intersects(viewport) else { return nil }
+                return rect.intersection(viewport)
+            }
+            guard let first = boxes.first else { return nil }
+            return Self(owner:owner,box:first,second:boxes.dropFirst().first)
+        }
         func contains(_ point:CGPoint) -> Bool {
             !owner.locked && covers(point)
         }
         func covers(_ point:CGPoint) -> Bool {
             guard !box.isEmpty,box.width.isFinite,box.height.isFinite else { return false }
-            return CGRect(origin:.zero,size:owner.size).contains(point) && box.contains(point)
+            return CGRect(origin:.zero,size:owner.size).contains(point) &&
+                (box.contains(point) || second?.contains(point) == true)
         }
     }
     struct Drag:Equatable,Sendable {

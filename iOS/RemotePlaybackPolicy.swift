@@ -382,6 +382,13 @@ enum MediaButtonMode:String,CaseIterable,Sendable {
 
 enum PlayerRemoteCommand:Equatable,Sendable {
     case play, pause, toggle, next, previous, seek(Double), skip(Double)
+    // A telephone interruption may have paused both players while a
+    // resumption grant is still waiting for the media route. A fresh Pause
+    // (including headset Stop) can revoke it. No command can promote it.
+    func allowed(interrupted:Bool,awaitingRoute:Bool) -> Bool {
+        if !interrupted && !awaitingRoute { return true }
+        return self == .pause || (self == .toggle && awaitingRoute)
+    }
     func target(clock:Double,duration:Double,live:Bool) -> Double? {
         guard !live,clock.isFinite,duration.isFinite,duration > 0 else { return nil }
         let value:Double
@@ -401,9 +408,33 @@ enum PlayerRemoteCommand:Equatable,Sendable {
 struct PlayerRemoteSession {
     let id:UUID
     private var last:Double?
+    // MiniPlayerManager.clearPendingMediaButtonPress. On iOS the command is
+    // complete when MediaPlayer delivers it, but its main actor hop can race
+    // a timer, reconnect or item replacement. Keep this clock separate from
+    // the opaque system event timestamp used for ordering and deduplication.
+    private var boundary:ContinuousClock.Instant?
+    private var pauseBoundary:ContinuousClock.Instant?
+    private var navigationBoundary:ContinuousClock.Instant?
+    private var navigation:(previous:MediaButtonMode.Step,next:MediaButtonMode.Step)?
     init(_ id:UUID) { self.id = id }
-    mutating func receive(session:UUID,time:Double,active:Bool) -> Bool {
+    mutating func discardPending(preservingPause:Bool = false,at instant:ContinuousClock.Instant = ContinuousClock().now) {
+        boundary = instant
+        if !preservingPause { pauseBoundary = instant }
+    }
+    // Rebinding Android's queue-aware session clears pending key presses.
+    // Do not reinterpret a queued Next as a 15-second seek, or vice versa.
+    mutating func publish(previous:MediaButtonMode.Step,next:MediaButtonMode.Step,
+                          at instant:ContinuousClock.Instant = ContinuousClock().now) {
+        if let navigation,navigation.previous != previous || navigation.next != next {
+            navigationBoundary = instant
+        }
+        navigation = (previous,next)
+    }
+    mutating func receive(session:UUID,time:Double,active:Bool,command:PlayerRemoteCommand? = nil,
+                          arrived:ContinuousClock.Instant = ContinuousClock().now) -> Bool {
         guard active,id == session,time.isFinite,time >= 0 else { return false }
+        if let cutoff = command == .pause ? pauseBoundary : boundary,arrived <= cutoff { return false }
+        if command == .next || command == .previous,let navigationBoundary,arrived <= navigationBoundary { return false }
         if let last,time <= last { return false }
         last = time
         return true

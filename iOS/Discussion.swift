@@ -172,6 +172,24 @@ struct PictureStrip: View {
     var current:CommentScrollMemory.Session { positions.current }
     private(set) var authoritativeCount:Int?
     private(set) var confirmed:CommentWritePolicy
+    private var pendingRemovals = VideoCommentPolicy.Removals()
+    fileprivate func removingReply(_ id:String) -> Bool { pendingRemovals.contains(id) }
+    fileprivate func beginRemoval(_ row:Remark,under parent:Remark?) -> VideoCommentPolicy.Removals.Ticket? {
+        pendingRemovals.begin(row,under:parent,writes:confirmed)
+    }
+    fileprivate func endRemoval(_ ticket:VideoCommentPolicy.Removals.Ticket) {
+        pendingRemovals.end(ticket)
+    }
+    fileprivate func confirmRemoval(_ ticket:VideoCommentPolicy.Removals.Ticket,under parent:Remark?) -> Bool {
+        var writes = confirmed
+        let live = parent.map { original in
+            selected.items.first(where:{ $0.id == original.id }) ??
+                page.items.first(where:{ $0.id == original.id }) ?? original
+        }
+        guard let delta = pendingRemovals.confirm(ticket,under:live,writes:&writes) else { return false }
+        apply(writes,delta:delta)
+        return true
+    }
     private var headers:[Int:VideoCommentHeaderPolicy] = [:]
     var header:VideoCommentHeaderPolicy? { headers[current.sort] }
     func updateCard(_ vote:DynamicVote) {
@@ -1765,6 +1783,22 @@ struct Discussion: View {
             revealedComments.removeAll()
             if let target,LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(target.content) { self.target = nil }
         }
+        .onChange(of:confirmed.revision) {
+            let writes = confirmed
+            if let openedThread,writes.deleted(openedThread.id) { self.openedThread = nil }
+            if let removing,writes.deleted(removing.id) { self.removing = nil }
+            if let target,writes.deleted(target.id) { self.target = nil }
+            if let highlighted,writes.deleted(highlighted.id) {
+                stopLocating()
+                removedHighlight = true
+            }
+            if let root,writes.deleted(root.id) {
+                stopLocating()
+                conversation = nil
+                target = nil
+                removing = nil
+            }
+        }
         .alert("屏蔽正文关键词",isPresented:$showKeyword) {
             TextField("按原文匹配",text:Binding(get:{keyword ?? ""},set:{keyword = $0}))
             Button("取消",role:.cancel) { keyword = nil }
@@ -2001,6 +2035,7 @@ struct Discussion: View {
                         .disabled(inputDisabled)
                     if item.mid == library.account?.id {
                         Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("删除")
+                            .disabled(changesOwner?.removingReply(item.id) == true)
                     }
                 }.font(.caption).disabled(working || (dialogVisit != nil && page.busy))
                 if canStyleReplies,let key = VideoConversationPolicy.Key(floor:floor,anchor:item) {
@@ -2185,6 +2220,11 @@ struct Discussion: View {
         let current = page
         let key = listKey
         let deleting = action.url == Endpoint.deleteReply.url
+        guard !deleting || item.mid == me.id else { return }
+        let owner = deleting && subject.type == 1 ? changesOwner : nil
+        let removal = owner?.beginRemoval(item,under:root)
+        guard owner == nil || removal != nil else { return }
+        defer { if let owner,let removal { owner.endRemoval(removal) } }
         let positive = action.url == Endpoint.likeReply.url
         let source = confirmed.reaction(displayedRows.first(where:{ $0.id == item.id }) ?? item)
         let enable = positive ? !source.liked : !source.disliked
@@ -2197,10 +2237,17 @@ struct Discussion: View {
             if let portrait {
                 _ = try await Service.shared.scopedRequest(action,params,scope:portrait.page.session)
             } else { _ = try await Service.shared.owned(action,params,user:me.id) }
+            // Commit the server receipt to the captured video's store before
+            // checking the old sheet. Only live views may update their own UI.
+            if let owner,let removal {
+                guard scope == library.historyScope,library.account?.id == me.id,
+                      owner.confirmRemoval(removal,under:root) else { return }
+            }
             guard canAct,!library.privacy.locked,key == listKey,library.account?.id == me.id,
-                  scope == library.historyScope,current === page,!Task.isCancelled else { return }
+                  scope == library.historyScope,current === page,!Task.isCancelled,
+                  owner == nil || owner === changesOwner else { return }
             if deleting {
-                guard record(.removed(item.id),under:root) else { return }
+                if removal == nil,!record(.removed(item.id),under:root) { return }
                 if root != nil {
                     sentReplies.acknowledge([item.id],for:floor)
                     if floor != nil { removedInFloor.insert(item.id) }

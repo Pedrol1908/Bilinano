@@ -142,6 +142,7 @@ final class BulletHitMap:@unchecked Sendable {
     private var revision:UUID?
     private var size:CGSize = .zero
     private var time = 0.0
+    private var lastIssued:UInt64 = 0
     private var selection:Capture?
 
     // One canvas owns the map. A late frame or onDisappear from the prior
@@ -154,6 +155,7 @@ final class BulletHitMap:@unchecked Sendable {
         buttons = nil
         visibility = nil
         revision = nil
+        lastIssued = 0
         selection = nil
         owner = nil
         visibleItemCount = 0
@@ -175,9 +177,13 @@ final class BulletHitMap:@unchecked Sendable {
         }
     }
     func publish(_ drawn:[Hit],at time:Double,revision:UUID,size:CGSize,owner:UUID? = nil,
-                 mask:MaskDrawing.Placement? = nil) {
+                 mask:MaskDrawing.Placement? = nil,issued:UInt64 = 0) {
         lock.withLock {
-            guard self.owner == owner,DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return }
+            // Canvas callbacks can complete in reverse order within the same
+            // segment. Use draw order, not media time, so rewinds still work.
+            guard self.owner == owner,issued >= lastIssued,
+                  DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return }
+            lastIssued = issued
             if self.revision != revision || self.size != size { selection = nil }
             visibility = mask
             self.hits = drawn
@@ -218,6 +224,21 @@ final class BulletHitMap:@unchecked Sendable {
 }
 
 enum DanmakuInteractionPolicy {
+    // PlayerGestureHandler.detectPlayerTapGestures and waitForPlayerTapRelease.
+    // Strict slop applies only to captured text. A hot-bar or BAS button has
+    // its own release rule. The system double-tap wait comes after lift.
+    struct RowPress:Sendable {
+        let point:CGPoint
+        let began:TimeInterval
+        let size:CGSize
+        let seek:UInt
+        func accepts(_ position:CGPoint,at time:TimeInterval,size:CGSize,seek:UInt) -> Bool {
+            let dx = position.x-point.x,dy = position.y-point.y
+            return self.seek == seek && self.size == size && time.isFinite && began.isFinite &&
+                time >= began && time < began + 0.3 && dx*dx + dy*dy <= 4 &&
+                CGRect(origin:.zero,size:size).contains(position)
+        }
+    }
     // DanmakuManager counts the entire filtered, merged timeline, including
     // special rows. The few rectangles painted in a frame are not this budget.
     static func shouldPerformHitTest(_ visibleItemCount:Int) -> Bool {

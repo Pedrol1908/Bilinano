@@ -102,6 +102,9 @@ enum SubtitleFontRegistry {
     private(set) var busy = false
     private(set) var initialized = false
     private(set) var timingRevision = UUID()
+    func placementTiming(seek:UInt) -> CaptionPlacementPolicy.Timing {
+        .init(revision:timingRevision,seek:seek,offset:offset)
+    }
     private var lines:[String:[Subtitle]] = [:] {
         didSet { timingRevision = UUID() }
     }
@@ -398,17 +401,28 @@ private struct CaptionColorEditor:View {
     }
 }
 
-// The AVKit content view stays passive. Its painted label publishes a
-// local rectangle to this viewport's coordinator. No screen-wide drag layer.
+private struct CaptionLineBounds:PreferenceKey {
+    static let defaultValue:[CaptionPlacementPolicy.Hit] = []
+    static func reduce(value:inout [CaptionPlacementPolicy.Hit],nextValue:() -> [CaptionPlacementPolicy.Hit]) {
+        value.append(contentsOf:nextValue())
+    }
+}
+
+// The AVKit content view stays passive. Each painted line publishes its
+// own rectangle to this viewport's coordinator. No screen-wide drag layer.
 @MainActor @Observable final class CaptionPlacementTouch {
     typealias Policy = CaptionPlacementPolicy
     @ObservationIgnored private(set) var hit:Policy.Hit?
     @ObservationIgnored private var down:Policy.Drag?
     private var preview:Double?
     var dragging:Bool { preview != nil }
-    func measure(_ sample:Policy.Hit) {
-        if sample.owner != hit?.owner || sample.box.isEmpty { cancel() }
-        hit = !sample.box.isEmpty ? sample : nil
+    func measure(_ samples:[Policy.Hit],owner:Policy.Owner) {
+        guard let sample = Policy.Hit.lines(samples,owner:owner) else {
+            detach(owner.mount)
+            return
+        }
+        if sample.owner != hit?.owner { cancel() }
+        hit = sample
     }
     func detach(_ mount:UUID) {
         guard hit?.owner.mount == mount else { return }
@@ -448,6 +462,7 @@ private struct CaptionColorEditor:View {
 struct CaptionOverlay: View {
     let session:CaptionSession
     let clock:Double
+    let seek:UInt
     let landscape:Bool
     let placement:CaptionPlacementTouch
     let fullScreen,portrait,portraitControls,portraitComments:Bool
@@ -478,7 +493,7 @@ struct CaptionOverlay: View {
             let viewport = geo.size
             let owner = CaptionPlacementPolicy.Owner(mount:mounted,session:session.identity,size:viewport,
                 portrait:portrait,full:fullScreen,top:top,locked:locked,mode:session.mode.rawValue,
-                primary:session.primary?.id,secondary:session.secondary?.id)
+                primary:session.primary?.id,secondary:session.secondary?.id,timing:session.placementTiming(seek:seek))
             let bottomBase = portrait
                 ? CaptionPlacementPolicy.portraitBottom(controls:portraitControls,locked:locked,comments:portraitComments)
                 : CaptionPlacementPolicy.bottom(full:fullScreen,controls:chrome.top > 0 || chrome.bottom > 0,
@@ -488,15 +503,15 @@ struct CaptionOverlay: View {
                 base:top ? geo.safeAreaInsets.top + (reservedTop > 0 ? reservedTop + 8 : 0) : bottomBase,
                 offset:offset,height:viewport.height,lines:textHeight)
             VStack(spacing:3) {
-                if session.mode.first { line(session.primary,first:true,width:viewport.width) }
-                if session.mode.second { line(session.secondary,first:false,width:viewport.width) }
+                if session.mode.first { line(session.primary,first:true,owner:owner) }
+                if session.mode.second { line(session.secondary,first:false,owner:owner) }
             }
             .fixedSize(horizontal:false,vertical:true)
-            .onGeometryChange(for:CaptionPlacementPolicy.Hit.self) { proxy in
-                CaptionPlacementPolicy.Hit(owner:owner,box:proxy.frame(in:.named("caption-viewport")))
-            } action: { sample in
-                if textHeight != sample.box.height { textHeight = sample.box.height }
-                placement.measure(sample)
+            .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+            .backgroundPreferenceValue(CaptionLineBounds.self) { lines in
+                Color.clear.onChange(of:lines,initial:true) { _,samples in
+                    placement.measure(samples,owner:owner)
+                }
             }
             .padding(.horizontal,min(CGFloat(max(0,padding)),viewport.width/3))
             .padding(top ? .top : .bottom,edge)
@@ -507,8 +522,9 @@ struct CaptionOverlay: View {
         .allowsHitTesting(false)
         .onDisappear { placement.detach(mounted) }
     }
-    @ViewBuilder private func line(_ track:CaptionTrack?,first:Bool,width:CGFloat) -> some View {
+    @ViewBuilder private func line(_ track:CaptionTrack?,first:Bool,owner:CaptionPlacementPolicy.Owner) -> some View {
         if let cue = CaptionDocument.row(session.rows(track),at:clock,delay:session.offset) {
+            let width = owner.size.width
             let base:CGFloat = width >= 840 ? (big ? 26:22) : width >= 600 ? (big ? 24:20) : (big ? 18:16)
             let size = (base - (first ? 0 : (big && width >= 600 ? 3:2))) * CGFloat(min(2.5,max(0.5,landscape ? full:scale)))
             OutlinedCaption(text:cue.text,palette:palette,stroke:stroke,size:size,
@@ -516,6 +532,12 @@ struct CaptionOverlay: View {
                 .equatable()
                 .padding(.vertical,max(2,stroke/2)).padding(.horizontal,6)
                 .background(.black.opacity(min(1,max(0,opacity))),in:.rect(cornerRadius:4))
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key:CaptionLineBounds.self,
+                            value:[.init(owner:owner,box:proxy.frame(in:.named("caption-viewport")))])
+                    }
+                }
         }
     }
     private func activeWord(_ cue:Subtitle) -> NSRange? {

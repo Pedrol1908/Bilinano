@@ -10,6 +10,47 @@ struct VideoCommentSearchPolicy {
         var id:String { row.id }
         var child:Remark? { root.id == row.id ? nil : row }
     }
+    // CommentSearchSheet uses stable keys; SubReplyDetailComponents saves
+    // the reader's location before opening the next level. The order can
+    // change after a deletion, rule edit or a newly fetched search page.
+    struct Query:Equatable {
+        let subject:Subject
+        let session:HistoryScope
+        let text:String
+        let range:Scope
+        let order:Sort
+    }
+    struct Reading {
+        let id = UUID()
+        private struct Row:Hashable {
+            let root,id:String
+            init(_ hit:Match) { root = hit.root.id; id = hit.id }
+        }
+        private let query:Query
+        private let order:[Row]
+        private let index:Int
+        init?(_ query:Query,hits:[Match],visible:Set<String>,selected:String?) {
+            guard !query.text.trimmed.isEmpty,
+                  let index = hits.firstIndex(where:{ visible.contains($0.id) }) ??
+                    hits.firstIndex(where:{ $0.id == selected }) else { return nil }
+            self.query = query
+            order = hits.map(Row.init)
+            self.index = index
+        }
+        func destination(_ current:Query,hits:[Match],visible:Set<String>) -> String? {
+            guard current == query,!hits.isEmpty else { return nil }
+            let live = Set(hits.map(Row.init))
+            // Prefer the next surviving old neighbour, then the previous
+            // one. New rows at the same numerical index are unrelated.
+            for distance in 0..<order.count {
+                for i in [index+distance,index-distance] where order.indices.contains(i) && live.contains(order[i]) {
+                    let id = order[i].id
+                    return visible.contains(id) ? nil : id
+                }
+            }
+            return nil
+        }
+    }
     struct Request:Equatable {
         let root:String?
         let page:Int
@@ -60,6 +101,16 @@ struct VideoCommentSearchPolicy {
         lastIDs = []
         if index < floors.count { next = Request(root:floors[index],page:1) }
         else { stop(incomplete || total > count ? .incomplete : .finished) }
+    }
+    @discardableResult
+    mutating func skipRemovedFloors(_ confirmed:CommentWritePolicy) -> Bool {
+        var skipped = false
+        while let root = next?.root,confirmed.deleted(root) {
+            index += 1
+            advance()
+            skipped = true
+        }
+        return skipped
     }
     mutating func accept(_ data:Wire,for request:Request) {
         guard request == next else { return }

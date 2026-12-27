@@ -1771,7 +1771,9 @@ struct BulletOverlay: View {
             drawn.append(frozen)
             visibleCount += 1
         }
-        if let owner { hits?.publish(drawn,at:time,revision:timeline.revision,size:size,owner:owner,mask:placement) }
+        if let owner {
+            hits?.publish(drawn,at:time,revision:timeline.revision,size:size,owner:owner,mask:placement,issued:issued)
+        }
         renderProbe?.publish(issued:issued,visible:visibleCount,clock:clock,timeline:timeline,special:special,hotActive:hot != nil)
     }
 }

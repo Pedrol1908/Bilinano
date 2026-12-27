@@ -3921,5 +3921,25 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/loader/PlaybackRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseAdaptiveSourceTest.kt"
+  ],
+  "RemotePlaybackPolicy.swift Transport.swift SleepTimerPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerSleepTimerPolicyTest.kt"
+  ],
+  "CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift DanmakuInteractionPolicy.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/PlayerGestureHandler.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuClickPolicyTest.kt"
+  ],
+  "Discussion.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentSearchSheet.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModelTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt"
   ]
 }

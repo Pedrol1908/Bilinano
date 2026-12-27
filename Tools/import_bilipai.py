@@ -514,6 +514,9 @@ ports["LocatedDiscussion.swift VideoConversationPolicy.swift Discussion.swift"] 
 ports["DashPolicy.swift Transport.swift Network.swift Passport.swift"] = "VideoRepository PlaybackStreamDataSource PlaybackQualityDiscovery ApiClient AppSignUtils"
 ports["VideoPartSwitchPolicy.swift VideoQualityStandby.swift Transport.swift"] = "VideoPlaybackViewModel VideoDetailSessionPolicy NextContinuationPreheater VideoPlaybackUseCase"
 ports["Transport.swift VideoPartSwitchPolicy.swift Recovery.swift"] = "VideoPlaybackViewModel VideoDetailSessionPolicy VideoPlaybackUseCase NextContinuationPreheater"
+ports["RemotePlaybackPolicy.swift Transport.swift SleepTimerPolicy.swift"] = "MiniPlayerManager BluetoothAudioExperiencePolicy BackgroundAudioService"
+ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift DanmakuInteractionPolicy.swift PlaybackUI.swift"] = "VideoPlayerSection PlayerGestureHandler DanmakuManager"
+ports["Discussion.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift"] = "VideoCommentViewModel CommentSearchSheet SubReplyDetailComponents"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -521,6 +524,9 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Discussion.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift": ["VideoCommentViewModelTest", "SubReplyThreadRowsTest"],
+    "CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift DanmakuInteractionPolicy.swift PlaybackUI.swift": ["DanmakuClickPolicyTest"],
+    "RemotePlaybackPolicy.swift Transport.swift SleepTimerPolicy.swift": ["BluetoothAudioExperiencePolicyTest", "PlayerSleepTimerPolicyTest"],
     "Transport.swift VideoPartSwitchPolicy.swift Recovery.swift": ["VideoLoadRequestPolicyTest", "PlaybackRequestPolicyTest", "VideoPlaybackUseCaseAdaptiveSourceTest"],
     "VideoPartSwitchPolicy.swift VideoQualityStandby.swift Transport.swift": ["VideoLoadRequestPolicyTest", "PlaybackRequestPolicyTest", "VideoPlaybackUseCaseAdaptiveSourceTest"],
     "DashPolicy.swift Transport.swift Network.swift Passport.swift": ["PlaybackStreamDataSourceTest", "PlaybackQualityDiscoveryTest", "HdQrLoginPolicyTest"],

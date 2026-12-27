@@ -19394,5 +19394,175 @@ private func checkPartOpening701() {
 }
 checkPartOpening701()
 
+do {
+    let owner = UUID()
+    var session = PlayerRemoteSession(owner)
+    let sent = ContinuousClock().now
+    let expired = sent.advanced(by:.milliseconds(3))
+    let fresh = expired.advanced(by:.milliseconds(1))
+    session.discardPending(at:expired)
+    for action in [PlayerRemoteCommand.play,.toggle,.next,.previous,.seek(60),.skip(-15),.pause] {
+        check(!session.receive(session:owner,time:99,active:true,command:action,arrived:sent),
+              "a callback queued before timer completion or output replacement cannot command the next owner")
+    }
+    check(!session.receive(session:owner,time:77,active:true,command:.next,arrived:expired) &&
+          session.receive(session:owner,time:1,active:true,command:.play,arrived:fresh),
+          "the exact cutoff is stale and an obsolete timestamp cannot poison an explicit later press")
+    check(!session.receive(session:owner,time:1,active:true,command:.next,arrived:fresh),
+          "system timestamp deduplication is independent of the delivery clock")
+    let interrupted = fresh.advanced(by:.milliseconds(1))
+    session.discardPending(preservingPause:true,at:interrupted)
+    check(!session.receive(session:owner,time:2,active:true,command:.toggle,arrived:fresh) &&
+          session.receive(session:owner,time:2,active:true,command:.pause,arrived:fresh),
+          "a call transition suppresses ambiguous Toggle and retains explicit Pause for the same output")
+    check(!session.receive(session:owner,time:3,active:true,command:.pause,arrived:sent),
+          "preserving Pause for a phone call does not revive a prior output")
+    check(PlayerRemoteCommand.pause.allowed(interrupted:true,awaitingRoute:false) &&
+          PlayerRemoteCommand.toggle.allowed(interrupted:false,awaitingRoute:true) &&
+          !PlayerRemoteCommand.toggle.allowed(interrupted:true,awaitingRoute:false),
+          "system Pause can revoke a grant and Toggle may only cancel an actual pending resumption")
+    for action in [PlayerRemoteCommand.play,.next,.previous,.seek(22),.skip(15)] {
+        check(!action.allowed(interrupted:true,awaitingRoute:false) &&
+              !action.allowed(interrupted:false,awaitingRoute:true) &&
+              action.allowed(interrupted:false,awaitingRoute:false),
+              "pending output restoration cannot be bypassed by playback or navigation commands")
+    }
+    let press = interrupted.advanced(by:.milliseconds(1))
+    let changed = press.advanced(by:.milliseconds(1))
+    session.publish(previous:.unavailable,next:.track,at:interrupted)
+    session.publish(previous:.unavailable,next:.skip(15),at:changed)
+    check(!session.receive(session:owner,time:9,active:true,command:.next,arrived:press) &&
+          session.receive(session:owner,time:3,active:true,command:.pause,arrived:press),
+          "queue-to-seek remapping cancels stale navigation without suppressing Pause")
+    let newPress = changed.advanced(by:.milliseconds(1))
+    session.publish(previous:.unavailable,next:.skip(15),at:newPress.advanced(by:.milliseconds(1)))
+    check(session.receive(session:owner,time:4,active:true,command:.next,arrived:newPress),
+          "a periodic Now Playing update with unchanged actions preserves a rapid legitimate press")
+}
+
+private func checkCaptionDanmakuHit701() {
+    typealias Policy = CaptionPlacementPolicy
+    let size = CGSize(width:340,height:180)
+    let timeline = Policy.Timing(revision:UUID(),seek:4,offset:0.5)
+    let owner = Policy.Owner(mount:UUID(),session:UUID(),size:size,portrait:false,full:true,
+        top:false,locked:true,mode:3,primary:"zh",secondary:"en",timing:timeline)
+    let upper = Policy.Hit(owner:owner,box:CGRect(x:20,y:92,width:300,height:24))
+    let lower = Policy.Hit(owner:owner,box:CGRect(x:138,y:119,width:64,height:18))
+    guard let lines = Policy.Hit.lines([upper,lower],owner:owner) else {
+        check(false,"701 双语字幕缺少可见区域"); return
+    }
+    let onLine = CGPoint(x:145,y:125)
+    check(lines.covers(onLine) && !lines.contains(onLine) && lines.covers(CGPoint(x:41,y:100)),
+          "701 锁定字幕后两行仍挡住下层弹幕，不能按住拖动")
+    check(!lines.covers(CGPoint(x:41,y:125)) && !lines.covers(CGPoint(x:145,y:117)),
+          "701 短副字幕左右的空白和行距不阻挡弹幕")
+    let newer = Policy.Timing(revision:timeline.revision,seek:5,offset:0.5)
+    var afterSeek = owner
+    afterSeek.timing = newer
+    func matches(_ timing:Policy.Timing) -> Bool {
+        owner.matches(session:owner.session,size:size,portrait:false,full:true,mode:3,
+                      primary:"zh",secondary:"en",timing:timing)
+    }
+    check(matches(timeline) && !matches(newer) &&
+          !matches(.init(revision:timeline.revision,seek:4,offset:0.6)) &&
+          !matches(.init(revision:UUID(),seek:4,offset:0.5)),
+          "701 同一字幕轨的定位、偏移及重新加载使旧命中失效")
+    let replacement = Policy.Hit(owner:afterSeek,box:CGRect(x:60,y:20,width:120,height:24))
+    let active = Policy.Hit.lines([lower,replacement],owner:afterSeek)
+    check(active?.covers(onLine) == false && active?.covers(CGPoint(x:82,y:35)) == true &&
+          Policy.Hit.lines([lower],owner:afterSeek) == nil,
+          "701 上一帧的副字幕不能挡住定位后的弹幕")
+    let edge = Policy.Hit(owner:owner,box:CGRect(x:-5,y:168,width:50,height:20))
+    check(Policy.Hit.lines([edge],owner:owner)?.box == CGRect(x:0,y:168,width:45,height:12) &&
+          Policy.Hit.lines([],owner:owner) == nil,"701 只保留视口内的字幕矩形")
+    let down = DanmakuInteractionPolicy.RowPress(point:onLine,began:5,size:size,seek:4)
+    check(down.accepts(CGPoint(x:147,y:125),at:5.299,size:size,seek:4) &&
+          !down.accepts(CGPoint(x:147,y:126),at:5.05,size:size,seek:4) &&
+          !down.accepts(onLine,at:5.3,size:size,seek:4) && !down.accepts(onLine,at:5.1,size:size,seek:5) &&
+          !down.accepts(onLine,at:5.1,size:CGSize(width:180,height:340),seek:4),
+          "701 弹幕点击按半径 2 点和 300 毫秒判断，不能跨定位或转屏")
+    let map = BulletHitMap()
+    let revision = UUID()
+    guard let token = map.replaceWindow(visibleItemCount:2) else { check(false,"701 弹幕命中窗口未创建"); return }
+    let previous = Bullet(start:25,text:"旧帧",id:"701")
+    let current = Bullet(start:24.9,text:"回退",id:"702")
+    map.publish([.init(rect:lower.box,row:current)],at:24.9,revision:revision,size:size,owner:token,issued:20)
+    map.publish([.init(rect:lower.box,row:previous)],at:25,revision:revision,size:size,owner:token,issued:19)
+    guard let captured = map.capture(onLine,at:24.9,revision:revision,size:size) else {
+        check(false,"701 没有命中当前帧弹幕"); return
+    }
+    check(map.confirm(captured,revision:revision,size:size) == current,
+          "701 同段内回退后，晚到的绘制回调不能覆盖最新矩形")
+    map.release(captured)
+}
+checkCaptionDanmakuHit701()
+
+// VideoCommentViewModel.pendingDeletes, CommentSearchSheet and
+// SubReplyDetailComponents saved list position (BiliPai 701).
+private func checkSearchReturn701() throws {
+    typealias Search = VideoCommentSearchPolicy
+    let subject = Subject(id:"99",type:1)
+    let session = HistoryScope(primary:17)
+    func item(_ id:Int,root:Int = 0,likes:Int = 0,oid:Int = 99) throws -> Remark {
+        let fields:[String:Any] = ["rpid":id,"oid":oid,"type":1,"mid":17,"root":root,"like":likes,
+            "count":root == 0 ? 3 : 0,"content":["message":"搜索正文 \(id)"]]
+        guard let row = Remark(Wire(fields)) else { throw Failure("搜索返回样本创建失败") }
+        return row
+    }
+    let a = try item(30,likes:9),b = try item(31,likes:8),c = try item(32,likes:7),d = try item(33,likes:6)
+    let extra = try item(35,likes:10)
+    let child = try item(41,root:31)
+    let other = try item(41,root:31,oid:120)
+    var writes = CommentWritePolicy(subject:subject,scope:session)
+    var pending = VideoCommentPolicy.Removals()
+    check(pending.begin(other,under:b,writes:writes) == nil && pending.begin(child,under:a,writes:writes) == nil,
+          "a delete may only target a reply from the displayed video and floor")
+    guard let old = pending.begin(child,under:b,writes:writes) else { throw Failure("无法创建删除请求") }
+    check(pending.begin(child,under:b,writes:writes) == nil,"a second sheet cannot submit the same deletion")
+    pending.end(old)
+    guard let retry = pending.begin(child,under:b,writes:writes) else { throw Failure("无法重试删除") }
+    pending.end(old)
+    var replacement = CommentWritePolicy(subject:subject,scope:HistoryScope(primary:17))
+    check(pending.contains(child.id) && pending.confirm(old,under:b,writes:&writes) == nil &&
+          pending.confirm(retry,under:b,writes:&replacement) == nil &&
+          pending.confirm(retry,under:a,writes:&writes) == nil && !writes.deleted(child.id),
+          "a stale callback, re-login or another floor cannot consume an outstanding receipt")
+    check(pending.confirm(retry,under:b,writes:&writes) == -1 && !pending.contains(child.id) &&
+          pending.confirm(retry,under:b,writes:&writes) == nil && writes.revision == 1 &&
+          writes.replies([child],root:"31",includeSends:true).isEmpty,
+          "a late server receipt is applied exactly once and survives a stale page")
+    let roots = [a,b,c,d]
+    var search = Search(seed:roots)
+    let filter = LocalCommentFilter(LocalCommentRules())
+    let results = search.results("搜索",scope:.all,sort:.likes,mid:17,filter:filter)
+    let key = Search.Query(subject:subject,session:session,text:"搜索",range:.all,order:.likes)
+    guard let bookmark = Search.Reading(key,hits:results,visible:["31","32"],selected:"32") else {
+        throw Failure("无法保存搜索阅读位置")
+    }
+    let inserted = Search.Match(root:extra,row:extra)
+    check(bookmark.destination(key,hits:[inserted]+results,visible:[]) == "31" &&
+          bookmark.destination(key,hits:results,visible:["31"]) == nil,
+          "restore the first old visible key after insertions and preserve a still-visible native offset")
+    let hidden = results.filter { $0.id != "31" }
+    check(bookmark.destination(key,hits:[inserted]+hidden,visible:[]) == "32" &&
+          bookmark.destination(key,hits:results.filter { $0.id == "30" },visible:[]) == "30" &&
+          bookmark.destination(key,hits:[inserted],visible:[]) == nil,
+          "choose a surviving old neighbour, never a new unrelated row at the old index")
+    let otherSort = Search.Query(subject:subject,session:session,text:"搜索",range:.all,order:.recent)
+    let otherSession = Search.Query(subject:subject,session:replacement.scope,text:"搜索",range:.all,order:.likes)
+    check(bookmark.destination(otherSort,hits:results,visible:[]) == nil &&
+          bookmark.destination(otherSession,hits:results,visible:[]) == nil &&
+          Search.Reading(key,hits:results,visible:[],selected:"32")?.destination(key,hits:results,visible:[]) == "32",
+          "a tapped row is a fallback only in the same search and session")
+    guard let request = search.next else { throw Failure("主评论游标缺失") }
+    search.accept(VideoCommentBatch(items:roots,next:nil),for:request)
+    let requests = search.requests
+    _ = writes.record(.removed("30"),under:nil)
+    _ = writes.record(.removed("31"),under:nil)
+    check(search.skipRemovedFloors(writes) && search.next?.root == "32" && search.requests == requests &&
+          !search.skipRemovedFloors(writes),"skip deleted floors without charging another search page")
+}
+try checkSearchReturn701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

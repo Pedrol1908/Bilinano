@@ -1077,7 +1077,8 @@ private struct PlaybackLayers:View {
             if engine.subtitles.mode != .off,hasBounds,!host.covered,!host.background,!host.removing,
                !engine.audioOnly,!engine.inPictureInPicture,!engine.dlna.active {
                 CaptionPlaybackClock(engine:engine) { seconds in
-                    CaptionOverlay(session:engine.subtitles,clock:seconds,landscape:landscape || engine.inFullScreen,
+                    CaptionOverlay(session:engine.subtitles,clock:seconds,seek:engine.seekRevision,
+                        landscape:landscape || engine.inFullScreen,
                         placement:placement,fullScreen:engine.inFullScreen,portrait:engine.portraitPager,
                         portraitControls:captionControls,portraitComments:captionComments,chrome:engine.bulletChrome,
                         reservedTop:engine.reservedChapterHeight(.top),reservedBottom:engine.reservedChapterHeight(.bottom))
@@ -1265,6 +1266,7 @@ private struct FullScreenChoices:View {
     private weak var map:BulletHitMap?
     private weak var layer:UIView?
     private var pressed:BulletHitMap.HotPress?
+    var origin:CGPoint? { pressed?.origin }
     private var seek:UInt = 0
     func capture(_ touch:UITouch,in layer:UIView,engine:Transport) -> Bool {
         let map = engine.bulletHits
@@ -1292,35 +1294,59 @@ private struct FullScreenChoices:View {
 @MainActor private final class PlayerBulletTap:UITapGestureRecognizer {
     private weak var hits:BulletHitMap?
     private var pending:UUID?
-    private weak var buttonLayer:UIView?
-    private weak var buttonPlayer:Transport?
+    private weak var surface:UIView?
+    private weak var player:Transport?
+    private var rowPress:DanmakuInteractionPolicy.RowPress?
+    private(set) var claimed = false
+    var origin:CGPoint? { rowPress?.point ?? pressed?.origin }
     private var pressed:BulletHitMap.Press?
-    private var buttonKey:String?
-    private var buttonSeek:UInt = 0
+    private var sourceKey:String?
+    private var seek:UInt = 0
     private var releasedAction:BulletHitMap.Action?
     func capture(_ touch:UITouch,layer:UIView,engine:Transport,allowButton:Bool) {
         cancelCapture()
+        guard touch.window === layer.window,!engine.captionSeekPending else { return }
+        let point = touch.location(in:layer)
         hits = engine.bulletHits
-        if allowButton,let press = hits?.captureButton(touch.location(in:layer),at:engine.bulletMediaTime,
-                                                         revision:engine.bullets.revision,size:layer.bounds.size) {
+        surface = layer
+        player = engine
+        sourceKey = engine.source?.key
+        seek = engine.seekRevision
+        if allowButton,let press = hits?.captureButton(point,at:engine.bulletMediaTime,
+                                                      revision:engine.bullets.revision,size:layer.bounds.size) {
             pressed = press
-            buttonLayer = layer
-            buttonPlayer = engine
-            buttonKey = engine.source?.key
-            buttonSeek = engine.seekRevision
+            claimed = true
             return
         }
-        pending = hits?.capture(touch.location(in:layer),at:engine.bulletTime,
-                                revision:engine.bullets.revision,size:layer.bounds.size)
+        pending = hits?.capture(point,at:engine.bulletTime,revision:engine.bullets.revision,size:layer.bounds.size)
+        if pending != nil {
+            rowPress = .init(point:point,began:touch.timestamp,size:layer.bounds.size,seek:seek)
+            claimed = true
+        }
+    }
+    private func current(_ layer:UIView,_ engine:Transport) -> Bool {
+        surface === layer && player === engine && sourceKey != nil && sourceKey == engine.source?.key &&
+            hits === engine.bulletHits && seek == engine.seekRevision && !engine.captionSeekPending &&
+            layer.window != nil && layer.window === view?.window
+    }
+    private func track(_ touches:Set<UITouch>) {
+        guard claimed else { return }
+        guard let layer = surface,let player,current(layer,player),touches.count == 1,let touch = touches.first,
+              touch.window === layer.window else { cancelCapture(); return }
+        let point = touch.location(in:layer)
+        if let rowPress {
+            if !rowPress.accepts(point,at:touch.timestamp,size:layer.bounds.size,seek:player.seekRevision) {
+                cancelCapture()
+            }
+        } else if pressed?.accepts(point) != true { cancelCapture() }
     }
     override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
-        if let pressed,let layer = buttonLayer,let touch = touches.first,!pressed.accepts(touch.location(in:layer)) {
-            cancelCapture()
-        }
+        track(touches)
         super.touchesMoved(touches,with:event)
     }
     override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
-        if let pressed,let layer = buttonLayer,let engine = buttonPlayer,let touch = touches.first {
+        track(touches)
+        if let pressed,let layer = surface,let engine = player,let touch = touches.first {
             let point = touch.location(in:layer)
             releasedAction = hits?.confirmButton(pressed,point:point,at:engine.bulletMediaTime,revision:engine.bullets.revision,
                                                 size:layer.bounds.size,duration:engine.duration)
@@ -1328,23 +1354,23 @@ private struct FullScreenChoices:View {
         super.touchesEnded(touches,with:event)
     }
     func buttonDestination(layer:UIView,engine:Transport) -> BulletHitMap.Action? {
-        guard let pressed,let releasedAction,let hits,hits === engine.bulletHits,
-              layer === buttonLayer,engine === buttonPlayer,buttonKey != nil,buttonKey == engine.source?.key,
-              buttonSeek == engine.seekRevision,engine.duration.isFinite,engine.duration > 0,
+        guard let pressed,let releasedAction,let hits,current(layer,engine),
+              engine.duration.isFinite,engine.duration > 0,
               hits.currentButton(pressed,revision:engine.bullets.revision,size:layer.bounds.size) else { return nil }
         if case .seek(let seconds) = releasedAction,seconds >= engine.duration { return nil }
         return releasedAction
     }
     func confirm(layer:UIView,engine:Transport) -> BulletSelection? {
-        guard let id = pending,let hits,hits === engine.bulletHits,
+        guard let id = pending,let hits,current(layer,engine),
               let row = hits.confirm(id,revision:engine.bullets.revision,size:layer.bounds.size) else { return nil }
         pending = nil
         return BulletSelection(id:id,row:row,hits:hits)
     }
     func cancelCapture() {
-        buttonLayer = nil
-        buttonPlayer = nil
-        buttonKey = nil
+        surface = nil
+        player = nil
+        sourceKey = nil
+        rowPress = nil
         pressed = nil
         releasedAction = nil
         if let pending { hits?.release(pending) }
@@ -1352,6 +1378,7 @@ private struct FullScreenChoices:View {
     }
     override func reset() {
         cancelCapture()
+        claimed = false
         super.reset()
     }
 }
@@ -1374,6 +1401,7 @@ private struct FullScreenChoices:View {
     private weak var engine:Transport?
     private weak var canvasWindow:UIWindow?
     private var press:FullscreenBulletPool.CanvasPress?
+    var origin:CGPoint? { press?.point }
     private var hit:Hit?
     private var released = false
     private var action:BulletHitMap.Action?
@@ -1404,18 +1432,27 @@ private struct FullScreenChoices:View {
     }
     private func matches(_ press:FullscreenBulletPool.CanvasPress,layer:UIView,engine:Transport) -> Bool {
         self.layer === layer && self.engine === engine && map === engine.bulletHits &&
+            !engine.captionSeekPending &&
             canvasWindow != nil && layer.window === canvasWindow && view?.window === canvasWindow &&
             canvasWindow?.windowScene?.activationState == .foregroundActive &&
             press.current(visit:engine.nativeToolVisit,page:engine.poolPage,seek:engine.seekRevision,size:layer.bounds.size)
     }
+    private func tracks(_ touches:Set<UITouch>) -> Bool {
+        guard let layer,let engine,let press,let hit,touches.count == 1,let touch = touches.first,
+              touch.window === canvasWindow,matches(press,layer:layer,engine:engine) else { return false }
+        let point = touch.location(in:layer)
+        if case .row = hit {
+            let down = DanmakuInteractionPolicy.RowPress(point:press.point,began:beganAt,size:press.size,seek:press.seek)
+            return down.accepts(point,at:touch.timestamp,size:layer.bounds.size,seek:engine.seekRevision)
+        }
+        return touch.timestamp-beganAt < 0.42 && press.accepts(point)
+    }
     override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
-        if let layer,let touch = touches.first,press?.accepts(touch.location(in:layer)) != true { discard() }
+        if !tracks(touches) { discard() }
         super.touchesMoved(touches,with:event)
     }
     override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
-        if let press,let hit,let layer,let engine,let map,let touch = touches.first,
-           matches(press,layer:layer,engine:engine),touch.timestamp-beganAt < 0.42,
-           press.accepts(touch.location(in:layer)) {
+        if tracks(touches),let press,let hit,let layer,let engine,let map,let touch = touches.first {
             let point = touch.location(in:layer)
             switch hit {
             case .row:released = true
@@ -1665,7 +1702,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         // Native video, custom playback and the pager share this recognizer.
         // Revalidate the screen, subtitle owner and player on every movement.
         private var captionOwner:CaptionPlacementPolicy.Owner? {
-            guard !CaptionPlacementPolicy.locked(),!UIAccessibility.isVoiceOverRunning,
+            guard !CaptionPlacementPolicy.locked(),!UIAccessibility.isVoiceOverRunning,!engine.captionSeekPending,
                   let layer = layers,let owner = placement.hit?.owner,
                   layer.window?.windowScene?.activationState == .foregroundActive,
                   !bulletHost.covered,!bulletHost.background,!bulletHost.returning,
@@ -1680,16 +1717,31 @@ struct NativePlayer: UIViewControllerRepresentable {
             let subtitles = engine.subtitles
             guard owner.accepts(session:subtitles.identity,size:layer.bounds.size,
                 portrait:engine.portraitPager,full:engine.inFullScreen,mode:subtitles.mode.rawValue,
-                primary:subtitles.primary?.id,secondary:subtitles.secondary?.id) else { return nil }
+                primary:subtitles.primary?.id,secondary:subtitles.secondary?.id,
+                timing:subtitles.placementTiming(seek:engine.seekRevision)) else { return nil }
             return owner
         }
-        private func subtitleCovers(_ touch:UITouch) -> Bool {
-            guard let layer = layers,touch.window === layer.window,let hit = placement.hit,
-                  hit.covers(touch.location(in:layer)) else { return false }
+        private func currentLines(in layer:UIView) -> CaptionPlacementPolicy.Hit? {
+            guard let hit = placement.hit else { return nil }
             let subtitles = engine.subtitles
-            return hit.owner.matches(session:subtitles.identity,size:layer.bounds.size,
+            guard hit.owner.matches(session:subtitles.identity,size:layer.bounds.size,
                 portrait:engine.portraitPager,full:engine.inFullScreen,mode:subtitles.mode.rawValue,
-                primary:subtitles.primary?.id,secondary:subtitles.secondary?.id)
+                primary:subtitles.primary?.id,secondary:subtitles.secondary?.id,
+                timing:subtitles.placementTiming(seek:engine.seekRevision)) else { return nil }
+            return hit
+        }
+        private func subtitleCovers(_ touch:UITouch) -> Bool {
+            guard let layer = layers,touch.window === layer.window else { return false }
+            return currentLines(in:layer)?.covers(touch.location(in:layer)) == true
+        }
+        // UIKit may defer a single tap until the double-tap deadline. A cue
+        // that appeared in the meantime can cover the original row or button.
+        private func exposed(_ gesture:UITapGestureRecognizer,origin:CGPoint?,in layer:UIView) -> Bool {
+            guard let origin,!engine.captionSeekPending,layer.window != nil,layer.window === gesture.view?.window else {
+                return false
+            }
+            guard let hit = currentLines(in:layer) else { return true }
+            return !hit.covers(origin) && !hit.covers(gesture.location(in:layer))
         }
         private func captionAt(_ touch:UITouch) -> CaptionPlacementPolicy.Owner? {
             guard let layer = layers,touch.window === layer.window,let owner = captionOwner,
@@ -2137,6 +2189,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         private var canSelectBullet:Bool {
             (!engine.portraitPager || (!portraitClean && !PlayerZoom.zoomed(engine.zoomScale))) &&
+            !engine.captionSeekPending &&
             !engine.dlna.active && !engine.dlna.busy && engine.ownsDisplay(controller) && engine.ready && !engine.controlsLocked && !engine.inPictureInPicture &&
                 !engine.audioOnly && !engine.live && engine.error == nil && engine.selectedBullet == nil &&
                 engine.storyPrompt == nil && engine.dragPreview == nil && !engine.storySwitching &&
@@ -2145,6 +2198,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         }
         private var canTapHot:Bool {
             !engine.portraitPager && engine.ownsDisplay(controller) && engine.ready && !engine.busy &&
+            !engine.captionSeekPending &&
             !engine.controlsLocked && !engine.inPictureInPicture && !engine.requestingPicture &&
             !engine.audioOnly && !engine.live && engine.error == nil && engine.selectedBullet == nil &&
             engine.storyPrompt == nil && engine.dragPreview == nil && !engine.storySwitching &&
@@ -2167,6 +2221,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         @objc private func canvasDoubleTapped() { canvasTap.discard() }
         @objc private func canvasTapped() {
             guard nativeCanvas,let tools,let layer = layers,
+                  exposed(canvasTap,origin:canvasTap.origin,in:layer),
                   let target = canvasTap.confirm(in:layer,engine:engine,hot:canTapHot,
                                                  rows:canSelectBullet,buttons:nativeButtons) else {
                 canvasTap.discard()
@@ -2181,6 +2236,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         @objc private func hotTapped() {
             guard viewport != nil || !full else { return }
             guard canTapHot,let layer = layers,layer.window?.windowScene?.activationState == .foregroundActive,
+                  exposed(hotTap,origin:hotTap.origin,in:layer),
                   let selected = hotTap.selection(in:layer,engine:engine) else { return }
             engine.selectedBullet = selected
         }
@@ -2190,6 +2246,9 @@ struct NativePlayer: UIViewControllerRepresentable {
             if engine.portraitPager {
                 guard canTouchPortrait,portraitTapVisit?.current(engine) == true,inlinePress == nil,
                       pair == nil,portraitAnchor == nil else { return }
+            }
+            if tap.claimed {
+                guard let layer = layers,exposed(tap,origin:tap.origin,in:layer) else { return }
             }
             if canSelectBullet,canSeekButton,let layer = layers,
                layer.window?.windowScene?.activationState == .foregroundActive,
@@ -2205,6 +2264,8 @@ struct NativePlayer: UIViewControllerRepresentable {
                 engine.selectedBullet = selection
                 return
             }
+            // A discarded capture must not be reinterpreted as a controls tap.
+            if tap.claimed { return }
             if engine.portraitPager { engine.portraitTap &+= 1 }
             else { engine.controlsPulse &+= 1 }
         }
@@ -2434,6 +2495,10 @@ struct NativePlayer: UIViewControllerRepresentable {
             let observingCanvas = gestureRecognizer === canvasTap || gestureRecognizer === canvasDouble
             if observingCanvas,gestureRecognizer.numberOfTouches > 0 {
                 canvasTap.discard()
+                return false
+            }
+            if gestureRecognizer === tap,tap.claimed,gestureRecognizer.numberOfTouches > 0 {
+                tap.cancelCapture()
                 return false
             }
             if isSpeedGuideTouch(touch) { return false }

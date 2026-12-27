@@ -1735,6 +1735,7 @@ private final class StereoTap {
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                discardPendingRemote()
                 cancelSpeedGuide()
                 enhancement.load(for:source?.key)
                 requestedFlip = VideoFlip()
@@ -3658,7 +3659,8 @@ private final class StereoTap {
         }
         refreshStereo()
     }
-    private func updateRoute(_ session:AVAudioSession) {
+    private func updateRoute(_ session:AVAudioSession,preservingPause:Bool = false) {
+        discardPendingRemote(preservingPause:preservingPause)
         discardWindowPause()
         removeStereoTap()
         outputRevision = UUID()
@@ -3783,6 +3785,7 @@ private final class StereoTap {
                      media:ready ? source.key : nil,pair:ready ? failurePair : nil)
     }
     private func cancelAudioHandoff() {
+        if audioHandoff != nil { discardPendingRemote(preservingPause:true) }
         audioReturnTimeout?.cancel()
         audioReturnTimeout = nil
         audioHandoff = nil
@@ -3790,6 +3793,8 @@ private final class StereoTap {
     private func interruptionBegan() {
         vibration.pause()
         guard !interruption.active else { return }
+        discardPendingRemote(preservingPause:true)
+        defer { if televisionRemoteID == nil { updateNowPlaying() } }
         // A detached listener may still be observing the shared session.
         // Returning ownership to it later cannot authorize this old hint.
         let target = audioHandoffOwner
@@ -3804,6 +3809,8 @@ private final class StereoTap {
         }
     }
     private func interruptionEnded(allowed:Bool) {
+        defer { if televisionRemoteID == nil { updateNowPlaying() } }
+        if interruption.active { discardPendingRemote(preservingPause:true) }
         guard interruption.active else {
             if !allowed,audioHandoff?.authorizedAt != nil { cancelAudioHandoff() }
             return
@@ -3843,6 +3850,7 @@ private final class StereoTap {
                 catch { return }
                 guard let self,self.audioHandoff?.id == grant.id else { return }
                 self.cancelAudioHandoff()
+                if self.televisionRemoteID == nil { self.updateNowPlaying() }
             }
             return
         }
@@ -5202,6 +5210,7 @@ private final class StereoTap {
         if !retainingSound || stereoTask != nil || stereoItem !== sound.currentItem { removeStereoTap() }
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
+        discardPendingRemote()
         failurePair = UUID()
         automaticVideo?.transition = nil
         initialQualityCheck = nil
@@ -8040,6 +8049,7 @@ private final class StereoTap {
         if library?.sleepFinished?.player == iteration { library?.sleepFinished = nil }
     }
     private func finishSleepTimer(atEnd:Bool) {
+        discardPendingRemote()
         let elapsed = sleepMinutes
         sleepPausedPlayer = iteration
         setTimer(0)
@@ -8182,7 +8192,7 @@ private final class StereoTap {
         }
         if reactivating {
             interruption = PlaybackInterruption()
-            updateRoute(session)
+            updateRoute(session,preservingPause:true)
             // Activation itself may have changed the output. Never revive
             // a headset grant on a newly selected speaker.
             if let restoringAudio,restoringAudio != Self.policyForOutput(session) || audioHandoffOwner == nil {
@@ -9417,6 +9427,13 @@ private final class StereoTap {
         }
     }
 
+    // DLNA keeps a separate binding and controller. Local route or sleep
+    // callbacks must not discard commands for the television.
+    private func discardPendingRemote(preservingPause:Bool = false) {
+        guard televisionRemoteID == nil else { return }
+        remoteSession?.discardPending(preservingPause:preservingPause)
+    }
+
     private var controlsThisSession:Bool {
         guard let library,library.remoteOwner === self,remoteSession?.id == iteration,
               owner == library.account?.id,historyScope == library.historyScope,
@@ -9503,10 +9520,15 @@ private final class StereoTap {
         return true
     }
 
-    @discardableResult private func handleRemote(_ event:PlayerRemoteCommand,token:UUID,time:Double) -> Bool {
+    @discardableResult private func handleRemote(_ event:PlayerRemoteCommand,token:UUID,time:Double,
+                                                 arrived:ContinuousClock.Instant = ContinuousClock().now) -> Bool {
         guard controlsThisSession,let library,!library.privacy.locked,permitsSystemRemote,
               televisionRemoteID == nil,!dlna.active,!dlna.busy,
-              remoteSession?.receive(session:token,time:time,active:true) == true else { return false }
+              remoteSession?.receive(session:token,time:time,active:true,command:event,arrived:arrived) == true else { return false }
+        // A headset command can reach the actor before a sleeping alarm.
+        // Do this before resolving Next, which may otherwise force autoplay.
+        if expireSleepTimer() { return event == .pause }
+        guard event.allowed(interrupted:interruption.active,awaitingRoute:audioHandoff != nil) else { return false }
         let status = player.timeControlStatus
         let moving = playing || player.rate > 0 || sound.rate > 0 || status == .playing
         let waiting = buffering || status == .waitingToPlayAtSpecifiedRate
@@ -9688,22 +9710,25 @@ private final class StereoTap {
             return
         }
         let unlocked = !library.privacy.locked && permitsSystemRemote && !dlna.busy
-        let seeking = unlocked && acceptsRemoteSeek
-        let mode = mediaButtonMode
-        func enabled(_ next:Bool) -> Bool {
-            guard unlocked else { return false }
-            switch mode.step(next:next,hasTrack:adjacentTrack(next:next) != nil,live:live) {
-            case .track: return true
-            case .skip: return seeking
-            case .unavailable: return false
-            }
+        func permits(_ command:PlayerRemoteCommand) -> Bool {
+            unlocked && command.allowed(interrupted:interruption.active,awaitingRoute:audioHandoff != nil)
         }
-        remote.playCommand.isEnabled = unlocked && !interruption.active && (ready || busy)
-        remote.pauseCommand.isEnabled = unlocked
-        remote.togglePlayPauseCommand.isEnabled = unlocked
-        remote.stopCommand.isEnabled = unlocked
-        remote.nextTrackCommand.isEnabled = enabled(true)
-        remote.previousTrackCommand.isEnabled = enabled(false)
+        let seeking = permits(.play) && acceptsRemoteSeek
+        let mode = mediaButtonMode
+        func navigation(_ next:Bool) -> MediaButtonMode.Step {
+            guard permits(next ? .next : .previous) else { return .unavailable }
+            let action = mode.step(next:next,hasTrack:adjacentTrack(next:next) != nil,live:live)
+            if case .skip = action,!seeking { return .unavailable }
+            return action
+        }
+        let forward = navigation(true),backward = navigation(false)
+        remoteSession?.publish(previous:backward,next:forward)
+        remote.playCommand.isEnabled = permits(.play) && (ready || busy)
+        remote.pauseCommand.isEnabled = permits(.pause)
+        remote.togglePlayPauseCommand.isEnabled = permits(.toggle)
+        remote.stopCommand.isEnabled = permits(.pause)
+        remote.nextTrackCommand.isEnabled = forward != .unavailable
+        remote.previousTrackCommand.isEnabled = backward != .unavailable
         remote.changePlaybackPositionCommand.isEnabled = seeking
         remote.skipForwardCommand.isEnabled = seeking
         remote.skipBackwardCommand.isEnabled = seeking
@@ -9779,6 +9804,7 @@ private final class StereoTap {
         remote.skipBackwardCommand.preferredIntervals = [15]
         for (command,kind) in bindings {
             let target = command.addTarget { [weak self] signal in
+                let arrived = ContinuousClock().now
                 let time = signal.timestamp
                 let event:PlayerRemoteCommand
                 switch kind {
@@ -9797,7 +9823,7 @@ private final class StereoTap {
                 Task { @MainActor in
                     guard let self,self.remoteBinding == binding,
                           self.projectionRemote.revision == projectionRevision else { return }
-                    self.handleRemote(event,token:token,time:time)
+                    self.handleRemote(event,token:token,time:time,arrived:arrived)
                 }
                 return .success
             }

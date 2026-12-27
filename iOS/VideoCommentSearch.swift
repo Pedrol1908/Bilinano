@@ -14,6 +14,18 @@ struct VideoCommentSearch:View {
     @State private var sort = Search.Sort.likes
     @State private var selection:Search.Match?
     @State private var editingRules = false
+    @State private var reading:Search.Reading?
+    // Visibility changes should not rerun a full-text search on every scroll.
+    private final class Window {
+        var ids = Set<String>()
+    }
+    @State private var window = Window()
+    private struct Return:Equatable {
+        let bookmark,snapshot:UUID
+    }
+    private var searchKey:Search.Query {
+        .init(subject:page.subject,session:page.session,text:query.trimmed,range:scope,order:sort)
+    }
     @State private var failed = false
     @State private var retry = 0
     @State private var generation:UUID?
@@ -99,14 +111,18 @@ struct VideoCommentSearch:View {
         let tag = UUID()
         generation = tag
         defer { if generation == tag { generation = nil } }
-        while !failed,!Task.isCancelled,generation == tag,expected == work,let request = data.next {
+        while !Task.isCancelled,generation == tag,expected == work {
+            if data.skipRemovedFloors(page.confirmed) { failed = false }
+            guard !failed,let request = data.next else { return }
             do {
                 let raw = try await Service.shared.searchCommentPage(page.subject,scope:page.session,request:request)
                 guard generation == tag,!Task.isCancelled,expected == work else { return }
                 data.accept(raw,for:request)
                 await Task.yield()
             } catch {
-                if !Task.isCancelled,generation == tag,expected == work { failed = true }
+                guard !Task.isCancelled,generation == tag,expected == work else { return }
+                if let root = request.root,page.confirmed.deleted(root) { continue }
+                failed = true
                 return
             }
         }
@@ -155,6 +171,7 @@ struct VideoCommentSearch:View {
         let row = hit.row
         return Button {
             guard valid() else { return }
+            saveReading(selected:hit.id)
             selection = hit
         } label: {
             HStack(alignment:.top,spacing:10) {
@@ -184,6 +201,54 @@ struct VideoCommentSearch:View {
             }
         }
     }
+    private func matches(_ snapshot:Publication) -> [Search.Match] {
+        snapshot.rows.results(query,scope:scope,sort:sort,mid:creator,filter:snapshot.filter,confirmed:page.confirmed)
+    }
+    private func saveReading(selected:String? = nil) {
+        guard let snapshot = published else { reading = nil; return }
+        reading = Search.Reading(searchKey,hits:matches(snapshot),visible:window.ids,selected:selected)
+    }
+    private func resultList(_ snapshot:Publication) -> some View {
+        let hits = matches(snapshot)
+        let pending = active && !editingRules ? reading.map { Return(bookmark:$0.id,snapshot:snapshot.id) } : nil
+        return ScrollViewReader { proxy in
+            List {
+                if snapshot.input != projectionInput,active {
+                    Label("正在更新匹配结果",systemImage:"arrow.triangle.2.circlepath").font(.caption)
+                }
+                Section("匹配 \(hits.count) 条") {
+                    ForEach(hits) { hit in
+                        result(hit,snapshot:snapshot)
+                            .id(hit.id)
+                            .onScrollVisibilityChange(threshold:0.01) { shown in
+                                if shown { window.ids.insert(hit.id) }
+                                else { window.ids.remove(hit.id) }
+                            }
+                            .onDisappear { window.ids.remove(hit.id) }
+                    }
+                }
+            }
+            .listStyle(.plain).scrollDismissesKeyboard(.interactively)
+            .overlay {
+                if hits.isEmpty,snapshot.input == projectionInput {
+                    Text("当前范围暂无匹配结果").foregroundStyle(.secondary)
+                }
+            }
+            .onScrollPhaseChange { _,phase in
+                if phase == .interacting,active,!editingRules { reading = nil }
+            }
+            .task(id:pending) {
+                guard let pending else { return }
+                await Task.yield()
+                guard !Task.isCancelled,let saved = reading,saved.id == pending.bookmark,
+                      active,!editingRules,published?.id == pending.snapshot else { return }
+                reading = nil
+                if let destination = saved.destination(searchKey,hits:hits,visible:window.ids) {
+                    proxy.scrollTo(destination,anchor:.top)
+                }
+            }
+        }
+    }
     private var results:some View {
         return VStack(spacing:8) {
             HStack {
@@ -204,21 +269,7 @@ struct VideoCommentSearch:View {
             if query.trimmed.isEmpty {
                 ContentUnavailableView("输入正文或作者昵称",systemImage:"text.magnifyingglass")
             } else if let snapshot = published {
-                let hits = snapshot.rows.results(query,scope:scope,sort:sort,mid:creator,filter:snapshot.filter,
-                                        confirmed:page.confirmed)
-                List {
-                    if snapshot.input != projectionInput,active {
-                        Label("正在更新匹配结果",systemImage:"arrow.triangle.2.circlepath").font(.caption)
-                    }
-                    Section("匹配 \(hits.count) 条") {
-                        ForEach(hits) { hit in result(hit,snapshot:snapshot) }
-                    }
-                }.listStyle(.plain).scrollDismissesKeyboard(.interactively)
-                .overlay {
-                    if hits.isEmpty,snapshot.input == projectionInput {
-                        Text("当前范围暂无匹配结果").foregroundStyle(.secondary)
-                    }
-                }
+                resultList(snapshot)
             } else { ProgressView("正在整理评论") }
         }.padding(.horizontal,14)
     }
@@ -263,7 +314,7 @@ struct VideoCommentSearch:View {
             .toolbar {
                 ToolbarItem(placement:.topBarLeading) {
                     Button("评论屏蔽",systemImage:"line.3.horizontal.decrease.circle") {
-                        if active { editingRules = true }
+                        if active { saveReading(); editingRules = true }
                     }.disabled(!active).accessibilityIdentifier("video-comment-search-rules")
                 }
                 ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } }
@@ -281,6 +332,7 @@ struct VideoCommentSearch:View {
             .task(id:input) { await publish(input) }
         }
         .presentationDetents([.large])
+        .onChange(of:searchKey) { reading = nil }
         .onChange(of:rules) { selection = nil }
         .onChange(of:page.confirmed.revision) {
             if let selection,page.confirmed.deleted(selection.id) || page.confirmed.deleted(selection.root.id) {
