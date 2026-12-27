@@ -3018,5 +3018,19 @@
     "app/src/test/java/com/android/purebilibili/feature/video/controller/QualityManagerDeviceCapabilityTest.kt",
     "app/src/test/java/com/android/purebilibili/data/model/response/BangumiPlayUrlResponseParsingTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/PlaybackQualityDiscoveryTest.kt"
+  ],
+  "PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift PlaybackUI.swift ShortVideo.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistManagerShufflePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicyTest.kt"
   ]
 }

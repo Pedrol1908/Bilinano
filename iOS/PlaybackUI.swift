@@ -4117,19 +4117,26 @@ struct DetailPlayer: View {
     }
     private var canEnterPortraitFeed:Bool {
         guard windowOptions.portrait,custom,!expanded,!returningVideo,phase == .active,allowsDetailInput,
-              portraitReturn == nil,playlist.isEmpty,!watchLater,engine.seat.detail == token,
+              portraitReturn == nil,engine.seat.detail == token,
               library.activeVideo === engine,engine.ready,engine.detailConfirmed,!engine.busy,
               engine.error == nil,!engine.live,!engine.offline,!engine.audioOnly,!engine.controlsLocked,
               !engine.storySwitching,!engine.requestingPicture,!engine.inFullScreen,
               !engine.dlna.active,!engine.dlna.busy,!engine.usingProjection,!engine.player.isExternalPlaybackActive,
               engine.countdown == nil,!engine.afterCurrent,let source = engine.source else { return false }
-        return source.kind == .video && source.episode == 0 && !source.bv.isEmpty &&
-            source.interactive != true && source.cid > 0
+        guard source.kind == .video,source.episode == 0,!source.bv.isEmpty,
+              source.interactive != true,source.cid > 0 else { return false }
+        if engine.playlist.isEmpty { return !engine.watchLater && playlist.isEmpty && !watchLater }
+        guard engine.externalDrawerSession != nil,
+              let index = PlayerRemoteSession.playlistIndex(of:source,in:engine.playlist) else { return false }
+        let entry = engine.playlist[index]
+        return PortraitDetailPolicy.playable(entry) && PortraitDetailPolicy.playable(source) &&
+            (source.aid <= 0 || entry.aid <= 0 || source.aid == entry.aid)
     }
     @discardableResult private func enterPortraitFeed() -> Bool {
         guard canEnterPortraitFeed,let current = engine.source,
               let visit = PortraitMainPlayerSyncPolicy.Visit(current,position:engine.clock,
-                  play:engine.relatedPlaybackIntent,scope:library.historyScope,seat:token) else { return false }
+                  play:engine.relatedPlaybackIntent,scope:library.historyScope,seat:token,
+                  playlist:engine.playlist,watchLater:engine.watchLater) else { return false }
         // Both paths relinquish the seat before the parent can disappear.
         // Unstable, external or unsupported outputs retain the snapshot path.
         if !engine.lendToPortrait(visit) {
@@ -4144,7 +4151,7 @@ struct DetailPlayer: View {
     private func portraitDidDismiss() {
         guard let visit = portraitPending,portraitCover == nil else { return }
         visit.dismiss()
-        if visit.author != nil || visit.basVideo != nil || library.privacy.locked || phase != .active {
+        if visit.author != nil || visit.basVideo != nil || visit.linkedVideo != nil || library.privacy.locked || phase != .active {
             engine.discardPortrait(visit)
         }
         guard visit.accepts(library.historyScope,user:library.account?.id,seat:token) else {
@@ -4845,6 +4852,10 @@ struct DetailPlayer: View {
             }
             // A profile is pushed from the original detail host. Do not play
             // behind it or race a profile's own mini player on the way back.
+            if let linked = visit.takeLinkedVideo() {
+                descriptionRoute = .video(linked,nil)
+                return
+            }
             if let route = visit.takeBasVideo() {
                 descriptionRoute = .video(route.item,route.seconds)
                 return
@@ -4874,6 +4885,11 @@ struct DetailPlayer: View {
             }
             guard library.mini == nil,library.pictureOwner == nil,engine.seat.floating == nil,
                   engine.seat.detail == nil,engine.original == nil else {
+                portraitPending = nil
+                close()
+                return
+            }
+            guard visit.matchesQueue(engine.playlist,watchLater:engine.watchLater) else {
                 portraitPending = nil
                 close()
                 return

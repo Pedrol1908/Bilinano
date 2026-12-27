@@ -2337,7 +2337,8 @@ private final class StereoTap {
               !inPictureInPicture,!requestingPicture,!inFullScreen,!usingProjection,
               !player.isExternalPlaybackActive,!dlna.active,!dlna.busy,
               !checkingMP4,choosingCDN == nil,canReplaceCDN,quality != 125,quality != 126,
-              playlist.isEmpty,!watchLater,countdown == nil,!afterCurrent else { return false }
+              visit.matchesQueue(playlist,watchLater:watchLater),visit.linkedVideo == nil,
+              countdown == nil,!afterCurrent else { return false }
         return true
     }
     private func movePortraitOutput() {

@@ -14562,5 +14562,88 @@ func checkInitialQualityFailure959() throws {
 }
 try checkInitialQualityFailure959()
 
+
+
+func checkPortraitExternalPlaylist() {
+    typealias Sync = PortraitMainPlayerSyncPolicy
+    let scope = HistoryScope(primary:31)
+    guard let first = Media(Wire(["bvid":"BV1xx411c7mD","cid":11,"aid":43] as [String:Any])),
+          let last = Media(Wire(["bvid":"BV17x411w7KC","cid":40,"aid":82] as [String:Any])) else {
+        check(false,"portrait external playlist fixtures")
+        return
+    }
+    var second = first
+    second.cid = 22
+    var placeholder = last
+    placeholder.cid = 0
+    var invalid = first
+    invalid.cid = 33
+    invalid.interactive = true
+    let input = [first,invalid,second,first,placeholder]
+    guard let visit = Sync.Visit(second,position:34.5,play:false,scope:scope,seat:UUID(),
+                                playlist:input,watchLater:true),let list = visit.external else {
+        check(false,"open queue at selected part")
+        return
+    }
+    check(list.rows.map(\.key) == [first.key,second.key,placeholder.key],"preserve separate CIDs and skip duplicate or unsupported rows")
+    check(list.entry == 1 && visit.snapshot.jump == 34 && !visit.snapshot.play,"paused middle entry owns its real cursor")
+    check(list.slot(for:last)?.key == placeholder.key,"resolved playback maps back to its CID-less route slot")
+    check(list.adjacent(from:second.key,next:false,wrap:false) == first,"previous uses current queue slot")
+    check(list.adjacent(from:second.key,next:true,wrap:false) == placeholder,"next uses current queue slot")
+    check(list.adjacent(from:first.key,next:false,wrap:false) == nil,"previous stops at first")
+    check(list.adjacent(from:placeholder.key,next:true,wrap:false) == nil,"next stops at last")
+    check(list.adjacent(from:first.key,next:false,wrap:true) == placeholder,"previous wraps with list loop")
+    check(list.adjacent(from:placeholder.key,next:true,wrap:true) == first,"next wraps with list loop")
+    check(list.adjacent(from:"stale",next:true,wrap:true) == nil,"stale cursor cannot step")
+    check(Sync.External([first],current:second,watchLater:false) == nil,"an unrelated CID is not an entry")
+    check(Sync.External([placeholder,first,last],current:last,watchLater:false)?.entry == 2,"exact CID beats placeholder")
+    var conflicting = first
+    conflicting.aid = 99
+    check(Sync.External([first],current:conflicting,watchLater:false) == nil,"conflicting AID cannot claim matching text")
+    check(Sync.Visit(first,position:0,play:true,scope:scope,seat:UUID(),playlist:[],watchLater:true) == nil,
+          "empty watch-later must not become recommendations")
+    check(visit.matchesQueue(input,watchLater:true) && !visit.matchesQueue(input,watchLater:false) &&
+          !visit.matchesQueue(Array(input.reversed()),watchLater:true),"loan return binds original route and order")
+    var pages = PortraitDeck()
+    pages.install(list)
+    pages.confirm(last,slot:placeholder)
+    check(pages.rows.count == 3 && pages.cid(placeholder) == 40,"resolved CID keeps the original slot")
+    var pager = PortraitSwitchPolicy()
+    let keys = pages.rows.map(\.key)
+    check(pager.seed(keys:keys,at:"missing") == nil,"unknown queue initial selection cannot fall through to first")
+    check(pager.seed(keys:keys,at:second.key) == second.key,"seed exactly the selected route slot")
+    pager.alignEntry(second.key)
+    _ = pager.settle(candidate:first.key,keys:keys,scrolling:false,offset:0,height:600)
+    check(pager.committed == second.key && pager.pendingPresentation == second.key,"initial first frame cannot start the first row")
+    _ = pager.settle(candidate:second.key,keys:keys,scrolling:false,offset:600,height:600)
+    check(pager.pendingPresentation == nil,"centered queue slot releases alignment")
+    check(pager.finish(key:second.key,keys:keys,scrolling:false,active:true,mode:.automatic,
+                       automatic:true,externalAutomatic:false) == .stop,"parts setting cannot auto-play unrelated queue entry")
+    check(pager.finish(key:second.key,keys:keys,scrolling:false,active:true,mode:.automatic,
+                       automatic:false,externalAutomatic:true) == .entry(2),"external setting advances across BVs")
+    check(pager.commitBackground(from:second.key,to:placeholder.key,keys:keys),"external list supports background continuation")
+    var parts = PortraitSwitchPolicy()
+    _ = parts.seed(keys:keys)
+    check(parts.finish(key:first.key,keys:keys,scrolling:false,active:true,mode:.automatic,
+                       automatic:false,externalAutomatic:true) == .stop,"list setting alone cannot advance same-BV part")
+    check(parts.finish(key:first.key,keys:keys,scrolling:false,active:true,mode:.automatic,
+                       automatic:true,externalAutomatic:false) == .entry(1),"adjacent parts honor parts setting")
+    visit.select(placeholder,part:nil,position:nil,play:true)
+    visit.observe(second,position:90,play:true,final:true)
+    check(visit.snapshot.item.key == second.key && visit.snapshot.jump == 34,"ignore superseded progress while the next load is pending")
+    visit.observe(last,position:16.4,play:true)
+    check(visit.snapshot.item.key == last.key && visit.snapshot.jump == 16 && visit.snapshot.play,"resolved playback returns actual new item and cursor")
+    visit.select(first,part:11,position:0,play:true)
+    visit.dismiss()
+    visit.observe(first,position:4,play:true,final:true)
+    check(visit.snapshot.item.key == last.key,"a pending or late load must not replace last confirmed playback")
+    let route = Sync.Visit(second,position:4,play:true,scope:scope,seat:UUID(),playlist:input)
+    route?.finish(linked:last)
+    check(route?.takeLinkedVideo() == nil,"external navigation waits for dismissal")
+    route?.dismiss()
+    check(route?.takeLinkedVideo() == last && route?.takeLinkedVideo() == nil,"consume linked video once without mutating queue")
+}
+checkPortraitExternalPlaylist()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -92,6 +92,12 @@ struct PortraitDeck {
     private var activated = Set<Int>()
     private(set) var inherited:EpisodeGuide?
     private var received = 0
+    // Explicit playlists are already filtered and keyed by BV + CID.
+    // They do not advance the recommendation cursor.
+    mutating func install(_ list:PortraitMainPlayerSyncPolicy.External) {
+        self = PortraitDeck()
+        rows = list.rows
+    }
     // Subsequent feed responses are cumulative. A late response cannot
     // remove expanded pages or introduce a second copy of the same BV.
     mutating func append(_ recommendations:[Media]) {
@@ -245,10 +251,14 @@ struct PortraitSwitchPolicy {
         cancelHandoff()
     }
 
-    mutating func seed(keys:[String]) -> String? {
-        guard committed == nil,let first = keys.first,!first.isEmpty else { return nil }
+    mutating func seed(keys:[String],at key:String? = nil) -> String? {
+        guard committed == nil,let first = key ?? keys.first,!first.isEmpty,keys.contains(first) else { return nil }
         committed = first
         return first
+    }
+    mutating func alignEntry(_ key:String) {
+        guard committed == key,advanceTarget == nil else { return }
+        pendingPresentation = key
     }
 
     // Commit once per crossed midpoint. A reversal may return to the
@@ -329,8 +339,8 @@ struct PortraitSwitchPolicy {
         return snapshots[key]
     }
 
-    // PortraitCollectionPolicy.shouldPortraitAutoContinueToNextItem: plain
-    // recommendations are unrelated. The standalone feed has no season queue.
+    // A same-BV part obeys the parts preference. Only explicit queues
+    // consult the independent list preference at a different-BV boundary.
     private static func nextPart(_ key:String,_ next:String) -> Bool {
         let current = key.split(separator:"#",maxSplits:1,omittingEmptySubsequences:false)
         let target = next.split(separator:"#",maxSplits:1,omittingEmptySubsequences:false)
@@ -350,12 +360,12 @@ struct PortraitSwitchPolicy {
     // PortraitPlaybackAdvancePolicy.kt and PlaybackCompletionPolicy.kt.
     // A page request does not transfer ownership until the scroll settles.
     mutating func finish(key:String,keys:[String],scrolling:Bool,active:Bool,
-                         mode:CompletionChoice,automatic:Bool) -> CompletionChoice.Action {
+                         mode:CompletionChoice,automatic:Bool,externalAutomatic:Bool = false) -> CompletionChoice.Action {
         guard active,!scrolling,suspended == nil,advanceTarget == nil,key == committed,
               let index = keys.firstIndex(of:key) else { return .stop }
         let related = index + 1 < keys.count && Self.nextPart(key,keys[index + 1])
         let result = mode.next(current:0,parts:[],index:index,count:keys.count,
-                               autoParts:false,autoList:automatic && related)
+                               autoParts:false,autoList:related ? automatic : externalAutomatic)
         if case .entry(let next) = result { advanceTarget = keys[next] }
         return result
     }
