@@ -4492,5 +4492,14 @@
     "app/src/main/java/com/android/purebilibili/core/player/audio/AudioOutputRouteMonitor.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt"
+  ],
+  "ContinuationPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt"
   ]
 }

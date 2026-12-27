@@ -125,6 +125,17 @@ struct TrackSwitchGate<Value: Equatable> {
         pending = Pending(previous: origin, target: to, position: position.isFinite ? max(0, position) : 0,
                           autoplay: autoplay, id: UUID())
     }
+    // The requested quality can stay the same while a temporary rate
+    // selects a different DASH representation. Keep the original rollback
+    // point and menu id. An older load cannot retarget a later tap.
+    @discardableResult mutating func retarget(_ value:Value,for id:UUID) -> Bool {
+        guard let old = pending,old.id == id else { return false }
+        if old.target != value {
+            pending = Pending(previous:old.previous,target:value,position:old.position,
+                              autoplay:old.autoplay,id:old.id)
+        }
+        return true
+    }
     @discardableResult mutating func commit(ifReady ready: Bool, current: Value) -> Bool {
         guard ready, let pending, pending.target == current else { return false }
         self.pending = nil

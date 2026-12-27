@@ -22635,5 +22635,22 @@ func trackMenuContextCases() {
 }
 trackMenuContextCases()
 
+func pendingRateAudioCases() {
+    var gate = TrackSwitchGate<Int>()
+    gate.begin(from:30232,to:30251,position:15.615,autoplay:false)
+    guard let ticket = gate.pending?.id else { check(false,"missing audio request"); return }
+    check(gate.retarget(30280,for:ticket) && gate.pending?.id == ticket,"same request selects AAC during fast playback")
+    check(!gate.commit(ifReady:true,current:30251),"old high-res output cannot commit a new speed")
+    check(gate.retarget(30251,for:ticket) && gate.pending?.position == 15.615 && gate.pending?.autoplay == false,
+          "release preserves position and pause")
+    gate.begin(from:30251,to:30250,position:16,autoplay:true)
+    check(!gate.retarget(30280,for:ticket),"a different menu selection owns its own request")
+    let failed = gate.rollback(for:30250)
+    check(failed?.previous == 30232 && failed?.position == 16 && failed?.autoplay == true,
+          "failure rolls back to the last confirmed sound")
+    check(!gate.retarget(30280,for:ticket),"an invalidated transfer cannot revive a request")
+}
+pendingRateAudioCases()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

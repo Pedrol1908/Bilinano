@@ -572,6 +572,7 @@ ports["CaptionPlacementPolicy.swift SubtitleUI.swift PlayerSurface.swift Playbac
 ports["PortraitMainPlayerSyncPolicy.swift ShortVideo.swift Transport.swift PlayerRouteAudioPolicy.swift"] = "PortraitVideoPager PlayerLifecyclePlaybackPolicy BluetoothAudioExperiencePolicy MiniPlayerManager PortraitMainPlayerSyncPolicy"
 ports["PortraitMainPlayerSyncPolicy.swift PlaybackUI.swift ShortVideo.swift Transport.swift"] = "PortraitMainPlayerSyncPolicy VideoDetailScreenStateHolder VideoDetailPortraitOverlayAdapter PortraitVideoPager MiniPlayerManager"
 ports["AdaptiveVideoPolicy.swift Transport.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift NearbyPreferenceHint.swift"] = "VideoPlaybackViewModel AudioStreamSelectionPolicy AudioOutputRouteMonitor PiliPlayerMenuSession"
+ports["ContinuationPolicy.swift Transport.swift"] = "VideoPlaybackViewModel AudioStreamSelectionPolicy VideoPlaybackUseCase BluetoothAudioExperiencePolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -579,6 +580,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "ContinuationPolicy.swift Transport.swift": ["AudioStreamSelectionPolicyTest", "BluetoothAudioExperiencePolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "AdaptiveVideoPolicy.swift Transport.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift NearbyPreferenceHint.swift": ["AudioStreamSelectionPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "PortraitMainPlayerSyncPolicy.swift PlaybackUI.swift ShortVideo.swift Transport.swift": ["PortraitMainPlayerSyncPolicyTest", "PortraitVideoPagerPolicyTest", "PortraitProgressSyncPolicyTest"],
     "PortraitMainPlayerSyncPolicy.swift ShortVideo.swift Transport.swift PlayerRouteAudioPolicy.swift": ["PortraitVideoPagerPolicyTest", "PortraitMainPlayerSyncPolicyTest", "PlayerLifecyclePlaybackPolicyTest", "BluetoothAudioExperiencePolicyTest"],

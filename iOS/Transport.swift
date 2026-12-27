@@ -5993,7 +5993,7 @@ private final class StereoTap {
 
     private func clearFailureObservers(retainingSound:Bool = false) {
         outgoingFailure = nil
-        pendingPartAudio = false
+        pendingRateAudio = false
         partOpening = nil
         voiceReturn = nil
         liveRequest?.cancel()
@@ -6220,8 +6220,13 @@ private final class StereoTap {
             if let rolled = audioSwitch.rollback(for:current),let streams,let track = currentVideo {
                 manualSound = nil
                 audioRequest = rolled.previous.request
-                currentAudio = rolled.previous.sound
-                audioHosts = routeOrder(rolled.previous.sound?.track.urls ?? [],preferred:chosenMirrors?.audio,audio:true)
+                // The last stable sound may be Hi-Res while the current
+                // speed only allows AAC. Re-evaluate the old preference.
+                let fallback = streams.selection(audioRequest,rate:rate)
+                let previous = fallback.reason == .speed ? fallback.sound : rolled.previous.sound
+                currentAudio = previous
+                audioHint = previous == fallback.sound ? audioMessage(fallback) : nil
+                audioHosts = routeOrder(previous?.track.urls ?? [],preferred:chosenMirrors?.audio,audio:true)
                 recoveryHint = nil
                 self.error = nil
                 if !video,!audioOnly,let url = audioHosts.first,let main = player.currentItem,
@@ -6233,7 +6238,7 @@ private final class StereoTap {
                     discardFailedPlayers()
                     install(track:track,streams:streams,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
                 }
-                notice = "音轨切换失败，已恢复原音轨"
+                notice = "音轨切换失败，正在恢复之前的音质设置"
                 return
             }
         }
@@ -7237,27 +7242,31 @@ private final class StereoTap {
         else { refreshAudio() }
     }
 
-    @ObservationIgnored private var pendingPartAudio = false
+    @ObservationIgnored private var pendingRateAudio = false
     // Keep the video and its clock running while changing only the separate DASH sound.
     private func refreshAudio() {
         guard ready || awaitingSound,!usingProjection,let streams,let video = videoHosts.first,!offline,!live else { return }
         let choice = streams.selection(audioRequest,rate:rate)
-        if !partPhase.mayChangeTracks {
-            // A held or native rate change can require a different audio
-            // representation. Re-evaluate the last speed if the tap fails.
-            pendingPartAudio = choice.sound != currentAudio
+        if !awaitingSound && (!partPhase.mayChangeTracks || pendingSeek != nil ||
+           qualitySwitch.pending != nil || voiceReturn != nil) {
+            // Replacing just the sound during an exact seek would revoke
+            // the pair that owns its completion. Coalesce holds and releases.
+            pendingRateAudio = choice.sound != currentAudio || audioHint != audioMessage(choice)
             return
         }
-        pendingPartAudio = false
+        pendingRateAudio = false
+        if let chosen = choice.sound,audioRecovery.failed.contains(chosen.id),currentAudio != nil { return }
+        if let pending = audioSwitch.pending,pending.target.request == audioRequest,let next = choice.sound {
+            audioSwitch.retarget(.init(request:audioRequest,sound:next),for:pending.id)
+        }
         if let track = currentVideo,awaitingSound || streams.needsSound(choice,listen:audioOnly) {
             samplePosition()
             install(track:track,streams:streams,jump:requestedTime,autoplay:requestedPlay)
             return
         }
-        if let chosen = choice.sound,audioRecovery.failed.contains(chosen.id),currentAudio != nil { return }
         audioHint = audioMessage(choice)
         guard let next = choice.sound, currentAudio != next else { return }
-        let resume = player.rate > 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        let resume = trackChangePlayIntent
         currentAudio = next
         audioHosts = routeOrder(next.track.urls,preferred:chosenMirrors?.audio,audio:true)
         if audioOnly || !ready {
@@ -7862,9 +7871,11 @@ private final class StereoTap {
         checkWeakPlayback(main)
         if inspectOutput(main) || switchStalledTrack(main) { return false }
         observePartOpening(main)
-        if pendingPartAudio,partPhase.mayChangeTracks,canStartTrackChange,!changingLanguage,
+        if pendingRateAudio,partPhase.mayChangeTracks,voiceReturn == nil,!changingLanguage,
+           pendingSeek == nil,audioSeek == nil,qualitySwitch.pending == nil,choosingCDN == nil,
+           !interruption.active,displacedIntent == nil,!requestingPicture,!inPictureInPicture,
            !dlna.active,!dlna.busy,!usingProjection,!player.isExternalPlaybackActive {
-            pendingPartAudio = false
+            pendingRateAudio = false
             let prior = failurePair
             refreshAudio()
             if prior != failurePair { return false }
@@ -7936,9 +7947,16 @@ private final class StereoTap {
             }
             if let currentAudio,let id = audioSwitch.pending?.id,
                audioSwitch.commit(ifReady:local || remote,current:AudioChoiceState(request:audioRequest,sound:currentAudio)) {
-                if let manual = manualSound,manual.id == id {
+                if let manual = manualSound,manual.id == id,let library,historyScope == library.historyScope,
+                   owner == library.account?.id,!library.privacy.locked,!library.showLogin,
+                   (audioOnly ? library.listener === self : library.activeVideo === self) {
                     routeAudio.chose(audioRequest,at:manual.route)
                     UserDefaults.standard.set(audioRequest,forKey:"lastAudio")
+                    if local,!controlsLocked,!inPictureInPicture,!storySwitching,partSelection == nil,
+                       !heldRate.pressing,manual.route == routeAudio.route {
+                        let message = audioHint ?? "已切换至 " + currentAudio.label
+                        showFeedback(.message(message,"waveform"))
+                    }
                 }
                 manualSound = nil
             }
