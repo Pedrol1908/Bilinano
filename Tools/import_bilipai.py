@@ -464,6 +464,7 @@ ports["BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxMenuPolicy.swift
 ports["BpxImagePolicy.swift BpxImageRow.swift BpxDocumentPolicy.swift BpxDetailPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift"] = "BpxModels BpxSheetBlocks BpxOfflineCodec BpxPolicy BpxNetworkGuard BpxVideoDetailSlots"
 ports["BpxRowMenu.swift BpxMenuPolicy.swift BpxDetailPanel.swift Design.swift PlaybackUI.swift RelatedVideoCard.swift Discussion.swift VideoCommentSearch.swift"] = "VideoCard RelatedVideoActionSheet ReplyComponents BpxActionMenus BpxActions"
 ports["BpxStoragePolicy.swift BpxStorage.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDetailPanel.swift ScriptModule.swift Transport.swift"] = "BpxQuickJsEngine BpxSandboxRuntime BpxInstaller BpxLifecycle"
+ports["BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxStorage.swift ScriptModule.swift App.swift"] = "BpxLifecycle BpxInstaller BpxPolicy BpxQuickJsEngine PluginLifecycle"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -471,6 +472,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxStorage.swift ScriptModule.swift App.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],
     "BpxStoragePolicy.swift BpxStorage.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDetailPanel.swift ScriptModule.swift Transport.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "BpxRowMenu.swift BpxMenuPolicy.swift BpxDetailPanel.swift Design.swift PlaybackUI.swift RelatedVideoCard.swift Discussion.swift VideoCommentSearch.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "BpxImagePolicy.swift BpxImageRow.swift BpxDocumentPolicy.swift BpxDetailPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift": ["BpxV2CorePolicyTest"],

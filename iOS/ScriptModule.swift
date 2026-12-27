@@ -157,8 +157,10 @@ import WebKit
     static func offlinePlayerTrack(_ script:BpxLocalTrack,mount:BpxLocalTrack.Mount,
                                    input:[String:Any],budget:Double,
                                    callback:BpxCallbackPolicy.Ticket? = nil,menu:BpxMenuInvocation? = nil,
+                                   event:(name:String,sequence:Int)? = nil,
                                    owner:@MainActor () -> HistoryScope?) async throws -> Wire {
-        guard let entry = script.handler(mount,action:menu?.action),(menu != nil) == (mount == .action),
+        guard (event != nil) == (mount == .lifecycle),
+              let entry = script.handler(mount,action:menu?.action),(menu != nil) == (mount == .action),
               callback == nil || mount == .detail || mount == .action else { throw CancellationError() }
         guard budget.isFinite,budget > 0,!UserDefaults.standard.bool(forKey:"privateMode"),
               BpxLocalTrackStore.enabled.contains(where:{ $0.digest == script.digest }) else { throw CancellationError() }
@@ -174,13 +176,15 @@ import WebKit
         let runner = ScriptRuntime()
         runner.offlineLimit = min(mount.timeout,budget)
         let context:[String:Any]
-        if let menu { context = try menu.context(script) }
+        if let event { context = try script.event(name:event.name,sequence:event.sequence) }
+        else if let menu { context = try menu.context(script) }
         else { context = try script.context(input,for:mount) }
-        runner.arguments = ["scriptSource":script.source,"entry":entry,
+        let settings:[String:Any] = event == nil ? (try BpxLocalTrackStore.options(for:script)) : [:]
+        runner.arguments = ["scriptSource":script.source,"entry":entry,"lifecycle":event != nil,
                             "bpxPrefix":BpxStorage.workerPrefix,"bpxSuffix":BpxStorage.workerSuffix,
                             "bpxSeed":session?.seed as Any? ?? NSNull(),
                             "video":callback?.merging(into:context) ?? context,
-                            "defaults":try BpxLocalTrackStore.options(for:script)]
+                            "defaults":settings]
         runner.body = #"""
         const prefix = [
           '"use strict";',
@@ -198,7 +202,7 @@ import WebKit
             worker.onerror=()=>reject(Error("Track failure"));
             worker.onmessageerror=()=>reject(Error("Track failure"));
             worker.onmessage=e=>typeof e.data==="string" ? resolve(e.data) : reject(Error("Track failure"));
-            worker.postMessage({entry,video,defaults,bpxSeed});
+            worker.postMessage({entry,video,defaults,bpxSeed,lifecycle});
           });
         } finally {
           worker?.terminate();
@@ -212,6 +216,7 @@ import WebKit
         let result = try BpxStorage.result(envelope,session:session)
         guard let payload = result.valueMap else { throw Failure("扩展未返回有效内容。") }
         switch mount {
+        case .lifecycle:break
         case .track:
             guard ["markers","subtitles","danmaku"].allSatisfy({ payload[$0] == nil || payload[$0] is [Any] })
             else { throw Failure("播放器轨道返回格式错误") }

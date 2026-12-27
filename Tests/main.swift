@@ -16613,5 +16613,29 @@ private func checkBpxStorageManifest() {
 }
 checkBpxStorageManifest()
 
+
+private func checkPlayerLifecycle701() {
+    let raw = """
+    globalThis.BPX = {manifest:{bpxVersion:2,id:"local.menu.notes",name:"摘录",author:{name:"本机"},
+      mounts:[{slot:"action.menu",id:"quote",target:"comment",entry:"quote"},
+              {slot:"action.menu",id:"time",target:"player_more",entry:"time"}],
+      permissions:{storage:true,events:["enabled","updated"],clipboardWrite:true,
+                   videoContext:["metadata","comments","playbackPosition"]}},
+      handlers:{async onEvent(e){await BiliPai.storage.set("lastActiveVersion",e.version);}}};
+    """
+    guard let script = try? BpxLocalTrack(raw) else { check(false,"随手摘录声明"); return }
+    check(script.lifecycleEvents == ["enabled","updated"] && script.handler(.lifecycle) == "onEvent" &&
+          script.storage && script.comments && script.playbackPosition,"生命周期和菜单权限分开解析")
+    let values = try? script.event(name:"enabled",sequence:3)
+    check(values?.count == 3 && values?["sequence"] as? Int == 3 && values?["type"] as? String == "enabled" &&
+          values?["version"] as? String == script.version,"生命周期中没有账号或视频信息")
+    check((try? script.event(name:"accountChanged",sequence:1)) == nil &&
+          (try? script.event(name:"enabled",sequence:0)) == nil &&
+          (try? script.context(["type":"enabled"],for:.lifecycle)) == nil,"未授权或伪造的事件失效")
+    check((try? BpxLocalTrack(raw.replacingOccurrences(of:"updated",with:"invalid"))) == nil,
+          "拒绝无法识别的扩展事件")
+}
+checkPlayerLifecycle701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

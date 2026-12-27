@@ -202,7 +202,7 @@ import Foundation
       self.addEventListener("message",async event => {
         event.stopImmediatePropagation();
         try {
-          const {entry,video,defaults,bpxSeed} = event.data;
+          const {entry,video,defaults,bpxSeed,lifecycle} = event.data;
           active = Array.isArray(bpxSeed);
           if (active) {
             for (const row of bpxSeed) original[row[0]] = values[row[0]] = row[1];
@@ -210,7 +210,8 @@ import Foundation
           runPackage();
           const handlers = globalThis.BPX?.handlers;
           if (!handlers || !has(handlers,entry) || typeof handlers[entry] !== "function") throw Error();
-          const result = await handlers[entry](video,defaults);
+          const response = await handlers[entry](video,defaults);
+          const result = lifecycle ? {} : response;
           if (!result || typeof result !== "object" || Array.isArray(result)) throw Error();
           active = false;
           const text = stringify(result);

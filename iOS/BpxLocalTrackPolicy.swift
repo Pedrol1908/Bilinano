@@ -143,10 +143,11 @@ struct BpxLocalTrack:Identifiable,Sendable {
     // the mount explicitly so an event field cannot change the handler.
     enum Mount:String,Sendable {
         case track = "player.track",control = "player.control",detail = "detail.companion",action = "action.menu"
+        case lifecycle
         var timeout:Double {
             switch self {
             case .track:return 12
-            case .control:return 2
+            case .control,.lifecycle:return 2
             case .detail:return 25
             case .action:return 10
             }
@@ -171,12 +172,19 @@ struct BpxLocalTrack:Identifiable,Sendable {
     let actions:[Action]
     let imageDomains:Set<String>
     let storage:Bool
+    static let supportedEvents:Set<String> = ["installed","updated","enabled","settingsChanged","restored","accountChanged","resumed"]
+    let lifecycleEvents:Set<String>
+    func event(name:String,sequence:Int) throws -> [String:Any] {
+        guard lifecycleEvents.contains(name),sequence > 0 else { throw Failure("扩展未订阅此事件。") }
+        return ["type":name,"sequence":sequence,"version":version]
+    }
     let clipboardWrite,openExternalLink,comments,playbackPosition:Bool
     func handler(_ mount:Mount,action:Action? = nil) -> String? {
         switch mount {
         case .track:return trackEntry
         case .control:return controlEntry
         case .detail:return panel?.entry
+        case .lifecycle:return lifecycleEvents.isEmpty ? nil : "onEvent"
         case .action:
             guard let action,actions.contains(action) else { return nil }
             return action.entry
@@ -185,7 +193,8 @@ struct BpxLocalTrack:Identifiable,Sendable {
     struct Subscription:Sendable {
         let events:Set<BpxControl.Event>
         let position,canControl:Bool
-        func accepts(_ event:BpxControl.Event) -> Bool { events.isEmpty || events.contains(event) }
+        var lifecycleOnly = false
+        func accepts(_ event:BpxControl.Event) -> Bool { !lifecycleOnly && (events.isEmpty || events.contains(event)) }
     }
     let subscription:Subscription?
     var slot:String {
@@ -313,6 +322,17 @@ struct BpxLocalTrack:Identifiable,Sendable {
         actions = entries
         guard let entry = controller ?? track ?? companion?.handler ?? entries.first?.entry else { throw unsupported }
         var permissions = manifest["permissions"]
+        var lifecycle = Set<String>()
+        var onlyLifecycle = false
+        if var grants = permissions as? [String:Any],let events = grants["events"] as? [String] {
+            lifecycle = Set(events).intersection(Self.supportedEvents)
+            guard lifecycle.isEmpty || level == 2 else { throw unsupported }
+            let playback = events.filter { !lifecycle.contains($0) }
+            onlyLifecycle = !lifecycle.isEmpty && playback.isEmpty
+            grants["events"] = playback
+            permissions = grants
+        }
+        lifecycleEvents = lifecycle
         var localStorage = false
         if var values = permissions as? [String:Any],let raw = values.removeValue(forKey:"storage") {
             guard let value = Self.flag(raw) else { throw unsupported }
@@ -363,7 +383,9 @@ struct BpxLocalTrack:Identifiable,Sendable {
         if controller != nil {
             let grants = try Self.playerPermissions(permissions)
             metadata = grants.0
-            subscription = grants.1
+            var events = grants.1
+            events.lifecycleOnly = onlyLifecycle
+            subscription = events
         } else {
             metadata = try Self.permissions(permissions)
             subscription = nil
@@ -387,7 +409,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
         return try context(input,for:trackEntry != nil ? .track : .control)
     }
     func context(_ input:[String:Any],for mount:Mount) throws -> [String:Any] {
-        guard handler(mount) != nil else { throw Failure("此扩展没有订阅该挂载点。") }
+        guard mount != .lifecycle,handler(mount) != nil else { throw Failure("此扩展没有订阅该挂载点。") }
         if mount == .control {
             guard let subscription else { throw Failure("未声明播放事件。") }
             guard let name = input["event"] as? String,let event = BpxControl.Event(rawValue:name),

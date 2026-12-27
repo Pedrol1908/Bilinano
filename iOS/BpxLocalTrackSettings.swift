@@ -132,6 +132,7 @@ import UniformTypeIdentifiers
 }
 
 private struct BpxPlayerOptions:View {
+    @Environment(Library.self) private var library
     let row:BpxLocalTrackStore.Installed
     @Environment(\.dismiss) private var dismiss
     @State private var values:[String:String]
@@ -210,7 +211,13 @@ private struct BpxPlayerOptions:View {
         .toolbar {
             ToolbarItem(placement:.confirmationAction) {
                 Button("保存") {
-                    do { try BpxLocalTrackStore.configure(row,values:values); dismiss() }
+                    do {
+                        try BpxLocalTrackStore.configure(row,values:values)
+                        if row.enabled,row.script.form.resolved(values) != row.values {
+                            BpxLifecycleHost.changed(row.script,event:"settingsChanged",library:library)
+                        }
+                        dismiss()
+                    }
                     catch { self.error = error.localizedDescription }
                 }.disabled(form.issue(values) != nil || row.values == values)
             }
@@ -219,6 +226,7 @@ private struct BpxPlayerOptions:View {
 }
 
 struct BpxLocalTrackSettings:View {
+    @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @AppStorage(BpxLocalTrackStore.revisionKey) private var revision = ""
     @AppStorage("privateMode") private var privateMode = false
@@ -235,6 +243,7 @@ struct BpxLocalTrackSettings:View {
     private func change(_ script:BpxLocalTrack,_ enabled:Bool?) {
         do {
             try BpxLocalTrackStore.change(script,enabled:enabled)
+            BpxLifecycleHost.changed(script,event:enabled == true ? "enabled" : nil,library:library)
             load()
         } catch { issue = error.localizedDescription }
     }
@@ -267,6 +276,9 @@ struct BpxLocalTrackSettings:View {
             if script.metadata { lines.append("允许菜单读取所选视频的公开信息和分 P 链接。") }
             if script.comments { lines.append("允许读取所选评论的编号、署名和文字。") }
             if script.playbackPosition { lines.append("播放器菜单可以读取触发时的播放位置。") }
+        }
+        if !script.lifecycleEvents.isEmpty {
+            lines.append("启用后订阅扩展事件 " + script.lifecycleEvents.sorted().joined(separator:"、") + "。不提供登录身份。")
         }
         if script.storage {
             lines.append("在本机按安装和账号分别保存数据。每个账号最多 128 项，每项 64 KiB。停用保留数据，移除时清除。")

@@ -3408,5 +3408,14 @@
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngine.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt"
+  ],
+  "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxStorage.swift ScriptModule.swift App.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycle.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngine.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/PluginLifecycle.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt"
   ]
 }

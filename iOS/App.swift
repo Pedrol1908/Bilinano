@@ -89,12 +89,17 @@ struct BiliPaiApp: App {
                     if phase != .active { library.playbackRelease.flush() }
                     if phase == .background { library.privacy.lock() }
                 }
+                .onChange(of:library.historyScope) {
+                    BpxLifecycleHost.hostChanged(library:library)
+                }
                 .onChange(of:privateMode) {
+                    BpxLifecycleHost.hostChanged(library:library)
                     library.playbackRelease.flush()
                     library.resetTemporaryQueue()
                     library.discardCaptionShelf()
                 }
                 .onChange(of:library.privacy.locked) {
+                    BpxLifecycleHost.hostChanged(library:library)
                     if library.privacy.locked {
                         library.playbackRelease.flush()
                         library.discardCaptionShelf()
