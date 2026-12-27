@@ -2503,6 +2503,7 @@ struct DetailPlayer: View {
     @State private var requestedDetailArea:Int?
     @AppStorage("tabletCommentPanelWidth") private var tabletSideWidth = 1
     @AppStorage("tabletCommentsFirst") private var tabletCommentsFirst = false
+    @AppStorage(RelatedVisibility.key) private var showRelated = true
     @AppStorage(LocalCommentRules.storage) private var tabletCommentRules = Data()
     @State private var pinnedMotion = InlinePlayerMotion()
     @State private var pinnedReading = DetailReadingSession()
@@ -2520,8 +2521,9 @@ struct DetailPlayer: View {
     private func detailSection(_ mode:LargeScreenDetailPolicy.Mode) -> Int {
         if let requestedDetailArea,let tab = TabletContentPolicy.Tab(rawValue:requestedDetailArea),
            tabletTabs(mode).contains(tab) { return tab.rawValue }
-        return mode.section(requestedDetailArea,commentsFirst:tabletCommentsFirst,
-                     comments:!engine.offline && !engine.live && entry.aid > 0)
+        let comments = !engine.offline && !engine.live && entry.aid > 0
+        let chosen = mode.section(requestedDetailArea,commentsFirst:tabletCommentsFirst,comments:comments)
+        return RelatedVisibility.section(chosen,visible:showRelated,comments:comments)
     }
     private func detailLayout(_ size:CGSize,forInline:Bool = false) -> LargeScreenDetailPolicy {
         var legacy:CGFloat?
@@ -2533,7 +2535,7 @@ struct DetailPlayer: View {
                         preset:.init(rawValue:tabletSideWidth) ?? .standard,legacy:legacy)
     }
     private var related:[Media] {
-        guard entryWork.relatedReady,engine.detailConfirmed,!engine.offline,!relatedKey.isEmpty,relatedKey == detailKey,relatedError == nil else { return [] }
+        guard showRelated,entryWork.relatedReady,engine.detailConfirmed,!engine.offline,!relatedKey.isEmpty,relatedKey == detailKey,relatedError == nil else { return [] }
         return engine.recommendations
     }
     @State private var chapterDrawer = false
@@ -4519,7 +4521,7 @@ struct DetailPlayer: View {
         return InlineScrollingContent(pane:pane,tracker:tracker) {
             VStack(alignment:.leading,spacing:14) {
                 detailIntroduction
-                if combined { detailFeed(metrics.infoWidth) }
+                if combined && showRelated { detailFeed(metrics.infoWidth) }
                 else if metrics.mode == .landscape { companionPreview }
             }
             .frame(maxWidth:.infinity,alignment:.leading)
@@ -4575,7 +4577,7 @@ struct DetailPlayer: View {
                     else {
                         VStack(alignment:.leading,spacing:14) {
                             if area != 3 { detailIntroduction }
-                            if showFeed && !engine.live && !engine.offline { detailFeed(relatedWidth) }
+                            if showRelated && showFeed && !engine.live && !engine.offline { detailFeed(relatedWidth) }
                         }
                         .frame(maxWidth:.infinity,alignment:.leading)
                         .padding(.horizontal,16).padding(.vertical,12)
@@ -4697,7 +4699,7 @@ struct DetailPlayer: View {
     private var followingRequest:RelatedFollowing.Request? {
         guard ownsEntry,!privateOwnerMode,phase == .active,!library.privacy.locked,!library.showLogin,
               !engine.inPictureInPicture,!engine.inFullScreen,!engine.portraitPager,!leavingDetail,
-              entry.episode == 0,!detailKey.isEmpty,!engine.recommendations.isEmpty,
+              showRelated,entry.episode == 0,!detailKey.isEmpty,!engine.recommendations.isEmpty,
               let account = library.account,account.id > 0,library.historyScope.primary == account.id else { return nil }
         return .init(scope:library.historyScope,revision:library.relatedFollowing.revision,plan:engine.postLoad,detail:detailKey)
     }
@@ -4931,12 +4933,12 @@ struct DetailPlayer: View {
         HStack(spacing:12) {
             if !engine.live {
                 if mode.hasIntroTab { pageTab("简介",0,selected:selected) }
-                if mode.separateFeed && !tabletCommentsFirst { pageTab("推荐",3,selected:selected) }
+                if showRelated && mode.separateFeed && !tabletCommentsFirst { pageTab("推荐",3,selected:selected) }
                 if !engine.offline && entry.aid > 0 {
                     pageTab(commentTotal.map { "评论 " + Format.count($0) } ?? "评论",1,
                             selected:selected,reserve:mode.side && showCommentTotal)
                 }
-                if mode.separateFeed && tabletCommentsFirst { pageTab("推荐",3,selected:selected) }
+                if showRelated && mode.separateFeed && tabletCommentsFirst { pageTab("推荐",3,selected:selected) }
                 ForEach(tabletTabs(mode)) { tab in
                     pageTab(tab.title,tab.rawValue,selected:selected)
                 }
@@ -4999,7 +5001,9 @@ struct DetailPlayer: View {
                     Toggle("BiliPai 播放控件",isOn:$useSurface).disabled(engine.inPictureInPicture)
                 }
                 if engine.canShowDrawer,!engine.upcoming.items.isEmpty || !related.isEmpty {
-                    Button { drawerOpen = true } label: { Label("相关推荐与待播队列",systemImage:"list.bullet") }
+                    Button { drawerOpen = true } label: {
+                        Label(showRelated ? "相关推荐与待播队列" : "待播队列",systemImage:"list.bullet")
+                    }
                 }
                 Button { showInformation = true } label: { Label("播放信息与同步",systemImage:"waveform.path.ecg") }
                 if let capture = frameAction {

@@ -389,6 +389,7 @@ struct PlaybackGestures: View {
     @AppStorage("playerHeat") private var heat = false
     @AppStorage("jumpSuggestion") private var suggest = true
     @AppStorage("playerDrawerHint") private var drawerHint = true
+    @AppStorage(RelatedVisibility.key) private var showRelated = true
     @AppStorage("nextVideoPrompt") private var nextPrompt = 2
     private func collapsePicker(_ title:String, tall:Bool) -> some View {
         Picker(title,selection:Binding(get:{ PlayerSurfacePolicy.rule(collapseMode,tall:tall) },
@@ -447,7 +448,9 @@ struct PlaybackGestures: View {
                     NavigationLink("全屏顶部按钮") { PlayerHeaderSettings() }
                     Toggle("横屏全屏返回先显示评论",isOn:$commentsOnBack)
                         .accessibilityHint("再次返回时保留横屏并离开播放页。关闭评论请点叉号。")
-                    Toggle("全屏显示上滑推荐入口",isOn:$drawerHint)
+                    Toggle("播放页显示相关推荐",isOn:$showRelated)
+                        .accessibilityHint("同时控制全屏推荐。保留手动队列、外部列表及单独的续播设置。")
+                    Toggle("全屏显示上滑推荐入口",isOn:$drawerHint).disabled(!showRelated)
                     Picker("片尾下一条提示",selection:$nextPrompt) {
                         Text("关闭").tag(0)
                         Text("右上角提示").tag(1)

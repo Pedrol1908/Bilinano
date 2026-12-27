@@ -498,6 +498,7 @@ private struct FullPlayerHeader:View {
     let item:Media
     let size:CGSize
     let hasPanel,mini,preferPicture,showing,metadataVisible:Bool
+    @AppStorage(RelatedVisibility.key) private var relatedEnabled = true
     let ordered:FullscreenMenu.Layout
     let actions:PlayerHeaderActions
     let backLabel:String
@@ -543,6 +544,7 @@ private struct FullPlayerHeader:View {
         case .pip: return (preferPicture ? "桌面画中画" : "应用内小窗","pip.enter")
         case .comment: return ("全屏评论","text.bubble")
         case .related where !engine.canShowDrawer: return ("章节","list.bullet.rectangle")
+        case .related where !relatedEnabled: return ("章节和待播队列","list.bullet.rectangle")
         case .bullets: return bullets ? ("关闭弹幕","text.bubble.fill") : ("开启弹幕","text.bubble")
         default: return slot.presentation
         }
@@ -743,12 +745,13 @@ struct PlayerSurface: View {
     @Binding var portraitAction:Bool
     @Binding var drawerOpen:Bool
     @AppStorage("playerDrawerHint") private var hintEnabled = true
+    @AppStorage(RelatedVisibility.key) private var showRelated = true
     @AppStorage(PlayerHeaderItem.send.rawValue) private var showComposer = true
     @AppStorage("nextVideoPrompt") private var prompt = 2
     @State private var hintVisible = true
     private var hasPanel:Bool {
         expanded && !engine.dlna.active && (!engine.chapters.isEmpty ||
-            (engine.canShowDrawer && (!engine.upcoming.items.isEmpty || !engine.recommendations.isEmpty)))
+            (engine.canShowDrawer && (!engine.upcoming.items.isEmpty || (showRelated && !engine.recommendations.isEmpty))))
     }
     let close: () -> Void
     let backLabel:String
@@ -1162,7 +1165,7 @@ struct PlayerSurface: View {
         }
         .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:card != nil)
         .overlay(alignment:.bottom) {
-            if hasPanel,hintEnabled,showing,hintVisible,size.width > 650,
+            if hasPanel,showRelated,hintEnabled,showing,hintVisible,size.width > 650,
                engine.canShowDrawer,preview == nil,!drawerOpen {
                 Button { drawerOpen = true } label: {
                     Label("更多推荐",systemImage:"chevron.up").font(.caption.weight(.semibold))

@@ -2824,5 +2824,17 @@
     "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenInWindowFullscreenMotion.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletPortraitFullscreenStructureTest.kt"
+  ],
+  "VideoQueuePolicy.swift Preferences.swift ChapterControls.swift PlaybackUI.swift PlayerSurface.swift PlayerDrawer.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/DetailRelatedVisibility.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/FullscreenRelatedVisibility.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/VideoDetailSettingsCache.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/DetailRelatedVisibilityTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/FullscreenRelatedVisibilityPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletVideoLayoutPolicyTest.kt"
   ]
 }

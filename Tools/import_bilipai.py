@@ -405,6 +405,7 @@ ports["EpisodeGuide.swift EpisodePanel.swift PortraitChrome.swift PlayerSurface.
 ports["RelatedVideoCardPolicy.swift RelatedVideoCard.swift Library.swift PlaybackUI.swift PortraitEngagement.swift UPPreview.swift"] = "VideoPlaybackViewModel ActionRepository RelatedVideoItem PlaybackPostLoadPlan"
 ports["MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift Transport.swift"] = "ContinuousPlayerTransitionPolicy VideoDetailBackPolicy FullscreenPlayerOverlay VideoDetailPlayerTransitionHost"
 ports["LargeScreenDetailPolicy.swift PlayerViewport.swift PlaybackUI.swift"] = "LargeScreenInWindowFullscreenMotion LargeScreenVideoLayout TabletVideoLayout VideoDetailPlayerTransitionHost"
+ports["VideoQueuePolicy.swift Preferences.swift ChapterControls.swift PlaybackUI.swift PlayerSurface.swift PlayerDrawer.swift"] = "DetailRelatedVisibility FullscreenRelatedVisibility VideoDetailSettingsCache SettingsManager VideoPlayerSection TabletVideoLayout PlaylistManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -412,6 +413,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoQueuePolicy.swift Preferences.swift ChapterControls.swift PlaybackUI.swift PlayerSurface.swift PlayerDrawer.swift": ["DetailRelatedVisibilityTest", "FullscreenRelatedVisibilityPolicyTest", "TabletVideoLayoutPolicyTest"],
     "LargeScreenDetailPolicy.swift PlayerViewport.swift PlaybackUI.swift": ["LargeScreenVideoLayoutPolicyTest", "TabletPortraitFullscreenStructureTest"],
     "MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift Transport.swift": ["ContinuousPlayerTransitionPolicyTest", "VideoDetailBackPolicyTest", "FullscreenPlayerOverlayPolicyTest"],
     "RelatedVideoCardPolicy.swift RelatedVideoCard.swift Library.swift PlaybackUI.swift PortraitEngagement.swift UPPreview.swift": ["RelatedVideoItemPolicyTest", "VideoInteractionStatusCacheTest", "PlaybackPostLoadPlanPolicyTest"],

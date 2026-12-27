@@ -48,6 +48,28 @@ struct VideoTraversal:Codable,Equatable,Sendable {
     }
 }
 
+// DetailRelatedVisibility and FullscreenRelatedVisibility. UserDefaults
+// supplies the stored preference synchronously; the upstream default is on.
+enum RelatedVisibility {
+    static let key = "show_detail_related_videos"
+    static func visible(_ preference:Bool?) -> Bool { preference == true }
+    static func showQueue(_ preference:Bool?,external:Bool,edited:Bool) -> Bool {
+        visible(preference) || external || edited
+    }
+    static func section(_ preferred:Int,visible:Bool,comments:Bool) -> Int {
+        preferred == 3 && !visible ? (comments ? 1 : 2) : preferred
+    }
+    static func tabs(_ preference:Bool?,available:Bool,queue:Bool,external:Bool,chapters:Bool) -> [Int] {
+        var result = [Int]()
+        if available,visible(preference) { result.append(0) }
+        // VideoUpNext contains only explicitly added items. Automatically
+        // selected suggestions stay in recommendations and never enter it.
+        if (available || external),showQueue(preference,external:external,edited:queue) { result.append(1) }
+        if chapters { result.append(2) }
+        return result
+    }
+}
+
 struct VideoUpNext:Sendable {
     private(set) var lineup:[Media] = []
     private(set) var selected:String?

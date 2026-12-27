@@ -44,16 +44,15 @@ struct PlayerDrawer:View {
     @Binding var open:Bool
     var chaptersFirst = false
     @State private var selected = 0
+    @AppStorage(RelatedVisibility.key) private var showRelated = true
     private var related:[Media] {
-        guard engine.canShowDrawer,let source = engine.source else { return [] }
+        guard showRelated,engine.canShowDrawer,let source = engine.source else { return [] }
         return engine.recommendations.filter { VideoUpNext.valid($0,current:source) }
     }
     private var queue:[Media] { engine.canShowDrawer ? engine.upcoming.items : [] }
     private var tabs:[Int] {
-        var result = [Int]()
-        if engine.canShowDrawer { result += [0,1] }
-        if !engine.chapters.isEmpty { result.append(2) }
-        return result
+        RelatedVisibility.tabs(showRelated,available:engine.canShowDrawer,queue:!queue.isEmpty,
+                               external:false,chapters:!engine.chapters.isEmpty)
     }
     private var current:Int { tabs.contains(selected) ? selected : (tabs.first ?? 2) }
     var body:some View {
@@ -93,6 +92,9 @@ struct PlayerDrawer:View {
             }
         }.onAppear {
             selected = chaptersFirst && tabs.contains(2) ? 2 : !related.isEmpty ? 0 : !queue.isEmpty ? 1 : (tabs.last ?? 0)
+        }.onChange(of:tabs,initial:true) { _,available in
+            if available.isEmpty { open = false }
+            else if !available.contains(selected) { selected = available[0] }
         }
     }
     private var chapterList:some View {

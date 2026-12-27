@@ -13908,5 +13908,21 @@ func checkTabletMotion939() {
 }
 checkTabletMotion939()
 
+
+
+func checkRelatedVisibility940() {
+    for hidden in [nil,false] as [Bool?] {
+        check(!RelatedVisibility.visible(hidden),"hidden preference never flashes recommendations")
+        check(RelatedVisibility.tabs(hidden,available:true,queue:false,external:false,chapters:false).isEmpty,"no generated queue")
+        check(RelatedVisibility.tabs(hidden,available:true,queue:true,external:false,chapters:true) == [1,2],"manual queue and chapters")
+        check(RelatedVisibility.tabs(hidden,available:false,queue:false,external:true,chapters:false) == [1],"external playback")
+    }
+    check(RelatedVisibility.tabs(true,available:true,queue:false,external:false,chapters:true) == [0,1,2],"visible defaults")
+    check(RelatedVisibility.section(3,visible:false,comments:true) == 1,"tablet falls back to comments")
+    check(RelatedVisibility.section(3,visible:false,comments:false) == 2,"notes if comments unavailable")
+    check(RelatedVisibility.section(4,visible:false,comments:true) == 4,"playlist tab stays selected")
+}
+checkRelatedVisibility940()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -179,6 +179,8 @@
 
 - 按 `LargeScreenInWindowFullscreenMotion` 在原 AVKit 宿主外应用独立的两轴比例、中心偏移和圆角。按同一窗口和播放键冻结几何，完成回调只结束自己的过渡。退出时侧栏延后恢复。未编译或测量真机动画。
 
+- 按 `DetailRelatedVisibility` 和 `FullscreenRelatedVisibility` 同步推荐区与全屏面板，默认开启。隐藏时不显示推荐卡片、加载提示和推荐栏，原来选中推荐的平板回到评论或笔记。现有 `VideoUpNext` 只存用户主动加入的队列。未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
