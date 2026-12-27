@@ -6,6 +6,8 @@ struct BpxPanelVisit:Identifiable {
     let video:VideoSummaryPolicy.Visit
     let script:BpxLocalTrack
     let revision:String
+    var menu:BpxMenuInvocation?
+    var mount:BpxLocalTrack.Mount { menu == nil ? .detail : .action }
 }
 
 struct BpxDetailPanel:View {
@@ -30,6 +32,11 @@ struct BpxDetailPanel:View {
     @State private var callbacks = BpxCallbackPolicy()
     @State private var pending:BpxCallbackPolicy.Ticket?
     @State private var problem:String?
+    @State private var output:BpxMenuPolicy.Output?
+    @State private var outputID = UUID()
+    @State private var copied = false
+    @State private var opened = false
+    @Environment(\.openURL) private var openURL
 
     private var current:Bool {
         !privacy && !library.privacy.locked && !library.showLogin && revision == visit.revision &&
@@ -38,10 +45,11 @@ struct BpxDetailPanel:View {
     }
     private var title:String {
         if let document,!document.title.isEmpty { return document.title }
-        return visit.script.panel?.name ?? visit.script.title
+        return visit.menu?.action.title ?? visit.script.panel?.name ?? visit.script.title
     }
     private func load() async {
-        guard current,!Task.isCancelled,let panel = visit.script.panel else { return }
+        guard current,!Task.isCancelled,visit.menu != nil || visit.script.panel != nil else { return }
+        output = nil
         failure = nil
         pending = nil
         problem = nil
@@ -55,7 +63,7 @@ struct BpxDetailPanel:View {
         var input:[String:Any] = ["bvid":item.bv,"aid":item.aid,"cid":item.cid,"title":item.title,
                                  "desc":item.details,"durationSec":length > 0 ? length : item.duration,
                                  "ownerName":item.name,"ownerMid":item.mid,"page":page.index + 1]
-        if panel.subtitles {
+        if visit.menu == nil,visit.script.panel?.subtitles == true {
             // Exclude imported files, extension subtitles and account data.
             let session = engine.subtitles.identity
             if let track = engine.subtitles.tracks.first(where:{ track in
@@ -71,15 +79,64 @@ struct BpxDetailPanel:View {
         }
         guard current,!Task.isCancelled else { return }
         do {
-            let result = try await ScriptRuntime.offlinePlayerTrack(visit.script,mount:.detail,
-                                                                    input:input,budget:25)
+            let result = try await invoke(input)
             guard current,!Task.isCancelled else { return }
             guard let map = result.valueMap else { throw Failure("面板未返回有效内容。") }
-            pages.show(try Policy.decode(map))
+            try present(map)
             original = input
         } catch {
             guard current,!Task.isCancelled else { return }
             failure = (error as? Failure)?.message ?? "无法打开此扩展的面板。"
+        }
+    }
+    private func invoke(_ input:[String:Any],ticket:BpxCallbackPolicy.Ticket? = nil) async throws -> Wire {
+        try await ScriptRuntime.offlinePlayerTrack(visit.script,mount:visit.mount,input:input,
+            budget:visit.mount.timeout,callback:ticket,menu:visit.menu)
+    }
+    private func present(_ map:[String:Any]) throws {
+        if visit.menu != nil {
+            let result = try BpxMenuPolicy.decode(map,clipboardWrite:visit.script.clipboardWrite,
+                                                  openExternalLink:visit.script.openExternalLink)
+            if let sheet = result.sheet { pages.show(sheet) }
+            propose(result)
+        } else { pages.show(try Policy.decode(map)) }
+    }
+    private func propose(_ result:BpxMenuPolicy.Output) {
+        outputID = UUID()
+        output = result
+        copied = false
+        opened = false
+    }
+    @ViewBuilder private func proposal(_ value:BpxMenuPolicy.Output) -> some View {
+        let token = outputID
+        if let text = value.copyText {
+            DisclosureGroup("查看待复制的内容") {
+                Text(verbatim:text).font(.footnote).textSelection(.enabled)
+            }
+            Button(copied ? "已复制到本机" : "确认复制到本机",systemImage:"doc.on.doc") {
+                guard current,phase == .active,!callbacks.busy,token == outputID,visit.script.clipboardWrite else { return }
+                UIPasteboard.general.setItems([["public.utf8-plain-text":text]],options:[.localOnly:true])
+                copied = true
+            }.disabled(copied || callbacks.busy)
+        }
+        if let url = value.openUri {
+            Text(verbatim:url.absoluteString).font(.caption).textSelection(.enabled)
+            Button("打开 \(url.host ?? "外部链接")",systemImage:"safari") {
+                guard current,phase == .active,!callbacks.busy,token == outputID,visit.script.openExternalLink,
+                      BpxMenuPolicy.externalURL(url.absoluteString) == url else { return }
+                openURL(url) { success in
+                    Task { @MainActor in
+                        guard current,token == outputID else { return }
+                        opened = success
+                        if !success { problem = "系统无法打开该链接。" }
+                    }
+                }
+            }.disabled(callbacks.busy)
+        }
+        if (value.copyText == nil || copied) && (value.openUri == nil || opened),let message = value.message {
+            Text(verbatim:message)
+        } else if value.sheet == nil,value.copyText == nil,value.openUri == nil,value.message == nil {
+            Text("此菜单没有返回可显示的内容。").foregroundStyle(.secondary)
         }
     }
     private func start(_ row:Policy.Row) {
@@ -95,11 +152,10 @@ struct BpxDetailPanel:View {
             if callbacks.finish(ticket,owner:visit.id) { pending = nil }
         }
         do {
-            let result = try await ScriptRuntime.offlinePlayerTrack(visit.script,mount:.detail,
-                input:original,budget:25,callback:ticket)
+            let result = try await invoke(original,ticket:ticket)
             guard current,callbacks.isCurrent(ticket,owner:visit.id),!Task.isCancelled else { return }
             guard let map = result.valueMap else { throw Failure("面板未返回有效内容。") }
-            pages.show(try Policy.decode(map))
+            try present(map)
         } catch {
             guard current,callbacks.isCurrent(ticket,owner:visit.id),!Task.isCancelled else { return }
             problem = (error as? Failure)?.message ?? "本次操作没有完成，可在原面板重试。"
@@ -223,6 +279,7 @@ struct BpxDetailPanel:View {
                     } else if callbacks.exhausted {
                         Text("已达到本次 12 轮交互上限。重新打开面板后可继续。").font(.footnote)
                     }
+                    if let output { proposal(output).id(outputID) }
                     if let problem { Text(problem).foregroundStyle(.secondary) }
                     if let failure {
                         Text(failure).foregroundStyle(.secondary)
@@ -234,7 +291,7 @@ struct BpxDetailPanel:View {
                                 if !block.title.isEmpty { Text(verbatim:block.title).textCase(nil) }
                             }
                         }
-                    } else { ProgressView("读取面板中") }
+                    } else if output == nil { ProgressView("读取面板中") }
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)

@@ -3371,5 +3371,16 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSheetBlocks.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt"
+  ],
+  "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxMenuPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxVideoDetailSlots.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxActions.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxActionMenus.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxNetworkGuard.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt"
   ]
 }

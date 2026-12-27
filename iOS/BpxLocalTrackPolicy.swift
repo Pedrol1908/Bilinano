@@ -137,12 +137,13 @@ struct BpxLocalTrack:Identifiable,Sendable {
     // An installation can contain several entry points. Callers select
     // the mount explicitly so an event field cannot change the handler.
     enum Mount:String,Sendable {
-        case track = "player.track",control = "player.control",detail = "detail.companion"
+        case track = "player.track",control = "player.control",detail = "detail.companion",action = "action.menu"
         var timeout:Double {
             switch self {
             case .track:return 12
             case .control:return 2
             case .detail:return 25
+            case .action:return 10
             }
         }
     }
@@ -155,11 +156,23 @@ struct BpxLocalTrack:Identifiable,Sendable {
         let subtitles:Bool
     }
     let panel:Panel?
-    func handler(_ mount:Mount) -> String? {
+    struct Action:Equatable,Identifiable,Sendable {
+        let id:String
+        let title:String
+        let target:BpxMenuPolicy.Target
+        let entry:String
+        let priority:Int
+    }
+    let actions:[Action]
+    let clipboardWrite,openExternalLink,comments,playbackPosition:Bool
+    func handler(_ mount:Mount,action:Action? = nil) -> String? {
         switch mount {
         case .track:return trackEntry
         case .control:return controlEntry
         case .detail:return panel?.entry
+        case .action:
+            guard let action,actions.contains(action) else { return nil }
+            return action.entry
         }
     }
     struct Subscription:Sendable {
@@ -169,7 +182,9 @@ struct BpxLocalTrack:Identifiable,Sendable {
     }
     let subscription:Subscription?
     var slot:String {
-        [Mount.track,.control,.detail].filter { handler($0) != nil }.map(\.rawValue).joined(separator:" + ")
+        var names = [Mount.track,.control,.detail].filter { handler($0) != nil }.map(\.rawValue)
+        if !actions.isEmpty { names.append(Mount.action.rawValue) }
+        return names.joined(separator:" + ")
     }
     let metadata:Bool
     let protocolVersion:Int
@@ -250,11 +265,13 @@ struct BpxLocalTrack:Identifiable,Sendable {
               let version = (manifest["version"] ?? "1.0.0") as? String,
               version.range(of:#"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z"#,options:.regularExpression) != nil
         else { throw Failure("扩展标识、名称、作者或版本无效。") }
-        let unsupported = Failure("支持播放轨道、详情面板和 BPX 2 播放事件各一个。请移除重复或不支持的挂载。")
-        guard let mounts = manifest["mounts"] as? [[String:Any]],(1...3).contains(mounts.count) else { throw unsupported }
+        let unsupported = Failure("支持播放菜单、播放轨道、详情面板和 BPX 2 播放事件。请移除重复或不支持的挂载。")
+        guard let mounts = manifest["mounts"] as? [[String:Any]],!mounts.isEmpty else { throw unsupported }
         var track:String?
         var controller:String?
         var companion:(name:String,handler:String,priority:Int)?
+        var entries:[Action] = []
+        var menuIDs = Set<String>()
         for mount in mounts {
             guard let key = mount["slot"] as? String,let kind = Mount(rawValue:key) else { throw unsupported }
             switch kind {
@@ -271,11 +288,49 @@ struct BpxLocalTrack:Identifiable,Sendable {
                       let priority = Self.integer(mount["priority"],default:0),Int32(exactly:priority) != nil,
                       let label = (mount["title"] ?? "") as? String else { throw unsupported }
                 companion = (label.trimmed.isEmpty ? title : label.trimmed,name,priority)
+            case .action:
+                guard let identifier = (mount["id"] ?? "main") as? String,!identifier.trimmed.isEmpty,
+                      menuIDs.insert(identifier).inserted,
+                      mount["target"] == nil || mount["target"] is String,
+                      let target = BpxMenuPolicy.Target.resolve(mount["target"] as? String),
+                      let priority = Self.integer(mount["priority"],default:0),Int32(exactly:priority) != nil,
+                      let label = (mount["title"] ?? "") as? String,
+                      mount["entry"] == nil || mount["entry"] is String else { throw unsupported }
+                let handler = BpxMenuPolicy.handler(mount["entry"] as? String)
+                guard Self.identifier(handler) else { throw unsupported }
+                entries.append(Action(id:identifier,title:label.trimmed.isEmpty ? title : label.trimmed,
+                                      target:target,entry:handler,priority:priority))
             }
         }
         trackEntry = track
-        guard let entry = controller ?? track ?? companion?.handler else { throw unsupported }
+        actions = entries
+        guard let entry = controller ?? track ?? companion?.handler ?? entries.first?.entry else { throw unsupported }
         var permissions = manifest["permissions"]
+        var copy = false,links = false,canReadComments = false,position = false
+        if !entries.isEmpty || companion != nil,var grants = permissions as? [String:Any] {
+            if let raw = grants.removeValue(forKey:"clipboardWrite") {
+                guard let flag = Self.flag(raw) else { throw unsupported }
+                copy = flag
+            }
+            if let raw = grants.removeValue(forKey:"openExternalLink") {
+                guard let flag = Self.flag(raw) else { throw unsupported }
+                links = flag
+            }
+            if let fields = grants["videoContext"] as? [String] {
+                canReadComments = fields.contains("comments") && entries.contains { $0.target == .comment }
+                position = fields.contains("playbackPosition") && entries.contains { $0.target == .player }
+                grants["videoContext"] = fields.filter {
+                    if $0 == "comments" && canReadComments { return false }
+                    if $0 == "playbackPosition" && position && controller == nil { return false }
+                    return true
+                }
+            }
+            permissions = grants
+        }
+        clipboardWrite = copy
+        openExternalLink = links
+        comments = canReadComments
+        playbackPosition = position
         if let companion {
             var subtitles = false
             if var values = permissions as? [String:Any],let fields = values["videoContext"] as? [String] {
@@ -308,7 +363,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
     func context(_ input:[String:Any]) throws -> [String:Any] {
         // Legacy single-mount previews have no ambiguity. A dual-mount caller
         // must select an endpoint explicitly.
-        guard panel == nil,trackEntry == nil || subscription == nil else { throw Failure("请选择扩展挂载点。") }
+        guard actions.isEmpty,panel == nil,trackEntry == nil || subscription == nil else { throw Failure("请选择扩展挂载点。") }
         return try context(input,for:trackEntry != nil ? .track : .control)
     }
     func context(_ input:[String:Any],for mount:Mount) throws -> [String:Any] {

@@ -16365,5 +16365,86 @@ private func checkBpxSheetForm701() {
 }
 checkBpxSheetForm701()
 
+
+
+func checkBpxMenu701() {
+    typealias Menu = BpxMenuPolicy
+    typealias Target = Menu.Target
+    check(Target.resolve(nil) == .detail && Target.resolve(" \n ") == .detail,"BPX 缺省菜单属于详情页")
+    check(Target.allCases.allSatisfy { Target.resolve($0.rawValue) == $0 } && Target.allCases.count == 5,"BPX 五种菜单位置")
+    check(Target.resolve("player") == nil && Target.resolve(" video_detail") == nil && Target.resolve("CARD") == nil,"BPX 不跨菜单别名匹配")
+    check(Menu.handler(nil) == "onAction" && Menu.handler(" ") == "onAction" && Menu.handler(" video ") == "video","BPX 菜单默认入口")
+    let fixture:[String:Any] = ["bvid":"BV1xx411c7mD","aid":9,"cid":11,"title":"视频","desc":"简介",
+                                "owner":["mid":32,"name":"作者"] as [String:Any],"progress":99]
+    guard var item = Media(Wire(fixture)) else { check(false,"BPX 菜单视频样本"); return }
+    item.duration = 90
+    let detail = Menu.context(item,target:.detail,metadata:true,playbackPosition:true,positionMS:2000,page:3)
+    check(detail["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD?p=3" &&
+          detail["desc"] as? String == "简介" && detail["durationSec"] == nil && detail["positionMs"] == nil,"BPX 详情仅包含简介和分 P 链接")
+    let restricted = Menu.context(item,target:.player,metadata:false,playbackPosition:true,positionMS:-2,page:5)
+    check(Set(restricted.keys) == Set(["target","positionMs"]) && restricted["positionMs"] as? Int == 0,"BPX 独立播放进度权限")
+    let player = Menu.context(item,target:.player,metadata:true,playbackPosition:false,positionMS:2000,page:2,durationSec:88)
+    check(player["positionMs"] == nil && player["durationSec"] as? Int == 88 && player["desc"] == nil &&
+          player["ownerMid"] as? Int == 32 && player["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD?p=2","BPX 播放器与当前分 P")
+    check(Menu.context(item,target:.player,metadata:false,playbackPosition:false,positionMS:9).count == 1,"BPX 未授权不传视频信息")
+    for target in [Target.card,.related] {
+        let card = Menu.context(item,target:target,metadata:true,playbackPosition:true,positionMS:100,page:2)
+        check(card["durationSec"] as? Int == 90 && card["positionMs"] == nil && card["desc"] == nil &&
+              card["progress"] == nil && card["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD","BPX 卡片与相关推荐不附带观看历史")
+    }
+    let id = "9007199254740993"
+    let allowed = Menu.comment(id:id,author:"作者",content:"摘录",allowed:true)
+    check((allowed["comment"] as? [String:String])?["rpid"] == id && allowed.count == 2,"BPX 大评论 ID 保持十进制字符串")
+    check(Menu.comment(id:id,author:"作者",content:"摘录",allowed:false).count == 1 &&
+          Menu.comment(id:"9.0",author:"作者",content:"摘录",allowed:true).count == 1,"BPX 评论独立授权与无效 ID")
+    func output(_ raw:[String:Any],copy:Bool = false,open:Bool = false) -> Menu.Output? {
+        try? Menu.decode(raw,clipboardWrite:copy,openExternalLink:open)
+    }
+    check(output(["toast":"说明"])?.message == "说明" && output(["message":"提示"])?.message == "提示","BPX 单独消息")
+    let sheet:[String:Any] = ["title":"阅读","blocks":[["type":"callout","content":"示例"]]]
+    let proposed:[String:Any] = ["copyText":" 内容\n","openUri":"https://www.bilibili.com/video/BV1xx411c7mD",
+                                 "sheet":sheet,"toast":"完成"]
+    check(output(proposed,copy:true) == nil && output(proposed,open:true) == nil,"BPX 同时返回多项操作需分别授权")
+    let decoded = output(proposed,copy:true,open:true)
+    check(decoded?.copyText == " 内容\n" && decoded?.openUri?.host == "www.bilibili.com" &&
+          decoded?.sheet?.blocks.first?.content == "示例" && decoded?.message == "完成","BPX 只产生待确认动作与面板")
+    check(output(["copyText":" \t","openUri":NSNull()])?.copyText == nil && output(["sheet":42]) == nil &&
+          output(["sheet":["blocks":"bad"]]) == nil && output(["toast":true]) == nil,"BPX 空操作与异常字段")
+    for url in ["http://example.com","file:///private","https://user@example.com","https://localhost",
+                "https://test.internal/","https://router.local./","https://box.lan/","https://host.home.arpa",
+                "https://127.0.0.1","https://10.0.0.2","https://169.254.169.254","https://192.168.0.1",
+                "https://100.64.1.1","https://[::1]","https://[fd00::1]","https://[::ffff:127.0.0.1]"] {
+        check(output(["openUri":url],open:true) == nil,"BPX 外链拒绝无效协议、凭据及本地地址")
+    }
+}
+checkBpxMenu701()
+private func checkBpxMenuManifest701() {
+    let raw = """
+    globalThis.BPX = {manifest:{id:"local.menu.sample",name:"示例",author:{name:"作者"},
+    permissions:{clipboardWrite:true,videoContext:["metadata","playbackPosition"]},
+    mounts:[{slot:"action.menu",id:"detail",title:"视频信息"},
+            {slot:"action.menu",id:"stamp",target:"player_more",entry:"stamp",priority:5}]},
+    handlers:{onAction(ctx){return {copyText:ctx.title};}}};
+    """
+    guard let sample = try? BpxLocalTrack(raw),let action = sample.actions.last else {
+        check(false,"BPX context menu manifest"); return
+    }
+    check(sample.actions.count == 2 && sample.actions.first?.target == .detail &&
+          sample.actions.first?.entry == "onAction" && sample.handler(.action,action:action) == "stamp" &&
+          sample.handler(.action) == nil && sample.handler(.track) == nil,"explicit BPX action selection")
+    var video = Media()
+    video.bv = "BV1xx411c7mD"
+    let call = BpxMenuInvocation(action:action,input:.video(video,target:.player),positionMS:7500,page:2)
+    let fields = try? call.context(sample)
+    check(sample.playbackPosition && sample.clipboardWrite && !sample.openExternalLink &&
+          fields?["positionMs"] as? Int == 7500,"time in player action only")
+    let wrong = BpxMenuInvocation(action:action,input:.video(video,target:.related))
+    check((try? wrong.context(sample)) == nil,"related menu cannot reuse a player action")
+    check((try? BpxLocalTrack(raw.replacingOccurrences(of:"player_more",with:"other"))) == nil &&
+          (try? BpxLocalTrack(raw.replacingOccurrences(of:"id:\"stamp\"",with:"id:\"detail\""))) == nil,
+          "invalid and duplicate menu targets")
+}
+checkBpxMenuManifest701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

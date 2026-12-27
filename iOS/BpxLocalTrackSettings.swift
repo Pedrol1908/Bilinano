@@ -42,6 +42,26 @@ import UniformTypeIdentifiers
     static var panels:[BpxLocalTrack] {
         enabled.filter { $0.panel != nil }.sorted { ($0.panel?.priority ?? 0) > ($1.panel?.priority ?? 0) }
     }
+    struct Shortcut:Identifiable {
+        let script:BpxLocalTrack
+        let action:BpxLocalTrack.Action?
+        var id:String { script.id + "/" + (action.map { "menu/" + $0.id } ?? "panel") }
+        var title:String { action?.title ?? script.panel?.name ?? script.title }
+        var priority:Int { action?.priority ?? script.panel?.priority ?? 0 }
+    }
+    static func shortcuts(_ target:BpxMenuPolicy.Target) -> [Shortcut] {
+        var options:[Shortcut] = []
+        for script in enabled {
+            if target == .detail,script.panel != nil { options.append(.init(script:script,action:nil)) }
+            for action in script.actions where action.target == target {
+                options.append(.init(script:script,action:action))
+            }
+        }
+        return options.sorted { lhs,rhs in
+            if lhs.priority == rhs.priority { return lhs.script.id < rhs.script.id }
+            return lhs.priority > rhs.priority
+        }
+    }
     static var hasEnabled:Bool { enabled.contains { $0.trackEntry != nil } }
     static var controllers:[BpxLocalTrack] { enabled.filter { $0.subscription != nil } }
     private static func save(_ rows:[Installed]) throws {
@@ -235,6 +255,14 @@ struct BpxLocalTrackSettings:View {
     }
     private func capabilities(_ script:BpxLocalTrack) -> String {
         var lines:[String] = []
+        if !script.actions.isEmpty {
+            lines.append("仅在点按菜单后调用所选处理函数。")
+            if script.metadata { lines.append("允许菜单读取所选视频的公开信息和分 P 链接。") }
+            if script.comments { lines.append("允许读取所选评论的编号、署名和文字。") }
+            if script.playbackPosition { lines.append("播放器菜单可以读取触发时的播放位置。") }
+        }
+        if script.clipboardWrite { lines.append("可提出复制内容，需你点按确认。") }
+        if script.openExternalLink { lines.append("可提出打开外部 HTTPS 地址，需你点按确认。") }
         if let panel = script.panel {
             lines.append("点开详情面板后在本机运行。可点击时间点跳转。")
             if script.metadata { lines.append("可读取视频标题、简介、编号、时长、公开链接和 UP 主信息。") }
@@ -269,6 +297,9 @@ struct BpxLocalTrackSettings:View {
                 LabeledContent("版本",value:script.version)
                 LabeledContent("协议",value:"BPX \(script.protocolVersion)")
                 LabeledContent("挂载点",value:script.slot)
+                ForEach(script.actions) { action in
+                    LabeledContent(action.target.title,value:action.title + " · " + action.entry)
+                }
                 if let panel = script.panel { LabeledContent("详情函数",value:panel.entry) }
                 if let entry = script.trackEntry { LabeledContent("轨道函数",value:entry) }
                 if let entry = script.controlEntry { LabeledContent("事件函数",value:entry) }
@@ -306,7 +337,7 @@ struct BpxLocalTrackSettings:View {
                     .accessibilityIdentifier("bpx-track-import")
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
             } footer: {
-                Text("支持详情面板、播放轨道和 BPX 2 播放事件。一个文件可同时提供多个入口。查看和安装不会运行脚本，启用后可在普通在线视频播放期间运行。")
+                Text("支持本机菜单、详情面板、播放轨道和 BPX 2 播放事件。一个文件可同时提供多个入口。查看和安装不会运行脚本，启用后可在普通在线视频播放期间运行。")
             }
             ForEach(rows) { row in
                 Section {

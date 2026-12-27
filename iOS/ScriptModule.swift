@@ -155,14 +155,17 @@ import WebKit
     }
     static func offlinePlayerTrack(_ script:BpxLocalTrack,mount:BpxLocalTrack.Mount,
                                    input:[String:Any],budget:Double,
-                                   callback:BpxCallbackPolicy.Ticket? = nil) async throws -> Wire {
-        guard let entry = script.handler(mount),callback == nil || mount == .detail else { throw CancellationError() }
+                                   callback:BpxCallbackPolicy.Ticket? = nil,menu:BpxMenuInvocation? = nil) async throws -> Wire {
+        guard let entry = script.handler(mount,action:menu?.action),(menu != nil) == (mount == .action),
+              callback == nil || mount == .detail || mount == .action else { throw CancellationError() }
         guard budget.isFinite,budget > 0,!UserDefaults.standard.bool(forKey:"privateMode"),
               BpxLocalTrackStore.enabled.contains(where:{ $0.digest == script.digest }) else { throw CancellationError() }
         let revision = BpxLocalTrackStore.revision
         let runner = ScriptRuntime()
         runner.offlineLimit = min(mount.timeout,budget)
-        let context = try script.context(input,for:mount)
+        let context:[String:Any]
+        if let menu { context = try menu.context(script) }
+        else { context = try script.context(input,for:mount) }
         runner.arguments = ["scriptSource":script.source,"entry":entry,
                             "video":callback?.merging(into:context) ?? context,
                             "defaults":try BpxLocalTrackStore.options(for:script)]
@@ -205,7 +208,7 @@ import WebKit
         try Task.checkCancellation()
         guard revision == BpxLocalTrackStore.revision,!UserDefaults.standard.bool(forKey:"privateMode")
         else { throw CancellationError() }
-        if mount == .detail {
+        if mount == .detail || mount == .action {
             guard result.valueMap != nil else { throw Failure("详情面板返回格式错误") }
             return result
         }

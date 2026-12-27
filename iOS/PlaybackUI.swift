@@ -3136,26 +3136,45 @@ struct DetailPlayer: View {
     @State private var localPanel:BpxPanelVisit?
     @AppStorage(BpxLocalTrackStore.revisionKey) private var panelRevision = ""
     private var showingSummary:Bool { summaryVisit != nil || companionVisit != nil || localPanel != nil }
+    private func openShortcut(_ shortcut:BpxLocalTrackStore.Shortcut) {
+        guard canPresentSummary,!showingSummary,!privateOwnerMode,phase == .active,
+              !library.showLogin,panelRevision == BpxLocalTrackStore.revision,
+              let source = engine.source,let visit = VideoSummaryPolicy.Visit(source,
+                  scope:library.historyScope,seat:token) else { return }
+        var menu:BpxMenuInvocation?
+        if let action = shortcut.action {
+            let page = VideoSummaryPolicy.Part(source.cid,in:engine.parts.map(\.id))
+            menu = BpxMenuInvocation(action:action,input:.video(source,target:action.target),
+                positionMS:Int(exactly:(engine.surfaceClock * 1000).rounded(.down)),page:page.index+1,
+                durationSec:Int(exactly:engine.surfaceDuration.rounded(.up)))
+        }
+        localPanel = BpxPanelVisit(video:visit,script:shortcut.script,revision:panelRevision,menu:menu)
+    }
     @ViewBuilder private var panelActions:some View {
         if canPresentSummary,!privateOwnerMode,!library.showLogin {
-            let panels = BpxLocalTrackStore.panels
-            if !panels.isEmpty {
+            let options = BpxLocalTrackStore.shortcuts(.detail)
+            if !options.isEmpty {
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack(spacing:8) {
-                        ForEach(panels) { script in
-                            Button {
-                                guard canPresentSummary,!showingSummary,!privateOwnerMode,phase == .active,
-                                      !library.showLogin,panelRevision == BpxLocalTrackStore.revision,
-                                      let source = engine.source,let visit = VideoSummaryPolicy.Visit(source,
-                                          scope:library.historyScope,seat:token) else { return }
-                                localPanel = BpxPanelVisit(video:visit,script:script,revision:panelRevision)
-                            } label: {
-                                Label(script.panel?.name ?? script.title,systemImage:"puzzlepiece.extension")
-                                    .lineLimit(1)
+                        ForEach(options) { shortcut in
+                            Button { openShortcut(shortcut) } label: {
+                                Label(shortcut.title,systemImage:"puzzlepiece.extension").lineLimit(1)
                             }.buttonStyle(.bordered)
                         }
                     }
                 }.id(panelRevision).font(.subheadline)
+            }
+        }
+    }
+    @ViewBuilder private var playerExtensionMenu:some View {
+        if canPresentSummary,!privateOwnerMode,!library.showLogin {
+            let options = BpxLocalTrackStore.shortcuts(.player)
+            if !options.isEmpty {
+                Menu("播放器扩展",systemImage:"puzzlepiece.extension") {
+                    ForEach(options) { shortcut in
+                        Button(shortcut.title) { openShortcut(shortcut) }
+                    }
+                }.id(panelRevision)
             }
         }
     }
@@ -5259,6 +5278,7 @@ struct DetailPlayer: View {
                         }
                         Button("选择缓存分集") { pickingCache = true }
                         Button("视频配乐") { openMusic(nil) }
+                        playerExtensionMenu
                         if entry.episode == 0 { Button("AI 视频总结",action:presentVideoSummary).disabled(!canPresentSummary) }
                         if companionOwner != nil { Button("视频伴读",systemImage:"bubble.left.and.text.bubble.right",action:presentCompanion) }
                     }
