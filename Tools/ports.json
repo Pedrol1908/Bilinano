@@ -4315,5 +4315,16 @@
     "app/src/test/java/com/android/purebilibili/feature/video/player/MiniPlayerMediaControlPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/AudioModeSleepTimerPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/AudioModeSourcePolicyTest.kt"
+  ],
+  "Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Transport.swift PlayerSurface.swift PortraitProgressBar.swift FullscreenTools.swift ChapterControls.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuPlaybackSyncPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionSuccessOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/bangumi/ui/player/BangumiPlayerOverlayHost.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPlaybackSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
   ]
 }

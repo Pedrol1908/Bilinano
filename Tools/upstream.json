@@ -228,6 +228,7 @@
     "app/src/main/java/com/android/purebilibili/feature/bangumi/ui/detail/BangumiDetailComponents.kt": "201c501aec963c6ec572bea8c7e740c8fa5d6bdbc1167f26b9a2c3f16d7f5047",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/ui/detail/BangumiDetailEpisodePanels.kt": "2e0df0ef4acef6b573d206c75da53cba57dea076455511ce957bc58028081af1",
     "app/src/main/java/com/android/purebilibili/feature/bangumi/ui/player/BangumiPlayerComponents.kt": "f949997f6c38f7f297bd167c38a6fdb1e2976d94200562055979fd813284100f",
+    "app/src/main/java/com/android/purebilibili/feature/bangumi/ui/player/BangumiPlayerOverlayHost.kt": "7b9a72333aabf41b587aee48b39931e99298db8d1f8c12006cab31dfae4d5da4",
     "app/src/main/java/com/android/purebilibili/feature/cast/LocalProxyServer.kt": "915d947b4d8331f752aefbe2add0b6395bb5c783805db580365f0b82374b8c4e",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt": "7ef80a106577ab65d924079d4be2057aedc404bb763614edc190f449ec18313e",
     "app/src/main/java/com/android/purebilibili/feature/cast/SsdpDevicePresentationPolicy.kt": "5f979ee99522c7378dad1af45bc5b71082660751ec8fb36e381f8400e59be8cb",

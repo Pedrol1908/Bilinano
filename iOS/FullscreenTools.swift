@@ -150,6 +150,12 @@ import SwiftUI
     private var anchor:Double = 0
     private var key:String?
     private var dragReceiver:UUID?
+    private var timelineScrub:UUID?
+    private func endTimelineScrub() {
+        guard let token = timelineScrub else { return }
+        timelineScrub = nil
+        engine.endBulletScrub(token)
+    }
     private var pressing = false
     private var startedLocked = false
     private var origin = CGPoint.zero
@@ -252,7 +258,7 @@ import SwiftUI
         if active {
             cancelEpisode()
             mode = nil
-            engine.dragPreview = nil
+            endTimelineScrub()
             if pressing { engine.cancelSpeedGuide(); finishPress() }
             engine.showFeedback(nil)
         }
@@ -268,7 +274,8 @@ import SwiftUI
         clearNativeSession()
         NotificationCenter.default.removeObserver(self,name:UIAccessibility.voiceOverStatusDidChangeNotification,object:nil)
         cancelEpisode()
-        engine.dragPreview = nil
+        endTimelineScrub()
+        mode = nil
         finishPress(force:true)
         hide?.cancel()
         engine.showFeedback(nil)
@@ -689,7 +696,7 @@ import SwiftUI
         return engine.source?.key
     }
     func customDrag(_ action:ScreenDrag,state:UIGestureRecognizer.State,point:CGPoint,delta:CGPoint) {
-        guard let host = engine.customScreen else { return }
+        guard let host = engine.customScreen else { endTimelineScrub(); mode = nil; return }
         if state == .began { mode = action }
         applyDrag(host,state:state,point:point,delta:delta)
     }
@@ -698,15 +705,23 @@ import SwiftUI
         applyDrag(view,state:gesture.state,point:gesture.location(in:view),delta:gesture.translation(in:view))
     }
     private func applyDrag(_ view:UIView,state:UIGestureRecognizer.State,point:CGPoint,delta:CGPoint) {
+        defer {
+            if state == .ended || state == .cancelled || state == .failed {
+                endTimelineScrub()
+                self.mode = nil
+            }
+        }
         guard let mode else { return }
         if state == .cancelled || state == .failed {
             cancelEpisode()
-            self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil)
+            engine.showFeedback(nil)
             return
         }
         if state == .began {
+            endTimelineScrub()
             guard mode != .seek || engine.surfaceSeekable else { self.mode = nil; return }
             dragReceiver = engine.dlna.sessionID
+            if mode == .seek,dragReceiver == nil { timelineScrub = engine.beginBulletScrub() }
             key = engine.source?.key
             lastStep = nil
             switch mode {
@@ -718,9 +733,16 @@ import SwiftUI
                 episodeStart = (id,view.bounds.size,engine.reversedSeason,engine.reversedParts)
             }
         }
-        guard dragReceiver == engine.dlna.sessionID,key == engine.source?.key,engine.ready,engine.storyPrompt == nil else {
+        if mode == .seek,dragReceiver == nil,timelineScrub.map({ engine.ownsBulletScrub($0) }) != true {
+            timelineScrub = nil
+            self.mode = nil
+            return
+        }
+        guard dragReceiver == engine.dlna.sessionID,key == engine.source?.key,engine.ready,
+              !engine.inPictureInPicture,!engine.controlsLocked,engine.storyPrompt == nil else {
             cancelEpisode()
-            self.mode = nil; engine.dragPreview = nil; engine.showFeedback(nil)
+            endTimelineScrub()
+            self.mode = nil; engine.showFeedback(nil)
             return
         }
         let size = view.bounds.size
@@ -751,7 +773,6 @@ import SwiftUI
             dim.alpha = 1-level
             updateLevel(.brightness,level:level,ended:state == .ended)
         }
-        if state == .ended { self.mode = nil }
     }
     func cancelEpisode() {
         guard episodeStart != nil || episodeCover != nil else { return }

@@ -1069,7 +1069,7 @@ private struct PlaybackLayers:View {
                                      picture:engine.inPictureInPicture,audio:engine.audioOnly)
                 DanmakuRenderView(engine:engine,work:work)
                     .colorMultiply(Color(.sRGB,red:hdr.brightness,green:hdr.brightness,blue:hdr.brightness,opacity:1))
-                    .opacity(work == .hidden ? 0 : 1)
+                    .opacity(work == .hidden || engine.bulletScrubbing ? 0 : 1)
                 #if DEBUG && targetEnvironment(simulator)
                 .onChange(of:traceLine(work),initial:true) { _,line in record(line) }
                 #endif
@@ -1692,7 +1692,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var portraitTapVisit:ChapterSurfaceVisit?
         private let portraitPan = UIPanGestureRecognizer()
         private var portraitDown:ChapterSurfaceVisit?
-        private var portraitAnchor:(visit:ChapterSurfaceVisit,start:Double,duration:Double,size:CGSize)?
+        private var portraitAnchor:(visit:ChapterSurfaceVisit,start:Double,duration:Double,size:CGSize,scrub:UUID?)?
         private var portraitSecond:Double = 0
         private var portraitTick:TimeInterval = 0
         private let ticks = UISelectionFeedbackGenerator()
@@ -1801,9 +1801,14 @@ struct NativePlayer: UIViewControllerRepresentable {
         private func endPortraitPan() {
             let previous = portraitAnchor
             portraitAnchor = nil
-            if let previous,previous.visit.key == engine.source?.key,engine.ownsDisplay(controller) {
-                engine.dragPreview = nil
-                engine.showFeedback(nil)
+            if let previous {
+                if let token = previous.scrub,engine.ownsBulletScrub(token) {
+                    engine.endBulletScrub(token)
+                    if engine.ownsDisplay(controller) { engine.showFeedback(nil) }
+                } else if previous.scrub == nil,previous.visit.current(engine),engine.ownsDisplay(controller) {
+                    engine.dragPreview = nil
+                    engine.showFeedback(nil)
+                }
             }
             portraitActivity()
         }
@@ -1820,7 +1825,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             if gesture.state == .began {
                 guard engine.clock.isFinite else { return }
                 let start = min(engine.duration,max(0,engine.clock))
-                portraitAnchor = (visit,start,engine.duration,size)
+                portraitAnchor = (visit,start,engine.duration,size,visit.session == nil ? engine.beginBulletScrub() : nil)
                 portraitSecond = floor(start)
                 portraitTick = now
                 if haptics { ticks.selectionChanged() }
@@ -1828,6 +1833,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 portraitActivity()
             }
             guard let anchor = portraitAnchor,anchor.visit == visit,anchor.size == size,
+                  anchor.scrub.map({ engine.ownsBulletScrub($0) }) ?? (visit.session != nil),
                   anchor.duration == engine.duration,
                   let target = ScreenDrag.target(start:anchor.start,duration:anchor.duration,
                     dx:Double(gesture.translation(in:view).x),width:Double(size.width),
@@ -1835,8 +1841,9 @@ struct NativePlayer: UIViewControllerRepresentable {
                   let seconds = Int(exactly:floor(target)),let duration = Int(exactly:floor(anchor.duration))
             else { endPortraitPan(); return }
             if gesture.state == .ended {
-                endPortraitPan()
+                defer { endPortraitPan() }
                 if visit.current(engine),ScreenDrag.commit(start:anchor.start,target:target) {
+                    engine.showFeedback(nil)
                     engine.surfaceSeek(target,session:visit.session)
                 }
                 return

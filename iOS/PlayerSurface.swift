@@ -98,9 +98,27 @@ private struct ShotTile: View {
     }
 }
 
+// DanmakuManager.prepareForSeekScrub / cancelSeekScrub. Keep the original
+// transport with the token so an outgoing view never ends a replacement.
+@MainActor final class TimelineBulletScrub {
+    private weak var owner:Transport?
+    private let token:UUID
+    init(_ engine:Transport) {
+        owner = engine
+        token = engine.beginBulletScrub()
+    }
+    func accepts(_ engine:Transport) -> Bool { owner === engine && engine.ownsBulletScrub(token) }
+    func end() {
+        let previous = owner
+        owner = nil
+        previous?.endBulletScrub(token)
+    }
+}
+
 private struct PlayerTimeline: View {
     let engine: Transport
     @Binding var drag: TimelineDrag?
+    @Binding var dragOwner:UUID?
     @Binding var offerFine: Bool
     @Binding var hover:Double?
     @AppStorage("playerFineScrub") private var fine = true
@@ -110,11 +128,56 @@ private struct PlayerTimeline: View {
     let finished: () -> Void
     let onFineGuide: () -> Void
     @AppStorage("chapterPosition") private var position = 1
+    @Environment(\.scenePhase) private var phase
     @GestureState private var dragging = false
-    @State private var targetKey: String?
-    @State private var targetSession:UUID?
+    private struct Target:Equatable {
+        let engine:ObjectIdentifier
+        let key:String?
+        let session:UUID?
+        let local:Bool
+        let item:ObjectIdentifier?
+        let revision:UInt?
+        let output:UUID?
+        let fullscreen:Bool
+    }
+    private struct Contact {
+        let id = UUID()
+        let target:Target
+        let began:Date
+        let point:CGPoint
+        func matches(_ event:DragGesture.Value) -> Bool {
+            event.startLocation == point && event.time >= began
+        }
+    }
+    @State private var contact:Contact?
+    @State private var scrub:TimelineBulletScrub?
     @State private var movedAt:TimeInterval = 0
     private var remote:Bool { engine.dlna.active }
+    private var target:Target {
+        let local = !remote && engine.dlna.sessionID == nil && !engine.usingProjection && !engine.player.isExternalPlaybackActive
+        return Target(engine:ObjectIdentifier(engine),key:engine.source?.key,session:engine.dlna.sessionID,local:local,
+            item:local ? engine.player.currentItem.map { ObjectIdentifier($0) } : nil,
+            revision:local ? engine.seekRevision : nil,output:local ? engine.outputRevision : nil,
+            fullscreen:local && engine.inFullScreen)
+    }
+    private func clear(_ id:UUID?,lift:Bool) {
+        guard let id,contact?.id == id else { return }
+        scrub?.end()
+        scrub = nil
+        if dragOwner == id {
+            drag = nil
+            hover = nil
+            dragOwner = nil
+        }
+        // Keep the contact latched after cancellation. The same finger
+        // cannot start seeking again when a new item appears underneath it.
+        if lift { contact = nil }
+    }
+    private func valid(_ touch:Contact) -> Bool {
+        contact?.id == touch.id && dragOwner == touch.id && drag != nil && touch.target == target &&
+            canAdjust && (!touch.target.local || (phase == .active && !engine.inPictureInPicture &&
+            !engine.requestingPicture && !engine.controlsLocked)) && (scrub?.accepts(engine) ?? true)
+    }
     private var canAdjust:Bool {
         PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.surfaceSeekable,duration:engine.surfaceDuration)
     }
@@ -134,6 +197,7 @@ private struct PlayerTimeline: View {
         let adjustable = canAdjust
         let session = engine.dlna.sessionID
         let key = engine.source?.key
+        let source = target
         GeometryReader { geo in
             let width = max(1,geo.size.width)
             let bar = visible ? (dragging ? 7.0 : 4.0) : 2.0
@@ -191,7 +255,7 @@ private struct PlayerTimeline: View {
                 case .active(let point):
                     guard visible,canAdjust,!remote,key == engine.source?.key else { hover = nil; return }
                     hover = FrameAnnotationPolicy.hover(pointer:true,
-                        scrubbing:dragging || drag != nil || engine.dragPreview != nil || targetKey != nil,
+                        scrubbing:dragging || drag != nil || engine.dragPreview != nil || contact != nil,
                         x:point.x,width:width,duration:engine.surfaceDuration)
                 case .ended: hover = nil
                 @unknown default: hover = nil
@@ -200,54 +264,63 @@ private struct PlayerTimeline: View {
             .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
                 .updating($dragging) { _,state,_ in state = true }
                 .onChanged { event in
-                    hover = nil
-                    guard canAdjust,session == engine.dlna.sessionID,let key,key == engine.source?.key else { return }
-                    if targetKey == nil {
-                        targetSession = session
-                        targetKey = key
-                        drag = TimelineDrag(origin:engine.surfaceClock,x:event.startLocation.x,width:width,
-                                            duration:engine.surfaceDuration,relative:relative)
+                    if contact == nil {
+                        guard canAdjust,key != nil,source == target,
+                              let preview = TimelineDrag(origin:engine.surfaceClock,x:event.startLocation.x,width:width,
+                                                         duration:engine.surfaceDuration,relative:relative) else { return }
+                        let touch = Contact(target:source,began:event.time,point:event.startLocation)
+                        contact = touch
+                        dragOwner = touch.id
+                        drag = preview
                     }
-                    guard targetKey == key,targetSession == session else { return }
+                    guard let contact,contact.matches(event) else { return }
+                    guard valid(contact) else { clear(contact.id,lift:false); return }
+                    hover = nil
+                    // A zero-distance tap, hover, remote TV seek or a VoiceOver
+                    // adjustment must not put local danmaku into scrub mode.
+                    if source.local,scrub == nil,event.translation != .zero {
+                        scrub = TimelineBulletScrub(engine)
+                    }
                     movedAt = ProcessInfo.processInfo.systemUptime
                     drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap && !remote,chapters:chapters,peaks:remote ? [] : engine.highlights)
                     if fine, let current = drag, !current.fine, current.chapter == nil { onFineGuide() }
                 }
                 .onEnded { event in
-                    if targetKey != nil,targetKey == engine.source?.key,canAdjust,
-                       targetSession == engine.dlna.sessionID,session == targetSession {
-                        drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap && !remote,chapters:chapters,peaks:remote ? [] : engine.highlights)
-                        if let target = drag?.commit {
-                            engine.surfaceSeek(target,session:targetSession)
-                            if !fine,drag?.shouldOfferFineScrubbingOnRelease == true { offerFine = true }
-                        }
+                    guard let contact,contact.matches(event) else { return }
+                    defer { clear(contact.id,lift:true) }
+                    guard valid(contact) else { return }
+                    drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap && !remote,chapters:chapters,peaks:remote ? [] : engine.highlights)
+                    if let position = drag?.commit,scrub?.accepts(engine) ?? true {
+                        engine.surfaceSeek(position,session:contact.target.session)
+                        if !fine,drag?.shouldOfferFineScrubbingOnRelease == true { offerFine = true }
                     }
-                    drag = nil
-                    targetKey = nil
-                    targetSession = nil
                     finished()
                 })
         }
         .onChange(of:dragging) {
-            if !dragging { drag = nil; targetKey = nil; targetSession = nil }
+            if !dragging { clear(contact?.id,lift:true) }
         }
         .onChange(of:drag == nil ? nil : engine.surfaceClock) { _,actual in
-            guard !remote,let actual,let preview = drag,targetKey == key,
+            guard !remote,let actual,let preview = drag,let contact,dragOwner == contact.id,contact.target == source,
                   PlaybackSeekPolicy.staleDrag(last:movedAt,now:ProcessInfo.processInfo.systemUptime,
                       actual:actual,slider:preview.time,playing:engine.surfacePlaying && !engine.surfaceBuffering)
             else { return }
-            // Keep targetKey latched until lift. A stale finger cannot issue
-            // a new seek by moving a little after its cancelled preview.
-            drag = nil
-            hover = nil
+            clear(contact.id,lift:false)
         }
         // Invalidate the preview, but keep the initial target until lift.
         // A finger still down during disconnect must never seek the phone.
-        .onChange(of:session) { if targetKey != nil { drag = nil } }
-        .onChange(of:key) { if targetKey != nil { drag = nil } }
-        .onChange(of:adjustable) { if !adjustable { drag = nil; hover = nil } }
+        .onChange(of:source) { _,next in
+            if let contact,contact.target != next { clear(contact.id,lift:false) }
+        }
+        .onChange(of:dragOwner) { _,owner in
+            if let contact,contact.id != owner { clear(contact.id,lift:false) }
+        }
+        .onChange(of:adjustable) { if !adjustable { clear(contact?.id,lift:false); hover = nil } }
+        .onChange(of:phase != .active || engine.inPictureInPicture || engine.requestingPicture || engine.controlsLocked) {
+            if let contact,contact.target.local,!valid(contact) { clear(contact.id,lift:false) }
+        }
         .onChange(of:engine.dragPreview != nil) { if engine.dragPreview != nil { hover = nil } }
-        .onDisappear { hover = nil; drag = nil; targetKey = nil; targetSession = nil }
+        .onDisappear { clear(contact?.id,lift:true); if dragOwner == nil { hover = nil } }
         .frame(height:visible ? 30 : 2)
         .allowsHitTesting(adjustable)
         .disabled(!adjustable)
@@ -1013,6 +1086,7 @@ struct PlayerSurface: View {
     @State private var visible = true
     @State private var revision = 0
     @State private var drag: TimelineDrag?
+    @State private var timelineOwner:UUID?
     @AppStorage("playerFineScrub") private var fine = true
     @State private var fineGuideVisible = false
     @State private var offerFine = false
@@ -1331,7 +1405,7 @@ struct PlayerSurface: View {
                 .accessibilityLabel("打开章节列表").accessibilityValue(Text(title))
                 .accessibilityIdentifier("pai-timeline-chapters")
             }
-            PlayerTimeline(engine:engine,drag:$drag,offerFine:$offerFine,hover:$hover,visible:active,
+            PlayerTimeline(engine:engine,drag:$drag,dragOwner:$timelineOwner,offerFine:$offerFine,hover:$hover,visible:active,
                            finished:reveal,onFineGuide:beginFineGuide)
         }.padding(.horizontal,active ? 13 : 0)
     }

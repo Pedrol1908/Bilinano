@@ -511,6 +511,7 @@ private final class StereoTap {
                                               explicit:explicit) else { return false }
         let session = MiniSession(engine:self,scope:scope,scene:library.miniWindows.scene(host))
         guard seat.leave(token,to:session.id) else { return false }
+        releaseBulletScrub()
         discardWindowPause()
         invalidateFoldPause()
         interacting = false
@@ -549,6 +550,7 @@ private final class StereoTap {
             previous.delegate.engine.stop()
         }
         clearScreenMove()
+        releaseBulletScrub()
         miniPictureScene = controller.viewIfLoaded?.window?.windowScene
         let handoff = PictureHandoff(launch:launch,mini:seat.floating)
         library.pictureOwner = PictureSession(controller:controller,delegate:delegate,handoff:handoff)
@@ -1856,6 +1858,8 @@ private final class StereoTap {
             if oldValue?.key != source?.key {
                 discardPendingRemote()
                 cancelSpeedGuide()
+                releaseBulletScrub()
+                bulletJump = nil
                 enhancement.load(for:source?.key)
                 requestedFlip = VideoFlip()
                 if displayedFlip.enabled { applyFrame(force:true) }
@@ -2248,7 +2252,7 @@ private final class StereoTap {
     private(set) var commandCards = CommandDanmakuSession()
     var commandSource:BulletWindow.Source? {
         guard ready,firstFrame,!live,!audioOnly,!offline,!inPictureInPicture,!requestingPicture,
-              !controlsLocked,!storySwitching,storyPrompt == nil,!portraitClean,error == nil,
+              !bulletScrubbing,!controlsLocked,!storySwitching,storyPrompt == nil,!portraitClean,error == nil,
               !usingProjection,!player.isExternalPlaybackActive,!bulletWindow.stopped,
               let identity = activeBulletSource,!identity.offline,identity == commandCards.source,
               !commandCards.items.isEmpty,let library,library.activeVideo === self,!library.privacy.locked,
@@ -2285,6 +2289,40 @@ private final class StereoTap {
     }
     private(set) var bullets = BulletSnapshot()
     private(set) var bulletReplay:UInt = 0
+    private(set) var bulletJump:DanmakuExplicitJump?
+    private var bulletScrub:DanmakuSeekScrub?
+    private(set) var bulletScrubRevision:UInt = 0
+    private var scrubOwner:DanmakuSeekScrub.Owner {
+        .init(session:iteration,pair:failurePair,media:source?.key,scope:historyScope,revision:seekRevision)
+    }
+    var bulletScrubbing:Bool { bulletScrub?.owner == scrubOwner }
+    func ownsBulletScrub(_ token:UUID) -> Bool {
+        bulletScrub?.accepts(token,owner:scrubOwner) == true
+    }
+    func beginBulletScrub() -> UUID {
+        let claim = DanmakuSeekScrub(owner:scrubOwner)
+        if bulletScrub != nil { dragPreview = nil }
+        bulletScrub = claim
+        bulletScrubRevision &+= 1
+        bulletJump = nil
+        invalidateBulletTouch()
+        return claim.id
+    }
+    private func releaseBulletScrub() {
+        guard bulletScrub != nil else { return }
+        bulletScrub = nil
+        bulletScrubRevision &+= 1
+        dragPreview = nil
+    }
+    func endBulletScrub(_ token:UUID) {
+        // movePlayhead consumes the token before moving the window. Only a
+        // cancelled drag should reopen it at AVPlayer's actual position.
+        guard ownsBulletScrub(token) else { return }
+        releaseBulletScrub()
+        guard ready,error == nil,!audioOnly,!live,!inPictureInPicture,
+              !dlna.active,!usingProjection,library?.privacy.locked == false else { return }
+        fetchBullets()
+    }
     private func replayCurrentItem() {
         consumedCuts = []
         movePlayhead(0,automatic:false,replay:true)
@@ -3136,6 +3174,7 @@ private final class StereoTap {
         surfaceWatch = SurfaceWatch()
         awaitingPortraitOutput = true
         releaseSpeed(force:true)
+        releaseBulletScrub()
         dragPreview = nil
         selectedBullet = nil
         portraitClean = false
@@ -5619,6 +5658,8 @@ private final class StereoTap {
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
         discardPendingRemote()
+        releaseBulletScrub()
+        bulletJump = nil
         failurePair = UUID()
         automaticVideo?.transition = nil
         initialQualityCheck = nil
@@ -7728,6 +7769,7 @@ private final class StereoTap {
             }
             return
         }
+        guard !bulletScrubbing else { return }
         let clock = bulletClock
         guard specialReader == nil,!SpecialDanmakuPolicy.fresh(snapshot.loaded,now:clock) else { return }
         // Independent of the normal segment request. A failed CDN index
@@ -7952,6 +7994,9 @@ private final class StereoTap {
     }
 
     private func updateBulletWindow(_ identity:BulletWindow.Source,replay:Bool = false) {
+        // Retain the existing window, restrictions and retry clock. Already
+        // issued reads can finish, but never advance the old timeline here.
+        guard !bulletScrubbing else { return }
         let previous = bulletWindow.pending
         let metadata = bulletWindow.metadata
         if let old = commandCards.source,old != identity { commandCards = CommandDanmakuSession() }
@@ -8106,6 +8151,7 @@ private final class StereoTap {
 
     private func fetchBullets() {
         guard let identity = activeBulletSource else { resetInactiveBullets(); return }
+        guard !bulletScrubbing else { return }
         #if DEBUG && targetEnvironment(simulator)
         if BranchPreview.enabled || testingMedia { return }
         #endif
@@ -9423,9 +9469,13 @@ private final class StereoTap {
         if let ms = Int(exactly:(clock*1000).rounded(.down)) { vibration.seek(to:ms) }
         let position = CMTime(seconds: clock, preferredTimescale: 600)
         let ticket = UUID()
+        let explicitScrub = bulletScrubbing && !automatic && !resumingSource && !replay
+        releaseBulletScrub()
         invalidateBulletTouch()
         suspendWeakPlayback(seek:true)
         seekRevision &+= 1
+        bulletJump = explicitScrub ? DanmakuExplicitJump(revision:seekRevision,seconds:clock,
+            now:ProcessInfo.processInfo.systemUptime,playing:player.timeControlStatus == .playing) : nil
         pendingSeek = ticket
         // Keep the first-frame cover and displayed target together on a
         // resumed stream. The new AVPlayerItem may still be preparing and
@@ -9442,7 +9492,16 @@ private final class StereoTap {
             onlineSeek = PlaybackSeekPolicy(ticket:ticket,origin:previousPosition,target:clock,
                 playing:requestedPlay || player.rate > 0,now:ProcessInfo.processInfo.systemUptime)
         }
-        if let identity = activeBulletSource,bulletWindow.source == identity {
+        if explicitScrub {
+            // Invalidate only the old time slice. Reuse its source index,
+            // local file and parsed durations at the new playhead.
+            if let snapshot = specialFiles,snapshot.source == activeBulletSource,
+               !SpecialDanmakuPolicy.fresh(snapshot.loaded,now:bulletClock) {
+                specialReader?.cancel()
+                specialReader = nil
+                if bulletWindow.supplement([],for:snapshot.source) { publishBullets() }
+            }
+        } else if let identity = activeBulletSource,bulletWindow.source == identity {
             if replay,!bulletWindow.stopped {
                 // Drop an in-flight end-of-video special-file window, not
                 // cached files, votes, moderation state or retry deadlines.
@@ -9458,6 +9517,9 @@ private final class StereoTap {
                 updateBulletWindow(identity)
             }
         }
+        // A committed scrub must schedule the target segment even when
+        // playback will stay paused and there may be no display-link tick.
+        if explicitScrub { fetchBullets() }
         player.seek(to:position,toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] finished in
             Task { @MainActor in
                 guard let self,self.pendingSeek == ticket else { return }
@@ -9468,6 +9530,10 @@ private final class StereoTap {
                 }
                 self.pendingSeek = nil
                 self.samplePosition()
+                if explicitScrub {
+                    if !finished { self.bulletJump = nil }
+                    self.fetchBullets()
+                }
                 if finished,retainingSound,self.requestedPlay { self.resumeAlignedSound() }
                 // Some AVPlayerItems finish an exact seek without delivering
                 // didPlayToEndTime. Both signals share one completion ticket.

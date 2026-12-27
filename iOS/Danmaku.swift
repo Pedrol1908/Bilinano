@@ -349,6 +349,23 @@ struct BulletDurationGate {
     }
 }
 
+// DanmakuManager.prepareForSeekScrub pauses the rendering timeline only.
+// A scrub on a player with danmaku disabled still owns its seek gesture.
+// Bind the gesture to the loaded pair, not to the optional segment cache.
+struct DanmakuSeekScrub:Equatable {
+    struct Owner:Equatable {
+        let session,pair:UUID
+        let media:String?
+        let scope:HistoryScope?
+        let revision:UInt
+    }
+    let id = UUID()
+    let owner:Owner
+    func accepts(_ gesture:UUID,owner current:Owner) -> Bool {
+        gesture == id && owner == current
+    }
+}
+
 struct BulletWindow {
     struct Source:Equatable,Sendable {
         let session:UUID

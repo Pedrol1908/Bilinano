@@ -1,6 +1,40 @@
 // GPL-3.0 · DanmakuManager.captureTap, DanmakuClickPolicy, DanmakuClickCapture and DanmakuContextMenu.
 import Foundation
 
+// DanmakuPlaybackSyncPolicy.shouldSuppressFollowupDanmakuHardResync.
+// Compare the player's unshifted position, never the requested clock or a
+// cursor adjusted for the viewer's danmaku delay.
+struct DanmakuExplicitJump:Sendable {
+    let revision:UInt
+    private let seconds:Double
+    private let began:TimeInterval
+    private let playing:Bool
+
+    init(revision:UInt,seconds:Double,now:TimeInterval,playing:Bool) {
+        self.revision = revision
+        self.seconds = seconds
+        self.began = now
+        self.playing = playing
+    }
+
+    // AVKit has no discontinuity reason. Only the first matching follow-up
+    // can acknowledge a user seek. A second nearby native seek must wake
+    // the overlay normally, even within the tolerance window.
+    struct Listener:Equatable {
+        private(set) var retired:UInt?
+        mutating func invalidate(_ revision:UInt) { retired = revision }
+        mutating func suppress(_ marker:DanmakuExplicitJump?,revision:UInt,seconds:Double,
+                               now:TimeInterval,playing:Bool) -> Bool {
+            guard let marker,marker.revision == revision,retired != revision else { return false }
+            retired = revision
+            guard playing,marker.playing,marker.began.isFinite,marker.began >= 0,
+                  now.isFinite,now >= marker.began,now-marker.began <= 1.5,
+                  marker.seconds.isFinite,marker.seconds >= 0,seconds.isFinite,seconds >= 0 else { return false }
+            return abs(seconds-marker.seconds) <= 0.5
+        }
+    }
+}
+
 // Keep hit testing in canvas coordinates. A tap recognizer may spend several
 // frames waiting for a second tap, so only touch-down reads the moving rows.
 final class BulletHitMap:@unchecked Sendable {

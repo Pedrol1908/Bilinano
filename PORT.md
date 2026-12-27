@@ -471,6 +471,8 @@
 
 - 对照 MiniPlayerManager、MiniPlayerOverlay、VideoDetailPlayerTransitionHost 和 AudioModeMusicPlayer，WindowGroup 仅由原场景承载小窗和恢复详情，短暂失去焦点不迁移。应用层统一处理听视频前后台，小窗与详情共用切换到听视频入口，保留分 P、离在线来源、暂停意图与睡眠设置。听视频使用独立播放器，切换可能需要缓冲。
 
+- 对照 DanmakuManager.prepareForSeekScrub、cancelSeekScrub、seekTo 及 DanmakuPlaybackSyncPolicy。普通、全屏、竖屏进度条和画面横滑共享一次拖动。暂停弹幕显示和蒙版窗口，保留分段、特殊文件来源、遮罩读取器及请求限制。取消按实际播放时钟恢复，提交按最终目标和弹幕偏移恢复，拒绝旧画面松手操作。仅对播放中的同一手动定位抑制一次 1.5 秒内、目标相差不超过 0.5 秒的重复时间通知。系统原生进度条不提供每次按下事件，继续处理其时间跳转通知。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

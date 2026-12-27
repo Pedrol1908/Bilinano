@@ -21577,5 +21577,58 @@ private func checkMiniListener81() throws {
 }
 try checkMiniListener81()
 
+// DanmakuPlaybackSyncPolicyTest and AVKit's single unlabelled follow-up.
+private func checkDanmakuExplicitJump701() {
+    typealias Jump = DanmakuExplicitJump
+    let marker = Jump(revision:7,seconds:48,now:8,playing:true)
+    func follows(_ seconds:Double,_ now:TimeInterval,started:Bool = true,playing:Bool = true) -> Bool {
+        let seek = Jump(revision:7,seconds:48,now:8,playing:started)
+        var listener = Jump.Listener()
+        return listener.suppress(seek,revision:7,seconds:seconds,now:now,playing:playing)
+    }
+    check(follows(48.2,8.8) && follows(47.5,8) && follows(48.5,9.5),
+          "701 播放中手动定位，同一目标的回调允许偏差半秒、延迟一秒半")
+    check(!follows(48.2,8.8,started:false) && !follows(48.2,8.8,playing:false),
+          "701 暂停中定位或定位后暂停均保留弹幕刷新")
+    check(!follows(48.05,12) && !follows(54,8.5) && !follows(47.499,8) && !follows(48,9.501),
+          "701 超时、超过位置容差或异目标的定位必须刷新")
+    check(!follows(48,7.99) && !follows(.nan,8.8) && !follows(48,.infinity),
+          "701 无效媒体时间或单调时钟回退时不能抑制刷新")
+    var listener = Jump.Listener()
+    check(!listener.suppress(nil,revision:7,seconds:48,now:8.2,playing:true) &&
+          !listener.suppress(marker,revision:8,seconds:48,now:8.3,playing:true),
+          "701 缺少手动定位标记或定位序号改变时正常刷新")
+    check(listener.suppress(marker,revision:7,seconds:48.1,now:8.4,playing:true) &&
+          !listener.suppress(marker,revision:7,seconds:48.2,now:8.5,playing:true),
+          "701 同一定位只消耗一次通知，下一次原生拖动仍会刷新")
+    let cancelled = Jump(revision:8,seconds:48,now:8.6,playing:true)
+    listener.invalidate(8)
+    check(!listener.suppress(cancelled,revision:8,seconds:48,now:8.7,playing:true),
+          "701 换源、再次拖动或暂停后恢复均不复用旧标记")
+    let next = Jump(revision:9,seconds:48,now:8.7,playing:true)
+    check(listener.suppress(next,revision:9,seconds:48,now:8.8,playing:true),
+          "701 连续定位到相同位置，各次独立处理")
+}
+checkDanmakuExplicitJump701()
+
+private func checkDanmakuScrub81() {
+    typealias Owner = DanmakuSeekScrub.Owner
+    let session = UUID(),pair = UUID(),scope = HistoryScope(primary:21)
+    let owner = Owner(session:session,pair:pair,media:"BV#1",scope:scope,revision:5)
+    let first = DanmakuSeekScrub(owner:owner),second = DanmakuSeekScrub(owner:owner)
+    check(first.accepts(first.id,owner:owner) && !second.accepts(first.id,owner:owner),
+          "第二次拖动已接管，第一次的松手不能解冻新的时间轴")
+    for replacement in [
+        Owner(session:UUID(),pair:pair,media:"BV#1",scope:scope,revision:5),
+        Owner(session:session,pair:UUID(),media:"BV#1",scope:scope,revision:5),
+        Owner(session:session,pair:pair,media:"BV#2",scope:scope,revision:5),
+        Owner(session:session,pair:pair,media:"BV#1",scope:nil,revision:5),
+        Owner(session:session,pair:pair,media:"BV#1",scope:scope,revision:6)
+    ] {
+        check(!first.accepts(first.id,owner:replacement),"不把上一播放实例的手势提交到新的账号、分 P、轨道或位置")
+    }
+}
+checkDanmakuScrub81()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -14,6 +14,8 @@ private struct PortraitTrackOwner:Equatable {
     let media:PortraitShotOwner
     let revision:UInt
     let frame:PortraitProgressPolicy.TrackFrame
+    let local:Bool
+    let output:UUID
     var width:Double { frame.width }
     var duration:Double { media.duration }
 }
@@ -23,10 +25,16 @@ private struct PortraitTrackOwner:Equatable {
 private struct PortraitTrackInput:UIViewRepresentable {
     enum Event {
         case tap(Double)
-        case begin(Double)
-        case move(Double,Double)
-        case finish(Double)
-        case cancel
+        case begin(UUID,Double)
+        case move(UUID,Double,Double)
+        case finish(UUID,Double)
+        case cancel(UUID)
+        var contact:UUID? {
+            switch self {
+            case .tap:return nil
+            case .begin(let id,_),.move(let id,_,_),.finish(let id,_),.cancel(let id):return id
+            }
+        }
     }
     let owner:PortraitTrackOwner
     let receive:(Event) -> Void
@@ -47,6 +55,7 @@ private struct PortraitTrackInput:UIViewRepresentable {
         private var touched:PortraitTrackOwner?
         private var start:CGFloat = 0
         private var moved = false
+        private var contact:UUID?
         override init(frame:CGRect) {
             super.init(frame:frame)
             isAccessibilityElement = false
@@ -61,7 +70,16 @@ private struct PortraitTrackInput:UIViewRepresentable {
             addGestureRecognizer(tap)
         }
         required init?(coder:NSCoder) { return nil }
-        func invalidate() { touched = nil; moved = false }
+        func invalidate() {
+            if let contact,let receive {
+                // updateUIView can invalidate a recognizer during a view
+                // transaction. Deliver only its original finger's cancel.
+                Task { @MainActor in receive(.cancel(contact)) }
+            }
+            contact = nil
+            touched = nil
+            moved = false
+        }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
             guard let owner else { return false }
             touched = owner
@@ -87,15 +105,23 @@ private struct PortraitTrackInput:UIViewRepresentable {
             switch gesture.state {
             case .began:
                 moved = true
-                receive?(.begin(start))
-                receive?(.move(x,gesture.velocity(in:self).x))
+                let id = UUID()
+                contact = id
+                receive?(.begin(id,start))
+                receive?(.move(id,x,gesture.velocity(in:self).x))
             case .changed:
-                receive?(.move(x,gesture.velocity(in:self).x))
+                if let contact { receive?(.move(contact,x,gesture.velocity(in:self).x)) }
             case .ended:
-                receive?(.finish(x))
+                if let id = contact {
+                    contact = nil
+                    receive?(.finish(id,x))
+                }
                 invalidate()
             case .cancelled,.failed:
-                if moved { receive?(.cancel) }
+                if let id = contact {
+                    contact = nil
+                    receive?(.cancel(id))
+                }
                 invalidate()
             default: break
             }
@@ -255,6 +281,8 @@ struct PortraitProgressBar:View {
     @State private var owner:PortraitTrackOwner?
     @State private var rendered:PortraitTrackOwner?
     @State private var claim:UUID?
+    @State private var finger:UUID?
+    @State private var bulletScrub:TimelineBulletScrub?
     private struct Swipe {
         let id = UUID()
         let owner:PortraitTrackOwner
@@ -285,7 +313,9 @@ struct PortraitProgressBar:View {
               page.item == ObjectIdentifier(item),page.pair == engine.logPair,
               page.captions == engine.subtitles.identity else { return nil }
         let media = PortraitShotOwner(page:page,offline:engine.offline,duration:engine.duration)
-        return PortraitTrackOwner(media:media,revision:engine.seekRevision,frame:frame)
+        return PortraitTrackOwner(media:media,revision:engine.seekRevision,frame:frame,
+                                  local:!engine.usingProjection && engine.dlna.sessionID == nil,
+                                  output:engine.outputRevision)
     }
     private func current(_ snapshot:PortraitTrackOwner) -> Bool {
         // Resolve the parent's settled page again at delivery time. The old
@@ -299,6 +329,9 @@ struct PortraitProgressBar:View {
         return Policy.clamped(engine.clock,duration:engine.duration)
     }
     private func clearDrag() {
+        bulletScrub?.end()
+        bulletScrub = nil
+        finger = nil
         if let claim { interaction.end(claim) }
         claim = nil
         drag = nil
@@ -325,8 +358,12 @@ struct PortraitProgressBar:View {
         }
     }
     private func handle(_ event:PortraitTrackInput.Event,for snapshot:PortraitTrackOwner) {
+        if case .cancel(let id) = event {
+            if id == finger { clearDrag() }
+            return
+        }
         guard current(snapshot) else {
-            if owner == snapshot { clearDrag() }
+            if let id = event.contact,id == finger { clearDrag() }
             return
         }
         switch event {
@@ -334,22 +371,31 @@ struct PortraitProgressBar:View {
             guard !scrubbing,let value = Policy.target(x:x,width:snapshot.width,duration:snapshot.duration) else { return }
             if haptics { impact.impactOccurred() }
             commit(value,for:snapshot)
-        case .begin(let x):
+        case .begin(let id,let x):
             guard !scrubbing,let next = Policy.Drag(origin:time,x:x,width:snapshot.width,duration:snapshot.duration,
                                                    relative:relative,now:ProcessInfo.processInfo.systemUptime),
                   let ticket = interaction.begin() else { return }
+            bulletScrub?.end()
+            bulletScrub = snapshot.local ? TimelineBulletScrub(engine) : nil
+            finger = id
             claim = ticket
             owner = snapshot
             drag = next
             if haptics { impact.impactOccurred() }
-        case .move(let x,let velocity):
-            if let claim,interaction.active == claim,owner == snapshot { step(x,speed:velocity) }
-        case .finish(let x):
+        case .move(let id,let x,let velocity):
+            guard id == finger else { return }
+            guard let claim,interaction.active == claim,owner == snapshot,
+                  !snapshot.local || bulletScrub?.accepts(engine) == true else { clearDrag(); return }
+            step(x,speed:velocity)
+        case .finish(let id,let x):
+            guard id == finger else { return }
+            defer { if id == finger { clearDrag() } }
             guard let claim,interaction.active == claim,owner == snapshot else { return }
             step(x,speed:0)
-            if let target = drag?.target { commit(target,for:snapshot) }
-            clearDrag()
-        case .cancel: if owner == snapshot { clearDrag() }
+            if let target = drag?.target,!snapshot.local || bulletScrub?.accepts(engine) == true {
+                commit(target,for:snapshot)
+            }
+        case .cancel: break
         }
     }
     // Both gestures use the same manifest for a resolved page. Each new

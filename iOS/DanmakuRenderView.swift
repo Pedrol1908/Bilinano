@@ -65,6 +65,7 @@ private struct DanmakuDisplayState:Equatable {
     let offset:Double
     let motion:Bool
     let release:Bool
+    let scrubbing:Bool
     let rate:Double
     let fps:Double
     let mode:DanmakuRenderPolicy.Preference
@@ -123,7 +124,10 @@ private struct DanmakuDisplayState:Equatable {
         pulse = nil
     }
     func refresh() {
-        guard let window,let config,let engine,!config.release else { detach(); return }
+        guard let window,let config,let engine,!config.release,!config.scrubbing,!engine.bulletScrubbing else {
+            detach()
+            return
+        }
         if link == nil {
             let driver = CADisplayLink(target:self,selector:#selector(step(_:)))
             driver.isPaused = true
@@ -176,7 +180,7 @@ private struct DanmakuDisplayState:Equatable {
         }
     }
     @objc private func step(_ driver:CADisplayLink) {
-        guard driver === link,let config,config.motion,!driver.isPaused else { return }
+        guard driver === link,let config,config.motion,!driver.isPaused,engine?.bulletScrubbing == false else { return }
         let sample = probe?.read(config.revision)
         if let sample,sample.visible > 0 {
             let before = meter.load
@@ -220,10 +224,13 @@ private struct MaskLoader:View {
         let reader:ObjectIdentifier
         let bucket:Int
         let replay:UInt
+        let scrub:UInt
     }
     private var job:Work? {
-        guard let target,let reader,reader.target == target,let ms = OfficialMask.position(engine.clock) else { return nil }
-        return Work(reader:ObjectIdentifier(reader),bucket:ms/10000,replay:engine.bulletReplay)
+        guard !engine.bulletScrubbing,let target,let reader,reader.target == target,
+              let ms = OfficialMask.position(engine.clock) else { return nil }
+        return Work(reader:ObjectIdentifier(reader),bucket:ms/10000,replay:engine.bulletReplay,
+                    scrub:engine.bulletScrubRevision)
     }
     var body:some View {
         let current = job
@@ -249,11 +256,15 @@ private struct MaskLoader:View {
                 }
             }
             .task(id:current) {
-                guard let current,let reader,ObjectIdentifier(reader) == current.reader,
+                // A scrub suspends geometry only. Keep the file and index,
+                // even if cancellation returns to the very same bucket.
+                guard !Task.isCancelled,job == current else { return }
+                guard let current else { window = nil; return }
+                guard let reader,ObjectIdentifier(reader) == current.reader,
                       let target,reader.target == target else { return }
                 guard let next = try? await reader.window(at:current.bucket * 10000),
                       !Task.isCancelled,engine.maskTarget == target,self.reader === reader,
-                      engine.bulletReplay == current.replay else { return }
+                      !engine.bulletScrubbing,job == current else { return }
                 window = next
                 engine.maskStatus = next.frames.isEmpty ? "当前时段没有可用的官方蒙版" : "已加载当前视频的官方蒙版"
             }
@@ -315,7 +326,7 @@ private struct DanmakuCanvas:View {
     @Environment(\.scenePhase) private var phase
     @State private var contrastSample:(item:ObjectIdentifier,light:Bool)?
     private var contrastRun:DanmakuContrastRun? {
-        guard configuredColor == DanmakuContrast.automatic,showBullets,!hidden,!state.release,
+        guard configuredColor == DanmakuContrast.automatic,showBullets,!hidden,!state.release,!state.scrubbing,
               phase == .active,state.thermal != .critical,let item = state.item,
               engine.firstFrame,engine.ready,engine.error == nil,!engine.audioOnly,
               !engine.usingProjection,!engine.player.isExternalPlaybackActive,
@@ -370,7 +381,8 @@ private struct DanmakuCanvas:View {
         let requested = enabled && showBullets && !hidden && !state.release && !engine.bullets.isEmpty ? engine.maskTarget : nil
         let target = requested == trimmedTarget ? nil : requested
         let clock = engine.bulletClock
-        let drawing = target != nil && visibleMask?.target == target ? visibleMask?.drawing(at:clock.media) : nil
+        let drawing = !state.scrubbing && target != nil && visibleMask?.target == target
+            ? visibleMask?.drawing(at:clock.media) : nil
         // Sample membership on the live clock, holding only each painter.
         // This lets new rows wake a sleeping layer even when the other is busy.
         let times = pulse.times(playing:state.motion && showAdvanced,jump:state.jump,
@@ -380,10 +392,10 @@ private struct DanmakuCanvas:View {
         BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.bulletChrome,
             portraitFrame:engine.portraitBulletFrame,
-            hotVotes:engine.portraitPager || state.release ? nil : engine.hotDanmakuVotes,
+            hotVotes:engine.portraitPager || state.release || state.scrubbing ? nil : engine.hotDanmakuVotes,
             hotVoteRevision:engine.hotVoteRevision,
             hotCanSend:!engine.offline && engine.bulletSendingRestriction == nil && !engine.inPictureInPicture,
-            paint:!hidden,renderProbe:probe,playback:clock,specialTime:nil,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip,lightBackground:light)
+            paint:!hidden && !state.scrubbing,renderProbe:probe,playback:clock,specialTime:nil,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip,lightBackground:light)
             .task(id:sample) { await sampleContrast(sample) }
             .environment(\.specialDanmakuTimes,times)
             .onChange(of:state.motion) { pulse = SpecialDanmakuSchedule() }
@@ -412,6 +424,7 @@ struct DanmakuRenderView:View {
     @State private var observedItem:AVPlayerItem?
     @State private var probe = DanmakuRenderProbe()
     @State private var jump:UInt = 0
+    @State private var jumpListener = DanmakuExplicitJump.Listener()
     @State private var fps = 0.0
     @State private var ended:ObjectIdentifier?
     @State private var thermal = DanmakuRenderView.budget()
@@ -435,7 +448,13 @@ struct DanmakuRenderView:View {
         return items.combineLatest(status) { item,_ in item }
             .receive(on:RunLoop.main).eraseToAnyPublisher()
     }
+    private func invalidateJump() {
+        guard let marker = engine.bulletJump,marker.revision == engine.seekRevision,
+              jumpListener.retired != marker.revision else { return }
+        jumpListener.invalidate(marker.revision)
+    }
     private func resetProbe() {
+        invalidateJump()
         engine.invalidateBulletTouch()
         // A draw already in flight still owns its old probe. It must not put
         // the new playhead to sleep even when both use the same timeline.
@@ -444,6 +463,9 @@ struct DanmakuRenderView:View {
     }
     private func observe(_ item:AVPlayerItem?) {
         guard item === engine.player.currentItem else { return }
+        // A pause or buffering transition must not suppress the next real
+        // jump after playback resumes, even at the original seek position.
+        if engine.player.timeControlStatus != .playing { invalidateJump() }
         if observedItem !== item {
             observedItem = item
             fps = 0
@@ -465,15 +487,19 @@ struct DanmakuRenderView:View {
         let shift = offset.isFinite ? max(-60,min(60,offset)) : 0
         let id = item.map { ObjectIdentifier($0) }
         let hidden = work == .hidden || phase == .background
+        let scrubbing = engine.bulletScrubbing
         let release = hidden || item == nil || item !== engine.player.currentItem ||
             ended == id || engine.error != nil || !engine.ready
-        // Invalidate a sleeping display link even when AVKit coalesces jumps.
-        let epoch = jump &+ engine.seekRevision
+        // A cancelled drag has no seek revision. Retire its sleeping frame
+        // even when both drag transitions coalesce into a single update.
+        let epoch = jump &+ engine.seekRevision &+ engine.bulletScrubRevision
         let state = DanmakuDisplayState(item:id,revision:engine.bullets.revision,jump:epoch,offset:shift,
-            motion:!release && work == .running,release:release,rate:Double(engine.rate),fps:fps,
+            motion:!release && !scrubbing && work == .running,release:release,scrubbing:scrubbing,
+            rate:Double(engine.rate),fps:fps,
             mode:DanmakuRenderPolicy.Preference(rawValue:mode) ?? .automatic,thermal:thermal)
         DanmakuCanvas(engine:engine,state:state,hidden:hidden,probe:probe)
             .onReceive(playerUpdates) { item in observe(item) }
+            .onChange(of:release || scrubbing) { if release || scrubbing { invalidateJump() } }
             .onChange(of:engine.bulletReplay) {
                 // AVKit may coalesce both status and time-jump events on a
                 // short item. The completed layer must still wake on repeat.
@@ -487,8 +513,17 @@ struct DanmakuRenderView:View {
             .onChange(of:shift) { resetProbe() }
             .onReceive(NotificationCenter.default.publisher(for:AVPlayerItem.timeJumpedNotification)
                 .receive(on:RunLoop.main)) { event in
-                    guard let source = event.object as? AVPlayerItem,source === engine.player.currentItem else { return }
+                    guard !engine.bulletScrubbing,let source = event.object as? AVPlayerItem,
+                          source === engine.player.currentItem else { return }
+                    guard source === observedItem else { observe(source); return }
                     guard ended != ObjectIdentifier(source) || !terminal(source) else { return }
+                    // movePlayhead already advanced the render epoch, replaced
+                    // the touch map and requested the destination windows.
+                    // Only skip the redundant reset, never an end or replay.
+                    if ended == nil,!release,work == .running,
+                       jumpListener.suppress(engine.bulletJump,revision:engine.seekRevision,
+                           seconds:source.currentTime().seconds,now:ProcessInfo.processInfo.systemUptime,
+                           playing:engine.player.timeControlStatus == .playing) { return }
                     ended = nil
                     resetProbe()
                 }
@@ -497,6 +532,7 @@ struct DanmakuRenderView:View {
                     guard let source = event.object as? AVPlayerItem,source === engine.player.currentItem,
                           terminal(source) else { return }
                     observe(source)
+                    invalidateJump()
                     ended = ObjectIdentifier(source)
                 }
             .onReceive(NotificationCenter.default.publisher(for:ProcessInfo.thermalStateDidChangeNotification)
