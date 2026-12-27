@@ -3094,5 +3094,18 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/FullscreenPlaybackPositionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUserSeekPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekControllerTest.kt"
+  ],
+  "Recovery.swift Transport.swift Audio.swift PlaybackInformation.swift MiniPlayer.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/PlaybackPreferencesSettings.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoDetailPlayerFactory.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/SystemMediaPreferences.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackSettingDirectory.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/player/BackgroundAudioPolicyTest.kt"
   ]
 }

@@ -14900,5 +14900,49 @@ do {
           "rotation must not override newer controls")
 }
 
+
+private func checkPlaybackAudioFocus965() throws {
+    typealias Focus = PlaybackAudioFocus
+    let name = "audio-focus-" + UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:name) else { throw Failure("音频焦点偏好测试无法创建") }
+    defer { prefs.removePersistentDomain(forName:name) }
+    check(!Focus.mixes(prefs) && prefs.object(forKey:Focus.key) == nil,"new installation requests audio focus without writing a preference")
+    prefs.set(false,forKey:Focus.key)
+    check(Focus.mixes(prefs),"opt out permits other apps to keep playing")
+    let profile = try ConfigProfile.inspect(ConfigProfile.make(prefs))
+    check(profile[Focus.key] as? Bool == false,"mixing opt-out of focus survives settings export and import")
+    prefs.set(true,forKey:Focus.key)
+    check(!Focus.mixes(prefs),"request exclusive audio on the next play")
+    for mixing in [false,true] {
+        check(Focus.mayUpdate(owned:true,local:true,interrupted:false,playing:true,mixing:mixing),
+              "apply either focus choice to the active local player")
+        check(Focus.mayUpdate(owned:true,local:true,interrupted:false,playing:false,mixing:mixing) == mixing,
+              "a paused session never asks for exclusive focus on a preference edit")
+        check(!Focus.mayUpdate(owned:false,local:true,interrupted:false,playing:true,mixing:mixing) &&
+              !Focus.mayUpdate(owned:true,local:false,interrupted:false,playing:true,mixing:mixing) &&
+              !Focus.mayUpdate(owned:true,local:true,interrupted:true,playing:true,mixing:mixing),
+              "displaced, remote and interrupted sessions cannot reconfigure sound")
+    }
+    func restore(owner:Bool = true,unlocked:Bool = true,receiver:Bool = false,
+                 background:Bool = false,keep:Bool = false,finished:Bool = false) -> Bool {
+        Focus.canRestore(owned:owner,unlocked:unlocked,receiver:receiver,
+                         background:background,keepAudio:keep,finished:finished)
+    }
+    check(restore() && restore(background:true,keep:true) && !restore(background:true),
+          "honour the effective background choice on return from a call")
+    check(!restore(owner:false) && !restore(unlocked:false) && !restore(receiver:true) && !restore(finished:true),
+          "a stale owner, privacy lock, receiver handoff or completed playback vetoes recovery")
+    for enabled in [false,true] {
+        prefs.set(enabled,forKey:Focus.key)
+        var state = PlaybackInterruption()
+        state.begin(playing:true,requested:true)
+        state.cancelResume()
+        check(!state.end(allowed:true),"changing focus does not override an explicit pause")
+        state.begin(playing:true,requested:true)
+        check(!state.end(allowed:false) && !state.end(allowed:true),"an old recommendation cannot become a new play command")
+    }
+}
+try checkPlaybackAudioFocus965()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

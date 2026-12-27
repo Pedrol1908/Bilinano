@@ -3249,6 +3249,15 @@ private final class StereoTap {
             }
         }
     }
+    func applyAudioFocusPreference() {
+        guard let library,source != nil,ready,error == nil,!library.privacy.locked,
+              PlaybackAudioFocus.mayUpdate(owned:ownsMute(library),
+                local:!dlna.active && !dlna.busy && !usingProjection && !player.isExternalPlaybackActive,
+                interrupted:interruption.active,playing:player.timeControlStatus == .playing,
+                mixing:PlaybackAudioFocus.mixes()) else { return }
+        do { try PlaybackAudioFocus.configure(AVAudioSession.sharedInstance(),music:audioOnly) }
+        catch { notice = "声音设置暂未生效，下次播放时将重试" }
+    }
     private func interruptionBegan() {
         vibration.pause()
         guard !interruption.active else { return }
@@ -3260,9 +3269,16 @@ private final class StereoTap {
     }
     private func interruptionEnded(allowed:Bool) {
         guard interruption.active else { return }
-        let valid = error == nil && owner == library?.account?.id &&
-            (historyScope == nil || historyScope == library?.historyScope) &&
-            storyPrompt == nil && !storySwitching && (countdown.map { $0 > Date.now } ?? true)
+        // A phone call can outlive the page, login, background allowance
+        // or listener queue. Consume the system hint once even on rejection.
+        let finished = ready && !live && pendingSeek == nil && duration.isFinite &&
+            duration > 0 && clock >= duration
+        let keep = sessionExit(.read()).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture)
+        let valid = source != nil && error == nil && storyPrompt == nil && !storySwitching &&
+            (countdown.map { $0 > Date.now } ?? true) &&
+            PlaybackAudioFocus.canRestore(owned:library.map { ownsMute($0) } == true,
+                unlocked:library?.privacy.locked == false,receiver:dlna.active || dlna.busy,
+                background:UIApplication.shared.applicationState == .background,keepAudio:keep,finished:finished)
         let decision = PlaybackStart.resume(allowed:interruption.end(allowed:allowed),valid:valid,
                                             ready:ready,waiting:busy || awaitingSound)
         switch decision {
@@ -3273,13 +3289,8 @@ private final class StereoTap {
             // current item to play yet. A later pause can still revoke this.
             requestedPlay = true
         case .play:
-            let session = AVAudioSession.sharedInstance()
-            do {
-                try session.setActive(true)
-                updateRoute(session)
-                syncToPicture()
-                play()
-            } catch { notice = "音频中断结束后未能恢复，请点播放重试" }
+            // An allowed continuation is not an explicit replay command.
+            startPlaying(restartAtEnd:false,restoringAudio:true)
         }
     }
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
@@ -4945,8 +4956,14 @@ private final class StereoTap {
         requestedPlay = autoplay && !interruption.active && !dlna.active
         error = nil; errorCode = 0; offlineRetry = false
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: audioOnly ? .default : .moviePlayback)
-        if !interruption.active { try? session.setActive(true) }
+        // Preparing an item with autoplay off must not take audio focus.
+        // Prepare the mixable category before AVKit can accept a native
+        // Play command. Activation belongs to the actual start below.
+        if !interruption.active,!dlna.active,!dlna.busy,PlaybackAudioFocus.mixes(),
+           let library,ownsMute(library),!library.privacy.locked {
+            do { try PlaybackAudioFocus.configure(session,music:audioOnly) }
+            catch { notice = "暂时无法与其他应用同时播放，下次播放时将重试" }
+        }
         observeOutput(session)
         monitor?.cancel()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
@@ -5118,6 +5135,8 @@ private final class StereoTap {
             recoveryHint = nil
         }
         if player.timeControlStatus == .playing {
+            // The native AVKit play button can bypass startPlaying.
+            if !requestedPlay { applyAudioFocusPreference() }
             if windowPause.pending { discardWindowPause() }
             if bluetoothResume.pending,library?.privacy.locked != false { pause(); return true }
             hasPlayed = true
@@ -6275,7 +6294,7 @@ private final class StereoTap {
         adjustVolume(0)
     }
     func play() { startPlaying(restartAtEnd:true) }
-    private func startPlaying(restartAtEnd:Bool) {
+    private func startPlaying(restartAtEnd:Bool,restoringAudio:Bool = false) {
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard displacedIntent == nil else { return }
@@ -6293,10 +6312,22 @@ private final class StereoTap {
             return
         }
         invalidateFoldPause()
-        if interruption.active {
-            do { try AVAudioSession.sharedInstance().setActive(true) }
-            catch { notice = "音频正在被其他应用使用，请稍后重试"; return }
+        let reactivating = restoringAudio || interruption.active
+        let session = AVAudioSession.sharedInstance()
+        do {
+            // The preference may have changed during a call. Re-read it
+            // before activation; never play through a failed activation.
+            try PlaybackAudioFocus.configure(session,music:audioOnly)
+            try session.setActive(true)
+        } catch {
+            pause()
+            notice = reactivating ? "音频中断结束后未能恢复，请点播放重试" : "暂时无法启用音频，请稍后重试"
+            return
+        }
+        if reactivating {
             interruption = PlaybackInterruption()
+            updateRoute(session)
+            syncToPicture()
         }
         inheritMute()
         clearSleepPrompt()

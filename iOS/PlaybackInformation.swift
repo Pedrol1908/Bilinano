@@ -16,6 +16,17 @@ struct PlaybackInformation {
     }
 }
 
+struct PlaybackAudioFocusToggle:View {
+    @AppStorage(PlaybackAudioFocus.key) private var focus = true
+    var body:some View {
+        Toggle(isOn:$focus) {
+            Text("播放时暂停其他应用的声音")
+            Text(focus ? "开始播放时请求其他音乐或视频应用暂停。" :
+                 "允许与其他应用同时发声。电话等系统中断仍会暂停播放。")
+        }.accessibilityIdentifier("player-audio-focus")
+    }
+}
+
 private struct PlayerSoundControls:View {
     let engine:Transport
     @AppStorage(PlaybackSoundPreset.key) private var preset = PlaybackSoundPreset.off.rawValue
@@ -29,6 +40,7 @@ private struct PlayerSoundControls:View {
         let current = PlaybackSoundPreset.gain(Float(gain))
         let effect = engine.deviceEffect ?? PlaybackSoundPreset(rawValue:preset) ?? .off
         Section {
+            PlaybackAudioFocusToggle()
             Toggle("单耳模式",isOn:$mono).onChange(of:mono) { engine.refreshStereo() }
             Toggle("自动平衡曲目响度",isOn:$normalize).onChange(of:normalize) { engine.refreshStereo() }
             Picker("默认音效预设",selection:$preset) {

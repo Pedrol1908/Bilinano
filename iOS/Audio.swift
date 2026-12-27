@@ -1,7 +1,21 @@
 // GPL-3.0 · BiliPai AudioRepository, MusicDetailScreen and BgmDetailScreen.
 import SwiftUI
 import AVKit
+import AVFAudio
 import UniformTypeIdentifiers
+
+extension PlaybackAudioFocus {
+    // Both DASH tracks share the process audio session. Never activate,
+    // deactivate or start an AVPlayer merely to change its mixing policy.
+    @MainActor static func configure(_ session:AVAudioSession,music:Bool) throws {
+        let mode:AVAudioSession.Mode = music ? .default : .moviePlayback
+        let mix = mixes()
+        guard session.category != .playback || session.mode != mode ||
+              session.categoryOptions.contains(.mixWithOthers) != mix else { return }
+        let options:AVAudioSession.CategoryOptions = mix ? [.mixWithOthers] : []
+        try session.setCategory(.playback,mode:mode,options:options)
+    }
+}
 
 struct MusicLookup: View {
     @State private var text = ""
@@ -64,8 +78,9 @@ struct SongPage: View {
             let data = try await Service.shared.request(.getSongStream,["sid":String(id),"privilege":"2","quality":"2"])
             guard let url = data["cdns"].list.compactMap({ $0.text.secureURL }).first else { throw Failure("没有可播放的音频") }
             library.listener.pause()
-            try AVAudioSession.sharedInstance().setCategory(.playback)
-            try AVAudioSession.sharedInstance().setActive(true)
+            let session = AVAudioSession.sharedInstance()
+            try PlaybackAudioFocus.configure(session,music:true)
+            try session.setActive(true)
             player.replaceCurrentItem(with:AVPlayerItem(url:url))
             player.play(); message = nil
         } catch { message = error.localizedDescription }

@@ -73,6 +73,7 @@ struct MiniPlaybackSettings:View {
                     Text(option.title).tag(option)
                 }
             }.accessibilityIdentifier("player-exit-behavior")
+            PlaybackAudioFocusToggle()
             AudioBarSettings()
         } footer: {
             Text("启用底部听视频条后，点返回退出普通视频可保留暂停的进度。点播放才会开始收听。隐私模式下不显示。")
@@ -140,6 +141,7 @@ private struct SleepFinishedPrompt:View {
 }
 
 struct MiniPlayerHost:ViewModifier {
+    @AppStorage(PlaybackAudioFocus.key) private var audioFocus = true
     @State private var rotation:MiniFullscreenRotation?
     @AppStorage("phoneExpansion") private var phoneDirection = 0
     @AppStorage("paiSurface") private var customSurface = true
@@ -183,6 +185,12 @@ struct MiniPlayerHost:ViewModifier {
         }
         .onChange(of:library.privacy.locked) { if library.privacy.locked { invalidate() } }
         .onChange(of:library.historyScope) { invalidate() }
+        .onChange(of:audioFocus) {
+            // This observes both switches and profile imports. Only the
+            // current owner may touch the single AVAudioSession.
+            if let current = library.activeVideo { current.applyAudioFocusPreference() }
+            else if library.listener.audioOnly { library.listener.applyAudioFocusPreference() }
+        }
         .onChange(of:exitSelection.value) {
             library.activeVideo?.discardWindowPause()
             library.activeVideo?.applyExitBehavior(exitSelection.value,backgrounded:phase == .background)

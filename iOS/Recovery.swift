@@ -584,6 +584,24 @@ enum PlaybackStart {
     }
 }
 
+// The focus preference controls mixing only. It is never a system
+// resumption recommendation, nor permission to restart a finished item.
+enum PlaybackAudioFocus {
+    static let key = "audioFocusEnabled"
+    static func mixes(_ defaults:UserDefaults = .standard) -> Bool {
+        defaults.object(forKey:key) as? Bool == false
+    }
+    static func mayUpdate(owned:Bool,local:Bool,interrupted:Bool,playing:Bool,mixing:Bool) -> Bool {
+        // A paused player can relinquish exclusive output. Do not request
+        // exclusive output from a settings screen until playback starts.
+        owned && local && !interrupted && (playing || mixing)
+    }
+    static func canRestore(owned:Bool,unlocked:Bool,receiver:Bool,background:Bool,
+                           keepAudio:Bool,finished:Bool) -> Bool {
+        owned && unlocked && !receiver && (!background || keepAudio) && !finished
+    }
+}
+
 // PlayerLifecyclePlaybackPolicy. An interruption may end after a remote pause,
 // output disconnect, expired sleep timer or navigation to another video.
 struct PlaybackInterruption {
