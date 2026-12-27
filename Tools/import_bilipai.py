@@ -594,6 +594,7 @@ ports["VideoPartSwitchPolicy.swift PlaybackResumeNoticePolicy.swift EpisodePanel
 ports["SponsorCommunityBackupPolicy.swift SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift CacheTransfer.swift OfflineSponsorPolicy.swift"] = "LocalSponsorCommunityBackup LocalSponsorStore LocalSponsorDetector SponsorBlockPlugin SponsorBlockPlaybackSession OfflineSponsorPlayback VideoPlaybackViewModel"
 ports["PlaybackSeekPolicy.swift Transport.swift Recovery.swift"] = "PlaybackTransitionPolicy PlaybackSeekController VideoPlaybackViewModel VideoPlaybackPolicies"
 ports["RemotePlaybackPolicy.swift Transport.swift Recovery.swift PlayerRouteAudioPolicy.swift"] = "MiniPlayerManager PlayerLifecyclePlaybackPolicy BackgroundAudioService VideoPlayerState"
+ports["VideoNoteEditor.swift VideoNoteSheet.swift VideoNotePolicy.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteEditorStatePolicy VideoNoteTagPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -601,6 +602,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoNoteEditor.swift VideoNoteSheet.swift VideoNotePolicy.swift": ["RichTextClipboardCompatibilityTest", "VideoNoteEditorStatePolicyTest", "VideoNoteContentCodecTest", "VideoNoteTimestampRoundTripTest"],
     "RemotePlaybackPolicy.swift Transport.swift Recovery.swift PlayerRouteAudioPolicy.swift": ["PlayerLifecyclePlaybackPolicyTest", "MiniPlayerMediaControlPolicyTest", "BackgroundPlaybackPolicyTest"],
     "PlaybackSeekPolicy.swift Transport.swift Recovery.swift": ["PlaybackTransitionPolicyTest", "PlaybackSeekControllerTest", "PlaybackStallRecoveryPolicyTest"],
     "SponsorCommunityBackupPolicy.swift SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift CacheTransfer.swift OfflineSponsorPolicy.swift": ["LocalSponsorCommunityBackupTest", "LocalSponsorStoreTest", "LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest"],

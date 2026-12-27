@@ -430,6 +430,45 @@ struct VideoNoteSelection {
         }
         return output
     }
+    // BasicRichTextEditor/RichTextEditor use the platform text input and
+    // clipboard. Only the final committed change enters our document. A
+    // marked-text composition may replace a different range on each key.
+    struct Edit:Equatable {
+        let range:NSRange
+        let text:String
+        func valid(in string:String) -> Bool {
+            range.location >= 0 && range.length >= 0 && range.location <= string.utf16.count &&
+                range.length <= string.utf16.count-range.location && Range(range,in:string) != nil
+        }
+        static func committed(from old:String,to new:String,proposed:Self?) -> Self? {
+            guard !old.utf8.elementsEqual(new.utf8) else { return nil }
+            if let proposed,proposed.valid(in:old),
+               (old as NSString).replacingCharacters(in:proposed.range,with:proposed.text).utf8.elementsEqual(new.utf8) {
+                return proposed
+            }
+            // Autocorrect, dictation and the final IME candidate can span
+            // more text than UIKit's last shouldChangeTextIn callback.
+            var left = old.startIndex,start = new.startIndex
+            while left < old.endIndex,start < new.endIndex,
+                  String(old[left]).utf8.elementsEqual(String(new[start]).utf8) {
+                old.formIndex(after:&left)
+                new.formIndex(after:&start)
+            }
+            var right = old.endIndex,end = new.endIndex
+            while right > left,end > start {
+                let a = old.index(before:right),b = new.index(before:end)
+                guard String(old[a]).utf8.elementsEqual(String(new[b]).utf8) else { break }
+                right = a
+                end = b
+            }
+            return Self(range:NSRange(left..<right,in:old),text:String(new[start..<end]))
+        }
+    }
+    struct Replacement {
+        let surface:VideoNoteSelection
+        let cursor:NSRange
+        let protected:Bool
+    }
     struct History {
         private struct Insertion {
             let before,after:VideoNoteDraftState
@@ -538,6 +577,88 @@ struct VideoNoteSelection {
             future.append(past.removeLast())
             editor.blocks = change.before
             return change.range
+        }
+        mutating func replace(_ edit:Edit,shown:VideoNoteSelection,editor:inout VideoNoteDocument,
+                              draft:inout VideoNoteDraftState) -> Replacement? {
+            guard editor.blocks == shown.source,draft.origins.count == editor.blocks.count,
+                  edit.valid(in:shown.string),!edit.text.contains("\u{fffc}"),!edit.text.contains("\0") else { return nil }
+            let text = edit.text.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
+            var output = editor,state = draft
+            var start = edit.range.location
+            var anchor:Int?
+            var localOffset = 0
+            var kept = false
+            if edit.range.length > 0 {
+                let ranges = shown.ranges(edit.range)
+                guard let first = ranges.keys.min(),let firstRange = ranges[first],
+                      let part = shown.parts.first(where:{ $0.index == first }) else { return nil }
+                anchor = first
+                localOffset = firstRange.location+text.utf16.count
+                start = part.range.location+firstRange.location
+                kept = shown.parts.contains { part in
+                    if case .text = shown.source[part.index] { return false }
+                    return NSIntersectionRange(edit.range,part.range).length > 0
+                }
+                // Preserve the untouched suffix's own attributes. Process
+                // backwards so deleting an entire middle operation cannot
+                // shift the source row used by its neighbours.
+                for index in ranges.keys.sorted(by:>) {
+                    guard let range = ranges[index],case .text(let row) = shown.source[index],
+                          let changed = row.replacing(range,with:index == first ? text : "") else { return nil }
+                    if changed.text.isEmpty,output.blocks.count > 1 {
+                        output.blocks.remove(at:index)
+                        state.removeRow(index)
+                        if first == index { anchor = nil }
+                    } else {
+                        output.blocks[index] = .text(changed)
+                    }
+                }
+            } else {
+                guard !text.isEmpty else { return nil }
+                let point = edit.range.location
+                let host = shown.parts.first { item in
+                    guard case .text = shown.source[item.index] else { return false }
+                    return point >= item.range.location && point <= NSMaxRange(item.range)
+                }
+                if let host,case .text(let row) = shown.source[host.index] {
+                    let offset = point-host.range.location
+                    guard let changed = row.replacing(NSRange(location:offset,length:0),with:text) else { return nil }
+                    output.blocks[host.index] = .text(changed)
+                    anchor = host.index
+                    localOffset = offset+text.utf16.count
+                } else if shown.parts.isEmpty,let index = shown.source.firstIndex(where:{
+                    if case .text = $0 { return true }
+                    return false
+                }),case .text(let row) = shown.source[index] {
+                    guard let changed = row.replacing(NSRange(location:0,length:0),with:text) else { return nil }
+                    output.blocks[index] = .text(changed)
+                    anchor = index
+                    localOffset = text.utf16.count
+                } else {
+                    guard !shown.parts.contains(where:{
+                        point > $0.range.location && point < NSMaxRange($0.range)
+                    }) else { return nil }
+                    let index = shown.parts.first(where:{ $0.range.location >= point })?.index ?? output.blocks.count
+                    output.blocks.insert(.text(.init(text:text)),at:index)
+                    state.insertLocal(at:index,count:1)
+                    anchor = index
+                    localOffset = text.utf16.count
+                }
+            }
+            guard state.origins.count == output.blocks.count,output.blocks != editor.blocks else { return nil }
+            let result = VideoNoteSelection(output)
+            if let anchor,let part = result.parts.first(where:{ $0.index == anchor }) {
+                start = part.range.location+min(localOffset,part.range.length)
+            }
+            let cursor = NSRange(location:min(start,result.string.utf16.count),length:0)
+            if !canUndo(editor) { past.removeAll() }
+            future.removeAll()
+            past.append(.init(before:editor.blocks,after:output.blocks,range:edit.range,
+                insertion:.init(before:draft,after:state,cursor:cursor)))
+            if past.count > 40 { past.removeFirst() }
+            editor = output
+            draft = state
+            return .init(surface:result,cursor:cursor,protected:kept)
         }
     }
 }

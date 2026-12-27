@@ -14,6 +14,7 @@
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/PortraitPageSupplementUiTest.kt": "b31e72c460b0a97703a88cbb113c631ae46b3de2811f240ba66a2b7db77c6dd6",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/PortraitVideoPagerUiRegressionTest.kt": "2b691f738eaae0d8d7d5d4580dbfca7eb0467ba5db92c62ded49b54db1050776",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/SubtitleSeekEmulatorTest.kt": "ef01f6af6d34c5584e0b560c7506a9c0e1f8b17269389bd93910b7361ad9e258",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/note/RichTextClipboardCompatibilityTest.kt": "ba3f231894864b2eec2e5b8eaa306cb8a3b1fcf0102a05b5aecb3633ba534fc7",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/screen/IntroReadingPositionUiTest.kt": "10ad299f7541bdc4596aa7cc619ef174d9975a3f83af49c8bd7cf2204692a9e8",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/screen/RelatedReadingPositionUiTest.kt": "aaa003d20e1add8637cbf5f88db13bbc05b89a1473e557de2fb2863ae1562622",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/screen/VideoCommentLayoutSwitchUiTest.kt": "c953224bc1c3e6e7ef01337a4d5f7bc8b0acd3832987d40ffa943b0ea009ad39",

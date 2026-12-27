@@ -23987,5 +23987,113 @@ private func checkMediaPause667() {
 }
 checkMediaPause667()
 
+// VideoNoteEditorField, RichTextClipboardCompatibilityTest,
+// VideoNoteEditorStatePolicyTest, VideoNoteTimestampRoundTripTest (701).
+private func checkContinuousNote667() throws {
+    typealias Surface = VideoNoteSelection
+    typealias Edit = VideoNoteSelection.Edit
+    let raw = #"""
+    [{"insert":"前言\n","attributes":{"italic":true,"font":"first","source":{"n":9}}},
+     {"insert":"中间一段\n","rowID":"middle"},
+     {"insert":"结尾文字","attributes":{"bold":true,"font":"last"},"rowID":"tail"},
+     {"insert":{"tag":{"cid":201,"index":1,"cidCount":2,"seconds":30,"title":"00:30","private":99}}},
+     {"insert":"留存原句\n","attributes":{"blockquote":true,"indent":3}},
+     {"insert":"末段","attributes":{"underline":true}}]
+    """#
+    let baseline = try FrameNotePolicy.Baseline.read(Wire(["title":"连续输入","content":raw]),id:"701",aid:8)
+    guard let original = baseline.saved else { throw Failure("缺少连续编辑样本") }
+    var editor = original
+    var draft = VideoNoteDraftState(original,savedCount:original.blocks.count)
+    var history = Surface.History()
+    let shown = Surface(editor)
+    let range = (shown.string as NSString).range(of:"言\n中间一段\n结尾")
+    let pasted = Edit(range:range,text:"粘贴👩‍💻\r\n第二行")
+    guard let output = history.replace(pasted,shown:shown,editor:&editor,draft:&draft),
+          case .text(let first) = editor.blocks[0],case .text(let suffix) = editor.blocks[1] else {
+        throw Failure("无法跨段粘贴")
+    }
+    let afterPaste = editor
+    check(first.text == "前粘贴👩‍💻\n第二行" && first.italic && suffix.text == "文字" && suffix.bold &&
+          draft.origins == [0,2,3,4,5] && !output.protected &&
+          output.cursor == NSRange(location:first.text.utf16.count,length:0),
+          "paste replaces all selected paragraphs once, normalizes CRLF and inherits the starting style")
+    check(output.surface.string.hasPrefix("前粘贴👩‍💻\n第二行文字[P2 00:30]") &&
+          editor.blocks[2] == original.blocks[3] && editor.blocks[3] == original.blocks[4],
+          "the untouched suffix joins its new paragraph without moving the CID or quote")
+    let encoded = try baseline.encode(editor,origins:draft.origins)
+    guard let records = try JSONSerialization.jsonObject(with:Data(encoded.content.utf8)) as? [[String:Any]],
+          let tags = try JSONSerialization.jsonObject(with:Data(encoded.tags.utf8)) as? [[String:Any]],
+          records.count == 5,tags.count == 1 else { throw Failure("跨段保存的分片或时间点数量不符") }
+    let attributes = records[0]["attributes"] as? [String:Any]
+    check((attributes?["source"] as? [String:Any])?["n"] as? Int == 9 &&
+          records[1]["rowID"] as? String == "tail" &&
+          (records[1]["attributes"] as? [String:Any])?["font"] as? String == "last" &&
+          tags[0]["pos"] as? Int == 2 && tags[0]["cid"] as? Int == 201,
+          "surviving cloud rows retain nested metadata and recompute timestamp positions after a cut")
+    let stale = history.replace(pasted,shown:shown,editor:&editor,draft:&draft)
+    check(stale == nil && editor == afterPaste,"a delayed delegate callback cannot reapply an old paste")
+    editor.title = "新标题"
+    let undo = history.restore(&editor,draft:&draft,redo:false)
+    check(undo == range && editor.blocks == original.blocks && editor.title == "新标题" &&
+          draft.origins == [0,1,2,3,4,5],"one undo restores text, formatting and removed source rows together")
+    let redo = history.restore(&editor,draft:&draft,redo:true)
+    check(redo == output.cursor && editor.blocks == afterPaste.blocks && draft.origins == [0,2,3,4,5],
+          "redo restores the committed cursor without overwriting a later title")
+
+    let through = (output.surface.string as NSString).range(of:"文字[P2 00:30]\n“留存原句”\n末")
+    let crossing = Edit(range:through,text:"[P2 00:30]")
+    guard let retained = history.replace(crossing,shown:output.surface,editor:&editor,draft:&draft) else {
+        throw Failure("不能在时间点和引用两侧替换正文")
+    }
+    check(retained.protected && editor.blocks[2] == original.blocks[3] && editor.blocks[3] == original.blocks[4] &&
+          VideoNoteReading(editor).links.count == 1 && editor.blocks[4] == .text(.init(text:"段",underline:true)),
+          "a pasted marker stays plain text and a selection spanning a quote preserves the real protected blocks")
+    guard let marker = retained.surface.parts.first(where:{ $0.index == 2 })?.range else {
+        throw Failure("缺少受保护的时间点")
+    }
+    let beforeRejected = editor
+    let invalid:[Edit] = [
+        .init(range:marker,text:"x"),
+        .init(range:NSRange(location:marker.location+1,length:0),text:"a"),
+        .init(range:NSRange(location:0,length:0),text:"\u{fffc}"),
+        .init(range:NSRange(location:0,length:0),text:"\0"),
+        .init(range:NSRange(location:0,length:Int.max),text:"a"),
+        .init(range:NSRange(location:NSNotFound,length:0),text:"a")
+    ]
+    for edit in invalid {
+        let result = history.replace(edit,shown:retained.surface,editor:&editor,draft:&draft)
+        check(result == nil && editor == beforeRejected,"protected, attachment or invalid input leaves the document intact")
+    }
+    let repeated = Edit(range:NSRange(location:1,length:1),text:"")
+    check(Edit.committed(from:"哈哈哈",to:"哈哈",proposed:repeated) == repeated,
+          "native replacement range wins when the same characters have different styles")
+    let candidate = Edit.committed(from:"甲🦊乙",to:"甲中文乙",proposed:.init(range:NSRange(location:1,length:1),text:"zh"))
+    check(candidate == Edit(range:NSRange(location:1,length:2),text:"中文") &&
+          Edit.committed(from:"同文",to:"同文",proposed:nil) == nil,
+          "the committed IME candidate replaces complete graphemes and cancelled composition does nothing")
+    var mixed = VideoNoteText(text:"")
+    mixed.setSegments([.init(text:"哈",formats:[.bold]),.init(text:"哈",formats:[.italic]),
+                       .init(text:"哈",formats:[.underline])])
+    let replaced = mixed.replacing(NSRange(location:1,length:1),with:"你好")
+    check(replaced?.segments.map(\.text) == ["哈","你好","哈"] &&
+          replaced?.segments[1].formats == [.italic],
+          "replacing the middle repeated word preserves both surrounding runs and the chosen typing style")
+    var fresh = VideoNoteDocument(title:"新建",blocks:[.text(.init(text:""))])
+    var source = VideoNoteDraftState(fresh)
+    var typing = Surface.History()
+    let inserted = typing.replace(.init(range:NSRange(location:0,length:0),text:"首段\n第二段"),
+                                  shown:Surface(fresh),editor:&fresh,draft:&source)
+    check(inserted?.surface.string == "首段\n第二段" && fresh.blocks.count == 1 && source.origins == [nil],
+          "the native editor can type into the original empty body without adding a phantom operation")
+    let cut = typing.replace(.init(range:NSRange(location:0,length:"首段\n第二段".utf16.count),text:""),
+                             shown:Surface(fresh),editor:&fresh,draft:&source)
+    check(cut?.surface.string.isEmpty == true && !VideoNoteEditor.hasBody(fresh) && source.origins == [nil],
+          "cutting all text keeps an editable blank row without a cloud write")
+    _ = typing.restore(&fresh,draft:&source,redo:false)
+    check(VideoNoteCodec.plainText(fresh) == "首段\n第二段" && typing.canRedo(fresh),
+          "undo after a full cut restores the complete multiline body")
+}
+try checkContinuousNote667()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

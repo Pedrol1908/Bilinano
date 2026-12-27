@@ -122,6 +122,40 @@ struct VideoNoteText: Equatable, Sendable {
         else { return nil }
         return (left,right)
     }
+
+    // A native change carries an exact UTF-16 range, even when several
+    // identical words have different styles. Splice at that range instead
+    // of looking for a matching string in the paragraph.
+    func replacing(_ range:NSRange,with replacement:String) -> VideoNoteText? {
+        guard range.location >= 0,range.length >= 0,range.location <= text.utf16.count,
+              range.length <= text.utf16.count-range.location,Range(range,in:text) != nil else { return nil }
+        let lower = range.location,upper = NSMaxRange(range)
+        var prefix:[Run] = [],suffix:[Run] = []
+        var selected:Set<VideoNoteStyles.Format>?
+        var start = 0
+        for part in segments {
+            let value = part.text as NSString
+            let end = start+value.length
+            if lower > start {
+                prefix.append(.init(text:value.substring(to:min(end,lower)-start),formats:part.formats))
+            }
+            if lower < end,upper > start,selected == nil { selected = part.formats }
+            if upper < end {
+                suffix.append(.init(text:value.substring(from:max(start,upper)-start),formats:part.formats))
+            }
+            start = end
+        }
+        if !replacement.isEmpty {
+            let nearby = prefix.last?.formats ?? suffix.first?.formats
+            let typing:Set<VideoNoteStyles.Format> = selected ?? nearby ?? segments.first?.formats ?? []
+            prefix.append(.init(text:replacement,formats:typing))
+        }
+        var result = self
+        result.setSegments(prefix+suffix)
+        guard result.text.utf8.elementsEqual((text as NSString).replacingCharacters(in:range,with:replacement).utf8)
+        else { return nil }
+        return result
+    }
 }
 
 struct VideoNoteQuote: Equatable, Sendable { var text:String }

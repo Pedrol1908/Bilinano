@@ -234,8 +234,8 @@ struct VideoNoteSheet: View {
                     } else {
                         Section {
                             TextField("标题", text: titleBinding)
-                            Button("选区格式与时间点",systemImage:"textformat.size") { openFormatting() }
-                                .accessibilityHint("可跨段设置格式，或在光标和选区末尾插入时间点")
+                            Button("连续编辑与格式",systemImage:"textformat.size") { openFormatting() }
+                                .accessibilityHint("可跨段输入、粘贴和替换文字，在光标或选区末尾插入时间点")
                                 .accessibilityIdentifier("note-range-format")
                             ForEach(editor.lines(cloud:edits.origins)) { line in
                                 if line.indices.count > 1 {
@@ -843,8 +843,16 @@ struct VideoNoteSheet: View {
         }
     }
 }
-// VideoNoteEditorToolbar. The selection surface is read-only with respect
-// to characters. Native editing remains in the original paragraph fields.
+// VideoNoteEditorField and VideoNoteEditorToolbar use the same document
+// for typing, selection, format changes, clipboard and timestamp insertion.
+@MainActor private final class NoteSelectionKeyboard {
+    weak var view:UITextView?
+    func finish() {
+        guard let view else { return }
+        if view.markedTextRange != nil { view.unmarkText() }
+        view.resignFirstResponder()
+    }
+}
 private struct NoteSelectionEditor:View {
     @Binding var editor:VideoNoteDocument
     @Binding var draft:VideoNoteDraftState
@@ -854,6 +862,8 @@ private struct NoteSelectionEditor:View {
     @Environment(\.dismiss) private var dismiss
     @State private var range = NSRange(location:0,length:0)
     @State private var warning:String?
+    @State private var composing = false
+    @State private var keyboard = NoteSelectionKeyboard()
 
     static func preview(_ row:VideoNoteText) -> AttributedString {
         var result = AttributedString()
@@ -882,12 +892,12 @@ private struct NoteSelectionEditor:View {
         return result
     }
     private func restore(redo:Bool) {
-        guard active(),let prior = history.restore(&editor,draft:&draft,redo:redo) else { return }
+        guard active(),!composing,let prior = history.restore(&editor,draft:&draft,redo:redo) else { return }
         warning = nil
         range = prior
     }
     private func insert(_ shown:VideoNoteSelection) {
-        guard active(),shown.source == editor.blocks else { return }
+        guard active(),!composing,shown.source == editor.blocks else { return }
         guard let stamp = currentTime() else {
             warning = "当前播放位置不可用，请稍后重试。"
             return
@@ -899,6 +909,17 @@ private struct NoteSelectionEditor:View {
         warning = nil
         range = next
     }
+    private func replace(_ edit:VideoNoteSelection.Edit,_ shown:VideoNoteSelection) -> VideoNoteSelection.Replacement? {
+        guard active(),editor.blocks == shown.source else { return nil }
+        guard let result = history.replace(edit,shown:shown,editor:&editor,draft:&draft) else {
+            warning = edit.text.contains("\u{fffc}") ? "请粘贴文字，笔记正文不支持附件。" :
+                "这里的引用或时间点是独立片段，请在段落编辑中修改。"
+            return nil
+        }
+        range = result.cursor
+        warning = result.protected ? "已替换选中的正文，保留了引用和时间点。" : nil
+        return result
+    }
     var body:some View {
         let shown = VideoNoteSelection(editor)
         let enabled = shown.active(range)
@@ -906,21 +927,25 @@ private struct NoteSelectionEditor:View {
         return NavigationStack {
             VStack(alignment:.leading,spacing:10) {
                 HStack {
-                    Text(count == 0 ? "轻点定位光标，长按选择正文" : "已选中 \(count) 个正文片段")
+                    Text(count == 0 ? "轻点输入，长按选择或粘贴" : "已选中 \(count) 个正文片段")
                         .font(.subheadline).foregroundStyle(.secondary)
                     Spacer()
                     Button("全选") {
-                        guard active() else { return }
+                        guard active(),!composing else { return }
                         range = NSRange(location:0,length:shown.string.utf16.count)
-                    }
+                    }.disabled(composing)
+                    Button("收起键盘",systemImage:"keyboard.chevron.compact.down") { keyboard.finish() }
+                        .labelStyle(.iconOnly)
                 }.padding(.horizontal)
-                NoteSelectionSurface(shown:shown,selection:$range)
+                NoteSelectionSurface(shown:shown,selection:$range,composing:$composing,keyboard:keyboard,
+                                     active:active,commit:replace)
                     .accessibilityIdentifier("note-selectable-body")
                 if let warning {
                     Text(warning).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
                 }
                 Button(range.length == 0 ? "在光标处插入当前时间点" : "在选区末尾插入当前时间点",
                        systemImage:"clock.badge.plus") { insert(shown) }
+                    .disabled(composing)
                     .padding(.horizontal)
                     .accessibilityIdentifier("note-range-timestamp")
                 Divider()
@@ -929,127 +954,163 @@ private struct NoteSelectionEditor:View {
                         ForEach(VideoNoteStyles.Format.allCases,id:\.self) { format in
                             let selected = enabled?.contains(format) == true
                             Button {
-                                guard active() else { return }
+                                guard active(),!composing else { return }
                                 history.toggle(format,range:range,shown:shown,editor:&editor)
                             } label: {
                                 Image(systemName:format.icon).frame(width:44,height:44)
                                     .background(selected ? Color.accentColor.opacity(0.18) : Color.clear,
                                                 in:.rect(cornerRadius:9))
                             }
-                            .disabled(enabled == nil)
+                            .disabled(enabled == nil || composing)
                             .accessibilityLabel(format.rawValue)
                             .accessibilityValue(selected ? "已启用" : "未全部启用")
                             .accessibilityIdentifier("note-range-"+format.icon)
                         }
                     }
                 }.padding(.horizontal)
-                Text("项目符号作用于选中的整行。引用和时间点保持原样。")
+                Text("粘贴采用当前位置的样式。跨段替换保留引用和时间点。")
                     .font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal).padding(.bottom,8)
             }
-            .navigationTitle("选区与时间点").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("连续编辑").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement:.topBarLeading) {
                     Button("撤销",systemImage:"arrow.uturn.backward") { restore(redo:false) }
-                        .disabled(!history.canUndo(editor))
+                        .keyboardShortcut("z",modifiers:.command)
+                        .disabled(composing || !history.canUndo(editor))
                         .accessibilityIdentifier("note-range-undo")
                     Button("重做",systemImage:"arrow.uturn.forward") { restore(redo:true) }
-                        .disabled(!history.canRedo(editor))
+                        .keyboardShortcut("z",modifiers:[.command,.shift])
+                        .disabled(composing || !history.canRedo(editor))
                         .accessibilityIdentifier("note-range-redo")
                 }
-                ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) { Button("完成") { keyboard.finish(); dismiss() } }
             }
-        }.presentationDetents([.large])
+        }.presentationDetents([.large]).interactiveDismissDisabled(composing)
     }
 }
 
 private struct NoteSelectionSurface:UIViewRepresentable {
     let shown:VideoNoteSelection
     @Binding var selection:NSRange
+    @Binding var composing:Bool
+    let keyboard:NoteSelectionKeyboard
+    let active:() -> Bool
+    let commit:(VideoNoteSelection.Edit,VideoNoteSelection) -> VideoNoteSelection.Replacement?
     @Environment(\.dynamicTypeSize) private var typeSize
-    @MainActor final class Coordinator:NSObject,UITextViewDelegate,UIGestureRecognizerDelegate {
-        var binding:Binding<NSRange>
+    @MainActor final class Coordinator:NSObject,UITextViewDelegate {
+        var owner:NoteSelectionSurface
+        var surface:VideoNoteSelection
+        var proposed:VideoNoteSelection.Edit?
         var rendering = false
         var blocks:[VideoNoteBlock]?
         var size:DynamicTypeSize?
-        private let caret = UIView()
-        init(_ binding:Binding<NSRange>) { self.binding = binding }
-        func attach(_ view:UITextView) {
-            caret.isUserInteractionEnabled = false
-            caret.accessibilityElementsHidden = true
-            view.addSubview(caret)
-            let tap = UITapGestureRecognizer(target:self,action:#selector(placeCursor(_:)))
-            tap.cancelsTouchesInView = false
-            tap.delegate = self
-            view.addGestureRecognizer(tap)
+        init(_ owner:NoteSelectionSurface) {
+            self.owner = owner
+            surface = owner.shown
         }
-        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool {
-            otherGestureRecognizer is UITapGestureRecognizer
+        func textView(_ textView:UITextView,shouldChangeTextIn range:NSRange,replacementText text:String) -> Bool {
+            guard !rendering,owner.active() else { return false }
+            proposed = .init(range:range,text:text)
+            return true
         }
-        @objc private func placeCursor(_ tap:UITapGestureRecognizer) {
-            guard !rendering,tap.state == .ended,let view = tap.view as? UITextView,
-                  let position = view.closestPosition(to:tap.location(in:view)) else { return }
-            let index = view.offset(from:view.beginningOfDocument,to:position)
-            guard index >= 0,index <= view.textStorage.length else { return }
-            let next = NSRange(location:index,length:0)
-            view.selectedRange = next
-            if binding.wrappedValue != next { binding.wrappedValue = next }
-            align(view)
+        private func pending(_ view:UITextView) -> Bool {
+            let marked = view.markedTextRange != nil
+            if owner.composing != marked { owner.composing = marked }
+            return marked
         }
-        func align(_ view:UITextView) {
-            let selection = view.selectedRange
-            guard selection.length == 0,selection.location >= 0,selection.location <= view.textStorage.length,
-                  let point = view.position(from:view.beginningOfDocument,offset:selection.location) else {
-                caret.isHidden = true
-                return
+        func textViewDidChange(_ textView:UITextView) {
+            guard !rendering,!pending(textView) else { return }
+            defer { proposed = nil }
+            guard let edit = VideoNoteSelection.Edit.committed(from:surface.string,to:textView.textStorage.string,
+                                                                proposed:proposed) else { return }
+            if let applied = owner.commit(edit,surface) {
+                surface = applied.surface
+                present(textView,selection:applied.cursor)
+            } else {
+                // A protected marker or stale account never gets written
+                // back as user text, even during paste or autocorrection.
+                present(textView,selection:owner.selection)
             }
-            let rect = view.caretRect(for:point)
-            guard !rect.isNull,!rect.isInfinite,rect.height > 0 else { caret.isHidden = true; return }
-            caret.isHidden = false
-            caret.backgroundColor = view.tintColor
-            caret.frame = CGRect(x:rect.minX,y:rect.minY,width:2,height:rect.height)
         }
         func textViewDidChangeSelection(_ textView:UITextView) {
+            guard !rendering else { return }
+            let finishing = owner.composing
+            guard !pending(textView) else { return }
+            if !textView.textStorage.string.utf8.elementsEqual(surface.string.utf8) {
+                if finishing { textViewDidChange(textView) }
+                return
+            }
             let next = textView.selectedRange
-            guard !rendering,next.location != NSNotFound,binding.wrappedValue != next else { return }
-            align(textView)
-            binding.wrappedValue = next
+            guard next.location != NSNotFound,owner.selection != next else { return }
+            owner.selection = next
+        }
+        func textViewDidEndEditing(_ textView:UITextView) {
+            if !rendering { textViewDidChange(textView) }
+        }
+        func present(_ view:UITextView,selection:NSRange) {
+            guard !rendering,view.markedTextRange == nil else { return }
+            rendering = true
+            defer { rendering = false }
+            let storage = view.textStorage
+            let same = storage.string.utf8.elementsEqual(surface.string.utf8)
+            if !same || blocks != surface.source || size != owner.typeSize {
+                let value = NoteSelectionSurface.rendered(surface)
+                if same {
+                    // Leave the system's typed string and cursor intact.
+                    // Only restore model attributes after the IME commits.
+                    storage.beginEditing()
+                    value.enumerateAttributes(in:NSRange(location:0,length:value.length),options:[]) { fields,span,_ in
+                        storage.setAttributes(fields,range:span)
+                    }
+                    storage.endEditing()
+                } else {
+                    storage.setAttributedString(value)
+                }
+                blocks = surface.source
+                size = owner.typeSize
+            }
+            if selection.location >= 0,selection.location <= storage.length,
+               selection.length >= 0,selection.length <= storage.length-selection.location,
+               view.selectedRange != selection {
+                view.selectedRange = selection
+                view.scrollRangeToVisible(selection)
+            }
         }
     }
-    func makeCoordinator() -> Coordinator { Coordinator($selection) }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context:Context) -> UITextView {
         let view = UITextView()
-        view.isEditable = false
+        view.isEditable = true
         view.isSelectable = true
+        // Use UIKit's own copy, cut and paste menu. Do not fetch the system
+        // pasteboard in advance or import arbitrary attachment attributes.
+        view.allowsEditingTextAttributes = false
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.font = .preferredFont(forTextStyle:.body)
+        view.alwaysBounceVertical = true
+        view.keyboardDismissMode = .interactive
         view.backgroundColor = .clear
         view.delegate = context.coordinator
         view.textContainerInset = .init(top:12,left:12,bottom:16,right:12)
         view.adjustsFontForContentSizeCategory = true
-        context.coordinator.attach(view)
+        keyboard.view = view
         return view
     }
     func updateUIView(_ view:UITextView,context:Context) {
         let state = context.coordinator
-        state.binding = $selection
-        state.rendering = true
-        defer { state.rendering = false }
-        if state.blocks != shown.source || state.size != typeSize {
-            let prior = view.contentOffset
-            view.textStorage.setAttributedString(rendered())
-            state.blocks = shown.source
-            state.size = typeSize
-            view.setContentOffset(prior,animated:false)
-        }
-        if selection.location >= 0,selection.location <= view.textStorage.length,
-           selection.length >= 0,selection.length <= view.textStorage.length-selection.location,
-           view.selectedRange != selection {
-            view.selectedRange = selection
-            view.scrollRangeToVisible(selection)
-        }
-        state.align(view)
+        state.owner = self
+        guard view.markedTextRange == nil,!composing else { return }
+        state.surface = shown
+        state.present(view,selection:selection)
     }
-    private func rendered() -> NSAttributedString {
+    static func dismantleUIView(_ view:UITextView,coordinator:Coordinator) {
+        if coordinator.owner.keyboard.view === view { coordinator.owner.keyboard.view = nil }
+        view.delegate = nil
+    }
+    private static func rendered(_ shown:VideoNoteSelection) -> NSAttributedString {
         let base = UIFont.preferredFont(forTextStyle:.body)
         let result = NSMutableAttributedString(string:shown.string,attributes:[
             .font:base,.foregroundColor:UIColor.label
