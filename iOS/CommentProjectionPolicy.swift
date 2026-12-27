@@ -128,6 +128,36 @@ enum CommentHitPolicy {
 }
 
 enum CommentProjectionPolicy {
+    // ContentFilterProjection.mapLatest and ReplyPreviewState.projectedSeed.
+    // A supplement can enter the raw model before its display projection is
+    // ready. While waiting, keep only unchanged, previously displayed sources.
+    // Parent-page and dialog evidence alone never grants display permission.
+    struct Coverage {
+        private struct Key:Hashable {
+            let root,id:String
+            init(_ row:CommentContent) { root = row.rootID; id = row.replyID }
+        }
+        private var accepted:[Key:CommentContent] = [:]
+        init(rows:[CommentContent] = [],visits:[CommentHitPolicy.Visit] = []) {
+            for visit in visits where rows.indices.contains(visit.index) {
+                let row = rows[visit.index]
+                guard (Int(row.replyID) ?? 0) > 0 else { continue }
+                let key = Key(row)
+                if accepted[key] == nil { accepted[key] = row }
+            }
+        }
+        func includes(_ row:CommentContent) -> Bool { accepted[Key(row)] == row }
+    }
+
+    // The comment-rep extension consumes text as well as ids. Replacing a
+    // reply in place must invalidate its timestamp label and lottery fold.
+    struct SummaryRow:Equatable {
+        let id,body:String
+        static func source(_ rows:[Remark]) -> [Self] {
+            rows.prefix(250).map { Self(id:$0.id,body:String($0.text.prefix(1500))) }
+        }
+    }
+
     struct Options:Codable,Equatable,Sendable {
         var ai = true
         var hide = false

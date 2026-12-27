@@ -505,6 +505,8 @@ ports["Discussion.swift ReplyThreadPolicy.swift ReplyThreadView.swift VideoComme
 ports["DashPolicy.swift Network.swift Transport.swift PlayerSurface.swift PlaybackUI.swift PortraitChrome.swift FullscreenTools.swift"] = "VideoPlaybackUseCase QualitySelectionPolicy VideoPlaybackViewModel VideoPlaybackPolicies VideoRepository VideoLoadPolicy"
 ports["Transport.swift MiniPlayer.swift MiniPlayerPolicy.swift"] = "MainActivity MiniPlayerManager MiniPlayerOverlay PlayerPipEntryAction"
 ports["VideoPartSwitchPolicy.swift Transport.swift PlaybackUI.swift EpisodePanel.swift FullscreenTools.swift Network.swift"] = "VideoPlaybackViewModel VideoDetailSessionPolicy PlaybackRequest VideoPlaybackUseCase NextContinuationPreheater VideoRepository"
+ports["PortraitChrome.swift ShortVideo.swift DanmakuComposerPolicy.swift PlayerTools.swift"] = "PortraitVideoPager PortraitPlayerChrome DanmakuSendDialog DanmakuComposerPolicy"
+ports["CommentBlockPolicy.swift CommentProjectionPolicy.swift Discussion.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift"] = "ContentFilterProjection CommentContentProjection VideoCommentViewModel ReplyPreviewState"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -512,6 +514,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CommentBlockPolicy.swift CommentProjectionPolicy.swift Discussion.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift": ["ContentFilterProjectionTest"],
+    "PortraitChrome.swift ShortVideo.swift DanmakuComposerPolicy.swift PlayerTools.swift": ["PortraitVideoPagerPolicyTest", "DanmakuComposerPolicyTest"],
     "VideoPartSwitchPolicy.swift Transport.swift PlaybackUI.swift EpisodePanel.swift FullscreenTools.swift Network.swift": ["VideoLoadRequestPolicyTest", "PlaybackRequestPolicyTest", "NextContinuationPreheaterTest"],
     "Transport.swift MiniPlayer.swift MiniPlayerPolicy.swift": ["MiniPlayerOverlayShellPolicyTest", "PlayerPipEntryActionTest"],
     "DashPolicy.swift Network.swift Transport.swift PlayerSurface.swift PlaybackUI.swift PortraitChrome.swift FullscreenTools.swift": ["VideoPlaybackUseCaseQualitySwitchTest", "QualitySelectionPolicyTest", "VideoLoadPolicyTest", "PlaybackCooldownManagerTest"],

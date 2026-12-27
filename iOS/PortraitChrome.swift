@@ -1,6 +1,28 @@
 // GPL-3.0 · PortraitPlayerChrome, PortraitVideoPager, PortraitDetailSheet.
 // The outer pager owns taps, lock/zoom feedback, the bottom timeline and navigation.
 import SwiftUI
+import AVKit
+import AVFAudio
+
+// Match the presenting pager's scene. Other foreground scenes must never
+// grant permission to resume playback on this page.
+private struct PortraitComposerWindow:UIViewRepresentable {
+    @MainActor final class Reference {
+        weak var view:UIView?
+        var active:String? {
+            guard let scene = view?.window?.windowScene,scene.activationState == .foregroundActive else { return nil }
+            return scene.session.persistentIdentifier
+        }
+    }
+    let reference:Reference
+    func makeUIView(context:Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        reference.view = view
+        return view
+    }
+    func updateUIView(_ view:UIView,context:Context) { reference.view = view }
+}
 
 private struct PortraitChromeTitle:View {
     let title:String
@@ -38,7 +60,9 @@ struct PortraitChrome<ProgressEntries:View>:View {
     let engine:Transport
     let item:Media
     @Binding var visible:Bool
-    @Binding var modal:Bool
+    @Binding var modalID:UUID?
+    @Binding var portraitComposer:DanmakuComposerPolicy.PortraitSession<PortraitPageOwner>
+    private var modal:Bool { modalID != nil }
     let enabled:Bool
     let supplement:() -> PortraitPageOwner?
     let episodeLabel:String?
@@ -60,8 +84,10 @@ struct PortraitChrome<ProgressEntries:View>:View {
     @AppStorage("danmaku") private var bullets = true
     @AppStorage("rateOptions") private var rates = ""
     @State private var openPanel:Panel?
-    @State private var portraitDraft:DanmakuComposerPolicy.Saved?
-    @State private var ownsSheet = false
+    @State private var presentation:Panel?
+    @State private var editorPause = DanmakuComposerPolicy.NativePause()
+    @State private var editorWindow = PortraitComposerWindow.Reference()
+    @AppStorage("privateMode") private var privateMode = false
     @State private var reload:UInt = 0
     @State private var warning:String?
 
@@ -74,6 +100,8 @@ struct PortraitChrome<ProgressEntries:View>:View {
         let scope:HistoryScope
         let loan:UUID?
         let composer:DanmakuComposerPolicy.Visit?
+        let page:PortraitPageOwner?
+        let initial:DanmakuComposerPolicy.Draft?
     }
     private struct Load:Equatable {
         let owner:PortraitPageOwner
@@ -115,39 +143,104 @@ struct PortraitChrome<ProgressEntries:View>:View {
         }
     }
     private func owns(_ panel:Panel) -> Bool {
-        !library.privacy.locked && panel.scope == library.historyScope &&
+        modalID == panel.id && presentation?.id == panel.id && !library.privacy.locked && panel.scope == library.historyScope &&
         panel.loan == engine.portraitLoan?.id &&
         panel.media.key == source?.key && panel.captions == engine.subtitles.identity &&
         !engine.inPictureInPicture && !engine.requestingPicture
     }
+    private var composerPage:PortraitPageOwner? {
+        guard !privateMode,!UserDefaults.standard.bool(forKey:"privateMode"),!library.showLogin,
+              !engine.controlsLocked,!engine.storySwitching,engine.storyPrompt == nil,
+              !engine.dlna.busy,!engine.usingProjection,!engine.offline,engine.ready,
+              let source,let page = supplement(),page.slot == item.key,page.key == source.key,
+              page.aid == source.aid,page.cid == source.cid,page.bv == source.bv,
+              page.loan == engine.portraitLoan?.id,page.scope == library.historyScope,
+              page.scope.primary > 0,page.scope.primary == library.account?.id,
+              let current = engine.player.currentItem,page.item == ObjectIdentifier(current),
+              page.pair != nil,page.pair == engine.logPair else { return nil }
+        return page
+    }
+    private func ownsEditor(_ panel:Panel) -> Bool {
+        guard openPanel?.id == panel.id,owns(panel),let visit = panel.composer,
+              let page = composerPage,page == panel.page else { return false }
+        return portraitComposer.owns(visit,page:page)
+    }
+    private var outputs:[String] {
+        let ports = AVAudioSession.sharedInstance().currentRoute.outputs
+        guard ports.allSatisfy({ !$0.uid.isEmpty && $0.portType != .airPlay }) else { return [] }
+        return ports.map { $0.portType.rawValue + "|" + $0.uid }.sorted()
+    }
+    private func playback(_ panel:Panel) -> PlaybackLifetimePolicy.Identity? {
+        guard owns(panel),phase == .active,let window = editorWindow.active,library.sleepFinished == nil,
+              let editor = panel.composer,let page = composerPage,page == panel.page,let pair = page.pair,
+              !engine.captionSeekPending,engine.dragPreview == nil,!engine.heldRate.pressing,
+              engine.player.currentItem?.status == .readyToPlay else { return nil }
+        return .init(media:page.key,scope:page.scope,player:editor.source.session,pair:pair,
+                     detail:panel.id,route:engine.outputRevision,window:window,seek:engine.seekRevision,
+                     deadline:engine.countdown,afterCurrent:engine.afterCurrent)
+    }
+    private func beginEditing(_ panel:Panel) {
+        guard let editor = panel.composer else { return }
+        editorPause = .init()
+        let player = engine.player
+        let moving = player.timeControlStatus == .playing && player.rate > 0
+        if editorPause.begin(editor,identity:playback(panel),outputs:outputs,playing:moving,
+                             requested:engine.tapPlaybackIntent,position:player.currentTime().seconds,
+                             duration:engine.duration,portrait:true) {
+            engine.pause()
+            editorPause.paused(engine.currentInlineCommand)
+        }
+    }
     private func open(_ tool:Tool) {
-        guard interactive,openPanel == nil,let media = source else { return }
+        guard interactive,openPanel == nil,presentation == nil,let media = source else { return }
         var composer:DanmakuComposerPolicy.Visit?
+        var owner:PortraitPageOwner?
+        var initial:DanmakuComposerPolicy.Draft?
         if tool == .send {
-            guard !engine.offline,media.episodeHidesBullets != true,media.aid > 0,media.cid > 0 else { return }
+            guard !privateMode,!engine.offline,media.episodeHidesBullets != true,media.aid > 0,media.cid > 0 else { return }
             guard let user = library.account?.id else { library.showLogin = true; return }
-            guard let target = engine.postingTarget(for:media,user:user),
+            guard let page = composerPage,let target = engine.postingTarget(for:media,user:user),
                   target.scope?.accepts(library.historyScope,loggedIn:user) == true else {
                 warning = engine.bulletSendingRestriction ?? "当前分 P 暂时无法发送弹幕"
                 return
             }
-            composer = .init(source:target,portrait:true)
+            let editor = DanmakuComposerPolicy.Visit(source:target,portrait:true)
+            guard let draft = portraitComposer.open(editor,bv:media.bv,page:page) else { return }
+            composer = editor
+            initial = draft
+            owner = page
         }
         let value = Panel(tool:tool,media:media,captions:engine.subtitles.identity,
-                          scope:library.historyScope,loan:engine.portraitLoan?.id,composer:composer)
-        ownsSheet = true
-        modal = true
+                          scope:library.historyScope,loan:engine.portraitLoan?.id,composer:composer,
+                          page:owner,initial:initial)
+        presentation = value
+        modalID = value.id
         openPanel = value
+        beginEditing(value)
     }
-    private func forgetDraft() {
+    private func invalidatePanel() {
         openPanel = nil
         warning = nil
-        portraitDraft = nil
+        editorPause.discard()
+        if let editor = presentation?.composer { portraitComposer.cancel(editor) }
     }
-    private func endSheet() {
-        guard ownsSheet else { return }
-        ownsSheet = false
-        modal = false
+    private func endSheet(resume:Bool) {
+        guard let panel = presentation else { return }
+        defer {
+            if modalID == panel.id { modalID = nil }
+            presentation = nil
+            editorPause.discard()
+        }
+        guard let editor = panel.composer else { return }
+        portraitComposer.cancel(editor)
+        guard resume,owns(panel) else { return }
+        let player = engine.player
+        let stopped = !engine.playing && !engine.buffering && !engine.toggleWillPause &&
+            player.timeControlStatus == .paused && player.rate == 0 && !AVAudioSession.sharedInstance().isOtherAudioPlaying
+        if editorPause.finish(editor,identity:playback(panel),command:engine.currentInlineCommand,outputs:outputs,
+                              position:player.currentTime().seconds,duration:engine.duration,stopped:stopped) {
+            engine.play()
+        }
     }
     @ViewBuilder private func sheet(_ panel:Panel) -> some View {
         PrivacyGate {
@@ -158,13 +251,17 @@ struct PortraitChrome<ProgressEntries:View>:View {
                         if owns(panel) { reload &+= 1 }
                     }
                 case .send:
-                    if let visit = panel.composer {
+                    if let visit = panel.composer,ownsEditor(panel) {
                         SendBullet(item:panel.media,engine:engine,visit:visit,
-                            restored:portraitDraft?.restore(for:visit.source),changed:{ draft in
-                                guard openPanel?.id == panel.id,owns(panel) else { return }
-                                portraitDraft = .init(source:visit.source,draft:draft)
-                            },finish:{ _ in
-                                guard openPanel?.id == panel.id else { return }
+                            restored:panel.initial,ownsEditor:{ ownsEditor(panel) },changed:{ draft in
+                                guard ownsEditor(panel) else { return }
+                                portraitComposer.change(draft,for:visit,page:composerPage)
+                            },finish:{ delivered in
+                                guard ownsEditor(panel) else { return }
+                                if delivered {
+                                    guard portraitComposer.delivered(visit,page:composerPage) else { return }
+                                    engine.showFeedback(.message("发送成功","checkmark.circle"))
+                                }
                                 openPanel = nil
                             }).id(visit.id)
                     }
@@ -375,8 +472,11 @@ struct PortraitChrome<ProgressEntries:View>:View {
                         if !bullets { engine.invalidateBulletTouch() }
                     }
                     .accessibilityValue(bullets ? "已开启" : "已关闭")
-                    if !engine.offline,media.aid > 0,media.cid > 0 {
-                        icon("square.and.pencil",name:"发送弹幕") { open(.send) }
+                    if !privateMode,!engine.offline,media.aid > 0,media.cid > 0 {
+                        let continuing = library.account.flatMap { engine.postingTarget(for:media,user:$0.id) }
+                            .map { portraitComposer.hasText($0,bv:media.bv) } ?? false
+                        icon("square.and.pencil",name:continuing ? "继续编辑弹幕" : "发送弹幕",active:continuing) { open(.send) }
+                            .accessibilityIdentifier("player_send_danmaku")
                     }
                 }
                 icon(subtitleOn ? "captions.bubble.fill" : "captions.bubble",name:"字幕与语言",active:subtitleOn) {
@@ -418,13 +518,18 @@ struct PortraitChrome<ProgressEntries:View>:View {
         .allowsHitTesting(visible && accessible)
         .accessibilityHidden(!visible || !accessible)
         .task(id:captionLoad) { [request = captionLoad] in await load(request) }
-        .sheet(item:$openPanel,onDismiss:endSheet) { panel in sheet(panel) }
-        .onChange(of:source?.key) { forgetDraft() }
-        .onChange(of:engine.subtitles.identity) { forgetDraft() }
-        .onChange(of:library.historyScope) { forgetDraft() }
-        .onChange(of:library.privacy.locked) { if library.privacy.locked { forgetDraft() } }
-        .onChange(of:engine.inPictureInPicture) { if engine.inPictureInPicture { openPanel = nil } }
-        .onDisappear { openPanel = nil; endSheet() }
+        .background { PortraitComposerWindow(reference:editorWindow).allowsHitTesting(false) }
+        .sheet(item:$openPanel,onDismiss:{ endSheet(resume:true) }) { panel in sheet(panel) }
+        .onChange(of:source?.key) { invalidatePanel() }
+        .onChange(of:engine.subtitles.identity) { invalidatePanel() }
+        .onChange(of:library.historyScope) { invalidatePanel() }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { invalidatePanel() } }
+        .onChange(of:engine.inPictureInPicture) { if engine.inPictureInPicture { invalidatePanel() } }
+        .onChange(of:openPanel.map { $0.tool == .send ? ownsEditor($0) : owns($0) }) { _,valid in
+            if valid == false { invalidatePanel() }
+        }
+        .onChange(of:phase) { if phase != .active { editorPause.discard() } }
+        .onDisappear { invalidatePanel(); endSheet(resume:false) }
         .problem($warning)
     }
 }

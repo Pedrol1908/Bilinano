@@ -13,6 +13,7 @@ struct VideoCommentSearch:View {
     @State private var scope = Search.Scope.all
     @State private var sort = Search.Sort.likes
     @State private var selection:Search.Match?
+    @State private var editingRules = false
     @State private var failed = false
     @State private var retry = 0
     @State private var generation:UUID?
@@ -48,53 +49,64 @@ struct VideoCommentSearch:View {
     }
     private struct Publication {
         let id = UUID()
-        let owner:Owner
-        let requests:Int
+        let input:ProjectionInput
+        let rows:Search
         let filter:LocalCommentFilter
     }
     private var published:Publication? {
-        guard available,let publication,publication.owner == owner,publication.requests == data.requests else { return nil }
+        guard available,let publication,publication.input.owner == owner,
+              selection != nil || publication.input.revision == page.confirmed.revision else { return nil }
         return publication
     }
     private struct Work:Equatable {
         let enabled:Bool
         let retry:Int
-        let owner:Owner
+        let page:ObjectIdentifier
+        let scope:HistoryScope
     }
+    private var work:Work {
+        Work(enabled:active,retry:retry,page:ObjectIdentifier(page),scope:library.historyScope)
+    }
+    private struct ProjectionInput:Equatable {
+        let owner:Owner
+        let requests:Int
+        let revision:UInt
+    }
+    private var projectionInput:ProjectionInput? {
+        active ? ProjectionInput(owner:owner,requests:data.requests,revision:page.confirmed.revision) : nil
+    }
+    // VideoCommentViewModel.fullSearchReplies + contentFiltered(mapLatest).
+    // Reading a cursor and reprojecting the accepted rows are independent.
+    // A rule edit must not cancel and reissue an in-flight network request.
     // Keep the previous, fully filtered snapshot on screen while the next
     // page is analyzed. Never expose an unclassified row to copy or BPX.
-    private func publish(_ candidate:Search,for expected:Owner,tag:UUID) async -> Bool {
-        guard !Task.isCancelled,generation == tag,active,expected == owner else { return false }
+    private func publish(_ input:ProjectionInput?) async {
+        guard let input,!Task.isCancelled,input == projectionInput,publication?.input != input else { return }
+        let candidate = data
+        let expected = input.owner
         var filter = LocalCommentFilter(LocalCommentRules.read(expected.rules))
         let options = filter.rules.detection
         if options.active {
-            filter.projection = await worker.project(candidate.detectionRows,options:options,creator:expected.creator,
+            let evidence = candidate.detectionRows(confirmed:page.confirmed)
+            filter.projection = await worker.project(evidence,options:options,creator:expected.creator,
                                                      viewer:expected.viewer,session:expected.scope.session)
         }
-        guard !Task.isCancelled,generation == tag,active,expected == owner else { return false }
-        data = candidate
-        publication = Publication(owner:expected,requests:candidate.requests,filter:filter)
-        return true
+        guard !Task.isCancelled,input == projectionInput else { return }
+        publication = Publication(input:input,rows:candidate,filter:filter)
     }
-    private func load() async {
-        guard active,!Task.isCancelled else { return }
+    private func load(_ expected:Work) async {
+        guard expected.enabled,expected == work,!Task.isCancelled else { return }
         let tag = UUID()
-        let expected = owner
         generation = tag
         defer { if generation == tag { generation = nil } }
-        if published == nil {
-            guard await publish(data,for:expected,tag:tag) else { return }
-        }
-        while !failed,active,!Task.isCancelled,generation == tag,expected == owner,let request = data.next {
+        while !failed,!Task.isCancelled,generation == tag,expected == work,let request = data.next {
             do {
                 let raw = try await Service.shared.searchCommentPage(page.subject,scope:page.session,request:request)
-                guard generation == tag,active,!Task.isCancelled,expected == owner else { return }
-                var candidate = data
-                candidate.accept(raw,for:request)
-                guard await publish(candidate,for:expected,tag:tag) else { return }
+                guard generation == tag,!Task.isCancelled,expected == work else { return }
+                data.accept(raw,for:request)
                 await Task.yield()
             } catch {
-                if !Task.isCancelled,active,generation == tag,expected == owner { failed = true }
+                if !Task.isCancelled,generation == tag,expected == work { failed = true }
                 return
             }
         }
@@ -128,11 +140,11 @@ struct VideoCommentSearch:View {
         let range = scope
         let order = sort
         let valid = {
-            active && published?.id == snapshot.id && query == text && scope == range && sort == order &&
+            active && !editingRules && published?.id == snapshot.id && query == text && scope == range && sort == order &&
                 !page.confirmed.deleted(hit.root.id) && !page.confirmed.deleted(hit.id)
         }
         return CommentExcerpt(row:hit.row,parent:hit.child == nil ? nil : hit.root,
-                              filter:snapshot.filter,subject:page.subject,scope:snapshot.owner.scope,
+                              filter:snapshot.filter,subject:page.subject,scope:snapshot.input.owner.scope,
                               recordable:!text.trimmed.isEmpty,current:valid) {
             BpxReplyMenuHost(item:hit.row,allowed:valid()) { choice in
                 resultButton(hit,choice:choice,valid:valid)
@@ -192,14 +204,21 @@ struct VideoCommentSearch:View {
             if query.trimmed.isEmpty {
                 ContentUnavailableView("输入正文或作者昵称",systemImage:"text.magnifyingglass")
             } else if let snapshot = published {
-                let hits = data.results(query,scope:scope,sort:sort,mid:creator,filter:snapshot.filter,
+                let hits = snapshot.rows.results(query,scope:scope,sort:sort,mid:creator,filter:snapshot.filter,
                                         confirmed:page.confirmed)
                 List {
+                    if snapshot.input != projectionInput,active {
+                        Label("正在更新匹配结果",systemImage:"arrow.triangle.2.circlepath").font(.caption)
+                    }
                     Section("匹配 \(hits.count) 条") {
                         ForEach(hits) { hit in result(hit,snapshot:snapshot) }
                     }
                 }.listStyle(.plain).scrollDismissesKeyboard(.interactively)
-                .overlay { if hits.isEmpty { Text("当前范围暂无匹配结果").foregroundStyle(.secondary) } }
+                .overlay {
+                    if hits.isEmpty,snapshot.input == projectionInput {
+                        Text("当前范围暂无匹配结果").foregroundStyle(.secondary)
+                    }
+                }
             } else { ProgressView("正在整理评论") }
         }.padding(.horizontal,14)
     }
@@ -233,16 +252,33 @@ struct VideoCommentSearch:View {
         }
     }
     var body:some View {
+        let request = work
+        let input = projectionInput
         NavigationStack {
             Group {
                 if available { results }
             }
             .navigationTitle("搜索本视频评论")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { dismiss() } }
+            .toolbar {
+                ToolbarItem(placement:.topBarLeading) {
+                    Button("评论屏蔽",systemImage:"line.3.horizontal.decrease.circle") {
+                        if active { editingRules = true }
+                    }.disabled(!active).accessibilityIdentifier("video-comment-search-rules")
+                }
+                ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } }
+            }
             .searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),prompt:"搜索正文或作者")
             .sheet(item:$selection) { hit in detail(hit) }
-            .task(id:Work(enabled:active,retry:retry,owner:owner)) { await load() }
+            .sheet(isPresented:$editingRules) {
+                NavigationStack {
+                    CommentBlockSettings().toolbar {
+                        ToolbarItem(placement:.confirmationAction) { Button("完成") { editingRules = false } }
+                    }
+                }
+            }
+            .task(id:request) { await load(request) }
+            .task(id:input) { await publish(input) }
         }
         .presentationDetents([.large])
         .onChange(of:rules) { selection = nil }
@@ -251,11 +287,12 @@ struct VideoCommentSearch:View {
                 self.selection = nil
             }
         }
-        .onChange(of:library.historyScope) { dismiss() }
-        .onChange(of:hidden) { if hidden { dismiss() } }
+        .onChange(of:library.historyScope) { editingRules = false; dismiss() }
+        .onChange(of:hidden) { if hidden { editingRules = false; dismiss() } }
         .onChange(of:library.privacy.locked || library.showLogin) {
             if library.privacy.locked || library.showLogin {
                 generation = nil
+                editingRules = false
                 selection = nil
                 publication = nil
                 dismiss()

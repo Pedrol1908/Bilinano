@@ -365,6 +365,9 @@ struct SendBullet: View {
     var visit:Composer.Visit? = nil
     var nativeVisit:FullscreenMenu.Visit? = nil
     var restored:Composer.Draft? = nil
+    // A portrait pager can replace the AVPlayerItem without changing CID.
+    // Check again before accepting either the response or a posting refusal.
+    var ownsEditor:(() -> Bool)? = nil
     var changed:((Composer.Draft) -> Void)? = nil
     var finish:((Bool) -> Void)? = nil
     @Environment(\.scenePhase) private var scenePhase
@@ -387,6 +390,7 @@ struct SendBullet: View {
             engine.source?.key == item.key
     }
     private var current:BulletWindow.Source? {
+        guard ownsEditor?() != false else { return nil }
         if let nativeVisit {
             guard engine.nativeToolVisit == nativeVisit,!privateMode,engine.nativeToolOwner === library else { return nil }
         }

@@ -781,12 +781,26 @@ struct Discussion: View {
         let count:Int
         let epoch:ObjectIdentifier
         let revision:Int
+        let total:Int
+        let seed:[CommentContent]
+        // Equality includes the server sample. Keep dictionary lookup cheap
+        // without hashing every message, mention and media field on every row.
+        func hash(into hasher:inout Hasher) {
+            hasher.combine(subject)
+            hasher.combine(root)
+            hasher.combine(scope)
+            hasher.combine(sort)
+            hasher.combine(count)
+            hasher.combine(epoch)
+            hasher.combine(revision)
+            hasher.combine(total)
+        }
     }
     private var previewRevision:Int { videoPage?.previewRevision ?? Int(truncatingIfNeeded:confirmed.revision) }
     private func previewKey(_ row:Remark) -> PreviewKey {
         PreviewKey(subject:subject,root:row.id,scope:library.historyScope,sort:sort,
             count:CommentPreview.target(limit:previewLimit,total:row.replies,existing:row.previews.count),
-            epoch:ObjectIdentifier(page),revision:previewRevision)
+            epoch:ObjectIdentifier(page),revision:previewRevision,total:row.replies,seed:row.snippets)
     }
     private func loadPreview(_ item:Remark,key:PreviewKey) async {
         guard root == nil,previewVisible,canAct,!library.privacy.locked,item.previews.count < key.count,previews[key] == nil,
@@ -817,7 +831,14 @@ struct Discussion: View {
     @State private var showRules = false
     @State private var keyword: String?
     @State private var showKeyword = false
-    @State private var enhancedIDs: [String] = []
+    private struct SummaryInput:Equatable {
+        let list:ListKey
+        let rules:LocalCommentRules
+        let creator,viewer:Int
+        let privacy:Bool
+        let rows:[CommentProjectionPolicy.SummaryRow]
+    }
+    @State private var enhancedInput:SummaryInput?
     @State private var pins: [Wire] = []
     @State private var hiddenIDs = Set<String>()
     @State private var expanded = false
@@ -1236,14 +1257,23 @@ struct Discussion: View {
         let rows:[CommentContent]
         let visits:[CommentHitPolicy.Visit]
         let privacy:Bool
+        func sharesRules(with other:Self) -> Bool {
+            key == other.key && rules == other.rules && privacy == other.privacy &&
+                creator == other.creator && viewer == other.viewer
+        }
     }
     private struct Projected {
         let input:ProjectionInput
         let result:Projection.Result
+        let coverage:Projection.Coverage
     }
     @State private var detector:Projection.Worker?
     @State private var projected:Projected?
-    @State private var revealedComments = Set<String>()
+    private struct Disclosure:Equatable {
+        let content:CommentContent
+        let label:String
+    }
+    @State private var revealedComments:[String:Disclosure] = [:]
     @State private var historyEntry:HistoryScope?
     @State private var privateReplyIDs = Set<String>()
 
@@ -1271,7 +1301,7 @@ struct Discussion: View {
             }
         }
         for item in items {
-            append(item,under:root?.id,including:root == nil ? previews[previewKey(item)] : nil)
+            append(item,under:root?.id,including:root == nil && previewVisible ? previews[previewKey(item)] : nil)
         }
         if let visit = dialogVisit {
             for item in visit.local { append(item,under:root?.id,evidenceOnly:true) }
@@ -1322,32 +1352,36 @@ struct Discussion: View {
             }
             hits = await worker.hits(input.rows,visits:visits,object:object,rules:input.rules,result:result)
         }
-        guard !Task.isCancelled,input.key == listKey,input.creator == commentCreator,
-              input.viewer == (library.account?.id ?? 0),canAct,!library.privacy.locked,
-              input.privacy == privateComments,input.rules == LocalCommentRules.read(commentRules) else { return }
+        guard !Task.isCancelled,input == detectionInput(displayedRows,rules:LocalCommentRules.read(commentRules)) else { return }
         if let ticket,mayRecord(input) { history.publish(hits,for:ticket,library:library) }
-        projected = Projected(input:input,result:result)
-        revealedComments.formIntersection(input.rows.compactMap {
-            result.decision($0).label == nil ? nil : $0.replyID
-        })
+        let coverage = Projection.Coverage(rows:input.rows,visits:input.visits)
+        projected = Projected(input:input,result:result,coverage:coverage)
+        revealedComments = revealedComments.filter { id,disclosure in
+            let content = disclosure.content
+            return coverage.includes(content.enclosing(id == root?.id ? nil : root?.id)) &&
+                result.decision(content,root:id == root?.id).label == disclosure.label
+        }
     }
     private func displayFilter(_ rules:LocalCommentRules,input:ProjectionInput?) -> LocalCommentFilter {
         var filter = LocalCommentFilter(rules)
         guard let input else { return filter }
-        if let projected,projected.input.key == input.key,projected.input.options == input.options,
-           projected.input.creator == input.creator,projected.input.viewer == input.viewer {
+        guard input.options.active else { return filter }
+        if let projected,projected.input.sharesRules(with:input) {
             filter.projection = projected.result
+            if input != projected.input { filter.pending = projected.coverage }
         } else {
-            filter.projection = Projection.Result(options:input.options,exempt:[input.creator,input.viewer])
+            filter.pending = Projection.Coverage()
         }
         return filter
     }
     @ViewBuilder private func foldable<Content:View>(_ item:Remark,filter:LocalCommentFilter,
                                                    root:Bool = false,@ViewBuilder content:() -> Content) -> some View {
         if let label = filter.projection?.decision(item.content,root:root).label {
-            let open = revealedComments.contains(item.id)
+            let disclosure = Disclosure(content:item.content,label:label)
+            let open = revealedComments[item.id] == disclosure
             Button {
-                if !revealedComments.insert(item.id).inserted { revealedComments.remove(item.id) }
+                guard canAct,filter.rules == LocalCommentRules.read(commentRules) else { return }
+                revealedComments[item.id] = open ? nil : disclosure
             } label: {
                 Label(label + (open ? " · 收起" : " · 展开"),systemImage:open ? "chevron.up" : "chevron.down")
                     .font(.footnote).foregroundStyle(.secondary).frame(minHeight:36)
@@ -1429,13 +1463,17 @@ struct Discussion: View {
         let combined = displayedRows
         let detection = detectionInput(combined,rules:rules)
         let filter = displayFilter(rules,input:detection)
-        let visible = combined.filter { !filter.blocks($0.content) }
-        let canSummarize = rep && root == nil && (detection == nil || projected?.input == detection)
+        let ready = filter.pending == nil ? combined : combined.filter { filter.classified($0.content,under:root?.id) }
+        let visible = ready.filter { !filter.blocks($0.content) }
+        let canSummarize = rep && root == nil && canAct && !library.privacy.locked && !library.showLogin &&
+            (detection == nil || projected?.input == detection)
         let summaries = canSummarize ? visible.filter { filter.projection?.decision($0.content).label == nil } : []
-        let ids = summaries.map(\.id)
-        let hidden = combined.count - visible.count
+        let summary = summaries.isEmpty ? nil : SummaryInput(list:listKey,rules:rules,creator:commentCreator,
+            viewer:library.account?.id ?? 0,privacy:privateComments,rows:Projection.SummaryRow.source(summaries))
+        let enhanced = summary != nil && summary == enhancedInput
+        let hidden = ready.count - visible.count
         let retained = retainedTarget
-        let shown = visible.filter { $0.id != retained?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }
+        let shown = visible.filter { $0.id != retained?.id && (!enhanced || expanded || !hiddenIDs.contains($0.id)) }
         let classified = detection == nil || projected?.input == detection
         let pending = location.state == .ready && classified ? entryKey : nil
         let continuation = location.continuation
@@ -1451,7 +1489,9 @@ struct Discussion: View {
         LazyVStack(alignment: .leading, spacing: 16) {
             if let root,dialogVisit == nil {
                 Group {
-                    if filter.blocks(root.content,root:true) {
+                    if !filter.classified(root.content) {
+                        ProgressView("正在更新楼层显示")
+                    } else if filter.blocks(root.content,root:true) {
                         placeholder
                     } else {
                         foldable(root,filter:filter,root:true) {
@@ -1506,25 +1546,31 @@ struct Discussion: View {
             }
             else if privateComments { Text("无痕模式下仅显示本地已有的对话").font(.footnote).foregroundStyle(.secondary) }
             else if inputDisabled { Text("此对话已关闭回复").font(.footnote).foregroundStyle(.secondary) }
-            if let retained { targetPreview(retained,filter:filter) }
+            if let retained,filter.classified(retained.content,under:root?.id) { targetPreview(retained,filter:filter) }
             else if location.canResume,let key = entryKey,location.matches(key,sort:sort),
                     classified,shown.contains(where:{ $0.id == key.id }) {
                 // An in-flight page may have supplied the real row after a drag.
                 // Offer an explicit jump without drawing a second copy of it.
                 resumeLocation(key)
             }
-            if rep && enhancedIDs == ids && !pins.isEmpty, let seek {
+            if enhanced,!pins.isEmpty,let seek {
                 GroupBox("热评指路速览") {
                     ForEach(pins.indices,id:\.self) { idx in
                         let second = max(0,pins[idx]["timeSec"].int)
-                        Button { seek(Double(second)) } label: {
+                        Button {
+                            guard let summary,summary == enhancedInput,summary.list == listKey,canAct,
+                                  summary.rules == LocalCommentRules.read(commentRules) else { return }
+                            seek(Double(second))
+                        } label: {
                             HStack { Text(Format.clock(second)).monospacedDigit(); Text(pins[idx]["label"].text).lineLimit(1); Spacer() }
                         }.font(.subheadline)
                     }
                 }
             }
-            if rep && enhancedIDs == ids && !hiddenIDs.isEmpty {
-                Button(expanded ? "收起抽奖评论" : "展开 \(hiddenIDs.count) 条折叠评论") { expanded.toggle() }.font(.caption)
+            if enhanced && !hiddenIDs.isEmpty {
+                Button(expanded ? "收起抽奖评论" : "展开 \(hiddenIDs.count) 条折叠评论") {
+                    if summary == enhancedInput { expanded.toggle() }
+                }.font(.caption)
             }
             if videoActions,root == nil,dialogVisit == nil,highlighted == nil,canAct,!privateComments,
                !library.privacy.locked,!picture,combined.isEmpty,page.busy,!page.started,page.error == nil,
@@ -1539,6 +1585,9 @@ struct Discussion: View {
                 ForEach(Array(shown.enumerated()),id:\.element.id) { index,item in
                     measuredComment(item,index:index,filter:filter).id(item.id)
                 }
+            }
+            if ready.count < combined.count || (retained != nil && filter.pending != nil) {
+                ProgressView("正在更新评论显示").frame(maxWidth:.infinity)
             }
             if !page.items.isEmpty || (combined.isEmpty && (root != nil || pageHeader?.card == nil)) || page.more != nil || page.error != nil || page.busy {
                 if videoActions,dialogVisit == nil,!page.started,!page.busy,page.error == nil {
@@ -1592,6 +1641,9 @@ struct Discussion: View {
         }
         .task(id:detection) { await refreshDetection(detection) }
         .onChange(of:listKey) { pageReading = nil; revealedComments.removeAll() }
+        .onChange(of:previewRevision) { _,revision in
+            previews = previews.filter { $0.key.revision == revision }
+        }
         .task(id:listKey) {
             let entry = entryKey
             let sameEntry = entry != nil && location.key == entry
@@ -1619,14 +1671,17 @@ struct Discussion: View {
                 if let initialRun { await locate(initialRun,cursor:cursor) }
             }
         }
-        .task(id:ids) {
-            pins = []; hiddenIDs = []; expanded = false; enhancedIDs = []
-            guard rep,root == nil,!summaries.isEmpty else { return }
-            let items = summaries.prefix(250).map { ["rpid":$0.id,"content":String($0.text.prefix(1500))] }
-            if let result = try? await ScriptRuntime.cookbook("comment-rep",handler:"enhanceComments",input:["comments":items]), !Task.isCancelled {
+        .task(id:summary) {
+            guard !Task.isCancelled else { return }
+            pins = []; hiddenIDs = []; expanded = false; enhancedInput = nil
+            guard let summary else { return }
+            let items = summary.rows.map { ["rpid":$0.id,"content":$0.body] }
+            if let result = try? await ScriptRuntime.cookbook("comment-rep",handler:"enhanceComments",input:["comments":items]),
+               !Task.isCancelled,rep,summary.list == listKey,summary.privacy == privateComments,
+               summary.rules == LocalCommentRules.read(commentRules),canAct,!library.privacy.locked,!library.showLogin {
                 pins = result["pinnedCard"]["timestamps"].list
-                hiddenIDs = Set(result["foldRpids"].list.map(\.text))
-                enhancedIDs = ids
+                hiddenIDs = Set(result["foldRpids"].list.map(\.text)).intersection(summary.rows.map(\.id))
+                enhancedInput = summary
             }
         }
         .sheet(isPresented:$searchingComments) {
@@ -1902,7 +1957,9 @@ struct Discussion: View {
                                  choice:Binding<BpxRowChoice?>?) -> some View {
         let key = previewKey(item)
         let available = previews[key] ?? item.previews
-        let snippets = available.map(\.content).filter { !filter.blocks($0) }.prefix(previewVisible ? key.count : 0)
+        let snippets = available.map(\.content).filter {
+            filter.classified($0,under:item.id) && !filter.blocks($0)
+        }.prefix(previewVisible ? key.count : 0)
         return HStack(alignment: .top, spacing: 10) {
             if let profile = Media.author(item.mid, item.name, item.face) {
                 NavigationLink(value: profile) {

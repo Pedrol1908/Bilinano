@@ -300,7 +300,9 @@ struct StoryFeed: View {
     @AppStorage(PlaybackQualityMode.saverKey) private var qualitySaver = 0
     @State private var manipulating = false
     @State private var chromeVisible = true
-    @State private var chromeModal = false
+    @State private var chromeModalID:UUID?
+    @State private var portraitComposer = DanmakuComposerPolicy.PortraitSession<PortraitPageOwner>()
+    private var chromeModal:Bool { chromeModalID != nil }
     @State private var engagementModal = false
     @State private var comments:PortraitCommentVisit?
     @State private var authorPreview:UPPreviewVisit?
@@ -539,9 +541,13 @@ struct StoryFeed: View {
         .onChange(of:seriesKey) { enrich() }
         .onChange(of:expandCollections) { if expandCollections { enrich() } }
         .onChange(of:library.privacy.locked) {
-            if library.privacy.locked { choosing = false; choice = nil; cancelFocus(); resetPortraitInput() }
+            if library.privacy.locked {
+                portraitComposer = .init()
+                choosing = false; choice = nil; cancelFocus(); resetPortraitInput()
+            }
             else { refreshID = UUID(); enrich() }
         }
+        .onChange(of:privateMode) { portraitComposer = .init() }
         .sheet(isPresented:$showIntroduction,onDismiss:finishIntroduction) {
             if let visit = introVisit {
                 PortraitDetailSheet(visit:visit,engine:player,current:{
@@ -629,6 +635,7 @@ struct StoryFeed: View {
         }
         .onChange(of:library.ready) { if library.ready { prepare() } }
         .onChange(of:library.historyScope) {
+            portraitComposer = .init()
             shownDetail = nil
             detail = nil
             pendingDetail = nil
@@ -981,6 +988,8 @@ struct StoryFeed: View {
         !portraitLocked && !player.portraitClean && (chromeVisible || voiceOver || player.error != nil)
     }
     private func resetPortraitInput() {
+        chromeModalID = nil
+        portraitComposer.leavePage()
         chapterVisit = nil
         hiddenHeatPart = nil
         guard ownsPlayer else { return }
@@ -1183,7 +1192,8 @@ struct StoryFeed: View {
                       let item = player.source else { return }
                 sharing = PortraitShareVisit(source:item,engine:player,scope:library.historyScope,slot:row.key)
             }) { follow,dislike in
-            PortraitChrome(engine:player,item:row,visible:$chromeVisible,modal:$chromeModal,
+            PortraitChrome(engine:player,item:row,visible:$chromeVisible,modalID:$chromeModalID,
+                portraitComposer:$portraitComposer,
                 enabled:eligible,supplement:{ supplementOwner },
                 episodeLabel:episodeTitle,playbackValue:playbackValue(row),toggle:{
                     guard acceptsPortrait,pager.committed == row.key else { return }
@@ -1353,6 +1363,7 @@ struct StoryFeed: View {
         // re-seeds the same committed slot during this presentation.
         if !borrowed { player.stop() }
         player.portraitPager = true
+        portraitComposer = .init()
         resetPortraitInput()
         request = nil
         pager = PortraitSwitchPolicy()

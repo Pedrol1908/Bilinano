@@ -157,6 +157,10 @@ struct LocalCommentFilter {
     private static let builtins: Set<String> = ["[doge]","[笑哭]","[妙啊]"]
     let rules:LocalCommentRules
     var projection:CommentProjectionPolicy.Result?
+    var pending:CommentProjectionPolicy.Coverage?
+    func classified(_ row:CommentContent,under parent:String? = nil) -> Bool {
+        pending?.includes(row.enclosing(parent)) ?? true
+    }
     private var authors = Set<Int>()
     private var exact = Set<String>()
     private var names = Set<String>()

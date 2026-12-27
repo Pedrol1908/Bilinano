@@ -145,12 +145,15 @@ struct VideoCommentSearchPolicy {
     // Score every accepted reply in its own thread before applying query,
     // scope or sort. A narrower search cannot remove identifying evidence.
     var detectionRows:[CommentContent] {
+        detectionRows(confirmed:nil)
+    }
+    func detectionRows(confirmed:CommentWritePolicy?) -> [CommentContent] {
         var rows = [CommentContent]()
         rows.reserveCapacity(count)
         for id in order {
-            guard let root = roots[id] else { continue }
+            guard let root = roots[id],confirmed?.deleted(id) != true else { continue }
             rows.append(root.content)
-            for child in ids[id] ?? [] {
+            for child in ids[id] ?? [] where confirmed?.deleted(child) != true {
                 if let row = children[child] { rows.append(row.content.enclosing(id)) }
             }
         }

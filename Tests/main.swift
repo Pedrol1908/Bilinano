@@ -18968,5 +18968,122 @@ private func checkPartSwitch701() {
 }
 checkPartSwitch701()
 
+private func checkPortraitComposer701() {
+    typealias P = DanmakuComposerPolicy
+    let scope = HistoryScope(primary:73)
+    let bv = "BV1xx411c7mD"
+    func editor(_ cid:Int,_ account:HistoryScope) -> P.Visit {
+        .init(source:.init(session:UUID(),key:bv+"-"+String(cid),cid:cid,offline:false,aid:42,scope:account),
+              portrait:true)
+    }
+    let a = editor(5,scope),b = editor(6,scope)
+    let itemA = UUID(),itemB = UUID(),replacement = UUID()
+    let first = P.Draft(text:"第一分 P",color:0x66CCFF,size:18,mode:4,attention:true)
+    let second = P.Draft(text:"第二分 P",color:0xFF7204,size:25,mode:5)
+    var memory = P.PortraitSession<UUID>()
+    check(memory.open(a,bv:bv,page:itemA) == P.Draft() &&
+          memory.open(b,bv:bv,page:itemB) == nil,"竖屏首次发送默认白色滚动 25，不能重复弹窗")
+    check(memory.change(first,for:a,page:itemA) && memory.hasText(a.source,bv:bv),
+          "竖屏保留未发送的文字、关注按钮和发送选项")
+    check(!memory.owns(a,page:replacement) && !memory.delivered(a,page:replacement) &&
+          !memory.change(second,for:a,page:nil),"同一 CID 更换媒体项后拒绝旧回执、草稿和本地回显")
+    memory.leavePage()
+    check(!memory.owns(a,page:itemA) && memory.open(b,bv:bv,page:itemB) == P.Draft(),
+          "离开已提交页后取消原发送权限，新分 P 不继承样式或文字")
+    check(memory.change(second,for:b,page:itemB) && !memory.delivered(a,page:itemA) &&
+          !memory.change(first,for:a,page:itemA),"上一分 P 的迟到成功或输入回调不清空当前分 P")
+    memory.cancel(a)
+    check(memory.owns(b,page:itemB) && memory.delivered(b,page:itemB) && !memory.delivered(b,page:itemB),
+          "旧面板退出不关闭新面板，成功回执只能接受一次")
+    let bAgain = editor(6,scope)
+    check(memory.open(bAgain,bv:bv,page:UUID()) == second.sentInPager &&
+          !memory.hasText(bAgain.source,bv:bv),"发送成功后该分 P 保留字号位置与颜色，清空正文和关注状态")
+    memory.cancel(bAgain)
+    let aAgain = editor(5,scope)
+    check(memory.open(aAgain,bv:bv,page:replacement) == first && !memory.owns(a,page:itemA),
+          "滑回原 BV 与 CID 恢复同账号草稿，不重新授权旧播放器")
+    check(!memory.change(.init(text:String(repeating:"🍊",count:51)),for:aAgain,page:replacement) &&
+          memory.delivered(aAgain,page:replacement),"超长输入不能改写草稿，有效关注回执可以结算")
+    let next = editor(5,scope)
+    check(memory.open(next,bv:bv,page:itemA) == first.sentInPager,"关注按钮发送后不会在新草稿中默认打开")
+    let fresh = editor(5,HistoryScope(primary:74))
+    check(memory.open(fresh,bv:bv,page:itemA) == P.Draft() &&
+          !memory.owns(next,page:itemA) && !memory.delivered(next,page:itemA),"换号后同页同 CID 仍须重新起草")
+    memory.cancel(fresh)
+    check(memory.open(.init(source:a.source),bv:bv,page:itemA) == nil &&
+          memory.open(a,bv:"",page:itemA) == nil,"普通横屏和未解析视频不能使用竖屏草稿")
+    let command = InlinePauseOwner(key:a.source.key,command:4)
+    let identity = PlaybackLifetimePolicy.Identity(media:a.source.key,scope:scope,player:a.source.session,
+            pair:UUID(),detail:itemA,route:UUID(),window:"竖屏",seek:4,deadline:nil,afterCurrent:false)
+    var claim = P.NativePause()
+    check(claim.begin(a,identity:identity,outputs:["headset"],playing:true,requested:true,position:30,
+                      duration:180,portrait:true),"竖屏发送仅暂停本页正在播放的视频")
+    claim.paused(command)
+    check(claim.finish(a,identity:identity,command:command,outputs:["headset"],position:30,duration:180,stopped:true) &&
+          !claim.finish(a,identity:identity,command:command,outputs:["headset"],position:30,duration:180,stopped:true),
+          "取消和完成的重复关闭事件只归还一次暂停")
+    var stale = P.NativePause()
+    _ = stale.begin(a,identity:identity,outputs:["headset"],playing:true,requested:true,position:30,duration:180,portrait:true)
+    stale.paused(command)
+    check(!stale.finish(a,identity:nil,command:command,outputs:["headset"],position:30,duration:180,stopped:true),
+          "退出当前页、换播放器或退后台后，不恢复旧竖屏面板的播放")
+}
+checkPortraitComposer701()
+
+// ContentFilterProjection.mapLatest, CommentContentProjection, ReplyPreviewState
+// and VideoCommentViewModel.fullSearchReplies (BiliPai 701).
+private func checkCommentRuleRefresh701() throws {
+    typealias Projection = CommentProjectionPolicy
+    let scope = HistoryScope(primary:42)
+    let subject = Subject(id:"99",type:1)
+    let sample:[String:Any] = ["rpid":32,"mid":201,"oid":99,"type":1,"content":["message":"目标预览"]]
+    let base:[String:Any] = ["rpid":31,"mid":101,"oid":99,"type":1,"count":2,"replies":[sample],
+                             "content":["message":"目标正文 01:30"]]
+    var edited = base
+    edited["content"] = ["message":"目标正文 02:40"]
+    guard let root = Remark(Wire(base)),let replacement = Remark(Wire(edited)),
+          let child = root.searchChildren.first else { throw Failure("评论规则重算样本创建失败") }
+    let supplement = CommentContent(Wire(["rpid":33,"mid":301,"oid":99,"content":["message":"后补正文"]]))
+    var rules = LocalCommentRules()
+    var loading = LocalCommentFilter(rules)
+    loading.pending = Projection.Coverage()
+    check(!loading.classified(root.content) && !loading.classified(child.content,under:"31"),
+          "a rule change cannot flash unscored comments or snippets")
+    let visits:[CommentHitPolicy.Visit] = [.init(index:0),.init(index:1,previewOf:0)]
+    let evidence = [root.content,child.content.enclosing(root.id),supplement.enclosing(root.id)]
+    loading.pending = Projection.Coverage(rows:evidence,visits:visits)
+    check(loading.classified(root.content) && loading.classified(child.content,under:"31") &&
+          !loading.classified(child.content,under:"41"),"the previous approved preview is local to its own root")
+    check(!loading.classified(replacement.content) && !loading.classified(supplement,under:"31"),
+          "a same-id edit and evidence-only supplement cannot borrow a preceding display decision")
+    check(Projection.SummaryRow.source([root]) != Projection.SummaryRow.source([replacement]) &&
+          Projection.SummaryRow.source(Array(repeating:root,count:255)).count == 250,
+          "timestamp and lottery results depend on the text actually sent to comment-rep")
+    rules.detection.set(.confirm,for:301)
+    rules.detection.hide = true
+    var complete = LocalCommentFilter(rules)
+    complete.projection = Projection.project(evidence,options:rules.detection,creator:42,viewer:42)
+    check(complete.classified(supplement,under:"31") && complete.blocks(supplement),
+          "an accepted supplement still respects the latest marked-author hide rule")
+    let search = VideoCommentSearchPolicy(seed:[root])
+    let before = search.next
+    guard let edit = rules.add(.keyword,"预览") else { throw Failure("搜索规则样本创建失败") }
+    let narrowed = search.results("目标",scope:.all,sort:.likes,mid:0,filter:LocalCommentFilter(rules))
+    check(narrowed.map(\.id) == ["31"] && search.requests == 0 && search.next == before,
+          "changing rules filters the accepted search page without consuming a cursor")
+    check(rules.undo(edit) && search.results("目标",scope:.all,sort:.likes,mid:0,
+          filter:LocalCommentFilter(rules)).count == 2 && search.next == before,
+          "undo restores the raw search child without refetching the floor")
+    var writes = CommentWritePolicy(subject:subject,scope:scope)
+    _ = writes.record(.removed(child.id),under:root)
+    check(search.detectionRows(confirmed:writes).map(\.replyID) == ["31"] &&
+          search.detectionRows.count == 2,"a deleted child no longer contributes to search detector evidence")
+    var hiddenFloor = CommentWritePolicy(subject:subject,scope:scope)
+    _ = hiddenFloor.record(.removed(root.id),under:nil)
+    check(search.detectionRows(confirmed:hiddenFloor).isEmpty,
+          "a removed main row drops every nested search sample from the next projection")
+}
+try checkCommentRuleRefresh701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

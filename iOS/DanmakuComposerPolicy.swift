@@ -106,6 +106,63 @@ enum DanmakuComposerPolicy {
             pause.discard()
         }
     }
+    // PortraitVideoPager remembers styles and unsent input per BV and CID.
+    // A revisit may restore that text, but never the previous editor or its
+    // in-flight request. Only the committed page owns a send.
+    struct PortraitSession<Page:Equatable> {
+        private struct Key:Hashable {
+            let bv:String
+            let aid,cid:Int
+        }
+        private struct Active {
+            let editor:Visit
+            let page:Page
+            let key:Key
+        }
+        private var scope:HistoryScope?
+        private var entries:[Key:Draft] = [:]
+        private var active:Active?
+        private static func key(_ source:BulletWindow.Source,bv:String) -> Key? {
+            guard !source.offline,!source.key.isEmpty,!bv.trimmed.isEmpty,source.aid > 0,source.cid > 0,
+                  let scope = source.scope,scope.primary > 0 else { return nil }
+            return .init(bv:bv,aid:source.aid,cid:source.cid)
+        }
+        func hasText(_ source:BulletWindow.Source,bv:String) -> Bool {
+            guard scope == source.scope,let key = Self.key(source,bv:bv) else { return false }
+            return entries[key]?.text.trimmed.isEmpty == false
+        }
+        mutating func open(_ editor:Visit,bv:String,page:Page) -> Draft? {
+            guard editor.portrait,let key = Self.key(editor.source,bv:bv) else { return nil }
+            if scope != editor.source.scope { self = Self(); scope = editor.source.scope }
+            guard active == nil else { return nil }
+            active = .init(editor:editor,page:page,key:key)
+            return entries[key] ?? Draft()
+        }
+        func owns(_ editor:Visit,page:Page?) -> Bool {
+            guard let active else { return false }
+            return editor == active.editor && page == active.page && editor.source.scope == scope
+        }
+        @discardableResult mutating func change(_ draft:Draft,for editor:Visit,page:Page?) -> Bool {
+            guard owns(editor,page:page),let active,DanmakuComposerPolicy.accepts(draft.text) else { return false }
+            let style = SendStyle(draft)
+            let normalized = style.restore(.init(source:editor.source,draft:draft),for:editor.source)
+            entries[active.key] = normalized == Draft() ? nil : normalized
+            return true
+        }
+        @discardableResult mutating func delivered(_ editor:Visit,page:Page?) -> Bool {
+            guard owns(editor,page:page),let active else { return false }
+            if let draft = entries[active.key] {
+                let next = draft.sentInPager
+                entries[active.key] = next == Draft() ? nil : next
+            }
+            self.active = nil
+            return true
+        }
+        mutating func cancel(_ editor:Visit) {
+            if active?.editor == editor { active = nil }
+        }
+        mutating func leavePage() { active = nil }
+    }
     // showDanmakuSendDialog pauses only a player that was actually playing.
     // A subsequent play/pause, replacement player, route or seek takes priority
     // over hideDanmakuSendDialog. A +1 request is not a composer visit.
@@ -117,11 +174,11 @@ enum DanmakuComposerPolicy {
         private var command:InlinePauseOwner?
         private var lifetime = PlaybackLifetimePolicy()
         mutating func begin(_ composer:Visit,identity:Identity?,outputs:[String],playing:Bool,
-                            requested:Bool,position:Double,duration:Double) -> Bool {
+                            requested:Bool,position:Double,duration:Double,portrait:Bool = false) -> Bool {
             guard !appeared else { return false }
             appeared = true
             let source = composer.source
-            guard playing,requested,!composer.portrait,!source.offline,source.cid > 0,source.aid > 0,
+            guard playing,requested,composer.portrait == portrait,!source.offline,source.cid > 0,source.aid > 0,
                   let identity,identity.scope.primary > 0,identity.scope == source.scope,
                   identity.media == source.key,identity.player == source.session,!outputs.isEmpty else { return false }
             lifetime.suspend(identity,seconds:position,duration:duration)
