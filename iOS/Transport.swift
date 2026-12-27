@@ -4691,7 +4691,7 @@ private final class StereoTap {
             }
             if let step {
                 applySponsorMute()
-                if let row = step.skip { seekPastSponsor(row) }
+                if let row = step.skip { seekPastSponsor(row,fromPlayback:true) }
                 if sponsorMarker != step.marker { sponsorMarker = step.marker }
             }
         }
@@ -5904,6 +5904,39 @@ private final class StereoTap {
         }
     }
 
+    func changeSponsorCategory(_ row:SponsorSegment,to category:String,for expected:SponsorDraftTarget?,
+                               settings:SponsorBlockConfig) {
+        guard let expected,draftTarget == expected,let item = source,sponsorSegments.contains(row),
+              settings.enabled,settings == sponsorConfig,settings == SponsorBlock.config(),
+              SponsorSegmentInfo(row:row,behavior:settings.behavior(row)).categories(offline:offline)
+                .contains(where:{ $0.key == category }) else { return }
+        let length = duration
+        Task { [weak self] in
+            guard let self,self.draftTarget == expected,self.sponsorConfig == settings,
+                  settings == SponsorBlock.config(),self.sponsorSegments.contains(row) else { return }
+            if row.local {
+                guard settings.localEnabled else { return }
+                do {
+                    try await SponsorStore.shared.edit { store,now in
+                        try store.correct(row,category:category,item:item,duration:length,now:now)
+                    }
+                    guard self.draftTarget == expected,self.sponsorConfig == settings else { return }
+                    self.refreshSponsor()
+                    self.notice = "已更新本地片段类别"
+                } catch { if self.draftTarget == expected { self.notice = error.localizedDescription } }
+            } else {
+                guard settings.canReadServer(offline:self.offline),
+                      let body = SponsorBlockClient.voteBody(userID:settings.userID,segmentID:row.uuid,
+                                                            voteType:nil,category:category) else { return }
+                let base = row.server ?? settings.activeServer
+                self.notice = "正在提交类别建议"
+                let ok = await SponsorBlockClient.vote(base:base,body:body)
+                guard self.draftTarget == expected,self.sponsorConfig == settings else { return }
+                self.notice = ok ? "已提交类别建议" : "类别建议提交失败"
+            }
+        }
+    }
+
     func voteSponsor(_ up: Bool, row: SponsorSegment? = nil) {
         guard let marker = row ?? sponsorMarker, sponsorSegments.contains(marker),
               let item = source, let target = draftTarget else { return }
@@ -6015,9 +6048,22 @@ private final class StereoTap {
         sponsorCursor.consume(marker,behavior:sponsorConfig.behavior(marker))
         seekPastSponsor(marker)
     }
-    private func seekPastSponsor(_ marker:SponsorSegment) {
+    func jumpToSponsor(_ row:SponsorSegment,for expected:SponsorDraftTarget?) -> Bool {
+        guard let expected,expected == draftTarget,sponsorSegments.contains(row),ready,!busy,!live,
+              previewOwner == nil,!storySwitching,!usingProjection,!dlna.active,storyPrompt == nil,
+              let jump = SponsorSegmentInfo(row:row,behavior:sponsorConfig.behavior(row)).jump else { return false }
+        switch jump {
+        case .locate:seek(row.start)
+        case .skip:
+            if row.end < clock { sponsorCursor.seek(row.end,rows:sponsorSegments) }
+            sponsorCursor.consume(row,behavior:sponsorConfig.behavior(row))
+            seekPastSponsor(row)
+        }
+        return true
+    }
+    private func seekPastSponsor(_ marker:SponsorSegment,fromPlayback:Bool = false) {
         sponsorMarker = nil
-        let automatic = sponsorConfig.behavior(marker) == .automatic
+        let automatic = fromPlayback && sponsorConfig.behavior(marker) == .automatic
         sponsorCursor.relocate(marker.end,afterAutomaticSkipAt:automatic ? ProcessInfo.processInfo.systemUptime : nil)
         movePlayhead(marker.end,automatic:true)
         dismissSponsorSkip()

@@ -360,26 +360,67 @@ struct SponsorBlockCompose: View {
         }
     }
 
+    private struct Correction:Identifiable {
+        let id = UUID()
+        let row:SponsorSegment
+        let category:SponsorCategoryInfo
+        let settings:SponsorBlockConfig
+    }
+    @State private var correction:Correction?
     private var segmentList: some View {
         List {
             ForEach(engine.sponsorSegments,id:\.identity) { row in
-                VStack(alignment:.leading,spacing:8) {
-                    Text(row.descriptionText).font(.subheadline)
-                    HStack(spacing:16) {
-                        Text(row.sourceLabel(offline:engine.offline)).font(.caption).foregroundStyle(.secondary)
-                        if row.action != "full" { Button("定位") { engine.seek(row.start); dismiss() } }
-                        Spacer()
-                        if row.allowsFeedback(offline:engine.offline) {
-                            Button(row.local ? "确认" : "赞") { engine.voteSponsor(true,row:row) }
-                            Button(row.local ? "屏蔽" : "踩") { engine.voteSponsor(false,row:row) }
-                        } else if row.canHideCached(config,offline:engine.offline) {
-                            Button("本机屏蔽") { engine.hideCachedSponsor(row,for:target) }
-                                .accessibilityHint("仅在本机隐藏，可在本地片段库恢复")
-                        }
-                    }
-                }.buttonStyle(.borderless)
+                segmentEntry(SponsorSegmentInfo(row:row,behavior:config.behavior(row)))
             }
         }.navigationTitle("本集片段")
+        .alert(item:$correction) { change in
+            Alert(title:Text(change.row.local ? "修改本地类别" : "向社区建议修改类别"),
+                  message:Text(change.row.title + " → " + change.category.title),
+                  primaryButton:.default(Text(change.row.local ? "保存" : "提交建议")) {
+                      guard phase == .active,engine.draftTarget == target else { return }
+                      engine.changeSponsorCategory(change.row,to:change.category.key,for:target,settings:change.settings)
+                      dismiss()
+                  },secondaryButton:.cancel())
+        }
+    }
+    private func segmentEntry(_ info:SponsorSegmentInfo) -> some View {
+        let row = info.row
+        let categories = info.categories(offline:engine.offline)
+        return VStack(alignment:.leading,spacing:8) {
+            Text(info.title).font(.headline)
+            Text(info.range).font(.subheadline.monospacedDigit())
+            Text(row.sourceLabel(offline:engine.offline) + " · " + info.label)
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                if let jump = info.jump {
+                    Button(jump.label,systemImage:jump == .skip ? "forward.end" : "scope") {
+                        if engine.jumpToSponsor(row,for:target) { dismiss() }
+                    }
+                }
+                Spacer()
+                if row.allowsFeedback(offline:engine.offline) {
+                    Menu {
+                        Button(row.local ? "确认本地片段" : "赞") { feedback(row,up:true) }
+                        Button(row.local ? "本机屏蔽" : "踩") { feedback(row,up:false) }
+                        if !categories.isEmpty {
+                            Menu(row.local ? "更改类别" : "建议更改类别") {
+                                ForEach(categories,id:\.key) { category in
+                                    Button(category.title) { correction = Correction(row:row,category:category,settings:config) }
+                                }
+                            }
+                        }
+                    } label: { Label("反馈",systemImage:"ellipsis.circle") }
+                } else if row.canHideCached(config,offline:engine.offline) {
+                    Button("本机屏蔽") { engine.hideCachedSponsor(row,for:target) }
+                        .accessibilityHint("仅在本机隐藏，可在本地片段库恢复")
+                }
+            }.buttonStyle(.borderless)
+        }.padding(.vertical,4)
+    }
+    private func feedback(_ row:SponsorSegment,up:Bool) {
+        guard phase == .active,target == engine.draftTarget,config == SponsorBlock.config() else { return }
+        engine.voteSponsor(up,row:row)
+        dismiss()
     }
 
     private func submit(_ plan:SponsorSubmission) {

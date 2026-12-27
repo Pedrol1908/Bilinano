@@ -13670,5 +13670,38 @@ func checkSponsorSubmission929() {
 }
 checkSponsorSubmission929()
 
+
+
+func checkSponsorPanel930() {
+    let mark = SponsorSegment(start:1.25,end:20.5,category:"sponsor",action:"skip",uuid:"segment")
+    let skip = SponsorSegmentInfo(row:mark,behavior:.automatic)
+    check(skip.jump == .skip && skip.title == "赞助/恰饭","panel title and seek")
+    check(skip.range == "00:01.250 至 00:20.500" && SponsorSegmentInfo.time(45296789) == "12:34:56.789","panel milliseconds")
+    check(SponsorSegmentInfo(row:mark,behavior:.marker).jump == .locate,"marker seeks beginning")
+    check(skip.categories(offline:true).isEmpty && !skip.categories(offline:false).contains(where:{$0.key.hasPrefix("aigc_")}),"offline feedback and remote categories")
+    var mute = mark
+    mute.action = "mute"
+    let silent = SponsorSegmentInfo(row:mute,behavior:.skipOnce)
+    check(silent.label == "静音一次" && silent.jump == .locate,"mute seeks beginning")
+    var whole = mark
+    whole.action = "full"
+    let full = SponsorSegmentInfo(row:whole,behavior:.automatic)
+    check(full.jump == nil && full.categories(offline:false).isEmpty,"whole video has no jump or remote category vote")
+    var generated = mark
+    generated.chapter = true
+    generated.local = true
+    let item = Media(Wire(["bvid":"BV1xx411c7mD","cid":1,"aid":1,"title":"示例","duration":100]))!
+    var store = LocalSponsorLibrary()
+    do {
+        try store.correct(generated,category:"intro",item:item,duration:100,now:1)
+        check(store.segments.first?.category == "intro" && store.suppressed.first?.segmentId == generated.uuid,"replace computed segment")
+        if let row = store.segments.first?.toSponsorSegment() {
+            try store.correct(row,category:"outro",item:item,duration:100,now:2)
+            check(store.segments.count == 1 && store.segments.first?.category == "outro","stored category edit in place")
+        }
+    } catch { check(false,"generated chapter correction") }
+}
+checkSponsorPanel930()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -395,6 +395,7 @@ ports["VideoPartOrderPolicy.swift Transport.swift NextWatchPolicy.swift EpisodeG
 ports["ChapterPolicy.swift PlayerSurfacePolicy.swift PlayerSurface.swift FullscreenTools.swift Transport.swift ChapterControls.swift ShortVideo.swift"] = "PlaybackOrderDisplayPolicy PlaybackOrderSelectionSheetPolicy PlaybackOrderSelectionSheet VideoPlayerMenuEntries PlaybackCompletionBehaviorSyncPolicy VideoPlaybackViewModel PortraitVideoPager SettingsModels"
 ports["SponsorLibraryPolicy.swift Transport.swift"] = "PluginPollingPolicy SponsorBlockPlaybackSession SponsorBlockPlugin VideoPlaybackViewModel"
 ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift"] = "SponsorContributionEditorState SponsorContributionDraftMemory VideoPlaybackViewModel SponsorBlockPlaybackSession SponsorBlockSessionApi"
+ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "PlayerSponsorSegmentsPanel SponsorBlockModels LocalSponsorStore SponsorBlockPlaybackSession VideoPlaybackViewModel"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -402,6 +403,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift": ["PlayerSponsorSegmentsPanelTest", "SponsorBlockPlaybackSessionTest", "LocalSponsorStoreTest"],
     "SponsorLibraryPolicy.swift SponsorBlockSettings.swift": ["SponsorBlockPlaybackSessionTest", "VideoPlaybackViewModelSponsorBlockPolicyTest", "SponsorContributionDraftMemoryTest"],
     "SponsorLibraryPolicy.swift Transport.swift": ["PluginPollingPolicyTest", "SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest"],
     "ChapterPolicy.swift PlayerSurfacePolicy.swift PlayerSurface.swift FullscreenTools.swift Transport.swift ChapterControls.swift ShortVideo.swift": ["PlaybackOrderDisplayPolicyTest", "PlaybackOrderSelectionSheetPolicyTest", "PlaybackCompletionBehaviorSyncPolicyTest", "PlaybackCompletionPolicyTest", "PortraitPlaybackAdvancePolicyTest"],

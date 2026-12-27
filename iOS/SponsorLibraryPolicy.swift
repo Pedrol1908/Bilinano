@@ -88,6 +88,26 @@ extension LocalSponsorLibrary {
         upRules = Array(upRules.prefix(LocalSponsorPolicy.upRuleLimit))
     }
 
+    mutating func correct(_ row:SponsorSegment,category:String,item:Media,duration:Double,now:Int) throws {
+        guard row.local,!row.uuid.isEmpty,category != row.category,
+              SponsorBlockContribution.actions(category).contains(row.action),
+              !LocalSponsorPolicy.isSuppressed(suppressed,bvid:item.bv,cid:item.cid,segment:row)
+        else { throw Failure("本地片段已变化或不支持该类别") }
+        if let saved = segments.first(where:{ $0.id == row.uuid }) {
+            guard saved.bvid == item.bv,saved.cid == item.cid || saved.cid == 0,
+                  saved.category == row.category,saved.actionType == row.action,
+                  saved.startMs == row.startMs,saved.endMs == row.endMs else { throw Failure("本地片段已变化") }
+            try changeCategory(row.uuid,to:category,now:now)
+        } else {
+            guard row.chapter || row.rule else { throw Failure("该片段已移除") }
+            // A generated interval has no persistent record. Override this
+            // occurrence without altering the creator's rule for other videos.
+            let draft = SponsorSegmentDraft(startMs:row.startMs,endMs:row.endMs,category:category,actionType:row.action)
+            try save([draft],for:item,duration:duration,now:now)
+            suppress(row,for:item,now:now)
+        }
+    }
+
     mutating func changeCategory(_ id: String, to category: String, now: Int) throws {
         guard let index = segments.firstIndex(where:{ $0.id == id }),
               SponsorBlockContribution.actions(category).contains(segments[index].actionType) else {
@@ -318,6 +338,63 @@ struct SponsorCursor {
         playback.setNextBoundary(boundary)
         muted = active
         return (skip, skip == nil ? marker : nil)
+    }
+}
+
+// PlayerSponsorSegmentsPanel resolves each row by action and effective behavior.
+struct SponsorSegmentInfo {
+    enum Jump:Equatable {
+        case locate,skip
+        var label:String { self == .skip ? "跳过此片段" : "跳至此片段" }
+    }
+    let row:SponsorSegment
+    let behavior:SponsorBehavior
+    var jump:Jump? {
+        if row.action == "full" { return nil }
+        return row.action == "poi" || row.action == "mute" || behavior == .marker ? .locate : .skip
+    }
+    var label:String {
+        if row.action == "full" { return "整段标记" }
+        if row.action == "poi" { return "仅定位" }
+        if behavior == .disabled { return "禁用" }
+        if row.action == "mute" {
+            if behavior == .automatic { return "总是静音" }
+            if behavior == .skipOnce { return "静音一次" }
+        }
+        return behavior.label
+    }
+    static func time(_ ms:Int) -> String {
+        guard ms > 0 else { return "00:00" }
+        let hours = ms / 3600000
+        let prefix = hours > 0 ? String(format:"%02ld:",hours) : ""
+        return prefix + SponsorBlockContribution.formatTime(ms % 3600000)
+    }
+    var range:String {
+        if row.action == "full" { return "整个视频" }
+        let start = Self.time(row.startMs)
+        return row.action == "poi" ? start : start + " 至 " + Self.time(row.endMs)
+    }
+    var title:String {
+        switch row.category {
+        case "sponsor":return "赞助/恰饭"
+        case "selfpromo":return "无偿/自我推广"
+        case "exclusive_access":return "独家访问/抢先体验"
+        case "interaction":return "三连/互动提醒"
+        case "poi_highlight":return "精彩时刻/重点"
+        case "intro":return "过场/开场动画"
+        case "outro":return "鸣谢/结束画面"
+        case "preview":return "回顾/概要"
+        case "padding":return "填充内容/前黑/后黑"
+        case "filler":return "离题闲聊/玩笑"
+        case "music_offtopic":return "音乐：非音乐部分"
+        default:return row.title
+        }
+    }
+    func categories(offline:Bool) -> [SponsorCategoryInfo] {
+        guard row.allowsFeedback(offline:offline),row.local || row.action != "full" else { return [] }
+        return SponsorBlock.categories.filter {
+            $0.key != row.category && (row.local ? $0.actions.contains(row.action) : !$0.key.hasPrefix("aigc_"))
+        }
     }
 }
 
