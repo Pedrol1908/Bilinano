@@ -459,6 +459,7 @@ ports["LiveProtocol.swift LiveBulletDisplay.swift PlaybackUI.swift LiveChat.swif
 ports["BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDocumentPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift"] = "BpxModels BpxPolicy BpxVideoDetailSlots BpxSheetBlocks BpxSandboxRuntime"
 ports["BpxDocumentPolicy.swift BpxDetailPanel.swift BpxCallbackPolicy.swift ScriptModule.swift"] = "BpxVideoDetailSlots BpxSheetBlocks BpxPolicy BpxSandboxRuntime"
 ports["BpxDocumentPolicy.swift BpxDetailPanel.swift"] = "BpxVideoDetailSlots BpxModels BpxSheetBlocks"
+ports["BpxSheetFormPolicy.swift BpxSheetForm.swift BpxDocumentPolicy.swift BpxDetailPanel.swift"] = "BpxSheetBlocks BpxModels BpxPolicy BpxVideoDetailSlots"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -466,6 +467,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxSheetFormPolicy.swift BpxSheetForm.swift BpxDocumentPolicy.swift BpxDetailPanel.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "BpxDocumentPolicy.swift BpxDetailPanel.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "BpxDocumentPolicy.swift BpxDetailPanel.swift BpxCallbackPolicy.swift ScriptModule.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDocumentPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],

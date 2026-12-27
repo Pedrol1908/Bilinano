@@ -36,6 +36,7 @@ enum BpxDocumentPolicy {
         var content = ""
         var rows:[Row] = []
         var headers:[String] = []
+        var form:BpxSheetFormPolicy?
     }
     struct Row:Identifiable,Equatable,Sendable {
         let id:Int
@@ -53,7 +54,6 @@ enum BpxDocumentPolicy {
     private typealias Object = [String:Any]
     private static var invalid:Failure { Failure("伴侣面板返回的文档格式不正确。") }
     private enum Notice:String,CaseIterable {
-        case form = "离线面板不支持表单和提交。"
         case image = "离线面板不加载图片卡片。"
         case ai = "离线面板不调用托管 AI。"
         case action = "已停用外链、复制、混合操作或其他不支持的操作。"
@@ -215,9 +215,15 @@ enum BpxDocumentPolicy {
             case "table":
                 try table(object,block:&block,notices:&notices)
             case "form":
-                let fields:[Object] = try array(object,"formFields")
-                guard (1...16).contains(fields.count) else { throw invalid }
-                notices.insert(.form)
+                let form = try BpxSheetFormPolicy(object)
+                // Submit user input only. Reject mixed directives and any
+                // extension-provided replacement for the generated payload.
+                guard !hasExtra(object,allowing:["type","title","formFields","submitLabel","callbackAction"]) else {
+                    notices.insert(.action)
+                    continue
+                }
+                block.form = form
+                output.append(block)
                 continue
             case "imageCard":
                 let cards:[Object] = try array(object,"cards")

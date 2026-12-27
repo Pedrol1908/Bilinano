@@ -16132,7 +16132,6 @@ private func checkBpxOfflineCompanion701() {
     let omitted = unpack([
         ["type":"imageCard","cards":[["imageUrl":"https://example.invalid/cover"]]],
         ["type":"managedAi","managedAiTask":"hidden"],
-        ["type":"form","formFields":[["key":"name","type":"text"]]],
         ["type":"unknown","content":"hidden"],
         ["type":"markdown","content":"<script>hidden</script>"]
     ])
@@ -16271,6 +16270,100 @@ private func checkBpxLocalPages() {
           decoded?.blocks.first?.rows.first?.seekSec == nil,"单一返回操作不触发片内跳转")
 }
 checkBpxLocalPages()
+
+
+
+private func checkBpxSheetForm701() {
+    typealias Policy = BpxSheetFormPolicy
+    typealias Object = [String:Any]
+    func decode(_ fields:[Object],action:String = "submit_note",extra:Object = [:]) -> Policy? {
+        var block:Object = ["type":"form","title":"筛选表单","submitLabel":"提交并查看结果页",
+                            "callbackAction":action,"formFields":fields]
+        block.merge(extra) { _,new in new }
+        let result = try? BpxDocumentPolicy.decode(["blocks":[block]])
+        return result?.blocks.first?.form
+    }
+    let modes:[Object] = [["label":"常规","value":"normal"],["label":"精简","value":"compact"]]
+    let fields:[Object] = [
+        ["key":"keyword","label":"关键词","type":"text","placeholder":"填写关键词","required":true],
+        ["key":"note","type":"textarea","label":"  ","default":"第一行\n第二行"],
+        ["key":"mode","type":"select","options":modes],
+        ["key":"pin","type":"switch","required":true]
+    ]
+    guard let form = decode(fields) else {
+        check(false,"BPX declarative-ui-demo form should decode")
+        return
+    }
+    check(form.callbackAction == "submit_note" && form.submitLabel == "提交并查看结果页" &&
+          form.fields.first?.placeholder == "填写关键词" && form.fields[1].label == "note" &&
+          form.initial == ["keyword":"","note":"第一行\n第二行","mode":"normal","pin":"false"],
+          "BPX form matches upstream default values and field-key fallback")
+    var values = form.initial
+    values["keyword"] = " \t\n"
+    do {
+        _ = try form.payload(values)
+        check(false,"BPX form required field cannot be blank")
+    } catch let problem as Policy.Issue {
+        check(problem == .missing(form.fields[0]),"BPX first missing field is identified for local focus")
+    } catch { check(false,"BPX unexpected required field error") }
+    values["keyword"] = "  你好🔵  "
+    values["mode"] = "compact"
+    values["injected"] = "not declared"
+    func read(_ payload:String?) -> Object? {
+        guard let payload else { return nil }
+        return (try? JSONSerialization.jsonObject(with:Data(payload.utf8))) as? Object
+    }
+    let submitted = try? form.payload(values)
+    let json = read(submitted)
+    let pin = json?["pin"] as? NSNumber
+    check(json?["keyword"] as? String == "  你好🔵  " && json?["mode"] as? String == "compact" &&
+          json?["note"] as? String == "第一行\n第二行" && json?["injected"] == nil &&
+          pin.map({ CFGetTypeID($0) == CFBooleanGetTypeID() && !$0.boolValue }) == true,
+          "BPX form JSON includes only declared keys and preserves whitespace, lines and a false switch")
+    values["pin"] = "TRUE"
+    let toggled = read(try? form.payload(values))
+    check(toggled?["pin"] as? Bool == true,"BPX switch values compare case-insensitively")
+    values["mode"] = "forged"
+    check((try? form.payload(values)) == nil,"BPX selection must refer to a declared option")
+    let noSubmit = decode([["key":"memo"]],action:"  ",extra:["submitLabel":""])
+    check(noSubmit?.callbackAction == nil && noSubmit?.fields.first?.kind == .text &&
+          noSubmit?.submitLabel == "提交" && (try? noSubmit?.payload(["memo":"draft"])) == nil,
+          "BPX local-only form has no submit operation")
+    let sixteen:[Object] = (0..<16).map { ["key":"field\($0)"] }
+    check(decode(sixteen)?.fields.count == 16 && decode(sixteen + [["key":"extra"]]) == nil &&
+          decode([]) == nil && decode([["key":" " ]]) == nil &&
+          decode([["key":"a"],["key":"a"]]) == nil,"BPX field count and unique nonblank keys")
+    check(decode([["key":"f","type":"select","options":[]]]) == nil &&
+          decode([["key":"f","type":"select","options":[["label":"a"]]]]) == nil &&
+          decode([["key":"f","type":"other"]]) == nil && decode([["key":"f","required":1]]) == nil,
+          "BPX invalid selects, unknown fields and non-boolean requirements fail closed")
+    let one:[Object] = [["key":"a"]]
+    check(decode(one,action:String(repeating:"🔵",count:32)) != nil &&
+          decode(one,action:String(repeating:"🔵",count:33)) == nil &&
+          decode(one,extra:["callbackPayload":"predefined"]) == nil &&
+          decode(one,extra:["seekSec":30]) == nil,"BPX form action bounds and mixed operation suppression")
+    if let short = decode(one) {
+        let boundary = try? short.payload(["a":String(repeating:"a",count:4088)])
+        check(boundary?.utf8.count == 4096 &&
+              (try? short.payload(["a":String(repeating:"a",count:4089)])) == nil &&
+              (try? short.payload(["a":String(repeating:"界",count:1363)])) == nil &&
+              (try? short.payload(["a":String(repeating:"\n",count:2045)])) == nil,
+              "BPX form byte limit includes serialized keys, UTF-8 scalars and escaped newlines")
+    }
+    let owner = UUID()
+    var callbacks = BpxCallbackPolicy(owner:owner)
+    if let action = form.callbackAction,let submitted,
+       let ticket = try? callbacks.begin(owner:owner,action:action,payload:submitted) {
+        let context = ticket.callback
+        check(context["action"] as? String == action && context["payload"] as? String == submitted &&
+              context["turn"] as? Int == 1 && callbacks.busy,
+              "BPX form payload is an opaque JSON string on the existing turn gate")
+        let repeatTap = try? callbacks.begin(owner:owner,action:action,payload:submitted)
+        check(repeatTap == nil && callbacks.turn == 1,"BPX double submit cannot consume a second turn")
+        _ = callbacks.finish(ticket,owner:owner)
+    } else { check(false,"BPX form callback should be accepted") }
+}
+checkBpxSheetForm701()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

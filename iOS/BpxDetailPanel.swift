@@ -161,7 +161,20 @@ struct BpxDetailPanel:View {
                 Text(verbatim:block.content).textSelection(.enabled)
             }
         }
-        if block.type == "table" { table(block) }
+        if let form = block.form {
+            let depth = pages.history.count
+            let identity = BpxSheetForm.Identity(owner:visit.id,depth:depth,block:block.id,
+                                                  action:form.callbackAction,fields:form.fields)
+            BpxSheetForm(form:form,enabled:current && phase == .active && !callbacks.busy && !callbacks.exhausted) { action,payload in
+                guard current,phase == .active,!callbacks.busy,!callbacks.exhausted,
+                      pages.history.count == depth,document?.blocks.contains(block) == true,
+                      action == form.callbackAction else { return }
+                var request = Policy.Row(id:block.id)
+                request.callbackAction = action
+                request.callbackPayload = payload
+                start(request)
+            }.id(identity)
+        } else if block.type == "table" { table(block) }
         else {
             ForEach(block.rows) { row in
                 if let time = row.seekSec,let second = Int(exactly:time.rounded(.down)) {
