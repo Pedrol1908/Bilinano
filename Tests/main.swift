@@ -15356,5 +15356,77 @@ do {
     check(window.source == source && window.pending == old,"same segment keeps its in-flight request")
 }
 
+
+
+func checkNoteDraft975() throws {
+    let scope = HistoryScope(primary:120)
+    let token = UUID()
+    let stamp = VideoNoteStamp(seconds:30,cid:101,index:0,cidCount:2,label:"00:30")
+    let next = VideoNoteStamp(seconds:30,cid:202,index:1,cidCount:2,label:"00:30")
+    let body:VideoNoteBlock = .text(.init(text:"本地正文"))
+    let extra:[VideoNoteBlock] = [.stamp(stamp),.text(.init(text:"回答"))]
+    let source = VideoNoteDocument(title:"保留本地标题",blocks:[body])
+    var state = VideoNoteDraftState(source,savedCount:1)
+    let merged = state.append(extra,token:token,to:source,title:"默认标题",banner:"摘录",fromSummary:false)
+    guard let merged else { throw Failure("追加笔记测试未取得草稿") }
+    check(merged.title == source.title && merged.blocks.first == body && merged.blocks.count == 4,
+          "summary appends to the latest local draft and preserves its title")
+    let duplicate = state.append(extra,token:token,to:merged,title:"默认标题",fromSummary:true)
+    check(duplicate == nil,"one reply token appends only once")
+    var modified = merged
+    modified.title = "刚编辑的标题"
+    modified.blocks[0] = .text(.init(text:"刚编辑的正文"))
+    let undo = state.restore(modified)
+    check(undo?.document.title == modified.title && undo?.document.blocks == [modified.blocks[0]] &&
+          undo?.fromSummary == false,"undo preserves later changes to the title and prefix")
+    let cleared = VideoNoteDocument(title:"手动标题",blocks:[.text(.init(text:""))])
+    var empty = VideoNoteDraftState(cleared,savedCount:1)
+    let onlyTail = empty.append(extra,token:token,to:cleared,title:"默认",banner:"不用分隔",fromSummary:false)
+    check(onlyTail?.blocks == extra && onlyTail?.title == cleared.title,"a cleared draft never revives cloud text")
+    let restored = empty.restore(onlyTail ?? source)
+    check(restored?.document == cleared,"unchanged append undo restores even the cleared editor")
+    var changed = VideoNoteDraftState(source,savedCount:1)
+    var rewritten = changed.append(extra,token:token,to:source,title:"标题",fromSummary:true) ?? source
+    rewritten.blocks[rewritten.blocks.count-1] = .text(.init(text:"完全不同"))
+    let rejected = changed.restore(rewritten)
+    check(rejected == nil && changed.undo == nil,"edited tail is never removed by undo")
+    var deleted = VideoNoteDraftState(source,savedCount:1)
+    var shorter = deleted.append(extra,token:token,to:source,title:"标题",fromSummary:false) ?? source
+    shorter.blocks.removeFirst()
+    deleted.removeRow(0)
+    let remaining = deleted.restore(shorter)
+    check(remaining?.document.blocks.isEmpty == true,"undo cannot resurrect deleted original rows")
+    let input = VideoNoteDraftInput(id:token,scope:scope,aid:8,cid:101,blocks:extra)
+    check(input?.key.scope == scope && input?.cid == 101 &&
+          VideoNoteDraftInput(id:token,scope:scope,aid:8,cid:202,blocks:extra) == nil &&
+          VideoNoteDraftInput(id:token,scope:HistoryScope(),aid:8,cid:101,blocks:extra) == nil,
+          "companion turn binds the signed-in account and part")
+    let raw = #"[{"insert":{"tag":{"seconds":30,"title":"00:30","cid":101,"index":0,"cidCount":2}}},{"insert":"原文","attributes":{"color":"red"}},{"insert":{"tag":{"seconds":30,"title":"00:30","cid":202,"index":1,"cidCount":2}}}]"#
+    let base = try FrameNotePolicy.Baseline.read(Wire(["title":"双分 P","content":raw]),id:"61",aid:8)
+    guard var edited = base.saved else { throw Failure("时间点测试未取得文档") }
+    var owner = VideoNoteDraftState(edited,savedCount:3)
+    edited.blocks.removeFirst()
+    owner.removeRow(0)
+    edited.blocks[0] = .text(.init(text:"改过的正文"))
+    let encoded = try base.encode(edited,origins:owner.origins)
+    let wire = try Wire(data:Data(encoded.content.utf8))
+    let decoded = VideoNoteCodec.decode(title:edited.title,content:encoded.content)
+    check(decoded.blocks.last == .stamp(next) && wire.list.first?["attributes"]["color"].text == "red",
+          "deleting an equal time in part one preserves part two and source attributes")
+    check((try? base.encode(edited,origins:[1,1])) == nil,"duplicate source rows fail closed")
+    var local = VideoNoteDraftState(source,savedCount:1)
+    let append = local.append(extra,token:token,to:source,title:"原标题",fromSummary:false) ?? source
+    check(local.additions(editor:append,initial:source) == extra &&
+          local.additions(editor:modified,initial:source) == nil,"only exact tail additions can be rebased")
+    let wrapper = NSError(domain:"network",code:0,userInfo:[NSUnderlyingErrorKey:URLError(.timedOut)])
+    check(VideoNoteDraftState.timedOut(wrapper) && !VideoNoteDraftState.timedOut(VideoNoteError.missingCsrf),
+          "recognize wrapped timeout without misclassifying an auth error")
+    local.submitted = append
+    let pending = FrameNotePolicy.Pending(baseline:base,editor:append,last:nil,fromSummary:true,state:local)
+    check(pending.state?.submitted == append && pending.state?.tokens.contains(token) == true,
+          "a retained editor keeps verification status and append identity")
+}
+try checkNoteDraft975()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -4152,7 +4152,18 @@ struct DetailPlayer: View {
         .sheet(item:$summaryVisit) { visit in
             VideoSummary(visit:visit,engine:engine).id(visit.id)
         }
-        .sheet(isPresented:$videoNotes) { VideoNoteSheet(item:entry,time:Int(engine.surfaceClock)) }
+        .sheet(isPresented:$videoNotes) {
+            let video = entry
+            let page = VideoSummaryPolicy.Part(video.cid,in:engine.parts.map(\.id))
+            VideoNoteSheet(item:video,time:Int(engine.surfaceClock),summaryPart:page,
+                frameValid:{ engine.source?.key == video.key && library.activeVideo === engine },
+                timestampProvider:{
+                    guard engine.source?.key == video.key,engine.ready,video.cid > 0,
+                          let seconds = Int(exactly:engine.surfaceClock.rounded(.down)),seconds >= 0 else { return nil }
+                    return VideoNoteStamp(seconds:seconds,cid:video.cid,index:page.index,cidCount:page.count,
+                                          label:VideoNote.stamp(seconds))
+                })
+        }
         .sheet(isPresented:$sendingDM) { SendBullet(item:entry,engine:engine) }
         .sheet(item:Binding(get:{ engine.selectedBullet },set:{ engine.selectedBullet = $0 })) { selection in
             BulletMenu(selection:selection,engine:engine)

@@ -97,22 +97,28 @@ enum FrameNotePolicy {
             return Baseline(id:id,saved:document,raw:content)
         }
 
-        // This editor appends blocks and changes text, without rearranging
-        // existing ones. Preserve the original Quill attributes and embeds.
-        func encode(_ editor:VideoNoteDocument) throws -> VideoNoteEncoded {
+        // Preserve attributes by source row when an earlier timestamp is
+        // removed. Repeated labels in different parts are not identifiers.
+        func encode(_ editor:VideoNoteDocument,origins:[Int?]? = nil) throws -> VideoNoteEncoded {
             let generated = VideoNoteCodec.encode(editor)
             guard let saved,let raw else { return generated }
             guard var result = try JSONSerialization.jsonObject(with:Data(generated.content.utf8)) as? [[String:Any]],
                   let original = try JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [[String:Any]],
-                  original.count == saved.blocks.count,original.count <= editor.blocks.count,
+                  original.count == saved.blocks.count,origins != nil || original.count <= editor.blocks.count,
                   result.count == editor.blocks.count else { throw Failure("原笔记内容已变化，请重新打开") }
-            for index in original.indices {
-                if saved.blocks[index] == editor.blocks[index] { result[index] = original[index] }
+            let indices = origins ?? editor.blocks.indices.map { $0 < original.count ? $0 : nil }
+            guard indices.count == result.count else { throw Failure("草稿段落无法对应原笔记") }
+            var last = -1
+            for index in indices.indices {
+                guard let origin = indices[index] else { continue }
+                guard origin > last,original.indices.contains(origin) else { throw Failure("原笔记段落次序已变化") }
+                last = origin
+                if saved.blocks[origin] == editor.blocks[index] { result[index] = original[origin] }
                 else {
-                    guard original[index]["insert"] is String,let text = result[index]["insert"] as? String else {
+                    guard original[origin]["insert"] is String,let text = result[index]["insert"] as? String else {
                         throw Failure("原笔记结构已变化，请重新打开")
                     }
-                    result[index] = original[index]
+                    result[index] = original[origin]
                     result[index]["insert"] = text
                 }
             }
@@ -127,6 +133,7 @@ enum FrameNotePolicy {
         let editor:VideoNoteDocument
         let last:Draft?
         let fromSummary:Bool
+        var state:VideoNoteDraftState? = nil
     }
 
     // One editor per signed-in session and AV. Different parts share the

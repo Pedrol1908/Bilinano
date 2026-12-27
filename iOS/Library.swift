@@ -339,6 +339,7 @@ private struct Shelf: Codable {
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
         playbackRelease.flush()
         if scope != historyScope {
+            FrameNoteSession.shared.edits.invalidate(historyScope)
             clearAudioBar()
             if let active = activeVideo,active.inPictureInPicture || active.requestingPicture { active.stop() }
             if let mini { closeMini(mini) }

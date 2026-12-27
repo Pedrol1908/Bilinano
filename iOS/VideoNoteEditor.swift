@@ -19,6 +19,119 @@ struct VideoNoteOutline: Equatable, Sendable {
     }
 }
 
+// VideoFreeAiChatController.appendTurnToNoteDraft passes only note blocks,
+// never a conversation, a screenshot, cookies or an endpoint configuration.
+struct VideoNoteDraftInput:Identifiable,Equatable,Sendable {
+    let id:UUID
+    let key:FrameNotePolicy.Key
+    let cid:Int
+    let blocks:[VideoNoteBlock]
+    init?(id:UUID,scope:HistoryScope,aid:Int,cid:Int,blocks:[VideoNoteBlock]) {
+        guard let key = FrameNotePolicy.Key(scope:scope,aid:aid),cid > 0,
+              VideoNoteEditor.hasBody(.init(title:"",blocks:blocks)) else { return nil }
+        for case .stamp(let stamp) in blocks {
+            guard stamp.cid == cid,stamp.seconds >= 0,stamp.index >= 0,stamp.index < stamp.cidCount else { return nil }
+        }
+        self.id = id
+        self.key = key
+        self.cid = cid
+        self.blocks = blocks
+    }
+}
+
+// VideoNoteEditorStatePolicy. Keep the Quill source row of every original
+// block separate from its position in the edited document.
+struct VideoNoteDraftState:Sendable {
+    struct Undo:Sendable {
+        let previous:VideoNoteDocument
+        let origins:[Int?]
+        let fromSummary:Bool
+        let tail:[VideoNoteBlock]
+        let merged:VideoNoteDocument
+    }
+    private(set) var origins:[Int?] = []
+    private(set) var tokens = Set<UUID>()
+    private(set) var undo:Undo?
+    var submitted:VideoNoteDocument?
+    init(_ editor:VideoNoteDocument? = nil,savedCount:Int = 0) {
+        if let editor { origins = editor.blocks.indices.map { $0 < savedCount ? $0 : nil } }
+    }
+    mutating func addRow() { origins.append(nil) }
+    mutating func removeRow(_ index:Int) {
+        if origins.indices.contains(index) { origins.remove(at:index) }
+    }
+    mutating func append(_ incoming:[VideoNoteBlock],token:UUID,to editor:VideoNoteDocument,
+                         title:String,banner:String? = nil,fromSummary:Bool) -> VideoNoteDocument? {
+        guard !tokens.contains(token),!incoming.isEmpty,origins.count == editor.blocks.count else { return nil }
+        let prior = origins
+        var merged = editor
+        if merged.title.trimmed.isEmpty { merged.title = title.trimmed.or("视频笔记") }
+        var tail = incoming
+        if VideoNoteEditor.hasBody(editor) {
+            if let banner,!banner.isEmpty { tail.insert(.text(.init(text:banner,bold:true,highlight:true)),at:0) }
+        } else {
+            // A deliberately cleared body must not revive the cloud text.
+            merged.blocks = []
+            origins = []
+        }
+        merged.blocks += tail
+        origins += Array(repeating:nil,count:tail.count)
+        tokens.insert(token)
+        undo = Undo(previous:editor,origins:prior,fromSummary:fromSummary,tail:tail,merged:merged)
+        return merged
+    }
+    mutating func restore(_ editor:VideoNoteDocument) -> (document:VideoNoteDocument,fromSummary:Bool)? {
+        guard let record = undo else { return nil }
+        undo = nil
+        let count = record.tail.count
+        guard count > 0,editor.blocks.count == origins.count,origins.count >= count,
+              origins.suffix(count).allSatisfy({ $0 == nil }),
+              editor.blocks.suffix(count).elementsEqual(record.tail) else { return nil }
+        if editor == record.merged {
+            origins = record.origins
+            return (record.previous,record.fromSummary)
+        }
+        var current = editor
+        current.blocks.removeLast(count)
+        origins.removeLast(count)
+        return (current,record.fromSummary)
+    }
+    func normalized(_ source:VideoNoteDocument) throws -> (document:VideoNoteDocument,origins:[Int?]) {
+        guard source.blocks.count == origins.count else { throw Failure("笔记段落发生变化，请重新打开草稿") }
+        var document = VideoNoteDocument(title:source.title,blocks:[])
+        var rows:[Int?] = []
+        for (i,block) in source.blocks.enumerated() {
+            switch block {
+            case .text(let row) where row.text.isEmpty:continue
+            case .quote(let row) where row.text.trimmed.isEmpty:continue
+            default:break
+            }
+            document.blocks.append(block)
+            rows.append(origins[i])
+        }
+        return (document,rows)
+    }
+    // Only a pure tail addition can be rebased without replacing an edit
+    // in either version. Other conflicts stay local for manual resolution.
+    func additions(editor:VideoNoteDocument,initial:VideoNoteDocument) -> [VideoNoteBlock]? {
+        guard editor.title == initial.title,editor.blocks.count == origins.count else { return nil }
+        let prefix = VideoNoteEditor.hasBody(initial) ? initial.blocks : []
+        guard editor.blocks.starts(with:prefix),editor.blocks.count > prefix.count,
+              origins.dropFirst(prefix.count).allSatisfy({ $0 == nil }) else { return nil }
+        let tail = Array(editor.blocks.dropFirst(prefix.count))
+        return VideoNoteEditor.hasBody(.init(title:"",blocks:tail)) ? tail : nil
+    }
+    static func timedOut(_ error:Error) -> Bool {
+        var node:NSError? = error as NSError
+        for _ in 0..<8 {
+            guard let cause = node else { break }
+            if cause.domain == NSURLErrorDomain,cause.code == NSURLErrorTimedOut { return true }
+            node = cause.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+}
+
 enum VideoNoteEditor {
     // hasVideoNoteBodyContent: a timestamp alone already counts as content.
     static func hasBody(_ document: VideoNoteDocument) -> Bool {
@@ -109,13 +222,15 @@ enum VideoNoteEditor {
         if blocks.count == 1 {
             blocks.append(.text(VideoNoteText(text: "这条视频暂时没有可写入的 AI 总结内容。\n")))
         }
-        if let existing, !existing.blocks.isEmpty {
+        let resolvedTitle = existing.flatMap { $0.title.trimmed.isEmpty ? nil : $0.title } ??
+            (title.trimmed.isEmpty ? "视频笔记" : title)
+        if let existing,hasBody(existing) {
             var value = existing
+            value.title = resolvedTitle
             let banner = VideoNoteText(text: "\n\n来自 AI 总结的草稿，尚未保存：\n", bold: true, highlight: true)
             value.blocks += [.text(banner)] + blocks
             return value
         }
-        let name = title.trimmed.isEmpty ? "视频笔记" : title
-        return VideoNoteDocument(title: name, blocks: blocks)
+        return VideoNoteDocument(title:resolvedTitle,blocks:blocks)
     }
 }

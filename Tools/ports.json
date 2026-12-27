@@ -3211,5 +3211,18 @@
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPlaybackSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSyncPolicyTest.kt"
+  ],
+  "VideoNoteEditor.swift FrameNotePolicy.swift Library.swift PlaybackUI.swift VideoNoteSheet.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoNoteRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoNoteSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoNoteTimestampRoundTripTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
   ]
 }
