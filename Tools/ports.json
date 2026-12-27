@@ -4282,5 +4282,18 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/PluginsScreen.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt"
+  ],
+  "PlayerRouteAudioPolicy.swift RemotePlaybackPolicy.swift Transport.swift ListenQueuePolicy.swift ListenOrderPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/PlayerVolumeFadeController.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/AudioOutputRouteMonitor.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/MediaQueueSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt"
   ]
 }

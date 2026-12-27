@@ -3542,7 +3542,10 @@ private final class StereoTap {
     private(set) var deviceEffect:PlaybackSoundPreset?
     private(set) var supportsDeviceEffect = false
     private static func policyForOutput(_ session:AVAudioSession) -> PlayerRouteAudioPolicy {
-        let ports = session.currentRoute.outputs
+        profileForRoute(session.currentRoute)
+    }
+    private static func profileForRoute(_ route:AVAudioSessionRouteDescription) -> PlayerRouteAudioPolicy {
+        let ports = route.outputs
         guard let port = ports.first,ports.count == 1 else { return .init(.unknown) }
         switch port.portType {
         case .bluetoothA2DP,.bluetoothLE: return .init(.bluetooth,uid:port.uid)
@@ -3673,6 +3676,7 @@ private final class StereoTap {
     }
     @ObservationIgnored private var bluetoothHistory = BluetoothPlaybackResume.RouteHistory()
     @ObservationIgnored private var bluetoothResume = BluetoothPlaybackResume()
+    @ObservationIgnored private var bluetoothOutputTimeout:Task<Void,Never>?
     @ObservationIgnored private var bluetoothFadeTask:Task<Void,Never>?
     @ObservationIgnored private var bluetoothFactor:Float = 1
     private var bluetoothEnabled:Bool {
@@ -3723,28 +3727,54 @@ private final class StereoTap {
     }
     private var bluetoothTarget:BluetoothPlaybackResume.Target? {
         guard ready,!busy,!live,!usingProjection,!player.isExternalPlaybackActive,!interruption.active,error == nil,
-              !storySwitching,storyPrompt == nil,let library,!library.privacy.locked,ownsMute(library),
+              !dlna.busy,!dlna.active,audioHandoff == nil,!sleepDeadlinePassed,
+              !storySwitching,storyPrompt == nil,let library,!library.privacy.locked,!library.showLogin,ownsMute(library),
               let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
               let source,player.currentItem?.status == .readyToPlay else { return nil }
         // failurePair changes whenever the main item or its DASH sound is replaced.
         return .init(media:source.key,owner:historyScope,player:iteration,pair:failurePair)
     }
     func cancelBluetoothResume() {
+        bluetoothOutputTimeout?.cancel()
+        bluetoothOutputTimeout = nil
         bluetoothResume.clear()
         bluetoothFadeTask?.cancel()
         bluetoothFadeTask = nil
         if bluetoothFactor != 1 { bluetoothFactor = 1; adjustVolume(0) }
     }
-    private func lostAudioOutput(previous:BluetoothPlaybackResume.Route,current:BluetoothPlaybackResume.Route) {
+    private func resolveBluetoothLoss(_ output:AVAudioSessionRouteDescription) {
+        guard bluetoothResume.waitingForOutput else { return }
+        let target = bluetoothTarget, enabled = bluetoothEnabled
+        bluetoothResume.resolveOutput(Self.bluetoothRoute(output),empty:output.outputs.isEmpty,
+            target:target,enabled:enabled,intent:castReturnIntent,revision:seekRevision,
+            now:ProcessInfo.processInfo.systemUptime)
+        if !bluetoothResume.waitingForOutput {
+            bluetoothOutputTimeout?.cancel()
+            bluetoothOutputTimeout = nil
+            if !bluetoothResume.pending { cancelBluetoothResume() }
+        }
+    }
+    private func lostAudioOutput(previous:BluetoothPlaybackResume.Route,current:BluetoothPlaybackResume.Route,
+                                 emptyOutput:Bool = false) {
         let target = bluetoothTarget
         let active = requestedPlay && (playing || buffering || player.rate > 0 || player.timeControlStatus == .playing)
         let now = ProcessInfo.processInfo.systemUptime
-        if current == .other,!requestedPlay,player.rate == 0,sound.rate == 0,bluetoothEnabled,
+        if current == .other || emptyOutput,!requestedPlay,player.rate == 0,sound.rate == 0,bluetoothEnabled,
            bluetoothResume.duplicateRemoval(target:target,now:now) { return }
         // Preserve unplug safety even during initial loading or a system interruption.
         pause()
         bluetoothResume.disconnected(previous:previous,current:current,enabled:bluetoothEnabled,
-            active:active,live:live,target:target,now:now,position:clock,revision:seekRevision)
+            active:active,live:live,target:target,now:now,position:clock,revision:seekRevision,
+            emptyOutputIntent:emptyOutput ? castReturnIntent : nil)
+        if bluetoothResume.waitingForOutput {
+            // A missing follow-up notification must not leave the native
+            // controls muted or hold back route preferences indefinitely.
+            bluetoothOutputTimeout = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for:.seconds(2)) } catch { return }
+                guard let self,self.bluetoothResume.waitingForOutput else { return }
+                self.cancelBluetoothResume()
+            }
+        }
         if bluetoothResume.pending {
             // An AVKit or PiP resume may precede tick(). Protect both players
             // before that first frame without changing the user's stored volume.
@@ -3764,6 +3794,8 @@ private final class StereoTap {
         return sound.currentItem.map { supports($0,audioTarget(time)) } ?? true
     }
     private func resumeBluetoothIfNeeded() {
+        guard bluetoothResume.pending else { return }
+        resolveBluetoothLoss(AVAudioSession.sharedInstance().currentRoute)
         guard bluetoothResume.pending else { return }
         samplePosition()
         let route = Self.bluetoothRoute(AVAudioSession.sharedInstance().currentRoute)
@@ -3891,6 +3923,7 @@ private final class StereoTap {
         blockedAmplification = nil
         protectOutput(session)
         let now = ProcessInfo.processInfo.systemUptime
+        resolveBluetoothLoss(session.currentRoute)
         let recovered = bluetoothHistory.observe(Self.bluetoothRoute(session.currentRoute),pair:failurePair,now:now)
         // HFP -> A2DP / LE may occur during uninterrupted playback. Fade
         // both tracks without seeking, starting playback or requiring rewind.
@@ -3960,19 +3993,29 @@ private final class StereoTap {
                 guard let self,self.iteration == token else { return }
                 let output = AVAudioSession.sharedInstance()
                 let prior = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+                let route = output.currentRoute
+                let changed = raw == AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue
+                let local = route.outputs.count == 1 && route.outputs.first?.portType == .builtInSpeaker
+                let owned = self.library.map { self.ownsMute($0) } == true && !self.dlna.active && !self.dlna.busy
+                let from = prior.map { Self.profileForRoute($0) } ?? self.routeAudio.route
                 if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                    let current = Self.bluetoothRoute(output.currentRoute)
+                    let current = Self.bluetoothRoute(route)
                     let pair = self.failurePair
                     let previous = self.bluetoothHistory.removed(prior.map { Self.bluetoothRoute($0) },
                         current:current,pair:pair,now:ProcessInfo.processInfo.systemUptime)
                     if !PlayerRouteAudioPolicy.callTransition(from:previous,to:current) {
-                        self.lostAudioOutput(previous:previous,current:current)
+                        self.lostAudioOutput(previous:previous,current:current,emptyOutput:route.outputs.isEmpty)
                     }
                 } else if PlaybackAudioFocus.returnedToSpeaker(
-                    configurationChanged:raw == AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue,
+                    configurationChanged:changed,hadReceiver:from.headphone,nowLocal:local,
+                    owned:owned && !self.usingProjection && !self.player.isExternalPlaybackActive) {
+                    // Some adapters emit only configurationChanged. Unplug
+                    // safety also applies to wired and USB, rewind only to BT.
+                    self.lostAudioOutput(previous:from.output == .bluetooth ? .media : .other,current:.other)
+                } else if PlaybackAudioFocus.returnedToSpeaker(
+                    configurationChanged:changed,
                     hadReceiver:prior?.outputs.contains(where:{ $0.portType == .airPlay || $0.portType == .HDMI }) == true,
-                    nowLocal:output.currentRoute.outputs.count == 1 && output.currentRoute.outputs.first?.portType == .builtInSpeaker,
-                    owned:self.library.map { self.ownsMute($0) } == true && !self.dlna.active && !self.dlna.busy) {
+                    nowLocal:local,owned:owned) {
                     // Cancel pending resume as well, even if the old track
                     // was still buffering when the receiver disappeared.
                     self.pause()
@@ -8657,6 +8700,9 @@ private final class StereoTap {
     }
     func play() { startPlaying(restartAtEnd:true) }
     private func startPlaying(restartAtEnd:Bool,restoringAudio:PlayerRouteAudioPolicy? = nil) {
+        // A manual Play may beat the callback for a route already selected.
+        resolveBluetoothLoss(AVAudioSession.sharedInstance().currentRoute)
+        if bluetoothResume.waitingForOutput { cancelBluetoothResume() }
         castReturnIntent &+= 1
         guard !expireSleepTimer() else { return }
         if let grant = audioHandoff {
@@ -9350,6 +9396,7 @@ private final class StereoTap {
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard !live, value.isFinite else { return }
+        if bluetoothResume.waitingForOutput { cancelBluetoothResume() }
         if resumeNotices.origin != nil { resumeNotices = PlaybackResumeNoticePolicy() }
         if preheated == nil || duration-value > 25 { cancelPreheat() }
         clearJumpSuggestion()
@@ -9996,8 +10043,37 @@ private final class StereoTap {
         return library.activeVideo === self
     }
 
-    private var mediaButtonMode:MediaButtonMode {
-        MediaButtonMode(rawValue:UserDefaults.standard.string(forKey:MediaButtonMode.key) ?? "") ?? .queue
+    private var mediaButtonMode:MediaButtonMode { MediaButtonMode.current() }
+
+    private func remoteDestination(_ target:TrackDestination?) -> PlayerRemoteSession.Destination? {
+        guard let source,let target else { return nil }
+        switch target {
+        case .part(let cid):return .part(bv:source.bv,cid:cid)
+        case .video(let item,let back):
+            return .video(key:item.key,aid:item.aid,episode:item.episode,back:back)
+        case .portrait(let command):
+            return .portrait(visit:command.visit,slot:command.slot,key:command.row.key,
+                             aid:command.row.aid,pause:command.pause)
+        case .listen:
+            guard let library else { return nil }
+            return .listen(visit:library.listenVisit,order:library.listenOrder,
+                           source:source.key,parts:parts.map(\.id))
+        }
+    }
+
+    private func remoteQueuePosition(_ library:Library) -> PlayerRemoteSession.QueuePosition? {
+        guard !live,!portraitPager,!externalVideo,!usingProjection,let source,
+              source.episode == 0,source.interactive != true else { return nil }
+        if audioOnly {
+            let visit = library.listenVisit
+            guard visit.current == original?.key,original?.bv == source.bv,
+                  visit.scope == historyScope else { return nil }
+            return .init(visit.selected,count:visit.keys.count)
+        }
+        guard nearbyVideoOrder == nil else { return nil }
+        if !playlist.isEmpty { return .init(source:source,entries:playlist) }
+        guard !watchLater,source.cid > 0 else { return nil }
+        return .init(parts.firstIndex { $0.id == source.cid },count:parts.count,reversed:reversedParts)
     }
 
     private var acceptsRemoteSeek:Bool {
@@ -10073,7 +10149,10 @@ private final class StereoTap {
     }
 
     private func applyRemoteSeek(_ event:PlayerRemoteCommand) -> Bool {
-        guard acceptsRemoteSeek,let target = event.target(clock:clock,duration:duration,live:live) else { return false }
+        guard acceptsRemoteSeek else { return false }
+        let sample = externalVideo ? nil : player.currentItem?.currentTime().seconds
+        guard let target = event.target(clock:clock,duration:duration,live:live,
+                                        actual:sample,pending:pendingSeek != nil) else { return false }
         if externalVideo {
             guard projectionControlID != nil,let point = projectionRemote.destination(target),
                   externalWindow()?.contains(point) == true else { return false }
@@ -10086,8 +10165,17 @@ private final class StereoTap {
     @discardableResult private func handleRemote(_ event:PlayerRemoteCommand,token:UUID,time:Double,
                                                  arrived:ContinuousClock.Instant = ContinuousClock().now) -> Bool {
         guard controlsThisSession,let library,!library.privacy.locked,permitsSystemRemote,
-              televisionRemoteID == nil,!dlna.active,!dlna.busy,
-              remoteSession?.receive(session:token,time:time,active:true,command:event,arrived:arrived) == true else { return false }
+              token == iteration,televisionRemoteID == nil,!dlna.active,!dlna.busy else { return false }
+        if event == .next || event == .previous,mediaButtonMode != .seek {
+            let next = event == .next
+            // A playlist edit may occur before the next Now Playing tick.
+            // Reject the stale target before consuming the system timestamp.
+            guard remoteSession?.matches(next:next,target:remoteDestination(adjacentTrack(next:next))) == true else {
+                updateNowPlaying()
+                return false
+            }
+        }
+        guard remoteSession?.receive(session:token,time:time,active:true,command:event,arrived:arrived) == true else { return false }
         // A headset command can reach the actor before a sleeping alarm.
         // Do this before resolving Next, which may otherwise force autoplay.
         if expireSleepTimer() { return event == .pause }
@@ -10278,14 +10366,16 @@ private final class StereoTap {
         }
         let seeking = permits(.play) && acceptsRemoteSeek
         let mode = mediaButtonMode
-        func navigation(_ next:Bool) -> MediaButtonMode.Step {
+        func navigation(_ next:Bool,_ target:TrackDestination?) -> MediaButtonMode.Step {
             guard permits(next ? .next : .previous) else { return .unavailable }
-            let action = mode.step(next:next,hasTrack:adjacentTrack(next:next) != nil,live:live)
+            let action = mode.step(next:next,hasTrack:target != nil,live:live)
             if case .skip = action,!seeking { return .unavailable }
             return action
         }
-        let forward = navigation(true),backward = navigation(false)
-        remoteSession?.publish(previous:backward,next:forward)
+        let nextTarget = adjacentTrack(next:true),previousTarget = adjacentTrack(next:false)
+        let forward = navigation(true,nextTarget),backward = navigation(false,previousTarget)
+        remoteSession?.publish(previous:backward,next:forward,
+            previousTarget:remoteDestination(previousTarget),nextTarget:remoteDestination(nextTarget))
         remote.playCommand.isEnabled = permits(.play) && (ready || busy)
         remote.pauseCommand.isEnabled = permits(.pause)
         remote.togglePlayPauseCommand.isEnabled = permits(.toggle)
@@ -10313,6 +10403,9 @@ private final class StereoTap {
            let index = list.rows.firstIndex(where:{ $0.key == route.slot.key }) {
             info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = index
             info[MPNowPlayingInfoPropertyPlaybackQueueCount] = list.rows.count
+        } else if !hidden,let position = remoteQueuePosition(library) {
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = position.index
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = position.count
         }
         if !live,duration.isFinite,duration > 0,clock.isFinite {
             info[MPMediaItemPropertyPlaybackDuration] = duration
@@ -10357,6 +10450,7 @@ private final class StereoTap {
         }
         let binding = remoteBinding
         let projectionRevision = projectionRemote.revision
+        let inbox = PlayerRemoteInbox()
         let bindings:[(MPRemoteCommand,PlayerRemoteCommand)] = [
             (remote.playCommand,.play),(remote.pauseCommand,.pause),(remote.stopCommand,.pause),
             (remote.togglePlayPauseCommand,.toggle),(remote.nextTrackCommand,.next),(remote.previousTrackCommand,.previous),
@@ -10383,10 +10477,17 @@ private final class StereoTap {
                     event = .skip(direction < 0 ? -skip.interval : skip.interval)
                 default: event = kind
                 }
-                Task { @MainActor in
-                    guard let self,self.remoteBinding == binding,
-                          self.projectionRemote.revision == projectionRevision else { return }
-                    self.handleRemote(event,token:token,time:time,arrived:arrived)
+                guard time.isFinite,time >= 0 else { return .commandFailed }
+                let mode = event == .next || event == .previous ? MediaButtonMode.current() : nil
+                if inbox.enqueue(event,time:time,arrived:arrived,mode:mode) {
+                    Task { @MainActor [weak self] in
+                        for press in inbox.drain() {
+                            guard let self,self.remoteBinding == binding,self.iteration == token,
+                                  self.projectionRemote.revision == projectionRevision else { return }
+                            if press.mode != nil,!press.permits(self.mediaButtonMode) { continue }
+                            self.handleRemote(press.action,token:token,time:press.timestamp,arrived:press.arrived)
+                        }
+                    }
                 }
                 return .success
             }

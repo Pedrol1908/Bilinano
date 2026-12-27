@@ -273,12 +273,15 @@ struct BluetoothPlaybackResume {
     // transition briefly, never the device name, UID or an instruction to play.
     struct RouteHistory {
         private var last:Route = .unknown
+        private var lastPair:UUID?
         private var exit:(pair:UUID,time:TimeInterval)?
 
         @discardableResult
         mutating func observe(_ route:Route,pair:UUID,now:TimeInterval) -> Bool {
             guard route != .unknown else { return false }
-            let from = last
+            let from:Route = lastPair == pair ? last : .unknown
+            if lastPair != pair { exit = nil }
+            lastPair = pair
             last = route
             if route == .media || route == .call {
                 exit = nil
@@ -293,11 +296,13 @@ struct BluetoothPlaybackResume {
             // must not recreate it for a second pause or a different track.
             defer {
                 exit = nil
-                if current == .other { last = .other }
+                if current == .other { last = .other; lastPair = pair }
+                else if current == .unknown { last = .unknown; lastPair = nil }
             }
             if let previous { return previous }
             if current == .other,let exit,exit.pair == pair,now.isFinite,
                (0...2).contains(now - exit.time) { return .media }
+            if lastPair != pair && last != .other { return .unknown }
             return last
         }
     }
@@ -315,29 +320,47 @@ struct BluetoothPlaybackResume {
         let time:TimeInterval
         let position:Double
         let revision:UInt
+        // Only for an explicit noisy pause with zero output ports. Multiple
+        // ports, external receivers and HFP do not prove a Bluetooth loss.
+        var awaitingIntent:UInt?
     }
     private var ticket:Ticket?
     var pending:Bool { ticket != nil }
+    var waitingForOutput:Bool { ticket?.awaitingIntent != nil }
+    mutating func resolveOutput(_ output:Route,empty:Bool,target:Target?,enabled:Bool,
+                                intent:UInt,revision:UInt,now:TimeInterval) {
+        guard let value = ticket,let command = value.awaitingIntent else { return }
+        guard enabled,value.target == target,command == intent,value.revision == revision,
+              now.isFinite,(0...2).contains(now - value.time) else { clear(); return }
+        if empty && output == .unknown { return }
+        guard !empty,output == .other else { clear(); return }
+        // Keep the time and position of the original pause. A late route
+        // notification cannot restart the ten-minute resume interval.
+        ticket?.awaitingIntent = nil
+    }
     func duplicateRemoval(target:Target?,now:TimeInterval) -> Bool {
         guard let ticket,ticket.target == target,now.isFinite else { return false }
         return (0...2).contains(now - ticket.time)
     }
     var destination:Double? {
-        guard let ticket,ticket.position >= 3 else { return nil }
+        guard let ticket,ticket.awaitingIntent == nil,ticket.position >= 3 else { return nil }
         return ticket.position - 2.5
     }
     mutating func clear() { ticket = nil }
     mutating func disconnected(previous:Route,current:Route,enabled:Bool,active:Bool,live:Bool,
-                               target:Target?,now:TimeInterval,position:Double,revision:UInt) {
+                               target:Target?,now:TimeInterval,position:Double,revision:UInt,
+                               emptyOutputIntent:UInt? = nil) {
         clear()
-        guard previous == .media,current == .other,enabled,active,!live,let target,
+        let unresolved = current == .unknown && emptyOutputIntent != nil
+        guard previous == .media,current == .other || unresolved,enabled,active,!live,let target,
               now.isFinite,now >= 0,position.isFinite,position >= 0 else { return }
-        ticket = Ticket(target:target,time:now,position:position,revision:revision)
+        ticket = Ticket(target:target,time:now,position:position,revision:revision,
+                        awaitingIntent:unresolved ? emptyOutputIntent : nil)
     }
     mutating func consume(target:Target?,enabled:Bool,route:Route,now:TimeInterval,
                           position:Double,revision:UInt,seekable:Bool,nativeRate:Double = 0) -> Plan? {
         defer { clear() }
-        guard let ticket,ticket.target == target,enabled,route == .media || route == .other,
+        guard let ticket,ticket.awaitingIntent == nil,ticket.target == target,enabled,route == .media || route == .other,
               now.isFinite,(0...600).contains(now-ticket.time),position.isFinite,position >= 0 else { return nil }
         // Native controls can scrub while paused without changing our revision.
         // Allow a short interval for the ordinary AVKit playback observer.
@@ -366,6 +389,9 @@ struct BluetoothPlaybackResume {
 enum MediaButtonMode:String,CaseIterable,Sendable {
     case queue, smart = "smart_seek", seek = "seek_15s"
     static let key = "bluetoothMediaButtonBehavior"
+    static func current() -> Self {
+        Self(rawValue:UserDefaults.standard.string(forKey:key) ?? "") ?? .queue
+    }
     var label:String {
         switch self {
         case .queue: return "切集或切曲"
@@ -389,17 +415,52 @@ enum PlayerRemoteCommand:Equatable,Sendable {
         if !interrupted && !awaitingRoute { return true }
         return self == .pause || (self == .toggle && awaitingRoute)
     }
-    func target(clock:Double,duration:Double,live:Bool) -> Double? {
+    func target(clock:Double,duration:Double,live:Bool,actual:Double? = nil,pending:Bool = false) -> Double? {
         guard !live,clock.isFinite,duration.isFinite,duration > 0 else { return nil }
         let value:Double
         switch self {
         case .seek(let time): value = time
         case .skip(let distance):
             guard distance != 0,distance.isFinite else { return nil }
-            value = clock + distance
+            // seekByBluetoothStep reads the actual player position. During
+            // an outstanding seek AVPlayer may still report the old time,
+            // so successive presses must build on the last requested time.
+            if !pending,let actual,actual.isFinite,actual >= 0,actual <= duration {
+                value = actual + distance
+            } else { value = clock + distance }
         default: return nil
         }
         return value.isFinite ? max(0,min(value,duration)) : nil
+    }
+}
+
+// Each installed set of MediaPlayer handlers owns exactly one inbox. Post a
+// single actor hop for a burst, preserving individual taps and intervening
+// Pause commands. The lock protects only the synchronous callback handoff.
+final class PlayerRemoteInbox:@unchecked Sendable {
+    struct Press:Sendable {
+        let action:PlayerRemoteCommand
+        let timestamp:Double
+        let arrived:ContinuousClock.Instant
+        let mode:MediaButtonMode?
+        func permits(_ current:MediaButtonMode) -> Bool { mode == nil || mode == current }
+    }
+    private let lock = NSLock()
+    private var pending:[Press] = []
+    func enqueue(_ action:PlayerRemoteCommand,time:Double,arrived:ContinuousClock.Instant,
+                 mode:MediaButtonMode? = nil) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let schedule = pending.isEmpty
+        pending.append(.init(action:action,timestamp:time,arrived:arrived,mode:mode))
+        return schedule
+    }
+    func drain() -> [Press] {
+        lock.lock()
+        defer { lock.unlock() }
+        let batch = pending
+        pending = []
+        return batch
     }
 }
 
@@ -414,7 +475,18 @@ struct PlayerRemoteSession {
     // the opaque system event timestamp used for ordering and deduplication.
     private var boundary:ContinuousClock.Instant?
     private var pauseBoundary:ContinuousClock.Instant?
-    private var navigationBoundary:ContinuousClock.Instant?
+    // A queue can change the destination without changing the Next or
+    // Previous button state. Never redirect a pending press to a new row.
+    enum Destination:Equatable {
+        case part(bv:String,cid:Int)
+        case video(key:String,aid:Int,episode:Int,back:Bool)
+        case portrait(visit:UUID,slot:String,key:String,aid:Int,pause:UInt)
+        // A shuffled listener draws the actual next track only on dispatch.
+        // Retain the traversal inputs rather than predicting its random draw.
+        case listen(visit:ListenQueuePolicy.Visit,order:ListenOrderPolicy,source:String,parts:[Int])
+    }
+    private var previousBoundary,nextBoundary:ContinuousClock.Instant?
+    private var previousTarget,nextTarget:Destination?
     private var navigation:(previous:MediaButtonMode.Step,next:MediaButtonMode.Step)?
     init(_ id:UUID) { self.id = id }
     mutating func discardPending(preservingPause:Bool = false,at instant:ContinuousClock.Instant = ContinuousClock().now) {
@@ -424,17 +496,29 @@ struct PlayerRemoteSession {
     // Rebinding Android's queue-aware session clears pending key presses.
     // Do not reinterpret a queued Next as a 15-second seek, or vice versa.
     mutating func publish(previous:MediaButtonMode.Step,next:MediaButtonMode.Step,
+                          previousTarget:Destination? = nil,nextTarget:Destination? = nil,
                           at instant:ContinuousClock.Instant = ContinuousClock().now) {
-        if let navigation,navigation.previous != previous || navigation.next != next {
-            navigationBoundary = instant
+        if let navigation {
+            if navigation.previous != previous || (previous == .track && self.previousTarget != previousTarget) {
+                previousBoundary = instant
+            }
+            if navigation.next != next || (next == .track && self.nextTarget != nextTarget) {
+                nextBoundary = instant
+            }
         }
+        self.previousTarget = previousTarget
+        self.nextTarget = nextTarget
         navigation = (previous,next)
+    }
+    func matches(next:Bool,target:Destination?) -> Bool {
+        navigation != nil && (next ? nextTarget : previousTarget) == target
     }
     mutating func receive(session:UUID,time:Double,active:Bool,command:PlayerRemoteCommand? = nil,
                           arrived:ContinuousClock.Instant = ContinuousClock().now) -> Bool {
         guard active,id == session,time.isFinite,time >= 0 else { return false }
         if let cutoff = command == .pause ? pauseBoundary : boundary,arrived <= cutoff { return false }
-        if command == .next || command == .previous,let navigationBoundary,arrived <= navigationBoundary { return false }
+        if command == .next,let nextBoundary,arrived <= nextBoundary { return false }
+        if command == .previous,let previousBoundary,arrived <= previousBoundary { return false }
         if let last,time <= last { return false }
         last = time
         return true
@@ -445,6 +529,23 @@ struct PlayerRemoteSession {
         guard !source.id.isEmpty else { return nil }
         if let exact = entries.firstIndex(where:{ $0.key == source.key }) { return exact }
         return entries.firstIndex { $0.id == source.id && $0.cid == 0 }
+    }
+    // MediaQueueSyncPolicy: publish an index only for an identifiable active
+    // item. A count alone would describe the wrong queue on a replacement.
+    struct QueuePosition:Equatable {
+        let index,count:Int
+        init?(_ current:Int?,count:Int,reversed:Bool = false) {
+            guard count > 1,let current,current >= 0,current < count else { return nil }
+            self.count = count
+            index = reversed ? count - 1 - current : current
+        }
+        init?(source:Media,entries:[Media]) {
+            guard source.episode == 0,!source.bv.isEmpty,
+                  let selected = PlayerRemoteSession.playlistIndex(of:source,in:entries),
+                  entries[selected].bv == source.bv,entries[selected].episode == 0,
+                  source.aid <= 0 || entries[selected].aid <= 0 || entries[selected].aid == source.aid else { return nil }
+            self.init(selected,count:entries.count)
+        }
     }
     static func adjacent(current:Int?,count:Int,next:Bool,wrap:Bool) -> Int? {
         guard count > 1,let i = current,i >= 0,i < count else { return nil }

@@ -62,6 +62,7 @@
     "app/src/main/java/com/android/purebilibili/core/player/PlaybackWindowVisibility.kt": "8b6986f51227585f51a7896a4fd378ae4108edbd1a7cd56a6985eb4ec0a4aed4",
     "app/src/main/java/com/android/purebilibili/core/player/PlayerVolumeController.kt": "c25bc0c6176606202bb4dab275d4bc5bbcf910409907988c12ac05201cf53ddc",
     "app/src/main/java/com/android/purebilibili/core/player/SeekTickHapticPolicy.kt": "502a70b06440216f78722585a74ca45a89beac4b593f603bd2e14d47ab4c96c7",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/AudioOutputRouteMonitor.kt": "1d5dbac4d80ebe82facb22038a04a7bd9a8cc8f4862b03677b94b15645fc102e",
     "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt": "8eda52bad40825acb389d3fc122564bdd07338e78bba27a305c7eefaad172f8e",
     "app/src/main/java/com/android/purebilibili/core/player/audio/MonoDownmixAudioSink.kt": "23515fabb901152a71aea143c77eb7f10daec0540e2ce3d7465f32fa825dab79",
     "app/src/main/java/com/android/purebilibili/core/player/audio/PlayerAudioEffectController.kt": "6201b841f329fa3572ae8afc4218e8b49d6ab68a6007c96705418bad94f085b1",

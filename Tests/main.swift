@@ -21348,5 +21348,133 @@ private func checkBpxStickerArchive19b() {
 }
 checkBpxStickerArchive19b()
 
+// MiniPlayerManager / MediaQueueSyncPolicyTest / BluetoothAudioExperiencePolicyTest.
+private func checkRemoteButtonBinding81() {
+    typealias Session = PlayerRemoteSession
+    let id = UUID(),start = ContinuousClock().now
+    let tap = start.advanced(by:.milliseconds(2))
+    let edit = tap.advanced(by:.milliseconds(1))
+    let newer = edit.advanced(by:.milliseconds(1))
+    let first = Session.Destination.part(bv:"BV1",cid:1)
+    let second = Session.Destination.part(bv:"BV1",cid:2)
+    let third = Session.Destination.part(bv:"BV1",cid:3)
+    var session = Session(id)
+    session.publish(previous:.track,next:.track,previousTarget:first,nextTarget:second,at:start)
+    check(session.matches(next:false,target:first) && session.matches(next:true,target:second) &&
+          !session.matches(next:true,target:third),"a queued Next cannot follow a newly inserted part before republishing")
+    session.publish(previous:.track,next:.track,previousTarget:first,nextTarget:third,at:edit)
+    check(!session.receive(session:id,time:9,active:true,command:.next,arrived:tap) &&
+          session.receive(session:id,time:1,active:true,command:.previous,arrived:tap),
+          "changing only Next does not invalidate a legitimate Previous or poison the timestamp")
+    check(session.receive(session:id,time:2,active:true,command:.pause,arrived:tap) &&
+          !session.receive(session:id,time:3,active:true,command:.next,arrived:edit) &&
+          session.receive(session:id,time:3,active:true,command:.next,arrived:newer),
+          "pause survives a queue change and the exact rebind boundary is stale")
+    session.publish(previous:.track,next:.track,previousTarget:first,nextTarget:third,
+                    at:newer.advanced(by:.milliseconds(1)))
+    check(session.receive(session:id,time:4,active:true,command:.next,arrived:newer),
+          "a normal position tick with the same target preserves a rapid Next")
+    let portrait = UUID()
+    let moment = Session.Destination.portrait(visit:portrait,slot:"BV1#1",key:"BV1#2",aid:8,pause:1)
+    check(moment != .portrait(visit:UUID(),slot:"BV1#1",key:"BV1#2",aid:8,pause:1) &&
+          moment != .portrait(visit:portrait,slot:"BV1#1",key:"BV1#2",aid:8,pause:2),
+          "a different portrait loan or a new pause supersedes the same destination")
+    let scope = HistoryScope(primary:6)
+    let visit = ListenQueuePolicy.Visit(scope:scope,source:.library,keys:["a","b","c"],current:"a",pending:nil)
+    let changed = ListenQueuePolicy.Visit(scope:scope,source:.library,keys:["a","b","c"],current:"a",pending:"c")
+    let listener = Session.Destination.listen(visit:visit,order:.init(),source:"a",parts:[1,2])
+    check(listener != .listen(visit:changed,order:.init(),source:"a",parts:[1,2]) &&
+          listener != .listen(visit:visit,order:.init(shuffle:true),source:"a",parts:[1,2]) &&
+          listener != .listen(visit:visit,order:.init(),source:"a",parts:[1,3]),
+          "listen-next, shuffle and part changes retire the prior headset target")
+
+    let inbox = PlayerRemoteInbox()
+    check(inbox.enqueue(.next,time:1,arrived:start,mode:.smart) &&
+          !inbox.enqueue(.pause,time:2,arrived:tap) &&
+          !inbox.enqueue(.skip(15),time:3,arrived:newer),
+          "a single actor hop is scheduled for one burst of completed system commands")
+    let batch = inbox.drain()
+    check(batch.map(\.action) == [.next,.pause,.skip(15)] && batch.map(\.timestamp) == [1,2,3] &&
+          batch.first?.permits(.seek) == false && batch.first?.permits(.smart) == true &&
+          batch.last?.permits(.queue) == true,"a changed hardware mode discards only ambiguous navigation")
+    check(inbox.drain().isEmpty && inbox.enqueue(.previous,time:4,arrived:newer,mode:.queue),
+          "a subsequent burst schedules its own actor hop")
+    let forward = PlayerRemoteCommand.skip(15)
+    check(forward.target(clock:10,duration:75,live:false,actual:11.5) == 26.5 &&
+          forward.target(clock:26.5,duration:75,live:false,actual:11.5,pending:true) == 41.5 &&
+          PlayerRemoteCommand.skip(-15).target(clock:41.5,duration:75,live:false,actual:11.5,pending:true) == 26.5,
+          "relative commands use the actual clock then accumulate against the outstanding seek")
+    check(forward.target(clock:9,duration:12,live:false,actual:.nan) == 12 &&
+          forward.target(clock:9,duration:12,live:true,actual:2) == nil &&
+          PlayerRemoteCommand.seek(7).target(clock:8,duration:12,live:false,actual:2,pending:true) == 7,
+          "relative steps clamp at the boundary while absolute scrubs ignore the pending relative step")
+    guard let one = Media(Wire(["bvid":"BV1xx411c7mD","cid":1,"aid":12] as [String:Any])) else {
+        check(false,"now playing queue fixture");return
+    }
+    var two = one,generic = one,conflict = one
+    two.cid = 2
+    generic.cid = 0
+    conflict.aid = 13
+    check(Session.QueuePosition(source:two,entries:[generic,one,two])?.index == 2 &&
+          Session.QueuePosition(source:two,entries:[generic,one])?.index == 0 &&
+          Session.QueuePosition(source:one,entries:[conflict,two]) == nil,
+          "Now Playing prefers an exact part and rejects a contradictory owner")
+    check(Session.QueuePosition(0,count:3,reversed:true)?.index == 2 &&
+          Session.QueuePosition(0,count:1) == nil && Session.QueuePosition(3,count:3) == nil,
+          "reverse part order is reflected without advertising a single or unknown queue entry")
+}
+checkRemoteButtonBinding81()
+
+private func checkBluetoothUnresolvedOutput81() {
+    typealias R = BluetoothPlaybackResume
+    typealias Route = PlayerRouteAudioPolicy
+    let target = R.Target(media:"BV#1",owner:HistoryScope(primary:31),player:UUID(),pair:UUID())
+    func paused() -> R {
+        var state = R()
+        state.disconnected(previous:.media,current:.unknown,enabled:true,active:true,live:false,
+                           target:target,now:7,position:11,revision:2,emptyOutputIntent:9)
+        return state
+    }
+    func resolved(_ route:R.Route,empty:Bool = false,now:Double = 8,intent:UInt = 9,
+                  revision:UInt = 2,enabled:Bool = true,owner:Bool = true) -> R {
+        var state = paused()
+        state.resolveOutput(route,empty:empty,target:owner ? target : nil,enabled:enabled,
+                            intent:intent,revision:revision,now:now)
+        return state
+    }
+    var waiting = resolved(.unknown,empty:true)
+    check(waiting.waitingForOutput && waiting.destination == nil &&
+          waiting.consume(target:target,enabled:true,route:.other,now:8,position:11,
+                          revision:2,seekable:true) == nil,"空端口未确认前不允许回退")
+    var state = resolved(.other,now:9)
+    check(!state.waitingForOutput && state.destination == 8.5 &&
+          state.consume(target:target,enabled:true,route:.other,now:607,position:11,
+                        revision:2,seekable:true)?.rewind == 8.5 && !state.pending,
+          "原音画对在两秒内切至本机时只登记一次原暂停位置")
+    var stale = resolved(.other,now:9)
+    check(stale.consume(target:target,enabled:true,route:.other,now:607.01,position:11,
+                        revision:2,seekable:true) == nil,"十分钟从断开算起，不能由确认输出续期")
+    for route in [R.Route.call,.media,.unknown] {
+        check(!resolved(route).pending,"通话、蓝牙重新出现或非空的未知输出均撤销待确认状态")
+    }
+    check(!resolved(.other,now:9.01).pending && !resolved(.other,now:6.9).pending &&
+          !resolved(.other,now:.nan).pending && !resolved(.other,intent:10).pending &&
+          !resolved(.other,revision:3).pending && !resolved(.other,enabled:false).pending &&
+          !resolved(.other,owner:false).pending,"过期、拖动、暂停、关开关和移交播放权均不沿用旧位置")
+    var history = R.RouteHistory()
+    history.observe(.media,pair:target.pair,now:3)
+    let next = UUID()
+    history.observe(.other,pair:next,now:4)
+    check(history.removed(nil,current:.other,pair:next,now:4) == .other,
+          "旧音画对的蓝牙输出不能给新轨道登记一次断开")
+    history.observe(.media,pair:target.pair,now:5)
+    check(history.removed(nil,current:.unknown,pair:next,now:6) == .unknown,
+          "新轨道缺少前一输出时不借用旧设备")
+    let speaker = Route(.speaker)
+    check(speaker.afterCall(on:speaker) == .resume && Route(.unknown).afterCall(on:speaker) == .cancel &&
+          Route(.other).afterCall(on:speaker) == .cancel,"中断前未明确使用扬声器，不能借来电结束自动外放")
+}
+checkBluetoothUnresolvedOutput81()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

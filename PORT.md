@@ -465,6 +465,8 @@
 
 - 贴纸包。对照 BpxLocalStickerPackImporter、BpxStickerCache、BpxOfflineCodec 与 BpxComposerPanelContent，在播放页评论、回复和插件设置加入本地导入、预览、安装、选图、加入草稿和删除。ZIP 仅处理未加密 ZIP32 的存储或 Deflate，包文件最多 40 MiB，单图最多 4 MiB，解压后合计最多 32 MiB 和 60 张。按受限内存、实际解压量和 CRC 读取，使用应用生成的路径保存。外部 BPX JSON 仅接受纯图片贴纸，网络图片逐张确认并沿用 2 MiB 上限。动图仍以首帧静态 JPEG 加入草稿。未运行文件导入、解码、网络操作或发评论。
 
+- 对照 701 的 BluetoothDisconnectRewindTracker、MiniPlayerManager 和媒体队列同步逻辑。无输出端口时先停双轨，保留原位置、播放命令、拖动和音画对最多两秒。确认离开蓝牙后才允许手动续播回退。系统媒体指令按到达顺序处理，上一项与下一项各自绑定分 P、普通列表、竖屏或听视频目标。连续相对跳转在上一次目标上累加。iOS 只提供合成后的媒体指令，无法还原耳机按键的原始按下和抬起事件。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

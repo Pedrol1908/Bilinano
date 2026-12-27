@@ -38,6 +38,7 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
         if current.output == .call || current.output == .unknown { return .wait }
         // A call may temporarily conceal the media device. Never use an
         // automatic recommendation to transfer headphones to the speaker.
+        if current.output == .speaker && output != .speaker { return .cancel }
         if headphone && self != current { return .cancel }
         if output == .call && current.output != .bluetooth { return .cancel }
         return current.output == .bluetooth ? .fade : .resume
