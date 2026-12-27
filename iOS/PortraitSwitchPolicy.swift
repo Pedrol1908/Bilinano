@@ -493,10 +493,12 @@ struct PortraitSwitchPolicy {
 
     // Save at the settled handoff before restoring the new page. Match
     // the pager's 128-entry insertion order.
-    mutating func remember(key:String,position:Double,play:Bool) {
+    mutating func remember(key:String,position:Double,play:Bool,firstFrame:Bool = true) {
         guard !key.isEmpty,key != advancedFrom,position.isFinite,position < Double(Int.max) else { return }
+        guard let time = PortraitMainPlayerSyncPolicy.progress(sample:max(0,position),
+            previous:snapshots[key]?.position,firstFrame:firstFrame) else { return }
         if snapshots[key] == nil { order.append(key) }
-        snapshots[key] = Snapshot(position:max(0,position),play:play)
+        snapshots[key] = Snapshot(position:time,play:play)
         if order.count > 128 { snapshots[order.removeFirst()] = nil }
     }
 

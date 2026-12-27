@@ -567,6 +567,8 @@
 
 - 音质选择对照 PlaybackLoadPreferences、AudioOutputRouteMonitor 与 BluetoothAudioExperiencePolicy 区分手选、偏好与当前音轨。当前本机音画确认前换接收端、转投屏或被来电打断，不把旧轨写入 lastAudio。设备稳定后沿用 150 ms 延迟重新取舍。待设备验证。
 
+- 竖屏进度写回绑定落页、媒体和当前播放轮次，首帧前拒绝占位零。定位按方向判到达，保留两秒上限。播放时进度拖动五秒无移动且进度漂移至少三秒才清理。与手势、窗口和缩略图联动仍待真机验收。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

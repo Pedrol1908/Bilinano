@@ -24290,5 +24290,76 @@ private func checkManualTrackE5() {
 }
 checkManualTrackE5()
 
+// PortraitVideoPager progressState, PortraitProgressSyncPolicyTest and
+// PlaybackSeekControllerTest: frame replacement, stale touch and overshoot.
+private func checkPortraitProgressOwnership701() {
+    typealias Sync = PortraitMainPlayerSyncPolicy
+    typealias Progress = PortraitProgressPolicy
+    check(Sync.progress(sample:0,previous:46.125,firstFrame:false) == 46.125 &&
+          Sync.progress(sample:0,previous:nil,firstFrame:false) == nil &&
+          Sync.progress(sample:0,previous:46.125,firstFrame:true) == 0 &&
+          Sync.progress(sample:1.25,previous:46.125,firstFrame:false) == 1.25 &&
+          Sync.progress(sample:.nan,previous:46.125,firstFrame:false) == nil,
+          "701 首帧前的占位零不抹掉已知游标，实际回到开头仍可记零")
+    let forward = Progress.Pending(origin:10,target:50,started:5)
+    let backward = Progress.Pending(origin:50,target:10,started:5)
+    let same = Progress.Pending(origin:10,target:10,started:5)
+    check(forward.holds(clock:49.499,now:6,ended:false) &&
+          !forward.holds(clock:49.5,now:6,ended:false) &&
+          !forward.holds(clock:53,now:6,ended:false) &&
+          backward.holds(clock:10.501,now:6,ended:false) &&
+          !backward.holds(clock:10.5,now:6,ended:false) &&
+          !backward.holds(clock:8.3,now:6,ended:false),
+          "701 正反方向越过目标均交回实际进度，500 ms 边界内解除定位")
+    check(forward.holds(clock:.nan,now:6.999,ended:false) &&
+          !forward.holds(clock:.nan,now:7,ended:false) &&
+          !forward.holds(clock:10,now:6,ended:true) &&
+          !same.holds(clock:14,now:5.1,ended:false) &&
+          !backward.holds(clock:39,now:4,ended:false),
+          "701 结束、两秒超时、原地定位和时钟倒退均不保留旧目标")
+    guard var drag = Progress.Drag(origin:5,x:25,width:100,duration:100,relative:false,now:4) else {
+        check(false,"701 竖屏进度拖动数据"); return
+    }
+    check(!drag.stale(now:8.999,actual:22,playing:true) &&
+          !drag.stale(now:9,actual:22.001,playing:true) &&
+          !drag.stale(now:9,actual:3,playing:false) &&
+          drag.stale(now:9,actual:22,playing:true),"701 仅实际播放、五秒无移动且偏差至少三秒才释放拖动")
+    _ = drag.move(x:26,now:9.5)
+    check(!drag.stale(now:10,actual:1,playing:true) && drag.stale(now:14.5,actual:1,playing:true),
+          "701 手指继续移动会延长当前拖动，不跨手势清理缩略图")
+    guard let a = Media(Wire(["bvid":"BV1xx411c7mD","aid":43,"cid":11] as [String:Any])) else {
+        check(false,"701 进度归属数据"); return
+    }
+    var b = a
+    b.cid = 22
+    var pager = PortraitSwitchPolicy()
+    _ = pager.seed(keys:[a.key,b.key])
+    pager.remember(key:a.key,position:46.125,play:true)
+    pager.remember(key:a.key,position:0,play:false,firstFrame:false)
+    check(pager.restore(key:a.key) == PortraitSwitchPolicy.Snapshot(position:46.125,play:false),
+          "701 首帧前再次离开原页，暂停意图仍然可以更新")
+    pager.remember(key:a.key,position:0,play:true)
+    check(pager.restore(key:a.key)?.position == 0,"701 真实定位片头不会被当作临时零")
+    let scope = HistoryScope(primary:701)
+    guard let ordinary = Sync.Visit(a,position:46.125,play:true,scope:scope,seat:UUID()),
+          let queue = Sync.Visit(a,position:46.125,play:false,scope:scope,seat:UUID(),playlist:[a,b]) else {
+        check(false,"701 详情页游标数据"); return
+    }
+    ordinary.observe(a,position:0,play:false,final:true,firstFrame:false)
+    check(ordinary.snapshot.seconds == 46.125 && !ordinary.snapshot.play,
+          "701 首帧前返回详情保留原分集的精确时间")
+    ordinary.observe(a,position:0,play:false,final:true,firstFrame:true)
+    check(ordinary.snapshot.seconds == 0,"701 真实暂停在片头可交回详情")
+    queue.select(b,part:b.cid,position:19.25,play:true)
+    queue.observe(b,position:0,play:true,final:true,firstFrame:false)
+    check(queue.snapshot.item.cid == a.cid && queue.snapshot.seconds == 46.125,
+          "701 队列中下一分集的临时零不能确认新页面")
+    queue.observe(b,position:19.75,play:true,final:true,firstFrame:true)
+    queue.observe(a,position:47.125,play:false,final:true,firstFrame:true)
+    check(queue.snapshot.item.cid == b.cid && queue.snapshot.seconds == 19.75 && queue.snapshot.play,
+          "701 新分集取得进度后拒绝旧分集迟到的暂停与时间")
+}
+checkPortraitProgressOwnership701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

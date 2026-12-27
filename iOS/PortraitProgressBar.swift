@@ -288,8 +288,14 @@ struct PortraitProgressBar:View {
     @State private var loadedKey:PortraitShotOwner?
     @State private var tilt:Double = 0
     @State private var movement:UInt = 0
-    @State private var pending:Double?
-    @State private var pendingRevision:UInt?
+    private struct Committed {
+        let ticket = UUID()
+        let owner:PortraitTrackOwner
+        let position:Policy.Pending
+        let earlierEnd:UUID?
+        func finished(_ event:UUID?) -> Bool { event != nil && event != earlierEnd }
+    }
+    @State private var pending:Committed?
     @State private var impact = UIImpactFeedbackGenerator(style:.light)
 
     private var visible:Bool {
@@ -317,11 +323,15 @@ struct PortraitProgressBar:View {
         // view may still exist while the pager is between two parts.
         rendered == snapshot && currentPage() == snapshot.media.page && identity(snapshot.frame) == snapshot
     }
-    private var time:Double {
-        if let drag { return drag.target }
-        if let swipeTarget { return Policy.clamped(swipeTarget,duration:engine.duration) }
-        if let pending,pendingRevision == engine.seekRevision,Policy.holding(pending,clock:engine.clock) { return pending }
-        return Policy.clamped(engine.clock,duration:engine.duration)
+    private func time(for snapshot:PortraitTrackOwner) -> Double {
+        if let drag,let claim,interaction.active == claim,owner == snapshot { return drag.target }
+        if let swipeTarget,swipe?.owner == snapshot { return Policy.clamped(swipeTarget,duration:snapshot.duration) }
+        if let pending,pending.owner == snapshot,
+           pending.position.holds(clock:engine.clock,now:ProcessInfo.processInfo.systemUptime,
+                                  ended:pending.finished(engine.portraitEnd)) {
+            return pending.position.target
+        }
+        return Policy.clamped(engine.clock,duration:snapshot.duration)
     }
     private func clearDrag() {
         bulletScrub?.end()
@@ -333,14 +343,17 @@ struct PortraitProgressBar:View {
         owner = nil
         tilt = 0
     }
-    private func clearPending() { pending = nil; pendingRevision = nil }
+    private func clearPending() { pending = nil }
     private func commit(_ value:Double,for snapshot:PortraitTrackOwner) {
         guard current(snapshot),value.isFinite else { return }
         let target = Policy.clamped(value,duration:snapshot.duration)
+        let origin = Policy.clamped(engine.portraitTransferTime,duration:snapshot.duration)
+        let earlierEnd = engine.portraitEnd
         engine.surfaceSeek(target,session:nil)
-        if engine.seekRevision != snapshot.revision {
-            pending = target
-            pendingRevision = engine.seekRevision
+        if engine.seekRevision != snapshot.revision,let next = identity(snapshot.frame),
+           next.media == snapshot.media,next.output == snapshot.output,next.local == snapshot.local {
+            pending = Committed(owner:next,position:.init(origin:origin,target:target,
+                started:ProcessInfo.processInfo.systemUptime),earlierEnd:earlierEnd)
         }
     }
     private func step(_ x:Double,speed:Double) {
@@ -367,7 +380,7 @@ struct PortraitProgressBar:View {
             if haptics { impact.impactOccurred() }
             commit(value,for:snapshot)
         case .begin(let id,let x):
-            guard !scrubbing,let next = Policy.Drag(origin:time,x:x,width:snapshot.width,duration:snapshot.duration,
+            guard !scrubbing,let next = Policy.Drag(origin:time(for:snapshot),x:x,width:snapshot.width,duration:snapshot.duration,
                                                    relative:relative,now:ProcessInfo.processInfo.systemUptime),
                   let ticket = interaction.begin() else { return }
             bulletScrub?.end()
@@ -457,7 +470,10 @@ struct PortraitProgressBar:View {
     }
     private func track(_ snapshot:PortraitTrackOwner,layout:Policy.Layout) -> some View {
         let width = snapshot.width
-        let bar = drag == nil && swipeTarget == nil ? layout.idle : layout.dragging
+        let dragging = (owner == snapshot && drag != nil && claim != nil && claim == interaction.active) ||
+            (swipe?.owner == snapshot && swipeTarget != nil)
+        let time = self.time(for:snapshot)
+        let bar = dragging ? layout.dragging : layout.idle
         let x = width * Policy.fraction(time,duration:snapshot.duration)
         let buffer = width * Policy.fraction(engine.bufferedTo,duration:snapshot.duration)
         let thumb = min(layout.thumb,width)
@@ -483,7 +499,7 @@ struct PortraitProgressBar:View {
                 .frame(width:width,height:bar)
                 .allowsHitTesting(false).accessibilityHidden(true)
             }
-            if drag != nil || swipeTarget != nil {
+            if dragging {
                 Circle().fill(.white.opacity(glass ? 0.85 : 1))
                     .frame(width:thumb,height:thumb)
                     .shadow(color:.black.opacity(0.35),radius:2)
@@ -525,12 +541,11 @@ struct PortraitProgressBar:View {
                 }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            .onChange(of:snapshot,initial:true) { previous,next in
+            .onChange(of:snapshot,initial:true) { _,next in
                 rendered = next
                 if owner != nil,owner != next { clearDrag() }
                 if swipe != nil,swipe?.owner != next { swipe = nil }
-                if next == nil || previous?.media != next?.media || previous?.frame != next?.frame ||
-                    pendingRevision != next?.revision { clearPending() }
+                if pending != nil,pending?.owner != next { clearPending() }
             }
             .onChange(of:swipeTarget != nil,initial:true) { _,active in
                 guard active,let snapshot,!scrubbing else { swipe = nil; return }
@@ -549,15 +564,32 @@ struct PortraitProgressBar:View {
             do { try await Task.sleep(for:.milliseconds(85)) } catch { return }
             if !Task.isCancelled { tilt = 0 }
         }
-        .task(id:pendingRevision) {
-            guard let expected = pendingRevision else { return }
-            for _ in 0..<30 {
-                do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
-                guard pendingRevision == expected,!Task.isCancelled else { return }
-                let clock = engine.player.currentTime().seconds
-                if !Policy.holding(pending,clock:clock) { break }
+        .task(id:claim) {
+            // An interrupted UIKit pan can lose its final event. Release
+            // only the original drag, including its bullet scrub and images.
+            guard let expected = claim else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+                guard claim == expected,interaction.active == expected,!Task.isCancelled,
+                      let drag,let owner else { return }
+                if !current(owner) || drag.stale(now:ProcessInfo.processInfo.systemUptime,
+                        actual:engine.player.currentTime().seconds,
+                        playing:engine.player.timeControlStatus == .playing) {
+                    clearDrag()
+                    return
+                }
             }
-            if pendingRevision == expected { clearPending() }
+        }
+        .task(id:pending?.ticket) {
+            guard let expected = pending else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
+                guard pending?.ticket == expected.ticket,!Task.isCancelled else { return }
+                let clock = engine.player.currentTime().seconds
+                if !current(expected.owner) || !expected.position.holds(clock:clock,now:ProcessInfo.processInfo.systemUptime,
+                      ended:expected.finished(engine.portraitEnd)) { break }
+            }
+            if pending?.ticket == expected.ticket,!Task.isCancelled { clearPending() }
         }
         .onChange(of:engine.source?.key) { clearDrag(); clearPending(); shots = nil; loadedKey = nil }
         .onChange(of:library.historyScope) { clearDrag(); clearPending(); shots = nil; loadedKey = nil }

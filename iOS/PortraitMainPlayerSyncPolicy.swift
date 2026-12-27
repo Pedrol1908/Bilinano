@@ -182,6 +182,16 @@ enum PortraitMainPlayerSyncPolicy {
         }
     }
 
+    // PortraitVideoPager.progressState. AVPlayer can briefly report zero
+    // while a previously selected CID is being attached to its new surface.
+    // A real seek to the beginning after the first frame remains valid.
+    static func progress(sample:Double,previous:Double?,firstFrame:Bool) -> Double? {
+        guard sample.isFinite,sample >= 0,sample < Double(Int.max) else { return nil }
+        if sample > 0 || firstFrame { return sample }
+        guard let previous,previous.isFinite,previous >= 0,previous < Double(Int.max) else { return nil }
+        return previous
+    }
+
     struct Snapshot:Equatable,Sendable {
         let item:Media
         let seconds:Double?
@@ -344,9 +354,14 @@ enum PortraitMainPlayerSyncPolicy {
                 }
             } else { snapshot = next }
         }
-        func observe(_ source:Media,position:Double,play:Bool,final:Bool = false) {
-            guard !finished,(pendingRow ?? snapshot).accepts(source),
-                  let next = Snapshot(source,position:position,play:play),next.seconds != nil,
+        func observe(_ source:Media,position:Double,play:Bool,final:Bool = false,firstFrame:Bool = true) {
+            let selected = pendingRow ?? snapshot
+            // An unresolved replacement in an explicit queue cannot take
+            // ownership of a saved shuffle cursor with a placeholder zero.
+            guard !finished,selected.accepts(source),pendingRow == nil || firstFrame || position > 0,
+                  let time = PortraitMainPlayerSyncPolicy.progress(sample:position,
+                      previous:selected.item.cid == source.cid ? selected.seconds : nil,firstFrame:firstFrame),
+                  let next = Snapshot(source,position:time,play:play),next.seconds != nil,
                   pendingRow != nil || final || snapshot.shouldCommit(next) else { return }
             if let external,pendingRow != nil {
                 guard external.slot(for:source) != nil else { return }

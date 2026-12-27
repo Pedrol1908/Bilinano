@@ -144,7 +144,7 @@ private struct PortraitUnlockLayer:View {
 private struct PortraitDetailProgress:View {
     let visit:PortraitMainPlayerSyncPolicy.Visit
     let player:Transport
-    let current:Bool
+    let current:@MainActor () -> Bool
     @Environment(Library.self) private var library
     private struct Tick:Equatable {
         let key:String
@@ -152,21 +152,23 @@ private struct PortraitDetailProgress:View {
         let pair:UUID?
         let position:Double
         let play:Bool
+        let firstFrame:Bool
     }
     private var tick:Tick? {
-        guard current,player.portraitPager,library.activeVideo === player,!library.privacy.locked,
+        guard current(),player.portraitPager,library.activeVideo === player,!library.privacy.locked,
               visit.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id),
               player.ready,!player.busy,player.error == nil,
               visit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
+              player.clock > 0 || player.player.timeControlStatus == .playing,
               let source = player.source,let item = player.player.currentItem else { return nil }
         return Tick(key:source.key,item:ObjectIdentifier(item),pair:player.logPair,
-                    position:player.clock,play:player.relatedPlaybackIntent)
+                    position:player.clock,play:player.relatedPlaybackIntent,firstFrame:player.firstFrame)
     }
     var body:some View {
         Color.clear.allowsHitTesting(false).accessibilityHidden(true)
             .onChange(of:tick,initial:true) { _,value in
                 guard let value,value == tick,let source = player.source,source.key == value.key else { return }
-                visit.observe(source,position:value.position,play:value.play)
+                visit.observe(source,position:value.position,play:value.play,firstFrame:value.firstFrame)
             }
     }
 }
@@ -553,10 +555,14 @@ struct StoryFeed: View {
         portraitPages
         .background {
             if let mainVisit {
-                PortraitDetailProgress(visit:mainVisit,player:player,
-                    current:(active || (mainVisit.external != nil && keepsPortraitAudio)) &&
+                let owner = pager.committed
+                let generation = pageGeneration
+                PortraitDetailProgress(visit:mainVisit,player:player) {
+                    owner != nil && owner == pager.committed && generation == pageGeneration &&
+                        pendingDetail == nil && (active || (mainVisit.external != nil && keepsPortraitAudio)) &&
                         !library.privacy.locked && library.activeVideo === player &&
-                        mainVisit.scope == library.historyScope && progressSource != nil)
+                        mainVisit.scope == library.historyScope && progressSource != nil
+                }
             }
         }
         .onChange(of:windowIntent,initial:true) { refreshPortraitWindow() }
@@ -1479,7 +1485,7 @@ struct StoryFeed: View {
               mainVisit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
               let source = progressSource else { return }
         let intent = portraitIntent(for:key,consuming:false)
-        mainVisit.observe(source,position:player.portraitTransferTime,play:intent,final:true)
+        mainVisit.observe(source,position:player.portraitTransferTime,play:intent,final:true,firstFrame:player.firstFrame)
     }
     private func prepare() {
         if let mainVisit {
@@ -1639,7 +1645,7 @@ struct StoryFeed: View {
               let slot = deck.rows.first(where:{ $0.key == key }),deck.accepts(current,slot:slot) else { return }
         deck.confirm(current,slot:slot)
         let play = portraitIntent(for:key,consuming:true)
-        pager.remember(key:key,position:player.portraitTransferTime,play:play)
+        pager.remember(key:key,position:player.portraitTransferTime,play:play,firstFrame:player.firstFrame)
     }
     private func suspend() {
         guard ownsPlayer,!borrowed || mainVisit?.finished == false else { return }
@@ -1655,7 +1661,7 @@ struct StoryFeed: View {
             // Keep the original intent on the second inactive/background event,
             // but never inherit another queue row's pause or play selection.
             let play = portraitIntent(for:key,consuming:false)
-            mainVisit.observe(source,position:player.portraitTransferTime,play:play,final:true)
+            mainVisit.observe(source,position:player.portraitTransferTime,play:play,final:true,firstFrame:player.firstFrame)
         }
         player.stopPortraitWindow()
         window = nil
@@ -1939,7 +1945,8 @@ struct StoryFeed: View {
         // MiniPlayerManager direct skip starts at zero with play intent. An
         // intervening Pause, expired timer or obsolete visit invalidates the
         // command before this point. A later Pause owns the new loading item.
-        mainVisit.observe(source,position:player.portraitTransferTime,play:player.relatedPlaybackIntent,final:true)
+        mainVisit.observe(source,position:player.portraitTransferTime,play:player.relatedPlaybackIntent,
+                          final:true,firstFrame:player.firstFrame)
         let part = pages.cid(row)
         deck = pages
         pager = next

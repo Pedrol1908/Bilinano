@@ -176,6 +176,19 @@ enum PortraitProgressPolicy {
         guard let pending,pending.isFinite,pending >= 0 else { return false }
         return !clock.isFinite || abs(pending-clock) > 0.5
     }
+    // PlaybackSeekController.shouldHoldPendingSeekPosition. An AVPlayer
+    // sample can cross the destination between ticks in either direction.
+    // This lock changes the displayed slider only; it never orders a seek.
+    struct Pending:Sendable {
+        let origin,target,started:Double
+        func holds(clock:Double,now:Double,ended:Bool) -> Bool {
+            guard !ended,now.isFinite,started.isFinite,now >= started,now-started < 2,
+                  origin.isFinite,origin >= 0,origin != target,
+                  PortraitProgressPolicy.holding(target,clock:clock) else { return false }
+            guard clock.isFinite,clock >= 0 else { return true }
+            return target > origin ? clock < target : clock > target
+        }
+    }
     static func target(x:Double,width:Double,duration:Double) -> Double? {
         guard x.isFinite,width.isFinite,width > 0,duration.isFinite,duration > 0 else { return nil }
         let value = min(1,max(0,x/width))*duration
@@ -188,6 +201,7 @@ enum PortraitProgressPolicy {
         let origin,width,duration:Double
         let relative:Bool
         private(set) var target:Double
+        private var lastMove:Double
         private var anchorX,anchorTime:Double
         private var pulse = TimelinePulse()
         init?(origin:Double,x:Double,width:Double,duration:Double,relative:Bool,now:Double) {
@@ -198,6 +212,7 @@ enum PortraitProgressPolicy {
             self.width = width
             self.duration = duration
             self.relative = relative
+            lastMove = now
             anchorX = x
             target = relative ? start : touch
             anchorTime = target
@@ -206,6 +221,7 @@ enum PortraitProgressPolicy {
         // Use the same 24–150 ms curve as the ordinary and fullscreen bars.
         mutating func move(x:Double,now:Double) -> Double? {
             guard x.isFinite,now.isFinite else { return nil }
+            lastMove = now
             if relative {
                 let shift = ((x-anchorX)/width*duration*1000).rounded()/1000
                 let proposed = anchorTime+shift
@@ -218,6 +234,9 @@ enum PortraitProgressPolicy {
                 target = absolute
             }
             return pulse.update(target:target,fine:false,snap:false,now:now)
+        }
+        func stale(now:Double,actual:Double,playing:Bool) -> Bool {
+            PlaybackSeekPolicy.staleDrag(last:lastMove,now:now,actual:actual,slider:target,playing:playing)
         }
     }
 }
